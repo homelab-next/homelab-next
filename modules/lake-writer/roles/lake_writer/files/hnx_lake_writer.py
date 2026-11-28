@@ -6,7 +6,7 @@
 #   purpose: Commit the log pipeline's staged OCSF batches to the fresh tables of the soc lake namespace, one writer per table, commit then checkpoint, refusing any namespace but soc and any event without its pipeline TLP label.
 #   owner: platform
 #   trigger: [timer:lake_writer/lake-writer, timer:lake_writer/lake-writer-health, role:lake_writer]
-#   inputs: "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] | verify-metadata | export-metrics --out FILE; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python"
+#   inputs: "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] | verify-metadata | export-metrics --out FILE [--owner USER]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python"
 #   outputs: rows committed through LakeClient.write_batch; export-metrics writes node-exporter textfile metrics (staged backlog, oldest pending age and its limit, metadata integrity) atomically; per table a checkpoint and a last-run record under the state directory; staged objects deleted once committed; refused rows under <prefix><table>/_rejected/ in the staging bucket; one JSON line per table on stdout
 #   installs_to: /usr/local/libexec/homelabnext/hnx-lake-writer
 #   exit:
@@ -60,6 +60,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from datetime import UTC, datetime
@@ -924,7 +925,7 @@ def render_metrics(tables, lag, meta, now):
     return "\n".join(L) + "\n"
 
 
-def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None):
+def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None, owner=None):
     """Write the lag and metadata-integrity metrics to ``out`` (a node-exporter textfile), by
     rename. Exits 0 when both checks could be made (even if they found a problem: the metrics and
     the alert carry that), 1 when one could not be (the file says so, ``measured 0``)."""
@@ -963,7 +964,10 @@ def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None):
     dest = Path(out)
     tmp = dest.with_name(dest.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.chmod(tmp, 0o644)
+    # 0600 and owned by the exporter's user (the other textfile writers' convention): never world-readable
+    os.chmod(tmp, 0o600)
+    if owner:
+        shutil.chown(tmp, user=owner)
     os.replace(tmp, dest)
     unmeasured = lag is None or meta is None or any(r["ok"] is None for r in (meta or {}).values())
     return EXIT_FAILED if unmeasured else EXIT_OK
@@ -983,6 +987,9 @@ def main(argv=None, env=None):
     sub.add_parser("verify-metadata")
     x = sub.add_parser("export-metrics")
     x.add_argument("--out", required=True)
+    x.add_argument(
+        "--owner", default=None, help="the user the file is chowned to (the node exporter's)"
+    )
     args = ap.parse_args(argv)
     try:
         cfg = Config(env)
@@ -998,7 +1005,7 @@ def main(argv=None, env=None):
         if args.cmd == "verify-metadata":
             return cmd_verify_metadata(cfg, schemas)
         if args.cmd == "export-metrics":
-            return cmd_export_metrics(cfg, schemas, args.out)
+            return cmd_export_metrics(cfg, schemas, args.out, owner=args.owner)
         return cmd_status(
             cfg, schemas, args.max_pending, args.max_age_s, max_oldest_age_s=args.max_oldest_age_s
         )

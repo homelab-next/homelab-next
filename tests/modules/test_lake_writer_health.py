@@ -340,6 +340,8 @@ def test_export_metrics_writes_lag_limit_and_integrity_and_exits_zero(store, sch
     assert m['hnx_lake_writer_pending_objects{table="dns_activity"}'] == 0
     assert m['hnx_lake_table_metadata_ok{table="dns_activity"}'] == 1
     assert not list(out.parent.glob("*.tmp"))
+    # never world-readable: 0600, handed to the exporter's user by --owner (CodeQL py/overly-permissive-file)
+    assert out.stat().st_mode & 0o777 == 0o600
 
 
 def test_export_metrics_reports_a_broken_table_as_zero(store, schemas, tmp_path):
