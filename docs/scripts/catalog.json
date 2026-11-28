@@ -1351,7 +1351,7 @@
         "2": "refused before anything was read or written (a namespace that is not soc, an unknown table, a missing setting)"
       },
       "id": "lake-writer",
-      "inputs": "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] | verify-metadata | export-metrics --out FILE; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python",
+      "inputs": "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] | verify-metadata | export-metrics --out FILE [--owner USER]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-lake-writer",
       "kind": "job",
       "language": "python",
