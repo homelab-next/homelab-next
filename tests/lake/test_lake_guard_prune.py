@@ -226,11 +226,21 @@ def test_the_stand_in_honours_the_bound(lab):
 
 
 # ---------------------------------------------------------------- the opt-in lookup bound
-def test_no_shipped_schema_opts_in_to_a_bounded_lookup():
+# The only shipped opt-in is raw_archive at 48 h (operator decision 2026-11-28, LL-608): any other table
+# opting in, or raw_archive's window changing, is a decision to record here, never a silent edit.
+EXPECTED_WINDOWS = {"raw_archive": 48}
+
+
+def test_only_the_decided_schemas_opt_in_to_a_bounded_lookup():
     from homelabnext.lake.tables import load_schemas as load
 
     shipped = {**load(), **load(ROOT / "modules/lake-writer/roles/lake_writer/files/schemas")}
-    assert shipped and all(s.dedupe_window_hours is None for s in shipped.values())
+    windows = {
+        name: s.dedupe_window_hours
+        for name, s in shipped.items()
+        if s.dedupe_window_hours is not None
+    }
+    assert shipped and windows == EXPECTED_WINDOWS
 
 
 def test_the_lookup_is_bounded_only_for_a_time_key_or_an_opt_in(adapter):
