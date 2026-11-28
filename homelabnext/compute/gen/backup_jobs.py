@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Backup job list: which guests belong to which policy, with retention and export hooks.
 
+A VM or container member keeps its ``vmid`` (vzdump's handle).  A ``kind: host`` member
+(``provisioning: host-only``: a physical sensor, a DNS Pi, the hypervisor's own config) has no
+``vmid`` because there is no VM to snapshot; the job runner for its policy takes a file-level
+copy instead (``proxmox-backup-client backup`` or a role export hook).  The render records the
+distinction with ``kind: host-only`` in place of ``vmid`` so a consumer that dispatches jobs
+sees which mechanism to run without inferring it from a missing field.
+
 A deploy that writes the real backup job (``pvesh set /cluster/backup/<id> --vmid ...``) reads
 the vmid list from the same records as this generator, through :func:`members_on_node`, so the
 hand list in `/etc/pve/jobs.cfg` no longer drifts from the guests the lab declares (B5).
@@ -32,7 +39,14 @@ def render(fleet: Fleet) -> dict[str, str]:
             L += [
                 f"      - guest: {q(g.id)}",
                 f"        node: {q(g.node)}",
-                f"        vmid: {q(g.vmid)}",
+            ]
+            # A host-only guest has no vmid (no VM to snapshot): record the file-level mechanism
+            # explicitly in its place. A vm/lxc keeps the existing vmid field unchanged.
+            if g.kind == "host":
+                L.append(f"        kind: {q('host-only')}")
+            else:
+                L.append(f"        vmid: {q(g.vmid)}")
+            L += [
                 f"        include_memory: {q(g.backup.get('include_memory', False))}",
                 "        retain: {" + ", ".join(f"{k}: {ret[k]}" for k in sorted(ret)) + "}",
                 f"        export_hook: {q(g.backup.get('export_hook'))}",
