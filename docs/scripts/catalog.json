@@ -1433,6 +1433,9 @@
         "timer:trivy/scan",
         "timer:vector/hnx-vector-liveness",
         "timer:velociraptor_server/cycle",
+        "timer:vulnerability_scanner/export",
+        "timer:vulnerability_scanner/feeds",
+        "timer:vulnerability_scanner/scan",
         "timer:wazuh/hnx-wazuh-liveness"
       ]
     },
@@ -2566,7 +2569,9 @@
       "status": "active",
       "trigger": [
         "role:vulnerability_scanner",
-        "timer:vulnerability_scanner/job"
+        "timer:vulnerability_scanner/export",
+        "timer:vulnerability_scanner/feeds",
+        "timer:vulnerability_scanner/scan"
       ]
     },
     {
