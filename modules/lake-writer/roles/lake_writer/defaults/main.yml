@@ -89,8 +89,9 @@ lake_writer_max_oldest_age_overrides: {}
 # the health export (README "Health metrics"): a timer writes the staged backlog, the oldest pending age and the
 # integrity of every table's metadata pointers as node-exporter textfile metrics. Empty textfile dir: no timer.
 lake_writer_textfile_dir: /var/lib/homelabnext-textfile
-# the node exporter's user: the metrics file is mode 0600 and owned by it (as wazuh/vector textfile owners)
-lake_writer_textfile_owner: prometheus
+# the host exporter's user: the metrics file is mode 0600 and owned by it. The site sets the user its exporter runs as
+# (the same convention as the other textfile writers' owner settings).
+lake_writer_textfile_owner: root
 lake_writer_health_oncalendar: "*-*-* *:0/15:00 UTC"
 
 lake_writer_start: true

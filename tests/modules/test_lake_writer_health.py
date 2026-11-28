@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from conformance.fakes.object_store import FakeObjectStore
 
@@ -401,3 +402,13 @@ def test_rest_catalog_load_table_doc_returns_the_pointer_and_the_metadata():
             doc["metadata-location"].startswith("s3://") and doc["metadata"]["table-uuid"] == "u-1"
         )
         assert cat.load_table("soc", "t") == doc["metadata"]
+
+
+def test_the_health_unit_hands_the_metrics_file_to_a_configured_owner():
+    # the export writes 0600, so the unit must name the owner (the site sets its exporter's user; the default is
+    # a neutral root, never a product name: X-11)
+    root = Path(__file__).resolve().parents[2] / "modules/lake-writer/roles/lake_writer"
+    unit = (root / "templates/lake-writer-health.service.j2").read_text(encoding="utf-8")
+    assert "--owner {{ lake_writer_textfile_owner }}" in unit
+    defaults = yaml.safe_load((root / "defaults/main.yml").read_text(encoding="utf-8"))
+    assert defaults["lake_writer_textfile_owner"] == "root"

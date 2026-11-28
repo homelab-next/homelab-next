@@ -187,8 +187,8 @@ argument_specs:
         default: /var/lib/homelabnext-textfile
       lake_writer_textfile_owner:
         type: str
-        description: The user the health metrics file is chowned to (the host exporter's); the file is mode 0600.
-        default: prometheus
+        description: The user the health metrics file is chowned to; set it to the host exporter's user (the file is mode 0600).
+        default: root
       lake_writer_health_oncalendar:
         type: str
         description: When the health export runs (a calendar, never an interval).
