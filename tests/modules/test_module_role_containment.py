@@ -56,6 +56,11 @@ MANIFEST = {
                 "adapter": "hnx_modules.demo_relay.exposure_management:make",
                 "provisional": True,
                 "reason": "the slot has no contract yet",
+                "migration": {
+                    "formats": ["object-tree"],
+                    "export": "role:demo_relay",
+                    "import": "role:demo_relay",
+                },
             }
         }
     },
