@@ -82,6 +82,7 @@ SOURCES: dict[str, tuple[str, str]] = {
         "compare with its releases page by hand",
     ),
     "role:prowler/prowler_version": ("pypi", "prowler"),
+    "role:caldera/caldera_version": ("github", "apache/caldera"),
     "role:caddy/caddy_image": ("github", "caddyserver/caddy"),
     "role:caddy/caddy_lego_version": ("github", "go-acme/lego"),
     "role:caddy_auth_proxy/caddy_auth_proxy_image": ("github", "oauth2-proxy/oauth2-proxy"),

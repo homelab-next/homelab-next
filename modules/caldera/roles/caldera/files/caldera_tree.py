@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: caldera-tree
+#   kind: tool
+#   purpose: Export, check and restore the caldera server's data as an object tree (a listing with a size and sha256 per file).
+#   owner: operator
+#   trigger: [role:caldera]
+#   inputs: the server's data tree (export), or a snapshot directory (check, restore)
+#   outputs: a snapshot directory (files and listing.jsonl), a restored data tree, and a reason on stderr when a snapshot is refused
+#   exit:
+#     "0": done
+#     "2": a refusal (a key leaving its dataset root, a link, a size or checksum mismatch, an empty listing)
 """Export, check and restore the server's data as an object tree (modules/caldera README, "Data").
 
     caldera_tree.py export  <source tree> <export root>
