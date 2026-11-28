@@ -38,6 +38,9 @@
 #     - timer:trivy/scan
 #     - timer:vector/hnx-vector-liveness
 #     - timer:velociraptor_server/cycle
+#     - timer:vulnerability_scanner/export
+#     - timer:vulnerability_scanner/feeds
+#     - timer:vulnerability_scanner/scan
 #     - timer:wazuh/hnx-wazuh-liveness
 #   inputs: the job's id, unit, schedule and record directory (arguments); systemd's SERVICE_RESULT, EXIT_CODE and EXIT_STATUS (finish)
 #   outputs: <dir>/<job id as a file name>.json, mode 0640, group-readable by --group
