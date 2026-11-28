@@ -173,6 +173,22 @@ argument_specs:
         type: int
         description: Health fails when a table has more than this many staged batches waiting.
         default: 500
+      lake_writer_max_oldest_age_s:
+        type: int
+        description: The oldest staged batch of a table may wait this many seconds before health, `status` and the metrics alert call it a stall (0 turns the bound off).
+        default: 21600
+      lake_writer_max_oldest_age_overrides:
+        type: dict
+        description: A table's own bound in seconds, by table name (for example raw_archive), replacing the default for that table.
+        default: {}
+      lake_writer_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory the health export timer writes to; empty turns the timer off.
+        default: /var/lib/homelabnext-textfile
+      lake_writer_health_oncalendar:
+        type: str
+        description: When the health export runs (a calendar, never an interval).
+        default: "*-*-* *:0/15:00 UTC"
       lake_writer_restore_source:
         type: str
         description: The directory a previous export wrote, for the restore hook.

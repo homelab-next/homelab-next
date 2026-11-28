@@ -48,6 +48,12 @@ def _invariants(argv: list[str]) -> int:
     return main(argv)
 
 
+def _lab(argv: list[str]) -> int:
+    from homelabnext.lab.gate import main
+
+    return main(argv, via_group=True)
+
+
 def _ids(argv: list[str]) -> int:
     from homelabnext.registers.idcli import main
 
@@ -135,6 +141,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _registers,
     ),
     "invariants": ("run the standing invariants (invariants run)", _invariants),
+    "lab": (
+        "the lab's on-demand checks: gate (the post-deploy health gate: the register plus runtime "
+        "freshness; exits non-zero on any red or unmeasured check)",
+        _lab,
+    ),
     "strategy": (
         "strategy to task: check|links|measure|rollup|rfis|decide|index (docs/strategy.md)",
         lambda a: importlib.import_module("homelabnext.strategy.cli").main(a),

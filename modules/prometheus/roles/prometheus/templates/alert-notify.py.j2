@@ -6,12 +6,12 @@
 #   purpose: Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.
 #   owner: platform
 #   trigger: [timer:prometheus/alerts, role:prometheus]
-#   inputs: the metrics service's /api/v1/alerts on this host; the previous state file
+#   inputs: the metrics service's /api/v1/alerts on this host; the previous state file; --test (post one channel-test message); --self-test-storm (render a 60-alert storm, post nothing)
 #   outputs: the state file and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes)
 #   installs_to: /usr/local/libexec/homelabnext/prometheus-alert-notify
 #   exit:
 #     "0": checked (and alerted, if the firing set changed)
-#     "1": the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver)
+#     "1": the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver)
 #     "2": the alert or the heartbeat could not be sent; it stays owed to the next run
 """Managed by homelabnext (role prometheus); local changes are overwritten.  The metrics service
 evaluates the alert rules; this posts what fires.  State-diffed, as every alerting control here:
@@ -165,6 +165,38 @@ def run_test():
     return 0
 
 
+NOTIFY_BODY_LIMIT = 4096  # the notify service's hard limit (HTTP 400 over it); LL-606: an over-long storm body went unanswered for 46 minutes
+
+
+def run_self_test_storm():
+    """`--self-test-storm`: render the message of a 60-alert storm through the same `message()` a real run
+    uses, and check it fits the receiver: body under the receiver's limit AND the configured cap, title under
+    the header bound.  It posts NOTHING and touches no state or record, so a gate can run it at any time.
+    Three shapes: all new, all new with long summaries, and a storm that also resolves 60 others.  Exits 0
+    when every one fits, 1 with what did not."""
+    problems = []
+    if BODY_MAX > NOTIFY_BODY_LIMIT:
+        problems.append(f"the configured body cap {BODY_MAX} is over the receiver's limit {NOTIFY_BODY_LIMIT}")
+    short = {f"Alert{i}|instance=guest-{i}": ("critical" if i % 3 == 0 else "warning", f"guest-{i} alert {i} firing") for i in range(60)}
+    long_ = {k: (sev, (text + " " + "x" * 400)[:160]) for k, (sev, text) in short.items()}
+    gone = {f"Old{i}|instance=guest-{i}": f"guest-{i} old alert {i} with a long resolved summary " + "y" * 100 for i in range(60)}
+    cases = [("60 new", short, {}), ("60 new, long summaries", long_, {}), ("60 new and 60 resolved", long_, gone)]
+    worst = 0
+    for name, firing, alerted in cases:
+        title, body, _prio = message(firing, alerted, True)
+        size = len(body.encode("utf-8"))
+        worst = max(worst, size)
+        if size > min(BODY_MAX, NOTIFY_BODY_LIMIT):
+            problems.append(f"{name}: body {size} bytes, over {min(BODY_MAX, NOTIFY_BODY_LIMIT)}")
+        if not body.strip() or len(title) > 200:
+            problems.append(f"{name}: empty body or a title over 200 characters")
+    if problems:
+        print("storm self-test FAILED: " + "; ".join(problems), file=sys.stderr)
+        return 1
+    print(f"storm self-test ok: 3 shapes of 60 alerts, worst body {worst} bytes (cap {BODY_MAX}, receiver {NOTIFY_BODY_LIMIT})")
+    return 0
+
+
 def heartbeat(watchdog):
     """The dead-man's heartbeat: one minimum-priority message to the heartbeat topic of the notify
     service, at most once per HEARTBEAT_EVERY, and only when this run proved the whole chain: the
@@ -263,6 +295,8 @@ def message(firing, alerted, recovered):
 def main():
     if "--test" in sys.argv[1:]:
         return run_test()
+    if "--self-test-storm" in sys.argv[1:]:
+        return run_self_test_storm()
     alerted, misses, unreachable_posted = load_state()
     rc = 0
     try:

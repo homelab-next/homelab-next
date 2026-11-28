@@ -108,3 +108,40 @@
     state: "{{ 'restarted' if lake_writer_units.changed else 'started' }}"
   loop: "{{ lake_writer_timers }}"
   when: not ansible_check_mode and lake_writer_start | bool
+
+# The health export (README "Health metrics"): one timer for the whole instance, not one per table
+- name: The textfile directory exists (the host exporter serves the .prom files in it)
+  ansible.builtin.file:
+    path: "{{ lake_writer_textfile_dir }}"
+    state: directory
+    owner: "{{ lake_writer_owner }}"
+    group: "{{ lake_writer_owner_group }}"
+    mode: "0755"
+  when: lake_writer_textfile_dir | length > 0
+
+- name: Write the health export service and timer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ lake_writer_unit_dir }}/{{ item.dest }}"
+    owner: "{{ lake_writer_owner }}"
+    group: "{{ lake_writer_owner_group }}"
+    mode: "0644"
+  loop:
+    - {src: lake-writer-health.service.j2, dest: "{{ lake_writer_health_service_unit }}"}
+    - {src: lake-writer-health.timer.j2, dest: "{{ lake_writer_health_timer_unit }}"}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: lake_writer_health_units
+  when: lake_writer_textfile_dir | length > 0
+
+- name: Reload systemd after a health unit changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: lake_writer_textfile_dir | length > 0 and lake_writer_health_units.changed | bool and not ansible_check_mode and lake_writer_start | bool
+
+- name: Arm the health export timer
+  ansible.builtin.systemd_service:
+    name: "{{ lake_writer_health_timer_unit }}"
+    enabled: true
+    state: "{{ 'restarted' if lake_writer_health_units.changed else 'started' }}"
+  when: lake_writer_textfile_dir | length > 0 and not ansible_check_mode and lake_writer_start | bool

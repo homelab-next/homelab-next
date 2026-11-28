@@ -5,9 +5,9 @@
 #   kind: job
 #   purpose: Commit the log pipeline's staged OCSF batches to the fresh tables of the soc lake namespace, one writer per table, commit then checkpoint, refusing any namespace but soc and any event without its pipeline TLP label.
 #   owner: platform
-#   trigger: [timer:lake_writer/lake-writer, role:lake_writer]
-#   inputs: "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python"
-#   outputs: rows committed through LakeClient.write_batch; per table a checkpoint and a last-run record under the state directory; staged objects deleted once committed; refused rows under <prefix><table>/_rejected/ in the staging bucket; one JSON line per table on stdout
+#   trigger: [timer:lake_writer/lake-writer, timer:lake_writer/lake-writer-health, role:lake_writer]
+#   inputs: "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] | verify-metadata | export-metrics --out FILE; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python"
+#   outputs: rows committed through LakeClient.write_batch; export-metrics writes node-exporter textfile metrics (staged backlog, oldest pending age and its limit, metadata integrity) atomically; per table a checkpoint and a last-run record under the state directory; staged objects deleted once committed; refused rows under <prefix><table>/_rejected/ in the staging bucket; one JSON line per table on stdout
 #   installs_to: /usr/local/libexec/homelabnext/hnx-lake-writer
 #   exit:
 #     "0": every table committed (or had nothing new), or the check passed
@@ -59,6 +59,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import time
 from datetime import UTC, datetime
@@ -259,6 +260,51 @@ def last_run(state_dir, table):
     """The table's last-run record, or None; reads only, and creates nothing."""
     path = Path(state_dir) / table / "last-run.json"
     return StateStore(path).get("last") if path.is_file() else None
+
+
+#: the write hour the log pipeline puts in every staged key (:data:`STAGING_LAYOUT`)
+_STAGED_HOUR = re.compile(r"/dt=(\d{4})-(\d{2})-(\d{2})/hour=(\d{2})/")
+#: a table's staged backlog may wait this long before it is a finding (6 h), unless the table says otherwise
+DEFAULT_MAX_OLDEST_AGE_S = 6 * 3600
+
+
+def staged_hour(key):
+    """The UTC hour a staged key says it was written in (the start of that hour), or None for a key
+    that does not follow :data:`STAGING_LAYOUT`."""
+    m = _STAGED_HOUR.search(key)
+    if not m:
+        return None
+    try:
+        y, mo, d, h = (int(x) for x in m.groups())
+        return datetime(y, mo, d, h, tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def oldest_pending(keys, now):
+    """``(age_s, unparsed)``: the age in seconds of the oldest staged object (from the hour in its
+    key, so up to an hour OVER its real age: it never hides a stall) or None when nothing is
+    pending, and how many pending keys carry no write hour (their age cannot be judged)."""
+    ages, unparsed = [], 0
+    for k in keys:
+        when = staged_hour(k)
+        if when is None:
+            unparsed += 1
+        else:
+            ages.append(max(0, int((now - when).total_seconds())))
+    return (max(ages) if ages else None), unparsed
+
+
+def parse_age_limits(text):
+    """``"raw_archive=3600,dns_activity=7200"`` as a dict of table -> seconds (a bad entry is a
+    refusal: a limit that silently did not apply is a limit nobody has)."""
+    out = {}
+    for part in (p.strip() for p in (text or "").split(",") if p.strip()):
+        name, sep, value = part.partition("=")
+        if not sep or not name.strip() or not value.strip().isdigit():
+            raise Refused(f"HNX_LW_MAX_OLDEST_AGE_OVERRIDES: {part!r} is not <table>=<seconds>")
+        out[name.strip()] = int(value)
+    return out
 
 
 # ----------------------------------------------------------------------------- the writer
@@ -485,18 +531,49 @@ def run_table(lake, store, schema, **kw):
 
 
 def status(
-    lake_store, schemas, tables, *, bucket, state_dir, max_pending, max_age_s, prefix="", now=None
+    lake_store,
+    schemas,
+    tables,
+    *,
+    bucket,
+    state_dir,
+    max_pending,
+    max_age_s,
+    prefix="",
+    now=None,
+    max_oldest_age_s=0,
+    oldest_limits=None,
 ):
-    """``{"tables": {...}, "problems": [...]}``: per table the staged and rejected counts and the
-    last run; a problem for a table that never ran, whose last run failed or is too old, or whose
-    backlog is over ``max_pending``."""
+    """``{"tables": {...}, "problems": [...]}``: per table the staged and rejected counts, the age
+    of the oldest staged object and the last run; a problem for a table that never ran, whose last
+    run failed or is too old, whose backlog is over ``max_pending``, or whose oldest staged object
+    has waited over its limit (``max_oldest_age_s``, or the table's own in ``oldest_limits``; 0 is
+    off), or has a staged key whose age cannot be read (never a pass)."""
     now = now or datetime.now(UTC)
+    limits = oldest_limits or {}
     out, problems = {}, []
     for t in tables:
         last = last_run(state_dir, t)
-        pending = len(pending_keys(lake_store, bucket, prefix, t))
+        keys = pending_keys(lake_store, bucket, prefix, t)
+        pending = len(keys)
         rejected = len(rejected_keys(lake_store, bucket, prefix, t))
-        out[t] = {"pending": pending, "rejected_objects": rejected, "last": last}
+        oldest, unparsed = oldest_pending(keys, now)
+        limit = limits.get(t, max_oldest_age_s)
+        out[t] = {
+            "pending": pending,
+            "rejected_objects": rejected,
+            "oldest_pending_age_s": oldest,
+            "oldest_pending_unparsed": unparsed,
+            "oldest_pending_limit_s": limit,
+            "last": last,
+        }
+        if limit and oldest is not None and oldest > limit:
+            problems.append(
+                f"{t}: the oldest staged object has waited {oldest} s (over {limit}): "
+                f"{pending} staged, the writer is not draining it"
+            )
+        if limit and unparsed:
+            problems.append(f"{t}: {unparsed} staged key(s) carry no write hour, age unknown")
         if last is None:
             problems.append(f"{t}: has never run")
             continue
@@ -559,6 +636,10 @@ class Config:
                 "HNX_LW_MAX_COMMIT_ROWS must be >= 1, HNX_LW_CATALOG_MAX_BYTES >= 1024, "
                 "the snapshot retention settings >= 0 (0 turns a limit off)"
             )
+        self.max_oldest_age_s = int(e.get("HNX_LW_MAX_OLDEST_AGE_S", str(DEFAULT_MAX_OLDEST_AGE_S)))
+        self.oldest_limits = parse_age_limits(e.get("HNX_LW_MAX_OLDEST_AGE_OVERRIDES", ""))
+        if self.max_oldest_age_s < 0 or any(v < 0 for v in self.oldest_limits.values()):
+            raise Refused("the oldest-pending age limits must be >= 0 (0 turns a limit off)")
         self.s3_region_env = e.get("HNX_LW_S3_REGION_VAR", "HNX_LW_S3_REGION")
         self.s3_access_env = e.get(
             "HNX_LW_S3_ACCESS_VAR", "_".join(["HNX", "LW", "S3", "ACCESS", "KEY"])
@@ -670,7 +751,7 @@ def cmd_schema_check(cfg, schemas, lake=None):
     return EXIT_FAILED if bad else EXIT_OK
 
 
-def cmd_status(cfg, schemas, max_pending, max_age_s, store=None):
+def cmd_status(cfg, schemas, max_pending, max_age_s, store=None, max_oldest_age_s=None):
     store = store or open_store(cfg)
     doc = status(
         store,
@@ -681,11 +762,211 @@ def cmd_status(cfg, schemas, max_pending, max_age_s, store=None):
         state_dir=cfg.state_dir,
         max_pending=max_pending,
         max_age_s=max_age_s,
+        max_oldest_age_s=cfg.max_oldest_age_s if max_oldest_age_s is None else max_oldest_age_s,
+        oldest_limits=cfg.oldest_limits,
     )
     _say(doc)
     for p in doc["problems"]:
         print(p, file=sys.stderr)
     return EXIT_FAILED if doc["problems"] else EXIT_OK
+
+
+# ----------------------------------------------------------------------------- metadata integrity
+
+
+def _object_key(uri, bucket):
+    """The key of ``s3://<bucket>/<key>`` (or s3a), or None when the URI is not in ``bucket``."""
+    m = re.match(r"s3a?://([^/]+)/(.+)\Z", uri or "")
+    return m.group(2) if m and m.group(1) == bucket else None
+
+
+def verify_table_metadata(catalog, store, namespace, table, *, warehouse_bucket=None):
+    """``(ok, detail)`` for one table: the catalog's current metadata file and the current
+    snapshot's manifest list both EXIST in the object store (LL-604: a catalog pointing at a file a
+    hard reset lost). Read-only: one catalog GET, then a HEAD per file (the metadata JSON is
+    fetched once to find the manifest list). A snapshotless table has only its metadata file. A
+    catalog or store that does not answer raises: that is "could not measure", never a result."""
+    doc = catalog.load_table_doc(namespace, table)
+    location = doc.get("metadata-location")
+    if not location:
+        return False, "the catalog names no metadata-location"
+    meta = doc.get("metadata") or {}
+    wanted = [("metadata file", location)]
+    sid = meta.get("current-snapshot-id")
+    if sid not in (None, -1):
+        snap = next((x for x in meta.get("snapshots") or [] if x.get("snapshot-id") == sid), None)
+        if snap is None or not snap.get("manifest-list"):
+            return False, f"current snapshot {sid} has no manifest list in the metadata"
+        wanted.append(("manifest list", snap["manifest-list"]))
+    for what, uri in wanted:
+        m = re.match(r"s3a?://([^/]+)/(.+)\Z", uri)
+        if not m:
+            return False, f"the {what} {uri!r} is not an object store URI"
+        bucket, key = (m.group(1), m.group(2))
+        try:
+            store.head(bucket, key)
+        except Exception as exc:
+            if type(exc).__name__ == "NoSuchKey":
+                return False, f"the {what} is missing from the object store: {uri}"
+            raise
+    return True, "metadata file and current manifest list exist"
+
+
+def open_catalog(cfg, schemas):
+    from homelabnext.conform.adapters.lake import make_clients
+
+    _engine, catalog = make_clients(
+        domain=cfg.domain,
+        warehouse=cfg.warehouse,
+        user=cfg.user,
+        credential=cfg.credential,
+        catalog_credential=cfg.catalog_credential,
+        ca_file=cfg.ca_file,
+        catalog_max_bytes=cfg.catalog_max_bytes,
+    )
+    return catalog
+
+
+def metadata_report(catalog, store, cfg, tables):
+    """``{table: {"ok": bool|None, "detail": str}}``; ``ok`` None is "could not measure"."""
+    out = {}
+    for t in tables:
+        try:
+            ok, detail = verify_table_metadata(catalog, store, cfg.namespace, t)
+        except Exception as exc:  # the lake or the store did not answer: not a verdict on the table
+            ok, detail = None, _cut(f"{type(exc).__name__}: {exc}", 300)
+        out[t] = {"ok": ok, "detail": detail}
+    return out
+
+
+def cmd_verify_metadata(cfg, schemas, catalog=None, store=None):
+    store = store or open_store(cfg)
+    catalog = catalog or open_catalog(cfg, schemas)
+    rep = metadata_report(catalog, store, cfg, [require_table(t, schemas) for t in cfg.tables])
+    _say({"namespace": cfg.namespace, "tables": rep})
+    bad = {t: r for t, r in rep.items() if r["ok"] is not True}
+    for t, r in sorted(bad.items()):
+        print(
+            f"{t}: {'could not measure' if r['ok'] is None else 'BROKEN'}: {r['detail']}",
+            file=sys.stderr,
+        )
+    return EXIT_FAILED if bad else EXIT_OK
+
+
+# ----------------------------------------------------------------------------- metrics
+
+
+def _label(v):
+    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+def render_metrics(tables, lag, meta, now):
+    """The Prometheus text of a run. ``lag`` is :func:`status`'s ``tables`` (or None when the object
+    store could not be asked) and ``meta`` :func:`metadata_report`'s (or None); a measurement that
+    could not be made is ``*_measured 0`` and exports NO value for its series, so no rule reads a
+    stale or invented number: absence plus ``measured 0`` is "could not measure"."""
+    L = []
+
+    def fam(name, help_, kind="gauge"):
+        L.append(f"# HELP {name} {help_}")
+        L.append(f"# TYPE {name} {kind}")
+
+    fam(
+        "hnx_lake_writer_measured",
+        "1 when the check could be made this run, 0 when the object store or the lake did not answer",
+    )
+    L.append(f'hnx_lake_writer_measured{{check="lag"}} {1 if lag is not None else 0}')
+    L.append(f'hnx_lake_writer_measured{{check="metadata"}} {1 if meta is not None else 0}')
+    fam("hnx_lake_writer_export_timestamp_seconds", "unix time of the last export run")
+    L.append(f"hnx_lake_writer_export_timestamp_seconds {int(now.timestamp())}")
+    if lag is not None:
+        fam("hnx_lake_writer_pending_objects", "staged objects waiting for the table's writer")
+        fam(
+            "hnx_lake_writer_oldest_pending_age_seconds",
+            "age of the oldest staged object (from its write hour, at most an hour over); absent when none is waiting",
+        )
+        fam(
+            "hnx_lake_writer_oldest_pending_limit_seconds",
+            "the table's limit for the oldest pending age (0: no limit)",
+        )
+        fam(
+            "hnx_lake_writer_oldest_pending_unparsed_objects",
+            "staged objects whose key carries no write hour",
+        )
+        fam("hnx_lake_writer_last_run_ok", "1 when the table's last run succeeded")
+        for t in tables:
+            r = lag[t]
+            lab = f'table="{_label(t)}"'
+            L.append(f"hnx_lake_writer_pending_objects{{{lab}}} {r['pending']}")
+            if r["oldest_pending_age_s"] is not None:
+                L.append(
+                    f"hnx_lake_writer_oldest_pending_age_seconds{{{lab}}} {r['oldest_pending_age_s']}"
+                )
+            L.append(
+                f"hnx_lake_writer_oldest_pending_limit_seconds{{{lab}}} {r['oldest_pending_limit_s']}"
+            )
+            L.append(
+                f"hnx_lake_writer_oldest_pending_unparsed_objects{{{lab}}} {r['oldest_pending_unparsed']}"
+            )
+            last = r["last"]
+            if last is not None:
+                L.append(f"hnx_lake_writer_last_run_ok{{{lab}}} {1 if last.get('ok') else 0}")
+    if meta is not None:
+        fam(
+            "hnx_lake_table_metadata_ok",
+            "1 when the catalog's current metadata file and current manifest list exist in the object store, 0 when one is missing; absent when it could not be checked",
+        )
+        for t in tables:
+            if meta[t]["ok"] is not None:
+                L.append(
+                    f'hnx_lake_table_metadata_ok{{table="{_label(t)}"}} {1 if meta[t]["ok"] else 0}'
+                )
+    return "\n".join(L) + "\n"
+
+
+def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None):
+    """Write the lag and metadata-integrity metrics to ``out`` (a node-exporter textfile), by
+    rename. Exits 0 when both checks could be made (even if they found a problem: the metrics and
+    the alert carry that), 1 when one could not be (the file says so, ``measured 0``)."""
+    now = now or datetime.now(UTC)
+    tables = [require_table(t, schemas) for t in cfg.tables]
+    lag = meta = None
+    try:
+        store = store or open_store(cfg)
+        lag = status(
+            store,
+            schemas,
+            tables,
+            bucket=cfg.bucket,
+            prefix=cfg.prefix,
+            state_dir=cfg.state_dir,
+            max_pending=0,
+            max_age_s=0,
+            now=now,
+            max_oldest_age_s=cfg.max_oldest_age_s,
+            oldest_limits=cfg.oldest_limits,
+        )["tables"]
+    except Exception as exc:
+        print(
+            f"lake-writer: lag not measured: {type(exc).__name__}: {_cut(str(exc), 200)}",
+            file=sys.stderr,
+        )
+    if store is not None and lag is not None:
+        try:
+            meta = metadata_report(catalog or open_catalog(cfg, schemas), store, cfg, tables)
+        except Exception as exc:
+            print(
+                f"lake-writer: metadata not measured: {type(exc).__name__}: {_cut(str(exc), 200)}",
+                file=sys.stderr,
+            )
+    text = render_metrics(tables, lag, meta, now)
+    dest = Path(out)
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, dest)
+    unmeasured = lag is None or meta is None or any(r["ok"] is None for r in (meta or {}).values())
+    return EXIT_FAILED if unmeasured else EXIT_OK
 
 
 def main(argv=None, env=None):
@@ -698,6 +979,10 @@ def main(argv=None, env=None):
     s = sub.add_parser("status")
     s.add_argument("--max-pending", type=int, default=0)
     s.add_argument("--max-age-s", type=int, default=0)
+    s.add_argument("--max-oldest-age-s", type=int, default=None)
+    sub.add_parser("verify-metadata")
+    x = sub.add_parser("export-metrics")
+    x.add_argument("--out", required=True)
     args = ap.parse_args(argv)
     try:
         cfg = Config(env)
@@ -710,7 +995,13 @@ def main(argv=None, env=None):
             return cmd_ensure(cfg, schemas)
         if args.cmd == "schema-check":
             return cmd_schema_check(cfg, schemas)
-        return cmd_status(cfg, schemas, args.max_pending, args.max_age_s)
+        if args.cmd == "verify-metadata":
+            return cmd_verify_metadata(cfg, schemas)
+        if args.cmd == "export-metrics":
+            return cmd_export_metrics(cfg, schemas, args.out)
+        return cmd_status(
+            cfg, schemas, args.max_pending, args.max_age_s, max_oldest_age_s=args.max_oldest_age_s
+        )
     except Refused as exc:
         print(f"lake-writer: refused: {exc}", file=sys.stderr)
         return EXIT_REFUSED

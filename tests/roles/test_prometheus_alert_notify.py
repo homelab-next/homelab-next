@@ -282,6 +282,27 @@ def test_test_mode_sends_one_low_priority_message_and_records_the_outcome(tmp_pa
     assert r.returncode == 1 and "HTTP 500" in r.stderr and TOKEN not in r.stderr
 
 
+def test_self_test_storm_renders_a_60_alert_storm_under_the_cap_and_posts_nothing(
+    tmp_path, env, servers
+):
+    metrics, notify = servers(alerts=[]), servers()
+    script = env(metrics, notify)
+    r = run(script, "--self-test-storm")
+    assert r.returncode == 0 and "storm self-test ok" in r.stdout, r.stderr
+    assert notify.posts == [] and metrics.seen == []  # no post, no query
+    assert not (tmp_path / "state").exists()  # no state, no send record
+    # a cap over the receiver's 4096-byte limit is the LL-606 misconfiguration: refused
+    over = run(env(metrics, notify, prometheus_alert_body_max_bytes=5000), "--self-test-storm")
+    assert over.returncode == 1 and "over the receiver's limit 4096" in over.stderr
+    # a tiny cap still passes (the cut is at a boundary), so the test proves the fit and not the content
+    assert (
+        run(
+            env(metrics, notify, prometheus_alert_body_max_bytes=300), "--self-test-storm"
+        ).returncode
+        == 0
+    )
+
+
 def test_hostile_label_text_cannot_inject_into_a_header(tmp_path, env, servers):
     evil = alert("DiskAlmostFull", summary="x\r\nX-Injected: 1\r\n\r\nbody")
     metrics, notify = servers(alerts=[evil]), servers()

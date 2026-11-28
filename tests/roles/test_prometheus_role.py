@@ -1559,6 +1559,31 @@ def test_the_log_pipeline_rules_page_on_a_stalled_archive_stream_and_a_crash_loo
     assert all("{{ $labels.instance }}" in x["annotations"]["summary"] for x in by.values())
 
 
+def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a_blind_check(
+    tmp_path,
+):
+    r = render(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    by = {
+        x["alert"]: x for g in rules["groups"] if g["name"] == "hnx-lake-writer" for x in g["rules"]
+    }
+    assert sorted(by) == [
+        "LakeHealthExportBlind",
+        "LakeTableMetadataBroken",
+        "LakeWriterBacklogOld",
+    ]
+    # the limit is the writer's own per-table series, so one table's bound never loosens another's
+    lag = by["LakeWriterBacklogOld"]["expr"]
+    assert "oldest_pending_age_seconds > hnx_lake_writer_oldest_pending_limit_seconds" in lag
+    assert by["LakeWriterBacklogOld"]["labels"]["severity"] == "critical"
+    assert by["LakeTableMetadataBroken"]["expr"] == "hnx_lake_table_metadata_ok == 0"
+    # "could not measure" is its own alert, never a pass
+    assert "hnx_lake_writer_measured == 0" in by["LakeHealthExportBlind"]["expr"]
+    assert "export_timestamp_seconds > 3600" in by["LakeHealthExportBlind"]["expr"]
+    assert all("{{ $labels.instance }}" in x["annotations"]["summary"] for x in by.values())
+
+
 # ----------------------------------------------------------------------------- reliability alerts
 
 RELIABILITY_TESTS = """\

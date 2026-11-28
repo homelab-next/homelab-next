@@ -3,10 +3,10 @@
 # hnx-script:
 #   id: lab-checks-probe
 #   kind: tool
-#   purpose: Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record); each exits by the invariants runner's semantics.
+#   purpose: Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record, the alert forwarder's last post); each exits by the invariants runner's semantics.
 #   owner: platform
 #   trigger: [role:lab_checks]
-#   inputs: "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero] | lastrun DIR JOB MAX_AGE_S [--now EPOCH]"
+#   inputs: "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH]"
 #   outputs: one line of evidence on stdout (the reason on a failure)
 #   exit:
 #     "0": the probe held
@@ -110,7 +110,9 @@ def dns_answers(reply: bytes, ident: int = 0x4A5B) -> tuple[int, list[str]]:
     return flags & 0xF, out
 
 
-def dns(resolver: str, name: str, qtype: str, expect: str | None, timeout: float, port: int = 53) -> int:
+def dns(
+    resolver: str, name: str, qtype: str, expect: str | None, timeout: float, port: int = 53
+) -> int:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(timeout)
     try:
@@ -141,6 +143,10 @@ def prom_value(base: str, query: str, empty: str, timeout: float) -> float:
     if not res:
         if empty == "zero":
             return 0.0
+        if (
+            empty == "cant"
+        ):  # the series should exist: its absence means nothing measured it, not that it is fine
+            raise Cant("the query returned no series (nothing is exporting it)")
         raise ValueError("the query returned no series")
     return sum(float(r["value"][1]) for r in res)
 
@@ -183,6 +189,28 @@ def lastrun(dirpath: str, job: str, max_age: int, now: float) -> int:
     return _out(PASS, f"{job}: succeeded {age} s ago")
 
 
+def lastpost(path: str, max_age: int, now: float) -> int:
+    """The alert forwarder's record of its last post to the notify service (``send-status.json``:
+    ``{time, ok, error}``): the last post succeeded and is younger than ``max_age`` seconds. The
+    forwarder posts a heartbeat every few minutes while it works, so a record that stops being
+    renewed is a path that stopped posting; a failed post is recorded as such."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            rec = json.load(f)
+    except FileNotFoundError:
+        return _out(FAIL, f"{path}: no record of a post (the forwarder never posted)")
+    except (OSError, ValueError) as e:
+        raise Cant(f"{path}: unreadable ({type(e).__name__})") from e
+    if not isinstance(rec, dict) or not isinstance(rec.get("ok"), bool):
+        raise Cant(f"{path}: not a send record")
+    age = int(now - _ts(rec.get("time")))
+    if not rec["ok"]:
+        return _out(FAIL, f"last post failed {age} s ago: {str(rec.get('error'))[:200]}")
+    if age > max_age:
+        return _out(FAIL, f"last successful post {age} s ago, over {max_age} s")
+    return _out(PASS, f"last post succeeded {age} s ago")
+
+
 def _ts(v) -> int:
     try:
         return calendar.timegm(time.strptime(v, "%Y-%m-%dT%H:%M:%SZ"))
@@ -216,13 +244,17 @@ def main(argv: list[str]) -> int:
     g.add_argument("--min", type=float)
     g.add_argument("--max", type=float)
     g.add_argument("--eq", type=float)
-    p.add_argument("--empty", choices=["fail", "zero"], default="fail")
+    p.add_argument("--empty", choices=["fail", "zero", "cant"], default="fail")
     p.add_argument("--timeout", type=float, default=15)
     lr = sub.add_parser("lastrun")
     lr.add_argument("dir")
     lr.add_argument("job")
     lr.add_argument("max_age", type=int)
     lr.add_argument("--now", type=float)
+    lp = sub.add_parser("lastpost")
+    lp.add_argument("file")
+    lp.add_argument("max_age", type=int)
+    lp.add_argument("--now", type=float)
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
@@ -238,6 +270,8 @@ def main(argv: list[str]) -> int:
             op = "min" if a.min is not None else "max" if a.max is not None else "eq"
             bound = {"min": a.min, "max": a.max, "eq": a.eq}[op]
             return prom(a.base, a.query, op, bound, a.empty, a.timeout)
+        if a.cmd == "lastpost":
+            return lastpost(a.file, a.max_age, a.now if a.now is not None else time.time())
         return lastrun(a.dir, a.job, a.max_age, a.now if a.now is not None else time.time())
     except Cant as e:
         return _out(CANT, f"cannot measure: {e}")
