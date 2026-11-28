@@ -680,6 +680,7 @@ def test_a_tree_pre_exec_or_stop_service_puts_the_compose_file_in_the_manifest(t
             assert job["stop_service"] is True
 
 
+@pytest.mark.static
 def test_the_script_is_a_program_the_interpreter_can_compile():
     compile(SCRIPT.read_text(), str(SCRIPT), "exec")
     assert sys.version_info >= (3, 8)
