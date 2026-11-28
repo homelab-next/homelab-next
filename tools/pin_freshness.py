@@ -120,6 +120,11 @@ SOURCES: dict[str, tuple[str, str]] = {
         "release parse does not read: compare its tags with the project's release page by hand, "
         "and move only to a release at least 14 days old (playbooks/upgrade.yml)",
     ),
+    "role:openwebui/openwebui_concierge_image": (
+        "none",
+        "the Docker official python image (docker.io/library/python), the same pin as the repository's "
+        "own container images: compare its tags with the release page by hand, within the pinned minor version",
+    ),
     "role:vector/vector_sidecar_image": (
         "none",
         "the Docker official python image (docker.io/library/python), the same pin as the repository's "
@@ -223,6 +228,12 @@ SOURCES: dict[str, tuple[str, str]] = {
         "ggml-org/llama.cpp tags builds bNNNNN, which the github source does not parse, and only "
         "some builds have an image: compare with the server-<backend>-bNNNNN tags of "
         "ghcr.io/ggml-org/llama.cpp by hand",
+    ),
+    "role:strata/strata_image": (
+        "none",
+        "the lab's own build of a Niko1221/Strata release (modules/strata/image): there is no registry "
+        "tag to age, the pin is the manifest digest the operator built; compare the release with "
+        "Niko1221/Strata's releases by hand",
     ),
     "role:dfir_iris/dfir_iris_app_image": ("github", "dfir-iris/iris-web"),
     "role:dfir_iris/dfir_iris_db_image": ("github", "dfir-iris/iris-web"),
@@ -458,6 +469,10 @@ NOTES: dict[str, str] = {
         "version crossed (a changed socket, file or object-store sink option stops the aggregator "
         "at start, and the role validates the configuration with the new image first)"
     ),
+    "role:openwebui/openwebui_concierge_image": (
+        "an image (modules/openwebui): the interpreter the concierge shim runs on; bump the tag and its "
+        "digest together within the pinned minor version (the shim uses the standard library only)"
+    ),
     "role:vector/vector_sidecar_image": (
         "an image (modules/vector): the interpreter the sidecar runs on; bump the tag and its digest "
         "together within the pinned minor version (the sidecar uses the standard library only)"
@@ -494,6 +509,13 @@ NOTES: dict[str, str] = {
         "product.version in modules/llamacpp/module.yml (0.<build>.0), the lab registry's version "
         "and the three other backends' pins in the README; a build at least 14 days old that has "
         "an image for every backend"
+    ),
+    "role:strata/strata_image": (
+        "an image the lab builds (modules/strata/image): rebuild from the new release tag and commit "
+        "(the Dockerfile's STRATA_TAG and STRATA_COMMIT), then move the tag "
+        "<release>-<commit12> and the manifest digest together with product.version in "
+        "modules/strata/module.yml, the lab registry's version and the README's pins; the archive's "
+        "sha256 is the operator's record of the build"
     ),
     "role:ntfy/ntfy_image": (
         "an image (modules/ntfy): bump the tag and its digest together, with product.version in "
