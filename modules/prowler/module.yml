@@ -25,7 +25,7 @@ requires:
   hosts:
     - role: scanner
       kind: vm
-      footprint: {cpu: 1, memory_mb: 2048, disk_gb: 10}
+      footprint: {cpu: 1, memory_mb: 4096, disk_gb: 10}
       guest:
         baselines: [base]
       roles: [role:prowler]

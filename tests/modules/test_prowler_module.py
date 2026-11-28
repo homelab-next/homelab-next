@@ -75,6 +75,17 @@ def test_the_scan_is_weekly_on_the_calendar_never_an_interval():
     assert any(ln.startswith("Persistent=true") for ln in lines)
 
 
+def test_the_scan_unit_memory_cap_is_a_variable_that_fits_the_footprint_slice():
+    """An all-regions scan peaks past 2 GiB (OOM-killed live at a fixed 2G): the unit's MemoryMax is a
+    variable, and its default equals the module's footprint (the slice cap generated from it), so the
+    unit cap never exceeds the slice that contains it."""
+    unit = (ROLE / "templates" / "scan.service.j2").read_text()
+    assert "MemoryMax={{ prowler_memory_max }}" in unit
+    (host,) = [h for h in MANIFEST["requires"]["hosts"] if h["role"] == "scanner"]
+    assert DEFAULTS["prowler_memory_max"] == f"{host['footprint']['memory_mb'] // 1024}G"
+    assert host["footprint"]["memory_mb"] >= 4096
+
+
 def test_the_defaults_hold_no_address_no_account_and_no_lab_name():
     text = (ROLE / "defaults" / "main.yml").read_text()
     code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
