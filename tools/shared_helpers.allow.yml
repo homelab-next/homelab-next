@@ -57,3 +57,6 @@ allow:
   - path: modules/vulnerability-scanner/roles/vulnerability_scanner/files/vs.py
     rule: state
     reason: the scan control is a standalone stdlib script installed on the scanner guest, which has no homelabnext package to import; its record is only the id of the last exported report per scan task (so a report is exported once), not checker state
+  - path: modules/caldera/roles/caldera/files/caldera_tree.py
+    rule: state
+    reason: a standalone stdlib script run on the server's guest, which has no homelabnext package to import; the listing it writes is one immutable manifest inside an export snapshot (key, size, sha256 per file) that the check and restore steps verify, not checker state

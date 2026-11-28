@@ -193,6 +193,24 @@
     },
     {
       "exit": {
+        "0": "done",
+        "2": "a refusal (a key leaving its dataset root, a link, a size or checksum mismatch, an empty listing)"
+      },
+      "id": "caldera-tree",
+      "inputs": "the server's data tree (export), or a snapshot directory (check, restore)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a snapshot directory (files and listing.jsonl), a restored data tree, and a reason on stderr when a snapshot is refused",
+      "owner": "operator",
+      "path": "modules/caldera/roles/caldera/files/caldera_tree.py",
+      "purpose": "Export, check and restore the caldera server's data as an object tree (a listing with a size and sha256 per file).",
+      "status": "active",
+      "trigger": [
+        "role:caldera"
+      ]
+    },
+    {
+      "exit": {
         "0": "plan found no problem, or every table is registered (register) or equals its source and every object its metadata names exists (verify)",
         "1": "a table could not be registered, differs from the source, or a file its metadata names is not in the listing",
         "2": "usage error, an unusable source file, an unknown schema, or zero tables (a vacuous run is an error)"
@@ -1140,13 +1158,13 @@
         "100": "the probe could not measure (bad usage, an unreadable record, the metrics API unreachable)"
       },
       "id": "lab-checks-probe",
-      "inputs": "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH]",
+      "inputs": "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]",
       "kind": "tool",
       "language": "python",
       "outputs": "one line of evidence on stdout (the reason on a failure)",
       "owner": "platform",
       "path": "modules/lab-checks/roles/lab_checks/files/hnx-lab-probe",
-      "purpose": "Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record, the alert forwarder's last post); each exits by the invariants runner's semantics.",
+      "purpose": "Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record, the alert forwarder's last post, a lake table's freshness or statistics coverage through the lake-catalog REST interface); each exits by the invariants runner's semantics.",
       "status": "active",
       "trigger": [
         "role:lab_checks"
