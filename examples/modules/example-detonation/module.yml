@@ -46,6 +46,7 @@ provides:
       adapter: hnx_modules.example_detonation.exposure_management:make
       provisional: true
       reason: the exposure-management slot has no contract or conformance suite yet
+      migration: {formats: [object-tree], export: role:example_detonation, import: role:example_detonation}
 contributes:
   roles:
     - file: roles/example_detonation

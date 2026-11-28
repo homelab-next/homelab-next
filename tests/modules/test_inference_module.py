@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import ipaddress
+import os
 import re
 import shutil
 import subprocess
@@ -44,14 +45,23 @@ ADAPTER = "homelabnext.conform.adapters.inference_server:make"
 
 
 def _find() -> Path:
+    """The provider this file pins: the module the environment names (HNX_INFERENCE_MODULE; default
+    the one provider that runs a published image, i.e. has no image/Dockerfile). The slot has more than one
+    provider; each one's own facts have their own test file."""
     hits = [
         p.parent
         for p in sorted((ROOT / "modules").glob("*/module.yml"))
         if ld.load_yaml(p).get("provides", {}).get("slots", {}).get("inference", {}).get("adapter")
         == ADAPTER
     ]
-    assert len(hits) == 1, hits
-    return hits[0]
+    assert hits, hits
+    prebuilt = [h for h in hits if not (h / "image" / "Dockerfile").is_file()]
+    assert len(prebuilt) == 1, (
+        prebuilt
+    )  # the default provider runs a published image; the lab-built one is named by the environment
+    want = os.environ.get("HNX_INFERENCE_MODULE", prebuilt[0].name)
+    (hit,) = [h for h in hits if h.name == want]
+    return hit
 
 
 MODULE = _find()
@@ -153,6 +163,7 @@ def _check(ov: Path, capsys) -> tuple[int, str]:
 # ----------------------------------------------------------------------------- the public tree
 
 
+@pytest.mark.static
 def test_the_public_tree_loads_clean(capsys):
     code = mcli.main(["check", "--root", str(ROOT)])
     out = capsys.readouterr().out
@@ -161,6 +172,7 @@ def test_the_public_tree_loads_clean(capsys):
     assert out.rstrip().endswith(f"{public} module(s), 0 problem(s)")
 
 
+@pytest.mark.static
 def test_roles_holds_only_the_contributed_role():
     assert sorted(p.name for p in (MODULE / "roles").iterdir()) == [MID]
     assert not any(p.is_symlink() for p in MODULE.rglob("*"))
@@ -200,6 +212,7 @@ def test_the_image_pin_is_the_product_version_a_digest_and_old_enough():
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
 
 
+@pytest.mark.static
 def test_the_readme_lists_each_backends_pinned_image_of_the_same_build():
     defaults = ld.load_yaml(ROLE / "defaults" / "main.yml")
     build = defaults[f"{MID}_image"].split("@")[0].rsplit("-b", 1)[1]
