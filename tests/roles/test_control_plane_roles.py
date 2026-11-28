@@ -919,6 +919,15 @@ def _denied(errs) -> bool:
     return any("Permissions Violation" in e for e in errs)
 
 
+def _server_version(server) -> tuple[int, ...]:
+    """The running nats-server's version, e.g. (2, 15, 3): two behaviours the tests below pin
+    (a republish or a reply subject naming the JetStream API) were closed in 2.15.3."""
+    out = subprocess.run(
+        [str(server), "--version"], capture_output=True, text=True, check=True
+    ).stdout
+    return tuple(int(p) for p in out.split()[-1].lstrip("v").split("."))
+
+
 def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
     """The rendered configuration, run by the real nats-server (CI's external-tools job installs
     the pinned release): the provisioner alone in the bus account, every client in an account of
@@ -1063,6 +1072,7 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
         targets = ("$JS.API.STREAM.DELETE.LAB", "$JS.API.CONSUMER.DELETE.LAB.bridge-x",
                    "$JS.API.STREAM.PURGE.LAB", "lab.homelabnext.agent.job.failed",
                    "lab.homelabnext.decision.returned")  # fmt: skip
+        landed = 0  # the relay's own publishes the server accepted
         for reply in targets:
             sends = [(bridge, nxt, b'{"batch":1,"no_wait":true}'),  # a pull: the delivery or 404
                      (bridge, held[0], b"+WPI"),  # an ack's answer (in progress: still held)
@@ -1072,13 +1082,19 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
                      (relay, "lab.homelabnext.decision.returned", b"{}")]  # its PubAck  # fmt: skip
             for who, subject, body in sends:
                 for _ in range(3):
-                    assert who.publish(subject, body, reply) == [], (subject, reply)
+                    errs = who.publish(subject, body, reply)
+                    # a server before 2.15.3 takes the reply unchecked; from 2.15.3 it refuses the
+                    # publish itself ("Permissions Violation for Publish with Reply of"): either
+                    # way nothing the reply names may happen (asserted below)
+                    assert all("Publish with Reply" in e for e in errs), (subject, reply, errs)
+                    if not errs and who is relay and subject == "lab.homelabnext.decision.returned":
+                        landed += 1
         time.sleep(0.5)  # anything the server would do with them, done
         after = admin.request("$JS.API.STREAM.INFO.LAB", None)
         assert "error" not in after, after  # the stream is there
         assert after["config"]["deny_delete"] and after["config"]["deny_purge"], after
         # only the relay's own publishes landed (its PubAck went nowhere): nothing injected
-        assert after["state"]["messages"] == before + 3 * len(targets), (before, after["state"])
+        assert after["state"]["messages"] == before + landed, (before, landed, after["state"])
         info = admin.request("$JS.API.CONSUMER.INFO.LAB.bridge-x", None)
         assert "error" not in info and "deliver_subject" not in info["config"], info
         dlq = admin.request("$JS.API.STREAM.INFO.LAB_DLQ", None)
@@ -1287,17 +1303,25 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
             assert anyone.publish("tx.a", b"{}") == []
             time.sleep(0.3)
             gone = anyone.request("$JS.API.STREAM.INFO.LAB_DLQ", None)
-            assert gone["error"]["description"] == "stream not found", gone
+            if _server_version(server) < (2, 15, 3):
+                assert gone["error"]["description"] == "stream not found", gone
+            else:  # 2.15.3 no longer takes a republish into $JS.API as a request
+                assert "error" not in gone, gone
             # and why the clients live in accounts of their own: in the stream's account, a
             # pull whose reply is STREAM.DELETE deletes the stream, deny_delete notwithstanding
             # (here the 404 of a durable with nothing to deliver is the server's "request")
             probe = dict(DURABLE, durable="probe", deliver_policy="new")
             assert nj.provision_consumers(Raw2(anyone), stream="LAB", durables=[probe]) == ["probe"]
-            assert anyone.publish("$JS.API.CONSUMER.MSG.NEXT.LAB.probe",
-                                  b'{"batch":1,"no_wait":true}', "$JS.API.STREAM.DELETE.LAB") == []  # fmt: skip
+            errs = anyone.publish("$JS.API.CONSUMER.MSG.NEXT.LAB.probe",
+                                  b'{"batch":1,"no_wait":true}', "$JS.API.STREAM.DELETE.LAB")  # fmt: skip
             time.sleep(0.3)
             gone = anyone.request("$JS.API.STREAM.INFO.LAB", None)
-            assert gone["error"]["description"] == "stream not found", gone
+            if _server_version(server) < (2, 15, 3):
+                assert errs == [], errs
+                assert gone["error"]["description"] == "stream not found", gone
+            else:  # 2.15.3 refuses the publish: the reply subject is permission-checked
+                assert errs and all("Publish with Reply" in e for e in errs), errs
+                assert "error" not in gone, gone
         finally:
             anyone.close()
     finally:
