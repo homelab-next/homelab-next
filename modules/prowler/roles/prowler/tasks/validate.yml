@@ -35,8 +35,8 @@
       - item.check | default('') is match('^[a-z0-9_*]{1,128}\Z')
       - item.resources | default([]) is sequence and item.resources | default([]) is not string
       - item.resources | default([]) | length > 0
-      - item.resources | default([]) | reject('match', '^[^\n\r"\\]{1,256}\Z') | list | length == 0
-      - item.description | default('') is match('^[^\n\r"\\]{10,300}\Z')
+      - item.resources | default([]) | reject('match', '^[^\n\r"\\\\]{1,256}\Z') | list | length == 0
+      - item.description | default('') is match('^[^\n\r"\\\\]{10,300}\Z')
       - item.regions | default(['*']) | reject('match', '^(\*|[a-z]{2}(-[a-z]+)+-[0-9])\Z') | list | length == 0
       - item.review | default('2000-01') is match('^[0-9]{4}-(0[1-9]|1[0-2])\Z')
       - item.review is defined or '.*' not in item.resources
