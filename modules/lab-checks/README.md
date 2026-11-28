@@ -97,7 +97,7 @@ The register criteria the gate was built for use the probes this module ships. T
 | Check | Observable |
 |---|---|
 | failed units | `hnx-lab-probe prom $M 'count(node_systemd_unit_state)' --min 1 --empty cant && hnx-lab-probe prom $M 'count(node_systemd_unit_state{state="failed"} == 1)' --eq 0 --empty zero` (the first half: the series exists, so an exporter that stopped is not "no failed units") |
-| lake writer lag | `hnx-lab-probe prom $M 'min(hnx_lake_writer_measured{check="lag"})' --eq 1 --empty cant && hnx-lab-probe prom $M 'count(hnx_lake_writer_oldest_pending_age_seconds > on(table) hnx_lake_writer_oldest_pending_limit_seconds)' --eq 0 --empty zero` |
+| lake writer lag | `hnx-lab-probe prom $M 'min(hnx_lake_writer_measured{check="lag"})' --eq 1 --empty cant && hnx-lab-probe prom $M 'count(hnx_lake_writer_oldest_pending_age_seconds > hnx_lake_writer_oldest_pending_limit_seconds)' --eq 0 --empty zero` |
 | lake metadata integrity | `hnx-lab-probe prom $M 'min(hnx_lake_writer_measured{check="metadata"})' --eq 1 --empty cant && hnx-lab-probe prom $M 'count(hnx_lake_table_metadata_ok == 0)' --eq 0 --empty zero` |
 | alert path | `hnx-lab-probe lastpost <prometheus state dir>/send-status.json 1200 && /usr/local/libexec/homelabnext/prometheus-alert-notify --self-test-storm` |
 | model servers | `hnx-lab-probe http http://<card0>/health && ... http://<card1>/health && ... http://<front>/health` |
