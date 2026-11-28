@@ -20,7 +20,8 @@ LITERAL = re.compile(
 
 
 def _rendered(lit: str) -> str:
-    return jinja2.Environment().from_string("{{ '" + lit + "' }}").render()
+    # the literal's value as the engine parses it (compile_expression returns the Python value: no output escaping)
+    return jinja2.Environment(autoescape=True).compile_expression("'" + lit + "'")()
 
 
 def _task_files():
