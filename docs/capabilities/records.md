@@ -41,6 +41,12 @@ file taken by check-then-create), one inside the server behind a remote adapter,
 it does not trace.  This clause is the contract either way.  Subject = `RecordsTarget`, which the fake builds from `homelabnext.records` over a
 temporary directory.
 
+**ADR-0040 decision 6 (leave-the-product export).** Adopted additively through
+`conformance.fakes.portable.PortableRecordsTarget`, which exposes the
+`~conformance.protocols.migration.Migratable` shape with the `markdown-tree` format
+(a byte-for-byte copy of the lane layout).  The migration suite's round-trip MUST runs against
+that adapter.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.

@@ -42,6 +42,12 @@ library's `homelabnext.projects.ProjectStore` over a new backend is the short wa
 rules come with it), name it in a target file and run `hnx conform run projects --target
 FILE`.  `close()` with no arguments releases the subject (the harness's teardown).
 
+**ADR-0040 decision 6 (leave-the-product export).** Adopted additively through
+`conformance.fakes.portable.PortableProjectStore`, which exposes the
+`~conformance.protocols.migration.Migratable` shape with the `object-tree` format
+(items as `items/<uid>.json` + `meta.json`).  The migration suite's round-trip MUST runs
+against that adapter.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
