@@ -81,6 +81,7 @@ SOURCES: dict[str, tuple[str, str]] = {
         "moby/moby tags engine releases docker-vX.Y.Z, which the github source does not parse: "
         "compare with its releases page by hand",
     ),
+    "role:prowler/prowler_version": ("pypi", "prowler"),
     "role:caddy/caddy_image": ("github", "caddyserver/caddy"),
     "role:caddy/caddy_lego_version": ("github", "go-acme/lego"),
     "role:caddy_auth_proxy/caddy_auth_proxy_image": ("github", "oauth2-proxy/oauth2-proxy"),
@@ -292,6 +293,78 @@ SOURCES: dict[str, tuple[str, str]] = {
     "role:wazuh_agent/wazuh_agent_version": ("github", "wazuh/wazuh"),
     "terraform:bpg/proxmox": ("github", "bpg/terraform-provider-proxmox"),
     "tool:uv": ("pypi", "uv"),
+    "role:vulnerability_scanner/vulnerability_scanner_gvmd_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_gsad_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_gsa_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_pg_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_pg_migrator_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_ospd_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_scanner_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_redis_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_gpg_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_tools_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_nginx_image": (
+        "none",
+        "a Greenbone Community Edition image pinned by digest from its stable channel tag (registry.community.greenbone.net has no release feed the sources parse): compare with the community containers release notes by hand and move the tag and digest together",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_vt_image": (
+        "none",
+        "a feed-data image (the baseline the first start imports): the weekly feeds job pulls the channel tag, so the digest is only a starting point and has no release to compare",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_notus_image": (
+        "none",
+        "a feed-data image (the baseline the first start imports): the weekly feeds job pulls the channel tag, so the digest is only a starting point and has no release to compare",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_scap_image": (
+        "none",
+        "a feed-data image (the baseline the first start imports): the weekly feeds job pulls the channel tag, so the digest is only a starting point and has no release to compare",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_cert_bund_image": (
+        "none",
+        "a feed-data image (the baseline the first start imports): the weekly feeds job pulls the channel tag, so the digest is only a starting point and has no release to compare",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_dfn_cert_image": (
+        "none",
+        "a feed-data image (the baseline the first start imports): the weekly feeds job pulls the channel tag, so the digest is only a starting point and has no release to compare",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_objects_image": (
+        "none",
+        "a feed-data image (the baseline the first start imports): the weekly feeds job pulls the channel tag, so the digest is only a starting point and has no release to compare",
+    ),
+    "role:vulnerability_scanner/vulnerability_scanner_report_formats_image": (
+        "none",
+        "a feed-data image (the baseline the first start imports): the weekly feeds job pulls the channel tag, so the digest is only a starting point and has no release to compare",
+    ),
 }
 
 # A note shown beside a pin in the report: what else moves with it.
