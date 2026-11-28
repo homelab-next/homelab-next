@@ -1423,6 +1423,7 @@
         "timer:nut_ups/hnx-nut-ups-check",
         "timer:openbao/acme-renew",
         "timer:prometheus/alerts",
+        "timer:prowler/scan",
         "timer:restore_drill/drill",
         "timer:rkhunter/scan",
         "timer:source_census/source-census-run",
@@ -1431,7 +1432,11 @@
         "timer:status_hub/hnx-hub-pull",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",
+        "timer:vector/hnx-vector-liveness",
         "timer:velociraptor_server/cycle",
+        "timer:vulnerability_scanner/export",
+        "timer:vulnerability_scanner/feeds",
+        "timer:vulnerability_scanner/scan",
         "timer:wazuh/hnx-wazuh-liveness"
       ]
     },
@@ -2108,6 +2113,27 @@
     },
     {
       "exit": {
+        "0": "scanned, findings written",
+        "1": "the scan failed or produced no usable report (the previous findings are left as they were)",
+        "2": "refused before any scan (a missing credential, an unsafe path)"
+      },
+      "id": "prowler-export",
+      "inputs": "environment PROWLER_* (scan.env) and the cloud credentials in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (a root-only EnvironmentFile the unit loads)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-prowler-export",
+      "kind": "job",
+      "language": "python",
+      "outputs": "the findings file (JSON lines, replaced whole), last-run.json under the state directory, one line on stdout",
+      "owner": "platform",
+      "path": "modules/prowler/roles/prowler/files/hnx_prowler_export.py",
+      "purpose": "Run the cloud-posture scanner read-only against the account and replace the findings file (one summary line, then one flat line per failing check) the SIEM agent and the log pipeline tail.",
+      "status": "active",
+      "trigger": [
+        "timer:prowler/scan",
+        "role:prowler"
+      ]
+    },
+    {
+      "exit": {
         "0": "decided",
         "2": "unreadable input or an empty default branch"
       },
@@ -2419,6 +2445,26 @@
     },
     {
       "exit": {
+        "0": "the metrics were written (a dead container is a metric, not a failure)",
+        "2": "usage error or an unsafe output path"
+      },
+      "id": "vector-liveness",
+      "inputs": "--compose-file FILE --status-file FILE --out FILE [--owner USER]; runs docker compose ps and docker inspect for the container check",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-vector-liveness",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the metrics file (atomic rename, 0600); one line on stdout with the same numbers",
+      "owner": "platform",
+      "path": "modules/vector/roles/vector/files/hnx_modules/vector/liveness.py",
+      "purpose": "Write the log pipeline's liveness as node-exporter textfile metrics - whether its two containers run, how often they restarted, how old the sidecar's status is and how many rows each route has moved - so a pipeline that is up but delivers nothing is loud.",
+      "status": "active",
+      "trigger": [
+        "timer:vector/hnx-vector-liveness",
+        "role:vector"
+      ]
+    },
+    {
+      "exit": {
         "0": "imported"
       },
       "id": "vector-log-pipeline-adapter",
@@ -2525,6 +2571,29 @@
       "trigger": [
         "timer:velociraptor_server/cycle",
         "role:velociraptor_server"
+      ]
+    },
+    {
+      "exit": {
+        "0": "ok",
+        "1": "a failure",
+        "2": "a usage or configuration error"
+      },
+      "id": "vulnerability-scanner-vs",
+      "inputs": "the VS_CONFIG JSON file and the gvm-tools configuration the role writes; the subcommand on argv",
+      "installs_to": "/usr/local/libexec/hnx-vulnerability-scanner/vs.py",
+      "kind": "job",
+      "language": "python",
+      "outputs": "JSON lines of findings for the log pipeline, one status line or JSON summary on stdout",
+      "owner": "platform",
+      "path": "modules/vulnerability-scanner/roles/vulnerability_scanner/files/vs.py",
+      "purpose": "Drive the lab's authorised vulnerability audit scanner (wait, reconcile, scan, export, feeds, version, status) through its management daemon, and export finished-report findings as JSON lines for the SIEM.",
+      "status": "active",
+      "trigger": [
+        "role:vulnerability_scanner",
+        "timer:vulnerability_scanner/export",
+        "timer:vulnerability_scanner/feeds",
+        "timer:vulnerability_scanner/scan"
       ]
     },
     {
