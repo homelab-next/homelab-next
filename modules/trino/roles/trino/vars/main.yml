@@ -37,3 +37,4 @@ trino_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 trino_maintenance_armed: "{{ (trino_maintenance_enabled | bool) and (trino_maintenance_acknowledged_restore | bool) }}"
 trino_glob_pattern: '^[a-z0-9_*?]{1,128}(\.[a-z0-9_*?]{1,128})?\Z'
 trino_override_keys: [expire, retain_last, orphan_retention, orphan]
+trino_compaction_override_keys: [file_size_threshold, settle_days, lookback_days, max_partitions, recompact_days, timeout, time_column, time_tz]

@@ -3,11 +3,11 @@
 # hnx-script:
 #   id: lake-maintenance
 #   kind: job
-#   purpose: Expire old snapshots and remove orphan files of every lake table through the query engine, and alert when the set of failing steps changes.
+#   purpose: Expire old snapshots, optionally compact settled day-partitions of opted-in tables, and remove orphan files of every lake table through the query engine, and alert when the set of failing steps changes.
 #   owner: platform
 #   trigger: [timer:trino/lake-maintenance, role:trino]
 #   inputs: the query engine's table list (information_schema); the maintenance user's password and the notify token (the service's environment file); the previous state file
-#   outputs: the state file (owner-only) and, when the set of failing steps changes, one alert on the notify channel
+#   outputs: the state file (owner-only; includes the compaction report) and, when the set of failing steps changes, one alert on the notify channel
 #   installs_to: /usr/local/libexec/homelabnext/hnx-lake-maintenance
 #   exit:
 #     "0": every step ran
@@ -22,7 +22,10 @@ Run by the hnx-lake-maintenance timer. For every Iceberg base table the query en
 
   1. ALTER TABLE ... EXECUTE expire_snapshots(retention_threshold => '<expire>', retain_last => <n>,
      clean_expired_metadata => true)       snapshots older than <expire>, always keeping the last <n>
-  2. ALTER TABLE ... EXECUTE remove_orphan_files(retention_threshold => '<orphan>')
+  2. (opt-in, per table) ALTER TABLE ... EXECUTE optimize(file_size_threshold => '<size>') WHERE <the
+     time column covers one whole UTC day>   merge the small files of one SETTLED day-partition (see
+     "Compaction" below); runs only when step 1 succeeded for the table in this run
+  3. ALTER TABLE ... EXECUTE remove_orphan_files(retention_threshold => '<orphan>')
                                            files no snapshot references and older than <orphan>
 
 Guards (RCA of the 2026-11-17 first run on a restored lake):
@@ -45,6 +48,31 @@ Guards (RCA of the 2026-11-17 first run on a restored lake):
     the whole run STOPS (no further table is touched), is marked degraded and alerts. Whether a cancel also
     stops Iceberg's post-commit file cleanup is not proven here: the first armed run must be attended.
 
+Compaction (opt-in: compaction.enabled and the table named in compaction.tables, and the table must also
+pass the allow/skip lists above). The lake writers commit small groups often, so a day-partition collects
+many small data files. For each opted-in table, AFTER its expire_snapshots succeeded and BEFORE its orphan
+removal, one ``optimize`` statement per UTC day, each bounded to that whole day by a range on the
+partition (time) column, so the engine rewrites only partitions fully inside the range:
+
+  * settled days only: a day is eligible only when it is older than today minus ``settle_days`` (at least
+    1), i.e. with the default 1 neither today's nor yesterday's partition is ever named. The check is made
+    again where the statement is built, so a configuration or clock fault cannot name an unsettled day.
+  * bounded: at most ``max_partitions`` statements per table per run, newest settled day first, within
+    ``lookback_days``; a day compacted successfully is not repeated for ``recompact_days`` (state file);
+    and the whole run's compaction stops starting statements once ``budget`` seconds are spent (a statement
+    gets the smaller of its own timeout and what is left of the budget).
+  * a commit conflict with a concurrent writer (the engine's commit-failed / concurrent-update errors) is
+    logged and recorded, compaction of THAT table stops for this run, and it is retried at the next
+    scheduled run: never retried in a loop. Three runs in a row ending in a conflict on the same table are
+    treated as a failure (alert), because a conflict that never clears is not contention.
+  * any other error fails the step ``<schema>.<table>:compact`` (alerted, state-diffed); the query has
+    ended by then, so orphan removal still follows. A query that must be cancelled is cancelled and
+    confirmed gone exactly as for the other procedures, and a query still live stops the whole run.
+  * the result is in the state file under ``compaction`` (per table: the days compacted, the conflict,
+    the failure; run totals and whether the budget ran out), and the summary line.
+Compaction leaves the replaced small files referenced by the previous snapshot until a later
+expire_snapshots drops that snapshot, so the first compaction of a window temporarily holds the data twice.
+
 Why both, and why retain_last is always spelled out. expire_snapshots drops snapshot METADATA and the
 files only those snapshots used; it never removes a file no snapshot references (LL-052), so orphans
 (a writer that died between writing a data file and committing it) need their own call. The engine
@@ -61,6 +89,7 @@ alert path; with --dry-run: the statements, executed nowhere.
 """
 
 import base64
+import datetime
 import fnmatch
 import json
 import os
@@ -80,6 +109,9 @@ STATE = os.path.join(CONFIG["state_dir"], "state.json")
 NAME = re.compile(r"[A-Za-z0-9_]{1,128}\Z")
 _SECRETS = []
 STILL_RUNNING = []  # queries a SIGTERM cancel could not confirm gone
+COMPACTION = {}  # this run's compaction report, written into the state file
+CONFLICT = re.compile(r"commit|conflict|concurrent|metadata changed|optimistic", re.IGNORECASE)
+CONFLICT_STREAK_FAIL = 3  # runs in a row ending in a commit conflict on one table before it is a failure
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -270,6 +302,109 @@ def statements(schema, table):
     return steps
 
 
+def compaction_for(schema, table):
+    """The compaction settings for one table, or None when it is not opted in. The table must be named in
+    compaction.tables (a literal schema.table) and the run's own allow/skip lists must select it."""
+    comp = CONFIG.get("compaction") or {}
+    name = f"{schema}.{table}"
+    if not comp.get("enabled") or name not in comp.get("tables", []) or not selected(schema, table):
+        return None
+    out = {k: comp[k] for k in ("file_size_threshold", "settle_days", "lookback_days", "max_partitions",
+                                "recompact_days", "timeout", "time_column", "time_tz")}
+    out.update(comp.get("overrides", {}).get(name, {}))
+    out["settle_days"] = max(1, int(out["settle_days"]))  # today's partition is never eligible
+    for key in ("lookback_days", "max_partitions", "recompact_days", "timeout"):
+        out[key] = int(out[key])
+    if not (NAME.match(str(out["time_column"])) and re.fullmatch(r"[1-9][0-9]{0,5}(KB|MB|GB)",
+                                                                str(out["file_size_threshold"]))):
+        return None  # not safe to put in a statement
+    return out
+
+
+def _utc_today():
+    """Today in UTC; the ``today`` setting (never rendered by the role, set only by a test) fixes the clock."""
+    if CONFIG.get("today"):
+        return datetime.date.fromisoformat(CONFIG["today"])
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def compaction_sql(schema, table, cfg, day, today):
+    """The optimize statement for ONE whole UTC day. Refuses a day that is not settled: the partition the
+    writers are filling is never named, whatever the configuration or the clock say."""
+    if day > today - datetime.timedelta(days=cfg["settle_days"] + 1):
+        raise ValueError(f"{day} is not a settled day (today is {today})")
+    col, tz = f'"{cfg["time_column"]}"', " UTC" if cfg["time_tz"] else ""
+    lo, hi = f"{day.isoformat()} 00:00:00{tz}", f"{(day + datetime.timedelta(days=1)).isoformat()} 00:00:00{tz}"
+    return (f'ALTER TABLE {CONFIG["catalog"]}."{schema}"."{table}" EXECUTE optimize('
+            f"file_size_threshold => '{cfg['file_size_threshold']}') "
+            f"WHERE {col} >= TIMESTAMP '{lo}' AND {col} < TIMESTAMP '{hi}'")
+
+
+def compaction_days(cfg, done, today):
+    """The days to compact this run, newest settled first: inside the lookback window, not compacted
+    successfully within recompact_days, at most max_partitions of them."""
+    newest = today - datetime.timedelta(days=cfg["settle_days"] + 1)
+    out = []
+    for back in range(cfg["lookback_days"]):
+        day = newest - datetime.timedelta(days=back)
+        last = done.get(day.isoformat())
+        if last and (today - datetime.date.fromisoformat(last[:10])).days < cfg["recompact_days"]:
+            continue
+        out.append(day)
+    return out[: cfg["max_partitions"]]
+
+
+def compact_table(opener, schema, table, cfg, state, dry, failed, skipped):
+    """Compact one table's settled day-partitions; record the outcome in COMPACTION and the state."""
+    name, today = f"{schema}.{table}", _utc_today()
+    done = state.setdefault("compacted", {}).setdefault(name, {})
+    streaks = state.setdefault("compaction_conflicts", {})
+    days = compaction_days(cfg, done, today)
+    entry = COMPACTION["tables"][name] = {"compacted": [], "conflict": None, "failed": None,
+                                          "pending": len(days)}
+    for day in days:
+        sql = compaction_sql(schema, table, cfg, day, today)
+        if dry:
+            print(sql)
+            continue
+        left = COMPACTION["deadline"] - time.monotonic()
+        if left < 60:
+            COMPACTION["budget_exhausted"] = True
+            skipped[f"{name}:compact"] = f"compaction budget spent; {entry['pending']} day(s) left for the next run"
+            return
+        limit = min(cfg["timeout"], int(left))
+        try:
+            run_sql(opener, sql, limit)
+        except EngineError as exc:
+            msg = str(exc)
+            if msg.startswith("no result within") and limit < cfg["timeout"]:
+                COMPACTION["budget_exhausted"] = True  # cut short by the run's budget, not a defect
+                skipped[f"{name}:compact"] = f"compaction budget spent during {day}; retried next run"
+                return
+            if CONFLICT.search(msg):
+                streaks[name] = int(streaks.get(name, 0)) + 1
+                entry["conflict"] = f"{day}: {msg}"
+                COMPACTION["conflicts"] += 1
+                print(f"{name}: compact {day} conflicted with a concurrent commit: {msg}; "
+                      "skipped until the next run", file=sys.stderr)
+                if streaks[name] >= CONFLICT_STREAK_FAIL:
+                    failed[f"{name}:compact"] = (f"commit conflict on {streaks[name]} runs in a row: " + msg)[:300]
+                else:
+                    skipped[f"{name}:compact"] = f"commit conflict on {day}; retried next run"
+                return
+            entry["failed"] = f"{day}: {msg}"
+            failed[f"{name}:compact"] = f"{day}: {msg}"[:300]
+            print(f"{name}: compact {day} failed: {msg}", file=sys.stderr)
+            return
+        done[day.isoformat()] = _now()
+        entry["compacted"].append(day.isoformat())
+        entry["pending"] -= 1
+        COMPACTION["partitions"] += 1
+    streaks.pop(name, None)
+    for old in [d for d in done if (today - datetime.date.fromisoformat(d)).days > cfg["lookback_days"] + 30]:
+        del done[old]  # forget days far outside the window
+
+
 def _send(title, body, priority):
     host = os.uname().nodename
     headers = {"Title": f"{host}: {title}", "Priority": str(priority), "Tags": "homelabnext,lake-maintenance",
@@ -339,13 +474,18 @@ def _now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _compaction_report():
+    """The run's compaction result for the state file (the deadline is internal and left out)."""
+    return {k: v for k, v in COMPACTION.items() if k != "deadline"}
+
+
 def _stopped(state, failed, skipped, unfinished, total, code, what):
     """End the run early (SIGTERM, or a cancelled query still live): record, alert once, exit."""
     failed["run:terminated" if code == 143 else "run:aborted"] = (
         what + ("; unfinished: " + ", ".join(unfinished) if unfinished else ""))[:300]
     print(what + "; unfinished: " + ", ".join(unfinished), file=sys.stderr)
     state.update({"time": _now(), "tables": total, "failed": failed, "skipped": skipped, "degraded": True,
-                  "terminated": code == 143, "unfinished": unfinished})
+                  "terminated": code == 143, "unfinished": unfinished, "compaction": _compaction_report()})
     state["alerted"] = report(failed, total, state)
     save_state(state)
     return code
@@ -360,6 +500,10 @@ def main(argv):
     opener = _opener()
     state = load_state()
     failed, skipped, done, todo = {}, {}, [], []
+    COMPACTION.clear()
+    COMPACTION.update({"enabled": bool((CONFIG.get("compaction") or {}).get("enabled")), "tables": {},
+                       "partitions": 0, "conflicts": 0, "budget_exhausted": False,
+                       "deadline": time.monotonic() + float((CONFIG.get("compaction") or {}).get("budget", 1800))})
     try:
         found = tables(opener)
     except EngineError as exc:
@@ -405,6 +549,9 @@ def main(argv):
             for step, sql, timeout in statements(schema, table):
                 if dry:
                     print(sql)
+                    ccfg = compaction_for(schema, table) if step == "expire_snapshots" else None
+                    if ccfg:
+                        compact_table(opener, schema, table, ccfg, state, True, failed, skipped)
                     continue
                 if step == "remove_orphan_files" and not expired:
                     skipped[f"{name}:{step}"] = "expire_snapshots did not succeed in this run"
@@ -417,6 +564,12 @@ def main(argv):
                     print(f"{name}: {step} failed: {exc}", file=sys.stderr)
                     if step == "expire_snapshots":
                         expired = False
+                if step == "expire_snapshots":
+                    ccfg = compaction_for(schema, table)
+                    if ccfg and not expired:
+                        skipped[f"{name}:compact"] = "expire_snapshots did not succeed in this run"
+                    elif ccfg:
+                        compact_table(opener, schema, table, ccfg, state, dry, failed, skipped)
             done.append(name)
     except StillRunning as exc:
         unfinished = [f"{s}.{t}" for s, t in todo if f"{s}.{t}" not in done]
@@ -431,10 +584,13 @@ def main(argv):
         return 0
     degraded = any(k.endswith(":preflight") for k in failed)
     state.update({"time": _now(), "tables": len(found), "failed": failed, "skipped": skipped,
-                  "degraded": degraded, "terminated": False, "unfinished": []})
+                  "degraded": degraded, "terminated": False, "unfinished": [],
+                  "compaction": _compaction_report()})
     state["alerted"] = report(failed, len(found), state)
     save_state(state)
     print(f"{len(found)} table(s), {len(failed)} failing step(s), {len(skipped)} skipped"
+          + (f", compaction: {COMPACTION['partitions']} day(s) compacted, {COMPACTION['conflicts']} conflict(s)"
+             + (", budget spent" if COMPACTION["budget_exhausted"] else "") if COMPACTION["enabled"] else "")
           + (", DEGRADED" if degraded else ""))
     if any(not k.endswith(":preflight") for k in failed):
         return 1
