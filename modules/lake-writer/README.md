@@ -127,6 +127,8 @@ retention above keeps it small.
 
 ## Hooks
 
+**raw_archive dedupe window (2026-11-28).** `raw_archive.v1.json` sets `x-lake.dedupe_window_hours: 48`: a write looks for a row's `uid` only among rows within 48 hours of its batch's time range (homelabnext/lake/README.md, "Content-key lookup"), instead of the whole table, so the cost of a write stays flat as the archive grows. The accepted cost: an event redelivered more than 48 hours after its first copy is stored twice (an event without a parseable time takes its receive time, which the uid does not include). The in-statement guard still prevents a duplicate within a write.
+
 | Hook | What it checks or does |
 |---|---|
 | `readiness` (the module's preflight) | systemd, the inputs, every secret in its form (a missing one is named), the three services' registry rows, the runtime release importing the lake library and clients |
