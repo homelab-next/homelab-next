@@ -9,11 +9,10 @@ gateway refuses a caller that carries no session), from the endpoint the registr
 
 from __future__ import annotations
 
-import urllib.error
-import urllib.request
 from typing import Any
 
 from homelabnext.conform.adapters._env import resolve
+from homelabnext.conform.adapters._status_probe import StatusProbe
 
 __all__ = ["ExposureManagementProbe", "make"]
 
@@ -21,20 +20,7 @@ __all__ = ["ExposureManagementProbe", "make"]
 _REFUSED = frozenset({400, 401, 403, 404, 405})
 
 
-class ExposureManagementProbe:
-    def __init__(self, base_url: str, timeout: float = 10.0) -> None:
-        self._base = base_url.rstrip("/")
-        self._timeout = timeout
-
-    def _status(self, path: str) -> int:
-        try:
-            with urllib.request.urlopen(
-                urllib.request.Request(self._base + path, method="GET"), timeout=self._timeout
-            ) as r:
-                return int(r.status)
-        except urllib.error.HTTPError as e:
-            return int(e.code)
-
+class ExposureManagementProbe(StatusProbe):
     def health(self) -> bool:
         return self._status("/") == 200
 
