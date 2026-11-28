@@ -54,3 +54,6 @@ allow:
   - path: ansible/roles/compose_app/files/hnx-export-run.py
     rule: lake
     reason: standalone stdlib script on guests with no homelabnext package; copies applications' own local SQLite files via the backup API for the export, not the shared lake
+  - path: modules/vulnerability-scanner/roles/vulnerability_scanner/files/vs.py
+    rule: state
+    reason: the scan control is a standalone stdlib script installed on the scanner guest, which has no homelabnext package to import; its record is only the id of the last exported report per scan task (so a report is exported once), not checker state
