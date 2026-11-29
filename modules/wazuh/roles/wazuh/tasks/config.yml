@@ -127,4 +127,5 @@
   ansible.builtin.set_fact:
     wazuh_restart_services: >-
       {{ (wazuh_cfg_files.results | selectattr('changed') | map(attribute='item.svc') | list
-          + (['manager'] if wazuh_authd_file is changed else [])) | unique | list }}
+          + (['manager'] if wazuh_authd_file is changed else [])
+          + (['manager'] if wazuh_enrollment_san_file is changed else [])) | unique | list }}

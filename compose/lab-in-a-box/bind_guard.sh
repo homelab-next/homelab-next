@@ -41,6 +41,8 @@
 #    for `config --environment` (a recent Compose v2 has it), no python3, or config fails) the
 #    guard exits 3: it never passes a configuration it has not seen. `lab_bind_guard_pass1` runs
 #    the first pass alone.
+# 3. Off loopback, no volume that keeps a credential (the object store's key, Uptime Kuma's admin,
+#    the database's superuser) may exist from an earlier run: exit 4, `make lab-down` first.
 
 LAB_GUARD_DIR="${LAB_GUARD_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 
@@ -120,7 +122,50 @@ _lab_is_loopback() {
 
 lab_bind_guard() {
   lab_bind_guard_pass1 || return $?
-  _lab_resolved_guard
+  _lab_resolved_guard || return $?
+  _lab_kept_volumes_guard
+}
+
+# Three services take their credential once, on a fresh volume, and keep it after .env changes
+# (the object store's key, Uptime Kuma's admin, the database's superuser), so a volume kept from an
+# earlier run still accepts that run's credentials, the public .env.example placeholders included.
+# Off loopback a kept volume of those is refused; `make lab-down` (down -v) first. Status 4.
+_LAB_CREDENTIAL_VOLUMES="object-store-meta uptime-data postgres-data"
+_lab_kept_volumes_guard() {
+  local bind vol kept="" existing
+  bind=$(_lab_effective LAB_BIND)
+  _lab_is_loopback "$bind" && return 0
+  command -v docker >/dev/null 2>&1 || return 0
+  existing=$(docker volume ls -q 2>/dev/null) || return 0
+  for vol in $_LAB_CREDENTIAL_VOLUMES; do
+    case $'\n'"$existing"$'\n' in
+      *$'\n'"hnx-lab_$vol"$'\n'*) kept="$kept hnx-lab_$vol" ;;
+    esac
+  done
+  if [ -n "$kept" ]; then
+    echo "lab-in-a-box: refusing LAB_BIND=$bind: these volumes from an earlier run keep the" \
+      "credentials they were created with (possibly the public .env.example placeholders):$kept." \
+      "Run make lab-down (docker compose down -v) first." >&2
+    return 4
+  fi
+  return 0
+}
+
+# Export every variable of .env.example and .env, each with the value the guard judged
+# (_lab_effective: the environment, then .env, then .env.example). For a script that runs after
+# the guard: it must not run the files as bash (`LAB_X=1;LAB_BIND=0.0.0.0` or a token holding a `;`
+# reads differently there than in compose's parser, and the exported value beats --env-file).
+lab_export_effective_env() {
+  local file line key
+  for file in "$LAB_GUARD_DIR/.env.example" "$LAB_GUARD_DIR/.env"; do
+    [ -f "$file" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      line=${line%$'\r'}
+      [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
+      key=${BASH_REMATCH[1]}
+      export "$key=$(_lab_effective "$key")"
+    done <"$file"
+  done
 }
 
 # pass 1 alone (no docker): the dotenv syntax, then the values as written; 0 or 4

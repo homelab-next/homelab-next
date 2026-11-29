@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the reference and the file
+  ansible.builtin.assert:
+    that:
+      - siem_enrollment_ca_ref is match('^secret:[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*\Z')
+      - siem_enrollment_ca_file is match('^(/[A-Za-z0-9._-]+){2,}\Z')
+    fail_msg: "siem_enrollment_ca: a secret:<name> reference and an absolute canonical file path"

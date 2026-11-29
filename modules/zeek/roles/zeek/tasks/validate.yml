@@ -23,7 +23,7 @@
     fail_msg: >-
       zeek: a registry id, one or more capture interfaces each with a distinct slug and a Linux
       interface name of at most 15 characters, a base image pinned by tag and digest, packages named
-      owner/repo/package each pinned to a release tag or commit, a stats interval of 10 to 3600
+      owner/repo/package each pinned to a full 40-hex commit, a stats interval of 10 to 3600
       seconds, a stats age bound longer than the interval, a drop bound above 0 and at most 1, a
       container memory limit like 2g, a logrotate size like 2G and absolute canonical paths
   tags: [health, backup, restore, export, upgrade, readiness]

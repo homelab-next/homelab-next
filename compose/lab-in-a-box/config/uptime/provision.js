@@ -80,10 +80,22 @@ function pageExists(pages, slug) {
 // kuma: { call(event, ...args) -> Promise<answer>, lists() -> Promise<{monitors, pages}> (what
 // Kuma sent after the login), waitBeats(ids) -> Promise }.
 async function provision(kuma, o) {
-    if (await kuma.call("needSetup")) {
+    const claimed = !(await kuma.call("needSetup"));
+    if (!claimed) {
         must(await kuma.call("setup", o.username, o.password), "setup");
     }
-    must(await kuma.call("login", { username: o.username, password: o.password, token: "" }), "login");
+    const login = await kuma.call("login", { username: o.username, password: o.password, token: "" });
+    if (claimed && (!login || login.ok === false)) {
+        // Fail closed.  Kuma lets anyone who reaches its port create the admin until the first
+        // setup, and that port is published before this runs: an account that exists but does
+        // not take the configured password was created by someone else (or a kept volume holds
+        // another password).  Either way nothing is provisioned and this container never
+        // turns healthy, so `up --wait` fails.
+        throw new Error("the admin account already exists and does not accept the configured " +
+            "password: it may have been claimed by another client before provisioning; " +
+            "refusing to provision (remove the uptime-data volume and start again)");
+    }
+    must(login, "login");
     const { monitors, pages } = await kuma.lists();
     const ids = {};
     const created = [];

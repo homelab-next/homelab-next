@@ -1925,3 +1925,17 @@ def test_a_target_is_matched_whole(tmp_path, target):
     with pytest.raises(InvalidArguments) as info:
         svc.call("profile:reader", "service.status", {}, target=target)
     assert info.value.reason == "invalid-target"
+
+
+def test_a_lone_surrogate_in_a_request_id_is_still_audited_as_a_refusal(tmp_path):
+    """F39: the not-owner record carried the raw id; encoding it raised, so the refusal was
+    neither audited nor counted by the limiter."""
+    svc = _svc(tmp_path)
+    bad = json.loads('"\\ud800"')
+    with pytest.raises(Denied):
+        svc.status(AGENT, bad)
+    refused = [d for d in _audit_ok(svc) if d.get("outcome") == "denied"]
+    assert refused and "ud800" in refused[-1]["request_id"]
+    from homelabnext.broker.state import _dumps
+
+    assert json.loads(_dumps({"x": bad}))["x"] == bad  # no record can be made unwritable

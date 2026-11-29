@@ -26,6 +26,7 @@ import hashlib
 import os
 import pwd
 import stat
+import time
 
 from ansible.module_utils.basic import AnsibleModule
 
@@ -51,6 +52,10 @@ description:
     Strays are found by the same walk; if there are any, no file is touched and the directories
     stay closed, else files become 0640 (0750 if executable) and directories 0750. A link is
     never followed, chowned or chmodded. Implies I(walk). In check mode nothing is changed.
+  - Before it takes a file, it refuses while any process holds a listed file open for writing (or
+    has a writable shared mapping of it): a write descriptor survives fchown/fchmod, so bytes
+    could change after the hash check. Run it once the trainer processes have stopped.
+    The scan reads /proc, so it is complete only as root (the role runs it with become).
   - Read-only without I(lock); supports check mode.
 options:
   dir:
@@ -76,6 +81,13 @@ options:
       run); a walk refuses every other regular file. Default: the paths of I(files).
     type: list
     elements: str
+  wait_s:
+    description: >-
+      With I(lock): seconds to wait (polling once a second) for every process that holds a listed
+      file open for writing, or a writable shared mapping of it, to let go. If any still does, the
+      entry is not taken (C(holders) names them) and the directories stay closed.
+    type: int
+    default: 0
   lock:
     description: Take ownership of the entry as described above (needs I(owner) and I(group)).
     type: bool
@@ -112,6 +124,13 @@ strays:
     With walk or lock, what the entry holds besides its listed regular files and their
     directories, each "<path> (<why>)", sorted; empty when the entry directory is absent.
   returned: when walk or lock is true
+  type: list
+  elements: str
+holders:
+  description: >-
+    With lock: the processes still holding a listed file open for writing, each
+    "pid N (<command>): <path>"; when not empty nothing was taken.
+  returned: when lock is true
   type: list
   elements: str
 """
@@ -263,6 +282,60 @@ def _open_at(name: str, flags: int, dir_fd: int, seen: os.stat_result) -> int | 
     return None
 
 
+def _proc_ids() -> list[str]:
+    return [n for n in os.listdir("/proc") if n.isdigit()] if os.path.isdir("/proc") else []
+
+
+def writers_of(files: dict[tuple[int, int], str]) -> list[str]:
+    """Processes (other than this one) with a write descriptor or a writable shared mapping of one
+    of ``files`` (``{(st_dev, st_ino): relative path}``). A read-only holder (an engine serving the
+    export) is not a writer and is never reported."""
+    out: list[str] = []
+    me = str(os.getpid())
+    majors = {(os.major(d), os.minor(d)): (d, i) for d, i in files}
+    for pid in _proc_ids():
+        if pid == me:
+            continue
+        found: set[str] = set()
+        try:
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            fds = []  # gone, or not ours to read (only root sees every process)
+        for fd in fds:
+            try:
+                st = os.stat(f"/proc/{pid}/fd/{fd}")
+                if (st.st_dev, st.st_ino) not in files:
+                    continue
+                with open(f"/proc/{pid}/fdinfo/{fd}", encoding="ascii") as fh:
+                    flags = next(
+                        int(line.split()[1], 8) for line in fh if line.startswith("flags:")
+                    )
+            except (OSError, StopIteration, ValueError):
+                continue
+            if flags & os.O_ACCMODE:
+                found.add(files[(st.st_dev, st.st_ino)])
+        try:
+            with open(f"/proc/{pid}/maps", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    parts = line.split()
+                    if len(parts) < 5 or parts[1][1:2] != "w" or parts[1][3:4] != "s":
+                        continue
+                    maj, _, mnr = parts[3].partition(":")
+                    key = majors.get((int(maj, 16), int(mnr, 16)))
+                    if key and (key[0], int(parts[4])) in files:
+                        found.add(files[(key[0], int(parts[4]))])
+        except (OSError, ValueError):
+            pass
+        if found:
+            try:
+                with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as fh:
+                    comm = fh.read().strip()
+            except OSError:
+                comm = "?"
+            out.extend(f"pid {pid} ({comm}): {rel}" for rel in sorted(found))
+    return out
+
+
 def lock_entry(
     directory: str,
     files: list[dict],
@@ -271,6 +344,8 @@ def lock_entry(
     *,
     listed: list[str] | None = None,
     apply: bool = True,
+    wait_s: int = 0,
+    holders: list[str] | None = None,
 ) -> tuple[list[str], bool]:
     """Take ``directory`` for ``uid``:``gid`` by descriptor, refusing what ``walk_entry`` refuses.
 
@@ -285,6 +360,12 @@ def lock_entry(
     file is refused whether or not ``fs.protected_hardlinks`` is set).  With any stray no file is
     changed and the directories stay closed (0700, the store's): an operator removes what does not
     belong.  ``apply=False`` (check mode) changes nothing.
+
+    A write descriptor (or writable shared mapping) a process already holds survives the
+    ownership change, so once the directories are closed (nothing new can be opened by name) the
+    listed files are checked for such holders, waiting up to ``wait_s`` seconds for them to let
+    go.  Any left are appended to ``holders`` and no file is changed (the directories stay
+    closed): the export is taken only after the trainer processes have stopped.
     """
     wanted = _listed(files, listed)
     try:
@@ -344,6 +425,17 @@ def lock_entry(
         visit(top, "")
         if strays:
             return sorted(strays), changed
+        ids = {(st.st_dev, st.st_ino): rel for _, _, rel, st in regular}
+        deadline = time.monotonic() + max(0, wait_s)
+        while True:
+            held = writers_of(ids)
+            if not held or time.monotonic() >= deadline:
+                break
+            time.sleep(1)
+        if held:
+            if holders is not None:
+                holders.extend(held)
+            return [], changed
         for fd, name, rel, st in regular:
             ffd = _open_at(name, FILE_FLAGS, fd, st)
             if ffd is None:
@@ -375,6 +467,7 @@ def main() -> None:
             "walk": {"type": "bool", "default": False},
             "listed": {"type": "list", "elements": "str"},
             "lock": {"type": "bool", "default": False},
+            "wait_s": {"type": "int", "default": 0},
             "owner": {"type": "str"},
             "group": {"type": "str"},
         },
@@ -386,6 +479,7 @@ def main() -> None:
     if bad:
         module.fail_json(msg=f"model_store_files: a file without a path: {bad[0]!r}")
     changed, extra = False, {}
+    holders: list[str] = []
     try:
         if p["lock"]:
             try:
@@ -393,9 +487,16 @@ def main() -> None:
             except KeyError as exc:
                 module.fail_json(msg=f"model_store_files: no such account or group: {exc}")
             strays, changed = lock_entry(
-                p["dir"], p["files"], uid, gid, listed=p["listed"], apply=not module.check_mode
+                p["dir"],
+                p["files"],
+                uid,
+                gid,
+                listed=p["listed"],
+                apply=not module.check_mode,
+                wait_s=p["wait_s"],
+                holders=holders,
             )
-            extra = {"strays": strays}
+            extra = {"strays": strays, "holders": holders}
         elif p["walk"]:
             extra = {"strays": walk_entry(p["dir"], p["files"], p["listed"])}
         results = read_entry(p["dir"], p["files"], p["checksum"])

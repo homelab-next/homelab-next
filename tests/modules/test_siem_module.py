@@ -173,7 +173,10 @@ def test_the_secrets_are_the_five_the_role_reads_and_nothing_else():
     )
     assert refs == declared
     text = "".join(p.read_text() for p in MODULE.rglob("*.yml"))
-    assert sorted(set(re.findall(r"secret:[a-z0-9/_.-]+", text))) == declared
+    # the manager's root CA (public certificate) is published by the operator for the agents' control to
+    # read; the module names it in prose but holds no credential for it, so it is not a declared secret
+    named = set(re.findall(r"secret:[a-z0-9/_.-]+", text))
+    assert sorted(n for n in named if not n.endswith("/enrollment-ca")) == declared
 
 
 @pytest.mark.static
@@ -360,6 +363,13 @@ def test_validation_refuses_bad_inputs_by_name():
     ):
         assert P + key in text, key
     assert f"{P}bind != '0.0.0.0'" in text
+
+
+def test_the_alert_hook_url_must_be_https():
+    """The hook URL carries the intake's bearer token; the intake's edge serves the TLS (F8)."""
+    pattern = yaml.safe_load(role_text("vars", "main.yml"))[P + "url_pattern"]
+    assert re.match(pattern, "https://intake.example.internal/v1/alerts")
+    assert not re.match(pattern, "http://intake.example.internal/v1/alerts")
 
 
 def test_the_dashboard_has_no_demo_credential_and_reads_its_password_from_the_secret_env():

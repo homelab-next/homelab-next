@@ -10,8 +10,8 @@ site names answers 404).  Only the routing table is the contract's: each ``add_r
 ``handle`` on a ``path <prefix> <prefix>/*`` matcher, the longest prefix written first (Caddy
 runs the first ``handle`` that matches), and an ``auth=True`` route imports the snippet.
 
-Never the lab's edge: the adapter starts its own ``caddy run`` (admin API on a free loopback
-port, its own temporary ``HOME``/``XDG_*`` directories) and loads each new configuration through
+Never the lab's edge: the adapter starts its own ``caddy run`` (admin API on a Unix socket in
+its own 0700 temporary directory, its own temporary ``HOME``/``XDG_*`` directories) and loads each new configuration through
 that admin API.  The binary is ``$HNX_CADDY`` (``caddy_env`` names another variable), else
 ``caddy`` on ``PATH``; to prove the lab's pin, copy the binary out of the module's pinned image
 (``docker cp``) or use the release CI installs.
@@ -48,8 +48,9 @@ not):
   outside a site's allowed groups (the stand-in answers 200 or 401 only), and the sites as the
   generator renders them for a registry (the routes are the contract's; the snippet and strips
   are the generator's own code). The module's tests adapt the generated sites with Caddy.
-* Its admin API is on loopback without authentication, on a port picked free just before Caddy
-  binds it (a race with another local process is possible, and fails the run, never passes it).
+* Its admin API is a Unix socket (mode 0600) inside the adapter's own 0700 temporary directory:
+  another local user cannot reach it, so cannot ``POST /load`` a configuration that serves the
+  operator's files.  (The first version put it on a loopback TCP port, open to every local process.)
 """
 
 from __future__ import annotations
@@ -63,8 +64,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -182,7 +181,7 @@ class CaddyEdge:
         # Caddy's ports are picked when it starts (_load), after the stand-ins have bound theirs:
         # a port picked earlier and released could be handed to a stand-in bound after it
         self._port = 0
-        self._admin = 0
+        self._admin = 0  # unused: the admin API is a socket (kept for the instance layout)
 
     def __repr__(self) -> str:
         return f"CaddyEdge({self._caddy!r}, port={self._port})"
@@ -286,7 +285,7 @@ class CaddyEdge:
         strip = IDENTITY_HEADERS.strip_lines("\t") + f"\timport {FOREIGN_STRIP_SNIPPET}\n"
         parts = [
             "{\n"
-            f"\tadmin {_LOOPBACK}:{self._admin}\n"
+            f"\tadmin unix//{self._admin_socket()}|0600\n"
             f"\thttp_port {self._port}\n"
             "\tauto_https off\n"
             "\tpersist_config off\n"
@@ -315,6 +314,37 @@ class CaddyEdge:
             parts.append(f"http://{host}:{self._port} {{\n{''.join(body)}}}\n")
         return "\n".join(parts)
 
+    def _admin_socket(self) -> str:
+        return str(Path(self._tmp.name) / "admin.sock")
+
+    def _post_load(self, text: str) -> None:
+        """``POST /load`` over the admin Unix socket; RuntimeError when Caddy refuses it."""
+
+        class _Unix(http.client.HTTPConnection):
+            def __init__(self, path: str):
+                super().__init__("localhost", timeout=_TIMEOUT)
+                self._path = path
+
+            def connect(self) -> None:
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.settimeout(_TIMEOUT)
+                self.sock.connect(self._path)
+
+        conn = _Unix(self._admin_socket())
+        try:
+            conn.request(
+                "POST",
+                "/load",
+                body=text.encode("utf-8"),
+                headers={"Content-Type": "text/caddyfile"},
+            )
+            resp = conn.getresponse()
+            body = read_bounded(resp)
+            if resp.status >= 400:
+                raise RuntimeError(f"caddy refused the configuration: {body!r}")
+        finally:
+            conn.close()
+
     def _env(self) -> dict[str, str]:
         base = Path(self._tmp.name)
         env = {k: os.environ[k] for k in ("PATH", "LANG") if k in os.environ}
@@ -326,12 +356,10 @@ class CaddyEdge:
     def _load(self) -> None:
         if self._proc is None:
             taken = {s.port for s in [*self._servers.values(), self._auth_server]}
-            ports: list[int] = []
-            while len(ports) < 2:
-                p = _free_port()
-                if p not in taken and p not in ports:
-                    ports.append(p)
-            self._port, self._admin = ports
+            port = _free_port()
+            while port in taken:
+                port = _free_port()
+            self._port = port
         text = self.caddyfile()
         path = Path(self._tmp.name) / "Caddyfile"
         path.write_text(text, encoding="utf-8")
@@ -346,18 +374,7 @@ class CaddyEdge:
             log.close()
             self._wait_ready()
         else:
-            req = urllib.request.Request(
-                f"http://{_LOOPBACK}:{self._admin}/load",
-                data=text.encode("utf-8"),
-                headers={"Content-Type": "text/caddyfile"},
-                method="POST",
-            )
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            try:
-                with opener.open(req, timeout=_TIMEOUT) as r:
-                    read_bounded(r)
-            except urllib.error.HTTPError as e:
-                raise RuntimeError(f"caddy refused the configuration: {read_bounded(e)!r}") from e
+            self._post_load(text)
         self._dirty = False
 
     def _wait_ready(self, clock: Callable[[], float] = time.monotonic) -> None:

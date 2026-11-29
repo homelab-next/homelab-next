@@ -26,7 +26,10 @@ lake_writer_ca_file: "{{ lake_writer_config_dir }}/lake-ca.pem"
 lake_writer_schema_dir: "{{ lake_writer_config_dir }}/schemas"
 lake_writer_health_service_unit: "hnx-{{ lake_writer_logical_id }}-health.service"
 lake_writer_health_timer_unit: "hnx-{{ lake_writer_logical_id }}-health.timer"
-lake_writer_oldest_overrides_text: "{% for t, s in (lake_writer_max_oldest_age_overrides | dictsort) %}{{ t }}={{ s | int }}{{ ',' if not loop.last else '' }}{% endfor %}"
+# A filter chain, not a {% for %} block: a template that renders nothing from a loop is None under Ansible 2.19+,
+# and as an environment value None reaches the tool as the text "None" (the empty default broke ensure-tables).
+lake_writer_oldest_overrides_text: "{{ lake_writer_max_oldest_age_overrides | dictsort | map('first')
+  | zip(lake_writer_max_oldest_age_overrides | dictsort | map('last') | map('int')) | map('join', '=') | join(',') }}"
 lake_writer_state_dir: "{{ lake_writer_data_root }}/state"
 lake_writer_export_dir: "{{ lake_writer_data_root }}/export"
 # one template service and one template timer: an instance is a table (hnx-<id>@<table>.timer)

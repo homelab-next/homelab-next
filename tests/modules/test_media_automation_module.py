@@ -185,9 +185,12 @@ def test_the_manifest_names_exactly_the_four_secrets_the_deploy_seeds_and_asks_f
     assert defaults["media_automation_vpn_server_hostnames"] == ""
 
 
-def test_the_row_is_the_request_app_with_its_own_login_and_the_sites_public_name():
+def test_the_row_is_the_request_app_behind_the_edges_forward_auth_and_the_sites_public_name():
+    """A fresh Seerr's first-run setup makes whoever signs in first its administrator (A-F40): the
+    row is auth idp, so the edge's forward auth stands in front of it, for the roles' groups only."""
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["media-automation"]
-    assert row["auth"] == "own" and row["port"] == 5055 and "public_hostname" in row
+    assert row["auth"] == "idp" and row["port"] == 5055 and "public_hostname" in row
+    assert row["roles"], "the edge lets in only the groups of the row's roles"
     assert "version" not in row  # a provider's row takes product.version
 
 
@@ -245,7 +248,7 @@ def test_an_overlay_placing_the_module_on_a_guest_checks_clean_and_renders_as_su
 def test_a_registry_row_that_differs_is_named(tmp_path, capsys):
     ov = overlay(tmp_path)
     reg = ld.load_yaml(ov / "lab" / "services.yml")
-    reg["services"]["media-requests"]["auth"] = "idp"
+    reg["services"]["media-requests"]["auth"] = "own"
     (ov / "lab" / "services.yml").write_text(_dump(reg))
     code, out = _check(ov, capsys)
     assert code == 1 and "registry: services.media-requests.auth" in out, out

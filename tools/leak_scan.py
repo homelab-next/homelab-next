@@ -587,14 +587,14 @@ PATTERNS: tuple[Pattern, ...] = (
     _p(
         "ipv6-compressed",
         "network",
-        r"(?<![\w:.])(?=[0-9A-Fa-f:]*::)[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w:.])",
+        r"(?<![\w:.])(?=[0-9A-Fa-f:]*::)[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w:]|\.[0-9A-Fa-f])",
         "compressed IPv6 address outside 2001:db8::/32, 3fff::/20, ::1 and ::",
         accept=_is_hit_ipv6_compressed,
     ),
     _p(
         "ipv6-ula",
         "network",
-        r"(?<![0-9A-Fa-f:])f[cd][0-9A-Fa-f]{2}:[0-9A-Fa-f:]{2,}",
+        r"(?<![0-9A-Fa-f:])[fF][cCdD][0-9A-Fa-f]{2}:[0-9A-Fa-f:]{2,}",
         "IPv6 unique-local address",
     ),
     _p(
