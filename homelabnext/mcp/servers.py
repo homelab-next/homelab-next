@@ -91,18 +91,23 @@ CATALOG_DIR = "mcp"
 #: interpreters' option and library variables (JAVA_TOOL_OPTIONS, _JAVA_OPTIONS,
 #: JDK_JAVA_OPTIONS, every PERL5 variable (PERL5OPT, PERL5LIB, PERL5DB, ...), PERLLIB, RUBYOPT, RUBYLIB), the
 #: shell's (BASH_FUNC_* exported functions, SHELLOPTS, BASHOPTS, PS4, IFS) and the temporary
-#: directory every one of them writes to (TMPDIR).  The orchestrator's grants loader
+#: directory every one of them writes to (TMPDIR).  The build and fetch steps those launchers run
+#: read more: the C toolchain (CC, CXX, LDSHARED, *FLAGS, MAKE*, GCC_*, COMPILER_PATH, search paths: a
+#: source build runs whatever CC names), pkg-config, cargo and rustc, go's flags and proxy, git's
+#: credential and Kerberos hooks (SSH_ASKPASS*, KRB5*, GSS_*: a prompt program or plugin library) and every
+#: downloader's host (*_DOWNLOAD_*, e.g. PUPPETEER_DOWNLOAD_BASE_URL).  The orchestrator's grants loader
 #: denies the same keys (``orchestrator/internal/grants``, ``DeniedEnvPattern``: this pattern
 #: character for character, held equal by tests/mcp/test_mcp_clients.py).
 DENIED_ENV = re.compile(
     r"(?:LD_|DYLD_|PYTHON|NODE_|NPM_CONFIG_|UV_|PIP_|PIPX_|BUN_|COREPACK_|YARN_|PNPM_|GIT_"
     r"|CONTAINER|XDG_|BUILDKIT|COMPOSE_|DOCKER_(?:TLS|CONTENT_TRUST|CLI_)"
-    r"|OPENSSL_|SSL_CERT_|MALLOC_|BASH_FUNC_).*"
+    r"|OPENSSL_|SSL_CERT_|MALLOC_|BASH_FUNC_|KRB5|GSS_|SSH_ASKPASS|PKG_CONFIG|CARGO_|RUSTC).*"
     r"|DOCKER_(?:HOST|CONFIG|CERT_PATH|CONTEXT|API_VERSION|DEFAULT_PLATFORM|BUILDKIT"
     r"|CUSTOM_HEADERS)|PATH|HOME|SHELL|BASH_ENV|ENV|HERMES_HOME|NODE|NPM_TOKEN"
     r"|\w*_PROXY|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|SSLKEYLOGFILE|GCONV_PATH|LOCPATH|NLSPATH|HOSTALIASES"
     r"|RES_OPTIONS|LOCALDOMAIN|GLIBC_TUNABLES|TZDIR|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS"
-    r"|JDK_JAVA_OPTIONS|PERL5\w+|PERLLIB|RUBYOPT|RUBYLIB|SHELLOPTS|BASHOPTS|PS4|TMPDIR|IFS",
+    r"|JDK_JAVA_OPTIONS|PERL5\w+|PERLLIB|RUBYOPT|RUBYLIB|SHELLOPTS|BASHOPTS|PS4|TMPDIR|IFS"
+    r"|MAKE|MAKEFLAGS|MAKEFILES|MFLAGS|GNUMAKEFLAGS|SSH_AUTH_SOCK|CC|CXX|CPP|LD|AR|AS|NM|LDSHARED|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS|RUSTFLAGS|GCC_EXEC_PREFIX|COMPILER_PATH|LIBRARY_PATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|GOFLAGS|GOPROXY|\w*_DOWNLOAD_\w*",
     re.I,
 )
 
