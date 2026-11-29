@@ -313,9 +313,18 @@ profiles:
     params:
       notes: {writable: agents/collector/inbox/}
 outputs:
-  - {home: primary, path: hermes/primary.yaml}
-  - {home: fallback, path: hermes/fallback.yaml}
+  - {home: primary-collector-real, path: hermes/primary-collector-real.yaml,
+     profiles: [profile.collector.json], lanes: [real]}
+  - {home: fallback-collector-real, path: hermes/fallback-collector-real.yaml,
+     profiles: [profile.collector.json], lanes: [real]}
 ```
+
+A client reads the whole of a home for every session that runs in it, so **a home never combines
+profiles or lanes that are granted different servers**: an output without `profiles:` (spec profile
+files) or `lanes:` (spec lanes) holds all of them, and the render refuses such an output when the
+profiles or lanes it covers render different servers (a reader would get the broker agent's servers,
+the shadow lane the real lane's writers). Render one home per profile and lane, as
+`examples/mcp/clients/hermes.yml` does.
 
 A spec may also name `owns:`, globs (relative to the spec) of the files it is the only writer
 of: `--check` reports any file there that no output renders (a stale home, a hand-written
@@ -340,7 +349,7 @@ plain name (`^[a-z][a-z0-9-]{0,31}$`), in a spec and in `--lanes` alike. Values 
 against the parameter's enum and pattern; an unknown parameter, a missing required value, a
 parameter for a server the profile is not granted (or, in an output's `params`, that no profile of
 the spec is granted), a `SERVER@LANE` whose lane is not rendered, or two different definitions
-under one instance name are refused: a typo is never silently ignored. Every home gets every instance, so a
+under one instance name are refused: a typo is never silently ignored. Every home gets every instance of the profiles and lanes it covers, so a
 fallback home can never hold fewer servers than the primary.
 
 ## Rendering client configs
