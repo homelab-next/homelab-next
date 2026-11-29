@@ -72,6 +72,9 @@ OUT_DIR = _env("HNX_HP_REPORT_DIR", "reports")
 OUT = os.path.join(OUT_DIR, "honeypot-report.html")
 SITE_LABEL = _env("HNX_HP_SITE_LABEL", "decoy")
 ENRICH = _env("HNX_HP_ENRICH", "1") not in ("0", "false", "no", "")
+# Offline geo/ASN databases (MaxMind GeoLite2 / IPinfo free .mmdb); empty = no geo enrichment
+GEO_DB = _env("HNX_HP_GEO_DB")
+ASN_DB = _env("HNX_HP_ASN_DB")
 UA = {"User-Agent": "honeypot-report/1.0"}
 
 
@@ -523,25 +526,187 @@ def analyst_note(domain="honeypot", max_chars=2600):
     return None
 
 
-IPAPI_MAX_BYTES = 1_000_000
-_GEO_TEXT = ("country", "countryCode", "as", "org")
+_MMDB_MARKER = b"\xab\xcd\xefMaxMind.com"
 
 
-def clean_geo_row(row):
-    """One enrichment row with every field the right type, or None. The response is not
-    authenticated (the geo service is reached over plain http), so a value of the wrong type (a
-    list for country, an int for the country code) must be dropped here, not crash the render later
-    and stop the day's report being written."""
-    if not isinstance(row, dict) or not isinstance(row.get("query"), str):
-        return None
-    out = {"query": row["query"]}
-    for k in _GEO_TEXT:
-        v = row.get(k)
-        out[k] = v[:200] if isinstance(v, str) else None
-    for k in ("proxy", "hosting"):
-        v = row.get(k)
-        out[k] = v if isinstance(v, bool) else None
-    return out
+class MmdbError(ValueError):
+    pass
+
+
+class MmdbReader:
+    """Minimal stdlib reader for the MaxMind DB format (MaxMind GeoLite2 and the IPinfo free
+    databases are this format). Offline: it only reads the file it is given."""
+
+    def __init__(self, path):
+        with open(path, "rb") as fh:
+            self.buf = fh.read()
+        at = self.buf.rfind(_MMDB_MARKER)
+        if at < 0:
+            raise MmdbError("not a MaxMind DB file")
+        meta, _ = self._decode(at + len(_MMDB_MARKER), at + len(_MMDB_MARKER), 0)
+        if not isinstance(meta, dict):
+            raise MmdbError("bad metadata")
+        self.nodes = int(meta["node_count"])
+        self.rec = int(meta["record_size"])
+        self.ipv = int(meta["ip_version"])
+        if self.rec not in (24, 28, 32):
+            raise MmdbError("unsupported record size")
+        self.node_bytes = self.rec // 4
+        self.tree = self.nodes * self.node_bytes
+        if self.tree + 16 > at:
+            raise MmdbError("bad search tree size")
+        self.data_base = self.tree + 16
+        self.meta = meta
+        self.v4_start = None
+
+    def _decode(self, off, base, depth):
+        if depth > 16:
+            raise MmdbError("nesting too deep")
+        buf = self.buf
+        ctrl = buf[off]
+        off += 1
+        typ = ctrl >> 5
+        if typ == 1:  # pointer
+            ss = (ctrl >> 3) & 3
+            vvv = ctrl & 7
+            if ss == 0:
+                ptr = (vvv << 8) | buf[off]
+                off += 1
+            elif ss == 1:
+                ptr = ((vvv << 16) | int.from_bytes(buf[off : off + 2], "big")) + 2048
+                off += 2
+            elif ss == 2:
+                ptr = ((vvv << 24) | int.from_bytes(buf[off : off + 3], "big")) + 526336
+                off += 3
+            else:
+                ptr = int.from_bytes(buf[off : off + 4], "big")
+                off += 4
+            val, _ = self._decode(base + ptr, base, depth + 1)
+            return val, off
+        if typ == 0:
+            typ = buf[off] + 7
+            off += 1
+        size = ctrl & 31
+        if size == 29:
+            size = 29 + buf[off]
+            off += 1
+        elif size == 30:
+            size = 285 + int.from_bytes(buf[off : off + 2], "big")
+            off += 2
+        elif size == 31:
+            size = 65821 + int.from_bytes(buf[off : off + 3], "big")
+            off += 3
+        if off + size > len(buf):
+            raise MmdbError("truncated value")
+        if typ == 7:  # map
+            out = {}
+            for _ in range(size):
+                k, off = self._decode(off, base, depth + 1)
+                v, off = self._decode(off, base, depth + 1)
+                out[k] = v
+            return out, off
+        if typ == 11:  # array
+            arr = []
+            for _ in range(size):
+                v, off = self._decode(off, base, depth + 1)
+                arr.append(v)
+            return arr, off
+        raw = buf[off : off + size]
+        off += size
+        if typ == 2:
+            return raw.decode("utf-8", "replace"), off
+        if typ in (5, 6, 9, 10):
+            return int.from_bytes(raw, "big"), off
+        if typ == 8:
+            return int.from_bytes(raw, "big", signed=len(raw) == 4), off
+        if typ == 14:
+            return bool(size), off
+        return raw, off  # bytes, double, float: not used by the fields read
+
+    def _record(self, node, bit):
+        o = node * self.node_bytes
+        b = self.buf
+        if self.rec == 24:
+            return int.from_bytes(b[o + 3 * bit : o + 3 * bit + 3], "big")
+        if self.rec == 32:
+            return int.from_bytes(b[o + 4 * bit : o + 4 * bit + 4], "big")
+        mid = b[o + 3]
+        if bit == 0:
+            return ((mid & 0xF0) << 20) | int.from_bytes(b[o : o + 3], "big")
+        return ((mid & 0x0F) << 24) | int.from_bytes(b[o + 4 : o + 7], "big")
+
+    def get(self, ip):
+        """The record for an IPv4 address string, or None."""
+        packed = ipaddress.IPv4Address(ip).packed
+        node = 0
+        if self.ipv == 6:
+            if self.v4_start is None:
+                n = 0
+                for _ in range(96):
+                    if n >= self.nodes:
+                        break
+                    n = self._record(n, 0)
+                self.v4_start = n
+            node = self.v4_start
+        for i in range(32):
+            if node >= self.nodes:
+                break
+            node = self._record(node, (packed[i // 8] >> (7 - i % 8)) & 1)
+        if node <= self.nodes:
+            return None
+        off = node - self.nodes + self.tree
+        if off >= len(self.buf):
+            raise MmdbError("bad data pointer")
+        val, _ = self._decode(off, self.data_base, 0)
+        return val
+
+
+def _s(v, limit=120):
+    """A value from the database file, only ever as a short string (or None)."""
+    return v[:limit] if isinstance(v, str) else None
+
+
+def geo_fields(rec):
+    """Country / ASN fields from a GeoLite2 (country, city, asn) or IPinfo record."""
+    if not isinstance(rec, dict):
+        return {}
+    out = {}
+    c = rec.get("country")
+    if isinstance(c, dict):
+        names = c.get("names")
+        out["country"] = _s(names.get("en")) if isinstance(names, dict) else None
+        out["cc"] = _s(c.get("iso_code"))
+    else:  # IPinfo: flat country (name) + country_code
+        out["country"] = _s(c)
+        out["cc"] = _s(rec.get("country_code"))
+    num = rec.get("autonomous_system_number")
+    org = _s(rec.get("autonomous_system_organization")) or _s(rec.get("as_name"))
+    asn = _s(rec.get("asn"))
+    if isinstance(num, int) and not isinstance(num, bool):
+        asn = f"AS{num}"
+    out["asn"] = asn
+    out["org"] = org
+    return {k: v for k, v in out.items() if v}
+
+
+def geo_lookup(ips):
+    """Offline geo/ASN from the local database file(s) HNX_HP_GEO_DB / HNX_HP_ASN_DB. No database
+    configured or readable: nothing is looked up and nothing falls back to a network service."""
+    res = {}
+    for path in (GEO_DB, ASN_DB):
+        if not path:
+            continue
+        try:
+            rd = MmdbReader(path)
+        except (OSError, MmdbError, KeyError, ValueError, IndexError) as e:
+            print("geo db skipped:", type(e).__name__, e)
+            continue
+        for ip in ips:
+            try:
+                res.setdefault(ip, {}).update(geo_fields(rd.get(ip)))
+            except (MmdbError, ValueError, IndexError):
+                continue
+    return res
 
 
 def enrich_ips(ips):
@@ -549,32 +714,9 @@ def enrich_ips(ips):
     enr = {ip: {} for ip in ips}
     if not ENRICH:
         return enr
-    # ip-api batch geo/ASN (keyless, 100/req)
-    try:
-        for i in range(0, len(ips), 100):
-            chunk = ips[i : i + 100]
-            req = urllib.request.Request(
-                "http://ip-api.com/batch?fields=query,country,countryCode,as,org,proxy,hosting",
-                data=json.dumps(chunk).encode(),
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                body = resp.read(IPAPI_MAX_BYTES + 1)
-            if len(body) > IPAPI_MAX_BYTES:
-                raise ValueError("response over the size bound")
-            for row in json.loads(body):
-                clean = clean_geo_row(row)
-                if clean and clean["query"] in enr:
-                    enr[clean["query"]].update(
-                        country=clean["country"],
-                        cc=clean["countryCode"],
-                        asn=clean["as"],
-                        org=clean["org"],
-                        proxy=clean["proxy"],
-                        hosting=clean["hosting"],
-                    )
-    except Exception as e:
-        print("ip-api:", e)
+    # geo/ASN from a local database file; absent database = no geo (never an http lookup)
+    for ip, fields in geo_lookup(ips).items():
+        enr[ip].update(fields)
     # GreyNoise community (keyless): benign scanner vs malicious
     for ip in ips:
         try:
@@ -1373,7 +1515,7 @@ def main():
         raise RuntimeError("HNX_HP_LAKE_CATALOG is not set (the site's name for its lake)")
     ev, internal = fetch_events()
     # Only routable sources are enriched. Besides being the correct population, this stops us
-    # spending ip-api/GreyNoise/Tor lookups on RFC1918 addresses that can only ever return "?" --
+    # spending GreyNoise/Tor lookups on RFC1918 addresses that can only ever return "?" --
     # which is exactly what the pre-2026-08-02 report showed at the top of its attacker table.
     ips = list({e["ip"] for e in ev if e["ip"]})
     enr = enrich_ips(ips)
