@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -115,7 +116,7 @@ def test_a_symlinked_work_directory_is_refused(orch, tmp_path):
 def test_run_and_restart_refuse_an_untrusted_work_directory(orch, tmp_path, capsys):
     d = tmp_path / "w"
     d.mkdir()
-    os.chmod(d, 0o770)
+    os.chmod(d, d.stat().st_mode | stat.S_IWGRP)  # group-writable: the case the refusal is for
     assert orch.cmd_restart(d) == 2
     if orch.linux_only() is None:
         assert orch.cmd_run(Path("/bin/true"), d, [], False, None) == 2
