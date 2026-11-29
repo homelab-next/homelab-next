@@ -38,6 +38,48 @@
       an https Approvals URL without query or credentials (or none), and an orchestrator jobs
       URL that is https (http only to a loopback address; not also named in broker_secret_refs)
 
+- name: Validate the remote peers
+  ansible.builtin.assert:
+    that:
+      - broker_remote_peers is sequence and broker_remote_peers is not string
+      - broker_remote_users | unique | length == broker_remote_peers | length
+      - broker_remote_home is match('^/[A-Za-z0-9._/-]+\Z') and broker_remote_home.split('/') | length > 3
+      - broker_remote_ssh_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - broker_remote_sshd_dropin is match('^/etc/ssh/sshd_config\.d/[A-Za-z0-9._-]+\.conf\Z')
+      - broker_remote_socat is match('^/[A-Za-z0-9._/-]+\Z')
+      - broker_remote_socat_package is match('^[a-z0-9][a-z0-9.+-]*\Z')
+      - broker_remote_ssh_service is match('^[A-Za-z0-9._@-]+\Z')
+      - broker_remote_sshd_cli is match('^[A-Za-z0-9._/-]+\Z')
+    fail_msg: >-
+      broker: broker_remote_peers is a list of distinct users; the remote home root an absolute path
+      at least three levels deep, the drop-in a .conf under /etc/ssh/sshd_config.d, socat an
+      absolute path, and the ssh group and service plain names
+
+- name: Validate each remote peer
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.keys() | difference(['user', 'from', 'pubkey']) | length == 0
+      - item.user is defined and item.user is match('^[a-z][a-z0-9-]{0,31}\Z')
+      - item.user not in ['root', broker_user, broker_relay_user, ansible_user | default('root'), ansible_user_id | default('root')]
+      - item.user != broker_remote_ssh_group
+      - item.pubkey is defined and item.pubkey is string
+      - >-
+        item.pubkey is match('^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}|ecdsa-sha2-nistp(256|384|521) AAAAE2VjZHNhLXNoYTItbmlzdHA[A-Za-z0-9+/]{60,}={0,2})( [A-Za-z0-9@._-]{1,64})?\Z')
+      - item['from'] is defined and item['from'] is sequence and item['from'] is not string and item['from'] | length > 0
+      - >-
+        item['from'] | select('match', '^[0-9]{1,3}(\.[0-9]{1,3}){3}(/(2[4-9]|3[0-2]))?\Z|^[0-9a-f:]+(/(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-8]))?\Z') | list | length
+        == item['from'] | length
+      - item['from'] | map('regex_replace', '/.*$', '') | select('in', ['0.0.0.0', '::']) | list | length == 0
+    fail_msg: >-
+      broker: remote peer {{ item.user | default('?') }}: a user name of its own (not root, the
+      broker's, the relay's or the deploy's), `pubkey`: ONE ssh-ed25519 or ecdsa public key line
+      (no options before it, no newline), and `from`: the peer's addresses (a host, or an IPv4 /24
+      or IPv6 /64 at the widest, never any address); nothing else
+  loop: "{{ broker_remote_peers if broker_remote_peers is sequence and broker_remote_peers is not string else [] }}"
+  loop_control:
+    label: "{{ item.user | default('?') if item is mapping else '?' }}"
+
 - name: Validate the relay's settings
   ansible.builtin.assert:
     that:

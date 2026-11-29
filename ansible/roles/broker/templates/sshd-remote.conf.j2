@@ -1,0 +1,16 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role broker, service {{ broker_logical_id }}); local changes are overwritten.
+# One Match block per remote peer: no forwarding of any kind, no TTY, and the one command a stdio
+# relay to the broker's socket. (A -L socket forward cannot work: sshd denies every local forward,
+# socket paths included, unless AllowTcpForwarding permits local TCP forwards, and PermitOpen cannot
+# name a path.) A Match block in an included file ends with the file, so nothing here reaches any
+# other account.
+{% for p in broker_remote_peers %}
+Match User {{ p.user }}
+    DisableForwarding yes
+    PermitListen none
+    PermitTTY no
+    PermitTunnel no
+    PermitUserRC no
+    ForceCommand {{ broker_remote_socat }} STDIO UNIX-CONNECT:{{ broker_socket }}
+{% endfor %}

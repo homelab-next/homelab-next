@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+# The remote peers (defaults: broker_remote_peers): a peer on another host reaches the broker's
+# Unix socket through `ssh <user>@<this host>` as a login whose key and whose sshd Match block let
+# it run one command, `socat STDIO UNIX-CONNECT:<socket>`, and nothing else. The account and key are
+# written first; the sshd drop-in is tested (sshd -t on the drop-in before it replaces the live file,
+# and on the whole configuration after) and sshd is RELOADED, never restarted (open sessions stay up).
+#
+# Adopting a hand-made account: an account whose home already equals the target is left alone (the
+# user module compares before it calls usermod), so set broker_remote_home to its parent. A different
+# home is a usermod -d, which refuses while the account has a process: close the session first.
+- name: socat, the relay the forced command runs
+  ansible.builtin.package:
+    name: "{{ broker_remote_socat_package }}"
+    state: present
+
+- name: The group sshd admits (AllowGroups)
+  ansible.builtin.group:
+    name: "{{ broker_remote_ssh_group }}"
+    system: true
+
+- name: The remote peers' home root (root-owned)
+  ansible.builtin.file:
+    path: "{{ broker_remote_home }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# the login shell is /bin/sh: sshd runs a forced command through it, and nologin refuses it
+- name: Each remote peer's account (system, own group, the socket's group)
+  ansible.builtin.user:
+    name: "{{ item.user }}"
+    group: "{{ item.user }}"
+    groups: ["{{ broker_clients_group }}", "{{ broker_remote_ssh_group }}"]
+    append: true
+    system: true
+    create_home: false
+    home: "{{ broker_remote_home }}/{{ item.user }}"
+    shell: /bin/sh
+  loop: "{{ broker_remote_peers }}"
+  loop_control:
+    label: "{{ item.user }}"
+
+# root-owned, so the login cannot change its own key (sshd's StrictModes accepts a root-owned home)
+- name: Each remote peer's home and .ssh (root-owned)
+  ansible.builtin.file:
+    path: "{{ broker_remote_home }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ broker_remote_users | product(['', '/.ssh']) | map('join') | list }}"
+
+- name: Each remote peer's one key, able to run the socket relay and nothing else
+  ansible.builtin.copy:
+    dest: "{{ broker_remote_home }}/{{ item.user }}/.ssh/authorized_keys"
+    content: "restrict,from=\"{{ item['from'] | join(',') }}\",command=\"{{ broker_remote_socat }} STDIO UNIX-CONNECT:{{ broker_socket }}\" {{ item.pubkey }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ broker_remote_peers }}"
+  loop_control:
+    label: "{{ item.user }}"
+
+- name: Install the sshd drop-in, tested before it replaces the live file
+  ansible.builtin.template:
+    src: sshd-remote.conf.j2
+    dest: "{{ broker_remote_sshd_dropin }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ broker_remote_sshd_cli }} -t -f %s"
+  register: broker_remote_dropin
+
+- name: Test the whole sshd configuration with the drop-in in place
+  ansible.builtin.command:
+    argv: ["{{ broker_remote_sshd_cli }}", -t]
+  changed_when: false
+  check_mode: false  # read-only
+  when: broker_remote_dropin is changed
+
+- name: Reload sshd when the drop-in changed (open sessions stay up)
+  ansible.builtin.systemd_service:
+    name: "{{ broker_remote_ssh_service }}"
+    state: reloaded
+  when: broker_remote_dropin is changed and not ansible_check_mode

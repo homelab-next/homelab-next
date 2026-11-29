@@ -1420,17 +1420,49 @@ short:
 
 ### Remote agents
 
-There is no network listener. An agent on another host reaches the broker through an
-SSH-forwarded socket, logging in as its own user on the broker host:
+There is no network listener. An agent on another host reaches the broker over SSH, logging in as
+its own user on the broker host. The login's one job is a **stdio relay** to the socket:
 
 ```sh
-ssh -N -L /run/user/1000/hnx-broker.sock:/run/hnx-broker/broker.sock hnx-agent-triage@broker-host
-hnx broker mcp --socket /run/user/1000/hnx-broker.sock
+ssh hnx-agent-vault@broker-host        # runs only: /usr/bin/socat STDIO UNIX-CONNECT:/run/hnx-broker/broker.sock
 ```
 
-The peer the broker sees is the forwarding `sshd` process, which runs as the logged-in user, so the
-mapping is the same as for a local agent. Restrict that user's SSH key to the forward
-(`restrict,port-forwarding,permitopen="<broker socket>",command="/bin/false"` in `authorized_keys`: without `permitopen` the key can forward to any socket its account can open).
+The client end bridges that stdin/stdout to a local Unix socket (or speaks the broker's protocol
+over it directly). The peer the broker sees is the `socat` process, which runs as the logged-in
+user, so the mapping (`callers:` in the manifest) is the same as for a local agent.
+
+An `ssh -L <local socket>:<broker socket>` forward is **not** used: `sshd` denies every local
+forward, socket paths included, unless `AllowTcpForwarding` permits local TCP forwards, and
+`PermitOpen` cannot name a path, so the only way to allow it also allows forwarding to any TCP
+port the account can reach. The relay needs no forwarding at all.
+
+The `broker` role builds this from `broker_remote_peers`:
+
+```yaml
+broker_remote_peers:
+  - user: hnx-agent-vault
+    from: [peer-host-address/32]            # the peer's addresses (a host or a /24 at the widest); never any address
+    pubkey: "ssh-ed25519 AAAA... bridge@workstation"   # one public key line, no options
+```
+
+For each peer it creates the account like any other peer (its own group, in
+`broker_clients_group`, in `broker_remote_ssh_group` so `AllowGroups` admits it) but with a home
+under `broker_remote_home` (root-owned, as is its `.ssh`, so the login cannot rewrite its key) and
+the shell `/bin/sh`: a forced command runs through the login shell, which `nologin` refuses. Its
+`authorized_keys` line is `restrict,from="<from>",command="/usr/bin/socat STDIO UNIX-CONNECT:<socket>" <pubkey>`,
+and a `Match User` block in `broker_remote_sshd_dropin` sets `DisableForwarding yes`,
+`PermitListen none`, `PermitTTY no`, `PermitTunnel no`, `PermitUserRC no` and the same
+`ForceCommand`. The drop-in is checked with `sshd -t` before it replaces the live file and again
+as part of the whole configuration, and `sshd` is **reloaded**, never restarted. The role refuses a
+peer whose user is root, the broker's or the relay's, whose `pubkey` is not exactly one
+`ssh-ed25519`/`ecdsa` line, or whose `from` is empty, wider than a /24 (IPv4) or /64 (IPv6), or
+open. Other peers (`broker_client_users`) keep `nologin` and no home.
+
+**Adopting a hand-made login.** The `user` module changes an account only where it differs, and
+`usermod -d` refuses while the account has a process (an open session), so set
+`broker_remote_home` to the parent of the existing home (`/var/lib/hnx-vault-forward` for
+`/var/lib/hnx-vault-forward/<user>`) and `broker_remote_sshd_dropin` to the existing drop-in: the
+first run then changes no account and rewrites only the file's comment header.
 
 ## Walkthrough
 

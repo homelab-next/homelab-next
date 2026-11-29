@@ -7,7 +7,7 @@
   ansible.builtin.group:
     name: "{{ item }}"
     system: true
-  loop: "{{ [broker_group, broker_clients_group] + ([broker_relay_group] if broker_relay | bool else []) + broker_client_users }}"
+  loop: "{{ [broker_group, broker_clients_group] + ([broker_relay_group] if broker_relay | bool else []) + broker_client_users + broker_remote_users }}"
 
 - name: Create the broker's account
   ansible.builtin.user:
@@ -28,6 +28,8 @@
     shell: /usr/sbin/nologin
   when: broker_relay | bool
 
+# A remote peer (broker_remote_peers) is created by remote_peers.yml instead: it needs a home and a
+# shell for its forced command, which the nologin accounts here must never have.
 - name: Create each peer's account, in the socket's group
   ansible.builtin.user:
     name: "{{ item }}"
@@ -38,7 +40,7 @@
     create_home: false
     home: /nonexistent
     shell: /usr/sbin/nologin
-  loop: "{{ broker_client_users }}"
+  loop: "{{ broker_client_users | difference(broker_remote_users) }}"
 
 # ---- directories (docs/broker.md "State" and "Publishing events": the state root and the state
 # directory are the relay's group 0710, outbox/ is 2750 in that group, relay/ is the relay's 2750
@@ -207,3 +209,8 @@
     path: "{{ broker_socket }}"
     timeout: 30
   when: broker_start | bool
+
+# ---- remote peers: an SSH login whose only power is a stdio relay to the socket (docs/broker.md "Remote agents")
+- name: Install the remote peers' logins
+  ansible.builtin.include_tasks: remote_peers.yml
+  when: broker_remote_peers | length > 0
