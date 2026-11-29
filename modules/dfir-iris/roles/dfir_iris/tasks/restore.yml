@@ -122,11 +122,13 @@
                    --file, "{{ dfir_iris_restore_source }}/files.tar",
                    --directory, "{{ dfir_iris_data_root }}/files"]
           changed_when: true
+        # follow: false - the tree holds what the app and the worker wrote (and links in the archive)
         - name: Give the files to the app's user
           ansible.builtin.file:
             path: "{{ dfir_iris_data_root }}/files"
             state: directory
             recurse: true
+            follow: false
             owner: "{{ dfir_iris_app_uid | int }}"
             group: "{{ dfir_iris_app_gid | int }}"
       always:

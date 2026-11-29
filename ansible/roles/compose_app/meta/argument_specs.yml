@@ -45,6 +45,14 @@ argument_specs:
         type: str
         description: Group of the application directory and every file the role writes.
         default: root
+      compose_app_root_owner:
+        type: str
+        description: Owner of what root executes as a unit (the shared script directory, the dump script, its manifest and the export units); never the application owner. Only an unprivileged test sets it.
+        default: root
+      compose_app_root_group:
+        type: str
+        description: Group of what root executes as a unit (see compose_app_root_owner).
+        default: root
       compose_app_restart_policy:
         type: str
         description: Default restart policy.

@@ -86,7 +86,7 @@ Nothing here names a real host, address, VM id, account or domain; those live in
 |---|---|---|
 | `data/` | the web server's user (uid 33) | the product's data: `config.php`, `users/<account>/` (database, configuration, the opml marker) |
 | `import/` | root, group 33, 0750 | `feeds.opml`, the pinned list, mounted read-only |
-| `export/` | uid 33, 0700 | `latest/` (the exit copy), `.new` and `.restoring` while a run is under way |
+| `export/` | uid 33, 0700 | `latest/` (the exit copy), `.new` and `.restoring-<file>` while a run is under way (both are made in the data root, which is root's, and renamed in: root writes nothing inside `export/`) |
 
 ## Hooks
 
@@ -117,7 +117,7 @@ would subscribe the accounts first and the importer is not a merge), then run th
 what its `listing.jsonl` says, refuses an account that already holds a feed or an entry (it names no
 value and moves nothing), creates the accounts from the secrets (the export carries no password),
 imports each account, and compares its feeds, categories, read, unread and favourite counts with the
-manifest. A failure leaves the staged file in `export/.restoring` for inspection. An account in the
+manifest. A failure leaves the staged file in `export/.restoring-<file>` for inspection. An account in the
 copy that the site's `freshrss_users` no longer names stops the run.
 
 ### The scheduled copy

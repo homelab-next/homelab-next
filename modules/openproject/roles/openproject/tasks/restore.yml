@@ -87,11 +87,13 @@
                    --file, "{{ openproject_restore_source }}/attachments.tar",
                    --directory, "{{ openproject_data_root }}/assets"]
           changed_when: true
+        # follow: false - the tree holds what the web app and the worker wrote (and links in the archive)
         - name: Give the attachments to the app's user
           ansible.builtin.file:
             path: "{{ openproject_data_root }}/assets"
             state: directory
             recurse: true
+            follow: false
             owner: "{{ openproject_app_uid | int }}"
             group: "{{ openproject_app_gid | int }}"
       always:

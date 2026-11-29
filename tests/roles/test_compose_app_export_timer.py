@@ -468,6 +468,8 @@ def role_vars(tmp_path, spec=SPEC, **kw):
         "compose_app_export_dir": str(tmp_path / "export"),
         "compose_app_owner": os.getenv("USER") or "root",
         "compose_app_group": grp.getgrgid(os.getgid()).gr_name,
+        "compose_app_root_owner": os.getenv("USER") or "root",  # unprivileged: stands in for root
+        "compose_app_root_group": grp.getgrgid(os.getgid()).gr_name,
         "compose_app_unit_dir": str(tmp_path / "units"),
         "compose_app_systemctl_cli": logging_fake(tmp_path, "systemctl", out="disabled\n"),
         "compose_app_export_script": str(tmp_path / "libexec" / "hnx-export-run"),

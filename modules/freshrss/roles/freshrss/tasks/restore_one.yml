@@ -47,14 +47,58 @@
           freshrss: account {{ freshrss_i }} already holds feeds or entries; the importer is not a merge.
           Move {{ freshrss_data_root }} aside and deploy again with freshrss_opml_src empty, then restore into that.
       no_log: true
-    - name: Stage the account's database
-      ansible.builtin.copy:
-        src: "{{ freshrss_restore_source }}/{{ freshrss_acct_export.file }}.sqlite"
-        remote_src: true
-        dest: "{{ freshrss_data_root }}/export/.restoring/{{ freshrss_acct_export.file }}.sqlite"
+    # export/ is the application's (read-write in its container) and the restore source may sit in
+    # it (export/latest): root copies the file into a stage in the data root (root's) without
+    # following a link, checks it against the listing's sha256, and only then renames the stage
+    # into export/ - nothing root writes goes through a path the container can redirect (CWE-59).
+    - name: Clear a stage an earlier restore left (the data root's own path)
+      ansible.builtin.file:
+        path: "{{ freshrss_data_root }}/.stage-restore"
+        state: absent
+      no_log: true
+    - name: Make the stage
+      ansible.builtin.file:
+        path: "{{ freshrss_data_root }}/.stage-restore"
+        state: directory
+        follow: false
+        owner: "{{ freshrss_app_uid | int }}"
+        group: "{{ freshrss_app_gid | int }}"
+        mode: "0700"
+      no_log: true
+    - name: Copy the account's database into the stage (a link in the source is copied as a link, never read)
+      ansible.builtin.command:
+        argv: [cp, --no-dereference, "{{ freshrss_restore_source }}/{{ freshrss_acct_export.file }}.sqlite",
+               "{{ freshrss_data_root }}/.stage-restore/{{ freshrss_acct_export.file }}.sqlite"]
+      changed_when: true
+      no_log: true
+    - name: Read the staged copy
+      ansible.builtin.stat:
+        path: "{{ freshrss_data_root }}/.stage-restore/{{ freshrss_acct_export.file }}.sqlite"
+        checksum_algorithm: sha256
+        follow: false
+      register: freshrss_staged
+      no_log: true
+    - name: The staged copy is the file the listing names
+      ansible.builtin.assert:
+        that:
+          - freshrss_staged.stat.exists
+          - freshrss_staged.stat.isreg
+          - not freshrss_staged.stat.islnk
+          - freshrss_staged.stat.checksum == (freshrss_restore_stats.results | selectattr('item', 'equalto', freshrss_acct_export.file ~ '.sqlite') | first).stat.checksum
+        fail_msg: "freshrss: the staged database of account {{ freshrss_i }} is not the file the listing names (replaced after it was checked, or a link); nothing was imported"
+      no_log: true
+    - name: Give the staged file to the application's user
+      ansible.builtin.file:
+        path: "{{ freshrss_data_root }}/.stage-restore/{{ freshrss_acct_export.file }}.sqlite"
+        follow: false
         owner: "{{ freshrss_app_uid | int }}"
         group: "{{ freshrss_app_gid | int }}"
         mode: "0600"
+      no_log: true
+    - name: Put the stage where the application can read it (one rename)
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ freshrss_data_root }}/.stage-restore", "{{ freshrss_data_root }}/export/.restoring-{{ freshrss_acct_export.file }}"]
+      changed_when: true
       no_log: true
     - name: Import it with the product's importer
       ansible.builtin.command:
@@ -63,7 +107,7 @@
         expand_argument_vars: false  # the script holds $NAME for the container's shell: never the controller's
       environment:
         HNX_USER: "{{ freshrss_acct_name }}"
-        HNX_FILE: "{{ freshrss_container_export }}/.restoring/{{ freshrss_acct_export.file }}.sqlite"
+        HNX_FILE: "{{ freshrss_container_export }}/.restoring-{{ freshrss_acct_export.file }}/{{ freshrss_acct_export.file }}.sqlite"
       register: freshrss_imported
       changed_when: true
       failed_when: freshrss_imported.rc != 0 or (freshrss_imported.stdout_lines | select('match', '^HNX-COUNTS \{') | list | length) != 1
@@ -77,11 +121,11 @@
           - freshrss_acct_export.counts.feeds | int > 0
         fail_msg: >-
           freshrss: account {{ freshrss_i }} was imported but its counts differ from the export's, or
-          the export held no feed; the staged file is LEFT in {{ freshrss_data_root }}/export/.restoring for inspection
+          the export held no feed; the staged file is LEFT in {{ freshrss_data_root }}/export/.restoring-{{ freshrss_acct_export.file }} for inspection
       no_log: true
-    - name: Remove the staged file
+    - name: Remove the staged file (a fixed path inside the data root's export directory)
       ansible.builtin.file:
-        path: "{{ freshrss_data_root }}/export/.restoring/{{ freshrss_acct_export.file }}.sqlite"
+        path: "{{ freshrss_data_root }}/export/.restoring-{{ freshrss_acct_export.file }}"
         state: absent
       no_log: true
     - name: Count it
