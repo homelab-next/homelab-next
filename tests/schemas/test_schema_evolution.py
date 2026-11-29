@@ -380,14 +380,14 @@ def test_baselines_follow_the_id_not_the_file_name(tmp_path):
 
 
 def test_two_files_with_one_id_are_refused(tmp_path):
-    """Negative: a second file carrying swap_record 1.1's $id would win $ref resolution."""
+    """Negative: a second file carrying swap_record 1.2's $id would win $ref resolution."""
     d = _copy_schemas(tmp_path)
     (d / "zzswap_record.schema.json").write_text((d / "swap_record.schema.json").read_text())
     for kind in ("examples", "negative"):
         for f in (d / kind).glob("swap_record.*"):
             (d / kind / ("zz" + f.name)).write_text(f.read_text())
     probs = [x.message for x in sc.check_repo(tmp_path, strict=True)]
-    assert any("/platform/swap_record/1.1 is also carried by" in m for m in probs), probs
+    assert any("/platform/swap_record/1.2 is also carried by" in m for m in probs), probs
 
 
 def test_a_frozen_name_no_live_schema_carries_is_refused(tmp_path):
