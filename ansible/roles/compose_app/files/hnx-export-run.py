@@ -48,8 +48,10 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -59,6 +61,9 @@ SCHEMA = "homelabnext.compose-app.export/1"
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 ENGINES = ("postgres", "mysql")
 FILE_KINDS = ("sqlite", "tree")
+# Stage in a directory only root can reach: export_dir is bind-mounted into (and often owned by) the
+# database/app container, so anything root builds inside it can be swapped for a symlink (CWE-59/367).
+STAGE_ROOT = os.environ.get("HNX_EXPORT_STAGE_ROOT", "/var/lib/homelabnext/export-stage")
 NOT_CARRIED = (
     "anything the jobs above do not name (bind-mounted files, uploads, caches): it is in the guest's image backup; "
     "a sqlite or tree job is a copy of live files, not a quiesced dump of the application"
@@ -84,6 +89,33 @@ def safe_export_dir(path):
     if real != os.path.normpath(path):
         raise Refused(f"export dir {path!r} resolves elsewhere ({real!r}): a symlink")
     return path
+
+
+def private_stage_root():
+    """The root-owned 0700 directory staging happens in; created on first use, never a link."""
+    os.makedirs(STAGE_ROOT, mode=0o700, exist_ok=True)
+    st = os.lstat(STAGE_ROOT)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        raise Refused(f"{STAGE_ROOT} must be a real directory owned by this user, mode 0700")
+    return STAGE_ROOT
+
+
+def open_export_dir(path):
+    """One descriptor on export_dir (no final-component link); every later write goes through it."""
+    return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+
+
+def regular_source(src):
+    """Refuse a source that is, or sits below, a link, or is not a regular file (device, FIFO, socket)."""
+    try:
+        st = os.lstat(src)
+    except FileNotFoundError:
+        raise RuntimeError(f"{src}: vanished") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise RuntimeError(f"{src}: not a regular file (link, device or FIFO): refused")
+    parent = os.path.dirname(src)
+    if os.path.realpath(parent) != os.path.normpath(parent):
+        raise RuntimeError(f"{src}: a parent directory is a link: refused")
 
 
 def safe_source(path):
@@ -199,12 +231,17 @@ def dump_to(doc, service, remote_argv, dest_dir, name, kind):
 
 def copy_sqlite(src, dest):
     """Online backup of a live SQLite file, then prove the copy: integrity_check ok and a table in it."""
+    regular_source(src)
     tmp = dest + ".tmp"
     with contextlib.suppress(FileNotFoundError):
         os.unlink(tmp)
     source = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30)
     try:
-        target = sqlite3.connect(tmp)
+        old = os.umask(0o077)  # the copy is never readable by anyone else, even before the chmod
+        try:
+            target = sqlite3.connect(tmp)
+        finally:
+            os.umask(old)
         try:
             source.backup(target)
             verdict = target.execute("PRAGMA integrity_check").fetchone()[0]
@@ -352,44 +389,94 @@ def run_job(doc, job, stage):
     return files
 
 
-def sha256_of(path):
+def sha256_of(name, dir_fd):
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise RuntimeError(f"{name}: not a regular file")
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
 
 
-def publish(export_dir, stage, service):
-    """Replace <export>/<service> by the staged one, keeping the previous one once as <service>.prev."""
-    final = os.path.join(export_dir, service)
-    prev = final + ".prev"
-    if os.path.isdir(final):
-        if os.path.isdir(prev):
-            shutil.rmtree(prev)  # only ever our own .prev, under the checked export dir
-        os.rename(final, prev)
-    os.rename(os.path.join(stage, service), final)
+def _subdir(name, dir_fd):
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
 
 
-def atomic_write(path, text, mode=0o600):
-    """Write text to path through a sibling temp file created at its final mode, then rename."""
-    tmp = os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".tmp")
+def _rmtree_in(name, dir_fd):
+    shutil.rmtree(name, dir_fd=dir_fd)  # fd-based walk: never follows a link planted in it
+
+
+def publish(export_fd, stage, service):
+    """Replace <export>/<service> by the staged one, keeping the previous one once as <service>.prev.
+
+    The staged files are root's own (STAGE_ROOT); they are copied into a fresh directory made
+    through export_fd with O_EXCL|O_NOFOLLOW and then renamed into place, so nothing the export
+    directory's owner plants can redirect a write."""
+    final, prev = service, service + ".prev"
+    new = f".{service}.new-{os.getpid()}-{secrets.token_hex(4)}"
+    os.mkdir(new, 0o700, dir_fd=export_fd)
+    try:
+        nfd = _subdir(new, export_fd)
+        try:
+            src_dir = os.path.join(stage, service)
+            for name in sorted(os.listdir(src_dir)):
+                with open(os.path.join(src_dir, name), "rb") as inp:
+                    ofd = os.open(
+                        name,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                        0o600,
+                        dir_fd=nfd,
+                    )
+                    with os.fdopen(ofd, "wb") as out:
+                        shutil.copyfileobj(inp, out)
+        finally:
+            os.close(nfd)
+        for stale in (prev, final):  # a non-directory here is a planted link or file: drop the name
+            mode = _lstat_in(stale, export_fd)
+            if mode and not stat.S_ISDIR(mode):
+                os.unlink(stale, dir_fd=export_fd)
+        if stat.S_ISDIR(_lstat_in(final, export_fd)):
+            if stat.S_ISDIR(_lstat_in(prev, export_fd)):
+                _rmtree_in(prev, export_fd)  # only ever our own .prev
+            os.rename(final, prev, src_dir_fd=export_fd, dst_dir_fd=export_fd)
+        os.rename(new, final, src_dir_fd=export_fd, dst_dir_fd=export_fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            _rmtree_in(new, export_fd)
+        raise
+
+
+def _lstat_in(name, dir_fd):
+    try:
+        return os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode
+    except FileNotFoundError:
+        return 0
+
+
+def atomic_write(export_fd, name, text, mode=0o600):
+    """Write text to <export>/name through a sibling temp file created at its final mode, then rename."""
+    tmp = "." + name + ".tmp"
     with contextlib.suppress(FileNotFoundError):
-        os.unlink(tmp)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        os.unlink(tmp, dir_fd=export_fd)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=export_fd)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(text)
-    os.replace(tmp, path)
+    os.rename(tmp, name, src_dir_fd=export_fd, dst_dir_fd=export_fd)
 
 
-def write_listing(export_dir, doc, results):
+def write_listing(export_fd, doc, results):
     lines = []
     for service in sorted(results):
-        base = os.path.join(export_dir, service)
-        for name in sorted(os.listdir(base)):
-            if not name.startswith("."):
-                lines.append(f"{sha256_of(os.path.join(base, name))}  {service}/{name}\n")
-    atomic_write(os.path.join(export_dir, "listing.sha256"), "".join(lines))
+        sfd = _subdir(service, export_fd)
+        try:
+            for name in sorted(os.listdir(sfd)):
+                if not name.startswith("."):
+                    lines.append(f"{sha256_of(name, sfd)}  {service}/{name}\n")
+        finally:
+            os.close(sfd)
+    atomic_write(export_fd, "listing.sha256", "".join(lines))
     meta = {
         "schema": SCHEMA,
         "app": doc["app"],
@@ -398,9 +485,7 @@ def write_listing(export_dir, doc, results):
         "images": doc.get("images", {}),
         "does_not_carry": NOT_CARRIED,
     }
-    atomic_write(
-        os.path.join(export_dir, "manifest.json"), json.dumps(meta, indent=2, sort_keys=True) + "\n"
-    )
+    atomic_write(export_fd, "manifest.json", json.dumps(meta, indent=2, sort_keys=True) + "\n")
 
 
 def main(argv=None):
@@ -419,8 +504,13 @@ def main(argv=None):
         )
         return 0
     os.makedirs(export_dir, mode=0o700, exist_ok=True)
-    os.chmod(export_dir, 0o700)
-    stage = tempfile.mkdtemp(prefix=".stage-", dir=export_dir)
+    try:
+        export_fd = open_export_dir(export_dir)
+        os.fchmod(export_fd, 0o700)
+        stage = tempfile.mkdtemp(prefix=".stage-", dir=private_stage_root())
+    except (OSError, Refused) as exc:
+        print(f"hnx-export-run: {exc}", file=sys.stderr)
+        return 2
     results, failed = {}, []
     try:
         for job in doc["jobs"]:
@@ -430,22 +520,27 @@ def main(argv=None):
                 failed.append(job["service"])
                 print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
                 continue
-            publish(export_dir, stage, job["service"])
+            publish(export_fd, stage, job["service"])
             results[job["service"]] = {"engine": job["engine"], "files": files}
             print(f"hnx-export-run: {job['service']}: {len(files)} dump(s) verified")
         if results:
             # a failed service keeps its last good dump, so it stays in the listing
             for job in doc["jobs"]:
                 svc = job["service"]
-                if svc not in results and os.path.isdir(os.path.join(export_dir, svc)):
-                    results[svc] = {
-                        "engine": job["engine"],
-                        "files": sorted(os.listdir(os.path.join(export_dir, svc))),
-                        "stale": True,
-                    }
-            write_listing(export_dir, doc, results)
+                if svc not in results and stat.S_ISDIR(_lstat_in(svc, export_fd)):
+                    sfd = _subdir(svc, export_fd)
+                    try:
+                        results[svc] = {
+                            "engine": job["engine"],
+                            "files": sorted(os.listdir(sfd)),
+                            "stale": True,
+                        }
+                    finally:
+                        os.close(sfd)
+            write_listing(export_fd, doc, results)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+        os.close(export_fd)
     return 1 if failed else 0
 
 

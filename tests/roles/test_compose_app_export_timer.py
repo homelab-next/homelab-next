@@ -56,6 +56,7 @@ def env(tmp_path, monkeypatch):
     )
     fake(bindir / "docker", body)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HNX_EXPORT_STAGE_ROOT", str(tmp_path / "stage-root"))
     return tmp_path
 
 
@@ -326,6 +327,7 @@ def project_env(tmp_path, monkeypatch):
     )
     fake(bindir / "docker", body)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HNX_EXPORT_STAGE_ROOT", str(tmp_path / "stage-root"))
     return tmp_path
 
 
@@ -684,3 +686,63 @@ def test_a_tree_pre_exec_or_stop_service_puts_the_compose_file_in_the_manifest(t
 def test_the_script_is_a_program_the_interpreter_can_compile():
     compile(SCRIPT.read_text(), str(SCRIPT), "exec")
     assert sys.version_info >= (3, 8)
+
+
+# ------------------------------------------------------------------ container-planted links (F18, F36)
+def test_staging_happens_outside_the_container_owned_export_dir(env):
+    mod = load()
+    mf, export = manifest(env, [{"service": "db", "engine": "mysql"}])
+    seen = []
+    real = mod.dump_to
+
+    def spy(doc, service, argv, dest_dir, name, kind):
+        seen.append(dest_dir)
+        return real(doc, service, argv, dest_dir, name, kind)
+
+    mod.dump_to = spy
+    assert mod.main(["--manifest", str(mf)]) == 0
+    assert seen and all(not d.startswith(str(export)) for d in seen)
+    assert stat.S_IMODE((env / "stage-root").stat().st_mode) == 0o700
+
+
+def test_a_symlink_planted_in_export_dir_is_never_written_through(env):
+    mod = load()
+    mf, export = manifest(env, [{"service": "db", "engine": "mysql"}])
+    victim = env / "victim"
+    victim.mkdir()
+    export.mkdir(parents=True)
+    # a container that owns export/db pre-plants the names root would use
+    (export / "db").symlink_to(victim)
+    (export / "db.prev").symlink_to(victim)
+    (export / "manifest.json").symlink_to(victim / "m.json")
+    (export / "listing.sha256").symlink_to(victim / "l.sha256")
+    mod.main(["--manifest", str(mf)])
+    assert list(victim.iterdir()) == []
+
+
+def test_a_planted_sqlite_symlink_is_refused_not_copied(env):
+    import sqlite3
+
+    mod = load()
+    other = env / "other-app" / "secret.sqlite"
+    make_db(other).close()
+    users = env / "data" / "users" / "zzz"
+    users.mkdir(parents=True)
+    (users / "db.sqlite").symlink_to(other)
+    mf, export = manifest(
+        env, [{"service": "feeds", "engine": "sqlite", "glob": str(env / "data/users/*/db.sqlite")}]
+    )
+    assert mod.main(["--manifest", str(mf)]) == 1
+    assert not (export / "feeds").exists()
+    assert sqlite3.connect(other).execute("select count(*) from t").fetchone()[0] == 3
+
+
+def test_a_fifo_as_sqlite_source_is_refused_without_blocking(env):
+    mod = load()
+    d = env / "data" / "users" / "p"
+    d.mkdir(parents=True)
+    os.mkfifo(d / "db.sqlite")
+    mf, _ = manifest(
+        env, [{"service": "feeds", "engine": "sqlite", "glob": str(env / "data/users/*/db.sqlite")}]
+    )
+    assert mod.main(["--manifest", str(mf)]) == 1
