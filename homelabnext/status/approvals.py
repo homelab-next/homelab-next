@@ -72,6 +72,7 @@ from homelabnext._http import content_length
 from homelabnext.broker import approval_note_max
 from homelabnext.broker.state import is_id
 
+from . import mdsafe
 from .agents.auth import AccessLog, Decision, authorize
 from .agents.config import ApprovalsSettings, FrontDoor
 from .render import _e, nav_html, shell_html
@@ -332,14 +333,15 @@ class ApprovalsSite:
         # param, so a person can read what they approve; the rest stays JSON.  Display only: the
         # digest the form carries is the broker's, over the params as filed.
         long = {k: v for k, v in raw.items() if isinstance(v, str) and "\n" in v}
-        params = json.dumps(
-            {k: v for k, v in raw.items() if k not in long} if long else r.get("params", {}),
-            indent=2,
-            sort_keys=True,
-            ensure_ascii=False,
+        short = {k: v for k, v in raw.items() if k not in long} if long else raw
+        rawjson = json.dumps(
+            short if long else r.get("params", {}), indent=2, sort_keys=True, ensure_ascii=False
         )
+        params = self._params_table(short) if short else '<p class="muted">no other params</p>'
+        # agent-written text, so possibly attacker-influenced: ``mdsafe`` escapes every character
+        # and emits only its own small tag set; the exact raw text stays one click away
         blocks = "".join(
-            f"<h4>param <code>{_e(k)}</code></h4><pre>{_e(v)}</pre>"
+            f"<h4>param <code>{_e(k)}</code></h4>{mdsafe.with_raw(v)}"
             for k, v in sorted(long.items())
         )
         facts = "".join(
@@ -357,7 +359,9 @@ class ApprovalsSite:
         state = " (approved, not yet run)" if valid else ""
         out = [
             f'<div class="pane" id="{_e(rid)}"><h3>Request <code>{_e(rid)}</code>{_e(state)}</h3>',
-            f"<dl>{facts}</dl><h4>params</h4><pre>{_e(params)}</pre>{blocks}",
+            f"<dl>{facts}</dl><h4>params</h4>{params}"
+            f'<details class="raw"><summary>show raw params (JSON)</summary>'
+            f"<pre>{_e(rawjson)}</pre></details>{blocks}",
         ]
         if can_decide and not valid:
             hidden = "".join(
@@ -376,6 +380,18 @@ class ApprovalsSite:
             )
         out.append("</div>")
         return "".join(out)
+
+    @staticmethod
+    def _params_table(params: Mapping[str, Any]) -> str:
+        def show(v: Any) -> str:
+            if isinstance(v, str):
+                return _e(v)
+            return f"<code>{_e(json.dumps(v, sort_keys=True, ensure_ascii=False))}</code>"
+
+        rows = "".join(
+            f"<tr><th>{_e(k)}</th><td>{show(v)}</td></tr>" for k, v in sorted(params.items())
+        )
+        return f'<table class="fm"><tbody>{rows}</tbody></table>'
 
     def _recent(self) -> list[Mapping[str, Any]]:
         # two bounded reads (``tail``): the hub never pulls more than RECENT rows of each; the
