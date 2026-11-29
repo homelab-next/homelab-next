@@ -388,9 +388,23 @@ def attribute_to_form(misp_type: str, value: str) -> str | None:
     return form
 
 
+def _shape_ok(form: str, value: str) -> bool:
+    """Whether a feed value can be a node of ``form`` at all.  Values come from public feeds (the
+    lab treats them as untrusted) and ONE the graph store rejects, or a NUL that fails the parse,
+    would abort the whole chained batch and, as the walk's checkpoint is never reached, every later
+    run would fetch the same page and fail at the same value."""
+    if not value or any((ord(c) < 32 and c not in "\t") or c == "\x7f" for c in value):
+        return False
+    if form == "inet:url":
+        return "://" in value
+    if form == "inet:email":
+        return "@" in value
+    return True
+
+
 def attribute_to_storm_line(misp_type: str, value: str) -> str | None:
     form = attribute_to_form(misp_type, value)
-    if form is None:
+    if form is None or not _shape_ok(form, value):
         return None
     return f"[{form}={storm_quote(value)} +#rep.misp]"
 
@@ -539,7 +553,23 @@ def walk_type(
                 if not lines:
                     continue
                 query = "\n".join(lines)
-                cortex_ingest_fn(cortex_url, cortex_user, cortex_password, query)
+                try:
+                    cortex_ingest_fn(cortex_url, cortex_user, cortex_password, query)
+                except RuntimeError as exc:
+                    if "storm ingest failed" not in str(exc):
+                        raise
+                    # a value the store refuses fails its whole batch; land the rest one by one and
+                    # skip only the refused value, so the page still checkpoints
+                    for ln in lines:
+                        try:
+                            cortex_ingest_fn(cortex_url, cortex_user, cortex_password, ln)
+                        except RuntimeError as one:
+                            if "storm ingest failed" not in str(one):
+                                raise
+                            print(
+                                f"[!] {misp_type}: one value refused, skipped: {one}",
+                                file=sys.stderr,
+                            )
                 print(
                     f"[.] {misp_type}: page {page}, batch {i}/{n_batches} ingested ({len(lines)}/{len(b)} rows this batch, {len(pairs)} total this page)",
                     file=sys.stderr,
