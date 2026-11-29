@@ -9,8 +9,6 @@ summary_generated: true
 Every script in the tree, read from its `# hnx-script:` header. What counts as a script,
 the header fields and the checks that keep this page honest: [docs/scripts.md](../scripts.md).
 
-140 scripts: 27 check, 37 job, 9 service, 67 tool.
-
 | id | path | kind | owner | purpose | triggers | invariant | exit codes |
 |---|---|---|---|---|---|---|---|
 | `aide-scan` | [`ansible/roles/aide/templates/scan.sh.j2`](../../ansible/roles/aide/templates/scan.sh.j2) | job | platform | Run one scheduled AIDE file integrity check and record its exit status for the role's health hook. | `timer:aide/scan`; `role:aide` | - | 0 the run finished (the scanner's own status is in last-run) |
