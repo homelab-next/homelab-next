@@ -67,6 +67,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -567,6 +568,20 @@ def _copy_db(src: Path, dst: Path) -> None:
         b.close()
 
 
+def _copy_regular(src: Path, dst: Path) -> None:
+    """Copy one file opened ``O_NOFOLLOW|O_NONBLOCK`` and checked regular on the descriptor, so a
+    link, device, FIFO or socket swapped in after the walk is refused, not read (CWE-59/400)."""
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{src} is not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as inp, open(dst, "wb") as out:
+            shutil.copyfileobj(inp, out)
+        shutil.copystat(fd, dst)
+    finally:
+        os.close(fd)
+
+
 def _copy_tree(src: Path, dst: Path, skipped: list[str]) -> None:
     for root, dirs, files in os.walk(src):
         rel = Path(root).relative_to(src)
@@ -582,7 +597,8 @@ def _copy_tree(src: Path, dst: Path, skipped: list[str]) -> None:
         (dst / rel).mkdir(parents=True, exist_ok=True)
         for name in sorted(files):
             s, d = Path(root) / name, dst / rel / name
-            if s.is_symlink():
+            if not stat.S_ISREG(os.lstat(s).st_mode):
+                # a link, device, FIFO or socket is listed and never opened
                 skipped.append(str(rel / name))
                 continue
             if name.endswith(("-wal", "-shm")):
@@ -590,7 +606,7 @@ def _copy_tree(src: Path, dst: Path, skipped: list[str]) -> None:
             if name.endswith(".db") and rel == Path("data"):
                 _copy_db(s, d)
             else:
-                shutil.copy2(s, d)
+                _copy_regular(s, d)
 
 
 def _read(path: Path) -> str:
