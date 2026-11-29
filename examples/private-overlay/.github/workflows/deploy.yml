@@ -62,6 +62,21 @@ jobs:
       contents: read
       id-token: write  # the Tailscale action exchanges the job's OIDC token (workload identity)
     steps:
+      - name: refuse a re-run or a superseded commit
+        # The ref name gates everything else (the job's `if`, the Environment's branch policy, the
+        # runner's job-started hook), and a re-run keeps the original run's ref and commit: anyone
+        # who can re-run workflows could redeploy a main of two weeks ago, undoing a reviewed
+        # change.  So a deploy is the first attempt of a commit that is main's head right now.
+        # Nothing of the overlay or hnx has been read or run yet.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "${GITHUB_RUN_ATTEMPT:-}" = 1 ] || { echo "::error::attempt ${GITHUB_RUN_ATTEMPT:-?}: a re-run deploys the commit of the original run, which may be superseded; dispatch a new deploy"; exit 1; }
+          head="$(curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.sha" "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/commits/refs/heads/main")"
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not read the head of main"; exit 1; }
+          [ "$GITHUB_SHA" = "$head" ] || { echo "::error::$GITHUB_SHA is not the head of main ($head): only the current main deploys"; exit 1; }
+
       - name: refuse an unpinned sops, or no OpenBao
         env:
           SOPS_VERSION: ${{ vars.SOPS_VERSION }}

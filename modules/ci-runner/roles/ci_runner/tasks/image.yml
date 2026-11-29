@@ -29,6 +29,22 @@
         group: "{{ ci_runner_group }}"
         mode: "0640"
 
+    # the job-started hook (files/hnx_ci_job_started.sh) is what keeps a fork's pull request off the
+    # pool's runners: a seed that does not carry it and name it is refused, not built
+    - name: Refuse a build seed that lacks the job-started hook (hnx_ci_job_started.sh)
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -qF
+          - -e
+          - "{{ item }}"
+          - "{{ ci_runner_build_dir }}/user-data"
+      loop:
+        - "ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/hnx-ci/job-started"
+        - "hnx-ci runner: refusing this job"
+      changed_when: false
+      when: not ansible_check_mode
+
     - name: Look for the golden image of this base, agent and seed
       ansible.builtin.stat:
         path: "{{ ci_runner_images_dir }}/{{ ci_runner_golden }}"

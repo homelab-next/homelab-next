@@ -381,7 +381,7 @@ def test_deploy_reads_role_credentials_from_openbao(deploy):
     assert env["BAO_ROLE_ID"] == "${{ vars.BAO_ROLE_ID }}"
     assert env["BAO_SECRET_ID"] == "${{ secrets.BAO_SECRET_ID }}"
     assert env["HNX_VAULT_PASSWORD_REF"] == "${{ vars.HNX_VAULT_PASSWORD_REF }}"
-    pins = job["steps"][0]
+    pins = next(st for st in job["steps"] if "BAO_ADDR" in (st.get("env") or {}))
     assert "BAO_ADDR" in pins["env"] and "https://" in pins["run"]
     ca = [s for s in job["steps"] if "BAO_CACERT_PEM" in (s.get("env") or {})]
     assert len(ca) == 1 and "BAO_CACERT=" in ca[0]["run"]
@@ -890,6 +890,7 @@ DEPLOY_JOB = {
     "GITHUB_EVENT_NAME": "workflow_dispatch",
     "GITHUB_REF": "refs/heads/main",
     "GITHUB_WORKFLOW_REF": f"{REPO}/.github/workflows/deploy.yml@refs/heads/main",
+    "GITHUB_RUN_ATTEMPT": "1",
 }
 
 
@@ -929,6 +930,9 @@ def test_the_hook_accepts_only_the_manual_deploy_from_main():
         ),
         ({"GITHUB_REPOSITORY": "other-fake/repo"}, "repository"),
         ({"HNX_DEPLOY_REPOSITORY": ""}, "not set on the runner host"),
+        # a re-run keeps the original run's ref and commit: main's head may have moved on
+        ({"GITHUB_RUN_ATTEMPT": "2"}, "attempt"),
+        ({"GITHUB_RUN_ATTEMPT": ""}, "attempt"),
     ],
 )
 def test_the_hook_refuses_every_other_job(change, why):
@@ -1287,3 +1291,40 @@ def test_a_name_or_mount_with_a_trailing_newline_is_refused(client, env):
             bao,
         )
     assert exc.value.code == 2 and bao.calls == []
+
+
+# ---- a deploy is the first attempt of main's head -------------------------------------------------
+HEAD_SHA = "a" * 40
+
+
+def _freshness_step(tmp_path: Path, env: dict[str, str], head: str = HEAD_SHA) -> tuple[int, str]:
+    """Run deploy.yml's first step with a ``curl`` that answers the head of main."""
+    bash = _bash()
+    (job,) = yaml.safe_load((SKELETON / ".github" / "workflows" / "deploy.yml").read_text())[
+        "jobs"
+    ].values()
+    i, step = _step(job, "refuse a re-run or a superseded commit")
+    assert i == 0  # before anything of the overlay or the pinned hnx is read or run
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    curl = bin_dir / "curl"
+    curl.write_text(f"#!/bin/sh\necho {head}\n")
+    curl.chmod(0o755)
+    r = subprocess.run(
+        [bash, "-c", step["run"]], capture_output=True, text=True, cwd=tmp_path,
+        env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "GH_TOKEN": "fake", "GITHUB_REPOSITORY": REPO,
+             **env},
+    )  # fmt: skip
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_deploy_runs_only_the_first_attempt_of_the_head_of_main(tmp_path):
+    ok = {"GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": HEAD_SHA}
+    code, out = _freshness_step(tmp_path, ok)
+    assert code == 0, out
+    code, out = _freshness_step(tmp_path, {**ok, "GITHUB_RUN_ATTEMPT": "2"})
+    assert code != 0 and "re-run" in out
+    code, out = _freshness_step(tmp_path, {**ok, "GITHUB_SHA": "b" * 40})
+    assert code != 0 and "not the head of main" in out
+    code, out = _freshness_step(tmp_path, ok, head="not a sha")
+    assert code != 0 and "could not read the head" in out
