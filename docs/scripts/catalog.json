@@ -1989,11 +1989,11 @@
     },
     {
       "exit": {
-        "0": "the job is the manual deploy from main; it may run",
+        "0": "the job is the first attempt of the manual deploy from main; it may run",
         "1": "any other job; the runner fails it before its first step"
       },
       "id": "overlay-runner-job-started",
-      "inputs": "env HNX_DEPLOY_REPOSITORY (owner/repo, set by the runner host) and the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF",
+      "inputs": "env HNX_DEPLOY_REPOSITORY (owner/repo, set by the runner host) and the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF, GITHUB_RUN_ATTEMPT",
       "kind": "tool",
       "language": "shell",
       "outputs": "one line on stderr naming why a job was refused, or one line on stdout naming the accepted workflow",
