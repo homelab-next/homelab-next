@@ -59,6 +59,14 @@ gateway_max_inflight_per_key: 32
 gateway_upstream_timeout: 120s
 gateway_reserve_output: 4096
 gateway_mem_limit: 512m
+# the memory bounds, sized to gateway_mem_limit (validate.yml refuses a set that cannot fit): the
+# bytes all request bodies in flight may hold (a body counts 3 times over) and the bytes all
+# non-streamed replies being read may hold, each refused with 503 over its budget, and the Go
+# runtime's soft memory limit (GOMEMLIMIT, bytes) so the collector works before the cgroup kills
+gateway_mem_limit_bytes: "{{ (gateway_mem_limit[:-1] | int) * ({'k': 1024, 'm': 1048576, 'g': 1073741824}[gateway_mem_limit[-1]]) }}"
+gateway_max_body_bytes_inflight: 134217728
+gateway_max_reply_bytes_inflight: 134217728
+gateway_go_mem_limit: "{{ (gateway_mem_limit_bytes | int * 8) // 10 }}"
 # the usage file is not rotated by the gateway: health fails past this size (MiB), so the records
 # are exported and the file dealt with before the disk is
 gateway_usage_max_mb: 2048

@@ -203,6 +203,10 @@ func (s *Server) setUpstreamHeaders(req *http.Request, d *Deployment, stream boo
 	}
 }
 
+// engineLengthFields are request fields a serving engine reads as an output length in place of
+// (or beside) the max_tokens the gateway reserved from.
+var engineLengthFields = []string{"n_predict"}
+
 // withModel re-encodes the request body with model replaced by the backend id (ADR-0038 d3) and, for a
 // stream, stream_options.include_usage set so the reply's tokens can be counted (ADR-0038 d4).
 func withModel(body map[string]json.RawMessage, model string, stream bool) []byte {
@@ -211,6 +215,12 @@ func withModel(body map[string]json.RawMessage, model string, stream bool) []byt
 		out[k] = v
 	}
 	out["model"] = mustJSON(model)
+	// engine-specific output-length fields are never forwarded: admission reserves from
+	// max_completion_tokens / max_tokens / n, and llama-server lets n_predict override them, so a
+	// call that reserved one token could otherwise generate a whole context
+	for _, f := range engineLengthFields {
+		delete(out, f)
+	}
 	if stream {
 		opts := map[string]json.RawMessage{}
 		_ = json.Unmarshal(body["stream_options"], &opts)
