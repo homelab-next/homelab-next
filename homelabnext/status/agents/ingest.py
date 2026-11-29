@@ -232,6 +232,7 @@ def make_ingest_server(
     port: int = 0,
     allow_remote: bool = False,
     allowed_hosts: Iterable[str] = (),
+    plain_http: bool = False,
     clock: Callable[[], float] = time.time,
     publish: Callable[[list[Mapping[str, Any]]], None] | None = None,
     timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -250,6 +251,13 @@ def make_ingest_server(
     if not is_loopback(host) and not allow_remote:
         raise ValueError(
             f"refusing to bind {host}: the ingest is loopback-only unless allow_remote"
+        )
+    if not is_loopback(host) and not plain_http:
+        # the sender bearer tokens and the unscreened detail tier cross this hop: no TLS here, so
+        # off loopback it is the operator's explicit, named choice (or a TLS proxy on loopback)
+        raise ValueError(
+            f"refusing to serve plain HTTP on {host}: bind loopback behind a TLS proxy, or "
+            "pass plain_http (--plain-http) to accept that tokens and detail cross the network in clear"
         )
     allowed = LOOPBACK_NAMES | extra
     limiter = RateLimiter(settings.rate_per_min, clock)

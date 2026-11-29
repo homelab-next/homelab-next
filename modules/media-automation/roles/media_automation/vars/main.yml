@@ -33,7 +33,6 @@ media_automation_ports:
   - "{{ media_automation_nzbget_port }}"
   - "{{ media_automation_seerr_port }}"
   - "{{ media_automation_tdarr_port }}"
-  - "{{ media_automation_tdarr_server_port }}"
 # the apps whose config directory is the module's state (config/<app>); the config.xml of the
 # first four is what a restore and the helpers look for
 media_automation_config_apps: [gluetun, qbittorrent, nzbget, prowlarr, sonarr, radarr, lidarr, seerr, tdarr]

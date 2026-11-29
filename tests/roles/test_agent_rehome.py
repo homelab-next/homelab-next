@@ -10,7 +10,11 @@ import pytest
 from rolerun import calls, logging_fake, run_role
 
 pytestmark = pytest.mark.requires_tool("ansible-playbook")
-ENV = {"HNX_SECRET_SIEM_ENROLLMENT_PASSWORD": "new-enrolment-pass"}
+CA_PEM = "-----BEGIN CERTIFICATE-----\nTUlJQmZha2U=\n-----END CERTIFICATE-----"
+ENV = {
+    "HNX_SECRET_SIEM_ENROLLMENT_PASSWORD": "new-enrolment-pass",
+    "HNX_SECRET_SIEM_ENROLLMENT_CA": CA_PEM,
+}
 
 
 def _agent(tmp_path: Path, address: str):
@@ -54,6 +58,10 @@ def test_an_agent_enrolled_elsewhere_is_moved(tmp_path):
     assert log == [["systemctl", "stop", "endpoint-agent"],
                    ["agent-auth", "-m", "siem-01.example.internal"],
                    ["systemctl", "start", "endpoint-agent"]]  # fmt: skip
+    # the enrolment verifies the manager: the CA is written beside the configuration and given to -v
+    assert (etc / "rootCA.pem").read_text() == CA_PEM + "\n"
+    auth = next(c for c in calls(tmp_path) if c.startswith("agent-auth")).split()
+    assert auth[auth.index("-v") + 1] == str(etc / "rootCA.pem")
     assert "new-enrolment-pass" not in r.stdout + r.stderr  # the password is never printed
     assert all("new-enrolment-pass" not in c for c in calls(tmp_path))  # nor an argument
 
@@ -65,3 +73,11 @@ def test_an_agent_already_on_the_manager_is_left_alone(tmp_path):
     assert calls(tmp_path) == []
     assert (etc / "client.keys").read_text() == "001 old-host any oldkey\n"
     assert not list(etc.glob("*.pre-rehome-*"))
+
+
+def test_without_the_enrolment_ca_the_move_refuses_before_enrolling(tmp_path):
+    _etc, v = _agent(tmp_path, "old.example.internal")
+    env = {"HNX_SECRET_SIEM_ENROLLMENT_PASSWORD": "new-enrolment-pass"}
+    r = run_role(tmp_path, "agent_rehome", "main", v, env=env)
+    assert r.returncode != 0
+    assert not [c for c in calls(tmp_path) if c.startswith("agent-auth")]

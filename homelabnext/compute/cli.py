@@ -22,7 +22,7 @@ from .model import ComputeError, ComputeUnreadable
 from .plan import plan as make_plan
 from .plan import read_tree
 from .render import SELECTION_TARGETS, TARGETS, render
-from .zones import site_facts
+from .zones import exceptions_from_site, site_facts
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -67,6 +67,7 @@ def _fleet(args: argparse.Namespace):
         # the coverage report lists guests without a baseline instead of refusing to load
         require_baselines=args.cmd != "baselines",
         flows=facts["flows"],
+        exceptions=exceptions_from_site(facts["doc"], args.registry_doc),
         power=facts["power"],
         deploy=facts["deploy"],
         site_addresses=facts["site_addresses"],

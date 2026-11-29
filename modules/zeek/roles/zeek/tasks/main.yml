@@ -16,13 +16,15 @@
     mode: "{{ item.mode }}"
   loop:
     - {path: "{{ zeek_build_dir }}", mode: "0755"}
-    - {path: "{{ zeek_log_root }}", mode: "0755"}
+    # the logs name every client's DNS queries, URLs and TLS names: owner (and the root-run SIEM
+    # agent) only, not every local account
+    - {path: "{{ zeek_log_root }}", mode: "0750"}
 
 - name: Create one log directory per capture
   ansible.builtin.file:
     path: "{{ zeek_log_root }}/{{ item.slug }}"
     state: directory
-    mode: "0755"
+    mode: "0750"
   loop: "{{ zeek_capture_interfaces }}"
   loop_control: {label: "{{ item.slug }}"}
 
