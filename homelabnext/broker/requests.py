@@ -178,7 +178,14 @@ class _RequestsMixin:
                 )
         action = rec["request"]["action"] if rec else ""
         self._audit(
-            caller, action, operation, "denied", reason=NOT_OWNER, request_id=str(request_id)[:128]
+            caller,
+            action,
+            operation,
+            "denied",
+            reason=NOT_OWNER,
+            # the caller's text: a lone surrogate cannot be encoded into the audit record, and a
+            # refusal must always be recordable
+            request_id=str(request_id).encode("utf-8", "backslashreplace").decode("ascii")[:128],
         )
         raise Denied(f"no request {request_id!r} for {caller!r}", reason=NOT_OWNER)
 
