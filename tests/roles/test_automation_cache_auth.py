@@ -69,3 +69,13 @@ def test_seed_rule_creates_it_and_precedes_the_external_catch_all():
     mine = f"{MODULE.name}/redis-password"
     assert names.index(mine) < names.index(f"{MODULE.name}/*")
     assert rules[names.index(mine)]["kind"] != "external"
+
+
+def test_the_seed_rule_loads_and_generates_a_value_the_role_accepts():
+    import re
+
+    from homelabnext.secretseed import load_spec
+
+    spec = load_spec(ROOT / "examples/private-overlay/lab/secrets.yml")
+    value = spec.rule(f"{MODULE.name}/redis-password").generate()
+    assert re.fullmatch(r"[A-Za-z0-9._~-]{24,128}", value)
