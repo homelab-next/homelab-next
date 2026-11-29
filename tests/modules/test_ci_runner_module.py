@@ -305,7 +305,10 @@ def test_the_golden_image_installs_the_job_started_hook_root_owned_and_names_it_
 
     text = (ROLE / "templates" / "build-user-data.j2").read_text()
     script = (ROLE / "files" / "hnx_ci_job_started.sh").read_text()
-    env = jinja2.Environment(undefined=jinja2.ChainableUndefined)
+    env = jinja2.Environment(
+        undefined=jinja2.ChainableUndefined,
+        autoescape=jinja2.select_autoescape(default=False, default_for_string=False),
+    )
     env.globals["lookup"] = lambda kind, name: (ROLE / "files" / name).read_text()
     ctx = {"ci_runner_extra_packages": [], "ci_runner_go_url": "", "ci_runner_pipx_packages": [],
            "ci_runner_toolcache_pythons": [], "ci_runner_base_image_sha256": "0" * 64}  # fmt: skip

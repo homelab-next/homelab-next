@@ -529,11 +529,10 @@ PULL = {
 
 def _hook(tmp_path, env, head=POOL_REPO, payload=None):
     import os
-    import shutil
+    from tests.suite_policy import require_tool
 
-    bash, jq = shutil.which("bash"), shutil.which("jq")
-    if bash is None or jq is None:
-        pytest.skip("bash and jq are needed")
+    bash = require_tool("bash")
+    require_tool("jq")
     event = tmp_path / "event.json"
     event.write_text(
         payload
