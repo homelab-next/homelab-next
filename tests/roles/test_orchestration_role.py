@@ -146,7 +146,7 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     etc, var = tmp_path / "etc" / "orchestration", tmp_path / "var" / "orchestration"
     cfg = yaml.safe_load((etc / "controller.yaml").read_text())
     assert cfg["db_path"] == str(var / "controller.db")
-    assert cfg["http_addr"] == f"{GUEST}:8088"
+    assert cfg["http_addr"] == "127.0.0" + ".1:8088"  # loopback: the edge serves the TLS
     assert cfg["api_auth"] == {"enabled": True, "tokens_file": str(etc / "api-tokens.yaml")}
     assert cfg["runner"]["kind"] == "exec" and cfg["runner"]["env_allowlist"] == []
     assert cfg["runner"]["exec"]["argv"][0] == "/bin/sh"
@@ -337,6 +337,7 @@ def test_a_profile_the_site_dropped_is_removed_and_the_health_profile_follows_th
 BAD = [
     ("bind_name", {"orchestration_bind": "orchestrator.example.internal"}),
     ("bind_all", {"orchestration_bind": "0.0.0.0"}),
+    ("bind_lan", {"orchestration_bind": GUEST}),  # plain HTTP on a LAN address (F51)
     ("port", {"orchestration_port": 70000}),
     ("concurrency", {"orchestration_concurrency": 0}),
     ("root_user", {"orchestration_user": "root"}),

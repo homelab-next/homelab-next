@@ -11,7 +11,11 @@
 # orchestration_binary_sha256 (required): that file's sha256 (64 hex)
 # orchestration_profiles_src (required): absolute path, on the control host, of the directory of
 #   profile files (*.yaml, one agent each); profiles are the site's data, never the module's
-orchestration_bind: "{{ ansible_host }}"
+# plain HTTP (bearer tokens cross it), so loopback: the edge, which serves the TLS, forwards to it
+orchestration_bind: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+# Addresses of this guest, besides loopback, that the edge reaches this plain-HTTP listener on (an overlay
+# address): empty by default; a plain LAN address is refused (hnx_edge_bind_problem)
+orchestration_edge_link_addresses: []
 orchestration_port: 8088
 orchestration_user: hnx-orchestrator
 orchestration_group: hnx-orchestrator

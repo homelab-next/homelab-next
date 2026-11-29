@@ -287,3 +287,25 @@ def test_two_sources_mapping_to_one_name_are_a_conflict(tmp_path):
     rows = importer.apply(importer.read_dir(tmp_path), lambda p: {"path": "x"}, "profile:i")
     assert [r.outcome for r in rows] == ["filed", "conflict"]
     assert "a.md" in rows[1].problem
+
+
+def test_import_never_follows_a_link_or_blocks_on_a_fifo(tmp_path):
+    """F74: the importer checked for a link and then opened the name again by path; a name swapped
+    in between was read (or blocked on, if a FIFO) as the operator."""
+    import os
+
+    (tmp_path / "secret.md").write_text("title: x\n")
+    os.symlink(tmp_path / "secret.md", tmp_path / "2026-01-01-link.md")
+    os.mkfifo(tmp_path / "2026-01-02-fifo.md")
+    (tmp_path / "2026-01-03-big.md").write_bytes(b"a" * (importer.MAX_FILE_BYTES + 5))
+    rows = _by_source(importer.read_dir(tmp_path))
+    assert rows["2026-01-01-link.md"].outcome == "skipped"
+    assert rows["2026-01-02-fifo.md"].outcome == "skipped"
+    assert (
+        rows["2026-01-03-big.md"].outcome == "unmappable"
+        and "large" in rows["2026-01-03-big.md"].problem
+    )
+    # the open itself refuses a link, whatever a check before it saw
+    os.symlink(tmp_path / "secret.md", tmp_path / "swapped.md")
+    with pytest.raises(importer._NotRegular):
+        importer._read_regular(tmp_path / "swapped.md")

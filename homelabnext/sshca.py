@@ -263,6 +263,15 @@ def load(path: str | Path) -> Spec:
     return parse(load_unique(p, SpecError), str(p))
 
 
+#: ``allowed_critical_options`` of every role.  The store's SSH engine treats an EMPTY list as "any
+#: critical option", and a request that names any critical option replaces the role's defaults
+#: entirely, so an empty list let a holder of the role's sign capability ask for
+#: ``source-address: 0.0.0.0/0`` and drop the range the role binds the certificate to.  A name no
+#: SSH critical option has matches nothing, so a request that carries critical options is refused
+#: and the role's ``default_critical_options`` always apply.
+NO_CRITICAL_OPTION_ALLOWED = "hnx-no-request-may-set-a-critical-option"
+
+
 def writes(spec: Spec) -> list[dict[str, Any]]:
     """The configuration writes, in order: policy, SSH role, then (a person's role) OIDC role."""
     out: list[dict[str, Any]] = []
@@ -279,7 +288,7 @@ def writes(spec: Spec) -> list[dict[str, Any]]:
             "key_id_format": "{{role_name}}-{{token_display_name}}",
             "allowed_extensions": ",".join(r.extensions),
             "default_extensions": dict.fromkeys(r.extensions, ""),
-            "allowed_critical_options": "",
+            "allowed_critical_options": NO_CRITICAL_OPTION_ALLOWED,
             "default_critical_options": (
                 {"source-address": ",".join(r.source_addresses)} if r.source_addresses else {}
             ),

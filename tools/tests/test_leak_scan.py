@@ -597,7 +597,36 @@ def test_public_ipv4_negatives(text: str):
 @pytest.mark.parametrize(
     "text",
     [
+        # the end of a sentence or a clause is not part of the address
+        "The WAN prefix is " + ":".join(["2a01", "4f8", "c17", "1", "", "1"]) + ".",
+        "reach it at " + ":".join(["2600", "abcd", "", "1"]) + ". Then",
+        "(" + ":".join(["2600", "abcd", "", "1"]) + ".)",
+    ],
+)
+def test_compressed_ipv6_before_a_full_stop_is_found(text: str):
+    assert "ipv6-compressed" in {h.pattern for h in leak_scan.scan_text(text, "t")}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "router " + ":".join(["FD3C", "9A21", "77B0", "", "1"]) + "/64",
+        "router " + ":".join(["Fd12", "3456", "", "1"]),
+        "router " + ":".join(["FC00", "", "1"]),
+        "sentence ends " + ":".join(["FD12", "3456", "789A", "", "1"]) + ".",
+    ],
+)
+def test_upper_case_unique_local_ipv6_is_found(text: str):
+    assert {h.pattern for h in leak_scan.scan_text(text, "t")} & {"ipv6-ula", "ipv6-compressed"}
+    assert "ipv6-ula" in {h.pattern for h in leak_scan.scan_text(text, "t")}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "doc " + ":".join(["2001", "db8", "", "1"]),
+        "doc " + ":".join(["2001", "db8", "", "1"]) + ".",
+        "mapped " + ":".join(["", "", "ffff", "1"]) + ".2.3.4",
         "doc " + ":".join(["3fff", "", "7"]),
         "loopback ::1 and any ::",
         "C++ std::vector and Foo::Bar and ab::cd",

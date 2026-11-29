@@ -142,7 +142,9 @@ def test_main_renders_seven_containers_with_the_credentials_only_in_the_env_file
     assert svc["postgres"]["image"].startswith("docker.io/library/postgres:17.")
     assert svc["redis"]["image"].startswith("docker.io/library/redis:7.")
     assert svc["uwsgi"]["command"] == ["./docker/entrypoints/uwsgi.sh"]
-    assert svc["nginx"]["ports"] == [f"{GUEST}:8080:80"]  # only the front is published
+    assert svc["nginx"]["ports"] == [
+        "127.0.0" + ".1:8080:80"
+    ]  # only the front, on loopback (the edge serves the TLS)
     for name in ("postgres", "redis", "uwsgi", "daphne", "beat", "worker"):
         assert "ports" not in svc[name]
     for s in svc.values():
@@ -154,7 +156,9 @@ def test_main_renders_seven_containers_with_the_credentials_only_in_the_env_file
     env = svc["uwsgi"]["environment"]
     assert env["DB_HOST"] == "postgres" and env["DB_USER"] == DEFAULTS[f"{ID}_db_user"]
     assert env["BROKER_URL"] == "redis://redis/1" and env["DEBUG"] == "False"
-    assert env[f"{UP}_WEB_CLIENT_DOMAIN"] == GUEST
+    assert (
+        env[f"{UP}_WEB_CLIENT_DOMAIN"] == "127.0.0" + ".1"
+    )  # until the site sets web_domain to the edge name
     assert svc["redis"]["command"][:3] == ["redis-server", "--save", ""]  # a queue, not a store
     for value in (DB_PASSWORD, DJANGO_VALUE, ADMIN_PASSWORD, TOKEN):
         assert value not in text and value not in r.stdout
@@ -251,8 +255,9 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"image": repo("image") + ":6.7.0@sha256:" + "a" * 64}, {}),
         ({"postgres_image": "docker.io/library/postgres:17.10"}, {}),
         ({"redis_image": "docker.io/library/redis:7.2.16"}, {}),
-        ({"ansible_host": "0.0.0.0"}, {}),
-        ({"ansible_host": "enrichment.example.internal"}, {}),
+        ({"bind": "0.0.0.0"}, {}),
+        ({"bind": "enrichment.example.internal"}, {}),
+        ({"bind": GUEST}, {}),  # a plain LAN address: the front is plain HTTP (F10)
         ({"logical_id": "Enrichment"}, {}),
         ({"db_login_ref": f"secret:{ID}/admin-password"}, {}),
         ({"otx_key_ref": f"secret:{ID}/db-password"}, {}),

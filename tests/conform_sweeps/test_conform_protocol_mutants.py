@@ -81,6 +81,7 @@ REVIEWED = {
     },
     "idp": {
         "alg-none-accepted",
+        "alg-none-accepted-when-scoped",
         "empty-signature-accepted",
         "exp-not-enforced",
         "scope-matched-as-substring",

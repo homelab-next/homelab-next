@@ -6,13 +6,13 @@
   block:
     - name: Ensure the apt keyring directory exists
       ansible.builtin.file:
-        path: "{{ wazuh_agent_keyring | dirname }}"
+        path: "{{ signing_key_ring | dirname }}"
         state: directory
         mode: "0755"
     - name: Fetch the signing key to a staging file
       ansible.builtin.get_url:
         url: "{{ wazuh_agent_repository }}/key/GPG-KEY-WAZUH"
-        dest: "{{ wazuh_agent_keyring }}.download"
+        dest: "{{ signing_key_ring }}.download"
         mode: "0644"
         force: true
       changed_when: false
@@ -20,7 +20,7 @@
       ansible.builtin.tempfile:
         state: directory
         suffix: .hnx-gnupg
-      register: wazuh_agent_gnupg_home
+      register: signing_key_gnupg_home
       changed_when: false
     - name: List the keys in the downloaded file
       ansible.builtin.command:
@@ -28,33 +28,60 @@
           - gpg
           - --batch
           - --homedir
-          - "{{ wazuh_agent_gnupg_home.path }}"
+          - "{{ signing_key_gnupg_home.path }}"
           - --with-colons
           - --show-keys
-          - "{{ wazuh_agent_keyring }}.download"
-      register: wazuh_agent_key_listing
+          - "{{ signing_key_ring }}.download"
+      register: signing_key_listing
       changed_when: false
+    # Fail closed: every primary key (each pub record) must have been read with its fingerprint,
+    # so a listing the pattern does not follow is refused rather than skipped.
     - name: Fail unless the file holds the pinned vendor key and nothing else
       vars:
-        wazuh_agent_key_found: "{{ wazuh_agent_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+        signing_key_found: "{{ signing_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+        signing_key_count: "{{ signing_key_listing.stdout | regex_findall('(?m)^pub:') | length }}"
       ansible.builtin.assert:
         that:
-          - wazuh_agent_key_found | length > 0
-          - wazuh_agent_key_found | difference(wazuh_agent_key_fingerprints) | length == 0
+          - signing_key_found | length > 0
+          - signing_key_found | length == signing_key_count | int
+          - signing_key_found | difference(signing_key_pins) | length == 0
         fail_msg: >-
           wazuh_agent: the signing key from {{ wazuh_agent_repository }} has primary key(s)
-          {{ wazuh_agent_key_found | join(', ') or 'none' }}, not the pinned
-          {{ wazuh_agent_key_fingerprints | join(', ') }} (wazuh_agent_key_fingerprints)
+          {{ signing_key_found | join(', ') or 'none' }}, not the pinned
+          {{ signing_key_pins | join(', ') }} (wazuh_agent_key_fingerprints)
+    # The downloaded file is never installed itself: only the pinned fingerprints that were just
+    # matched are exported from the scratch home, so anything else the file carries (a key the
+    # listing could not read, a trailing blob) cannot reach apt's keyring.
+    - name: Import the downloaded file into the scratch GnuPG home
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --batch
+          - --homedir
+          - "{{ signing_key_gnupg_home.path }}"
+          - --import
+          - "{{ signing_key_ring }}.download"
+      changed_when: false
+    - name: Export only the pinned primary key(s) as the keyring to install
+      vars:
+        signing_key_found: "{{ signing_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+      ansible.builtin.command:
+        argv: "{{ ['gpg', '--batch', '--yes', '--homedir', signing_key_gnupg_home.path, '--output', signing_key_ring ~ '.checked']
+          + (['--armor'] if signing_key_ring is search('[.]asc$') else []) + ['--export'] + signing_key_found }}"
+      changed_when: false
     - name: Install the checked key for apt
       ansible.builtin.copy:
-        src: "{{ wazuh_agent_keyring }}.download"
-        dest: "{{ wazuh_agent_keyring }}"
+        src: "{{ signing_key_ring }}.checked"
+        dest: "{{ signing_key_ring }}"
         remote_src: true
         mode: "0644"
+  vars:
+    signing_key_ring: "{{ wazuh_agent_keyring }}"
+    signing_key_pins: "{{ wazuh_agent_key_fingerprints }}"
   always:
-    - name: Remove the staging file and the scratch GnuPG home
+    - name: Remove the staging files and the scratch GnuPG home
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
-      loop: "{{ [wazuh_agent_keyring ~ '.download'] + ([wazuh_agent_gnupg_home.path] if wazuh_agent_gnupg_home.path is defined else []) }}"
+      loop: "{{ [signing_key_ring ~ '.download', signing_key_ring ~ '.checked'] + ([signing_key_gnupg_home.path] if signing_key_gnupg_home.path is defined else []) }}"
       changed_when: false  # scratch files only: a second run must report no change
