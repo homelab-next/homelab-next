@@ -34,7 +34,6 @@ def test_the_vendor_key_roles_are_all_found():
 @pytest.mark.static
 @pytest.mark.parametrize("path", SIGNING_KEYS, ids=lambda p: p.parent.parent.name)
 def test_every_signing_key_exports_only_the_pinned_fingerprints(path):
-    role = path.parent.parent.name
     text = path.read_text()
     tasks = _tasks(path)
     (assert_task,) = [t for t in tasks if "ansible.builtin.assert" in t]
