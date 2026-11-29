@@ -32,7 +32,8 @@ wazuh_cidr_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2
 wazuh_name_pattern: '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\Z'
 wazuh_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 wazuh_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
-wazuh_url_pattern: '^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?\Z'
+# https only: the hook URL carries the intake's bearer token (the intake's edge serves the TLS)
+wazuh_url_pattern: '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?\Z'
 wazuh_source_pattern: '^svc:[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
 wazuh_det_pattern: '^det:[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
 # a password the env_file and the product's own policy accept: no quote, no space, no character a

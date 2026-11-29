@@ -3,7 +3,9 @@
 # renamed to the instance the site selects; version is product.version (never repeated here), and
 # host is the module's host role, which the site places on a guest. The lab registry
 # (lab/services.yml) must carry it exactly as bound (hnx modules check, docs/modules/registry-rows.md).
-# Internal only: no public_hostname and no public route. The API is bearer-token authenticated per
+# Internal only: no public_hostname and no public route here. The controller binds loopback (plain HTTP;
+# role validation refuses a LAN address) and the SITE's own row adds the edge route (a public_hostname,
+# grants.public_routes, auth: own); callers use https://<public_hostname>. The API is bearer-token authenticated per
 # caller (auth: own); /metrics is scraped with the metrics caller's token (metrics.auth), and the
 # status hub polls GET /admin/queue-summary with the read caller's (a status source the site adds
 # to its copy of the row, with the site's own secret name).

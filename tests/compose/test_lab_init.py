@@ -181,6 +181,20 @@ def make_handler(state: GarageV2, token: str = TOKEN):
             }
             self._send(200, state.keys[body["accessKeyId"]])
 
+        def list_keys(self, query, body):
+            self._send(
+                200, [{"id": k, "name": v["name"], "expired": False} for k, v in state.keys.items()]
+            )
+
+        def delete_key(self, query, body):
+            if query.get("id") not in state.keys:
+                return self._error(404, "NoSuchAccessKey", "no such key")
+            state.deleted_keys.add(query["id"])
+            del state.keys[query["id"]]
+            for bucket in state.buckets.values():
+                bucket["keys"] = [k for k in bucket["keys"] if k["accessKeyId"] != query["id"]]
+            self._send(200)
+
         def update_key(self, query, body):
             key = state.keys.get(query.get("id", ""))
             if key is None:
@@ -251,6 +265,8 @@ def make_handler(state: GarageV2, token: str = TOKEN):
         ("POST", "/v2/ApplyClusterLayout"): Handler.apply_cluster_layout,
         ("GET", "/v2/GetKeyInfo"): Handler.get_key_info,
         ("POST", "/v2/ImportKey"): Handler.import_key,
+        ("GET", "/v2/ListKeys"): Handler.list_keys,
+        ("POST", "/v2/DeleteKey"): Handler.delete_key,
         ("POST", "/v2/UpdateKey"): Handler.update_key,
         ("GET", "/v2/GetBucketInfo"): Handler.get_bucket_info,
         ("POST", "/v2/CreateBucket"): Handler.create_bucket,
@@ -298,6 +314,18 @@ def test_a_second_run_changes_nothing(lab_init, garage):
         ("POST", "/v2/ImportKey"),
         ("POST", "/v2/CreateBucket"),
     ]
+
+
+def test_a_key_left_by_an_earlier_run_is_removed(lab_init, garage):
+    """B-F11: the public placeholder key of a kept volume must not survive a re-init."""
+    state, url = garage
+    old = "GK" + "9" * 24
+    lab_init.init_object_store(url, TOKEN, old, SECRET, BUCKET)
+    assert old in state.keys
+    lab_init.init_object_store(url, TOKEN, ACCESS, SECRET, BUCKET)
+    assert list(state.keys) == [ACCESS]
+    (bucket,) = state.buckets.values()
+    assert [k["accessKeyId"] for k in bucket["keys"]] == [ACCESS]
 
 
 def test_negative_a_wrong_admin_token_fails_loudly(lab_init, garage):

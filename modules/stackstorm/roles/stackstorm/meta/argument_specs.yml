@@ -81,8 +81,13 @@ argument_specs:
         default: 3.11.13
       stackstorm_bind: &id015
         type: str
-        description: The guest's own IPv4 address the front is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      stackstorm_edge_link_addresses: &id015link
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       stackstorm_port: &id016
         type: int
         description: The front's host port (the registry row's port); the API, the sign-in service and
@@ -416,6 +421,7 @@ argument_specs:
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
+      stackstorm_edge_link_addresses: *id015link
       stackstorm_port: *id016
       stackstorm_dir: *id017
       stackstorm_owner: *id018
@@ -521,6 +527,7 @@ argument_specs:
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
+      stackstorm_edge_link_addresses: *id015link
       stackstorm_port: *id016
       stackstorm_dir: *id017
       stackstorm_owner: *id018
@@ -625,6 +632,7 @@ argument_specs:
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
+      stackstorm_edge_link_addresses: *id015link
       stackstorm_port: *id016
       stackstorm_dir: *id017
       stackstorm_owner: *id018
@@ -729,6 +737,7 @@ argument_specs:
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
+      stackstorm_edge_link_addresses: *id015link
       stackstorm_port: *id016
       stackstorm_dir: *id017
       stackstorm_owner: *id018
@@ -833,6 +842,7 @@ argument_specs:
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
+      stackstorm_edge_link_addresses: *id015link
       stackstorm_port: *id016
       stackstorm_dir: *id017
       stackstorm_owner: *id018
@@ -941,6 +951,7 @@ argument_specs:
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
+      stackstorm_edge_link_addresses: *id015link
       stackstorm_port: *id016
       stackstorm_dir: *id017
       stackstorm_owner: *id018

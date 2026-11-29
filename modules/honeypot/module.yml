@@ -50,7 +50,7 @@ prefers:
 egress:
   - host: receiver
     to: [internet]
-    purpose: the report's attacker-address enrichment (geolocation and ASN, a scanner classification, the Tor exit list) from public sources; set honeypot_enrich false and nothing leaves
+    purpose: the report's attacker-address enrichment (a scanner classification, the Tor exit list) from public sources; set honeypot_enrich false and nothing leaves
 contributes:
   roles:
     - file: roles/honeypot
