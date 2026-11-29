@@ -141,14 +141,17 @@ def test_the_download_clients_are_inside_the_vpn_namespace_and_publish_nothing_e
         assert svc[name]["network_mode"] == "service:gluetun", name
         assert "ports" not in svc[name], name
         assert "gluetun" in svc[name]["depends_on"]  # waits for the tunnel to be healthy
-    # their two web interfaces are published on the VPN client, on the guest's own address only
-    assert sorted(svc["gluetun"]["ports"]) == sorted([f"{GUEST}:8080:8080", f"{GUEST}:6789:6789"])
+    # their two web interfaces are published on the VPN client: the torrent client on the guest's own
+    # address, NZBGet (a well-known default login) on the UI bind, loopback
+    assert sorted(svc["gluetun"]["ports"]) == sorted(
+        [f"{GUEST}:8080:8080", "127.0.0" + ".1:6789:6789"]
+    )
     # nothing else shares a namespace or reaches the host's network
     others = [n for n in svc if n not in CLIENTS]
     assert not [n for n in others if "network_mode" in svc[n]]
     for s in svc.values():
         for p in s.get("ports", []):
-            assert p.startswith(GUEST + ":"), p  # never all interfaces
+            assert p.startswith((GUEST + ":", "127.0.0" + ".1:")), p  # never all interfaces
 
 
 def test_only_the_vpn_client_has_net_admin_and_the_tunnel_device(tmp_path):
@@ -187,6 +190,14 @@ def test_the_vpn_credentials_are_only_in_the_vpn_clients_env_file(tmp_path):
     assert PRIVATE in body and PRESHARED in body and ADDRESSES in body and PASSWORD not in body
     assert oct(envfile.stat().st_mode & 0o777) == "0o600"
     assert [p.name for p in (tmp_path / "app" / "secrets").iterdir()] == ["gluetun.env"]
+
+
+def test_tdarr_and_nzbget_publish_on_loopback_and_tdarr_node_port_nowhere(tmp_path):
+    main_ok(tmp_path, media_automation_start=False)
+    svc = compose(tmp_path)
+    assert svc["tdarr"]["ports"] == ["127.0.0" + ".1:8265:8265"]  # the web UI only; no 8266
+    assert "127.0.0" + ".1:6789:6789" in svc["gluetun"]["ports"]
+    assert f"{GUEST}:8080:8080" in svc["gluetun"]["ports"]  # the other apps keep the guest address
 
 
 def test_the_library_is_writable_at_the_same_path_with_downloads_inside_it(tmp_path):
@@ -328,6 +339,10 @@ def _first_main_refuses_bad_inputs(tmp_path, over):
         {"media_automation_gluetun_image": "docker.io/qmcgaw/gluetun:v3.41.3"},  # no digest
         {"ansible_host": "0.0.0.0"},
         {"ansible_host": "guest.example.internal"},
+        {
+            "media_automation_ui_bind": GUEST
+        },  # Tdarr and NZBGet never on a plain LAN address (F34, F35)
+        {"media_automation_ui_bind": "0.0.0.0"},
         {"media_automation_uid": 0},
         {f"media_automation_{S}_gid": 5},
         {f"media_automation_{P}_port": 70000},

@@ -40,6 +40,8 @@
       - >-
         [wazuh_dir, wazuh_data_root] | reject('match', wazuh_path_pattern) | list | length == 0
       - wazuh_indexer_cert_names | reject('match', wazuh_name_pattern) | list | length == 0
+      - wazuh_enrollment_cert_names | length > 0
+      - wazuh_enrollment_cert_names | reject('match', wazuh_name_pattern) | list | length == 0
       - wazuh_network_subnet == '' or wazuh_network_subnet is match(wazuh_cidr_pattern)
       - >-
         wazuh_syslog_allowed_ips | reject('match', '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}(/([0-9]|[12][0-9]|3[0-2]))?\Z')

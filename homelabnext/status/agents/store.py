@@ -168,6 +168,7 @@ class ActivityStore:
         self.purge_interval_s = float(purge_interval_s)
         self._purged_at = float("-inf")
         self.clock = clock
+        self.writes = 0  # in-process change counter: a read memo's key, beside the files' stat
         self.retention_s = float(retention_days) * 86400
         self.redactor = redactor or Redactor()
         self.keep_detail = keep_detail
@@ -230,6 +231,8 @@ class ActivityStore:
         cutoff = now - self.retention_s  # both columns are indexed: no full scan per batch
         n = db.execute("DELETE FROM summary WHERE time < ? OR received < ?", (cutoff, cutoff))
         m = db.execute("DELETE FROM detail WHERE time < ? OR received < ?", (cutoff, cutoff))
+        if n.rowcount + m.rowcount:
+            self.writes += 1
         return n.rowcount + m.rowcount
 
     def add(
@@ -272,6 +275,7 @@ class ActivityStore:
                 result.redactions[t] = result.redactions.get(t, 0) + n
         if problems:
             raise ActivityError("invalid agent activity", problems)
+        self.writes += 1
         with self._db() as db:
             if owner:
                 db.execute("BEGIN IMMEDIATE")  # the check and the writes: one transaction

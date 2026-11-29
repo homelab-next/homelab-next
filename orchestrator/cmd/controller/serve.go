@@ -438,6 +438,9 @@ func runStatusCommand(ctx context.Context, argv []string) ([]byte, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
+	// A scrubbed environment, as facts commands get: the controller's own (the events token among
+	// it) is not handed to a fresh, dumpable child that same-uid sessions can read.
+	cmd.Env = profile.FactsCommand{}.Environ(os.Environ())
 	out := &limitedBuffer{max: statusMaxBytes}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil {
