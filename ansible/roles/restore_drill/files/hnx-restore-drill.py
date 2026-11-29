@@ -39,6 +39,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -232,24 +233,112 @@ def sha256_of(path):
 
 # Where a guest keeps an application's scheduled export: compose_app's default directory under var/backups,
 # and each module's own data root (<data root>/export/db), where the modules put it.
-EXPORT_PATTERNS = (
-    "var/backups/**/db/manifest.json",
-    "var/lib/hnx-modules/*/export/db/manifest.json",
-)
+EXPORT_ROOTS = ("var/backups", "var/lib/hnx-modules")
+TEXT_CAP = 4 * 1024 * 1024  # a manifest or a listing is small; anything bigger is hostile
+WALK_DEPTH = 12
+
+
+def _open_dir(name, dir_fd=None):
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+
+
+def open_regular(root, rel):
+    """Open <root>/<rel> from the guest image without following a link in any component below
+    root, without blocking on a FIFO, and refuse anything that is not a regular file (CWE-59/400)."""
+    parts = [p for p in rel.split("/") if p]
+    if not parts or ".." in parts:
+        raise Drill(f"{rel!r}: not a path inside the image")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in parts[:-1]:
+            nxt = _open_dir(part, fd)
+            os.close(fd)
+            fd = nxt
+        out = os.open(
+            parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd
+        )
+    except OSError as exc:
+        raise Drill(
+            f"{rel}: cannot be opened as a plain file in the image ({exc.strerror})"
+        ) from exc
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(os.fstat(out).st_mode):
+        os.close(out)
+        raise Drill(f"{rel}: is not a regular file (link, FIFO or device): refused")
+    return out
+
+
+def read_text(root, rel, cap=TEXT_CAP):
+    fd = open_regular(root, rel)
+    with os.fdopen(fd, "rb") as fh:
+        data = fh.read(cap + 1)
+    if len(data) > cap:
+        raise Drill(f"{rel}: larger than {cap} bytes")
+    return data.decode("utf-8")
+
+
+def sha256_fd(fh):
+    return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def _scan(dir_fd, rel, depth, out):
+    """Collect <rel>/**/db/manifest.json below an already-open directory, never entering a link."""
+    if depth > WALK_DEPTH:
+        return
+    with os.scandir(dir_fd) as it:
+        entries = sorted(it, key=lambda e: e.name)
+    for e in entries:
+        try:
+            if not e.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+        sub = f"{rel}/{e.name}"
+        try:
+            sfd = _open_dir(e.name, dir_fd)
+        except OSError:
+            continue
+        try:
+            if e.name == "db":
+                try:
+                    if stat.S_ISREG(
+                        os.stat("manifest.json", dir_fd=sfd, follow_symlinks=False).st_mode
+                    ):
+                        out.add(sub + "/manifest.json")
+                except OSError:
+                    pass
+            _scan(sfd, sub, depth + 1, out)
+        finally:
+            os.close(sfd)
 
 
 def find_exports(root):
+    """Image-relative paths of every export manifest, found by a walk that never follows a link."""
     found = set()
-    for pattern in EXPORT_PATTERNS:
-        found.update(glob.glob(os.path.join(root, pattern), recursive=True))
+    for top in EXPORT_ROOTS:
+        try:
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            for part in top.split("/"):
+                nxt = _open_dir(part, fd)
+                os.close(fd)
+                fd = nxt
+        except OSError:
+            continue
+        try:
+            _scan(fd, top, 0, found)
+        finally:
+            os.close(fd)
     return sorted(found)
 
 
-def check_export(manifest_path, cfg, scratch, at):
-    """Verify one application's dump directory; return its record."""
-    base = os.path.dirname(manifest_path)
-    with open(manifest_path, encoding="utf-8") as fh:
-        meta = json.load(fh)
+def check_export(manifest_rel, cfg, scratch, at, root):
+    """Verify one application's dump directory (manifest_rel is relative to root, the mounted image)."""
+    manifest_path = manifest_rel
+    base_rel = os.path.dirname(manifest_rel)
+    meta = json.loads(read_text(root, manifest_rel))
+    if not isinstance(meta, dict):
+        raise Drill(f"{manifest_path}: not a manifest")
     app = str(meta.get("app", ""))
     if not NAME.match(app):
         raise Drill(f"{manifest_path}: no application name")
@@ -261,37 +350,36 @@ def check_export(manifest_path, cfg, scratch, at):
         raise Drill(
             f"export of {app}: the last run failed for {', '.join(sorted(stale))} (stale dump)"
         )
-    listing = os.path.join(base, "listing.sha256")
     entries = []
-    with open(listing, encoding="utf-8") as fh:
-        for line in fh:
-            digest, _, rel = line.rstrip("\n").partition("  ")
-            if (
-                not re.fullmatch(r"[0-9a-f]{64}", digest)
-                or not rel
-                or rel.startswith("/")
-                or ".." in rel.split("/")
-            ):
-                raise Drill(f"export of {app}: a malformed listing line")
-            entries.append((digest, rel))
+    for line in read_text(root, base_rel + "/listing.sha256").splitlines():
+        digest, _, rel = line.partition("  ")
+        if (
+            not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not rel
+            or rel.startswith("/")
+            or ".." in rel.split("/")
+        ):
+            raise Drill(f"export of {app}: a malformed listing line")
+        entries.append((digest, rel))
     if not entries:
         raise Drill(f"export of {app}: an empty listing")
     smallest = None
     for digest, rel in entries:
-        path = os.path.join(base, rel)
-        if not os.path.isfile(path):
-            raise Drill(f"export of {app}: {rel} is listed and missing")
-        if sha256_of(path) != digest:
-            raise Drill(f"export of {app}: {rel} does not match its checksum")
-        if rel.endswith(".dump"):
-            with open(path, "rb") as fh:
+        path = f"{base_rel}/{rel}"
+        with os.fdopen(open_regular(root, path), "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            if sha256_fd(fh) != digest:
+                raise Drill(f"export of {app}: {rel} does not match its checksum")
+            if rel.endswith(".dump"):
+                fh.seek(0)
                 if fh.read(5) != b"PGDMP":
                     raise Drill(f"export of {app}: {rel} is not a custom-format dump")
-        if smallest is None or os.path.getsize(path) < smallest[0]:
-            smallest = (os.path.getsize(path), path, digest)
+        if smallest is None or size < smallest[0]:
+            smallest = (size, path, digest)
     # restore the smallest dump into scratch and compare once more (the copy is what a restore reads)
     copy = os.path.join(scratch, f"export-{app}")
-    shutil.copyfile(smallest[1], copy)
+    with os.fdopen(open_regular(root, smallest[1]), "rb") as src, open(copy, "wb") as dst:
+        shutil.copyfileobj(src, dst)
     ok = sha256_of(copy) == smallest[2]
     os.unlink(copy)
     if not ok:
@@ -352,7 +440,12 @@ def drill_guest(cfg, guest, store, secrets, at=None):
         os.mkdir(mnt)
         mounted = False
         for part in partitions(loop) or [loop]:
-            if run(["mount", "-o", "ro,noload", part, mnt], check=False).returncode == 0:
+            if (
+                run(
+                    ["mount", "-o", "ro,noload,nodev,nosuid,noexec", part, mnt], check=False
+                ).returncode
+                == 0
+            ):
                 if os.path.exists(os.path.join(mnt, "etc/os-release")):
                     mounted = True
                     break
@@ -366,7 +459,7 @@ def drill_guest(cfg, guest, store, secrets, at=None):
             )
         for mf in exports:
             try:
-                rec = check_export(mf, cfg, work, at)
+                rec = check_export(mf, cfg, work, at, mnt)
                 services[rec["app"]] = {
                     "kind": "export",
                     "source": "export",
@@ -524,4 +617,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # systemd stops a unit with SIGTERM: turn it into an exit so teardown (umount, losetup -d) runs
+    signal.signal(signal.SIGTERM, lambda _sig, _frame: sys.exit(143))
     sys.exit(main())

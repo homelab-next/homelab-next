@@ -373,3 +373,79 @@ def test_the_deploy_time_run_keeps_what_the_timer_recorded(tmp_path):
         and doc["runs"] == 4
         and doc["notified"] == {"guest:app-a": "ok"}
     )
+
+
+# ------------------------------------------------------------------ hostile files inside the image (F19)
+CFG = {"max_export_age_h": 48}
+
+
+def _check(mod, root, rel="var/backups/compose/db-app/export/db/manifest.json"):
+    return mod.check_export(rel, CFG, str(root / "scratch"), NOW, str(root / "img"))
+
+
+def _img(tmp_path):
+    (tmp_path / "scratch").mkdir()
+    img = tmp_path / "img"
+    img.mkdir()
+    make_export(img, app="db-app")
+    return img, img / "var/backups/compose/db-app/export/db"
+
+
+def test_a_fifo_as_manifest_is_refused_not_blocked_on(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    (base / "manifest.json").unlink()
+    os.mkfifo(base / "manifest.json")
+    with pytest.raises(mod.Drill, match="regular file"):
+        _check(mod, tmp_path)
+
+
+def test_a_fifo_as_listing_is_refused_not_blocked_on(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    (base / "listing.sha256").unlink()
+    os.mkfifo(base / "listing.sha256")
+    with pytest.raises(mod.Drill, match="regular file"):
+        _check(mod, tmp_path)
+
+
+def test_a_symlinked_manifest_or_listed_file_is_refused(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    outside = tmp_path / "host-file"
+    outside.write_text("{}")
+    (base / "manifest.json").unlink()
+    (base / "manifest.json").symlink_to(outside)
+    with pytest.raises(mod.Drill):
+        _check(mod, tmp_path)
+
+
+def test_a_symlinked_directory_in_the_path_is_not_walked(tmp_path):
+    mod = load()
+    img, _ = _img(tmp_path)
+    host = tmp_path / "host-tree"
+    (host / "x" / "db").mkdir(parents=True)
+    (host / "x" / "db" / "manifest.json").write_text("{}")
+    (img / "var/lib/hnx-modules").mkdir(parents=True)
+    (img / "var/lib/hnx-modules/evil").symlink_to(host)
+    (img / "var/backups/loop").symlink_to(img / "var/backups")
+    found = mod.find_exports(str(img))
+    assert found == ["var/backups/compose/db-app/export/db/manifest.json"]
+
+
+def test_an_oversized_manifest_is_refused(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    (base / "manifest.json").write_bytes(b" " * (mod.TEXT_CAP + 10))
+    with pytest.raises(mod.Drill, match="larger than"):
+        _check(mod, tmp_path)
+
+
+def test_the_good_export_still_verifies_through_the_nofollow_path(tmp_path):
+    mod = load()
+    _img(tmp_path)
+    assert _check(mod, tmp_path)["fingerprint_match"] is True
+
+
+def test_the_image_is_mounted_without_device_nodes_or_setuid():
+    assert '"ro,noload,nodev,nosuid,noexec"' in SCRIPT.read_text()
