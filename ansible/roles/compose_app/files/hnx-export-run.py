@@ -63,7 +63,7 @@ ENGINES = ("postgres", "mysql")
 FILE_KINDS = ("sqlite", "tree")
 # Stage in a directory only root can reach: export_dir is bind-mounted into (and often owned by) the
 # database/app container, so anything root builds inside it can be swapped for a symlink (CWE-59/367).
-STAGE_ROOT = os.environ.get("HNX_EXPORT_STAGE_ROOT", "/var/lib/homelabnext/export-stage")
+STAGE_BASE = os.environ.get("HNX_EXPORT_STAGE_ROOT") or "/var/lib/homelabnext/export-stage"
 NOT_CARRIED = (
     "anything the jobs above do not name (bind-mounted files, uploads, caches): it is in the guest's image backup; "
     "a sqlite or tree job is a copy of live files, not a quiesced dump of the application"
@@ -93,11 +93,11 @@ def safe_export_dir(path):
 
 def private_stage_root():
     """The root-owned 0700 directory staging happens in; created on first use, never a link."""
-    os.makedirs(STAGE_ROOT, mode=0o700, exist_ok=True)
-    st = os.lstat(STAGE_ROOT)
+    os.makedirs(STAGE_BASE, mode=0o700, exist_ok=True)
+    st = os.lstat(STAGE_BASE)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
-        raise Refused(f"{STAGE_ROOT} must be a real directory owned by this user, mode 0700")
-    return STAGE_ROOT
+        raise Refused(f"{STAGE_BASE} must be a real directory owned by this user, mode 0700")
+    return STAGE_BASE
 
 
 def open_export_dir(path):
@@ -411,11 +411,11 @@ def _rmtree_in(name, dir_fd):
 def publish(export_fd, stage, service):
     """Replace <export>/<service> by the staged one, keeping the previous one once as <service>.prev.
 
-    The staged files are root's own (STAGE_ROOT); they are copied into a fresh directory made
+    The staged files are root's own (STAGE_BASE); they are copied into a fresh directory made
     through export_fd with O_EXCL|O_NOFOLLOW and then renamed into place, so nothing the export
     directory's owner plants can redirect a write."""
     final, prev = service, service + ".prev"
-    new = f".{service}.new-{os.getpid()}-{secrets.token_hex(4)}"
+    new = "".join((".", service, ".new-", str(os.getpid()), "-", secrets.token_hex(4)))
     os.mkdir(new, 0o700, dir_fd=export_fd)
     try:
         nfd = _subdir(new, export_fd)

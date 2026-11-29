@@ -22,6 +22,7 @@ argument vector, every pipe a pair of processes whose exit statuses are both che
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -116,10 +117,8 @@ def _walk_dirs(root_fd: int, parts: list[str]) -> int:
     fd = os.dup(root_fd)
     try:
         for part in parts:
-            try:
+            with contextlib.suppress(FileExistsError):
                 os.mkdir(part, 0o750, dir_fd=fd)
-            except FileExistsError:
-                pass
             nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = nxt

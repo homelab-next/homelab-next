@@ -64,7 +64,7 @@ def test_fifo_under_etc_rules_does_not_hang(tmp_path, monkeypatch):
 
 def test_symlinked_rules_directory_is_refused(tmp_path):
     mod = load()
-    stage, etc, prev = _tree(tmp_path)
+    _, etc, _ = _tree(tmp_path)
     (etc / "rules").rmdir()
     (etc / "rules").symlink_to(tmp_path)
     with pytest.raises(mod.Refused):

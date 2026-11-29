@@ -422,7 +422,7 @@ def test_a_symlinked_manifest_or_listed_file_is_refused(tmp_path):
 
 def test_a_symlinked_directory_in_the_path_is_not_walked(tmp_path):
     mod = load()
-    img, base = _img(tmp_path)
+    img, _ = _img(tmp_path)
     host = tmp_path / "host-tree"
     (host / "x" / "db").mkdir(parents=True)
     (host / "x" / "db" / "manifest.json").write_text("{}")
