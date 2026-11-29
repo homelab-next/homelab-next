@@ -266,7 +266,12 @@ class Setup:
     groups: Sequence[str] = (VIEWER_GROUP, APPROVER_GROUP)
 
     def role_env(self, role: str) -> dict[str, str]:
-        return {**self.env, ROLE_ENV: role}
+        """A peer's environment: ``env`` without any ``HNX_SECRET_*``. The hub's front-door secret
+        and the bus passwords stay in this (root) process; a peer reaches the broker over its
+        socket and needs none of them, and another process of its uid could read them from
+        ``/proc/<pid>/environ``. (The relay's own, narrower environment is ``Relay.env``.)"""
+        env = {k: v for k, v in self.env.items() if not k.startswith("HNX_SECRET_")}
+        return {**env, ROLE_ENV: role}
 
 
 # ---------------------------------------------------------------- the edge's HTTP
