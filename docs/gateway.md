@@ -67,6 +67,8 @@ build/bin/llm-gateway -config gateway.json -check
 | `-max-inflight-per-key` | `32` | model calls in flight at once per caller key |
 | `-max-reply-bytes-inflight` | `512 MiB` (bytes) | bytes all non-streamed replies being read may hold at once; over it the caller gets 503 `overloaded` |
 | `-max-reply-bytes-inflight-per-key` | a quarter of the above | one caller key's share of that budget; over it that key's callers get 503 `overloaded` while other keys are served |
+| `-max-body-bytes-inflight` | `256 MiB` (bytes) | memory all request bodies in flight may hold at once, a body counted 3 times over (read, decoded, forwarded); over it the caller gets 503 `overloaded` |
+| `-max-body-bytes-inflight-per-key` | a quarter of the above | one caller key's share of that budget |
 | `-reserve-tokens` | `4096` | output tokens a call reserves on token and cost limits when neither its `max_tokens` nor the role's `max_context_tokens` bounds it |
 | `-tls-cert`, `-tls-key` | none | serve TLS |
 | `-allow-plaintext` | off | allow a non-loopback listen without TLS. Bearer tokens and prompts then cross that segment in clear: use it only behind the lab's TLS edge on a trusted segment |

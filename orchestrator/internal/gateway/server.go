@@ -15,6 +15,14 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/gatewaytag"
 )
 
+// DefaultMaxBodyBytesInFlight bounds the memory every request body in flight holds at once, counted
+// bodyMemFactor times over (see Options.MaxBodyBytesInFlight).
+const DefaultMaxBodyBytesInFlight = 256 << 20
+
+// bodyMemFactor is how many times over a request body is held while its call runs: the bytes read,
+// the per-field copies the decode keeps, and the re-encoded copy sent upstream.
+const bodyMemFactor = 3
+
 // MaxBodyBytes is the largest request body the gateway reads.
 const MaxBodyBytes = 8 << 20
 
@@ -54,7 +62,13 @@ type Options struct {
 	// MaxReplyBytesInFlightPerKey is one caller key's share of it (a quarter when zero); over
 	// its share a key's caller gets 503 overloaded while other keys are served.
 	MaxReplyBytesInFlightPerKey int64
-	Logger                      *slog.Logger
+	// MaxBodyBytesInFlight bounds the memory the request bodies of all calls in flight hold
+	// (DefaultMaxBodyBytesInFlight when zero); over it the caller gets 503 overloaded. A body is
+	// held about bodyMemFactor times over for the whole call (the read, the decoded fields, the
+	// forwarded copy), and the budget counts that. MaxBodyBytesInFlightPerKey is one key's share
+	// (a quarter when zero).
+	MaxBodyBytesInFlight, MaxBodyBytesInFlightPerKey int64
+	Logger                                           *slog.Logger
 }
 
 // Server is the gateway's HTTP handler.
@@ -73,6 +87,7 @@ type Server struct {
 	writeTimeout  time.Duration
 	inflight      *inFlight
 	replies       *replyBudget
+	bodies        *replyBudget
 }
 
 // New builds a Server.
@@ -100,6 +115,11 @@ func New(o Options) *Server {
 		maxReply = DefaultMaxReplyBytesInFlight
 	}
 	s.replies = newReplyBudget(maxReply, o.MaxReplyBytesInFlightPerKey)
+	maxBody := o.MaxBodyBytesInFlight
+	if maxBody <= 0 {
+		maxBody = DefaultMaxBodyBytesInFlight
+	}
+	s.bodies = newReplyBudget(maxBody, o.MaxBodyBytesInFlightPerKey)
 	if s.now == nil {
 		s.now = time.Now
 	}

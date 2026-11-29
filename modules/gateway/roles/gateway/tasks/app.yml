@@ -37,6 +37,12 @@
               - "{{ gateway_upstream_timeout }}"
               - -reserve-tokens
               - "{{ gateway_reserve_output | int }}"
+              - -max-body-bytes-inflight
+              - "{{ gateway_max_body_bytes_inflight | int }}"
+              - -max-reply-bytes-inflight
+              - "{{ gateway_max_reply_bytes_inflight | int }}"
+            environment:
+              GOMEMLIMIT: "{{ gateway_go_mem_limit | string }}"
             user: "{{ gateway_uid | int }}:{{ gateway_gid | int }}"
             read_only: true
             ports: ["{{ gateway_bind }}:{{ gateway_port | int }}:{{ gateway_container_port }}"]

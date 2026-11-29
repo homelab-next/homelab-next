@@ -77,6 +77,8 @@ var (
 		typ: "permission_error", code: "model_not_allowed"}
 	errOverloaded = &apiError{status: 503, message: "the gateway is holding too many replies; retry shortly",
 		typ: "server_error", code: "overloaded", retryAfter: time.Second}
+	errBodiesOverloaded = &apiError{status: 503, message: "the gateway is holding too many request bodies; retry shortly",
+		typ: "server_error", code: "overloaded", retryAfter: time.Second}
 	errConcurrency = &apiError{status: 429, message: "too many calls in flight",
 		typ: "rate_limit_error", code: "concurrency_limited", retryAfter: time.Second}
 )

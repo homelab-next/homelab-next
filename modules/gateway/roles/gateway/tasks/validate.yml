@@ -23,6 +23,11 @@
       - gateway_reserve_output | int >= 1
       - gateway_upstream_timeout is match(gateway_duration_pattern)
       - gateway_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
+      - gateway_max_body_bytes_inflight | int >= 1 and gateway_max_reply_bytes_inflight | int >= 1
+      # the budgets must fit the container: request bodies and replies in flight, plus the rest of the process
+      - (gateway_max_body_bytes_inflight | int) + (gateway_max_reply_bytes_inflight | int) <= (gateway_mem_limit_bytes | int) // 2
+      - gateway_go_mem_limit | string is match('^[1-9][0-9]{0,15}\Z')
+      - gateway_go_mem_limit | int <= gateway_mem_limit_bytes | int
       - gateway_usage_max_mb | int >= 1
       - gateway_health_timeout | int >= 1
       # lists of plain host names (lower case, no scheme, no port, no path) and secret references

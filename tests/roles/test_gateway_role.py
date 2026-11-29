@@ -116,8 +116,10 @@ def test_main_renders_the_container_and_keeps_every_key_out_of_the_compose_file(
     assert cmd[cmd.index("-config") + 1] == "/etc/llm-gateway/gateway.json"
     assert cmd[cmd.index("-usage") + 1] == "/var/lib/llm-gateway/usage.jsonl"
     assert "-allow-plaintext" in cmd and "-conformance" not in cmd
-    # no key and no environment of any kind in the compose file; the keys are in the env_file
-    assert "environment" not in svc
+    # no key in the compose file; its only environment is the Go memory limit, a number (the keys
+    # are in the env_file)
+    assert set(svc.get("environment", {})) <= {"GOMEMLIMIT"}
+    assert str(svc["environment"]["GOMEMLIMIT"]).isdigit()
     for secret in (MASTER, CONTROLLER, JOBS, READER, UPSTREAM):
         assert secret not in text and secret not in r.stdout
     env = (tmp_path / "app" / "secrets" / "gateway.env").read_text()
@@ -160,6 +162,20 @@ def test_main_passes_the_limits_the_site_sets(tmp_path):
     for flag, value in (("-max-inflight", "64"), ("-max-inflight-per-key", "8"),
                         ("-upstream-timeout", "45s"), ("-reserve-tokens", "2048")):  # fmt: skip
         assert cmd[cmd.index(flag) + 1] == value
+
+
+def test_main_bounds_the_memory_the_gateway_may_hold_to_its_container(tmp_path):
+    """F6: body and reply budgets and the Go soft limit are passed, sized from mem_limit."""
+    r, _ = main(tmp_path, gateway_mem_limit="256m")
+    assert r.returncode != 0, "the default budgets (2 x 128 MiB) do not fit half of 256m"
+    r, _ = main(tmp_path, gateway_mem_limit="256m", gateway_max_body_bytes_inflight=67108864,
+                gateway_max_reply_bytes_inflight=33554432)  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    svc = compose(tmp_path)["services"]["gateway"]
+    cmd = svc["command"]
+    assert cmd[cmd.index("-max-body-bytes-inflight") + 1] == "67108864"
+    assert cmd[cmd.index("-max-reply-bytes-inflight") + 1] == "33554432"
+    assert svc["environment"]["GOMEMLIMIT"] == str(256 * 1048576 * 8 // 10)
 
 
 @pytest.mark.parametrize(
