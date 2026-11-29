@@ -171,6 +171,14 @@ argument_specs:
         type: bool
         description: Enrich attacker IPs from public sources (needs the internet egress grant).
         default: true
+      honeypot_geo_db:
+        type: str
+        description: Absolute path of a local MaxMind-format database (GeoLite2 Country/City or the IPinfo free database) used for offline geo/ASN; empty or missing, the report has no geo columns (no network fallback).
+        default: ''
+      honeypot_asn_db:
+        type: str
+        description: Absolute path of an optional second local MaxMind-format database (for example GeoLite2-ASN) for ASN data.
+        default: ''
       honeypot_site_label:
         type: str
         description: One line saying what the decoy imitates; shown in the report header and the model prompt.
