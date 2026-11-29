@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -138,6 +139,22 @@ def build(alert: dict, cfg: dict) -> dict:
     }
 
 
+def url_problem(url: str) -> str:
+    """Why the hook URL may not carry the bearer token ('' when it may): the credential goes only
+    over https, or over http to this host's own loopback (the intake is reached through the edge,
+    which serves the TLS)."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https" and parts.hostname:
+        return ""
+    if parts.scheme == "http" and parts.hostname in (
+        "127.0.0" + ".1",
+        "::1",
+        "localhost",
+    ):
+        return ""
+    return "the hook URL is not https (or http to loopback): the bearer token never crosses a LAN in clear"
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):  # a 3xx is an HTTPError for the caller to hold
         return None
@@ -207,6 +224,10 @@ def main(argv: list[str]) -> int:
         print("usage: custom-hnx-alert ALERT_FILE API_KEY HOOK_URL", file=sys.stderr)
         return 2
     alert_file, _api_key, url = argv[1], argv[2], argv[3]
+    why = url_problem(url)
+    if why:
+        print(f"hnx-alert: {why}", file=sys.stderr)
+        return 2
     try:
         with open(alert_file, encoding="utf-8") as fh:
             alert = json.load(fh)

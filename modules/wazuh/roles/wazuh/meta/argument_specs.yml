@@ -191,7 +191,7 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
@@ -421,7 +421,7 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
@@ -651,7 +651,7 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
@@ -880,7 +880,7 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
@@ -1109,7 +1109,7 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
@@ -1338,7 +1338,7 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
@@ -1571,7 +1571,7 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
