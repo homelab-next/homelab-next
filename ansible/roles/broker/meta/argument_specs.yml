@@ -41,6 +41,39 @@ argument_specs:
         elements: str
         description: "System users that are peers of the socket (agents, the hub's relay user): created when missing, put in broker_clients_group. The manifest maps each one."
         default: []
+      broker_remote_peers: &remote
+        type: list
+        elements: dict
+        description: "Peers on another host that reach the socket over SSH: [{user, from: [the peer's addresses, a host or an IPv4 /24 or IPv6 /64 at the widest], pubkey: one ssh-ed25519 or ecdsa public key line}]. Each is created like a broker_client_users peer (own group, in broker_clients_group) but with a home under broker_remote_home and the shell /bin/sh, in broker_remote_ssh_group; its key is restrict,from=<from>,command=<socat to the socket>, and a sshd Match block (DisableForwarding, PermitListen none, no TTY, no tunnel, no user rc, ForceCommand the same relay) is tested with sshd -t before sshd is reloaded. The manifest still maps the user. [] (default): none, and no drop-in."
+        default: []
+      broker_remote_home: &rhome
+        type: path
+        description: "The remote peers' home root (root-owned 0755; each home and its .ssh too, so a login cannot rewrite its own key). Set it to the parent of an existing hand-made account's home to adopt it without a usermod."
+        default: /var/lib/hnx-broker-remote
+      broker_remote_ssh_group: &rsshgroup
+        type: str
+        description: "The group sshd's AllowGroups admits (role ssh_hardening's first allow group); each remote peer is added to it."
+        default: hnx-ssh
+      broker_remote_sshd_dropin: &rdropin
+        type: path
+        description: "The sshd drop-in holding the remote peers' Match blocks, a .conf under /etc/ssh/sshd_config.d."
+        default: /etc/ssh/sshd_config.d/50-hnx-broker-remote.conf
+      broker_remote_socat: &rsocat
+        type: path
+        description: "The socat binary the forced command runs."
+        default: /usr/bin/socat
+      broker_remote_socat_package: &rsocatpkg
+        type: str
+        description: "The package that provides socat."
+        default: socat
+      broker_remote_ssh_service: &rsshsvc
+        type: str
+        description: "sshd's service, reloaded (never restarted) when the drop-in changes."
+        default: ssh
+      broker_remote_sshd_cli: &rsshcli
+        type: str
+        description: "The sshd binary used for sshd -t."
+        default: sshd
       broker_config_dir: &confdir
         type: path
         description: "The manifest, the handlers and the secrets file (root-owned, readable by the broker's group)."
