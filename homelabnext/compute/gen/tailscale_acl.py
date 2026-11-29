@@ -20,7 +20,16 @@ the tailnet when one of its resolved baseline controls is bound to the ``tailsca
   tag reaches each declared zone on 22 (and on each exception port), is refused on other ports
   and on every other tag of the policy, and no zone tag reaches the deploy tag.
 
-Not modelled: port-level denies, ``service_exceptions`` (they name a service, not a zone),
+A zone tag names every node of the zone, so a grant is narrowed to what **every** tailnet guest
+of the destination zone admits (fail closed): a ``service_exceptions`` deny from the source zone
+to a guest's address (the router evaluates those before the zone rules) removes those ports (all
+of a protocol when it names none), and the guest's own ``firewall_rules.inbound_allow`` (default
+drop) must admit the source zone for a protocol and port to stay in the grant, because tailnet
+traffic is decrypted inside the guest where neither the router nor the hypervisor NIC firewall
+sees it.  A guest with its NIC firewall off declares no inbound policy and admits everything.  An
+allow exception adds nothing: a grant is never widened beyond the zone flow.
+
+Not modelled: port-level denies between zones (the site validator refuses them),
 traffic inside one zone, exit nodes and subnet routes (the role advertises neither).  Everything
 not listed is denied by Tailscale itself.  The file is JSON, so any HuJSON reader accepts it; the
 ``//`` header lines are HuJSON comments.
@@ -28,12 +37,13 @@ not listed is denied by Tailscale itself.  The file is JSON, so any HuJSON reade
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from collections.abc import Mapping
 from typing import Any
 
 from homelabnext.compute.baselines import APPLY_GUEST, resolve
-from homelabnext.compute.model import Fleet, Guest
+from homelabnext.compute.model import Fleet, Guest, HostException, ZoneFlow
 from homelabnext.generators.safe import checked
 from homelabnext.tailnet import ANY_PORT, SSH, ZONE_TAG_PREFIX
 
@@ -67,6 +77,104 @@ def _dst(tag: str, ports: tuple[int, ...], proto: str | None) -> str:
     return f"{tag}:" + ",".join(str(p) for p in ports)
 
 
+#: a port set: ``None`` is every port, else the ports (a protocol with none left is absent)
+Ports = frozenset[int] | None
+PROTOCOLS = ("tcp", "udp", "icmp")
+ALL_PORTS = frozenset(range(1, 65536))
+
+
+def _meet(a: Ports, b: Ports) -> Ports:
+    if a is None:
+        return b
+    return a if b is None else a & b
+
+
+def _span(ports: str | None) -> Ports:
+    if not ports:
+        return None
+    lo, _, hi = ports.partition(":")
+    return frozenset(range(int(lo), int(hi or lo) + 1))
+
+
+def _admits(fleet: Fleet, source: str, zone: str) -> bool:
+    """Whether an ``inbound_allow`` source covers every address of ``zone``."""
+    if source == "any" or source == f"zone:{zone}":
+        return True
+    if source.startswith("zone:"):
+        return False
+    z = fleet.zones.zone(zone)
+    try:
+        return z is not None and z.network.subnet_of(ipaddress.ip_network(source, strict=False))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+
+
+def _inbound(fleet: Fleet, g: Guest, src: str) -> dict[str, Ports]:
+    """What the guest's declared inbound policy admits from zone ``src``, per protocol (a
+    protocol it does not admit is absent).  A guest that runs no NIC firewall declares none."""
+    if not g.nic_firewall:
+        return dict.fromkeys(PROTOCOLS)
+    out: dict[str, Ports] = {}
+    for r in g.firewall_rules:
+        if r["proto"] in PROTOCOLS and _admits(fleet, str(r["source"]), src):
+            more = None if r["proto"] == "icmp" else _span(r.get("ports"))
+            have = out.get(r["proto"], frozenset())
+            out[r["proto"]] = None if (more is None or have is None) else have | more
+    return out
+
+
+def _denied(exceptions: tuple[HostException, ...], g: Guest, src: str) -> dict[str, Ports]:
+    """The router's deny exceptions from zone ``src`` to the guest's addresses, per protocol."""
+    out: dict[str, Ports] = {}
+    for e in exceptions:
+        if e.action != "deny" or e.src != src or e.address not in g.addresses:
+            continue
+        for proto in PROTOCOLS if e.protocol == "any" else (e.protocol,):
+            have = out.get(proto, frozenset())
+            out[proto] = None if (not e.ports or have is None) else have | frozenset(e.ports)
+    return out
+
+
+def _granted(fleet: Fleet, f: ZoneFlow, dst_guests: list[Guest]) -> dict[str, Ports]:
+    """What the grant for flow ``f`` may carry: the flow's own (protocol, port) pairs met with
+    what every tailnet guest of the destination zone admits and the router does not deny."""
+    base: dict[str, Ports] = {
+        p: (frozenset(f.ports) if f.ports and p != "icmp" else None)
+        for p in (f.protocols or PROTOCOLS)
+    }
+    for g in dst_guests:
+        inbound = _inbound(fleet, g, f.src)
+        denied = _denied(fleet.exceptions, g, f.src)
+        for proto in list(base):
+            if proto not in inbound:
+                del base[proto]
+                continue
+            allowed = _meet(base[proto], inbound[proto])
+            if proto in denied:
+                if denied[proto] is None:
+                    del base[proto]
+                    continue
+                allowed = (ALL_PORTS if allowed is None else allowed) - denied[proto]  # type: ignore[operator]
+            if allowed is not None and not allowed:
+                del base[proto]
+            else:
+                base[proto] = allowed
+    return base
+
+
+def _ports(ports: frozenset[int]) -> str:
+    out: list[str] = []
+    run = sorted(ports)
+    i = 0
+    while i < len(run):
+        j = i
+        while j + 1 < len(run) and run[j + 1] == run[j] + 1:
+            j += 1
+        out.append(str(run[i]) if i == j else f"{run[i]}-{run[j]}")
+        i = j + 1
+    return ",".join(out)
+
+
 def policy(fleet: Fleet) -> dict[str, Any]:
     """The policy document (``tagOwners``, ``acls``) for :func:`render`."""
     zones = sorted({g.zone for g in tailnet_guests(fleet)})
@@ -81,14 +189,17 @@ def policy(fleet: Fleet) -> dict[str, Any]:
                 "dst": [_dst(t, ADMIN_PORTS, "tcp") for t in tags],
             }
         )
+    by_zone: dict[str, list[Guest]] = {}
+    for g in tailnet_guests(fleet):
+        by_zone.setdefault(g.zone, []).append(g)
     for f in fleet.flows:
         if f.src not in zones or f.dst not in zones or f.src == f.dst:
             continue
-        for proto in f.protocols or (None,):
-            rule: dict[str, Any] = {"action": "accept", "src": [zone_tag(f.src)]}
-            if proto:
-                rule["proto"] = proto
-            rule["dst"] = [_dst(zone_tag(f.dst), f.ports, proto)]
+        for proto, ports in _granted(fleet, f, by_zone[f.dst]).items():
+            rule: dict[str, Any] = {"action": "accept", "src": [zone_tag(f.src)], "proto": proto}
+            rule["dst"] = [
+                f"{zone_tag(f.dst)}:" + ("*" if proto == "icmp" or ports is None else _ports(ports))
+            ]
             if rule not in acls:
                 acls.append(rule)
     owners: dict[str, list[str]] = {t: [ADMINS] for t in tags}

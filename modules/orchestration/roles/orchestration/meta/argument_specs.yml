@@ -21,8 +21,13 @@ argument_specs:
         required: true
       orchestration_bind:
         type: str
-        description: The guest's own IPv4 address the API listens on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      orchestration_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       orchestration_port:
         type: int
         description: The API's port (the registry row's port).

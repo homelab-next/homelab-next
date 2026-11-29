@@ -74,3 +74,13 @@ and the key itself to a root-only environment file under the variable the refere
 `health` proves the files, the unit, `/healthz` and that the webhook refuses a call with no token; it does not call
 the case store or the notifier. `export` writes `state.json` (the per-event progress) under `export/<stamp>/`;
 `restore` replaces the live state from one (the form is checked first). The alerts are the case store's data.
+
+## Where it listens: loopback behind the edge
+
+The webhook is plain HTTP and its bearer token is the only thing authenticating `POST /v1/alerts`, so
+`alert_intake_listen_address` is **loopback** (or an address named in `alert_intake_edge_link_addresses`,
+an overlay address of this guest): `validate` refuses a plain LAN address and all interfaces
+(`hnx_edge_bind_problem`). The caddy edge serves the TLS and forwards to it; the SIEM's integration posts
+to `https://<intake public hostname>/v1/alerts` (the SIEM module's `wazuh_alert_forward_url`, which must
+be https). The site declares the intake's row in its own lab registry (`public_hostname`, `auth: own`,
+`grants.public_routes`).

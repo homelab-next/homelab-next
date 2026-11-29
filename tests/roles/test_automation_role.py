@@ -206,7 +206,7 @@ def test_main_renders_the_stack_pinned_contained_and_without_a_secret_in_the_com
         assert svc[name]["user"] == f"{os.getuid()}:{os.getgid()}"
     # only the web front is published (on the guest's address and on loopback), the sign-in
     # service on loopback only, and nothing else has a port at all
-    assert svc[FRONT]["ports"] == [f"{GUEST}:9101:80"]
+    assert svc[FRONT]["ports"] == ["127.0.0" + ".1:9101:80"]  # loopback: the edge serves the TLS
     assert [n for n, s in svc.items() if s.get("ports")] == [FRONT]  # nothing else has a port
     assert set(svc[FRONT]["cap_add"]) == {"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"}
     assert not any(s.get("cap_add") for n, s in svc.items() if n != FRONT)
@@ -413,8 +413,9 @@ BAD_INPUTS = [
     {v("release_tag"): "latest"},
     {v("mongo_image"): "docker.io/library/mongo:4.4.30"},  # a tag without a digest
     {v("python_version"): "3.10.12"},  # homelabnext needs 3.11
-    {"ansible_host": "automation.example.internal"},
-    {"ansible_host": "0.0.0.0"},
+    {v("bind"): "automation.example.internal"},
+    {v("bind"): "0.0.0.0"},
+    {v("bind"): GUEST},  # a plain LAN address: the front is plain HTTP (F52)
     {v("uid"): 1},
     {v("port"): 0},
     {v("enabled_rules"): ["on_no_such_rule"]},

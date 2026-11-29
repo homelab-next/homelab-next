@@ -322,7 +322,7 @@ def test_stackstorm_window_and_state_overrides():
 
 def test_stackstorm_sends_the_api_key_from_the_secret_store_and_the_window_query():
     http = _st2_http()
-    s = spec(kind="poll-stackstorm", path="/api/v1/executions", mapping={"limit": 50},
+    s = spec(kind="poll-stackstorm", path="/api/v1/executions", mapping={"limit": 50, "allow_plaintext": True},
              auth={"secret": "secret:stackstorm/status-token", "header": "St2-Api-Key"})  # fmt: skip
     ctx = _ctx(http, secrets={"secret:stackstorm/status-token": FAKE_KEY})
     drafts = COLLECTORS["poll-stackstorm"].collect(s, ctx)
@@ -379,7 +379,7 @@ def test_nifi_collector_bearer_token_and_bulletin_path():
     http = FakeHttp(by_path=True)
     http.routes["/nifi-api/flow/status"] = (200, fixture("nifi-flow-status"))
     http.routes["/nifi-api/flow/bulletin-board"] = (200, fixture("nifi-bulletin-board"))
-    s = spec(kind="poll-nifi", path="/nifi-api/flow/status", mapping=NIFI_MAP,
+    s = spec(kind="poll-nifi", path="/nifi-api/flow/status", mapping={**NIFI_MAP, "allow_plaintext": True},
              auth={"secret": "secret:nifi/status-token"})  # fmt: skip
     ctx = _ctx(http, secrets={"secret:nifi/status-token": "fake-nifi-token"})
     assert _items(COLLECTORS["poll-nifi"].collect(s, ctx))["invalid"] == "fail"
@@ -427,7 +427,7 @@ def test_agentmetry_audit_freshness():
 def test_agentmetry_collector_sends_its_api_key_header():
     http = FakeHttp(by_path=True)
     http.routes["/api/v1/audit/status"] = (200, fixture("agentmetry-audit-status"))
-    s = spec(path="/api/v1/audit/status", mapping={"builtin": "agentmetry-audit"},
+    s = spec(path="/api/v1/audit/status", mapping={"builtin": "agentmetry-audit", "allow_plaintext": True},
              auth={"secret": "secret:agentmetry/api-token", "header": "X-API-Key"})  # fmt: skip
     ctx = _ctx(http, secrets={"secret:agentmetry/api-token": "fake-agentmetry-key"})
     assert COLLECTORS["poll-http-json"].collect(s, ctx)[0].state == "ok"
@@ -630,7 +630,7 @@ def test_automation_shadow_pages_the_step_executions_with_the_key():
 
     http = Pages()
     s = spec(kind=EXEC_KIND, path="/api/v1/executions",
-             mapping={"builtin": "automation-shadow", "limit": 3},
+             mapping={"builtin": "automation-shadow", "limit": 3, "allow_plaintext": True},
              auth=EXEC_AUTH)  # fmt: skip
     ctx = _ctx(http, secrets={EXEC_SECRET: FAKE_KEY})
     drafts = COLLECTORS[EXEC_KIND].collect(s, ctx)
@@ -658,3 +658,18 @@ def test_automation_shadow_registry_rules():
         {"id": "x", "kind": "poll-http-json", "target": {"path": "/x"}, "interval_s": 60,
          "mapping": {"builtin": "automation-shadow"}}]}}  # fmt: skip
     assert any("is for " + EXEC_KIND + " only" in p for p in status_source_problems(doc))
+
+
+def test_a_credentialed_poll_over_plain_http_to_another_host_is_refused_unless_opted_in():
+    """F15: the status collector sent the source's token to whatever scheme the row declared."""
+    auth = {"secret": "secret:svc/api-token", "header": "X-API-Key"}
+    secrets = {"secret:svc/api-token": "fake-api-key"}
+    http = FakeHttp(by_path=True)
+    http.routes["/api/v1/things"] = (200, {"things": [{"name": "a", "status": "ok"}]})
+    declared = {"items": "things", "item": "name", "state": "status"}
+    s = spec(path="/api/v1/things", mapping=declared, auth=auth)
+    with pytest.raises(CollectError, match="plaintext"):
+        COLLECTORS["poll-http-json"].collect(s, _ctx(http, secrets=secrets))
+    assert http.headers == []  # nothing was sent
+    opted = spec(path="/api/v1/things", mapping={**declared, "allow_plaintext": True}, auth=auth)
+    assert COLLECTORS["poll-http-json"].collect(opted, _ctx(http, secrets=secrets))

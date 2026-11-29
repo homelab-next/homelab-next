@@ -73,8 +73,10 @@ one else to this port.
 ### The alert webhook
 
 **Target: the alert-intake module** (`POST /v1/alerts` on its port, 8480 by default; its README is the
-other half of this contract). Set `wazuh_alert_forward_url` to `http://<intake host>:8480/v1/alerts`
-(the overlay's value). The intake authenticates the caller with `Authorization: Bearer <webhook
+other half of this contract). Set `wazuh_alert_forward_url` to the intake's **edge URL**,
+`https://<intake public hostname>/v1/alerts` (the overlay's value; the role refuses a plain `http://` URL,
+and the integration refuses to send the token to one that is not loopback). The intake itself binds loopback
+behind the edge, which serves the TLS. The intake authenticates the caller with `Authorization: Bearer <webhook
 token>`: this module's `secret:wazuh/alert-forwarder-auth` must hold exactly `Bearer ` followed by the
 value of the intake's webhook-token secret (the overlay seeds both from one value). The intake pins the
 `source` per sender: `wazuh_alert_source` (default `svc:<instance id>`, `svc:siem`) must equal the

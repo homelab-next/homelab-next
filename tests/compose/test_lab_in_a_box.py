@@ -1043,6 +1043,23 @@ def test_uptime_provisioning_is_idempotent():
     assert (out["monitors"], out["pages"]) == (2, 1)
 
 
+@pytest.mark.requires_tool("node")
+def test_uptime_provisioning_fails_closed_on_a_claimed_admin():
+    """B-F14: an admin created by another client before provisioning is refused, not adopted."""
+    script = str(LAB / "config" / "uptime" / "provision.js")
+    js = (
+        "const { provision } = require(process.argv[1]); const calls = [];"
+        "const kuma = { async call(e) { calls.push(e); return e === 'needSetup' ? false : { ok: false, msg: 'bad' }; },"
+        " async lists() { return { monitors: {}, pages: {} }; }, async waitBeats() {} };"
+        "provision(kuma, { username: 'lab', password: 'p', slug: 'lab', upURL: 'u', downURL: 'd' })"
+        ".then(() => { console.log('PROVISIONED'); }, (e) => { console.log(e.message, calls.join(',')); });"
+    )
+    res = subprocess.run(["node", "-e", js, script], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    assert "claimed by another client" in res.stdout and "PROVISIONED" not in res.stdout
+    assert "add" not in res.stdout.split()[-1].split(",")
+
+
 @pytest.mark.parametrize(
     "ps, hint",
     [
@@ -1686,7 +1703,9 @@ def test_smoke_script_keeps_the_environment_over_the_env_files(lab_copy, tmp_pat
     lines = [f"{k}={v}" for k, v in real_credentials().items()]
     (lab_copy / ".env").write_text("LAB_BIND=0.0.0.0\n" + "\n".join(lines) + "\n")
     text = (lab_copy / "smoke.sh").read_text()
-    probe = text.replace('eval "$from_env"', 'eval "$from_env"\necho "bind=$LAB_BIND"; exit 0', 1)
+    probe = text.replace(
+        "lab_export_effective_env\n", 'lab_export_effective_env\necho "bind=$LAB_BIND"; exit 0', 1
+    )
     # no docker here: the guard's first pass only (its second pass would exit 3 without docker)
     assert probe.count("lab_bind_guard\n") == 1
     probe = probe.replace("lab_bind_guard\n", "_lab_bind_guard_values\n", 1)
@@ -2207,4 +2226,55 @@ def test_pass2_refuses_a_mount_over_the_controllers_secrets(tmp_path, shadow):
     config["services"]["orchestrator"]["volumes"] = [{"type": "volume", "target": "/var/lib/x"}]
     config["services"]["orchestrator"].pop("tmpfs", None)
     r = _stub_judge(tmp_path, config, f"LAB_ORCHESTRATOR_TOKEN={LONG_TOKEN}\n")
+    assert r.returncode == 0, r.stderr
+
+
+def test_smoke_never_runs_env_as_bash(lab_copy, tmp_path):
+    """B-F19: a .env line that bash reads as two assignments, or a token holding a ';', must not
+    reach compose as a variable the guard did not judge (an exported variable beats --env-file)."""
+    text = (lab_copy / "smoke.sh").read_text()
+    assert not re.search(r'^\s*\. +"\$here/\.env', text, re.M), "smoke.sh sources a dotenv file"
+    token = "a-job-api-token-of-32-chars;rest-of-it"
+    (lab_copy / ".env").write_text(f"LAB_FOO=1;LAB_BIND=0.0.0.0\nLAB_ORCHESTRATOR_TOKEN={token}\n")
+    r = subprocess.run(
+        [shutil.which("bash"), "-c",
+         '. "$1" && lab_export_effective_env && printf "%s|%s|%s" "$LAB_BIND" "$LAB_FOO" "$LAB_ORCHESTRATOR_TOKEN"',
+         "x", str(lab_copy / "bind_guard.sh")],
+        env={"PATH": stub_path(tmp_path)}, capture_output=True, text=True,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"{LOOPBACK}|1;LAB_BIND=0.0.0.0|{token}"
+
+
+def fake_docker(tmp_path, volumes):
+    """A PATH whose docker lists ``volumes`` and fails every other subcommand."""
+    stub = Path(stub_path(tmp_path))
+    d = stub / "docker"
+    listing = "\n".join(volumes)
+    d.write_text(
+        f'#!/bin/sh\n[ "$1 $2 $3" = "volume ls -q" ] && printf "%s\\n" "{listing}" && exit 0\nexit 1\n'
+    )
+    d.chmod(0o755)
+    return str(stub)
+
+
+@pytest.mark.parametrize("vol", ["object-store-meta", "uptime-data", "postgres-data"])
+def test_off_loopback_a_kept_credential_volume_is_refused(lab_copy, tmp_path, vol):
+    """B-F11: a volume kept from an earlier run still accepts that run's credentials."""
+    path = fake_docker(tmp_path, [f"hnx-lab_{vol}", "hnx-lab_events-data"])
+    run = lambda bind: subprocess.run(  # noqa: E731
+        [shutil.which("bash"), "-c", '. "$1" && _lab_kept_volumes_guard', "x", str(lab_copy / "bind_guard.sh")],
+        env={"PATH": path, "LAB_BIND": bind}, capture_output=True, text=True,
+    )  # fmt: skip
+    r = run(ROUTABLE)
+    assert r.returncode == 4 and f"hnx-lab_{vol}" in r.stderr and "lab-down" in r.stderr, r.stderr
+    assert run(LOOPBACK).returncode == 0  # loopback keeps working with kept volumes
+
+
+def test_off_loopback_with_no_kept_credential_volume_passes(lab_copy, tmp_path):
+    path = fake_docker(tmp_path, ["hnx-lab_events-data", "other_postgres-data"])
+    r = subprocess.run(
+        [shutil.which("bash"), "-c", '. "$1" && _lab_kept_volumes_guard', "x", str(lab_copy / "bind_guard.sh")],
+        env={"PATH": path, "LAB_BIND": ROUTABLE}, capture_output=True, text=True,
+    )  # fmt: skip
     assert r.returncode == 0, r.stderr

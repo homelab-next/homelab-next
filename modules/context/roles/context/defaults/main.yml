@@ -13,8 +13,11 @@
 context_image_archive: ""
 # The repositories context_image may name: the image built from this repository; any other is refused.
 context_build_repositories: [localhost/hnx-context]
-# published on the guest's own address (the inventory's ansible_host), never all interfaces
-context_bind: "{{ ansible_host }}"
+# plain HTTP, so loopback: the edge (the Caddy edge, which serves the TLS) forwards to it
+context_bind: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+# Addresses of this guest, besides loopback, that the edge reaches this plain-HTTP listener on (an overlay
+# address): empty by default; a plain LAN address is refused (hnx_edge_bind_problem)
+context_edge_link_addresses: []
 context_port: 8094
 context_dir: /opt/compose/context
 # the module's data root (docs/modules/data.md): sources/ (the git checkouts), state/ (the last
