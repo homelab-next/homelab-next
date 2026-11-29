@@ -70,6 +70,7 @@ def test_every_list_at_its_count_passes(tmp_path):
         "credential-headers-allow": 1,
         "scrub-allow-markers": 2,
         "no-raw-endpoint-markers": 1,
+        "rl009-floating-markers": 0,
     }
     _write_counts(root)
     rc, out, _ = _run(root)
@@ -394,3 +395,21 @@ def test_every_allowlist_and_baseline_file_is_ratcheted_or_excluded_with_a_reaso
     outside = sorted(set(tracked) - counted - set(ar.NOT_RATCHETED))
     assert not outside, f"add each to the ratchet or to NOT_RATCHETED with a reason: {outside}"
     assert all(len(why) > 40 for why in ar.NOT_RATCHETED.values())
+
+
+def test_floating_image_waivers_in_role_files_are_counted_and_test_fixtures_are_not(tmp_path):
+    """#760: RL009's `# rl009-floating: <reason>` waiver is reviewed by count, so a floating image
+    cannot spread from a scanner feed to a code image unseen; a test's fixture text is not a waiver."""
+    root = _tree(tmp_path)
+    line = (
+        'x_image: "reg.example.internal/feed:community"  # rl009-floating: data, upstream prunes\n'
+    )
+    role = root / "modules/demo/roles/demo/defaults"
+    role.mkdir(parents=True)
+    (role / "main.yml").write_text(line * 2)
+    (root / "tests/roles").mkdir(parents=True)
+    (root / "tests/roles/test_demo.py").write_text(f"FIXTURE = {line!r}\n")
+    assert ar.measure(root)["rl009-floating-markers"] == 2
+    _write_counts(root, rl009_floating_markers=1)
+    rc, out, _ = _run(root)
+    assert rc == 1 and "rl009-floating-markers: 2 entries, the reviewed count is 1" in out
