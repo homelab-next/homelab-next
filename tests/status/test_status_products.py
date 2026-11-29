@@ -676,6 +676,12 @@ def test_a_credentialed_poll_over_plain_http_to_another_host_is_refused_unless_o
 
 
 # ---------------------------------------------------------------- plain http opt-in (secfix follow-up)
+def _exec_http():
+    http = FakeHttp(by_path=True)
+    http.routes["/api/v1/executions"] = (200, fixture(EXEC_KIND.split("-")[1] + "-executions"))
+    return http
+
+
 _PLAIN_AUTH = {"secret": EXEC_SECRET, "header": EXEC_HEADER}
 
 
@@ -697,15 +703,15 @@ def test_a_builtin_or_product_mapping_may_carry_allow_plaintext(doc):
 
 def test_the_site_opt_in_lets_a_module_contributed_source_send_its_credential_over_plain_http():
     """The row is the module's and cannot carry the key: the hub's own opt-in names the source."""
-    http = _st2_http()
-    s = spec("stackstorm-executions", kind=EXEC_KIND, path="/api/v1/executions", mapping={},
+    http = _exec_http()
+    s = spec("automation-executions", kind=EXEC_KIND, path="/api/v1/executions", mapping={},
              auth=_PLAIN_AUTH)  # fmt: skip
     secrets = {EXEC_SECRET: FAKE_KEY}
     with pytest.raises(CollectError, match="plaintext"):
         COLLECTORS[EXEC_KIND].collect(s, _ctx(http, secrets=secrets))
     assert http.headers == []  # refused before anything was sent
     ctx = CollectContext(clock=lambda: T0, http=http, endpoint=endpoint, secret=secrets.get,
-                         plaintext_sources=frozenset({"stackstorm-executions"}))  # fmt: skip
+                         plaintext_sources=frozenset({"automation-executions"}))  # fmt: skip
     assert COLLECTORS[EXEC_KIND].collect(s, ctx)
     other = spec("other", kind=EXEC_KIND, path="/api/v1/executions", mapping={}, auth=_PLAIN_AUTH)
     with pytest.raises(CollectError, match="plaintext"):
@@ -714,8 +720,8 @@ def test_the_site_opt_in_lets_a_module_contributed_source_send_its_credential_ov
 
 def test_an_https_edge_endpoint_needs_no_opt_in():
     """The real path: the endpoint (HNX_ENDPOINT_<CAPABILITY>) is the edge's https name."""
-    http = _st2_http()
-    s = spec("stackstorm-executions", kind=EXEC_KIND, path="/api/v1/executions", mapping={},
+    http = _exec_http()
+    s = spec("automation-executions", kind=EXEC_KIND, path="/api/v1/executions", mapping={},
              auth=_PLAIN_AUTH)  # fmt: skip
     ctx = CollectContext(clock=lambda: T0, http=http, secret={EXEC_SECRET: FAKE_KEY}.get,
                          endpoint=lambda svc: f"https://{svc}.edge.invalid")  # fmt: skip

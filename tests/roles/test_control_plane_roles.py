@@ -1799,13 +1799,13 @@ def test_status_hub_collector_takes_a_site_ca_file_and_a_plaintext_opt_in(tmp_pa
     """An edge endpoint signed by another CA: the collector's SSL_CERT_FILE is the site's file; a
     row the site cannot edit is opted into plain http by id, one flag per source."""
     extra = {**HUB_COLLECT, "status_hub_collector_ca_file": "/etc/ssl/certs/edge-ca.pem",
-             "status_hub_plaintext_sources": ["stackstorm-shadow", "orchestrator-queues"]}  # fmt: skip
+             "status_hub_plaintext_sources": ["automation-shadow", "queue-summary"]}  # fmt: skip
     svc = _directives(_render(tmp_path, "status_hub", extra)["hnx-hub-collect.service"])
     assert svc["Environment"][-1] == "SSL_CERT_FILE=/etc/ssl/certs/edge-ca.pem"
     assert "SSL_CERT_FILE=/etc/hnx-hub/tls/ca-bundle.crt" not in svc["Environment"]
     argv = svc["ExecStart"][0].split()
     flags = [argv[i + 1] for i, a in enumerate(argv) if a == "--allow-plaintext-source"]
-    assert flags == ["orchestrator-queues", "stackstorm-shadow"]
+    assert flags == ["automation-shadow", "queue-summary"]
     bare = _directives(
         _render(tmp_path / "b", "status_hub", HUB_COLLECT)["hnx-hub-collect.service"]
     )
@@ -1860,7 +1860,7 @@ def test_status_hub_collector_inputs_are_checked(tmp_path):
         {"status_hub_endpoints": ["backup"]},
         {"status_hub_collector_ca_file": "relative/ca.pem"},
         {"status_hub_plaintext_sources": ["Not A Slug"]},
-        {"status_hub_plaintext_sources": "stackstorm-shadow"},
+        {"status_hub_plaintext_sources": "automation-shadow"},
         # a login's password is a file for the root helper, never also an environment value
         {"status_hub_secret_refs": [*HUB_COLLECT["status_hub_secret_refs"],
                                     "secret:flow/reader-password"]},
