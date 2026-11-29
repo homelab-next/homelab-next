@@ -97,7 +97,7 @@ def test_hook_spools_no_detail_when_the_screener_is_missing(tmp_path, monkeypatc
 
 def test_hook_posts_with_the_token_from_the_environment(monkeypatch):
     sent = []
-    monkeypatch.setattr(hook, "post", lambda url, token, rec: sent.append((url, token, rec)))
+    monkeypatch.setattr(hook, "post", lambda url, token, rec, **kw: sent.append((url, token, rec)))
     raw = json.dumps({**BASE, "hook_event_name": "UserPromptSubmit", "prompt": "p"}).encode()
     url = "https://status.example.invalid/ingest/agent-activity"
     env = {"HNX_STATUS_INGEST_TOKEN": "fake-token", "CLAUDE_CODE_REMOTE": "true"}
@@ -159,7 +159,12 @@ def test_hook_never_follows_a_redirect_with_its_token():
         raw = json.dumps({**BASE, "hook_event_name": "SessionStart"}).encode()
         url = f"http://{LOOPBACK}:{hub.server_port}/ingest/agent-activity"
         env = {"HNX_STATUS_INGEST_TOKEN": FAKE_BEARER}
-        assert hook.main(["--post", url], stdin=raw, env=env, clock=lambda: T0) == 0
+        assert (
+            hook.main(
+                ["--post", url, "--allow-loopback-http"], stdin=raw, env=env, clock=lambda: T0
+            )
+            == 0
+        )
         assert seen == [("hub", f"Bearer {FAKE_BEARER}")]
     finally:
         for srv in (hub, other):
@@ -197,7 +202,12 @@ def test_hook_never_sends_plain_http_through_an_environment_proxy(monkeypatch):
         raw = json.dumps({**BASE, "hook_event_name": "SessionStart"}).encode()
         url = f"http://{LOOPBACK}:{hub.server_port}/ingest/agent-activity"
         env = {"HNX_STATUS_INGEST_TOKEN": FAKE_BEARER}
-        assert hook.main(["--post", url], stdin=raw, env=env, clock=lambda: T0) == 0
+        assert (
+            hook.main(
+                ["--post", url, "--allow-loopback-http"], stdin=raw, env=env, clock=lambda: T0
+            )
+            == 0
+        )
         assert seen == [("hub", f"Bearer {FAKE_BEARER}")]
     finally:
         for srv in (hub, proxy):
@@ -206,24 +216,103 @@ def test_hook_never_sends_plain_http_through_an_environment_proxy(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "url, ok",
+    "url, ok, ok_with_flag",
     [
-        ("https://status.example.invalid/ingest/agent-activity", True),
-        # the loopback forms plain http may use
-        ("http://127.0.0.1:8080/ingest/agent-activity", True),  # no-raw-endpoint: allow loopback form under test
-        ("http://[::1]:8080/ingest/agent-activity", True),  # no-raw-endpoint: allow loopback form under test
-        ("http://localhost:8080/ingest/agent-activity", True),  # no-raw-endpoint: allow loopback form under test
-        ("http://status.example.invalid/ingest/agent-activity", False),
-        ("http://192.0.2.10/ingest/agent-activity", False),  # no-raw-endpoint: allow RFC 5737 address, never contacted
-        ("ftp://status.example.invalid/ingest", False),
-        ("https://user@status.example.invalid/ingest/agent-activity", False),
+        ("https://status.example.invalid/ingest/agent-activity", True, True),
+        # plain http is off unless asked for, and then only to a literal loopback address
+        ("http://127.0.0.1:8080/ingest/agent-activity", False, True),  # no-raw-endpoint: allow loopback form under test
+        ("http://[::1]:8080/ingest/agent-activity", False, True),  # no-raw-endpoint: allow loopback form under test
+        ("http://localhost:8080/ingest/agent-activity", False, False),  # no-raw-endpoint: a name resolves to whoever answers
+        ("http://status.example.invalid/ingest/agent-activity", False, False),
+        ("http://192.0.2.10/ingest/agent-activity", False, False),  # no-raw-endpoint: allow RFC 5737 address, never contacted
+        ("ftp://status.example.invalid/ingest", False, False),
+        ("https://user@status.example.invalid/ingest/agent-activity", False, False),
     ],
 )  # fmt: skip
-def test_hook_sends_its_token_only_over_https_or_to_loopback(url, ok):
+def test_hook_sends_its_token_only_over_https_or_to_loopback_when_asked(url, ok, ok_with_flag):
+    """B-F17: plain http is refused by default (a local user can squat a loopback port, and
+    ``localhost`` may resolve to ``::1``); ``--allow-loopback-http`` allows a literal loopback IP."""
     assert (hook.post_url_problem(url) is None) is ok
+    assert (hook.post_url_problem(url, allow_loopback_http=True) is None) is ok_with_flag
     if not ok:
         with pytest.raises(ValueError):  # refused before any connection is made
             hook.post(url, FAKE_BEARER, {"summary": {"kind": "stop"}})
+
+
+def test_hook_refuses_plain_http_without_the_flag_and_sends_nothing():
+    hub, other, seen = _servers()
+    try:
+        raw = json.dumps({**BASE, "hook_event_name": "SessionStart"}).encode()
+        url = f"http://{LOOPBACK}:{hub.server_port}/ingest/agent-activity"
+        env = {"HNX_STATUS_INGEST_TOKEN": FAKE_BEARER}
+        assert hook.main(["--post", url], stdin=raw, env=env, clock=lambda: T0) == 0
+        assert seen == []  # the squatter on the port got neither the token nor the record
+    finally:
+        for srv in (hub, other):
+            srv.shutdown()
+            srv.server_close()
+
+
+def test_hook_redacts_the_detail_before_posting_it(monkeypatch):
+    """B-F17: --post used to send the detail raw (the hub screens, the client did not)."""
+    sent = []
+    monkeypatch.setattr(hook, "post", lambda url, token, rec, **kw: sent.append(rec))
+    raw = json.dumps({**BASE, "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                      "tool_input": {"command": f"curl -H 'Authorization: Bearer {FAKE_BEARER}' x"}}).encode()  # fmt: skip
+    env = {"HNX_STATUS_INGEST_TOKEN": "t"}
+    hook.main(["--post", "https://status.example.invalid/i"], stdin=raw, env=env, clock=lambda: T0)
+    assert FAKE_BEARER not in json.dumps(sent) and "[REDACTED:token:1]" in json.dumps(sent)
+
+
+def _screened(event, **kw):
+    sc = hook._screener()
+    return hook.map_event(
+        {**BASE, "hook_event_name": event, **kw}, host="devbox.lab", now=T0, screen=sc
+    )[1]
+
+
+@pytest.mark.parametrize(
+    "tool_input, secret",
+    [
+        ({"command": 'export DB_PASSWORD="hunter2hunter2" && run'}, "hunter2hunter2"),
+        ({"content": 'API_SECRET="correct horse battery"'}, "correct horse battery"),
+        ({"content": 'password: "s3cr3t-value-here"'}, "s3cr3t-value-here"),
+        ({"content": '{"password": "jsonjsonjson1"}'}, "jsonjsonjson1"),
+    ],
+)  # fmt: skip
+def test_hook_screens_a_quoted_secret_inside_json_encoded_tool_input(tool_input, secret):
+    """B-F4: tool_input was JSON-encoded before screening, so every ``"`` became ``\\"`` and the
+    quoted-value rule missed it; the raw ``command`` field was redacted but ``tool_input`` was not."""
+    d = _screened("PreToolUse", tool_name="Bash", tool_input=tool_input)
+    assert secret not in json.dumps(d), d
+    d = _screened(
+        "PostToolUse", tool_name="Read", tool_input={}, tool_response={"file": tool_input}
+    )
+    assert secret not in json.dumps(d), d
+
+
+def test_the_screener_reads_an_escaped_quote():
+    """B-F4: text that is already JSON-encoded (a string inside a string) is still redacted."""
+    from homelabnext.agent.screen import Screener
+
+    sc = Screener(types=("secret",))
+    for text in (
+        r"DB_PASSWORD=\"hunter2hunter2\"",
+        r"{\"password\": \"hunter2hunter2\"}",
+        r"password: \"hunter2hunter2\"",
+    ):
+        out = sc.screen(text)[0]
+        assert "hunter2hunter2" not in out, (text, out)
+    assert sc.screen('DB_PASSWORD="plainquoted1"')[0].count("REDACTED") == 1
+
+
+def test_hook_screens_the_whole_field_before_cutting_it():
+    """B-F20: a token that starts just before MAX_FIELD was cut in half first, so no rule matched."""
+    token = "ghp_" + "A1b2C3d4" * 5  # 44 characters
+    pad = "x" * (hook.MAX_FIELD - 30)
+    d = _screened("UserPromptSubmit", prompt=f"{pad} {token} tail")
+    assert d["prompt"].count("ghp_") == 0 and "REDACTED" in d["prompt"], d["prompt"][-80:]
+    assert len(d["prompt"]) <= hook.MAX_FIELD
 
 
 def test_hook_never_fails_the_agent(monkeypatch):
