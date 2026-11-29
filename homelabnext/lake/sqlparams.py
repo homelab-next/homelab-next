@@ -15,6 +15,17 @@ from typing import Any
 from .errors import LakeError
 
 
+_EOL = re.compile(r"[\r\n]")
+
+
+def line_comment_end(sql: str, start: int) -> int:
+    """Index where a ``--`` comment beginning at ``start`` ends: the first CR or LF, or the end of
+    the text. Trino's lexer ends the comment at either, so a gate that waited for LF alone would
+    read ``-- x<CR>ALTER ...`` as comment while the engine runs the ALTER."""
+    m = _EOL.search(sql, start)
+    return len(sql) if m is None else m.start()
+
+
 def _scan(sql: str):
     """Yield (start, end, name) of every ``:name`` placeholder outside literals/comments."""
     i, n = 0, len(sql)
@@ -31,8 +42,7 @@ def _scan(sql: str):
                 j += 1
             i = j + 1
         elif sql.startswith("--", i):
-            j = sql.find("\n", i)
-            i = n if j < 0 else j + 1
+            i = line_comment_end(sql, i)
         elif sql.startswith("/*", i):
             j = sql.find("*/", i + 2)
             i = n if j < 0 else j + 2

@@ -451,3 +451,15 @@ def test_tools_in_memory(tmp_path):
     anyio.run(run)
     assert [sql for sql, _ in engine.sent] == ["SELECT n FROM t WHERE n = ?"]
     assert os.environ.get("HNX_SECRET_LAKE_MCP_READER_PASSWORD") is None
+
+
+def test_a_carriage_return_does_not_end_a_comment_for_the_gate_alone():
+    """F11: Trino ends ``--`` at CR as well as LF, so text after a CR is live SQL."""
+    bypass = (
+        "--x\rALTER TABLE iceberg.s.t EXECUTE expire_snapshots(retention_threshold => '7d', "
+        "retain_last => 1) /*\nSELECT 1 */"
+    )
+    with pytest.raises(QueryRefused, match="only a SELECT"):
+        select_only(bypass)
+    # LF still ends it, and a comment holding the words is still harmless
+    assert select_only("SELECT 1 --ALTER\n") == "SELECT 1 --ALTER"

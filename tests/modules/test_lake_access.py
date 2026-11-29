@@ -32,7 +32,8 @@ def test_each_reader_gets_its_row_filter():
     )
     every = {(r.get("user") or r.get("group")): r for r in doc["tables"] if r.get("table") == ".*"}
     assert every["^profile:analyst$"]["filter"] == "coalesce(tlp, 'red') IN ('clear', 'green')"
-    assert "filter" not in every["^soc$"] and "group" in every["^soc$"]
+    assert every["^soc$"]["filter"] == "true" and "group" in every["^soc$"]
+    assert "filter" not in every["^module:pipe$"]  # a writer (lake writer, maintenance) keeps none
     assert every["^module:pipe$"]["privileges"] == ["SELECT", "INSERT", "DELETE"]
     assert "'amber+strict'" in every["^user:alice$"]["filter"]
     assert "'red'" not in every["^user:alice$"]["filter"].split("IN")[1]
@@ -245,3 +246,14 @@ def test_reader_problems_writes_only_analyzer_tables():
     assert "tlp_readers: analyzer:n: writes ['authentication']: not an analyzer-output table" in (
         rules.tlp_reader_problems(bad, MODS)
     )
+
+
+def test_no_read_only_reader_lacks_a_filter_so_table_procedures_are_refused():
+    """F25: the engine refuses ALTER TABLE ... EXECUTE only on a table with a row filter, and file
+    rules never see one. A read-only red reader used to have none; only a writer may."""
+    doc = _rules(_r("group:soc", "red"), _r("profile:p", "green"), _r("module:w", "red", write=True))
+    for rule in doc["tables"]:
+        if rule.get("schema") != ".*":
+            continue
+        writer = rule.get("user") == "^module:w$"
+        assert ("filter" not in rule) == writer, rule
