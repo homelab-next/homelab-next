@@ -24,11 +24,9 @@ from typing import Any
 from .views import GENERATED_PANELS, PAGE_PANELS, dumps, public_status
 
 _CSS = """
-:root{--bg:#f6f7f9;--panel:#fff;--ink:#1d2330;--mute:#5b6475;--line:#d9dde4;
---ok:#1f7a3a;--warn:#9a6700;--fail:#b42318;--unknown:#5b6475;--stale:#6941c6}
-@media (prefers-color-scheme:dark){:root{--bg:#12151b;--panel:#1b1f27;--ink:#e6e9ef;
---mute:#9aa3b2;--line:#2c323d;--ok:#4cc38a;--warn:#e3b341;--fail:#f97066;--unknown:#9aa3b2;
---stale:#b692f6}}
+:root{color-scheme:dark;--bg:#09090b;--panel:#0e0e11;--ink:#fafafa;--mute:#a1a1aa;--line:#27272a;
+--ok:#4ade80;--warn:#facc15;--fail:#f87171;--unknown:#a1a1aa;--stale:#b692f6;--link:#7dd3fc}
+a{color:var(--link)}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);
 color:var(--ink);display:flex;min-height:100vh}
 nav{width:15rem;flex:none;background:var(--panel);border-right:1px solid var(--line);padding:1rem}
@@ -54,6 +52,17 @@ th,td{border-bottom:1px solid var(--line);padding:.4rem .5rem;text-align:left;ve
 .stale{color:var(--stale);border-left-color:var(--stale)}
 .tile.ok,.tile.warn,.tile.fail,.tile.unknown,.tile.stale{color:inherit}
 code{font-size:.85em}
+.md h1,.md h2,.md h3,.md h4{margin:.9rem 0 .3rem;font-size:1rem}.md h1{font-size:1.1rem}
+.md p,.md ul,.md ol,.md blockquote,.md table{margin:.4rem 0}.md ul,.md ol{padding-left:1.4rem}
+.md blockquote{border-left:.25rem solid var(--line);padding-left:.7rem;color:var(--mute)}
+.md :not(pre)>code{background:var(--bg);border:1px solid var(--line);border-radius:.25rem;
+padding:0 .25rem}.md table{width:auto}.md hr{border:0;border-top:1px solid var(--line)}
+.fm{width:auto;margin:.3rem 0 .6rem}.fm th{color:var(--mute);font-weight:500;white-space:nowrap}
+.raw{margin:.5rem 0}.raw summary{color:var(--mute);font-size:.85rem}
+button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:.3rem;
+padding:.3rem .8rem;font:inherit;cursor:pointer}button:hover{border-color:var(--mute)}
+input{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:.3rem;
+padding:.25rem .4rem;font:inherit}
 nav .grp{margin:.9rem 0 .2rem;padding:0 .5rem;color:var(--mute);font-size:.75rem;
 text-transform:uppercase;letter-spacing:.04em}
 .chips{margin:0 0 .75rem;font-size:.85rem}.chips a,.chips b{display:inline-block;margin:0 .3rem .3rem 0;
