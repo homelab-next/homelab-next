@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+status hub and ingest (audit findings): a credentialed `poll-http-json`/product source over plain http to another host is refused unless its mapping says `allow_plaintext: true` (rows that relied on it need that opt-in); `hnx status ingest` refuses to serve plain HTTP off loopback without `--plain-http`; refused `POST /approvals/decide` from a caller who is not let in is rate-limited in the access log; the access-log view reads only the end of the file; the console bounds a whole plain-HTTP connection and takes `--max-per-client`; public `?session=` and `/agents/session` select by the released id only, and the session/event reads are memoized while the store is unchanged; a last-run record with seconds above 59 no longer stops every host's jobs; the speech service escapes control characters in its access log.

@@ -298,3 +298,62 @@ def test_a_refusal_record_with_markup_in_it_renders_inert_in_the_access_log(serv
     assert code == 200 and "refused host not allowed" in page
     assert "<script>" not in page and "<img" not in page
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+
+
+def test_the_access_log_view_reads_the_end_of_the_file_not_all_of_it(tmp_path, clock):
+    """F46: entries() loaded and split the whole log on every view."""
+    from homelabnext.status.agents import auth as auth_mod
+
+    log = AccessLog(tmp_path / "access.jsonl", clock=clock)
+    path = tmp_path / "access.jsonl"
+    path.write_bytes(b"".join(b'{"user":"old","view":"x"}\n' for _ in range(5000)))  # ~130 KB
+    for i in range(7):
+        log.append(f"u{i}", "sessions")
+    with path.open("ab") as fh:
+        fh.write(b"not json\n")
+    got = log.entries(limit=5)
+    assert [e["user"] for e in got] == ["u6", "u5", "u4", "u3", "u2"]  # newest first, junk skipped
+    assert len(log.entries(limit=500)) == 500
+    assert len(log.entries(limit=10**6)) == 5007  # a short file is read whole, nothing lost
+    # a file far over the read bound is never read past it
+    old = auth_mod.MAX_READ_BYTES
+    auth_mod.MAX_READ_BYTES = 64 * 1024
+    try:
+        assert 0 < len(log.entries(limit=10**6)) < 5007
+    finally:
+        auth_mod.MAX_READ_BYTES = old
+
+
+def test_a_public_session_filter_cannot_confirm_a_withheld_session_id(tmp_path, clock, registry):
+    """F62: ?session= matched the RAW id before the release, so an empty or non-empty answer
+    confirmed that a session id the release withholds exists."""
+    from homelabnext.status import release
+    from homelabnext.status.agents.pages import PublicActivity
+
+    store = ActivityStore(tmp_path / "activity.db", clock=clock)
+    secret_id = "db1.lab.example"  # a host name: the public release shows it as withheld
+    store.add([summary(1, session=secret_id), summary(2, session="s-ok")], [], via="test")
+    pub = PublicActivity(store, release.registry())
+    assert [e["event_id"] for e in pub.events("activity", session="s-ok")]
+    assert pub.events("activity", session=secret_id) == []
+
+
+def test_the_public_session_reads_are_memoized_while_the_store_is_unchanged(tmp_path, clock):
+    """F63/F64: every /agents, /agents/session and /agent-analytics request loaded, parsed and
+    released the whole store."""
+    from homelabnext.status import release
+    from homelabnext.status.agents.pages import PublicActivity
+
+    store = ActivityStore(tmp_path / "activity.db", clock=clock)
+    store.add([summary(1, session="s-1"), summary(2, session="s-2")], [], via="test")
+    pub = PublicActivity(store, release.registry())
+    calls = []
+    real = store.sessions
+    store.sessions = lambda *a, **k: calls.append(1) or real(*a, **k)
+    first = pub.sessions("agents")
+    assert pub.sessions("agents") == first and pub.session("agents", first[0]["session_id"])
+    assert len(calls) == 1
+    store.add([summary(3, session="s-3")], [], via="test")  # a write changes the store's files
+    assert len(pub.sessions("agents")) == 3 and len(calls) == 2
+    pub.sessions("agents").clear()  # a caller's copy is its own
+    assert len(pub.sessions("agents")) == 3

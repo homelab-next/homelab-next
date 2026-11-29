@@ -36,7 +36,8 @@
                   | combine({'SERVER_HOSTNAMES': media_automation_vpn_server_hostnames} if media_automation_vpn_server_hostnames | length > 0 else {}) }}
             ports:
               - "{{ media_automation_bind }}:{{ media_automation_qbittorrent_port | int }}:8080"
-              - "{{ media_automation_bind }}:{{ media_automation_nzbget_port | int }}:6789"
+              # NZBGet's UI is on the UI bind (loopback: the edge forwards to it behind its forward auth)
+              - "{{ media_automation_ui_bind }}:{{ media_automation_nzbget_port | int }}:6789"
             volumes:
               - "{{ media_automation_data_root }}/config/gluetun:/gluetun"
             healthcheck:
@@ -217,8 +218,10 @@
               inContainer: "true"
               nodeName: media-automation
             ports:
-              - "{{ media_automation_bind }}:{{ media_automation_tdarr_port | int }}:8265"
-              - "{{ media_automation_bind }}:{{ media_automation_tdarr_server_port | int }}:8266"
+              # the web UI only, on the UI bind (loopback: the edge forwards to it behind its forward
+              # auth); the node port (8266) is published nowhere, the internal node reaches the server
+              # inside the container
+              - "{{ media_automation_ui_bind }}:{{ media_automation_tdarr_port | int }}:8265"
             volumes:
               - "{{ media_automation_data_root }}/config/tdarr/configs:/app/configs"
               - "{{ media_automation_data_root }}/config/tdarr/logs:/app/logs"

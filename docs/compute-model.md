@@ -1183,8 +1183,17 @@ the AIDE exit codes and `@@include`, rkhunter's `APT_AUTOGEN` and `--config-chec
   443, 3389, 8080) and on every other tag of the policy, and no zone tag reaches the tag. A site
   without the declaration gives the deploy tag nothing, and the policy has no `tests`.
 
-Not translated: `service_exceptions` (they name a service), traffic inside one
-zone, exit nodes and subnet routes. Push the file with Tailscale's own tooling; the generator only
+**The grant is narrowed to what every tailnet guest of the destination zone admits** (a zone tag
+names all of them, and tailnet traffic is decrypted inside the guest, where neither the router nor
+the hypervisor NIC firewall sees it): a `service_exceptions` deny from the source zone to a guest
+(read with the service registry, `--registry`, or the one next to the site file) removes its ports
+from the grant (every port of a protocol when it names none), and each guest's
+`firewall_rules.inbound_allow` must admit the source zone for a protocol and port to stay in the
+grant (a guest with its NIC firewall off declares none and admits everything). An allow exception
+never widens a grant. The narrowing is per zone, not per host: one guest that refuses a port
+removes it for the whole destination zone tag.
+
+Not translated: traffic inside one zone, exit nodes and subnet routes. Push the file with Tailscale's own tooling; the generator only
 writes it.
 
 ### One entry wires everything

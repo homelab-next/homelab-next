@@ -23,7 +23,7 @@
         compose_app_spec: "{{ media_automation_app.compose_app_spec }}"
     - name: Every web interface answers
       ansible.builtin.uri:
-        url: "http://{{ media_automation_bind }}:{{ item.port | int }}{{ item.path }}"
+        url: "http://{{ media_automation_ui_bind if item.name in ['nzbget', 'tdarr'] else media_automation_bind }}:{{ item.port | int }}{{ item.path }}"
         status_code: "{{ item.codes }}"
         timeout: "{{ media_automation_health_timeout | int }}"
       loop:

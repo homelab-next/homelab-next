@@ -450,9 +450,9 @@ def test_no_public_route_carries_a_withdrawn_field(served, path):
 def test_a_planted_value_reaches_no_public_route_even_by_its_own_id(served):
     """Asked for by the planted session id itself, the page answers without echoing it."""
     base = served()
-    for path in (f"/agents/session?id={IP}", f"/activity?session={IP}"):
-        code, _, body = request(base, path)
-        assert code == 200 and b"usr/bin/curl" not in body and b"agent.lab.example" not in body
+    for path, want in ((f"/agents/session?id={IP}", 404), (f"/activity?session={IP}", 200)):
+        code, _, body = request(base, path)  # a withheld id selects nothing (404 / empty list)
+        assert code == want and b"usr/bin/curl" not in body and b"agent.lab.example" not in body
         assert IP.encode() not in body.replace(f"session={IP}".encode(), b""), path
 
 
