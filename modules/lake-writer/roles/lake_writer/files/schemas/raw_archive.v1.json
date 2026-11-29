@@ -12,7 +12,8 @@
       "uid"
     ],
     "time_column": "time",
-    "partition": "day(time)"
+    "partition": "day(time)",
+    "dedupe_window_hours": 48
   },
   "type": "object",
   "additionalProperties": false,
