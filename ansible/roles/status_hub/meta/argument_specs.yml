@@ -112,6 +112,15 @@ argument_specs:
         type: dict
         description: "Capability -> scheme://host:port the collector uses instead of the registry alias (HNX_ENDPOINT_<CAPABILITY>), for a product whose certificate does not carry the alias name. The name must still verify against the CA bundle."
         default: {}
+      status_hub_collector_ca_file:
+        type: str
+        description: "Absolute path of a CA bundle on the host the collector verifies https sources against (its SSL_CERT_FILE), replacing the generated bundle: for an edge endpoint (status_hub_endpoints) signed by a CA other than the lab's. Empty: the generated bundle (TLS) or the system's."
+        default: ""
+      status_hub_plaintext_sources:
+        type: list
+        elements: str
+        description: "Status source ids that may send their credential over plain http to a non-loopback host (hnx status collect --allow-plaintext-source): the interim for a row the site cannot edit; the real path is an https endpoint in status_hub_endpoints."
+        default: []
       status_hub_notify_topic:
         type: str
         description: "Page transitions of fail/stale through the registry's notify service on this topic (empty: no paging)."

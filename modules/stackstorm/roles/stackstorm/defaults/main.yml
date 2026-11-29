@@ -115,6 +115,8 @@ stackstorm_admin_login_ref: secret:stackstorm/admin-password
 stackstorm_mongo_root_login_ref: secret:stackstorm/mongo-root-password
 stackstorm_mongo_login_ref: secret:stackstorm/mongo-password
 stackstorm_rabbitmq_login_ref: secret:stackstorm/rabbitmq-password
+# the coordination cache's password (Redis requirepass; seeded create-only by `hnx secrets seed`)
+stackstorm_redis_login_ref: secret:stackstorm/redis-password
 # the datastore's encryption key: the JSON `st2-generate-symmetric-crypto-key` writes
 stackstorm_datastore_key_ref: secret:stackstorm/datastore-key
 # keys the pack's runtime names its datastore entries with (homelabnext.kv_key, >= 32 characters)

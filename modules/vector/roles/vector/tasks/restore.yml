@@ -43,17 +43,18 @@
         argv: [docker, compose, -f, "{{ vector_app.compose_app_dir }}/docker-compose.yml", stop]
       when: vector_start | bool
       changed_when: true
-    - name: Put each checkpoint back
-      ansible.builtin.copy:
-        src: "{{ vector_restore_source }}/checkpoints/{{ item.key }}"
-        dest: "{{ vector_data_root }}/state/{{ item.key | regex_replace('\\.json$', '') }}/checkpoints.json"
-        remote_src: true
-        owner: "{{ vector_uid | int }}"
-        group: "{{ vector_gid | int }}"
-        mode: "0600"
+    # state/ is the container's: the tool opens state/<component> with O_NOFOLLOW and writes
+    # checkpoints.json through a temporary name beside it, so a link planted in place of the
+    # directory is refused instead of making root write into the link's target (CWE-59)
+    - name: Put each checkpoint back (never through a link)
+      ansible.builtin.command:
+        argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', role_path ~ '/files/hnx_modules/vector/checkpoint_copy.py') }}",
+               put, "{{ vector_data_root }}/state", "{{ vector_restore_source }}/checkpoints/{{ item.key }}",
+               "{{ item.key | regex_replace('\\.json$', '') }}", "{{ vector_uid | int }}", "{{ vector_gid | int }}"]
       loop: "{{ vector_listing }}"
       loop_control:
         label: "{{ item.key }}"
+      changed_when: true
     - name: Start the containers
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ vector_app.compose_app_dir }}/docker-compose.yml", start]

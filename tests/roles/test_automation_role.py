@@ -109,6 +109,7 @@ SECRET_VALUES = {
     "mongo-root-password": _fake("mongo-root-password"),
     "mongo-password": _fake("mongo-password"),
     "rabbitmq-password": _fake("rabbitmq-password"),
+    "redis-password": _fake("redis-password"),
     "datastore-key": KEY_JSON,
     "kv-key": _fake("kv-key"),
     "webhook-key": _fake("webhook-key"),

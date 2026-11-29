@@ -243,6 +243,15 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     p.add_argument(
         "--source", action="append", help="only this source (repeatable; implies due or not)"
     )
+    p.add_argument(
+        "--allow-plaintext-source",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="let this source send its credential over plain http to a non-loopback host "
+        "(repeatable): the site's opt-in for a row it cannot edit, until the poll goes through "
+        "an https endpoint (HNX_ENDPOINT_<CAPABILITY>)",
+    )
     p.add_argument("--notify-topic", help="page transitions through the registry's notify service")
     p.add_argument(
         "--notify-ceiling",
@@ -352,7 +361,23 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--plain-http",
         action="store_true",
         help="serve plain HTTP off loopback: sender tokens and the unscreened detail tier cross "
-        "the network in clear (refused otherwise; prefer loopback behind a TLS proxy)",
+        "the network in clear (refused otherwise; prefer --tls-cert/--tls-key/--client-ca, or "
+        "loopback behind a TLS proxy)",
+    )
+    p.add_argument("--tls-cert", metavar="FILE", help="serve TLS: the server certificate (PEM)")
+    p.add_argument("--tls-key", metavar="FILE", help="the server certificate's key (PEM)")
+    p.add_argument(
+        "--client-ca",
+        metavar="FILE",
+        help="the CA bundle a sender's client certificate must chain to (required with TLS)",
+    )
+    p.add_argument(
+        "--client-name",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="pin a sender certificate's name (repeatable; NAME@ADDRESS[,ADDRESS...] binds it to "
+        "source addresses)",
     )
     p.add_argument(
         "--publish-to",
@@ -755,6 +780,13 @@ def _ingest(args, cfg, store, clock: Callable[[], float]) -> int:
     if cfg.ingest is None or not cfg.ingest.senders:
         print("hnx status ingest: no sender with a resolvable token in --agents", file=sys.stderr)
         return 2
+    from .tls import TLSConfigError, TLSSettings
+
+    try:
+        tls = TLSSettings.from_args(args.tls_cert, args.tls_key, args.client_ca, args.client_name)
+    except TLSConfigError as exc:
+        print(f"hnx status ingest: {exc}", file=sys.stderr)
+        return 2
     try:
         srv = make_ingest_server(
             store,
@@ -764,6 +796,7 @@ def _ingest(args, cfg, store, clock: Callable[[], float]) -> int:
             allow_remote=args.allow_remote,
             allowed_hosts=args.allowed_host,
             plain_http=args.plain_http,
+            tls=tls,
             clock=clock,
             publish=_publisher(args, cfg),
             **({"max_per_client": args.max_per_client} if args.max_per_client is not None else {}),
@@ -772,7 +805,10 @@ def _ingest(args, cfg, store, clock: Callable[[], float]) -> int:
         print(f"hnx status ingest: {exc}", file=sys.stderr)
         return 2
     host, port = srv.server_address[:2]
-    print(f"agent-activity ingest on http://{host}:{port}/ingest/agent-activity  (Ctrl-C stops)")
+    scheme = "https" if tls is not None else "http"
+    print(
+        f"agent-activity ingest on {scheme}://{host}:{port}/ingest/agent-activity  (Ctrl-C stops)"
+    )
     _serve(srv, store)
     return 0
 
@@ -807,6 +843,13 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
     from .scheduler import Scheduler, due
 
     hub = _hub(args, reg, specs, clock)
+    plain = sorted(set(args.allow_plaintext_source) - {s.id for s in specs})
+    if plain:
+        print(
+            f"hnx status collect: --allow-plaintext-source: unknown source(s) {plain}",
+            file=sys.stderr,
+        )
+        return 2
     ctx = CollectContext(
         clock=clock,
         http=UrllibClient(),
@@ -814,6 +857,7 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
         root=Path(args.root),
         activity=store,
         secret=secret_lookup(secrets_dir=args.secrets_dir),  # a source's auth, by name
+        plaintext_sources=frozenset(args.allow_plaintext_source),
     )
     if args.source:
         unknown = sorted(set(args.source) - {s.id for s in specs})

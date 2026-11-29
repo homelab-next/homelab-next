@@ -153,16 +153,54 @@ def test_two_definitions_under_one_name_are_refused(tmp_path):
 
 @pytest.mark.static
 def test_every_home_of_a_spec_holds_every_instance():
+    """A fallback home holds what its primary holds, and no home holds two profiles' or two
+    lanes' different servers (B-F5): one home per profile and lane."""
     r = clients.render_spec(SPECS / "hermes.yml")
-    primary, fallback = (yaml.safe_load(o.text)["mcp_servers"] for o in r.outputs)
-    assert primary == fallback
-    assert {"notes-collector-real", "notes-collector-shadow", "records", "hnx-broker"} <= set(
-        primary
-    )
-    assert primary["notes-collector-shadow"]["env"]["NOTES_MODE"] == "read"
+    homes = {o.path.stem: yaml.safe_load(o.text)["mcp_servers"] for o in r.outputs}
+    for who in ("broker-agent", "collector"):
+        for lane in ("real", "shadow"):
+            assert homes[f"primary-{who}-{lane}"] == homes[f"fallback-{who}-{lane}"]
+    collector = homes["primary-collector-real"]
+    assert {"notes-collector-real", "records"} <= set(collector)
+    assert not {"hnx-broker", "hnx-catalog"} & set(collector)  # a reader never gets the broker
     assert (
-        primary["notes-collector-real"]["env"]["NOTES_WRITABLE_PREFIX"] == "agents/collector/inbox/"
+        homes["primary-collector-shadow"]["notes-collector-shadow"]["env"]["NOTES_MODE"] == "read"
     )
+    assert "notes-collector-shadow" not in collector  # a lane's home holds that lane only
+    assert collector["notes-collector-real"]["env"]["NOTES_WRITABLE_PREFIX"] == (
+        "agents/collector/inbox/"
+    )
+    assert "hnx-broker" in homes["primary-broker-agent-real"]
+    for name, servers_ in homes.items():  # no home holds another profile's server instance
+        who = "collector" if "collector" in name else "broker-agent"
+        other = "broker-agent" if who == "collector" else "collector"
+        assert not [n for n in servers_ if n.startswith(f"notes-{other}")], name
+
+
+def test_a_home_combining_profiles_with_different_grants_is_refused(tmp_path):
+    """B-F5: Hermes reads the whole mcp_servers block of a home for every session in it."""
+    spec = _hermes_copy(tmp_path)
+    doc = yaml.safe_load(spec.read_text())
+    for outputs, phrase in (
+        ([{"home": "h", "path": "hermes/h.yaml"}], "combines"),  # both profiles, both lanes
+        ([{"home": "h", "path": "hermes/h.yaml", "lanes": ["real"]}], "combines"),  # both profiles
+        (
+            [{"home": "h", "path": "hermes/h.yaml", "profiles": ["profile.collector.json"]}],
+            "combines",  # both lanes
+        ),
+    ):
+        doc["outputs"] = outputs
+        spec.write_text(yaml.safe_dump(doc))
+        with pytest.raises(clients.RenderError, match=phrase):
+            clients.render_spec(spec)
+    doc["outputs"] = [{"home": "h", "path": "hermes/h.yaml", "profiles": ["nope.json"]}]
+    spec.write_text(yaml.safe_dump(doc))
+    with pytest.raises(clients.RenderError, match=r"not in the spec: profile nope\.json"):
+        clients.render_spec(spec)
+    doc["outputs"] = [{"home": "h", "path": "hermes/h.yaml", "profiles": [], "lanes": ["real"]}]
+    spec.write_text(yaml.safe_dump(doc))
+    with pytest.raises(clients.RenderError, match="profiles must list at least one name"):
+        clients.render_spec(spec)
 
 
 @pytest.mark.parametrize("spec", sorted(p.name for p in SPECS.glob("*.yml")))
@@ -177,12 +215,12 @@ def test_check_finds_a_hand_edit_and_a_lost_entry_in_any_home(tmp_path, capsys):
     shutil.copy(ROOT / "examples" / "services.yml", tmp_path / "services.yml")
     spec = dst / "clients" / "hermes.yml"
     assert cli.main(["mcp", "catalog", "render", "--spec", str(spec), "--check"]) == 0
-    fallback = dst / "clients" / "hermes" / "fallback.yaml"
+    fallback = dst / "clients" / "hermes" / "fallback-collector-real.yaml"
     doc = yaml.safe_load(fallback.read_text().split("\n", 1)[1])
     doc["mcp_servers"].pop("records")  # the fallback home lost an entry
     fallback.write_text("# hand edit\n" + yaml.safe_dump(doc))
     assert cli.main(["mcp", "catalog", "render", "--spec", str(spec), "--check"]) == 1
-    assert "fallback.yaml: differs from the render" in capsys.readouterr().out
+    assert "fallback-collector-real.yaml: differs from the render" in capsys.readouterr().out
     assert cli.main(["mcp", "catalog", "render", "--spec", str(spec)]) == 0
     assert "records" in yaml.safe_load(fallback.read_text())["mcp_servers"]
 
@@ -554,19 +592,40 @@ def test_render_writes_only_under_its_root_never_through_a_link(tmp_path):
         ("../../escape.yaml", "outside"),
         (str(tmp_path / "abs.yaml"), "absolute"),
     ):
-        doc["outputs"] = [{"home": "primary", "path": path}]
+        doc["outputs"] = [
+            {
+                "home": "primary",
+                "path": path,
+                "profiles": ["profile.collector.json"],
+                "lanes": ["real"],
+            }
+        ]
         spec.write_text(yaml.safe_dump(doc))
         with pytest.raises(clients.RenderError, match=phrase):
             clients.render_spec(spec)
     target = tmp_path / "elsewhere.yaml"
     target.write_text("keep\n")
     (dst / "clients" / "link.yaml").symlink_to(target)
-    doc["outputs"] = [{"home": "primary", "path": "link.yaml"}]
+    doc["outputs"] = [
+        {
+            "home": "primary",
+            "path": "link.yaml",
+            "profiles": ["profile.collector.json"],
+            "lanes": ["real"],
+        }
+    ]
     spec.write_text(yaml.safe_dump(doc))
     with pytest.raises(clients.RenderError, match="symlink"):
         clients.render_spec(spec)
     assert target.read_text() == "keep\n"
-    doc["outputs"] = [{"home": "primary", "path": "out/primary.yaml"}]
+    doc["outputs"] = [
+        {
+            "home": "primary",
+            "path": "out/primary.yaml",
+            "profiles": ["profile.collector.json"],
+            "lanes": ["real"],
+        }
+    ]
     spec.write_text(yaml.safe_dump(doc))
     assert cli.main(["mcp", "catalog", "render", "--spec", str(spec), "--root", str(tmp_path)]) == 0
     assert (tmp_path / "out" / "primary.yaml").is_file()
@@ -681,8 +740,19 @@ def test_each_home_can_differ_by_its_params_and_name(tmp_path):
     notes.write_text(yaml.safe_dump(rec))
     doc = yaml.safe_load(spec.read_text())
     doc["outputs"] = [
-        {"home": "primary", "path": "a.yaml"},
-        {"home": "fallback", "path": "b.yaml", "params": {"notes": {"tier": "cloud"}}},
+        {
+            "home": "primary",
+            "path": "a.yaml",
+            "profiles": ["profile.collector.json"],
+            "lanes": ["real"],
+        },
+        {
+            "home": "fallback",
+            "path": "b.yaml",
+            "params": {"notes": {"tier": "cloud"}},
+            "profiles": ["profile.collector.json"],
+            "lanes": ["real"],
+        },
     ]
     spec.write_text(yaml.safe_dump(doc))
     a, b = (yaml.safe_load(o.text)["mcp_servers"] for o in clients.render_spec(spec).outputs)
@@ -701,7 +771,7 @@ def test_a_file_drifts_only_when_a_record_it_holds_changes(tmp_path):
     assert clients.drift(clients.render_spec(spec)) == []
     notes = spec.parent.parent / "notes.yml"
     notes.write_text(notes.read_text().replace("timeout: 120", "timeout: 90"))
-    assert len(clients.drift(clients.render_spec(spec))) == 2
+    assert len(clients.drift(clients.render_spec(spec))) == 8  # every home holds notes
 
 
 def test_a_spec_lane_or_home_is_a_plain_name_and_params_name_a_real_lane(tmp_path):

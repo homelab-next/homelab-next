@@ -8,7 +8,8 @@ live in :func:`record_problems`:
 * ``current_step`` is the first step that has not passed (while the swap is active);
 * ``transitions`` are numbered 1..n and hash-chained: each hash covers the previous hash and the
   transition, including ``state``, the digest of the steps, route, status, rollback and closure
-  as they were when the transition was written;
+  as they were when the transition was written (record_version 2.0 also covers the plan, service,
+  capability, adapters, swap id, creation time; 1.0 records keep the old digest);
 * the steps agree with the log: exactly one ``step-passed`` transition per passed step, in
   procedure order, at the step's ``finished_at``, naming the step's evidence; a failed step has
   a ``gate-failed`` transition; ``closed`` and ``rolled_back`` have their transitions; and the
@@ -44,7 +45,8 @@ from typing import Any
 
 from homelabnext.paths import schema_file
 
-RECORD_VERSION = "1.0"
+RECORD_VERSION = "2.0"
+LEGACY_RECORD_VERSION = "1.0"
 STEPS = (
     "declare",
     "shadow-start",
@@ -59,6 +61,19 @@ STEPS = (
 GENESIS = "sha256:" + "0" * 64
 KEY_ENV = "HNX_SWAP_CHAIN_KEY"
 _STATE_FIELDS = ("status", "current_step", "route", "steps", "rollback", "closure")
+# record_version 2.0 also binds what the runner reads its gates, its registry row and its
+# decommission name from, and the version itself (so a 2.0 record cannot be rewritten as 1.0)
+_STATE_FIELDS_V2 = (
+    *_STATE_FIELDS,
+    "record_version",
+    "swap_id",
+    "capability",
+    "from_adapter",
+    "to_adapter",
+    "service",
+    "created_at",
+    "plan",
+)
 
 
 class RecordError(Exception):
@@ -115,8 +130,16 @@ def chain_key(key: bytes | str | None = None) -> bytes | None:
 
 
 def state_digest(doc: Mapping[str, Any]) -> str:
-    """Digest of the parts of the record a transition vouches for."""
-    return sha256_text(canonical({k: doc.get(k) for k in _STATE_FIELDS}))
+    """Digest of the parts of the record a transition vouches for.
+
+    A 1.0 record's digest covers the steps, route, status, rollback and closure only (unchanged,
+    so every 1.0 record verifies as before); a 2.0 record's also covers the plan (the cutover
+    gates), the service row the flip rewrites, the capability, both adapters (the decommission
+    scan's name), the swap id, the creation time and the version itself."""
+    fields = (
+        _STATE_FIELDS if doc.get("record_version") == LEGACY_RECORD_VERSION else _STATE_FIELDS_V2
+    )
+    return sha256_text(canonical({k: doc.get(k) for k in fields}))
 
 
 def chain_hash(prev: str, t: Mapping[str, Any], key: bytes | None = None) -> str:

@@ -766,16 +766,22 @@ _PRODUCT_STATUS_KINDS = _HTTP_STATUS_KINDS[1:]
 #: built-in mappers of the agent-activity kind (homelabnext.status.agents.sources)
 _AGENT_BUILTINS = ("agent-spool", "agentmetry-jsonl", "agent-push")
 #: built-in mappers of one kind only, and the keys each takes beside builtin
+#: a plain-http poll that carries a credential is refused unless the source (or the hub's site
+#: opt-in, ``hnx status collect --allow-plaintext-source``) allows it: valid on every HTTP builtin
+_PLAIN = "allow_plaintext"
 _KIND_BUILTINS = {
     "invariants-results": ("poll-file", {"module"}),
     "records-lanes": ("poll-file", {"module", "warn_after_s"}),
     "broker-pending": ("poll-file", {"module", "warn_after_s"}),
     "job-last-run": ("poll-file", {"module", "warn_after_s"}),
-    "orchestrator-queue": ("poll-http-json", {"module", "warn_after_s"}),
-    "agentmetry-audit": ("poll-http-json", {"module", "warn_after_s"}),
+    "orchestrator-queue": ("poll-http-json", {"module", "warn_after_s", _PLAIN}),
+    "agentmetry-audit": ("poll-http-json", {"module", "warn_after_s", _PLAIN}),
     "prometheus-alerts": ("poll-prometheus", {"module", "states", "item"}),
-    "table-snapshot-age": ("poll-http-json", {"module", "item", "warn_after_s", "fail_after_s"}),
-    "backup-snapshot-age": ("poll-http-json", {"module", "warn_after_s", "fail_after_s"}),
+    "table-snapshot-age": (
+        "poll-http-json",
+        {"module", "item", "warn_after_s", "fail_after_s", _PLAIN},
+    ),
+    "backup-snapshot-age": ("poll-http-json", {"module", "warn_after_s", "fail_after_s", _PLAIN}),
 }
 _RAW_ADDRESS = re.compile(r"://|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w])|\blocalhost\b", re.I)
 
