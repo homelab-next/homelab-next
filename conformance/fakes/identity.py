@@ -140,6 +140,25 @@ class AlgNoneIdentityProvider(FakeIdentityProvider):
         return super()._decode(token)
 
 
+class AlgNoneWhenScopedIdentityProvider(AlgNoneIdentityProvider):
+    """Defect: ``alg: none`` is honoured only on a scoped verify (a scope-dependent decode path),
+    so an unscoped check never sees it."""
+
+    _scoped = False
+
+    def _decode(self, token: str) -> dict:
+        if not self._scoped:
+            return FakeIdentityProvider._decode(self, token)
+        return super()._decode(token)
+
+    def verify(self, token: str, required_scope: str | None = None) -> Claims:
+        self._scoped = required_scope is not None
+        try:
+            return super().verify(token, required_scope)
+        finally:
+            self._scoped = False
+
+
 class DecodedSignatureIdentityProvider(FakeIdentityProvider):
     """Defect: the signature is compared only when present, so an empty one is skipped."""
 
