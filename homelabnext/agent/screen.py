@@ -350,10 +350,14 @@ _RULES: tuple[_Rule, ...] = (
     # user:password@ in a URL
     _r("secret", r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s:/@]+:(?P<v>[^\s@/]+)@", "v"),
     # "key": "a quoted value", key: 'with spaces in it' (the whole quoted value)
+    # The quotes may be backslash-escaped (``DB_PASSWORD=\"x\"``, ``{\"password\": \"x\"}``: text
+    # that was JSON-encoded, a string inside a string): ``bs`` is the run of backslashes before the
+    # opening quote and the value ends at the same run before the same quote.
     _r(
         "secret",
-        rf"(?i)(?P<k>{_KEY})[\"']?\s*(?:[:=]|=>)\s*"
-        r"(?P<q>[\"'])(?P<v>(?:(?!(?P=q))[^\r\n\\]|\\.){1,512})(?P=q)",
+        rf"(?i)(?P<k>{_KEY})(?:\\*[\"'])?\s*(?:[:=]|=>)\s*"
+        r"(?P<bs>\\*)(?P<q>[\"'])"
+        r"(?P<v>(?:(?!(?P=bs)(?P=q))[^\r\n\\]|(?!(?P=bs)(?P=q))\\.){1,512})(?P=bs)(?P=q)",
         "v",
         _is_keyed_secret,
     ),
