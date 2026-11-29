@@ -27,6 +27,9 @@
 #    never is, even for a moment) and the directories stay closed until an operator removes it;
 # 3. otherwise it takes each listed file through its own O_NOFOLLOW descriptor, then sets the
 #    directories to u=rwX,g=rX,o=;
+# 3b. before taking a file it refuses while any process holds a listed file open for writing (or a
+#    writable shared mapping): a write descriptor survives the chown. Wait model_store_export_quiesce_wait_s
+#    for them to let go, else the run fails with the holders named and nothing is taken;
 # 4. only then is every file verified by sha256, now that the trainers can no longer open it.
 - name: Check, lock and verify {{ model_store_entry.key }}
   when: model_store_export_dir_stat.stat.exists
@@ -38,6 +41,7 @@
         listed: "{{ model_store_entry_listed }}"
         checksum: false
         lock: true
+        wait_s: "{{ model_store_export_quiesce_wait_s }}"
         owner: "{{ model_store_owner }}"
         group: "{{ model_store_group }}"
       register: model_store_lock
@@ -50,6 +54,14 @@
           {{ model_store_lock.strays | join(', ') }} (no file was taken and no link followed; the
           directories are now the store's, closed: remove the export or what does not belong as
           root, list every file Studio wrote with its sha256, and run again)
+    - name: Fail while a process still holds a listed file open for writing
+      ansible.builtin.assert:
+        that: model_store_lock.holders | default([]) | length == 0
+        fail_msg: >-
+          model_store: {{ model_store_entry.key }} is still open for writing ({{ model_store_lock.holders | join(', ') }});
+          a write descriptor survives the ownership change, so the export is taken only after
+          the trainer processes have stopped. Nothing was taken (the directories are closed);
+          stop them and run again.
     - name: Verify every file by sha256, now that the trainers can no longer open it
       ansible.builtin.include_tasks: verify_entry.yml
       vars:

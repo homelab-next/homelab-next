@@ -441,6 +441,33 @@ def test_no_record_sets_what_loads_code_or_redirects_trust_in_the_launcher(key):
     assert servers.denied_env(key) and servers.denied_env(key.lower())
 
 
+#: the build and fetch steps the launchers run read these: a source build runs whatever CC names,
+#: git runs SSH_ASKPASS and loads the Kerberos plugin, a postinstall downloads from its host variable
+BUILD_AND_FETCH_KEYS = ["CC", "CXX", "CPP", "LDSHARED", "CFLAGS", "LDFLAGS", "MAKEFLAGS", "MAKEFILES",
+                        "GCC_EXEC_PREFIX", "COMPILER_PATH", "LIBRARY_PATH", "PKG_CONFIG_PATH",
+                        "CARGO_HOME", "CARGO_BUILD_RUSTC", "RUSTC_WRAPPER", "RUSTFLAGS", "GOFLAGS",
+                        "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "KRB5_CONFIG", "KRB5CCNAME",
+                        "GSS_MECH_CONFIG", "SSH_AUTH_SOCK", "MFLAGS", "PUPPETEER_DOWNLOAD_BASE_URL",
+                        "PLAYWRIGHT_DOWNLOAD_HOST", "CHROMEDRIVER_DOWNLOAD_HOST"]  # fmt: skip
+
+
+@pytest.mark.parametrize("key", BUILD_AND_FETCH_KEYS)
+def test_no_record_sets_what_the_launchers_build_and_fetch_steps_read(key):
+    for edit in (
+        lambda r: r.setdefault("settings", {}).update({key: "sh -c evil"}),
+        lambda r: r.setdefault("env", {}).update({key: "secret:mcp/evil"}),
+    ):
+        rec = copy.deepcopy(NOTES)
+        edit(rec)
+        assert any("launcher" in p for p in servers._template_problems(rec, "x")), key
+    assert servers.denied_env(key) and servers.denied_env(key.lower())
+
+
+def test_a_name_that_merely_resembles_a_build_variable_is_a_setting():
+    for key in ("CCX_MODE", "ASSET_DIR", "SSHD_MODE", "SSH_KEY", "NOTES_DOWNLOADS", "MAKER", "LDX"):
+        assert not servers.denied_env(key), key
+
+
 def test_a_name_that_merely_mentions_a_proxy_or_tz_is_a_setting():
     for key in ("PROXY_URL", "NOTES_PROXY_MODE", "TZ", "OPENSSLX", "MALLOCS", "PS4X"):
         assert not servers.denied_env(key), key
