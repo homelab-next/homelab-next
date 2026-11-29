@@ -567,8 +567,11 @@ the screener is not importable. In `~/.claude/settings.json` (or a project's
 ```
 
 The token comes from `HNX_STATUS_INGEST_TOKEN` (`--token-env` names another variable). The hook
-sends it only to an `https://` URL (plain `http://` only to a loopback address) and follows no
-redirect, so a misconfigured hub or anything on the path cannot collect it. On the
+sends it only to an `https://` URL (plain `http://` only with `--allow-loopback-http`, and then only to a
+literal loopback address: any local user can bind a loopback port the hub is not on) and follows no
+redirect, so a misconfigured hub or anything on the path cannot collect it. The detail is redacted by
+the shared screener on the client, whole field first and only then cut, before a `--post` or `--spool`;
+without the screener no detail is sent. On the
 hub's own host use `--spool build/status/agent-spool` instead of `--post`. `--surface` overrides
 the local/cloud guess (`CLAUDE_CODE_REMOTE=true` reads as cloud); `--runtime codex` reports a
 CLI with the same hook shape; `--no-detail` never sends the private tier.

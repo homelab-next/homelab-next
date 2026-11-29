@@ -31,3 +31,8 @@ regexes = ['''^cmd/x/internal/api$''']
 description = "lake ceiling tests: `limit=MAX_LIMIT` (a keyword argument naming a constant), which the generic key rule reads as a value after the auth in authentication"
 regexTarget = "secret"
 regexes = ['''^limit=MAX_LIMIT$''']
+
+[[allowlists]]
+description = "agent-activity screener tests: the fake quoted password that proves a double-quoted keyed value is redacted"
+regexTarget = "secret"
+regexes = ['''^plainquoted1$''']
