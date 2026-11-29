@@ -223,6 +223,57 @@ argument_specs:
           Every key is optional; durations are whole days and not under the engine floors; orphan false skips
           remove_orphan_files for the schema.'
         default: {}
+      trino_compaction_enabled:
+        type: bool
+        description: 'Compact the small data files of the tables named in trino_compaction_tables inside the
+          maintenance run (after expire_snapshots, before remove_orphan_files). Off by default: it rewrites data files.'
+        default: false
+      trino_compaction_tables:
+        type: list
+        elements: str
+        description: Literal schema.table names (lower case) opted in to compaction; each must also be selected by the maintenance allow/skip lists.
+        default: []
+      trino_compaction_file_size_threshold:
+        type: str
+        description: 'Files smaller than this are merged (optimize file_size_threshold), like 128MB.'
+        default: 128MB
+      trino_compaction_settle_days:
+        type: int
+        description: A day is compacted only when it is older than today minus this many days (1 to 30); 1 leaves today and yesterday alone.
+        default: 1
+      trino_compaction_lookback_days:
+        type: int
+        description: How many settled days back (1 to 90) a run looks for days to compact.
+        default: 14
+      trino_compaction_max_partitions:
+        type: int
+        description: At most this many day-partitions (1 to 100) are compacted per table per run.
+        default: 7
+      trino_compaction_recompact_days:
+        type: int
+        description: A day compacted successfully is not compacted again for this many days (1 to 90).
+        default: 7
+      trino_compaction_budget:
+        type: int
+        description: Seconds (60 to 21600) after which a run starts no more compaction statements.
+        default: 1800
+      trino_compaction_timeout:
+        type: int
+        description: Seconds (60 to 21600) one optimize statement may take.
+        default: 900
+      trino_compaction_time_column:
+        type: str
+        description: The timestamp column the tables are day-partitioned on.
+        default: time
+      trino_compaction_time_tz:
+        type: bool
+        description: The time column is a timestamp WITH time zone (stored as UTC); false for a timestamp without.
+        default: true
+      trino_compaction_overrides:
+        type: dict
+        description: 'Per-table values keyed schema.table: {soc.raw_archive: {file_size_threshold: 64MB, settle_days: 2,
+          lookback_days: 14, max_partitions: 3, recompact_days: 7, timeout: 900, time_column: time, time_tz: true}}.'
+        default: {}
       trino_maintenance_schedule:
         type: str
         description: systemd OnCalendar of the timer.
@@ -578,6 +629,57 @@ argument_specs:
           Every key is optional; durations are whole days and not under the engine floors; orphan false skips
           remove_orphan_files for the schema.'
         default: {}
+      trino_compaction_enabled:
+        type: bool
+        description: 'Compact the small data files of the tables named in trino_compaction_tables inside the
+          maintenance run (after expire_snapshots, before remove_orphan_files). Off by default: it rewrites data files.'
+        default: false
+      trino_compaction_tables:
+        type: list
+        elements: str
+        description: Literal schema.table names (lower case) opted in to compaction; each must also be selected by the maintenance allow/skip lists.
+        default: []
+      trino_compaction_file_size_threshold:
+        type: str
+        description: 'Files smaller than this are merged (optimize file_size_threshold), like 128MB.'
+        default: 128MB
+      trino_compaction_settle_days:
+        type: int
+        description: A day is compacted only when it is older than today minus this many days (1 to 30); 1 leaves today and yesterday alone.
+        default: 1
+      trino_compaction_lookback_days:
+        type: int
+        description: How many settled days back (1 to 90) a run looks for days to compact.
+        default: 14
+      trino_compaction_max_partitions:
+        type: int
+        description: At most this many day-partitions (1 to 100) are compacted per table per run.
+        default: 7
+      trino_compaction_recompact_days:
+        type: int
+        description: A day compacted successfully is not compacted again for this many days (1 to 90).
+        default: 7
+      trino_compaction_budget:
+        type: int
+        description: Seconds (60 to 21600) after which a run starts no more compaction statements.
+        default: 1800
+      trino_compaction_timeout:
+        type: int
+        description: Seconds (60 to 21600) one optimize statement may take.
+        default: 900
+      trino_compaction_time_column:
+        type: str
+        description: The timestamp column the tables are day-partitioned on.
+        default: time
+      trino_compaction_time_tz:
+        type: bool
+        description: The time column is a timestamp WITH time zone (stored as UTC); false for a timestamp without.
+        default: true
+      trino_compaction_overrides:
+        type: dict
+        description: 'Per-table values keyed schema.table: {soc.raw_archive: {file_size_threshold: 64MB, settle_days: 2,
+          lookback_days: 14, max_partitions: 3, recompact_days: 7, timeout: 900, time_column: time, time_tz: true}}.'
+        default: {}
       trino_maintenance_schedule:
         type: str
         description: systemd OnCalendar of the timer.
@@ -858,6 +960,57 @@ argument_specs:
         description: 'Per-schema values: {schema: {expire: 90d, retain_last: 50, orphan_retention: 7d, orphan: false}}.
           Every key is optional; durations are whole days and not under the engine floors; orphan false skips
           remove_orphan_files for the schema.'
+        default: {}
+      trino_compaction_enabled:
+        type: bool
+        description: 'Compact the small data files of the tables named in trino_compaction_tables inside the
+          maintenance run (after expire_snapshots, before remove_orphan_files). Off by default: it rewrites data files.'
+        default: false
+      trino_compaction_tables:
+        type: list
+        elements: str
+        description: Literal schema.table names (lower case) opted in to compaction; each must also be selected by the maintenance allow/skip lists.
+        default: []
+      trino_compaction_file_size_threshold:
+        type: str
+        description: 'Files smaller than this are merged (optimize file_size_threshold), like 128MB.'
+        default: 128MB
+      trino_compaction_settle_days:
+        type: int
+        description: A day is compacted only when it is older than today minus this many days (1 to 30); 1 leaves today and yesterday alone.
+        default: 1
+      trino_compaction_lookback_days:
+        type: int
+        description: How many settled days back (1 to 90) a run looks for days to compact.
+        default: 14
+      trino_compaction_max_partitions:
+        type: int
+        description: At most this many day-partitions (1 to 100) are compacted per table per run.
+        default: 7
+      trino_compaction_recompact_days:
+        type: int
+        description: A day compacted successfully is not compacted again for this many days (1 to 90).
+        default: 7
+      trino_compaction_budget:
+        type: int
+        description: Seconds (60 to 21600) after which a run starts no more compaction statements.
+        default: 1800
+      trino_compaction_timeout:
+        type: int
+        description: Seconds (60 to 21600) one optimize statement may take.
+        default: 900
+      trino_compaction_time_column:
+        type: str
+        description: The timestamp column the tables are day-partitioned on.
+        default: time
+      trino_compaction_time_tz:
+        type: bool
+        description: The time column is a timestamp WITH time zone (stored as UTC); false for a timestamp without.
+        default: true
+      trino_compaction_overrides:
+        type: dict
+        description: 'Per-table values keyed schema.table: {soc.raw_archive: {file_size_threshold: 64MB, settle_days: 2,
+          lookback_days: 14, max_partitions: 3, recompact_days: 7, timeout: 900, time_column: time, time_tz: true}}.'
         default: {}
       trino_maintenance_schedule:
         type: str
@@ -1140,6 +1293,57 @@ argument_specs:
           Every key is optional; durations are whole days and not under the engine floors; orphan false skips
           remove_orphan_files for the schema.'
         default: {}
+      trino_compaction_enabled:
+        type: bool
+        description: 'Compact the small data files of the tables named in trino_compaction_tables inside the
+          maintenance run (after expire_snapshots, before remove_orphan_files). Off by default: it rewrites data files.'
+        default: false
+      trino_compaction_tables:
+        type: list
+        elements: str
+        description: Literal schema.table names (lower case) opted in to compaction; each must also be selected by the maintenance allow/skip lists.
+        default: []
+      trino_compaction_file_size_threshold:
+        type: str
+        description: 'Files smaller than this are merged (optimize file_size_threshold), like 128MB.'
+        default: 128MB
+      trino_compaction_settle_days:
+        type: int
+        description: A day is compacted only when it is older than today minus this many days (1 to 30); 1 leaves today and yesterday alone.
+        default: 1
+      trino_compaction_lookback_days:
+        type: int
+        description: How many settled days back (1 to 90) a run looks for days to compact.
+        default: 14
+      trino_compaction_max_partitions:
+        type: int
+        description: At most this many day-partitions (1 to 100) are compacted per table per run.
+        default: 7
+      trino_compaction_recompact_days:
+        type: int
+        description: A day compacted successfully is not compacted again for this many days (1 to 90).
+        default: 7
+      trino_compaction_budget:
+        type: int
+        description: Seconds (60 to 21600) after which a run starts no more compaction statements.
+        default: 1800
+      trino_compaction_timeout:
+        type: int
+        description: Seconds (60 to 21600) one optimize statement may take.
+        default: 900
+      trino_compaction_time_column:
+        type: str
+        description: The timestamp column the tables are day-partitioned on.
+        default: time
+      trino_compaction_time_tz:
+        type: bool
+        description: The time column is a timestamp WITH time zone (stored as UTC); false for a timestamp without.
+        default: true
+      trino_compaction_overrides:
+        type: dict
+        description: 'Per-table values keyed schema.table: {soc.raw_archive: {file_size_threshold: 64MB, settle_days: 2,
+          lookback_days: 14, max_partitions: 3, recompact_days: 7, timeout: 900, time_column: time, time_tz: true}}.'
+        default: {}
       trino_maintenance_schedule:
         type: str
         description: systemd OnCalendar of the timer.
@@ -1420,6 +1624,57 @@ argument_specs:
         description: 'Per-schema values: {schema: {expire: 90d, retain_last: 50, orphan_retention: 7d, orphan: false}}.
           Every key is optional; durations are whole days and not under the engine floors; orphan false skips
           remove_orphan_files for the schema.'
+        default: {}
+      trino_compaction_enabled:
+        type: bool
+        description: 'Compact the small data files of the tables named in trino_compaction_tables inside the
+          maintenance run (after expire_snapshots, before remove_orphan_files). Off by default: it rewrites data files.'
+        default: false
+      trino_compaction_tables:
+        type: list
+        elements: str
+        description: Literal schema.table names (lower case) opted in to compaction; each must also be selected by the maintenance allow/skip lists.
+        default: []
+      trino_compaction_file_size_threshold:
+        type: str
+        description: 'Files smaller than this are merged (optimize file_size_threshold), like 128MB.'
+        default: 128MB
+      trino_compaction_settle_days:
+        type: int
+        description: A day is compacted only when it is older than today minus this many days (1 to 30); 1 leaves today and yesterday alone.
+        default: 1
+      trino_compaction_lookback_days:
+        type: int
+        description: How many settled days back (1 to 90) a run looks for days to compact.
+        default: 14
+      trino_compaction_max_partitions:
+        type: int
+        description: At most this many day-partitions (1 to 100) are compacted per table per run.
+        default: 7
+      trino_compaction_recompact_days:
+        type: int
+        description: A day compacted successfully is not compacted again for this many days (1 to 90).
+        default: 7
+      trino_compaction_budget:
+        type: int
+        description: Seconds (60 to 21600) after which a run starts no more compaction statements.
+        default: 1800
+      trino_compaction_timeout:
+        type: int
+        description: Seconds (60 to 21600) one optimize statement may take.
+        default: 900
+      trino_compaction_time_column:
+        type: str
+        description: The timestamp column the tables are day-partitioned on.
+        default: time
+      trino_compaction_time_tz:
+        type: bool
+        description: The time column is a timestamp WITH time zone (stored as UTC); false for a timestamp without.
+        default: true
+      trino_compaction_overrides:
+        type: dict
+        description: 'Per-table values keyed schema.table: {soc.raw_archive: {file_size_threshold: 64MB, settle_days: 2,
+          lookback_days: 14, max_partitions: 3, recompact_days: 7, timeout: 900, time_column: time, time_tz: true}}.'
         default: {}
       trino_maintenance_schedule:
         type: str
@@ -1705,6 +1960,57 @@ argument_specs:
         description: 'Per-schema values: {schema: {expire: 90d, retain_last: 50, orphan_retention: 7d, orphan: false}}.
           Every key is optional; durations are whole days and not under the engine floors; orphan false skips
           remove_orphan_files for the schema.'
+        default: {}
+      trino_compaction_enabled:
+        type: bool
+        description: 'Compact the small data files of the tables named in trino_compaction_tables inside the
+          maintenance run (after expire_snapshots, before remove_orphan_files). Off by default: it rewrites data files.'
+        default: false
+      trino_compaction_tables:
+        type: list
+        elements: str
+        description: Literal schema.table names (lower case) opted in to compaction; each must also be selected by the maintenance allow/skip lists.
+        default: []
+      trino_compaction_file_size_threshold:
+        type: str
+        description: 'Files smaller than this are merged (optimize file_size_threshold), like 128MB.'
+        default: 128MB
+      trino_compaction_settle_days:
+        type: int
+        description: A day is compacted only when it is older than today minus this many days (1 to 30); 1 leaves today and yesterday alone.
+        default: 1
+      trino_compaction_lookback_days:
+        type: int
+        description: How many settled days back (1 to 90) a run looks for days to compact.
+        default: 14
+      trino_compaction_max_partitions:
+        type: int
+        description: At most this many day-partitions (1 to 100) are compacted per table per run.
+        default: 7
+      trino_compaction_recompact_days:
+        type: int
+        description: A day compacted successfully is not compacted again for this many days (1 to 90).
+        default: 7
+      trino_compaction_budget:
+        type: int
+        description: Seconds (60 to 21600) after which a run starts no more compaction statements.
+        default: 1800
+      trino_compaction_timeout:
+        type: int
+        description: Seconds (60 to 21600) one optimize statement may take.
+        default: 900
+      trino_compaction_time_column:
+        type: str
+        description: The timestamp column the tables are day-partitioned on.
+        default: time
+      trino_compaction_time_tz:
+        type: bool
+        description: The time column is a timestamp WITH time zone (stored as UTC); false for a timestamp without.
+        default: true
+      trino_compaction_overrides:
+        type: dict
+        description: 'Per-table values keyed schema.table: {soc.raw_archive: {file_size_threshold: 64MB, settle_days: 2,
+          lookback_days: 14, max_partitions: 3, recompact_days: 7, timeout: 900, time_column: time, time_tz: true}}.'
         default: {}
       trino_maintenance_schedule:
         type: str

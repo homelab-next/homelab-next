@@ -99,6 +99,35 @@ trino_maintenance_skip: []
 # per-schema values laid over the defaults below: {schema: {expire: 90d, retain_last: 50,
 # orphan_retention: 7d, orphan: false}}; every key optional, `orphan: false` skips remove_orphan_files
 trino_maintenance_overrides: {}
+# --- compaction, inside the maintenance run (opt-in) ---
+# The lake writers commit small groups often, so a day-partition collects many small data files. With
+# trino_compaction_enabled the maintenance run merges them for each table named in trino_compaction_tables:
+# one `ALTER TABLE ... EXECUTE optimize(file_size_threshold => ...) WHERE <the time column covers one whole
+# UTC day>` per SETTLED day (older than today minus trino_compaction_settle_days, never today's
+# partition), only after that table's expire_snapshots succeeded in the same run and before its orphan
+# removal. OFF by default: it is the first step of the run that REWRITES data files (the others only drop
+# metadata and unreferenced files), the lake is not disposable, and the engine's handling of a
+# day()-aligned range in an optimize WHERE is not proven here; an operator opts tables in one at a time.
+# It runs only when the timer is armed (see trino_maintenance_acknowledged_restore above).
+trino_compaction_enabled: false
+# literal schema.table names (lower case); each must also be selected by trino_maintenance_schemas/skip
+trino_compaction_tables: []
+trino_compaction_file_size_threshold: 128MB
+# a day is eligible when it is older than today minus this many days; 1 leaves today and yesterday alone
+trino_compaction_settle_days: 1
+# how far back (days) a run looks, how many day-partitions per table per run, and how long a day that was
+# compacted is left alone before it is compacted again
+trino_compaction_lookback_days: 14
+trino_compaction_max_partitions: 7
+trino_compaction_recompact_days: 7
+# seconds after which the whole run starts no more compaction statements, and one statement's limit
+trino_compaction_budget: 1800
+trino_compaction_timeout: 900
+# the day-partitioned timestamp column, and whether it is `timestamp with time zone` (stored as UTC)
+trino_compaction_time_column: time
+trino_compaction_time_tz: true
+# per-table values laid over the defaults above, keyed schema.table; every key optional
+trino_compaction_overrides: {}
 # seconds the read-only history preflight ($snapshots, $all_manifests) may take per query
 trino_preflight_timeout: 300
 # after a cancel, seconds to wait for the engine to show the query gone (system.runtime.queries); if it is

@@ -1333,10 +1333,10 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-lake-maintenance",
       "kind": "job",
       "language": "python",
-      "outputs": "the state file (owner-only) and, when the set of failing steps changes, one alert on the notify channel",
+      "outputs": "the state file (owner-only; includes the compaction report) and, when the set of failing steps changes, one alert on the notify channel",
       "owner": "platform",
       "path": "modules/trino/roles/trino/templates/lake-maintenance.py.j2",
-      "purpose": "Expire old snapshots and remove orphan files of every lake table through the query engine, and alert when the set of failing steps changes.",
+      "purpose": "Expire old snapshots, optionally compact settled day-partitions of opted-in tables, and remove orphan files of every lake table through the query engine, and alert when the set of failing steps changes.",
       "status": "active",
       "trigger": [
         "timer:trino/lake-maintenance",

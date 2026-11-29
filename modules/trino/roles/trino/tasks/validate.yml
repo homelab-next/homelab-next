@@ -96,6 +96,30 @@
       - >-
         trino_maintenance_overrides.values() | map(attribute='orphan', default=true) | list
         | reject('boolean') | list | length == 0
+      - trino_compaction_enabled is boolean and trino_compaction_time_tz is boolean
+      - trino_compaction_tables is sequence and trino_compaction_tables is not string
+      - trino_compaction_tables | map('string') | reject('match', '^[a-z0-9_]{1,128}\\.[a-z0-9_]{1,128}\\Z') | list | length == 0
+      - not (trino_compaction_enabled | bool) or trino_compaction_tables | length >= 1
+      - trino_compaction_file_size_threshold is match('^[1-9][0-9]{0,5}(KB|MB|GB)\\Z')
+      - trino_compaction_time_column is match('^[A-Za-z0-9_]{1,128}\\Z')
+      - trino_compaction_settle_days | int >= 1 and trino_compaction_settle_days | int <= 30
+      - trino_compaction_lookback_days | int >= 1 and trino_compaction_lookback_days | int <= 90
+      - trino_compaction_max_partitions | int >= 1 and trino_compaction_max_partitions | int <= 100
+      - trino_compaction_recompact_days | int >= 1 and trino_compaction_recompact_days | int <= 90
+      - trino_compaction_budget | int >= 60 and trino_compaction_budget | int <= 21600
+      - trino_compaction_timeout | int >= 60 and trino_compaction_timeout | int <= 21600
+      - trino_compaction_overrides is mapping
+      - trino_compaction_overrides.keys() | list | reject('in', trino_compaction_tables) | list | length == 0
+      - trino_compaction_overrides.values() | list | select('mapping') | list | length == trino_compaction_overrides | length
+      - trino_compaction_overrides.values() | map('list') | flatten | reject('in', trino_compaction_override_keys) | list | length == 0
+      - trino_compaction_overrides.values() | map(attribute='file_size_threshold', default='1MB') | map('string') | reject('match', '^[1-9][0-9]{0,5}(KB|MB|GB)\\Z') | list | length == 0
+      - trino_compaction_overrides.values() | map(attribute='time_column', default='time') | map('string') | reject('match', '^[A-Za-z0-9_]{1,128}\\Z') | list | length == 0
+      - trino_compaction_overrides.values() | map(attribute='settle_days', default=1) | map('int') | reject('ge', 1) | list | length == 0
+      - trino_compaction_overrides.values() | map(attribute='lookback_days', default=1) | map('int') | reject('ge', 1) | list | length == 0
+      - trino_compaction_overrides.values() | map(attribute='max_partitions', default=1) | map('int') | reject('ge', 1) | list | length == 0
+      - trino_compaction_overrides.values() | map(attribute='recompact_days', default=1) | map('int') | reject('ge', 1) | list | length == 0
+      - trino_compaction_overrides.values() | map(attribute='timeout', default=60) | map('int') | reject('ge', 60) | list | length == 0
+      - trino_compaction_overrides.values() | map(attribute='time_tz', default=true) | reject('boolean') | list | length == 0
       - trino_maintenance_schedule is match('^[-A-Za-z0-9:*,./ ]{3,80}\Z')
       - trino_last_run_dir is match(trino_path_pattern)
       - trino_last_run_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')

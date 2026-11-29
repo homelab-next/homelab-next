@@ -149,6 +149,62 @@ when the set empties, and nothing while it is unchanged. Exit status: 0 all step
 alert path. The script, the units and the owner-only env file holding the maintenance password and
 the notify token are the role's; `contributes.scheduler_jobs` names the timer.
 
+### Compaction (opt-in, inside the maintenance run)
+
+The SOC lake writers commit small groups often, so each `day(time)` partition of the `soc.*` tables
+collects many small data files, which slows queries and the writers' own scans. With
+`trino_compaction_enabled: true` the run also merges them, for each table named in
+`trino_compaction_tables` (literal `schema.table` names, which must also be selected by the maintenance
+allow/skip lists). The order per table is **preflight, `expire_snapshots`, `optimize`, `remove_orphan_files`**:
+compaction runs only when that table's `expire_snapshots` succeeded in the same run (otherwise the step
+is recorded as skipped), and the existing rule that orphan removal never follows a failed expire is
+unchanged. A failed compaction query has ended by the time orphan removal starts; one that has to be
+cancelled is cancelled and confirmed gone like the others, and a query still live stops the whole run.
+
+For `soc.raw_archive` with the defaults, one statement per settled UTC day, newest first:
+
+```sql
+ALTER TABLE iceberg."soc"."raw_archive" EXECUTE optimize(file_size_threshold => '128MB')
+WHERE "time" >= TIMESTAMP '<day> 00:00:00 UTC' AND "time" < TIMESTAMP '<day+1> 00:00:00 UTC'
+```
+
+- **Only settled days.** A day is eligible only when it is older than today minus
+  `trino_compaction_settle_days` (minimum 1): with the default 1, **neither today's nor yesterday's
+  partition is ever named**. The range is a whole UTC day, aligned to the `day(time)` partition.
+  The check is repeated where the statement is built, so a clock or configuration fault cannot name an
+  unsettled day.
+- **Bounded.** At most `trino_compaction_max_partitions` days per table per run (default 7), within
+  `trino_compaction_lookback_days` (14); a day compacted successfully is left alone for
+  `trino_compaction_recompact_days` (7, kept in the state file), so a run moves down the window rather
+  than re-asking the same days; and the run starts no new compaction statement after
+  `trino_compaction_budget` seconds (1800; a statement gets the smaller of `trino_compaction_timeout`
+  and what is left). A partition with one file and no deletes is left alone by the engine itself.
+- **Commit conflicts.** A conflict with a concurrent writer's commit is logged and recorded, compaction
+  of that table stops for the run (no further days, no retry), and the next scheduled run tries again;
+  it does not alert and does not fail the run. Three runs in a row ending in a conflict on one table are
+  treated as a failure (`<table>:compact`, alerted state-diffed) because that is not contention. Any other
+  compaction error fails the step `<table>:compact` the same way.
+- **Recorded.** The state file has a `compaction` section (per table: days compacted, the conflict, the
+  failure; totals; whether the budget ran out) next to `failed` and `skipped`; the summary line adds the
+  counts; the `health` hook's "no failing step" check covers `:compact` failures.
+- **Off by default** (`trino_compaction_enabled: false`), unlike the maintenance timer itself: it is the
+  first step of the run that **rewrites data files** (the others drop metadata or unreferenced files), the
+  lake is not disposable, and engine behaviour with a `day()`-aligned range in the `optimize` WHERE is not
+  proven in this repository (below). It also runs only when the timer is armed. A compacted day holds its
+  data twice until a later `expire_snapshots` drops the snapshot that still references the old small files
+  (`trino_expire_retention`, 7d by default), so expect that day's storage to double for about a week.
+- **A timestamp without zone**, or another column name, is `trino_compaction_time_tz: false` /
+  `trino_compaction_time_column`; per-table values go in `trino_compaction_overrides`.
+
+Verified against the engine's documentation: `optimize(file_size_threshold => ...)` (default 100MB)
+merges files below the threshold, per selected partition, only where a partition has more than one file or
+a file with deletes; a WHERE on the partition columns selects partitions. **Assumed, not verified (no
+engine was touched):** that a range on `time` aligned to whole days is accepted as partition-aligned for a
+`day(time)` partition (the documentation shows only identity-style partition columns), that the engine's
+commit-conflict errors contain "commit", "conflict" or "concurrent" (the pattern the script uses), and that
+`time` is `timestamp with time zone`. If the engine rejects the WHERE, the step fails once with its message
+(`<table>:compact`) and nothing is rewritten; attend the first run (`--dry-run` prints the statements).
+
 ## Hooks
 
 | Hook | What it checks or does |
