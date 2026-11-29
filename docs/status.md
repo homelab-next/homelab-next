@@ -518,7 +518,7 @@ Each source reports the sessions it fed: an errored session is a `fail` item, a 
 counts. `hnx status collect --agents examples/status/agents.yml` runs them.
 
 **Push ingest** (`hnx status ingest --agents FILE [--bind ... --allow-remote --allowed-host
-NAME] [--plain-http]`, default port 8098, loopback by default; off loopback it refuses to serve unless `--plain-http` names the plaintext choice): `POST /ingest/agent-activity` with
+NAME] [--tls-cert F --tls-key F --client-ca F [--client-name N ...] | --plain-http]`, default port 8098, loopback by default; off loopback it refuses to serve unless it serves TLS with client certificates (as `serve` does) or `--plain-http` names the plaintext choice): `POST /ingest/agent-activity` with
 `Authorization: Bearer <token>` and a JSON body `{"summary": [...], "detail": [...]}`. Answers:
 403 foreign Host/Origin, 404 other path, 405 other method, 401 no or unknown token, 429 over the
 sender's `rate_per_min`, 411 no length, 413 over `max_body_bytes` or `max_events`, 415 not JSON,
@@ -1478,3 +1478,20 @@ fixtures only.
   (2026-11-06) the hub reads `X-Auth-Request-Preferred-Username` and takes the old value with a
   warning only; the next schema version should say the key is ignored and name the username
   header, so the description stops telling an overlay author to set a value that is not obeyed.
+
+## A credentialed poll over plain http: the opt-ins and the real path
+
+A credentialed `poll-http-json`/product source over plain http to a non-loopback host is refused
+(F15). Three ways to deal with it, best first:
+
+1. **An https endpoint.** Point the polled capability at the edge's https name: role variable
+   `status_hub_endpoints: {<capability>: https://<public hostname>:443}` (the collector's
+   `HNX_ENDPOINT_<CAPABILITY>`), with the CA that signed the edge's certificate trusted by the
+   collector: `status_hub_extra_ca_refs` (added to the generated bundle, hub TLS on) or
+   `status_hub_collector_ca_file` (a host path used as the collector's `SSL_CERT_FILE` instead, e.g.
+   the system store for a public CA).
+2. **The row's own opt-in.** `mapping.allow_plaintext: true` on a source of a row the site owns
+   (accepted on the builtins, the product kinds and declarative mappings).
+3. **The site's opt-in for a row it cannot edit** (a module-contributed source): the hub's
+   `status_hub_plaintext_sources: [<source id>, ...]`, one `hnx status collect
+   --allow-plaintext-source <id>` each; an unknown id is refused.
