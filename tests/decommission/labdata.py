@@ -21,11 +21,32 @@ SNAPSHOT = {
         "volumes": ["pool:vm-180-disk-0", "pool:vm-190-disk-0"],
         "backup_jobs": [{"id": "daily", "vmids": [180, 190]}],
         "ha": ["vm:180"],
+        "mappings": [
+            {"id": "gpu-a", "kind": "pci", "description": "for app-core", "users": [180]},
+            {"id": "gpu-b", "kind": "pci", "description": "", "users": [190]},
+        ],
+        "snippets": ["app-core-user-data.yaml", "web-core-user-data.yaml"],
+    },
+    "edr": {
+        "clients": [
+            {"client_id": "C.1", "hostname": "app-core"},
+            {"client_id": "C.2", "hostname": "web-core"},
+        ]
     },
     "siem": {"agents": [{"name": "app-core", "ip": "192.0.2.50"}, {"name": "web-core"}]},
     "monitoring": {"targets": ["app-core:9100", "web-core:9100"]},
     "secrets": {"names": ["app_core_db_password", "web_core_token"]},
-    "dns": {"records": ["app-core.example.internal A 192.0.2.50"]},
+    "dns": {
+        "records": [
+            "app-core.example.internal A 192.0.2.50",
+            {
+                "zone": "example.internal",
+                "name": "svc.example.internal",
+                "type": "A",
+                "rdata": "192.0.2.50",
+            },
+        ]
+    },
     "proxy": {"routes": [{"host": "app.example.invalid", "upstream": "app-core:8080"}]},
     "dhcp": {"reservations": [{"name": "app-core", "ip": "192.0.2.50"}]},
 }

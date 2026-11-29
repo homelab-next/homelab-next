@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 
 from .adapters import Adapters, SnapshotList
-from .model import Result, Status, Target, Unreachable
+from .model import Result, Status, Target, Unreachable, term_pattern
 
 Probe = Callable[[Target, Adapters], Result]
 PLANES: dict[str, Probe] = {}
@@ -62,6 +62,7 @@ def inventory(t: Target, a: Adapters) -> Result:
     if a.tree is None:
         return _skip("inventory", "no source tree configured")
     hits: list[str] = []
+    notes: list[str] = []  # comment lines: history, a human decides
     for rel, text in a.tree.files():
         if not _is_inventory(rel):
             continue
@@ -72,9 +73,14 @@ def inventory(t: Target, a: Adapters) -> Result:
             continue
         for no, line in enumerate(text.splitlines(), 1):
             if t.matches(line):
-                hits.append(f"{rel}:{no}: {line.strip()[:100]}")
+                bucket = notes if line.lstrip().startswith(COMMENT_PREFIXES) else hits
+                bucket.append(f"{rel}:{no}: {line.strip()[:100]}")
                 a.claimed.add(rel)
-    return _verdict("inventory", hits, "no inventory or host_vars entry", "still in the inventory")
+    if not hits and notes:
+        return Result("inventory", Status.REVIEW, "only comments in inventory files name it", notes)
+    return _verdict(
+        "inventory", hits + notes, "no inventory or host_vars entry", "still in the inventory"
+    )
 
 
 def _plays(text: str) -> list[dict] | None:
@@ -251,16 +257,67 @@ def hv_firewall(t: Target, a: Adapters) -> Result:
     )
 
 
+def _token_pattern(term: str) -> re.Pattern[str]:
+    """``term`` inside a file or volume NAME: ``hnx-gpu-01-user-data.yaml`` and
+    ``retired-hnx-gpu-01-disk0`` match ``hnx-gpu-01``; ``hnx-gpu-010-x`` and ``hnx-gpu-01-2`` do
+    not (the plain word rule stops at ``-``, which is the point of a name like this one)."""
+    return re.compile(
+        r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9]|-\d|\.\d)", re.IGNORECASE
+    )
+
+
+def _name_hits(names: list[str], t: Target, a: Adapters) -> tuple[list[str], list[str]]:
+    """``(hits, ambiguous)``: names carrying the guest's name or alias (not its IPs).  A name
+    that also carries a longer known guest's name (``app-core-db`` for target ``app-core``) is
+    ambiguous: review it, never delete it."""
+    keys = [k for k in (t.name, *t.aliases) if k]
+    others = [g for g in _known_guests(t, a) if any(g.lower().startswith(k.lower()) for k in keys)]
+    hits: list[str] = []
+    ambiguous: list[str] = []
+    for n in names:
+        if not any(_token_pattern(k).search(n) for k in keys):
+            continue
+        owners = sorted(g for g in others if _token_pattern(g).search(n))
+        if owners:
+            ambiguous.append(f"{AMBIGUOUS} {n}: may belong to guest {', '.join(owners)}")
+        else:
+            hits.append(n)
+    return hits, ambiguous
+
+
+def _named_result(name: str, hits: list[str], amb: list[str], clean: str, bad: str) -> Result:
+    if hits:
+        return Result(name, Status.REMNANT, bad, hits + amb)
+    if amb:
+        return Result(name, Status.REVIEW, "ambiguous: may be another guest's", amb)
+    return Result(name, Status.CLEAN, clean)
+
+
 @plane("hv-volumes")
 def hv_volumes(t: Target, a: Adapters) -> Result:
-    return _hv(
-        "hv-volumes",
-        a,
-        t,
-        lambda hv: _verdict(
-            "hv-volumes", hv.volumes(t.vmid), "no disks or volumes left", "orphan disk(s)/volume(s)"
-        ),
-    )
+    """Disks and backups by vmid, plus any volume whose NAME carries the guest's name: a renamed
+    keep-for-a-week disk (``retired-<name>-disk0``) is still a remnant until somebody destroys it."""
+
+    def probe(hv: Any) -> Result:
+        by_id = list(hv.volumes(t.vmid))
+        hits, amb = _name_hits([v for v in hv.all_volumes() if v not in by_id], t, a)
+        named = [f"{v} [renamed volume carries the guest name]" for v in hits]
+        return _named_result(
+            "hv-volumes",
+            by_id + named,
+            amb,
+            "no disks or volumes left",
+            "orphan disk(s)/volume(s)",
+        )
+
+    return _hv("hv-volumes", a, t, probe)
+
+
+def _in_backup_job(job: dict[str, Any], vmid: int) -> bool:
+    """A job lists vmids, or is an ``all`` job minus its ``exclude`` list."""
+    if job.get("all"):
+        return vmid not in job.get("exclude", [])
+    return vmid in job.get("vmids", [])
 
 
 @plane("hv-backup")
@@ -271,7 +328,7 @@ def hv_backup(t: Target, a: Adapters) -> Result:
         t,
         lambda hv: _verdict(
             "hv-backup",
-            [j.get("id", "?") for j in hv.backup_jobs() if t.vmid in j.get("vmids", [])],
+            [j.get("id", "?") for j in hv.backup_jobs() if _in_backup_job(j, t.vmid)],
             "in no backup job",
             "still a member of backup job(s)",
         ),
@@ -291,6 +348,49 @@ def hv_ha(t: Target, a: Adapters) -> Result:
             "still an HA resource",
         ),
     )
+
+
+@plane("hv-mapping")
+def hv_mapping(t: Target, a: Adapters) -> Result:
+    """PCI/USB resource mappings.  REMNANT: the target was the only user, or the description or
+    id names the target.  A mapping nobody uses is INFO (orphaned), never a failure by itself."""
+
+    def probe(hv: Any) -> Result:
+        remnants: list[str] = []
+        orphans: list[str] = []
+        for m in hv.mappings():
+            mid = str(m.get("id", "?"))
+            users = {int(u) for u in m.get("users", [])}
+            desc = str(m.get("description", ""))
+            why = None
+            if t.matches(desc) or any(_token_pattern(k).search(mid) for k in (t.name, *t.aliases)):
+                why = "names the guest"
+            elif t.vmid is not None and users == {t.vmid}:
+                why = f"only user was vmid {t.vmid}"
+            if why:
+                remnants.append(f"{mid}: {why}")
+            elif not users:
+                orphans.append(f"{mid}: orphaned mapping (no VM uses it)")
+        if remnants:
+            return Result("hv-mapping", Status.REMNANT, "mapping(s) remain", remnants + orphans)
+        if orphans:
+            return Result(
+                "hv-mapping", Status.INFO, "orphaned mapping(s), not the guest's", orphans
+            )
+        return Result("hv-mapping", Status.CLEAN, "no mapping names or solely serves the guest")
+
+    return _hv("hv-mapping", a, t, probe)
+
+
+@plane("hv-snippets")
+def hv_snippets(t: Target, a: Adapters) -> Result:
+    def probe(hv: Any) -> Result:
+        hits, amb = _name_hits(hv.snippets(), t, a)
+        return _named_result(
+            "hv-snippets", hits, amb, "no cloud-init snippet names it", "orphaned snippet file(s)"
+        )
+
+    return _hv("hv-snippets", a, t, probe)
 
 
 # ---------------------------------------------------------------- roster planes
@@ -403,9 +503,47 @@ def secret_names(t: Target, a: Adapters) -> Result:
     return _verdict("secret-names", [], "no secret named for it", "")
 
 
+def _dns_hits(entries: list[Any], t: Target) -> list[str]:
+    hits: list[str] = []
+    for e in entries:
+        if isinstance(e, dict):
+            # structured record from the exporter: only address/alias records count
+            typ = str(e.get("type", "")).upper()
+            name, rdata = str(e.get("name", "")), str(e.get("rdata", ""))
+            if typ in ("A", "AAAA", "CNAME") and (t.matches(name) or t.matches(rdata)):
+                hits.append(f"{name} {typ} {rdata}")
+        elif t.matches(str(e)):
+            hits.append(str(e))
+    return hits
+
+
 @plane("dns")
 def dns(t: Target, a: Adapters) -> Result:
-    return _roster("dns", a.dns, t, "no DNS record", "DNS record(s) remain")
+    if a.dns is None:
+        return _skip("dns", "no adapter configured")
+    try:
+        entries = a.dns.entries()
+    except Unreachable as exc:
+        return _skip("dns", f"unreachable: {exc}")
+    return _verdict("dns", _dns_hits(entries, t), "no DNS record", "DNS record(s) remain")
+
+
+@plane("edr-roster")
+def edr_roster(t: Target, a: Adapters) -> Result:
+    """Endpoint-agent (EDR) clients: one whose hostname is the guest keeps showing offline."""
+    if a.edr is None:
+        return _skip("edr-roster", "no adapter configured")
+    try:
+        entries = a.edr.entries()
+    except Unreachable as exc:
+        return _skip("edr-roster", f"unreachable: {exc}")
+    keys = [k for k in (t.name, *t.aliases) if k]
+    hits = []
+    for e in entries:
+        host = str(e.get("hostname", "")) if isinstance(e, dict) else str(e)
+        if any(term_pattern(k).search(host) for k in keys):
+            hits.append(f"{e.get('client_id', '?')} {host}" if isinstance(e, dict) else host)
+    return _verdict("edr-roster", hits, "no EDR client for it", "EDR client(s) still registered")
 
 
 @plane("proxy")
@@ -429,6 +567,9 @@ ACTIONS: dict[str, str] = {
     "hv-volumes": "free the orphan disks/volumes after verifying no other guest uses them",
     "hv-backup": "remove the guest from the backup job(s)",
     "hv-ha": "remove the HA resource",
+    "hv-mapping": "remove or re-describe the PCI/USB mapping (metadata only; keep it if the device may return to passthrough)",
+    "hv-snippets": "delete the orphaned cloud-init snippet file(s)",
+    "edr-roster": "delete the client from the EDR server so it stops showing offline",
     "siem-roster": "remove the agent from the telemetry roster and revoke its key",
     "monitoring": "remove the scrape/probe target and its alert rules",
     "secret-names": "delete the secret entries by name in the secret store (values are never read)",

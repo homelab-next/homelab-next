@@ -22,7 +22,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="hnx decommission",
         description="Read-only audit: what of a retired guest is still lying around?",
     )
-    ap.add_argument("cmd", choices=["check", "plan", "planes"])
+    ap.add_argument("cmd", choices=["check", "plan", "planes", "snapshot"])
     ap.add_argument("name", nargs="?", help="guest name")
     ap.add_argument("--root", action="append", default=[], help="source tree to scan (repeatable)")
     ap.add_argument("--vmid", type=int)
@@ -37,6 +37,20 @@ def _parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--control-vmid", type=int)
     ap.add_argument("--json", action="store_true")
+    snap = ap.add_argument_group(
+        "snapshot (the read-only exporter; the one part that uses ssh/HTTP)"
+    )
+    snap.add_argument("--pve-host", help="ssh target of the hypervisor, user@host")
+    snap.add_argument("--siem", help="ssh target of the SIEM host")
+    snap.add_argument("--siem-container", help="manager container name on the SIEM host")
+    snap.add_argument("--dns-api", help="DNS server API base URL (scheme://host:port)")
+    snap.add_argument("--dns-user", default="admin")
+    snap.add_argument("--dns-password-env", help="NAME of the env var holding the DNS password")
+    snap.add_argument("--edr", help="ssh target of the EDR server host")
+    snap.add_argument("--edr-container", help="EDR server container name")
+    snap.add_argument("--edr-api-config", help="API client config path on that host or container")
+    snap.add_argument("--edr-binary", help="EDR server CLI name inside that container or host")
+    snap.add_argument("--out", help="snapshot file to write (default: stdout)")
     return ap
 
 
@@ -50,6 +64,16 @@ def main(argv: list[str] | None = None) -> int:
         for n in PLANES:
             print(n)
         return 0
+    if args.cmd == "snapshot":
+        if not args.pve_host:
+            print("hnx decommission snapshot: --pve-host is required", file=sys.stderr)
+            return 2
+        if args.siem and not args.siem_container:
+            print("hnx decommission snapshot: --siem needs --siem-container", file=sys.stderr)
+            return 2
+        from .export import main_snapshot
+
+        return main_snapshot(args)
     if not args.name:
         print("hnx decommission: a guest NAME is required", file=sys.stderr)
         return 2
