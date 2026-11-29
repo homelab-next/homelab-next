@@ -438,6 +438,15 @@ def test_tailnet_flows_allow_exactly_what_the_ir_allows(fleet):
 
     tailnet = sorted({g.zone for g in tailnet_guests(fleet)})
     assert tailnet == ["edge", "mgmt"]
+    # the guests declare no inbound policy here (the grant is then the zone flow itself); how a
+    # declared inbound policy and a service exception narrow it is tests/compute/test_tailnet_grants.py
+    fleet = replace(
+        fleet,
+        guests=tuple(
+            replace(g, raw={**g.raw, "network": {**g.raw["network"], "firewall": "disabled"}})
+            for g in fleet.guests
+        ),
+    )
     nets = {z["id"]: "" for z in Z4}
     checked = refused = 0
     for seed in range(300):
@@ -516,8 +525,8 @@ def test_policy_follows_the_site_flows_golden():
     acls = _hujson(text)["acls"]
     assert {"action": "accept", "src": ["tag:zone-mgmt"], "proto": "tcp",
             "dst": ["tag:zone-edge:22,443"]} in acls  # fmt: skip
-    assert {"action": "accept", "src": ["tag:zone-mgmt"], "proto": "icmp",
-            "dst": ["tag:zone-edge:*"]} in acls  # fmt: skip
+    # the site allows mgmt -> edge icmp, but the only edge guest declares no icmp inbound
+    assert not [a for a in acls if a.get("proto") == "icmp"]
     assert not [a for a in acls if a["src"] == ["tag:zone-edge"]]  # the deny matched first
     # no node in data: only the deploy's declared access names it
     assert [a["src"] for a in acls if any("zone-data" in d for d in a["dst"])] == [
