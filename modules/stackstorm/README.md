@@ -106,13 +106,13 @@ hashes from the package index's JSON API, and regenerate `roles/stackstorm/files
    guest's egress for the interpreter and index (the grant above); SSH from the guest to the broker
    host's port. Nothing else on the guest listens.
 
-   **Deploy gate, not advice: the restriction of 9101 must be in force before the first
-   `install.yml`.** The port is plain HTTP (`tls: none`) and `/auth/tokens` takes the admin
-   password and returns tokens in the clear, so anything that can reach 9101 can sniff or replay
-   them. The module cannot check a firewall rule; the operator confirms it (a connection to 9101
-   from a host that is not allowed is refused or times out) before deploying, and signs in to
-   StackStorm only from the guest itself or through the tailnet, never across the LAN. An `st2web`
-   TLS front is a later change; until then this is the written exception.
+   **The front is plain HTTP and is never on a LAN address.** `/auth/tokens` takes the admin password and
+   returns tokens in the clear, so `stackstorm_bind` defaults to loopback and `validate` refuses a
+   plain LAN address (`hnx_edge_bind_problem`): the edge, which serves the TLS, forwards to it, on the
+   loopback when it runs on this guest or on an address listed in `stackstorm_edge_link_addresses` (an
+   overlay address of this guest). The site's own row adds the edge route (a `public_hostname`, `grants.public_routes`,
+   `auth: own`); the status hub and the operator use `https://<public hostname>`. The module
+   still cannot check a firewall rule, so the guest admits the edge only.
 
    On the **broker host**: a **dedicated account** for the forward (`stackstorm_broker_ssh_user`),
    used for nothing else, a member of no group that can reach another socket (never `docker`, never

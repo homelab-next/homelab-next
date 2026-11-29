@@ -362,6 +362,13 @@ def test_validation_refuses_bad_inputs_by_name():
     assert f"{P}bind != '0.0.0.0'" in text
 
 
+def test_the_alert_hook_url_must_be_https():
+    """The hook URL carries the intake's bearer token; the intake's edge serves the TLS (F8)."""
+    pattern = yaml.safe_load(role_text("vars", "main.yml"))[P + "url_pattern"]
+    assert re.match(pattern, "https://intake.example.internal/v1/alerts")
+    assert not re.match(pattern, "http://intake.example.internal/v1/alerts")
+
+
 def test_the_dashboard_has_no_demo_credential_and_reads_its_password_from_the_secret_env():
     assert "DASHBOARD_PASSWORD" in role_text("tasks", "main.yml")
     assert "DASHBOARD_PASSWORD" not in role_text("tasks", "app.yml")

@@ -63,18 +63,9 @@ env_args=(--env-file "$here/.env.example")
 [ -f "$here/.env" ] && env_args+=(--env-file "$here/.env")
 dc() { docker compose "${env_args[@]}" -f "$here/docker-compose.yml" "$@"; }
 
-# the environment wins over both files, as it does for docker compose (and for the bind guard)
-from_env=""
-lab_vars="$(compgen -v LAB_ || true)"
-# shellcheck disable=SC2086
-[ -n "$lab_vars" ] && from_env="$(declare -p $lab_vars)"
-set -a
-# shellcheck disable=SC1091
-. "$here/.env.example"
-# shellcheck disable=SC1091
-[ -f "$here/.env" ] && . "$here/.env"
-set +a
-eval "$from_env"
+# the environment wins over both files, as it does for docker compose (and for the bind guard);
+# the values are the guard's own reading of the files, never the files run as bash
+lab_export_effective_env
 
 status=0
 conform_state="skipped"

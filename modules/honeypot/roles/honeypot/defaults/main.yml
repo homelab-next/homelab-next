@@ -76,6 +76,12 @@ honeypot_llm_temperature: 0.2
 honeypot_allow_plain_http: false
 # attacker-IP enrichment (geo/ASN, a scanner classification, the Tor exit list) needs the internet
 honeypot_enrich: true
+# geo/ASN is looked up offline in a local MaxMind-format database (MaxMind GeoLite2 Country/City or
+# the IPinfo free database); the operator downloads it and refreshes it on a timer of their choice.
+# Empty or unreadable: the report has no geo/ASN columns -- it never falls back to a network lookup.
+honeypot_geo_db: ""
+# optional second file, e.g. GeoLite2-ASN, when the first has no ASN data
+honeypot_asn_db: ""
 # the report's one-line label of what the decoy imitates, shown in its header and the model prompt
 honeypot_site_label: "decoy service"
 # your own egress addresses: probes from them are not catch (comma-free list of IPv4 strings)

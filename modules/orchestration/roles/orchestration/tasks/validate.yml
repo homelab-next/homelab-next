@@ -9,9 +9,8 @@
       - orchestration_binary_sha256 is match('^[0-9a-f]{64}\Z')
       - orchestration_profiles_src is match('^/') and '..' not in orchestration_profiles_src.split('/')
       - orchestration_grants_catalog_src == '' or orchestration_grants_catalog_src is match('^/')
-      # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
-      - orchestration_bind is match(orchestration_ipv4_pattern)
-      - orchestration_bind != '0.0.0.0'
+      # loopback, or an address named in the edge link addresses: never a plain LAN address
+      - orchestration_bind | hnx_edge_bind_problem(orchestration_edge_link_addresses) == ''
       - orchestration_port | int >= 1 and orchestration_port | int <= 65535
       - orchestration_user is match('^[a-z_][a-z0-9_-]{0,31}\Z') and orchestration_user != 'root'
       - orchestration_group is match('^[a-z_][a-z0-9_-]{0,31}\Z') and orchestration_group != 'root'
@@ -61,8 +60,8 @@
       - orchestration_allow_plain_http | bool is boolean
     fail_msg: >-
       orchestration: a registry id, the controller binary (an absolute path on the control host) and
-      its sha256 (64 hex), a profiles directory, the guest's IPv4 address to bind (not all
-      interfaces) and a port, a service user and group other than root, canonical absolute
+      its sha256 (64 hex), a profiles directory, a bind address that is loopback or an edge link
+      address (never a plain LAN address) and a port, a service user and group other than root, canonical absolute
       directories of three components or more that differ from each other, a concurrency of 1 or
       more, an absolute runner command, a runner timeout of 1 second or more, an environment
       allowlist that does not cover the events token, a memory bound like 2G, a scope that names

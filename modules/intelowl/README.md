@@ -146,3 +146,11 @@ exports first and the application migrates on first start).
 - Redis holds queued tasks only and persists nothing.
 - The product's `docker/` tree (a compose file, env files and an `initialize.sh` that wants `sudo` and a
   git checkout, run on the old guest) is replaced by this role; no repository clone happens on the guest.
+
+## Where it listens: loopback behind the edge
+
+The front is plain HTTP and carries the API token (a superuser's, non-expiring) and the admin sign-in, so
+`intelowl_bind` defaults to loopback and `validate` refuses a plain LAN address
+(`hnx_edge_bind_problem`; an overlay address of this guest may be listed in `intelowl_edge_link_addresses`).
+The caddy edge serves the TLS and forwards to it; the site's own row adds the edge route (a `public_hostname`,
+`grants.public_routes`, `auth: own`) and consumers use `https://<public hostname>`; set `intelowl_web_domain` to it.

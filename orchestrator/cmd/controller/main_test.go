@@ -855,3 +855,20 @@ func TestCheck_TheForwarderTokenNeedsAVariableOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// The backend status command gets a scrubbed environment: the controller's own (the events token
+// among it) is not handed to a fresh, dumpable child.
+func TestRunStatusCommand_ScrubbedEnvironment(t *testing.T) {
+	t.Setenv("HNX_TEST_EVENTS_TOKEN", "fake-token-value")
+	t.Setenv("PATH", os.Getenv("PATH"))
+	out, err := runStatusCommand(context.Background(), []string{"env"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "HNX_TEST_EVENTS_TOKEN") || strings.Contains(string(out), "fake-token-value") {
+		t.Fatalf("the status command inherited the controller's environment: %q", out)
+	}
+	if !strings.Contains(string(out), "PATH=") {
+		t.Errorf("PATH (a base variable) is gone: %q", out)
+	}
+}

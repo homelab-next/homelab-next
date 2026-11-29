@@ -38,16 +38,6 @@
       "src": [
         "tag:zone-mgmt"
       ],
-      "proto": "icmp",
-      "dst": [
-        "tag:zone-edge:*"
-      ]
-    },
-    {
-      "action": "accept",
-      "src": [
-        "tag:zone-mgmt"
-      ],
       "proto": "tcp",
       "dst": [
         "tag:zone-edge:22,443"

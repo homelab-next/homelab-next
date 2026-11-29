@@ -496,6 +496,7 @@ def load_fleet(
     baselines_path: str | Path | None = None,
     require_baselines: bool = True,
     flows: tuple[ZoneFlow, ...] = (),
+    exceptions: tuple[Any, ...] = (),
     power: Mapping[str, Any] | None = None,
     deploy: Mapping[str, Any] | None = None,
     site_addresses: Mapping[str, tuple[str, ...]] | None = None,
@@ -514,7 +515,9 @@ def load_fleet(
     baseline set and no guest needs a baseline.  ``require_baselines=False`` tolerates guests
     that declare none (for the coverage report, which lists them).  ``flows``: the zone-to-zone
     flows the site allows (:func:`homelabnext.compute.zones.site_flows`), for the targets that
-    follow them (``tailscale-acl``).  ``power``: the site's power facts
+    follow them (``tailscale-acl``); ``exceptions``: the site's service exceptions as host rules
+    (:func:`homelabnext.compute.zones.exceptions_from_site`), which that target holds the tailnet
+    to as well.  ``power``: the site's power facts
     (:func:`homelabnext.compute.zones.site_power`); with them, every hypervisor and physical
     host must say what feeds it.  ``deploy``: the deploy's tailnet access
     (:func:`homelabnext.compute.zones.site_deploy`), for ``tailscale-acl``.  ``site_addresses``:
@@ -549,6 +552,7 @@ def load_fleet(
         nodes=load_nodes(nodes_file) if nodes_file.is_file() else {},
         baselines=baselines,
         flows=tuple(flows),
+        exceptions=tuple(exceptions),
         power=power,
         deploy=deploy,
         site_addresses=dict(site_addresses or {}),

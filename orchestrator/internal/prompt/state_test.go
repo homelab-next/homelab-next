@@ -323,3 +323,37 @@ func TestOwnState_ARealKeyKeepsItsName(t *testing.T) {
 		t.Fatalf("body = %q, want %q", body, want)
 	}
 }
+
+// Keys that collapse to the same line are resolved in linear time: the search for a free
+// " [collision N]" used to restart at 2 for every key (k^2/2 lookups), which a model-written state
+// block could use to hold a prompt build for hours.
+func TestSanitize_KeyCollisionsAreLinear(t *testing.T) {
+	const n = 40000
+	obj := make(map[string]any, n)
+	for i := 0; i < n; i++ {
+		var b strings.Builder
+		b.WriteString("k")
+		for bit := 0; bit < 16; bit++ {
+			if i>>bit&1 == 1 {
+				b.WriteString("\t")
+			} else {
+				b.WriteString("\n")
+			}
+		}
+		obj[b.String()] = i
+	}
+	start := time.Now()
+	got := sanitize(obj).(map[string]any)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("sanitize took %v for %d colliding keys", d, n)
+	}
+	if len(got) != n {
+		t.Fatalf("an entry was lost: %d of %d", len(got), n)
+	}
+	if _, ok := got["k"+strings.Repeat(" ", 16)]; !ok {
+		t.Errorf("the first key does not keep the plain line")
+	}
+	if _, ok := got["k"+strings.Repeat(" ", 16)+" [collision 2]"]; !ok {
+		t.Errorf("collisions are not numbered from 2")
+	}
+}
