@@ -10,13 +10,13 @@
   block:
     - name: Ensure the apt keyring directory exists
       ansible.builtin.file:
-        path: "{{ docker_engine_keyring | dirname }}"
+        path: "{{ signing_key_ring | dirname }}"
         state: directory
         mode: "0755"
     - name: Fetch the signing key to a staging file
       ansible.builtin.get_url:
         url: "{{ docker_engine_apt_uri }}/gpg"
-        dest: "{{ docker_engine_keyring }}.download"
+        dest: "{{ signing_key_ring }}.download"
         mode: "0644"
         force: true
         timeout: 30
@@ -25,7 +25,7 @@
       ansible.builtin.tempfile:
         state: directory
         suffix: .hnx-gnupg
-      register: docker_engine_gnupg_home
+      register: signing_key_gnupg_home
       changed_when: false
     - name: List the keys in the downloaded file
       ansible.builtin.command:
@@ -33,27 +33,27 @@
           - gpg
           - --batch
           - --homedir
-          - "{{ docker_engine_gnupg_home.path }}"
+          - "{{ signing_key_gnupg_home.path }}"
           - --with-colons
           - --show-keys
-          - "{{ docker_engine_keyring }}.download"
-      register: docker_engine_key_listing
+          - "{{ signing_key_ring }}.download"
+      register: signing_key_listing
       changed_when: false
     # Fail closed: every primary key (each pub record) must have been read with its fingerprint,
     # so a listing the pattern does not follow is refused rather than skipped.
     - name: Fail unless the file holds the pinned vendor key and nothing else
       vars:
-        docker_engine_key_found: "{{ docker_engine_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
-        docker_engine_key_count: "{{ docker_engine_key_listing.stdout | regex_findall('(?m)^pub:') | length }}"
+        signing_key_found: "{{ signing_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+        signing_key_count: "{{ signing_key_listing.stdout | regex_findall('(?m)^pub:') | length }}"
       ansible.builtin.assert:
         that:
-          - docker_engine_key_found | length > 0
-          - docker_engine_key_found | length == docker_engine_key_count | int
-          - docker_engine_key_found | difference(docker_engine_key_fingerprints) | length == 0
+          - signing_key_found | length > 0
+          - signing_key_found | length == signing_key_count | int
+          - signing_key_found | difference(signing_key_pins) | length == 0
         fail_msg: >-
           docker_engine: the signing key from {{ docker_engine_apt_uri }} has primary key(s)
-          {{ docker_engine_key_found | join(', ') or 'none' }}, not the pinned
-          {{ docker_engine_key_fingerprints | join(', ') }} (docker_engine_key_fingerprints)
+          {{ signing_key_found | join(', ') or 'none' }}, not the pinned
+          {{ signing_key_pins | join(', ') }} (docker_engine_key_fingerprints)
     # The downloaded file is never installed itself: only the pinned fingerprints that were just
     # matched are exported from the scratch home, so anything else the file carries (a key the
     # listing could not read, a trailing blob) cannot reach apt's keyring.
@@ -63,29 +63,32 @@
           - gpg
           - --batch
           - --homedir
-          - "{{ docker_engine_gnupg_home.path }}"
+          - "{{ signing_key_gnupg_home.path }}"
           - --import
-          - "{{ docker_engine_keyring }}.download"
+          - "{{ signing_key_ring }}.download"
       changed_when: false
     - name: Export only the pinned primary key(s) as the keyring to install
       vars:
-        docker_engine_key_found: "{{ docker_engine_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+        signing_key_found: "{{ signing_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
       ansible.builtin.command:
-        argv: "{{ ['gpg', '--batch', '--yes', '--homedir', docker_engine_gnupg_home.path, '--output', docker_engine_keyring ~ '.checked']
-          + (['--armor'] if docker_engine_keyring is search('[.]asc$') else []) + ['--export'] + docker_engine_key_found }}"
+        argv: "{{ ['gpg', '--batch', '--yes', '--homedir', signing_key_gnupg_home.path, '--output', signing_key_ring ~ '.checked']
+          + (['--armor'] if signing_key_ring is search('[.]asc$') else []) + ['--export'] + signing_key_found }}"
       changed_when: false
     - name: Install the checked key for apt
       ansible.builtin.copy:
-        src: "{{ docker_engine_keyring }}.checked"
-        dest: "{{ docker_engine_keyring }}"
+        src: "{{ signing_key_ring }}.checked"
+        dest: "{{ signing_key_ring }}"
         remote_src: true
         mode: "0644"
+  vars:
+    signing_key_ring: "{{ docker_engine_keyring }}"
+    signing_key_pins: "{{ docker_engine_key_fingerprints }}"
   always:
     - name: Remove the staging files and the scratch GnuPG home
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
-      loop: "{{ [docker_engine_keyring ~ '.download', docker_engine_keyring ~ '.checked'] + ([docker_engine_gnupg_home.path] if docker_engine_gnupg_home.path is defined else []) }}"
+      loop: "{{ [signing_key_ring ~ '.download', signing_key_ring ~ '.checked'] + ([signing_key_gnupg_home.path] if signing_key_gnupg_home.path is defined else []) }}"
       changed_when: false  # scratch files only: a second run must report no change
 
 # A check run must not be silent about the key: it cannot fetch the vendor key to judge it, but it

@@ -18,7 +18,7 @@ from rolerun import first_run, run_role
 
 REPO = Path(__file__).resolve().parents[2]
 SIGNING_KEYS = sorted(REPO.rglob("signing_key.yml"))
-ROLES = ["wazuh_agent", "trivy", "tailscale_node", "docker_engine", "nvidia_container_toolkit"]
+ROLES = sorted(p.parent.parent.name for p in SIGNING_KEYS)
 
 
 def _tasks(path):
@@ -27,8 +27,8 @@ def _tasks(path):
 
 
 @pytest.mark.static
-def test_every_signing_key_task_list_is_one_this_test_covers():
-    assert sorted(p.parent.parent.name for p in SIGNING_KEYS) == sorted(ROLES)
+def test_the_vendor_key_roles_are_all_found():
+    assert len(ROLES) >= 5, ROLES  # the five that existed when this pin was written
 
 
 @pytest.mark.static
@@ -40,12 +40,12 @@ def test_every_signing_key_exports_only_the_pinned_fingerprints(path):
     (assert_task,) = [t for t in tasks if "ansible.builtin.assert" in t]
     that = " ".join(assert_task["ansible.builtin.assert"]["that"])
     # every pub record must have been read with its fingerprint
-    assert f"{role}_key_found | length == {role}_key_count" in that, path
+    assert "signing_key_found | length == signing_key_count" in that, path
     assert "regex_findall('(?m)^pub:')" in text, path
     # the keyring is an export of the matched fingerprints, never the downloaded file
     exports = [t for t in tasks if "--export" in str(t.get("ansible.builtin.command"))]
     assert len(exports) == 1, path
-    assert f"{role}_key_found" in str(exports[0]), path
+    assert "signing_key_found" in str(exports[0]), path
     (install,) = [t for t in tasks if "ansible.builtin.copy" in t]
     src = install["ansible.builtin.copy"]["src"]
     assert src.endswith(".checked") and ".download" not in src, (path, src)
@@ -79,7 +79,7 @@ def _first(tmp, role):
 def test_a_key_with_a_revoker_record_before_its_fingerprint_is_refused(first, role):
     r, _ = first
     assert r.returncode != 0, r.stdout + r.stderr
-    assert re.search(r"key_found \| length == \S+_key_count", r.stdout), r.stdout
+    assert re.search(r"signing_key_found \| length == signing_key_count", r.stdout), r.stdout
     assert not first.setup["ring"].exists()
 
 
