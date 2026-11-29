@@ -46,7 +46,9 @@ leave state in the services that already back it up and audit it.
   CASE's own ledger). The file may point at them; it never holds them.
 - Tying CASE in now. CASE's profiles and loops become readers of this format in a later step (below).
 - Replacing the ceiling policy. It stays a separate file (see Constraints).
-- OpenViking. The operator will check what Markdown it holds before anything is decided about it.
+- OpenViking. Checked 2026-11-29: it is the old lab's index of COPIES (old Hermes agent charters, dispatch units, J1
+  skills, lessons, runbooks, scripts, skills), and ADR-0032 already rules out a context database in homelab-next. It is a
+  source of content, not a dependency: see "Migrating old agents' text" below.
 
 ## Anti-goals (a failure even if it works)
 
@@ -195,6 +197,14 @@ override any of them.
     `tools`, `schema`, `model`, `on_pass`, `on_fail`, and a top-level `entry`). The agent file's loop fields use those
     names. (answered)
 
+## Migrating old agents' text
+
+When an old-lab agent returns as an agent file, its prose comes from the originals OpenViking indexed, not from
+OpenViking: the charter Markdown in homelab-infra `ansible/roles/hermes_agents/files/agents/*.md` becomes the agent's
+persona part, and skills (homelab-infra `scripts/openviking/j1_skills/*.md`, `.claude/skills/`) become skill parts, each
+copied into the overlay's parts library (`lab/agents/parts/`) and reviewed there; from then on the overlay copy is the
+source. Nothing reads OpenViking at build or run time.
+
 ## Left to the builder
 
 - Exact field names inside each section, the compiler's module layout, and how the generator groups its outputs.
@@ -204,5 +214,4 @@ override any of them.
 
 ## Open (the operator's)
 
-- OpenViking: what Markdown it holds and whether any of it becomes parts-library content.
 - When to start the CASE tie-in.
