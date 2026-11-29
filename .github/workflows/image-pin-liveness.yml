@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+name: image-pin-liveness
+
+# Once a week, asks each registry whether every image the repository pins by digest still exists
+# there (tools/image_pin_liveness.py decides; its tests pin each case).  A registry can prune a
+# digest that is no longer its tag's current one, and a deploy that pulls it then fails with a 404;
+# this finds the dead pin before a deploy does.  Scheduled and manual only, from the default
+# branch, on a GitHub-hosted runner: it never runs on a pull request and never on the self-hosted
+# pool.  A dead pin fails the run and is put in one tracking issue; an unreachable registry also
+# fails the run (exit 100) but leaves the issue alone, since nothing is known to be dead.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: image-pin-liveness
+  cancel-in-progress: false
+
+# Action pins below are full commit SHAs; the trailing comment names the release.
+
+jobs:
+  check:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write  # create or edit the one tracking issue
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # standard library only: the runner's own python3, nothing installed
+      - name: ask the registries
+        id: check
+        env:
+          REPORT: ${{ runner.temp }}/pins.md
+        run: |
+          set +e
+          python3 tools/image_pin_liveness.py --out "$REPORT"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+      # the issue is found by the marker the report starts with, among the issues this workflow
+      # opened, so a person's issue is never overwritten; it is closed once every pin is live
+      - name: update the tracking issue
+        if: steps.check.outputs.code == '0' || steps.check.outputs.code == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CODE: ${{ steps.check.outputs.code }}
+          REPORT: ${{ runner.temp }}/pins.md
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --repo "$REPO" --state open --author "app/github-actions" \
+            --limit 100 --json number,body \
+            --jq '[.[] | select(.body | startswith("<!-- hnx:image-pin-liveness -->"))][0].number // empty')
+          if [ "$CODE" = "1" ]; then
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --repo "$REPO" --body-file "$REPORT"
+            else
+              gh issue create --repo "$REPO" --title "Dead image pin" --body-file "$REPORT"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --repo "$REPO" --comment "Every pinned digest is live again."
+          fi
+      - name: summary and verdict
+        env:
+          CODE: ${{ steps.check.outputs.code }}
+          REPORT: ${{ runner.temp }}/pins.md
+        run: |
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CODE" != "0" ]; then
+            echo "::error title=image pin liveness::tools/image_pin_liveness.py exited $CODE (1 = dead pin, 100 = a registry could not be asked)"
+            exit 1
+          fi

@@ -1034,6 +1034,27 @@
     },
     {
       "exit": {
+        "0": "every pinned digest is live",
+        "1": "at least one pinned digest no longer exists upstream",
+        "100": "a registry could not be asked (network, auth), so liveness is unknown",
+        "2": "usage error or an unwritable --out file"
+      },
+      "id": "image-pin-liveness",
+      "inputs": "the tree (role defaults and vars, compose files, Dockerfiles); each registry's manifest API over HTTPS",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line per dead or unmeasured pin, and a Markdown report for the tracking issue with --out",
+      "owner": "maintainers",
+      "path": "tools/image_pin_liveness.py",
+      "purpose": "Ask each registry whether every image pinned by digest still exists there, and report the dead pins with the digest their tag serves now.",
+      "status": "active",
+      "trigger": [
+        "ci:image-pin-liveness/check",
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "installed",
         "1": "not inside a git work tree"
       },
