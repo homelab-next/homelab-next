@@ -5,7 +5,8 @@
 # is a lab value: the guest, its address, the adapter, the case store's URL and every secret
 # reference are the site's.
 # alert_intake_logical_id (required): the instance id, e.g. alert-intake
-# alert_intake_listen_address (required): the guest address the webhook binds (an IPv4 literal)
+# alert_intake_listen_address (required): the address the webhook binds: loopback (the edge, which serves the TLS,
+#   forwards to it) or an address named in alert_intake_edge_link_addresses; a plain LAN address is refused
 # alert_intake_allowed_source (required): the one `source` an event may carry, the SIEM's (svc:<name>)
 # alert_intake_cases_adapter (required): module:factory of the cases adapter the site installs (the module is the file's basename)
 # alert_intake_adapter_file (required): the adapter's one source file on the control host (stdlib only, plus the contract file)
@@ -26,6 +27,9 @@ alert_intake_user: "hnx-{{ alert_intake_logical_id }}"
 alert_intake_group: "hnx-{{ alert_intake_logical_id }}"
 alert_intake_manage_accounts: true
 alert_intake_port: 8480
+# Addresses of this guest, besides loopback, that the edge reaches this plain-HTTP listener on (an overlay
+# address): empty by default; a plain LAN address is refused (hnx_edge_bind_problem)
+alert_intake_edge_link_addresses: []
 
 # the webhook's bearer token (what the SIEM's integration sends), the case store's API key (the overlay
 # may point this at the case store provider's own key with a grant) and its CA, the notification
