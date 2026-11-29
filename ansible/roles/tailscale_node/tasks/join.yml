@@ -31,21 +31,31 @@
     node_state.rc != 0
     or (node_state.stdout | from_json).BackendState != 'Running'
   block:
+    # A fresh 0700 directory first (mkdtemp), then the key inside it: the key is never a file in a
+    # world-listable directory, so there is no window between its creation and a later chmod in
+    # which another local user could open it.
+    - name: Make a private directory for the transient auth key
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ node_key_file | dirname }}"
+        prefix: hnx-nodekey-
+      register: node_key_dir
     - name: Write the auth key to a transient file only root can read
       ansible.builtin.copy:
-        dest: "{{ node_key_file }}"
+        dest: "{{ node_key_dir.path }}/{{ node_key_file | basename }}"
         content: "{{ lookup('hnx_secret', node_key_ref) }}"
         mode: "0600"
       no_log: true
     - name: Bring the node up (no exit node, no subnet routes)
       ansible.builtin.command:
         argv: >-
-          {{ [node_cli, 'up', '--auth-key=file:' ~ node_key_file,
+          {{ [node_cli, 'up', '--auth-key=file:' ~ node_key_dir.path ~ '/' ~ (node_key_file | basename),
               '--advertise-tags=' ~ (node_tags | join(','))]
              + (['--hostname=' ~ node_hostname] if node_hostname else []) }}
       changed_when: true
   always:
-    - name: Remove the transient auth key file
+    - name: Remove the transient auth key directory
       ansible.builtin.file:
-        path: "{{ node_key_file }}"
+        path: "{{ node_key_dir.path }}"
         state: absent
+      when: node_key_dir is defined and node_key_dir.path is defined

@@ -222,14 +222,19 @@ func sanitize(v any) any {
 			return keys[i] < keys[j]
 		})
 		out := make(map[string]any, len(x))
+		// next remembers, per line, where the last search ended: every smaller N is taken for good
+		// (out only grows), so k keys that collapse to one line cost O(k), not O(k^2) lookups.
+		next := make(map[string]int)
 		for _, k := range keys {
 			line := oneLine(k)
 			if _, taken := out[line]; taken {
-				n := 2
+				base := line
+				n := max(next[base], 2)
 				for {
-					marked := fmt.Sprintf("%s [collision %d]", line, n)
+					marked := fmt.Sprintf("%s [collision %d]", base, n)
 					if _, taken := out[marked]; !taken {
 						line = marked
+						next[base] = n + 1
 						break
 					}
 					n++

@@ -816,3 +816,19 @@ def test_the_initial_index_falls_back_to_the_checkouts_on_disk(tmp_path):
 
     cli.initial_index(S())
     assert calls == [True, False]
+
+
+def test_a_heading_line_followed_by_a_long_whitespace_run_is_linear():
+    """F75: ``^#\\s+(.+?)\\s*$`` took ~N^2/2 steps on ``# a`` + N spaces + ``b`` (hours at the 4 MB
+    file limit) while holding the GIL, stalling every query thread during a reindex."""
+    import time
+
+    from homelabnext.context_service.sources import _heading
+
+    hostile = "# a" + " " * 3_000_000 + "b\n"
+    start = time.monotonic()
+    got = _heading(hostile)
+    assert time.monotonic() - start < 2.0
+    assert got == "a"  # the line is cut at 1,000 characters first
+    assert _heading("intro\n\n#   The Title  \nbody\n") == "The Title"
+    assert _heading("#nospace\nbody") is None and _heading("# \n#\t\n") is None
