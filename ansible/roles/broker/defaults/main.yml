@@ -22,6 +22,11 @@ broker_socket_dir: /run/hnx-broker
 broker_socket_mode: "660"
 # Handler secrets: {NAME: secret:<name>}, delivered as HNX_BROKER_SECRET_<NAME>.
 broker_secret_refs: {}
+# The orchestrator controller's POST /jobs URL for the agent.job.submit handler, delivered as
+# HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL (not a secret itself: a site names the controller's
+# edge URL here instead of holding it as a reference). https, or http only to loopback; empty:
+# unchanged (the handler's URL then comes from broker_secret_refs, if the site declares one).
+broker_orchestrator_jobs_url: ""
 # The Approvals page's URL in requests' events and pages (https://<hub>/approvals); empty: none.
 broker_approvals_url: ""
 # false: the broker (and every handler it runs) has no network at all (PrivateNetwork), which

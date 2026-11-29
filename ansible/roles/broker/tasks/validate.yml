@@ -22,6 +22,12 @@
       - broker_secret_refs.keys() | select('match', '^[A-Z][A-Z0-9_]{0,63}\Z') | list | length == broker_secret_refs | length
       - broker_secret_refs.values() | select('match', '^secret:[a-z0-9][a-z0-9/_.-]*\Z') | list | length == broker_secret_refs | length
       - broker_approvals_url == '' or broker_approvals_url is match('^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._/-]*\Z')
+      - >-
+        broker_orchestrator_jobs_url == ''
+        or (broker_orchestrator_jobs_url is match('^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?\Z'))
+        or (broker_orchestrator_jobs_url is match('^http://([0-9.]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?\Z')
+            and broker_orchestrator_jobs_url | regex_replace('^http://\[?([0-9a-fA-F.:]+?)\]?(:[0-9]+)?(/.*)?$', '\\1') | hnx_is_loopback)
+      - broker_orchestrator_jobs_url == '' or 'ORCHESTRATOR_JOBS_URL' not in broker_secret_refs
       - broker_backup_dir is match('^/[A-Za-z0-9._/-]+\Z')
       - broker_export_dir is match('^/[A-Za-z0-9._/-]+\Z')
       - broker_systemd_dir is match('^/[A-Za-z0-9._/-]+\Z')
@@ -29,7 +35,8 @@
       broker: a logical id, absolute paths ([A-Za-z0-9._/-]), a socket directory under /run, a
       socket mode that grants others nothing, non-root users and groups (the clients' group is not
       the broker's own), handler files with plain distinct names, secrets as {NAME: secret:<name>},
-      and an https Approvals URL without query or credentials (or none)
+      an https Approvals URL without query or credentials (or none), and an orchestrator jobs
+      URL that is https (http only to a loopback address; not also named in broker_secret_refs)
 
 - name: Validate the relay's settings
   ansible.builtin.assert:

@@ -22,7 +22,7 @@ semantic adapter (`homelabnext/context_semantic.py`, the `semantic` feature) run
   the index's own ranking, answered with `judged: false`; `abstain`: nothing). A caller that wants the
   gate lowers `ceiling` on its request, declaring its question to be at that tier.
 
-No public route, no data of its own: the index, the checkouts and the last reindex's record are all
+The row's `public_hostname` is an example (no route without the site's grant); no data of its own: the index, the checkouts and the last reindex's record are all
 derived from the sources and rebuilt by a reindex (at every start, and on the timer).
 
 ## Why this design (the eval)

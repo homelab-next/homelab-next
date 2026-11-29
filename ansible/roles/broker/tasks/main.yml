@@ -113,6 +113,9 @@
       {% if value is search("['\\\\\n\r]") %}{{ 0 / 0 }}{% endif %}
       HNX_BROKER_SECRET_{{ name }}='{{ value }}'
       {% endfor %}
+      {% if broker_orchestrator_jobs_url %}
+      HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL='{{ broker_orchestrator_jobs_url }}'
+      {% endif %}
     owner: root
     group: "{{ broker_group }}"
     mode: "0640"

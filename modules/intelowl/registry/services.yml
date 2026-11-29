@@ -8,6 +8,7 @@
 # refuses a LAN address), and the SITE's own row adds the edge route (a public_hostname, grants.public_routes,
 # auth: own: the API clients are machines carrying a token), sets intelowl_web_domain to that name, and
 # consumers use https://<public_hostname>.
+# public_hostname is an example (the site's value replaces it, as for the media module); the edge route exists only when the site grants it (grants.public_routes), otherwise the row stays internal.
 services:
   enrichment:
     capability: enrichment
@@ -19,5 +20,6 @@ services:
     owner: operator
     tls: none
     auth: own
+    public_hostname: enrichment.example.internal
     tags: [enrichment]
-    description: Observable enrichment aggregator with its own accounts and API tokens; keyless analyzers by default. No public route.
+    description: Observable enrichment aggregator with its own accounts and API tokens; keyless analyzers by default. Internal unless the site grants the edge route.

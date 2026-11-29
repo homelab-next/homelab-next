@@ -6,7 +6,7 @@
   database password, the admin password, the API token, the optional key), egress to the internet,
   no public route, local accounts, pinned images of which the application's and its front's tag is
   the product's version.
-* A fictional overlay that places it on a guest (with the egress grant, no public route) passes
+* A fictional overlay that places it on a guest (with the egress and public-route grants) passes
   ``hnx modules check --overlay`` and renders ``modules.yml`` on ``mod_<id>_server``; a registry
   row that differs and a guest without the ``base`` baseline are refused.
 * The module's own probe reads the liveness and the refused anonymous API call from the resolved
@@ -120,7 +120,7 @@ def overlay(tmp: Path) -> Path:
         "profile": "enrichment-pilot",
         "hosts": {"enrichment": {"guest": "guest:enrich-1"}},
         "slots": {"enrichment": [{"provider": ID, "instance": "intel-enrichment", "placement": {"server": "enrichment"}}]},
-        "grants": {"egress": {ID: {"server": ["internet"]}}},
+        "grants": {"egress": {ID: {"server": ["internet"]}}, "public_routes": {ID: ["enrichment"]}},
         "incumbents": incumbents,
     }  # fmt: skip
     (lab / "modules.yml").write_text(_dump(sel))
@@ -167,7 +167,9 @@ def test_the_manifest_names_its_secrets_internet_egress_and_no_public_route():
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["enrichment"]
     assert row["auth"] == "own" and row["port"] == 8080
     assert row["health"]["path"] == "/hc"  # the front's liveness: no credential, no application
-    assert "public_hostname" not in row  # private by default: the site adds a route if it wants one
+    assert row["public_hostname"].endswith(
+        ".example.internal"
+    )  # an example; the route exists only with the site's grant
     assert "version" not in row  # a provider's row takes product.version
 
 
@@ -292,3 +294,17 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_sites_own_public_name_is_accepted_and_an_ungranted_route_is_refused(tmp_path, capsys):
+    ov = overlay(tmp_path)
+    reg = ld.load_yaml(ov / "lab" / "services.yml")
+    reg["services"]["intel-enrichment"]["public_hostname"] = "site-name.example.org"
+    (ov / "lab" / "services.yml").write_text(_dump(reg))
+    code, out = _check(ov, capsys)
+    assert code == 0, out  # the site's value replaces the example, as for the media module
+    sel = ld.load_yaml(ov / "lab" / "modules.yml")
+    del sel["grants"]["public_routes"]
+    (ov / "lab" / "modules.yml").write_text(_dump(sel))
+    code, out = _check(ov, capsys)
+    assert code == 1 and "public_routes" in out, out

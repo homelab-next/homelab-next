@@ -7,6 +7,7 @@
 # the SITE's own row adds the edge route: a public_hostname, grants.public_routes, auth: own (the bearer
 # tokens stay the authentication); readers then use https://<public_hostname>. The API is bearer-token authenticated per caller (auth: own), each caller held to
 # its TLP ceiling; /health and /ready carry no content.
+# public_hostname is an example (the site's value replaces it, as for the media module); the edge route exists only when the site grants it (grants.public_routes), otherwise the row stays internal.
 services:
   context:
     capability: context
@@ -18,5 +19,6 @@ services:
     owner: operator
     tls: none
     auth: own
+    public_hostname: context.example.internal
     tags: [agents, knowledge]
-    description: "Retrieval of the lab's own knowledge by meaning (POST /v1/query at the caller's TLP ceiling; POST /v1/reindex, the automation hook). No public route."
+    description: "Retrieval of the lab's own knowledge by meaning (POST /v1/query at the caller's TLP ceiling; POST /v1/reindex, the automation hook). Internal unless the site grants the edge route."
