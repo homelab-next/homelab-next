@@ -8,8 +8,7 @@
       - context_logical_id is match(context_slug_pattern)
       - context_image is match(context_ref_pattern)
       - context_tag is not match('^latest\Z')
-      - context_bind is match(context_ipv4_pattern)
-      - context_bind != '0.0.0.0'
+      - context_bind | hnx_edge_bind_problem(context_edge_link_addresses) == ''
       - context_port | int >= 1024 and context_port | int <= 65535
       - context_uid | int >= 1000 and context_gid | int >= 1000
       - context_image_archive == '' or context_image_archive is match(context_path_pattern)
@@ -38,8 +37,8 @@
       - context_start is boolean and context_validate_with_docker is boolean
       - context_health_timeout | int >= 1 and context_check_timeout_s | int >= 10
     fail_msg: >-
-      context: a registry id, an image pinned by tag and digest (never latest), the guest's IPv4 address to
-      publish on (not all interfaces), a port of 1024 or more, a container uid and gid of 1000 or more,
+      context: a registry id, an image pinned by tag and digest (never latest), a bind address that is loopback or one of the edge link addresses
+      (never a plain LAN address or all interfaces), a port of 1024 or more, a container uid and gid of 1000 or more,
       absolute canonical paths with the data root outside the compose directory, secret references in
       the module's own namespace (context/), a gateway registry id (or empty), a judge threshold in [0, 1], 1 to 16 workers,
       1 to 50 passages, a TLP label for the judge's ceiling, on_error fallback or abstain, the adapter's
