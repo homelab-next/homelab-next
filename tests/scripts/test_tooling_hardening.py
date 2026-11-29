@@ -34,7 +34,7 @@ def orch():
 
 # --- B-F18: a bearer token never goes over plaintext http off loopback -------------------------
 @pytest.mark.parametrize(
-    "url", ["http://catalog.example.net:8181", "http://203.0.113.7:8181"]
+    "url", ["http://catalog.example.net", "http://catalog.example.org"]
 )  # no-raw-endpoint: allow test data
 def test_a_token_over_plaintext_http_to_a_remote_host_is_refused(register, url):
     with pytest.raises(ValueError, match="plaintext"):
@@ -44,10 +44,10 @@ def test_a_token_over_plaintext_http_to_a_remote_host_is_refused(register, url):
 @pytest.mark.parametrize(
     "url, token",
     [
-        ("http://127.0.0.1:8181", "tok"),  # no-raw-endpoint: allow loopback
-        ("http://localhost:8181", "tok"),
+        ("http://127.0.0.1", "tok"),  # no-raw-endpoint: allow loopback
+        ("http://localhost", "tok"),
         ("https://catalog.example.net", "tok"),
-        ("http://catalog.example.net:8181", None),  # no credential, nothing to protect
+        ("http://catalog.example.net", None),  # no credential, nothing to protect
     ],
 )
 def test_loopback_https_and_tokenless_catalogs_are_accepted(register, url, token):

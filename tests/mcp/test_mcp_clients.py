@@ -195,7 +195,7 @@ def test_a_home_combining_profiles_with_different_grants_is_refused(tmp_path):
             clients.render_spec(spec)
     doc["outputs"] = [{"home": "h", "path": "hermes/h.yaml", "profiles": ["nope.json"]}]
     spec.write_text(yaml.safe_dump(doc))
-    with pytest.raises(clients.RenderError, match="not in the spec: profile nope.json"):
+    with pytest.raises(clients.RenderError, match=r"not in the spec: profile nope\.json"):
         clients.render_spec(spec)
     doc["outputs"] = [{"home": "h", "path": "hermes/h.yaml", "profiles": [], "lanes": ["real"]}]
     spec.write_text(yaml.safe_dump(doc))

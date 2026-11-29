@@ -67,11 +67,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository's package
 
-from homelabnext._http import check_plaintext, credential_opener  # noqa: E402
+from homelabnext._http import check_plaintext, credential_opener
 
 _NAME = re.compile(r"[A-Za-z0-9_]{1,128}\Z")
 _META = re.compile(r"s3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/(.+\.metadata\.json)\Z")
