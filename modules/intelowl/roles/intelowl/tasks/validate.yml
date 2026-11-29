@@ -10,9 +10,8 @@
       # the application and its front are one release: the same version tag
       - intelowl_tag is match(intelowl_version_tag_pattern)
       - intelowl_front_tag == intelowl_tag
-      # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
-      - intelowl_bind is match(intelowl_ipv4_pattern)
-      - intelowl_bind != '0.0.0.0'
+      # loopback, or an address named in the edge link addresses: never a plain LAN address
+      - intelowl_bind | hnx_edge_bind_problem(intelowl_edge_link_addresses) == ''
       - intelowl_port | int >= 1 and intelowl_port | int <= 65535
       - intelowl_db_uid | int >= 1000 and intelowl_db_gid | int >= 1000
       - intelowl_broker_uid | int >= 1000 and intelowl_broker_gid | int >= 1000
@@ -41,7 +40,7 @@
         | reject('match', '^[1-9][0-9]{0,5}[kmg]\Z') | list | length == 0
     fail_msg: >-
       intelowl: a registry id, four images pinned by tag and digest (the application's and its front's
-      one vX.Y.Z release), the guest's IPv4 address to publish on (not all interfaces), a port, container
+      one vX.Y.Z release), a bind address that is loopback or an edge link address (never a plain LAN address), a port, container
       uids of 1000 or more (the database's differing from the broker's), a database and role name, distinct
       secret: references, a normal admin account, absolute canonical directories and memory limits like 512m
   tags: [health, backup, restore, export, upgrade]

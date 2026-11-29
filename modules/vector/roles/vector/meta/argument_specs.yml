@@ -95,6 +95,11 @@ argument_specs:
         type: str
         description: 'udp or tcp, how the raw syslog is forwarded.'
         default: udp
+      vector_siem_syslog_allowed_senders:
+        type: list
+        elements: str
+        description: "Addresses or CIDRs (IPv4 or IPv6) of the peers whose raw syslog is relayed to the manager; any other peer's line is dropped before the relay. Required: an empty list is refused."
+        default: []
       vector_runtime_labels_src:
         type: str
         description: 'Absolute path on the controller of the rendered runtime-labels.json (hnx guests render --target runtime-labels).'

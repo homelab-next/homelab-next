@@ -183,7 +183,13 @@ def write_exclusive(path: Path, data: bytes, *, mode: int = 0o600) -> bool:
 
 
 def _dumps(doc: Any) -> bytes:
-    return (json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    text = json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        # a caller's text can carry a lone surrogate (a JSON \\ud800 escape): escape it so the
+        # record of what the caller did is still written, never an exception that skips the audit
+        return (json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=True) + "\n").encode("ascii")
 
 
 def _order(doc: dict[str, Any]) -> int:

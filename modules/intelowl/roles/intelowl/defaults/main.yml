@@ -8,8 +8,11 @@ intelowl_image: "docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b504
 intelowl_nginx_image: "docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3"
 intelowl_postgres_image: "docker.io/library/postgres:17.10@sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317"
 intelowl_redis_image: "docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3"
-# published on the guest's own address (the inventory's ansible_host), never all interfaces
-intelowl_bind: "{{ ansible_host }}"
+# plain HTTP (a token and a login cross it), so loopback: the edge, which serves the TLS, forwards to it
+intelowl_bind: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+# Addresses of this guest, besides loopback, that the edge reaches this plain-HTTP listener on (an overlay
+# address): empty by default; a plain LAN address is refused (hnx_edge_bind_problem)
+intelowl_edge_link_addresses: []
 intelowl_port: 8080
 intelowl_dir: /opt/compose/intelowl
 intelowl_owner: root

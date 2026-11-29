@@ -967,3 +967,18 @@ def test_an_approver_subject_with_a_trailing_newline_is_not_canonical(broker, tm
     site = ApprovalsSite(broker, SETTINGS, front_door(tmp_path), clock=clock)
     assert site.subject("operator") == "operator"
     assert site.subject("operator\n") is None and site.subject("operator\r\n") is None
+
+
+def test_a_caller_who_is_not_let_in_cannot_write_a_log_line_per_request(served, tmp_path):
+    """F47: every refused POST used to append and fsync an access-log line, unbounded."""
+    base, _ = served()
+    for _ in range(40):
+        status, _h, _b = _post(base, _form(_NullSite()), headers={})
+        assert status == 403
+    lines = _log(tmp_path)
+    assert 0 < len(lines) <= 10  # the limiter's per-minute cap; the rest are counted
+
+
+class _NullSite:
+    def token(self, *a):
+        return "x"

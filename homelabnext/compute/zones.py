@@ -9,7 +9,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .model import ComputeError, ComputeUnreadable, ZoneFlow, ZoneInfo, ZoneLookup
+from .model import (
+    ComputeError,
+    ComputeUnreadable,
+    HostException,
+    ZoneFlow,
+    ZoneInfo,
+    ZoneLookup,
+)
 
 
 class MappingZones:
@@ -235,6 +242,41 @@ def flows_from_site(doc: Mapping[str, Any]) -> tuple[ZoneFlow, ...]:
     return tuple(out)
 
 
+def exceptions_from_site(doc: Mapping[str, Any], reg: Any) -> tuple[HostException, ...]:
+    """The site's ``firewall.service_exceptions`` as host rules, from the network IR's own
+    evaluation (:func:`homelabnext.network.ir.firewall_rules`): the host is the registry row's.
+    Without a registry (or with no exceptions) there is nothing to read; an exception the registry
+    cannot resolve is an error (``hnx site validate`` says which), never read as no exception."""
+    from homelabnext.network.ir import firewall_rules
+
+    fw = doc.get("firewall") or {}
+    exc = [dict(e) for e in fw.get("service_exceptions") or [] if isinstance(e, Mapping)]
+    if reg is None or not exc:
+        return ()
+    zones = [str(z["id"]) for z in doc.get("zones") or [] if isinstance(z, Mapping) and z.get("id")]
+    nets: defaultdict[str, str] = defaultdict(str, dict.fromkeys(zones, ""))
+    host_addr = {name: h.address for name, h in reg.hosts.items()}
+    try:
+        rules = firewall_rules(
+            {"firewall": {"service_exceptions": exc, "zone_to_zone": []}, "zones": []},
+            reg,
+            nets,
+            host_addr,
+        )
+    except (KeyError, TypeError, ValueError) as exc_:
+        raise ComputeError(
+            f"firewall.service_exceptions: cannot read the rules ({exc_!r}); "
+            "check with hnx site validate"
+        ) from exc_
+    return tuple(
+        HostException(
+            r.action, r.src.name, r.dst.cidrs[0].split("/")[0], r.protocol, tuple(r.ports)
+        )
+        for r in rules
+        if r.id.startswith("service_exceptions") and r.src.kind == "zone" and r.dst.cidrs
+    )
+
+
 def addresses_from_site(doc: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
     """The addresses a site document gives a name of its own, address -> the names: every static
     DNS ``A`` record (``dns.records.static``).  A value that is not an IPv4 address is skipped
@@ -307,6 +349,7 @@ def site_facts(path: str | Path) -> dict[str, Any]:
     doc = read_site(path)
     zones, domain = zones_from_site(doc)
     return {
+        "doc": doc,
         "zones": zones,
         "domain": domain,
         "flows": flows_from_site(doc),

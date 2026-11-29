@@ -54,7 +54,10 @@ re-run on a later day files the queue again (run ``--apply`` once, after a clean
 
 from __future__ import annotations
 
+import errno
+import os
 import re
+import stat
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -263,6 +266,37 @@ def map_proposal(
     return out
 
 
+class _NotRegular(Exception):
+    pass
+
+
+class _TooLarge(Exception):
+    pass
+
+
+def _read_regular(path: Path) -> tuple[str, float]:
+    """(text, mtime) of one file, opened ONCE: refusing a link at the open, never blocking on a
+    FIFO, checked as a regular file on the descriptor and read at most MAX_FILE_BYTES + 1 bytes
+    from it.  The directory is agent-writable: a name swapped for a link between a check and a
+    second open by path would otherwise have the importer read any file its user can."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:  # a symlink
+            raise _NotRegular from None
+        raise
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise _NotRegular
+        if st.st_size > MAX_FILE_BYTES:
+            raise _TooLarge
+        data = fh.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise _TooLarge
+    return data.decode("utf-8"), st.st_mtime
+
+
 def read_dir(
     directory: str | Path,
     **kw: Any,
@@ -276,16 +310,18 @@ def read_dir(
         if p.is_symlink() or not p.is_file():
             out.append(Mapped(p.name, outcome="skipped", problem="not a regular file"))
             continue
-        st = p.stat()
-        if st.st_size > MAX_FILE_BYTES:
+        try:
+            text, mtime = _read_regular(p)
+        except _TooLarge:
             out.append(Mapped(p.name, outcome="unmappable", problem="file too large"))
             continue
-        try:
-            text = p.read_text(encoding="utf-8")
+        except _NotRegular:
+            out.append(Mapped(p.name, outcome="skipped", problem="not a regular file"))
+            continue
         except (OSError, UnicodeDecodeError) as exc:
             out.append(Mapped(p.name, outcome="unmappable", problem=f"unreadable: {exc}"))
             continue
-        out.append(map_proposal(p.name, text, mtime=st.st_mtime, **kw))
+        out.append(map_proposal(p.name, text, mtime=mtime, **kw))
     return mark_conflicts(out)
 
 

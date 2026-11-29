@@ -33,6 +33,12 @@
       - >-
         [vector_route_syslog_udp, vector_route_syslog_tls, vector_route_sensors,
         vector_route_siem_alerts, vector_route_siem_archives] | unique | list | length == 5
+      # the raw relay forwards only these peers (an empty list would relay every sender as the aggregator)
+      - vector_siem_syslog_allowed_senders is sequence and vector_siem_syslog_allowed_senders is not string
+      - vector_siem_syslog_allowed_senders | length > 0
+      - vector_siem_syslog_allowed_senders | reject('string') | list | length == 0
+      - vector_siem_syslog_allowed_senders | reject('match', vector_sender_pattern) | list | length == 0
+      - vector_siem_syslog_allowed_senders | select('search', '/0\Z') | list | length == 0
       - vector_trusted_recorders is sequence and vector_trusted_recorders is not string
       - vector_trusted_recorders | reject('string') | list | length == 0
       - vector_detection_ids is mapping

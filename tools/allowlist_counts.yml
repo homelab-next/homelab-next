@@ -18,7 +18,7 @@ counts:
   workstation-refs-allow: 2
   yaml-loader-allow: 52
   scrub-allow-markers: 72
-  no-raw-endpoint-markers: 360
+  no-raw-endpoint-markers: 381
 digests:
   product-names-allow: sha256:7c70286ea2892f67eaf5d6c3994a44ca5a25fb7e2cd86b3e75b9fb0af6919b97
   no-raw-endpoints-allow: sha256:4cd649047149dfe3e3a6ca94977736a0a5af97f559aefa2f7c4ec3a92dd925a2

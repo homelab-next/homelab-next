@@ -151,6 +151,17 @@ def fetch_json(
     if query:
         url += ("&" if "?" in rel else "?") + urlencode(query)
     headers = auth_headers(spec, ctx)
+    if headers:
+        # the credential is a long-lived product token: not over plaintext to another host, unless
+        # the registry row says so (``mapping.allow_plaintext: true``), as poll-nut does
+        from homelabnext._http import check_plaintext
+
+        try:
+            check_plaintext(
+                url, credentials=True, allow_plaintext=bool(spec.mapping.get("allow_plaintext"))
+            )
+        except ValueError as exc:
+            raise CollectError(f"source {spec.id}: {exc}") from None
     try:
         if headers:
             status, body = ctx.http.get(url, spec.timeout_s, headers=headers)

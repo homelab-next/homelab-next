@@ -383,3 +383,15 @@ def test_cli_refuses_allow_remote_without_allowed_host(capsys):
     rc = main(["serve", "--registry", str(ROOT / "examples/services.yml"), "--views", str(VIEWS),
                "--bind", "0.0.0.0", "--allow-remote", "--port", "0"])  # fmt: skip
     assert rc == 2 and "allowed_hosts" in capsys.readouterr().err
+
+
+def test_the_plain_http_console_bounds_a_whole_connection_and_can_cap_one_client():
+    """F48: only TLS had a connection deadline, so one peer trickling a byte per read timeout held
+    a slot for days; a per-client cap is available for direct (non-edge) clients."""
+    from homelabnext.status.serve import CONNECTION_DEADLINE_S
+
+    srv = make_server(dict, max_per_client=3)
+    try:
+        assert srv.deadline_s == CONNECTION_DEADLINE_S and srv.max_per_client == 3
+    finally:
+        srv.server_close()
