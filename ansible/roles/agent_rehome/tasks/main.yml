@@ -47,6 +47,14 @@
             mode: "0640"
           no_log: true
 
+        - name: Write the manager's enrolment CA (the enrolment command verifies the manager with it)
+          ansible.builtin.copy:
+            content: "{{ lookup('hnx_secret', agent_rehome_enrollment_ca_ref) | trim }}\n"
+            dest: "{{ agent_rehome_enrollment_ca_file }}"
+            group: "{{ agent_rehome_config_group }}"
+            mode: "0644"
+          no_log: true
+
         - name: Empty the key the old manager issued
           ansible.builtin.copy:
             content: ""
@@ -62,6 +70,8 @@
               - "{{ agent_rehome_want }}"
               - -p
               - "{{ agent_rehome_enrollment_port | string }}"
+              - -v
+              - "{{ agent_rehome_enrollment_ca_file }}"
           changed_when: true
 
         - name: Start the agent

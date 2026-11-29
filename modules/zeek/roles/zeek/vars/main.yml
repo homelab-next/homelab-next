@@ -6,7 +6,7 @@ zeek_iface_pattern: '^[A-Za-z0-9][A-Za-z0-9._@-]{0,14}\Z'
 zeek_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 zeek_pinned_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z'
 zeek_package_name_pattern: '^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*\Z'
-zeek_package_version_pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z'
+zeek_package_version_pattern: '^[0-9a-f]{40}\Z'
 # the scripts loaded on every capture: JSON logs, a flow id shared with the IDS, the stats heartbeat,
 # the self-signed field, the module's own settings, then the installed packages
 zeek_load_scripts:

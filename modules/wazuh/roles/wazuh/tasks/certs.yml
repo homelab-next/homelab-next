@@ -29,6 +29,23 @@
   register: wazuh_indexer_san_file
   tags: [restore]
 
+- name: Record the names the enrolment certificate must carry
+  ansible.builtin.copy:
+    content: "{{ wazuh_enrollment_san }}\n"
+    dest: "{{ wazuh_data_root }}/certs/enrollment.san"
+    owner: "{{ wazuh_owner }}"
+    group: "{{ wazuh_group }}"
+    mode: "0644"
+  register: wazuh_enrollment_san_file
+  tags: [restore]
+
+- name: Reissue the enrolment certificate when its names changed
+  ansible.builtin.file:
+    path: "{{ wazuh_data_root }}/certs/enrollment.pem"
+    state: absent
+  when: wazuh_enrollment_san_file is changed
+  tags: [restore]
+
 - name: Reissue the indexer certificate when its names changed
   ansible.builtin.file:
     path: "{{ wazuh_data_root }}/certs/indexer.pem"
@@ -41,6 +58,8 @@
   loop:
     - {name: indexer, cn: wazuh.indexer, san: "{{ wazuh_indexer_san }}", group: "{{ wazuh_indexer_gid | int }}", mode: "0640"}
     - {name: admin, cn: admin, san: "DNS:admin", group: "{{ wazuh_indexer_gid | int }}", mode: "0640"}
+    # the enrolment service's certificate: an agent verifies the manager with the CA before it sends the password
+    - {name: enrollment, cn: wazuh.enrollment, san: "{{ wazuh_enrollment_san }}", group: "{{ wazuh_group }}", mode: "0600"}
     - {name: manager, cn: wazuh.manager, san: "DNS:manager,DNS:wazuh.manager", group: "{{ wazuh_group }}", mode: "0600"}
   loop_control:
     loop_var: wazuh_cert
