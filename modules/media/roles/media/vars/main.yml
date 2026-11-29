@@ -40,13 +40,24 @@ media_export_excludes: [./log, ./cache, ./transcodes]
 # server writes them) or inserted before the closing tag. Off: only a TranscodingTempPath equal to
 # TEMP_PATH is emptied. Prints "changed" when it wrote, "ok" when nothing was to do.
 media_encoding_script: |
-  import re, sys
+  import os, re, secrets, stat, sys
   import xml.etree.ElementTree as ET
   path, mode, temp, throttle, keep = sys.argv[1:6]
   def refuse(why):
       sys.stderr.write("media: " + path + " " + why + "; left unchanged. Repair or remove it (the server rewrites it) and run again.\n")
       sys.exit(3)
-  with open(path, encoding="utf-8") as f:
+  # The directory is the container's: open it once, then read, write and rename only through that
+  # descriptor, never following a link and never blocking on a FIFO (CWE-59/367).
+  try:
+      dfd = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+      name = os.path.basename(path)
+      rfd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+  except OSError as e:
+      refuse("cannot be opened as a plain file (" + str(e.strerror) + ")")
+  st = os.fstat(rfd)
+  if not stat.S_ISREG(st.st_mode):
+      refuse("is not a regular file")
+  with os.fdopen(rfd, encoding="utf-8") as f:
       text = f.read()
   try:
       root = ET.fromstring(text.encode("utf-8"))
@@ -79,8 +90,26 @@ media_encoding_script: |
   if new == text:
       print("ok")
   else:
-      with open(path, "w", encoding="utf-8") as f:
-          f.write(new)
+      tmp = ".encoding.xml." + secrets.token_hex(6) + ".tmp"
+      wfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+      try:
+          with os.fdopen(wfd, "w", encoding="utf-8") as f:
+              f.write(new)
+              os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode))
+              try:
+                  os.fchown(f.fileno(), st.st_uid, st.st_gid)
+              except PermissionError:
+                  pass
+          cur = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+          if (cur.st_ino, cur.st_dev) != (st.st_ino, st.st_dev):
+              refuse("was replaced while it was being edited")
+          os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+      except BaseException:
+          try:
+              os.unlink(tmp, dir_fd=dfd)
+          except OSError:
+              pass
+          raise
       print("changed")
 # Startup failures in the server's log (since the container last started). A server that cannot open
 # its database still binds its port and can answer /health, so health reads the log too. The first
