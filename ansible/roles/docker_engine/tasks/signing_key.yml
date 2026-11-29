@@ -54,18 +54,38 @@
           docker_engine: the signing key from {{ docker_engine_apt_uri }} has primary key(s)
           {{ docker_engine_key_found | join(', ') or 'none' }}, not the pinned
           {{ docker_engine_key_fingerprints | join(', ') }} (docker_engine_key_fingerprints)
+    # The downloaded file is never installed itself: only the pinned fingerprints that were just
+    # matched are exported from the scratch home, so anything else the file carries (a key the
+    # listing could not read, a trailing blob) cannot reach apt's keyring.
+    - name: Import the downloaded file into the scratch GnuPG home
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --batch
+          - --homedir
+          - "{{ docker_engine_gnupg_home.path }}"
+          - --import
+          - "{{ docker_engine_keyring }}.download"
+      changed_when: false
+    - name: Export only the pinned primary key(s) as the keyring to install
+      vars:
+        docker_engine_key_found: "{{ docker_engine_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+      ansible.builtin.command:
+        argv: "{{ ['gpg', '--batch', '--yes', '--homedir', docker_engine_gnupg_home.path, '--output', docker_engine_keyring ~ '.checked']
+          + (['--armor'] if docker_engine_keyring is search('[.]asc$') else []) + ['--export'] + docker_engine_key_found }}"
+      changed_when: false
     - name: Install the checked key for apt
       ansible.builtin.copy:
-        src: "{{ docker_engine_keyring }}.download"
+        src: "{{ docker_engine_keyring }}.checked"
         dest: "{{ docker_engine_keyring }}"
         remote_src: true
         mode: "0644"
   always:
-    - name: Remove the staging file and the scratch GnuPG home
+    - name: Remove the staging files and the scratch GnuPG home
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
-      loop: "{{ [docker_engine_keyring ~ '.download'] + ([docker_engine_gnupg_home.path] if docker_engine_gnupg_home.path is defined else []) }}"
+      loop: "{{ [docker_engine_keyring ~ '.download', docker_engine_keyring ~ '.checked'] + ([docker_engine_gnupg_home.path] if docker_engine_gnupg_home.path is defined else []) }}"
       changed_when: false  # scratch files only: a second run must report no change
 
 # A check run must not be silent about the key: it cannot fetch the vendor key to judge it, but it

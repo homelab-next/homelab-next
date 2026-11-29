@@ -38,27 +38,51 @@
           - "{{ tailscale_node_keyring }}.download"
       register: tailscale_node_key_listing
       changed_when: false
+    # Fail closed: every primary key (each pub record) must have been read with its fingerprint,
+    # so a listing the pattern does not follow is refused rather than skipped.
     - name: Fail unless the file holds the pinned vendor key and nothing else
       vars:
         tailscale_node_key_found: "{{ tailscale_node_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+        tailscale_node_key_count: "{{ tailscale_node_key_listing.stdout | regex_findall('(?m)^pub:') | length }}"
       ansible.builtin.assert:
         that:
           - tailscale_node_key_found | length > 0
+          - tailscale_node_key_found | length == tailscale_node_key_count | int
           - tailscale_node_key_found | difference(tailscale_node_key_fingerprints) | length == 0
         fail_msg: >-
           tailscale_node: the signing key from {{ tailscale_node_apt_uri }} has primary key(s)
           {{ tailscale_node_key_found | join(', ') or 'none' }}, not the pinned
           {{ tailscale_node_key_fingerprints | join(', ') }} (tailscale_node_key_fingerprints)
+    # The downloaded file is never installed itself: only the pinned fingerprints that were just
+    # matched are exported from the scratch home, so anything else the file carries (a key the
+    # listing could not read, a trailing blob) cannot reach apt's keyring.
+    - name: Import the downloaded file into the scratch GnuPG home
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --batch
+          - --homedir
+          - "{{ tailscale_node_gnupg_home.path }}"
+          - --import
+          - "{{ tailscale_node_keyring }}.download"
+      changed_when: false
+    - name: Export only the pinned primary key(s) as the keyring to install
+      vars:
+        tailscale_node_key_found: "{{ tailscale_node_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+      ansible.builtin.command:
+        argv: "{{ ['gpg', '--batch', '--yes', '--homedir', tailscale_node_gnupg_home.path, '--output', tailscale_node_keyring ~ '.checked']
+          + (['--armor'] if tailscale_node_keyring is search('[.]asc$') else []) + ['--export'] + tailscale_node_key_found }}"
+      changed_when: false
     - name: Install the checked key for apt
       ansible.builtin.copy:
-        src: "{{ tailscale_node_keyring }}.download"
+        src: "{{ tailscale_node_keyring }}.checked"
         dest: "{{ tailscale_node_keyring }}"
         remote_src: true
         mode: "0644"
   always:
-    - name: Remove the staging file and the scratch GnuPG home
+    - name: Remove the staging files and the scratch GnuPG home
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
-      loop: "{{ [tailscale_node_keyring ~ '.download'] + ([tailscale_node_gnupg_home.path] if tailscale_node_gnupg_home.path is defined else []) }}"
+      loop: "{{ [tailscale_node_keyring ~ '.download', tailscale_node_keyring ~ '.checked'] + ([tailscale_node_gnupg_home.path] if tailscale_node_gnupg_home.path is defined else []) }}"
       changed_when: false  # scratch files only: a second run must report no change

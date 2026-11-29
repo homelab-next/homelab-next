@@ -50,16 +50,36 @@
           nvidia_container_toolkit: the signing key from {{ nvidia_container_toolkit_repository }}/gpgkey has primary key(s)
           {{ nvidia_container_toolkit_key_found | join(', ') or 'none' }}, not the pinned
           {{ nvidia_container_toolkit_key_fingerprints | join(', ') }} (nvidia_container_toolkit_key_fingerprints)
+    # The downloaded file is never installed itself: only the pinned fingerprints that were just
+    # matched are exported from the scratch home, so anything else the file carries (a key the
+    # listing could not read, a trailing blob) cannot reach apt's keyring.
+    - name: Import the downloaded file into the scratch GnuPG home
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --batch
+          - --homedir
+          - "{{ nvidia_container_toolkit_gnupg_home.path }}"
+          - --import
+          - "{{ nvidia_container_toolkit_keyring }}.download"
+      changed_when: false
+    - name: Export only the pinned primary key(s) as the keyring to install
+      vars:
+        nvidia_container_toolkit_key_found: "{{ nvidia_container_toolkit_key_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+      ansible.builtin.command:
+        argv: "{{ ['gpg', '--batch', '--yes', '--homedir', nvidia_container_toolkit_gnupg_home.path, '--output', nvidia_container_toolkit_keyring ~ '.checked']
+          + (['--armor'] if nvidia_container_toolkit_keyring is search('[.]asc$') else []) + ['--export'] + nvidia_container_toolkit_key_found }}"
+      changed_when: false
     - name: Install the checked key for apt
       ansible.builtin.copy:
-        src: "{{ nvidia_container_toolkit_keyring }}.download"
+        src: "{{ nvidia_container_toolkit_keyring }}.checked"
         dest: "{{ nvidia_container_toolkit_keyring }}"
         remote_src: true
         mode: "0644"
   always:
-    - name: Remove the staging file and the scratch GnuPG home
+    - name: Remove the staging files and the scratch GnuPG home
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
-      loop: "{{ [nvidia_container_toolkit_keyring ~ '.download'] + ([nvidia_container_toolkit_gnupg_home.path] if nvidia_container_toolkit_gnupg_home.path is defined else []) }}"
+      loop: "{{ [nvidia_container_toolkit_keyring ~ '.download', nvidia_container_toolkit_keyring ~ '.checked'] + ([nvidia_container_toolkit_gnupg_home.path] if nvidia_container_toolkit_gnupg_home.path is defined else []) }}"
       changed_when: false  # scratch files only: a second run must report no change
