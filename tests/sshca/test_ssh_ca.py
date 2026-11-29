@@ -18,7 +18,15 @@ import pytest
 import yaml
 
 from homelabnext import cli
-from homelabnext.sshca import SpecError, load, main, parse, render_sh, writes
+from homelabnext.sshca import (
+    NO_CRITICAL_OPTION_ALLOWED,
+    SpecError,
+    load,
+    main,
+    parse,
+    render_sh,
+    writes,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "examples" / "private-overlay" / "lab" / "ssh-ca.yml"
@@ -58,6 +66,19 @@ def test_the_template_renders_least_privilege_writes():
     assert (login["token_ttl"], login["token_max_ttl"]) == ("10m", "10m")
     # a deploy role never gets an OIDC login: it signs with the deploy's AppRole token
     assert not any(x["path"].startswith("auth/") and "deploy" in x["path"] for x in w)
+
+
+def test_no_request_may_set_a_critical_option_so_the_source_range_cannot_be_widened():
+    """An empty allowed_critical_options means "any" to the store, and a request naming a
+    critical option replaces the role's default source-address: every rendered role must allow
+    no real critical option, so such a request is refused and the default applies."""
+    real = {"force-command", "source-address", "verify-required", "no-touch-required"}
+    for w in writes(load(TEMPLATE)):
+        if not w["path"].startswith("ssh/roles/"):
+            continue
+        allowed = w["data"]["allowed_critical_options"]
+        assert allowed == NO_CRITICAL_OPTION_ALLOWED and allowed.strip() != "", w["path"]
+        assert not real & set(allowed.split(",")), w["path"]
 
 
 def _set(d, path, value):

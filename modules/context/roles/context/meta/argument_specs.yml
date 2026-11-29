@@ -28,8 +28,13 @@ argument_specs:
         - localhost/hnx-context
       context_bind:
         type: str
-        description: The guest's own IPv4 address the port is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      context_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       context_port:
         type: int
         description: Host port (the registry row's port); 1024 or more.
@@ -207,8 +212,13 @@ argument_specs:
         - localhost/hnx-context
       context_bind:
         type: str
-        description: The guest's own IPv4 address the port is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      context_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       context_port:
         type: int
         description: Host port (the registry row's port); 1024 or more.
@@ -385,8 +395,13 @@ argument_specs:
         - localhost/hnx-context
       context_bind:
         type: str
-        description: The guest's own IPv4 address the port is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      context_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       context_port:
         type: int
         description: Host port (the registry row's port); 1024 or more.
@@ -563,8 +578,13 @@ argument_specs:
         - localhost/hnx-context
       context_bind:
         type: str
-        description: The guest's own IPv4 address the port is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      context_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       context_port:
         type: int
         description: Host port (the registry row's port); 1024 or more.
@@ -740,8 +760,13 @@ argument_specs:
         - localhost/hnx-context
       context_bind:
         type: str
-        description: The guest's own IPv4 address the port is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      context_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       context_port:
         type: int
         description: Host port (the registry row's port); 1024 or more.
@@ -917,8 +942,13 @@ argument_specs:
         - localhost/hnx-context
       context_bind:
         type: str
-        description: The guest's own IPv4 address the port is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      context_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       context_port:
         type: int
         description: Host port (the registry row's port); 1024 or more.
@@ -1094,8 +1124,13 @@ argument_specs:
         - localhost/hnx-context
       context_bind:
         type: str
-        description: The guest's own IPv4 address the port is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      context_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       context_port:
         type: int
         description: Host port (the registry row's port); 1024 or more.

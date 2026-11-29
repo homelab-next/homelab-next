@@ -41,3 +41,6 @@ model_store_require_mirror: "{{ (hnx_firewall | default({})).get('policy_out', '
 # The hub token for gated repositories, by reference (secret:<name>); empty: anonymous.
 model_store_hf_token_ref: ""
 model_store_export_dir: /var/backups/model-store/export
+# A promoted export is taken only after the trainer processes have stopped: seconds to wait for
+# every write descriptor on its files to close before the run fails naming the holders.
+model_store_export_quiesce_wait_s: 30

@@ -187,9 +187,13 @@ against fakes.
    directories stay closed until an operator removes what does not belong. Otherwise each listed
    file is taken through its own `O_NOFOLLOW` descriptor (`models:models`, `u=rwX,g=rX,o=`), and
    only then is every file checked by sha256: a trainer can no longer open the export for writing
-   once it is store-owned. Residual risk: a write descriptor a trainer process already held open
-   survives the ownership change, so bytes can still change after the check; the vLLM unit's
-   `ExecStartPre` sha256 check is the last gate. An export becomes served bytes only once it is
+   once it is store-owned. A write descriptor a trainer process already held open would survive
+   the ownership change, so, with the directories closed, the module first looks in `/proc` for any
+   process holding a listed file open for writing (or a writable shared mapping of it), waits up to
+   `model_store_export_quiesce_wait_s` for it to let go, and otherwise fails naming the holders
+   with nothing taken: an export is taken only after the trainer processes have stopped (read-only
+   holders, an engine serving it, do not count). The vLLM unit's `ExecStartPre` sha256 check
+   stays as the last gate. An export becomes served bytes only once it is
    store-owned and matches; one that fails stays store-owned, and the operator removes it;
 6. writes each entry's `sha256sum` listing to `manifests/listings/<id>.sha256`, the file every vLLM
    unit checks before it starts.

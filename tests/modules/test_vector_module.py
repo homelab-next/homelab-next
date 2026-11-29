@@ -274,7 +274,7 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
 def render_config(**over) -> dict:
     v = ld.load_yaml(ROLE / "defaults" / "main.yml")
     v.update(ld.load_yaml(ROLE / "vars" / "main.yml"))
-    v.update(vector_siem_syslog_host="192.0.2." "50", vector_s3_endpoint="http://192.0.2." "60:3900",
+    v.update(vector_allowed_cidrs=[f"{GUEST_ADDR}/32"], vector_siem_syslog_host="192.0.2." "50", vector_s3_endpoint="http://192.0.2." "60:3900",
              vector_s3_region="region-a", vector_s3_bucket="staging-bucket", **over)  # fmt: skip
     env = sandbox.SandboxedEnvironment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
     env.filters["to_json"] = lambda x: __import__("json").dumps(x)
@@ -306,10 +306,13 @@ def test_every_input_is_stamped_from_constants_and_source_set_fields_only():
     assert cfg["sources"]["from_sidecar"]["path"].startswith("/run/")
 
 
-def test_the_raw_syslog_goes_on_unchanged_to_the_managers_input():
+def test_the_raw_syslog_goes_on_unchanged_to_the_managers_input_from_allowed_senders_only():
     cfg = render_config()
-    assert cfg["sinks"]["siem_syslog"]["inputs"] == ["raw_syslog"]
+    assert cfg["sinks"]["siem_syslog"]["inputs"] == ["raw_syslog_allowed"]
     assert cfg["transforms"]["raw_syslog"]["inputs"] == ["syslog_udp", "syslog_tls"]
+    gate = cfg["transforms"]["raw_syslog_allowed"]
+    assert gate["type"] == "filter" and gate["inputs"] == ["raw_syslog"]
+    assert gate["condition"].strip() == f'ip_cidr_contains!(["{GUEST_ADDR}/32"], string!(.host))'
     assert cfg["sinks"]["siem_syslog"]["address"] == f"{MANAGER_ADDR}:5514"
     assert cfg["sinks"]["siem_syslog"]["encoding"] == {"codec": "text"}
     tcp = render_config(vector_siem_syslog_protocol="tcp")["sinks"]["siem_syslog"]
