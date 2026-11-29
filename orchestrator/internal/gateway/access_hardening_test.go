@@ -13,11 +13,11 @@ func TestGatewayURLPartBesideAnUnrepresentableNumberIsRefused(t *testing.T) {
 	f := newFixture(t)
 	for name, body := range map[string]string{
 		"1e999 beside the part": `{"model":"chat-b","messages":[{"role":"user","content":[{"type":"image_url",` +
-			`"image_url":{"url":"http://192.0.2.254/"},"x":1e999}]}]}`,
+			`"image_url":{"url":"http://metadata.example.invalid/"},"x":1e999}]}]}`,
 		"1e999 in another field": `{"model":"chat-b","messages":[{"role":"user","content":"x"}],"extra":[1e999,` +
 			`{"type":"image_url"}]}`,
 		"in tools": `{"model":"chat-b","messages":[{"role":"user","content":"x"}],"tools":[{"x":1e999,` +
-			`"function":{"url":"http://192.0.2.254/"}}]}`,
+			`"function":{"url":"http://metadata.example.invalid/"}}]}`,
 	} {
 		r := f.do("POST", "/v1/chat/completions", agentKey, body)
 		if _, code := r.errCode(t); r.status != 400 || code != "unsupported_parameter" {
