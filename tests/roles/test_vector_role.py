@@ -71,6 +71,7 @@ def vector_vars(tmp_path: Path, **kw) -> dict:
         "vector_runtime_labels_src": str(tables / "runtime-labels.json"),
         "vector_tlp_sources_src": str(tables / "tlp-sources.json"),
         "vector_trusted_recorders": [ROUTER_ADDR],
+        "vector_siem_syslog_allowed_senders": [ROUTER_ADDR, f"{GUEST}/32"],
         "vector_detection_ids": {"5712": "det:ssh-auth-failure-burst"},
         "vector_start": False,
         "vector_textfile_dir": "",  # the liveness timer writes outside the sandbox: tested statically
@@ -119,6 +120,11 @@ def test_main_renders_the_project_and_everything_the_sidecar_runs(first):
         cfg["sinks"]["stage"]["endpoint"] == STORE and cfg["sinks"]["stage"]["region"] == "region-a"
     )
     assert not (data / "config" / "vector.yaml.candidate").exists()
+    # the raw relay forwards only the allowed senders (a bare address is a host route)
+    assert cfg["sinks"]["siem_syslog"]["inputs"] == ["raw_syslog_allowed"]
+    allowed = cfg["transforms"]["raw_syslog_allowed"]
+    assert allowed["type"] == "filter" and allowed["inputs"] == ["raw_syslog"]
+    assert f'["{ROUTER_ADDR}/32", "{GUEST}/32"]' in allowed["condition"]
     # the label rules are the core's own files, byte for byte, and nothing else is in the layout
     for rel in yaml.safe_load((MODULE / "roles/vector/vars/main.yml").read_text())[
         "vector_lib_files"
@@ -170,6 +176,10 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"ansible_host": "pipeline.example.internal"}, {}),
         ({"vector_siem_syslog_port": 514}, {}),  # the manager's input is not the listener's port
         ({"vector_siem_syslog_protocol": "icmp"}, {}),
+        ({"vector_siem_syslog_allowed_senders": []}, {}),  # empty would relay every sender
+        ({"vector_siem_syslog_allowed_senders": ["0.0.0.0/0"]}, {}),
+        ({"vector_siem_syslog_allowed_senders": ["::/0"]}, {}),
+        ({"vector_siem_syslog_allowed_senders": ["any"]}, {}),
         ({"vector_uid": 0}, {}),
         ({"vector_data_root": "/var/lib/../etc"}, {}),
         ({"vector_siem_logs_dir": ""}, {}),

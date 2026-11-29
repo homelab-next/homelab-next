@@ -19,7 +19,7 @@ a catalog the engine itself holds read-only, which refuses every write and every
 whoever asks). A statement this gate passes can still be refused there, and must be.
 
 The scanner skips the same things :mod:`.sqlparams` does (``'...'`` literals with ``''`` escapes,
-``"..."`` identifiers, ``--`` and ``/* */`` comments), so ``:name`` placeholders are found the same
+``"..."`` identifiers, ``--`` comments, ended by CR or LF as Trino ends them, and ``/* */`` comments), so ``:name`` placeholders are found the same
 way by both.
 """
 
@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 
 from .errors import LakeError
+from .sqlparams import line_comment_end
 
 __all__ = ["MAX_SQL", "WRITE_WORDS", "QueryRefused", "select_only"]
 
@@ -71,8 +72,7 @@ def _skeleton(sql: str) -> str:
             out.append(" " * (j + 1 - i))
             i = j + 1
         elif sql.startswith("--", i):
-            j = sql.find("\n", i)
-            end = n if j < 0 else j
+            end = line_comment_end(sql, i)
             out.append(" " * (end - i))
             i = end
         elif sql.startswith("/*", i):

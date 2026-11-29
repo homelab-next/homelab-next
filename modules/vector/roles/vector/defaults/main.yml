@@ -36,6 +36,11 @@ vector_siem_archives_file: archives/archives.json
 vector_siem_syslog_host: "{{ vector_bind }}"
 vector_siem_syslog_port: 5514
 vector_siem_syslog_protocol: udp
+# the sources whose raw syslog goes on to the manager: addresses or CIDRs of the senders trusted to
+# be the router or a guest's forwarder. The manager sees every forwarded line as the aggregator's,
+# so a line from any other peer would carry the aggregator's trust: it is dropped before the relay
+# (the sidecar's own path, which records the true peer, still takes it). Empty is refused.
+vector_siem_syslog_allowed_senders: []
 # the rendered tables (controller files: hnx guests render --target runtime-labels, hnx modules
 # render): copied to the guest, and the sidecar reloads a changed file without a restart
 vector_runtime_labels_src: ""
