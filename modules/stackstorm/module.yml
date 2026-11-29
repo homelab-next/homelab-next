@@ -47,6 +47,10 @@ credentials:
     identity: password
     holder: provider
     purpose: the message bus user's password, given to RabbitMQ at its first start and to every StackStorm service
+  - secret: secret:stackstorm/redis-password
+    identity: password
+    holder: provider
+    purpose: the coordination cache's password (Redis requirepass), given to Redis at start and to every StackStorm service in st2.user.conf
   - secret: secret:stackstorm/datastore-key
     identity: private-key
     holder: provider
