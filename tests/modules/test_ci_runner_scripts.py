@@ -529,6 +529,7 @@ PULL = {
 
 def _hook(tmp_path, env, head=POOL_REPO, payload=None):
     import os
+
     from tests.suite_policy import require_tool
 
     bash = require_tool("bash")
