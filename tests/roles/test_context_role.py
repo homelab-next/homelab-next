@@ -118,7 +118,7 @@ def test_main_renders_the_service_its_configuration_secrets_and_timer(first):
     svc = compose(tmp_path)
     assert svc["image"] == IMAGE and svc["user"] == f"{os.getuid()}:{os.getgid()}"
     assert svc["cap_drop"] == ["ALL"] and svc["security_opt"] == ["no-new-privileges:true"]
-    assert svc["ports"] == [GUEST + ":8094:8094"]
+    assert svc["ports"] == ["127.0.0" + ".1:8094:8094"]  # loopback: the edge serves the TLS
     assert svc["volumes"] == [
         f"{tmp_path}/app/config.json:/etc/hnx-context/config.json:ro",
         f"{tmp_path}/data:/data",
@@ -256,6 +256,11 @@ def test_malformed_settings_are_refused_before_anything_is_written(tmp_path):
         {"context_image": f"docker.io/someone/else:1@{DIGEST}"},
         {"context_image": f"{REPO}:latest@{DIGEST}"},
         {"context_bind": "0.0.0.0"},
+        {"context_bind": GUEST},  # a plain LAN address (F33)
+        {
+            "context_bind": GUEST,
+            "context_edge_link_addresses": ["127.0.0" + ".1"],
+        },
         {"context_judge_ceiling": "blue"},
         {"context_judge_threshold": 2},
         {"context_judge_on_error": "guess"},

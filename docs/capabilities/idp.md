@@ -163,6 +163,7 @@ Each is a deliberately broken fake (`hnx conform run idp --target broken:<mutant
 | Mutant | Must fail | Defect |
 |---|---|---|
 | `alg-none-accepted` | `alg-none-rejected` | the token header is trusted, so alg=none disables the signature check |
+| `alg-none-accepted-when-scoped` | `alg-none-rejected` | the token header is trusted only when a scope is required (a scope fast-path) |
 | `bare-string-scopes-split-into-characters` | `scopes-are-opaque-tokens` | issue('u', 'read', ttl) grants ('r', 'e', 'a', 'd') (the reference fake did this) |
 | `bare-string-scopes-split-on-spaces` | `scopes-are-opaque-tokens` | issue accepts the OAuth string form 'read admin' for the scope list |
 | `empty-scope-is-no-scope` | `scope-enforced` | required_scope='' is read as no scope required, so any valid token passes |
