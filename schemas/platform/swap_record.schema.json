@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/swap_record/1.1",
+  "$id": "https://schemas.example.internal/homelabnext/platform/swap_record/1.2",
   "title": "Swap record",
-  "description": "The persisted state of one capability swap: the nine procedure steps, each with gates and evidence, an append-only hash-chained transition log, the route before and after the flip, and the rollback or closure outcome. Written by `hnx swap`; semantic checks (hash chain, step order) are in homelabnext.swap.record. 1.1 adds transition.state (digest of steps, route, status, rollback and closure when the transition was written, covered by the hash) and chain.alg (hmac-sha256 for a keyed chain).",
+  "description": "The persisted state of one capability swap: the nine procedure steps, each with gates and evidence, an append-only hash-chained transition log, the route before and after the flip, and the rollback or closure outcome. Written by `hnx swap`; semantic checks (hash chain, step order) are in homelabnext.swap.record. 1.1 adds transition.state (digest of steps, route, status, rollback and closure when the transition was written, covered by the hash) and chain.alg (hmac-sha256 for a keyed chain). 1.2 adds record_version 2.0, whose transition state digest also covers the plan, service, capability, adapters, swap id, creation time; 1.0 records are unchanged.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -25,7 +25,14 @@
   ],
   "properties": {
     "record_version": {
-      "const": "1.0"
+      "anyOf": [
+        {
+          "const": "1.0"
+        },
+        {
+          "const": "2.0"
+        }
+      ]
     },
     "swap_id": {
       "type": "string",

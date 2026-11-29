@@ -363,7 +363,7 @@ plan_flip(registry_doc, service, host=..., port=..., impl=..., version=...) -> F
 plan_promote(registry_doc, capability, row, switched_on, rollback_days, *, old_lab=False, why=None) -> PromotePlan ; promote_text(text, plan)
 DualWriter(primary, secondary) ; Retired(...) ; scan(roots, retired, registry=..., allow=...) -> list[Finding]
 # homelabnext.swap.record: new_record/load/save/problems/verify_evidence/dumps/head/verify_anchor (hash-chained
-#   transition log with state digests, optional HMAC key via HNX_SWAP_CHAIN_KEY; schema platform/swap_record 1.1).
+#   transition log with state digests, optional HMAC key via HNX_SWAP_CHAIN_KEY; schema platform/swap_record 1.2).
 #   homelabnext.swap.events.step_events(record, *, source=None) -> list[event] turns the transition log into homelabnext.swap.step events (schema events/swap.step 1.1).
 
 # homelabnext.parity   (core; no sub-command)
@@ -571,7 +571,7 @@ change until its ADR is accepted):
 | `platform/service` | 2.16 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
-| `platform/swap_record` | 1.1 | `schemas/platform/swap_record.schema.json` | stable |
+| `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/note` | 1.4 | `schemas/records/note.schema.json` | stable |
 | `registers/cutover_row` | 1.0 | `schemas/registers/cutover_row.schema.json` | draft |
 | `registers/decision_spec` | 1.3 | `schemas/registers/decision_spec.json` | stable |
