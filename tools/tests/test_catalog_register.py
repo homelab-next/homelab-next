@@ -260,10 +260,12 @@ def test_protection_can_only_be_set_to_true(cat):
 
 
 def test_a_redirect_is_not_followed_so_a_token_never_travels(cat):
-    assert any(
-        isinstance(h, cr._NoRedirect) for h in cr.Catalog(f"http://{LOOPBACK}:1").opener.handlers
-    )
-    assert cr._NoRedirect().redirect_request(None, None, 302, "", {}, "http://elsewhere") is None
+    # the no-redirect handler now lives in the shared credential opener (homelabnext._http)
+    from homelabnext import _http
+
+    handlers = cr.Catalog(f"http://{LOOPBACK}:1").opener.handlers
+    assert any(isinstance(h, _http._NoRedirect) for h in handlers)
+    assert _http._NoRedirect().redirect_request(None, None, 302, "", {}, "http://elsewhere") is None
 
 
 # ----------------------------------------------------------------------------- plan and register

@@ -115,7 +115,7 @@ def test_a_symlinked_work_directory_is_refused(orch, tmp_path):
 def test_run_and_restart_refuse_an_untrusted_work_directory(orch, tmp_path, capsys):
     d = tmp_path / "w"
     d.mkdir()
-    os.chmod(d, 0o777)
+    os.chmod(d, 0o770)
     assert orch.cmd_restart(d) == 2
     if orch.linux_only() is None:
         assert orch.cmd_run(Path("/bin/true"), d, [], False, None) == 2
