@@ -12,6 +12,7 @@ NAMES only, so a value can never reach the audit.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,6 +87,8 @@ class Hypervisor(Protocol):
     def volumes(self, vmid: int) -> list[str]: ...
     def backup_jobs(self) -> list[dict[str, Any]]: ...  # {"id": str, "vmids": [int]}
     def ha_resources(self) -> list[str]: ...  # e.g. "vm:180"
+    def mappings(self) -> list[dict[str, Any]]: ...  # {"id","kind","description","users":[vmid]}
+    def snippets(self) -> list[str]: ...  # cloud-init snippet file names
 
 
 class _Section:
@@ -97,6 +100,10 @@ class _Section:
     def _get(self, key: str) -> Any:
         if "unreachable" in self.data:
             raise Unreachable(str(self.data["unreachable"]))
+        # an exporter that could not collect ONE key says so here (the rest stays usable)
+        gaps = self.data.get("unmeasured")
+        if isinstance(gaps, dict) and key in gaps:
+            raise Unreachable(f"{key}: {gaps[key]}")
         if key not in self.data:
             # a present section without its key (a mistyped key, an exporter that changed
             # shape) was not measured: SKIP, never an empty list that reads as CLEAN
@@ -113,14 +120,27 @@ class SnapshotHypervisor(_Section):
         return [f for f in self._get("firewall_files") if Path(f).stem == str(vmid)]
 
     def volumes(self, vmid: int) -> list[str]:
-        tag = f"vm-{vmid}-"
-        return [v for v in self._get("volumes") if tag in v or f"subvol-{vmid}-" in v]
+        """Volume ids and ZFS names belonging to ``vmid``: its disks (``vm-N-``, ``subvol-N-``)
+        and its backups (``vzdump-qemu-N-``, PBS ``backup/vm/N/``)."""
+        own = re.compile(
+            rf"(vm-{vmid}-|subvol-{vmid}-|vzdump-(qemu|lxc)-{vmid}-|backup/(vm|ct)/{vmid}/)"
+        )
+        return [v for v in self._get("volumes") if own.search(v)]
+
+    def all_volumes(self) -> list[str]:
+        return list(self._get("volumes"))
 
     def backup_jobs(self) -> list[dict[str, Any]]:
         return list(self._get("backup_jobs"))
 
     def ha_resources(self) -> list[str]:
         return list(self._get("ha"))
+
+    def mappings(self) -> list[dict[str, Any]]:
+        return [m for m in self._get("mappings") if isinstance(m, dict)]
+
+    def snippets(self) -> list[str]:
+        return [str(x) for x in self._get("snippets")]
 
 
 class SnapshotList(_Section):
@@ -144,6 +164,7 @@ class Adapters:
     monitoring: SnapshotList | None = None  # scrape/probe targets
     secrets: SnapshotList | None = None  # secret NAMES
     dns: SnapshotList | None = None
+    edr: SnapshotList | None = None  # endpoint-agent (EDR) client roster
     proxy: SnapshotList | None = None
     dhcp: SnapshotList | None = None
     claimed: set[str] = field(default_factory=set)  # paths already reported by a dedicated plane
@@ -166,6 +187,7 @@ class Adapters:
             monitoring=lst("monitoring", "targets"),
             secrets=lst("secrets", "names"),
             dns=lst("dns", "records"),
+            edr=lst("edr", "clients"),
             proxy=lst("proxy", "routes"),
             dhcp=lst("dhcp", "reservations"),
             known_guests=frozenset(guests),

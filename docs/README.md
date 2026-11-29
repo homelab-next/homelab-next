@@ -49,7 +49,7 @@ generated and checked the same way.
 - [Broker service](broker.md) ([[broker]]): <!-- hnx:gen:summary:broker.md -->The broker service: named actions decided allow, deny or needs-approval, lanes, exec handlers, approvals, state, Code Mode tokens, running it and its MCP tools.<!-- /hnx:gen -->
 - [Scope guard](scope.md) ([[scope]]): <!-- hnx:gen:summary:scope.md -->The scope guard writer tools call before writing about a target, so throwaway or scratch targets are skipped: policy as data, resolution then decision.<!-- /hnx:gen -->
 - [Customization](customization.md) ([[customization]]): <!-- hnx:gen:summary:customization.md -->Customizations: first-class records of lab or vendor deviations with an owner, reason and review date, their file, links, conflicts, lifecycle and upstreaming.<!-- /hnx:gen -->
-- [Decommission audit](decommission.md) ([[decommission]]): <!-- hnx:gen:summary:decommission.md -->The read-only decommission audit: hnx decommission check, its statuses, the planes it inspects, adapters and fakes, and a positive control.<!-- /hnx:gen -->
+- [Decommission audit](decommission.md) ([[decommission]]): <!-- hnx:gen:summary:decommission.md -->The read-only decommission audit: hnx decommission check, its statuses, the planes, adapters and fakes, the snapshot exporter, and a positive control.<!-- /hnx:gen -->
 
 ## Decisions, status and scripts
 

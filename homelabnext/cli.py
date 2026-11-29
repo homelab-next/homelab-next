@@ -211,7 +211,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.conform.cli").main(a),
     ),
     "decommission": (
-        "per-guest teardown audit: check|plan NAME (read-only, all planes)",
+        "per-guest teardown audit: check|plan NAME, snapshot (live state export) (read-only, all planes)",
         lambda a: importlib.import_module("homelabnext.decommission.cli").main(a),
     ),
     "cutover": (

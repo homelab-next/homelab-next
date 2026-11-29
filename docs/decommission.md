@@ -1,6 +1,6 @@
 ---
-summary: 'The read-only decommission audit: hnx decommission check, its statuses, the planes it inspects, adapters and fakes, and a positive control.'
-summary_of: outline:sha256:faeb417c12770f09
+summary: 'The read-only decommission audit: hnx decommission check, its statuses, the planes, adapters and fakes, the snapshot exporter, and a positive control.'
+summary_of: outline:sha256:625cee1f0c20a42d
 ---
 # Decommission audit
 
@@ -39,10 +39,13 @@ A plane is a function `(Target, Adapters) -> Result` registered with `@plane("na
 | `playbooks` | plays targeting the host, `import_playbook` chain, broken imports | source tree |
 | `iac` | IaC definitions by name; a vmid now owned by another resource is `INFO`, so never delete by id alone | source tree |
 | `live-refs` | any other mention; live config is a remnant, comments and narrative docs are `REVIEW` | source tree |
-| `hv-config`, `hv-firewall`, `hv-volumes`, `hv-backup`, `hv-ha` | guest config, per-guest firewall file, disks and volumes, backup-job and HA membership | hypervisor adapter |
+| `hv-config`, `hv-firewall`, `hv-volumes`, `hv-backup`, `hv-ha` | guest config, per-guest firewall file, disks, backups and volumes, backup-job (listed vmids, or an `all` job not excluding it) and HA membership. `hv-volumes` also flags a volume whose **name** carries the guest name (a renamed keep-for-a-week disk such as `retired-<name>-disk0` is still a remnant until destroyed) | hypervisor adapter |
+| `hv-mapping` | PCI/USB resource mappings: REMNANT when the target was the only user or the description/id names it; a mapping no VM uses is `INFO` ("orphaned mapping"), never a failure alone | hypervisor adapter |
+| `hv-snippets` | cloud-init snippet files whose name carries the guest name (`<name>-user-data.yaml`; a numbered sibling or a longer known guest's file is not a hit, the latter is `AMBIGUOUS`) | hypervisor adapter |
+| `edr-roster` | endpoint-agent (EDR) server clients whose hostname is the guest | `edr` section |
 | `siem-roster`, `monitoring` | telemetry agent roster, scrape/probe targets | adapters |
 | `secret-names` | secret-store variable **names** only; values are never requested | adapter |
-| `dns`, `proxy`, `dhcp` | records and aliases, edge routes, reservations | adapters |
+| `dns`, `proxy`, `dhcp` | records and aliases, edge routes, reservations. `dns` also reads structured records (`{zone,name,type,rdata}`): A/AAAA/CNAME whose name or rdata matches the name, an IP or an alias | adapters |
 
 Word-bounded matching: `app-core` does not match `app-core-2` or `x.app-core`. `secret-names`
 compares names with `-` and `.` folded to `_`: `app-core` (or an `--alias`) matches `app_core`
@@ -73,6 +76,41 @@ source could not be reached, and a section without the key its plane reads (a mi
 `"record"` for `"records"`) was not measured; all three give `SKIP`, never `CLEAN`. Several
 `--root` trees are read side by side, each path prefixed with its root's name, so two trees'
 `playbooks/site.yml` are both scanned. A live adapter implements the same few methods.
+
+## The snapshot exporter
+
+```
+hnx decommission snapshot --pve-host ansible@192.0.2.10 \
+    [--siem ansible@192.0.2.20 --siem-container wazuh-manager] \
+    [--dns-api http://192.0.2.53:5380 [--dns-user admin] --dns-password-env DNS_PW] \
+    [--edr ansible@192.0.2.30 --edr-container edr-server --edr-binary edrd \
+       --edr-api-config /config/api.yaml] --out state.json
+```
+
+The exporter is the one part of the audit that may use `ssh` (a subprocess) and one HTTPS call;
+the planes still never do. It is read-only by construction: every remote command must match a
+fixed allowlist (`READ_ONLY` in `homelabnext/decommission/export.py`) or it is refused unsent,
+and the DNS password is read from the named environment variable (never argv, never written to
+the snapshot; the API session is logged out afterwards).
+
+| Section | Collected with |
+|---|---|
+| `hypervisor.guest_configs`, `guests` | `qm list` + `qm config N`, `pct list` + `pct config N` |
+| `hypervisor.firewall_files` | `ls /etc/pve/firewall` (`*.fw` names) |
+| `hypervisor.volumes` | `zfs list -H -o name`, plus `pvesm list` for every active storage |
+| `hypervisor.backup_jobs` | `/etc/pve/jobs.cfg` (`vmid` lists, `all`/`exclude`) |
+| `hypervisor.ha` | `ha-manager config` |
+| `hypervisor.mappings` | `/etc/pve/mapping/{pci,usb}.cfg` ids, descriptions, and the VMs whose config says `mapping=<id>` |
+| `hypervisor.snippets` | `ls /var/lib/vz/snippets` |
+| `siem.agents` | `docker exec <container> agent_control -l` (id, name, ip, status); an empty roster is unmeasured |
+| `dns.records` | Technitium `zones/list` then `zones/records/get?listZone=true` for each zone |
+| `edr.clients` | `<edr cli> --api_config ... query "SELECT client_id, os_info.hostname ... FROM clients()"` |
+
+Anything that could not be collected is recorded as unmeasured, so its plane is `SKIP`: one
+failed hypervisor key goes under `hypervisor.unmeasured` (`{key: why}`) and the rest stay usable;
+a whole section is `{"unreachable": why}`. The EDR server without an API client config is
+unmeasured: the server-config `query` against a live datastore returned an empty answer on
+2026-11-29, and an empty answer must never read as clean.
 
 ## Positive control
 
