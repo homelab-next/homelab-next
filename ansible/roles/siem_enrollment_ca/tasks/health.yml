@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing for siem_enrollment_ca to do in the health hook (main publishes the CA; the agent role owns the rest)
+  ansible.builtin.debug:
+    msg: siem_enrollment_ca has nothing to health
+  tags: [health]

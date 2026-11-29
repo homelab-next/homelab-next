@@ -100,6 +100,10 @@ def authorize(
     return Decision(True, user=user)
 
 
+READ_CHUNK_BYTES = 64 * 1024
+MAX_READ_BYTES = 16 * 1024 * 1024  # a view never reads more than this from the end of the log
+
+
 class AccessLog:
     """Append-only JSONL of private-tier views: ``{"at", "user", "view", "session", "event"}``,
     plus, for the Approvals page's decisions, ``request``, ``decision``, ``outcome`` and
@@ -138,17 +142,32 @@ class AccessLog:
         return entry
 
     def entries(self, limit: int = 500) -> list[Mapping[str, Any]]:
-        """The newest ``limit`` entries, newest first (a corrupt line is skipped, not fatal)."""
+        """The newest ``limit`` entries, newest first (a corrupt line is skipped, not fatal).  The
+        file is read from its end in bounded chunks, so a log grown by refused requests is never
+        loaded whole."""
+        out: list[Mapping[str, Any]] = []
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            fh = self.path.open("rb")
         except FileNotFoundError:
-            return []
-        out = []
-        for line in reversed(lines):
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                continue
-            if len(out) >= limit:
-                break
-        return out
+            return out
+        with fh:
+            pos = fh.seek(0, os.SEEK_END)
+            tail = b""
+            read = 0
+            while pos > 0 and len(out) < limit and read < MAX_READ_BYTES:
+                step = min(READ_CHUNK_BYTES, pos)
+                pos -= step
+                fh.seek(pos)
+                tail = fh.read(step) + tail
+                read += step
+                lines = tail.split(b"\n")
+                tail = lines[0] if pos > 0 else b""  # the first piece may be cut: keep it for later
+                complete = lines[1:] if pos > 0 else lines
+                for raw in reversed(complete):
+                    try:
+                        out.append(json.loads(raw.decode("utf-8")))
+                    except ValueError:
+                        continue
+                    if len(out) >= limit:
+                        break
+        return out[:limit]

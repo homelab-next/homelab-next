@@ -481,6 +481,7 @@ def make_server(
     maps: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
+    max_per_client: int | None = None,
     tls: TLSSettings | None = None,
     plain_http: bool = False,
 ) -> ThreadingHTTPServer:
@@ -751,8 +752,9 @@ def make_server(
         (host, port),
         Handler,
         max_connections=max_connections,
+        max_per_client=max_per_client,
         tls=tls,
-        # over TLS a whole connection is bounded too: a peer that handshakes and then trickles
-        # cannot hold a slot past the deadline (plain HTTP keeps its per-read timeout only)
-        deadline_s=CONNECTION_DEADLINE_S if tls is not None else None,
+        # a whole connection is bounded, plain HTTP too: a peer that sends one byte per read
+        # timeout (or handshakes and then trickles) cannot hold a slot past the deadline
+        deadline_s=CONNECTION_DEADLINE_S,
     )

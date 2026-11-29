@@ -15,9 +15,11 @@ import yaml
 from homelabnext import cli as hnx
 from homelabnext.compute import ComputeError, load_fleet, open_site, render, site_flows
 from homelabnext.compute.gen.tailscale_acl import PROBE_PORTS, policy
-from homelabnext.compute.zones import site_deploy
+from homelabnext.compute.model import HostException
+from homelabnext.compute.zones import exceptions_from_site, read_site, site_deploy
 from homelabnext.generators.safe import UnsafeValueError
 from homelabnext.network import validate
+from homelabnext.network.loader import load_registry
 from homelabnext.registry import model as regmodel
 from homelabnext.tailnet import deploy_problems
 
@@ -248,3 +250,86 @@ def test_guests_render_refuses_a_bad_declaration(tmp_path, capsys):
     assert hnx.main([*args, "--out", str(tmp_path / "o")]) != 0
     assert "tailnet.deploy.zones" in capsys.readouterr().err
     assert not (tmp_path / "o" / "tailscale-policy.hujson").exists()
+
+
+# --- the grants hold the tailnet to the whole IR (service exceptions, inbound_allow) ---
+SRC = ["tag:zone-mgmt"]
+
+
+def _fleet(**kw):
+    zones, domain = open_site(SITE_FLOWS)
+    return load_fleet(FLEET, zones, domain=domain, flows=site_flows(SITE_FLOWS), **kw)
+
+
+def _mgmt_to_edge(fleet) -> list[dict]:
+    return [
+        a
+        for a in policy(fleet)["acls"]
+        if a.get("src") == SRC and a["dst"][0].startswith("tag:zone-edge")
+    ]
+
+
+def test_without_exceptions_the_grant_is_the_flow_and_the_guests_policy():
+    # the site allows mgmt -> edge tcp 22,443 and icmp; edge-core's inbound_allow admits 443 from
+    # anyone, 22 from mgmt and no icmp
+    assert _mgmt_to_edge(_fleet()) == [
+        {"action": "accept", "src": SRC, "proto": "tcp", "dst": ["tag:zone-edge:22,443"]}
+    ]
+
+
+def test_a_deny_exception_to_a_guest_removes_its_ports_from_the_zone_grant():
+    deny = HostException("deny", "mgmt", "203.0.113.10", "tcp", (22,))
+    got = _mgmt_to_edge(replace(_fleet(), exceptions=(deny,)))
+    assert got == [{"action": "accept", "src": SRC, "proto": "tcp", "dst": ["tag:zone-edge:443"]}]
+
+
+def test_a_deny_without_ports_removes_the_protocol_and_an_allow_adds_nothing():
+    fleet = _fleet()
+    whole = HostException("deny", "mgmt", "203.0.113.10", "any")
+    assert _mgmt_to_edge(replace(fleet, exceptions=(whole,))) == []
+    allow = HostException("allow", "mgmt", "203.0.113.10", "tcp", (8080,))
+    assert _mgmt_to_edge(replace(fleet, exceptions=(allow,))) == _mgmt_to_edge(fleet)
+    other_zone = HostException("deny", "data", "203.0.113.10", "any")
+    assert _mgmt_to_edge(replace(fleet, exceptions=(other_zone,))) == _mgmt_to_edge(fleet)
+
+
+def test_a_guest_that_does_not_admit_the_source_zone_gets_no_grant():
+    fleet = _fleet()
+    edge = next(g for g in fleet.guests if g.name == "edge-core")
+    raw = copy.deepcopy(dict(edge.raw))
+    raw["firewall_rules"]["inbound_allow"] = [
+        {"name": "ssh-data", "proto": "tcp", "ports": "22", "source": "zone:data"}
+    ]
+    narrowed = replace(
+        fleet, guests=tuple(replace(g, raw=raw) if g is edge else g for g in fleet.guests)
+    )
+    assert _mgmt_to_edge(narrowed) == []
+
+
+def test_a_port_range_and_a_cidr_source_are_read_from_inbound_allow():
+    fleet = _fleet()
+    edge = next(g for g in fleet.guests if g.name == "edge-core")
+    raw = copy.deepcopy(dict(edge.raw))
+    raw["firewall_rules"]["inbound_allow"] = [
+        {"name": "wide", "proto": "tcp", "ports": "20:30", "source": "192.0.2.0/24"}
+    ]
+    narrowed = replace(
+        fleet, guests=tuple(replace(g, raw=raw) if g is edge else g for g in fleet.guests)
+    )
+    assert _mgmt_to_edge(narrowed) == [
+        {"action": "accept", "src": SRC, "proto": "tcp", "dst": ["tag:zone-edge:22"]}
+    ]
+
+
+@pytest.mark.parametrize("ports,want", [([9443], (9443,)), (None, (9443,))])
+def test_the_site_exceptions_resolve_through_the_registry_to_a_host_address(ports, want):
+    doc = copy.deepcopy(dict(read_site(REPO / "examples" / "minimal" / "site.yml")))
+    exc = {"from": "zone:edge", "to": "svc:idp", "action": "deny"}
+    if ports:
+        exc["ports"] = ports
+    doc["firewall"]["service_exceptions"] = [exc]
+    reg = load_registry(REPO / "examples" / "minimal" / "services.yml")
+    assert exceptions_from_site(doc, reg) == (
+        HostException("deny", "edge", "192.0.2.6", "tcp", want),
+    )
+    assert exceptions_from_site(doc, None) == ()

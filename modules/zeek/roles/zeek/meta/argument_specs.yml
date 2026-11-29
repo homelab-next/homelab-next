@@ -18,12 +18,12 @@ argument_specs:
         default: docker.io/zeek/zeek:8.0.8@sha256:cc06c95fa3214786f576aff720e91455160864fbc4ad855a348fa831c63f1653
       zeek_script_packages: &id004
         type: list
-        description: Packages built into the local image, [{name, version}], each pinned to a release tag or commit.
+        description: Packages built into the local image, [{name, version}], each pinned to a full 40-hex commit.
         default:
         - name: zeek/corelight/hassh
-          version: v1.0.1
+          version: 8280c8d1c70b6b8a419e9733230740e395d744fb
         - name: zeek/foxio/ja4
-          version: v0.18.8
+          version: 3ecddb5f1d0b92210535171a62901bf3d596c7b8
         - name: zeek/salesforce/ja3
           version: 502cc6395811c54743b0561419d61900a6df3ff7
         - name: zeek/mitre-attack/bzar

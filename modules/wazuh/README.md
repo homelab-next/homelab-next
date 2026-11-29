@@ -31,6 +31,16 @@ agent is created. Re-enrolment after the manager lost its keys is a deadlock the
 (LL-113): the module's restore brings the keys back (`manager-state.tar`), so restore before
 re-enrolling anyone. Agents of this release (4.14.9) and older may connect; a newer agent may not.
 
+**The agent verifies the manager.** The enrolment service presents a certificate the role issues once
+(create-only, under `certs/enrollment.pem`) from the stack's private CA, carrying the names in
+`wazuh_enrollment_cert_names` (the guest's address by default; add the manager's DNS name when agents
+enrol by name; a change reissues it and restarts the manager). The siem-agent control and `agent_rehome`
+enrol with `WAZUH_REGISTRATION_CA` / `agent-auth -v`, so the shared password is sent only to a manager
+whose certificate chains to the CA. The CA is **public** (`certs/root-ca.pem` of the data root); it
+reaches the agents as the secret `secret:siem/enrollment-ca` (the control's
+`wazuh_agent_enrollment_ca_ref`): store it once, e.g. `bao kv put secret/siem/enrollment-ca value=@root-ca.pem`.
+An agent already enrolled keeps its key (the CA matters at enrolment and re-home).
+
 **Secrets (by name; values are the site's, in OpenBao).** `secret:wazuh/enrollment-password`
 (consumers: every agent), `secret:wazuh/indexer-admin-password`, `secret:wazuh/dashboard-password`,
 `secret:wazuh/api-password`, and, only with the alert integration on,

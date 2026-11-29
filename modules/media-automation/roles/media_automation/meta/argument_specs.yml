@@ -52,6 +52,15 @@ argument_specs:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
         default: '{{ ansible_host }}'
+      media_automation_ui_bind:
+        type: str
+        description: 'The address the Tdarr and NZBGet web interfaces publish on: loopback by default (the edge forwards to them behind its forward auth); a non-loopback address must be named in the edge link addresses.'
+        default: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      media_automation_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the Tdarr and NZBGet interfaces on (an overlay address); a plain LAN address is refused.
+        default: []
       media_automation_sonarr_port:
         type: int
         description: Host port of the sonarr web interface.
@@ -84,10 +93,6 @@ argument_specs:
         type: int
         description: Host port of the tdarr web interface.
         default: 8265
-      media_automation_tdarr_server_port:
-        type: int
-        description: Host port of the transcode server's node endpoint.
-        default: 8266
       media_automation_dir:
         type: path
         description: The compose project directory (also the helpers and the secret files).
@@ -292,6 +297,15 @@ argument_specs:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
         default: '{{ ansible_host }}'
+      media_automation_ui_bind:
+        type: str
+        description: 'The address the Tdarr and NZBGet web interfaces publish on: loopback by default (the edge forwards to them behind its forward auth); a non-loopback address must be named in the edge link addresses.'
+        default: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      media_automation_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the Tdarr and NZBGet interfaces on (an overlay address); a plain LAN address is refused.
+        default: []
       media_automation_sonarr_port:
         type: int
         description: Host port of the sonarr web interface.
@@ -324,10 +338,6 @@ argument_specs:
         type: int
         description: Host port of the tdarr web interface.
         default: 8265
-      media_automation_tdarr_server_port:
-        type: int
-        description: Host port of the transcode server's node endpoint.
-        default: 8266
       media_automation_dir:
         type: path
         description: The compose project directory (also the helpers and the secret files).
@@ -532,6 +542,15 @@ argument_specs:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
         default: '{{ ansible_host }}'
+      media_automation_ui_bind:
+        type: str
+        description: 'The address the Tdarr and NZBGet web interfaces publish on: loopback by default (the edge forwards to them behind its forward auth); a non-loopback address must be named in the edge link addresses.'
+        default: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      media_automation_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the Tdarr and NZBGet interfaces on (an overlay address); a plain LAN address is refused.
+        default: []
       media_automation_sonarr_port:
         type: int
         description: Host port of the sonarr web interface.
@@ -564,10 +583,6 @@ argument_specs:
         type: int
         description: Host port of the tdarr web interface.
         default: 8265
-      media_automation_tdarr_server_port:
-        type: int
-        description: Host port of the transcode server's node endpoint.
-        default: 8266
       media_automation_dir:
         type: path
         description: The compose project directory (also the helpers and the secret files).
@@ -772,6 +787,15 @@ argument_specs:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
         default: '{{ ansible_host }}'
+      media_automation_ui_bind:
+        type: str
+        description: 'The address the Tdarr and NZBGet web interfaces publish on: loopback by default (the edge forwards to them behind its forward auth); a non-loopback address must be named in the edge link addresses.'
+        default: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      media_automation_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the Tdarr and NZBGet interfaces on (an overlay address); a plain LAN address is refused.
+        default: []
       media_automation_sonarr_port:
         type: int
         description: Host port of the sonarr web interface.
@@ -804,10 +828,6 @@ argument_specs:
         type: int
         description: Host port of the tdarr web interface.
         default: 8265
-      media_automation_tdarr_server_port:
-        type: int
-        description: Host port of the transcode server's node endpoint.
-        default: 8266
       media_automation_dir:
         type: path
         description: The compose project directory (also the helpers and the secret files).
@@ -1012,6 +1032,15 @@ argument_specs:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
         default: '{{ ansible_host }}'
+      media_automation_ui_bind:
+        type: str
+        description: 'The address the Tdarr and NZBGet web interfaces publish on: loopback by default (the edge forwards to them behind its forward auth); a non-loopback address must be named in the edge link addresses.'
+        default: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      media_automation_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the Tdarr and NZBGet interfaces on (an overlay address); a plain LAN address is refused.
+        default: []
       media_automation_sonarr_port:
         type: int
         description: Host port of the sonarr web interface.
@@ -1044,10 +1073,6 @@ argument_specs:
         type: int
         description: Host port of the tdarr web interface.
         default: 8265
-      media_automation_tdarr_server_port:
-        type: int
-        description: Host port of the transcode server's node endpoint.
-        default: 8266
       media_automation_dir:
         type: path
         description: The compose project directory (also the helpers and the secret files).
@@ -1252,6 +1277,15 @@ argument_specs:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
         default: '{{ ansible_host }}'
+      media_automation_ui_bind:
+        type: str
+        description: 'The address the Tdarr and NZBGet web interfaces publish on: loopback by default (the edge forwards to them behind its forward auth); a non-loopback address must be named in the edge link addresses.'
+        default: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      media_automation_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the Tdarr and NZBGet interfaces on (an overlay address); a plain LAN address is refused.
+        default: []
       media_automation_sonarr_port:
         type: int
         description: Host port of the sonarr web interface.
@@ -1284,10 +1318,6 @@ argument_specs:
         type: int
         description: Host port of the tdarr web interface.
         default: 8265
-      media_automation_tdarr_server_port:
-        type: int
-        description: Host port of the transcode server's node endpoint.
-        default: 8266
       media_automation_dir:
         type: path
         description: The compose project directory (also the helpers and the secret files).
@@ -1496,6 +1526,15 @@ argument_specs:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
         default: '{{ ansible_host }}'
+      media_automation_ui_bind:
+        type: str
+        description: 'The address the Tdarr and NZBGet web interfaces publish on: loopback by default (the edge forwards to them behind its forward auth); a non-loopback address must be named in the edge link addresses.'
+        default: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      media_automation_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the Tdarr and NZBGet interfaces on (an overlay address); a plain LAN address is refused.
+        default: []
       media_automation_sonarr_port:
         type: int
         description: Host port of the sonarr web interface.
@@ -1528,10 +1567,6 @@ argument_specs:
         type: int
         description: Host port of the tdarr web interface.
         default: 8265
-      media_automation_tdarr_server_port:
-        type: int
-        description: Host port of the transcode server's node endpoint.
-        default: 8266
       media_automation_dir:
         type: path
         description: The compose project directory (also the helpers and the secret files).
@@ -1736,6 +1771,15 @@ argument_specs:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
         default: '{{ ansible_host }}'
+      media_automation_ui_bind:
+        type: str
+        description: 'The address the Tdarr and NZBGet web interfaces publish on: loopback by default (the edge forwards to them behind its forward auth); a non-loopback address must be named in the edge link addresses.'
+        default: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      media_automation_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the Tdarr and NZBGet interfaces on (an overlay address); a plain LAN address is refused.
+        default: []
       media_automation_sonarr_port:
         type: int
         description: Host port of the sonarr web interface.
@@ -1768,10 +1812,6 @@ argument_specs:
         type: int
         description: Host port of the tdarr web interface.
         default: 8265
-      media_automation_tdarr_server_port:
-        type: int
-        description: Host port of the transcode server's node endpoint.
-        default: 8266
       media_automation_dir:
         type: path
         description: The compose project directory (also the helpers and the secret files).

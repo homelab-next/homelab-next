@@ -218,7 +218,10 @@ tables are watched by their modules and by the source census.
 - Group variables: `vector_s3_region`, `vector_siem_logs_dir` (the manager's `logs` directory on the
   same guest), `vector_siem_syslog_host`/`port` (the manager's syslog input: **not** 514, which the
   listener holds), `vector_runtime_labels_src`, `vector_tlp_sources_src`, `vector_trusted_recorders`
-  (the router's address), `vector_detection_ids`, and the SIEM routes
+  (the router's address), **`vector_siem_syslog_allowed_senders`** (required: the addresses or CIDRs of the
+  peers whose raw syslog is relayed to the manager, normally the router and the UniFi gear plus the guests with
+  the log-forward control; the manager credits every relayed line to the aggregator, so a line from any other
+  peer is dropped before the relay and an empty list is refused), `vector_detection_ids`, and the SIEM routes
   (`vector_route_siem_alerts`/`archives`, the SIEM module's own datasets, to give them their declaration).
 - The guest's firewall file: 514/udp from the router and the other UniFi gear, 6514/tcp from the guests
   that can use TLS, 6000/tcp from the sensor hosts, and the object store reachable on its port.

@@ -45,7 +45,21 @@ from .config import Source
 __all__ = ["Collected", "SourceError", "collect", "safe_remove", "sync"]
 
 _ID_PART = re.compile(r"[^\s*]{1,400}\Z")
-_HEADING = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
+
+
+def _heading(text: str) -> str | None:
+    """The first ``# title`` line, found by a per-line linear scan of the first 400 lines (each cut
+    at 1,000 characters).  A fetched file is repository text: the old regex ``^#\\s+(.+?)\\s*$`` took
+    quadratic time on one ``# a`` line followed by a long whitespace run, holding the GIL."""
+    for n, line in enumerate(text.split("\n", 400)):
+        if n >= 400:
+            break
+        line = line[:1000]
+        if line[:1] == "#" and line[1:2].isspace():
+            title = line[1:].strip()
+            if title:
+                return title
+    return None
 
 
 class SourceError(Exception):
@@ -244,8 +258,7 @@ def collect(checkout: Path, source: Source) -> Collected:
             if not _ID_PART.match(rel) or len(text) > MAX_CONTENT_CHARS or not text.strip():
                 skipped += 1
                 continue
-            m = _HEADING.search(text)
-            title = m[1] if m else rel.rsplit("/", 1)[-1]
+            title = _heading(text) or rel.rsplit("/", 1)[-1]
             doc = Document(f"{source.kind}:{source.name}/{rel}", source.kind, text, title, rel)
             out.append((doc, _label(source, _carried(text))))
             continue

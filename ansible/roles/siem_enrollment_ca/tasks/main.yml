@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs privileged on a guest (the including role), so the directory and the file are root's.
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Read the manager's enrolment CA
+  ansible.builtin.set_fact:
+    siem_enrollment_ca_pem: "{{ lookup('hnx_secret', siem_enrollment_ca_ref) }}"
+  no_log: true
+
+- name: Refuse anything but a PEM certificate
+  ansible.builtin.assert:
+    that: siem_enrollment_ca_pem is match('(?s)\A\s*-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\s*\Z')
+    fail_msg: "siem_enrollment_ca: {{ siem_enrollment_ca_ref }} is not a PEM certificate (the manager's enrolment CA)"
+  no_log: true
+
+- name: Create the directory of the CA
+  ansible.builtin.file:
+    path: "{{ siem_enrollment_ca_file | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Publish the CA to the guest
+  ansible.builtin.copy:
+    content: "{{ siem_enrollment_ca_pem | trim }}\n"
+    dest: "{{ siem_enrollment_ca_file }}"
+    mode: "0644"
+
+- name: Name the file the enrolling installer verifies the manager with
+  ansible.builtin.set_fact:
+    siem_enrollment_ca_path: "{{ siem_enrollment_ca_file }}"

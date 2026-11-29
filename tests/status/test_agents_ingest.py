@@ -213,6 +213,19 @@ def test_binding_beyond_loopback_needs_allow_remote_and_hosts(tmp_path, clock):
         make_ingest_server(store, SETTINGS, allow_remote=True)
 
 
+def test_plain_http_off_loopback_needs_the_explicit_opt_in(tmp_path, clock):
+    """F28: the ingest carries sender bearer tokens and the unscreened detail tier and has no TLS;
+    off loopback it used to serve them in clear on allow_remote alone."""
+    store = ActivityStore(tmp_path / "activity.db", clock=clock)
+    kw = {"host": DOC_ADDR, "allow_remote": True, "allowed_hosts": ["ingest.lab.example"]}
+    with pytest.raises(ValueError, match="plain HTTP"):
+        make_ingest_server(store, SETTINGS, **kw)
+    # loopback behind a TLS proxy needs no opt-in (the opt-in refusal is about the bind address)
+    make_ingest_server(
+        store, SETTINGS, allow_remote=True, allowed_hosts=["ingest.lab.example"]
+    ).server_close()
+
+
 # ---------------------------------------------------------------- the sender must own the source
 OWNED = IngestSettings(
     senders=(

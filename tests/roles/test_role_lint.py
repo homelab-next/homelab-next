@@ -86,6 +86,7 @@ SHIPPED = [
     "rkhunter",
     "rsyslog_forward",
     "siem_agent_watch",
+    "siem_enrollment_ca",
     "ssh_hardening",
     "sssd_ldap",
     "status_hub",
