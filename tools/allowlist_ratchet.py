@@ -26,6 +26,8 @@ them while the debt they excuse was being paid down elsewhere.  This check count
   the file): its ``allow:`` entries;
 * ``scrub-allow-markers``: the lines carrying a leak-scan suppression marker, as
   ``tools/leak_scan.py`` reads them (its own ``SUPPRESS_RE``, its own file walk);
+* ``rl009-floating-markers``: the role-file lines carrying ``# rl009-floating: <reason>``, which
+  waives RL009's digest (never the tag) for an image that is data, such as a scanner feed;
 * ``no-raw-endpoint-markers``: the lines carrying an inline raw-endpoint allow marker
   (``homelabnext.endpoints_scan.INLINE_ALLOW``), as the raw-endpoint gate reads them (its
   own walk, ``iter_files``, and its own read, ``read_scannable``), allowlisted paths included.
@@ -190,6 +192,7 @@ class Markers:
 
     scrub_allow: int
     no_raw_endpoint: int
+    rl009_floating: int = 0
 
 
 def markers(root: Path) -> Markers:
@@ -217,7 +220,21 @@ def markers(root: Path) -> Markers:
             endpoint += sum(
                 bool(endpoints_scan.INLINE_ALLOW.search(line)) for line in text.splitlines()
             )
-    return Markers(scrub, endpoint)
+    # role_lint's floating-image waiver (RL009): a feed image may follow its channel tag with a
+    # reason on the line; the count keeps a floating image from spreading to code images unreviewed
+    import role_lint  # tools/role_lint.py: its own marker
+
+    floating = 0
+    for f in leak_scan.iter_files([str(root)]):
+        if isinstance(f, leak_scan.Skipped):
+            continue
+        rel = Path(f).resolve().relative_to(root.resolve()).as_posix()
+        if not (rel.startswith(("modules/", "ansible/")) and "/roles/" in f"/{rel}"):
+            continue  # a role file the lint reads; a test's fixture text is not a waiver
+        text = leak_scan.read_text_file(f)
+        if not isinstance(text, leak_scan.Skipped):
+            floating += sum(bool(role_lint.FLOATING.search(line)) for line in text.splitlines())
+    return Markers(scrub, endpoint, floating)
 
 
 #: the lists kept in a file of entries: each is counted and digested (its sorted entries), so an
@@ -260,6 +277,7 @@ LISTS: dict[str, Callable[[Path, Markers], int]] = {
     **{name: (lambda root, _m, read=read: len(read(root))) for name, read in ENTRY_LISTS.items()},
     "scrub-allow-markers": lambda _root, m: m.scrub_allow,
     "no-raw-endpoint-markers": lambda _root, m: m.no_raw_endpoint,
+    "rl009-floating-markers": lambda _root, m: m.rl009_floating,
 }
 
 

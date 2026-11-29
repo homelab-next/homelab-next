@@ -244,6 +244,17 @@ def test_rl009_requires_a_tag_and_a_digest(tmp_path, ref, bad):
     assert ("RL009" in rules(found)) is bad, found
 
 
+def test_rl009_floating_waiver_needs_a_reason_and_a_tag_and_never_covers_latest(tmp_path):
+    ok = 'demo_role_feed_image: "example/feed:community"  # rl009-floating: data, digests are pruned\n'
+    assert "RL009" not in rules(mutate(tmp_path, defaults=ok))
+    no_reason = 'demo_role_feed_image: "example/feed:community"  # rl009-floating:\n'
+    assert "RL009" in rules(mutate(tmp_path / "a", defaults=no_reason))
+    latest = 'demo_role_feed_image: "example/feed:latest"  # rl009-floating: data\n'
+    assert "RL009" in rules(mutate(tmp_path / "b", defaults=latest))
+    untagged = 'demo_role_feed_image: "example/feed"  # rl009-floating: data\n'
+    assert "RL009" in rules(mutate(tmp_path / "c", defaults=untagged))
+
+
 SECRET_TASK = """- name: Write the token
   ansible.builtin.copy:
     dest: /tmp/t

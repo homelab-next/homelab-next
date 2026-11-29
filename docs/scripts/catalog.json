@@ -2275,7 +2275,8 @@
       "status": "active",
       "trigger": [
         "code:homelabnext/scaffold/core.py",
-        "make:gates"
+        "make:gates",
+        "script:allowlist-ratchet"
       ]
     },
     {
