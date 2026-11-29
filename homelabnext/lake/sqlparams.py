@@ -14,7 +14,6 @@ from typing import Any
 
 from .errors import LakeError
 
-
 _EOL = re.compile(r"[\r\n]")
 
 

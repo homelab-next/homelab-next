@@ -454,9 +454,9 @@ def test_tools_in_memory(tmp_path):
 
 
 def test_a_carriage_return_does_not_end_a_comment_for_the_gate_alone():
-    """F11: Trino ends ``--`` at CR as well as LF, so text after a CR is live SQL."""
+    """F11: the engine ends ``--`` at CR as well as LF, so text after a CR is live SQL."""
     bypass = (
-        "--x\rALTER TABLE iceberg.s.t EXECUTE expire_snapshots(retention_threshold => '7d', "
+        "--x\rALTER TABLE cat.s.t EXECUTE expire_snapshots(retention_threshold => '7d', "
         "retain_last => 1) /*\nSELECT 1 */"
     )
     with pytest.raises(QueryRefused, match="only a SELECT"):

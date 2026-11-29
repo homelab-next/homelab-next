@@ -251,7 +251,9 @@ def test_reader_problems_writes_only_analyzer_tables():
 def test_no_read_only_reader_lacks_a_filter_so_table_procedures_are_refused():
     """F25: the engine refuses ALTER TABLE ... EXECUTE only on a table with a row filter, and file
     rules never see one. A read-only red reader used to have none; only a writer may."""
-    doc = _rules(_r("group:soc", "red"), _r("profile:p", "green"), _r("module:w", "red", write=True))
+    doc = _rules(
+        _r("group:soc", "red"), _r("profile:p", "green"), _r("module:w", "red", write=True)
+    )
     for rule in doc["tables"]:
         if rule.get("schema") != ".*":
             continue
