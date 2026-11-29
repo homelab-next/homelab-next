@@ -45,7 +45,8 @@ What it refuses, each with a test:
   left as it is; the tool never repoints an entry.
 
 The bearer token for a target that has authentication is read from the environment variable
-``--token-env`` names (never argv). ``--listing`` is the object store's key listing: a file of
+``--token-env`` names (never argv); it goes over https (``--ca-file`` names a private CA's bundle)
+or plain http to loopback only, and is refused otherwise. ``--listing`` is the object store's key listing: a file of
 ``aws s3 ls --recursive`` lines (date, time, size, key) or JSON lines with a ``key``; an empty one
 is refused (the check must not pass vacuously, LL-586).
 """
@@ -65,6 +66,12 @@ import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from homelabnext._http import check_plaintext, credential_opener  # noqa: E402
 
 _NAME = re.compile(r"[A-Za-z0-9_]{1,128}\Z")
 _META = re.compile(r"s3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/(.+\.metadata\.json)\Z")
@@ -184,7 +191,13 @@ def read_pointers(cat: Catalog, warehouse: str) -> list[Entry]:
 class Catalog:
     """A small Iceberg REST client that can only make the requests of ``_ALLOWED``."""
 
-    def __init__(self, base: str, token: str | None = None, timeout: float = 60.0):
+    def __init__(
+        self,
+        base: str,
+        token: str | None = None,
+        timeout: float = 60.0,
+        ca_file: str | None = None,
+    ):
         parts = urllib.parse.urlsplit(base)
         if (
             parts.scheme not in ("http", "https")
@@ -193,9 +206,12 @@ class Catalog:
             or parts.fragment
         ):
             raise ValueError(f"not a catalog URL: {base!r}")
+        # a bearer token goes over https, or plain http to loopback only (ValueError otherwise)
+        check_plaintext(base, credentials=bool(token), allow_plaintext=False)
         self.base = base.rstrip("/")
         self.token, self.timeout = token, timeout
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        # https verified (``ca_file`` for a private CA), no redirect, no proxy
+        self.opener = credential_opener(ca_file)
 
     def _call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict | None]:
         if not any(method == m and rx.match(path) for m, rx in _ALLOWED):
@@ -249,11 +265,6 @@ class Catalog:
             if w.get("name") == name:
                 return w
         raise ConnectionError(f"no warehouse {name!r} on the target (HTTP {code})")
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a, **k):  # a redirect would carry the token elsewhere
-        return None
 
 
 def inside_warehouse(wh: dict, entries: Sequence[Entry]) -> list[str]:
@@ -472,6 +483,9 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument(
         "--token-env", default=None, help="the variable holding the target's bearer token"
     )
+    p.add_argument(
+        "--ca-file", default=None, help="a CA bundle (PEM) to verify an https catalog against"
+    )
     p.add_argument("--only", action="append", default=[], metavar="NS.TABLE")
     p.add_argument("--expect-tables", type=int, default=None)
     p.add_argument(
@@ -490,7 +504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         entries = read_source(a.source_db) if a.source_db else read_pointers(
-            Catalog(a.source_url), a.source_warehouse)  # fmt: skip
+            Catalog(a.source_url, ca_file=a.ca_file), a.source_warehouse)  # fmt: skip
     except (SourceError, ConnectionError, ValueError) as exc:
         print(f"catalog_register: {exc}", file=sys.stderr)
         return 2
@@ -510,7 +524,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("catalog_register: the variable named by --token-env is not set", file=sys.stderr)
             return 2
     try:
-        cat = Catalog(a.url, token)
+        cat = Catalog(a.url, token, ca_file=a.ca_file)
         if a.command == "plan" or (a.command == "register" and not a.apply):
             rows = plan(entries, cat.warehouse(a.warehouse))
         elif a.command == "register":
@@ -521,7 +535,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "catalog_register: verify needs --reference-url and --listing", file=sys.stderr
                 )
                 return 2
-            rows = verify(cat, a.warehouse, Catalog(a.reference_url), a.reference_warehouse,
+            rows = verify(cat, a.warehouse, Catalog(a.reference_url, ca_file=a.ca_file), a.reference_warehouse,
                           entries, read_listing(a.listing))  # fmt: skip
     except SourceError as exc:
         print(f"catalog_register: {exc}", file=sys.stderr)

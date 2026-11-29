@@ -42,6 +42,7 @@ import json
 import os
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -225,7 +226,27 @@ def stop(work: Path) -> None:
         p.unlink(missing_ok=True)
 
 
+def work_problem(work: Path) -> str | None:
+    """Why an existing ``work`` cannot be trusted, or None.  The harness executes the binary and the
+    configuration it reads back from here, so the directory must be this user's own, a real
+    directory (not a link) and writable by no one else."""
+    try:
+        st = os.lstat(work)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(st.st_mode):
+        return f"{work} is not a directory"
+    if st.st_uid != os.geteuid():
+        return f"{work} is owned by uid {st.st_uid}, not by this user"
+    if st.st_mode & 0o022:
+        return f"{work} is writable by its group or by everyone (mode {st.st_mode & 0o777:03o})"
+    return None
+
+
 def cmd_restart(work: Path) -> int:
+    if (why := work_problem(work)) is not None:
+        print(f"orchestration-conformance: restart: refusing --work: {why}", file=sys.stderr)
+        return 2
     try:
         stop(work)
     except RuntimeError as exc:
@@ -248,6 +269,9 @@ def cmd_run(binary: Path, work: Path, checks: list[str], strict: bool, out: Path
         return 2
     if not work.is_absolute():
         print("orchestration-conformance: --work must be absolute", file=sys.stderr)
+        return 2
+    if (why := work_problem(work)) is not None:
+        print(f"orchestration-conformance: refusing --work: {why}", file=sys.stderr)
         return 2
     if work.exists() and any(work.iterdir()):
         print("orchestration-conformance: --work must be empty or missing", file=sys.stderr)
