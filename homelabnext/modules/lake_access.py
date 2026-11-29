@@ -13,7 +13,8 @@ the first matching rule wins and a principal no rule matches is denied:
 * ``tables``: per reader, its catalog's ``information_schema`` (metadata, which the engine
   already narrows to what the reader may see), then every table with the row filter
   :func:`homelabnext.tlp.row_filter_sql` below ``red`` (a table without a ``tlp`` column fails
-  the query, so it is not readable below ``red``) and no filter at ``red``.  A writer may insert
+  the query, so it is not readable below ``red``) and ``true`` at ``red`` (every row, any table;
+  a filter only so the engine refuses table procedures), none for a ``write`` reader.  A writer may insert
   and delete, never update: an update could rewrite a stored label.  An ``analyzer:`` reader
   with ``writes`` (ADR-0036, amending ADR-0033 decision 6) gets, before its ``.*`` rule, a rule
   per named table with ``SELECT`` and ``INSERT`` only and its own row filter: it appends its
@@ -25,9 +26,9 @@ the first matching rule wins and a principal no rule matches is denied:
 * ``procedures``: no ``CALL`` procedure for anyone.  A table procedure (``ALTER TABLE ...
   EXECUTE``) is not a procedure rule's business: file-based access control's own check allows
   one, and it is the query engine that refuses it on a table with a row filter.  Every rule
-  below ``red`` carries one, so a reader below ``red`` cannot run one; that is why an analyzer
-  with ``writes`` must be below ``red``.  A ``red`` reader's rule has no filter (an open point of
-  ADR-0033, not of this file);
+  but a ``write: true`` reader's carries one (``true`` for a read-only ``red`` reader), so only
+  a writer (the lake's own writers and maintenance accounts) can run one; that is why an
+  analyzer with ``writes`` must be below ``red``;
 * ``queries``: everyone may run queries; seeing or stopping another's is not granted;
 * ``impersonation``: nobody may act as another user.  A reader signs in to the engine as itself
   (docs/modules/tlp.md#engine-sign-in), and the row filters are keyed on the session user, so a
@@ -72,6 +73,9 @@ APPEND = ["SELECT", "INSERT"]
 #: the tables an analyzer may append to: the declared analyzer-output tables, all in the core's
 #: namespace (a new analyzer table joins this list, the schema's enum and its ADR together)
 ANALYZER_TABLES = ("novelty_finding",)
+#: the row filter of a read-only red reader: true for every row (and valid on a table with no
+#: ``tlp`` column), present only so the engine refuses table procedures for it
+READ_ALL_FILTER = "true"
 
 
 class LakeAccessError(ValueError):
@@ -156,6 +160,11 @@ def render(site: dict[str, Any]) -> dict[str, Any] | None:
             {**who, "catalog": cat, "schema": "^information_schema$", "privileges": ["SELECT"]}
         )
         predicate = tlp.row_filter_sql(label)
+        if predicate is None and not write:
+            # a read-only red reader sees every row, but its rule still carries a filter: the
+            # engine refuses a table procedure on a table with a row filter, and file rules never
+            # see one, so without this a SELECT-only reader could ALTER TABLE ... EXECUTE
+            predicate = READ_ALL_FILTER
         # an analyzer's own tables first (first match wins): append, read at its ceiling
         for table in writes:
             own: dict[str, Any] = {**who, "catalog": cat, "schema": f"^{CORE_NAMESPACE}$"}
@@ -173,7 +182,8 @@ def render(site: dict[str, Any]) -> dict[str, Any] | None:
         "catalogs": catalogs,
         "schemas": [{"owner": False}],
         "tables": tables,
-        # no CALL procedure for anyone (table procedures: refused by the row filters above)
+        # no CALL procedure for anyone (table procedures: refused by the engine on a table with a row
+        # filter, which every non-writer's rule carries; only a write: true reader's has none)
         "procedures": [{"procedure": ".*", "privileges": []}],
         "queries": [{"allow": ["execute"]}],
         # nobody acts as another user: the session user is the one that signed in
