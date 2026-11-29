@@ -384,6 +384,13 @@ def test_broker_refuses_bad_inputs(tmp_path):
         {"broker_client_users": ["root"]},
         {"broker_secret_refs": {"TOKEN": "a-literal-value"}},
         {"broker_approvals_url": "http://status.lab.example/approvals"},
+        # the orchestrator jobs URL: https, or http to loopback only; not also a secret ref
+        {"broker_orchestrator_jobs_url": "http://orchestrator.lab.example/jobs"},
+        {"broker_orchestrator_jobs_url": "http://localhost.evil.example/jobs"},
+        {"broker_orchestrator_jobs_url": f"http://{HUB_ADDR}/jobs"},
+        {"broker_orchestrator_jobs_url": "https://orch.lab.example/jobs?x=1"},
+        {"broker_orchestrator_jobs_url": "https://orch.lab.example/jobs",
+         "broker_secret_refs": {"ORCHESTRATOR_JOBS_URL": "secret:broker/jobs-url"}},
         {"broker_relay_stream": "lab"},
         {"broker_handlers": ["/x/a.sh", "/y/a.sh"]},
         # an exec handler outside a proof manifest, while handlers run as the broker's uid
@@ -407,12 +414,14 @@ def test_broker_deploys_builtin_only_manifests_under_any_id(tmp_path):
     (tmp_path / "registry-fqdn.yml").write_text(yaml.safe_dump(fqdn))
     results = run_cases(tmp_path, "broker", "validate", here, [
         {"broker_manifest": _manifest(tmp_path, "lab-broker", builtin_only=True)},
+        {"broker_manifest": proof, "broker_orchestrator_jobs_url": "https://orch.lab.example/jobs"},
+        {"broker_manifest": proof, "broker_orchestrator_jobs_url": f"http://{LOOP}/jobs"},
         {"broker_manifest": proof, "broker_relay_events_endpoint": V6_LOOP_BUS},
         {"broker_manifest": proof, "broker_relay_events_endpoint": TLS_BUS},
         {"broker_manifest": proof, "hnx_registry_file": str(tmp_path / "registry-fqdn.yml"),
          "events_bus_account": "HNX"},  # JS.HNX.API, the default prefix
     ])  # fmt: skip
-    assert results == [(False, "")] * 4, results
+    assert results == [(False, "")] * 6, results
 
 
 def _platform_registry(tmp_path, bus_host: str) -> str:

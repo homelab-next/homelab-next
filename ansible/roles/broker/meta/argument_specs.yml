@@ -65,6 +65,10 @@ argument_specs:
         type: dict
         description: "Handler secrets: {NAME: secret:<name>}, resolved on the controller and delivered to the service as HNX_BROKER_SECRET_<NAME> through a 0640 environment file."
         default: {}
+      broker_orchestrator_jobs_url: &jobsurl
+        type: str
+        description: "The orchestrator controller's POST /jobs URL, delivered to the agent.job.submit handler as HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL. https://host[:port]/path, or http:// to a loopback address only. Empty: unchanged (a site may still name ORCHESTRATOR_JOBS_URL in broker_secret_refs); setting both is refused."
+        default: ""
       broker_approvals_url: &approvals
         type: str
         description: "The status hub's Approvals page (https URL, no query); requests' events and pages link to it. Empty: none."
