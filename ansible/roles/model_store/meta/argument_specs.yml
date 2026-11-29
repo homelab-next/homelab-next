@@ -48,6 +48,10 @@ argument_specs:
         elements: str
         description: "The entries this host keeps: fetch only these ids, and health and verify check only these (empty: every entry; an id that names no entry is refused)."
         default: []
+      model_store_export_quiesce_wait_s:
+        type: int
+        description: "Seconds to wait for every write descriptor on a promoted export's files to close before the run fails naming the holders (the export is taken only after the trainer processes have stopped)."
+        default: 30
       model_store_hf_install: &hfinstall
         type: bool
         description: "Install the hf CLI (huggingface_hub, pinned and hashed) into model_store_hf_venv; false: the site provides it."
