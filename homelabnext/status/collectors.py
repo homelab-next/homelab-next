@@ -97,6 +97,9 @@ class CollectContext:
     activity: Any = None  # an agents ActivityStore (homelabnext.status.agents.store), optional
     #: ``secret:<name>`` -> its value, or None (``homelabnext.status.agents.config.secret_lookup``)
     secret: Callable[[str], str | None] | None = None
+    #: source ids the site lets send a credential over plain http to a non-loopback host, for a
+    #: row it cannot edit (a module-contributed one): ``hnx status collect --allow-plaintext-source``
+    plaintext_sources: frozenset[str] = frozenset()
 
 
 class Collector(Protocol):
@@ -158,7 +161,10 @@ def fetch_json(
 
         try:
             check_plaintext(
-                url, credentials=True, allow_plaintext=bool(spec.mapping.get("allow_plaintext"))
+                url,
+                credentials=True,
+                allow_plaintext=bool(spec.mapping.get("allow_plaintext"))
+                or spec.id in ctx.plaintext_sources,
             )
         except ValueError as exc:
             raise CollectError(f"source {spec.id}: {exc}") from None

@@ -683,19 +683,19 @@ PRODUCT_COLLECTORS = {
 
 
 # ---------------------------------------------------------------- registry rules
-_PROM_QUERY_KEYS = {"module", "query", "item", "thresholds", "empty"}
-_PROM_ALERT_KEYS = {"module", "builtin", "states", "item"}
+_PROM_QUERY_KEYS = {"module", "query", "item", "thresholds", "empty", "allow_plaintext"}
+_PROM_ALERT_KEYS = {"module", "builtin", "states", "item", "allow_plaintext"}
 _EXECUTION_KIND = "poll-stackstorm"
-_EXECUTION_KEYS = {"module", "states", "window_s", "limit"}
+_EXECUTION_KEYS = {"module", "states", "window_s", "limit", "allow_plaintext"}
 #: built-ins of a product kind -> that kind (the registry refuses one on any other kind)
 BUILTIN_KINDS = {AUTOMATION_SHADOW: _EXECUTION_KIND}
 _KIND_KEYS: dict[str, set[str]] = {
-    "poll-uptime-kuma": {"module", "states"},
+    "poll-uptime-kuma": {"module", "states", "allow_plaintext"},
     _EXECUTION_KIND: _EXECUTION_KEYS,
-    "poll-nifi": {"module", "states", "thresholds", "limit"},
+    "poll-nifi": {"module", "states", "thresholds", "limit", "allow_plaintext"},
 }
 # builtin automation-shadow: no states (an item is ok, or warn when a step run failed)
-_SHADOW_KEYS = {"module", "builtin", "window_s", "limit"}
+_SHADOW_KEYS = {"module", "builtin", "window_s", "limit", "allow_plaintext"}
 _STATE_WORDS: dict[str, tuple[str, ...]] = {
     "poll-uptime-kuma": tuple(KUMA_STATES),
     "poll-stackstorm": ST2_STATUSES,

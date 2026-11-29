@@ -103,6 +103,15 @@ status_hub_views_file: ""
 # capability -> url of an endpoint the collector reaches by another name than the registry alias (the
 # alias is not in that product's certificate): HNX_ENDPOINT_<CAPABILITY> in the collector's environment
 status_hub_endpoints: {}
+# The CA bundle (a PEM file on the host) the collector verifies https sources against, used as its
+# SSL_CERT_FILE instead of the generated lab bundle: for an edge endpoint (status_hub_endpoints
+# -> https://<public hostname>:443) whose certificate a different CA signed, e.g. the system store
+# (/etc/ssl/certs/ca-certificates.crt) for a public CA. Empty: the generated bundle (TLS) or the system's.
+status_hub_collector_ca_file: ""
+# Source ids allowed to send their credential over plain http to a non-loopback host (hnx status
+# collect --allow-plaintext-source), for a row the site cannot edit (a module-contributed one).
+# The interim: point the source at an https endpoint (status_hub_endpoints) and drop the entry.
+status_hub_plaintext_sources: []
 # The lab's guest directory and site model on the controller (guests/*.yml and site.yml of the lab
 # data): copied beside the registry so the hub draws the Topology and Baselines pages, the Dataflow
 # page (with the guests' firewall rules) and serves them as JSON. Both or neither; empty: no such pages
