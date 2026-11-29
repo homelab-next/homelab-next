@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: Publishes the SIEM manager's enrolment CA (a PEM certificate from the secret store) to the guest, so an agent verifies the manager it enrols with.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

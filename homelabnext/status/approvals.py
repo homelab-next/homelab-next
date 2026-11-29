@@ -75,7 +75,7 @@ from homelabnext.broker.state import is_id
 from .agents.auth import AccessLog, Decision, authorize
 from .agents.config import ApprovalsSettings, FrontDoor
 from .render import _e, nav_html, shell_html
-from .serve import host_header_name, style_hash
+from .serve import RefusalLimiter, host_header_name, style_hash
 
 Response = tuple[int, str, bytes, dict[str, str]]
 HTML = "text/html; charset=utf-8"
@@ -209,6 +209,9 @@ class ApprovalsSite:
         self.front_door = front_door
         self.clock = clock
         self.access_log = AccessLog(front_door.access_log, clock=clock)
+        #: a caller who is not let in cannot make one fsynced log line per request: past the
+        #: limit its refusals are counted and the count rides on its next logged line
+        self._refusals = RefusalLimiter(clock=clock)
         #: True when the token key came from the secret store (``approvals.csrf_key``): tokens
         #: then survive a restart and verify on every hub instance given the same key
         self.persistent_key = key is not None or settings.csrf_key is not None
@@ -408,7 +411,11 @@ class ApprovalsSite:
     def refuse(self, client: str | None, headers: Any, code: int, reason: str) -> Response:
         """A decision refused before the form is read (the server's host guard), logged."""
         user = self._approver(client, headers).user or ""
-        self.access_log.append(user, "decide", outcome="refused", reason=reason)
+        log_it, dropped = self._refusals.take(client or "-")
+        if log_it:
+            self.access_log.append(
+                user, "decide", outcome="refused", reason=reason, suppressed=str(dropped or "")
+            )
         return _text(code, f"forbidden: {reason}")
 
     def decide(
@@ -424,7 +431,16 @@ class ApprovalsSite:
         log = {"request": None, "decision": None}
 
         def refuse(code: int, view: str, reason: str) -> Response:
-            self.access_log.append(user, view, outcome="refused", reason=reason, **log)
+            log_it, dropped = (True, 0) if d.allowed else self._refusals.take(client or "-")
+            if log_it:
+                self.access_log.append(
+                    user,
+                    view,
+                    outcome="refused",
+                    reason=reason,
+                    suppressed=str(dropped or ""),
+                    **log,
+                )
             return _text(code, f"refused: {reason}")
 
         if not d.allowed:

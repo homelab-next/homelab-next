@@ -34,10 +34,13 @@ anywhere but the authorized response.
 
 from __future__ import annotations
 
+import copy
 import csv
 import io
 import json
+import os
 import re
+import threading
 import time
 import urllib.parse
 from collections import Counter
@@ -118,6 +121,18 @@ def _csv_cell(v: Any) -> str:
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
 
 
+#: how long a derived read is reused while the store files are unchanged (store-clock seconds)
+READ_MEMO_BUCKET_S = 5.0
+
+
+def _file_key(path: os.PathLike[str] | str) -> tuple:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return (None,)
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
 class PublicActivity:
     """The summary tier as a public reader may see it: the one read path of the summary pages and
     exports (ADR-0033 decision 6).  Every session and event it returns has been through its
@@ -128,6 +143,27 @@ class PublicActivity:
     def __init__(self, store: ActivityStore, releases: release.Releases):
         self._store = store
         self._releases = releases
+        self._memo: dict[Any, tuple[Any, Any]] = {}
+        self._memo_lock = threading.Lock()
+
+    def _memoized(self, key: Any, build: Callable[[], Any]) -> Any:
+        """``build()`` reused while the store's files are unchanged inside one clock bucket, so a
+        burst of page reads cannot each load, parse and release every stored event.  Each caller
+        gets its own copy."""
+        store = self._store
+        token = (
+            int(store.clock() // READ_MEMO_BUCKET_S),
+            getattr(store, "writes", 0),
+            *(_file_key(f"{store.path}{suffix}") for suffix in ("", "-wal")),
+        )
+        with self._memo_lock:
+            hit = self._memo.get(key)
+            if hit is not None and hit[0] == token:
+                return copy.deepcopy(hit[1])
+        value = build()
+        with self._memo_lock:
+            self._memo[key] = (token, value)
+        return copy.deepcopy(value)
 
     def keeps(self, tid: str, view: str, field: str) -> bool:
         return self._releases.transform(tid, view).keeps(field)
@@ -145,12 +181,17 @@ class PublicActivity:
 
     def sessions(self, view: str) -> list[dict[str, Any]]:
         """Every derived session, released for ``view``."""
-        return self._session_rows(view, self._store.sessions())
+        return self._memoized(
+            ("sessions", view), lambda: self._session_rows(view, self._store.sessions())
+        )
 
     def session(self, view: str, session_id: str) -> dict[str, Any] | None:
-        """One derived session, released for ``view``; None when there is none."""
-        raw = [s for s in self._store.sessions() if s["session_id"] == session_id]
-        return self._session_rows(view, raw)[0] if raw else None
+        """One derived session, released for ``view``; None when there is none (looked up in the
+        memoized session list, not by deriving every session again)."""
+        for s in self.sessions(view):
+            if s.get("session_id") == session_id:
+                return s
+        return None
 
     def events(
         self,
@@ -164,6 +205,17 @@ class PublicActivity:
         oldest_first: bool = False,
     ) -> list[dict[str, Any]]:
         """Summary events, newest first (``oldest_first`` for a timeline), filtered, released."""
+        if session is not None and not release.check_value("slug", session):
+            # a public viewer selects by the id as released: a raw id the release would withhold
+            # matches nothing, so an empty answer cannot confirm that such an id exists
+            return []
+        if limit is None and not (session or runtime or outcome or kind):
+            return self._memoized(
+                ("events", view, oldest_first),
+                lambda: self._event_rows(
+                    view, self._store.events(limit=None, oldest_first=oldest_first)
+                ),
+            )
         rows = self._store.events(
             session=session, runtime=runtime, outcome=outcome, kind=kind, limit=limit,
             oldest_first=oldest_first,

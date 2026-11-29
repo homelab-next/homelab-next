@@ -168,6 +168,8 @@ class Service:
 
 
 HANDLER_TIMEOUT_S = 60.0
+_LOG_ESCAPES = {i: f"\\x{i:02x}" for i in [*range(32), *range(127, 160)]}
+_LOG_ESCAPES[ord("\\")] = "\\\\"
 
 
 def make_handler(
@@ -181,7 +183,9 @@ def make_handler(
         timeout = timeout_s
 
         def log_message(self, fmt: str, *args: Any) -> None:
-            sys.stderr.write(f"{self.address_string()} - {fmt % args}\n")
+            # the request line is the client's text: control characters (an escape sequence, a
+            # bare CR) are escaped, as the standard library's own log_message does
+            sys.stderr.write(f"{self.address_string()} - {(fmt % args).translate(_LOG_ESCAPES)}\n")
 
         def _send(self, status: int, body: bytes, ctype: str) -> None:
             self.send_response(status)

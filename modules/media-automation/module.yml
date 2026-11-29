@@ -51,6 +51,9 @@ requires:
     - cap: cap:secrets
       version: "1.0"
       purpose: the VPN credentials and the torrent client password are read by name at deploy time
+    - cap: cap:idp
+      version: "1.0"
+      purpose: the request app's row is auth idp (the edge's forward auth signs users in at the IdP and lets in the row's groups only)
   hosts:
     - role: server
       kind: vm

@@ -138,7 +138,11 @@ def from_oncalendar(expr: str) -> Calendar | None:
     months, days = _field(d[1], 1, 12, rng=".."), _field(d[2], 1, 31, rng="..")
     hours, minutes = _field(t[0], 0, 23, rng=".."), _field(t[1], 0, 59, rng="..")
     second = t[2] if len(t) == 3 else "0"
-    if None in (months, days, hours, minutes) or not re.fullmatch(r"\d{1,2}", second):
+    if (
+        None in (months, days, hours, minutes)
+        or not re.fullmatch(r"\d{1,2}", second)
+        or int(second) > 59
+    ):
         return None
     return Calendar(minutes, hours, days, months, weekdays, second=int(second))
 

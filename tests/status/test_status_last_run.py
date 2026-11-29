@@ -171,3 +171,16 @@ def test_a_record_from_the_future_is_unknown_and_masks_nothing():
     assert d.state == "fail"  # the real record wins over one dated ahead
     skewed = rec(started_at="2026-10-21T00:04:00Z", finished_at="2026-10-21T00:04:30Z")
     assert apply_mapping(skewed, MAPPING, now=NOW, fallback_item="x")[0].state == "ok"
+
+
+def test_a_seconds_field_of_60_to_99_does_not_crash_the_source():
+    """F58: the schema accepts two digits, next_run then raised ValueError and ended the whole
+    directory's mapping, so one host's record hid every other host's failures."""
+    from homelabnext.status.maps import cadence
+
+    assert cadence.from_oncalendar("*-*-* 04:10:75 UTC") is None
+    bad = rec(on_calendar="*-*-* 04:10:75 UTC", host="evil-1")
+    good = rec(host="web-1", result="exit-code", exit_status="2")
+    drafts = apply_mapping([bad, good], MAPPING, now=NOW, fallback_item="job-runs")
+    states = {d.item: d.state for d in drafts}
+    assert states["timer:lynis/scan@web-1"] == "fail" and "timer:lynis/scan@evil-1" in states

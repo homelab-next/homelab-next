@@ -29,6 +29,8 @@ A crash between a statement finishing and the offset being saved lands that stat
 again on the next run (at-least-once); the window is one statement wide.
 """
 
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -180,8 +182,25 @@ def lit(v) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
+# One row's tuple must fit well inside the statement limit: a row over it cannot be landed by any
+# statement the query service accepts, so it is quarantined as a bad line instead of failing the run.
+MAX_ROW_CHARS = 400_000
+
+
+def _col_lit(v, ctype: str) -> str:
+    """A literal for one column. A text column always gets quoted text: a number that a decoy
+    sender put in a text field (``{"payload": 1}``) is its text, never a bare integer the engine
+    refuses as a type mismatch (which would stop the writer on that line for good)."""
+    if ctype == "varchar" and isinstance(v, int | float) and not isinstance(v, bool):
+        v = str(v)
+    return lit(v)
+
+
 def tuple_sql(row: dict) -> str:
-    return "(" + ",".join(lit(row[c]) for c, _t in COLUMNS) + ")"
+    out = "(" + ",".join(_col_lit(row[c], t) for c, t in COLUMNS) + ")"
+    if len(out) > MAX_ROW_CHARS:
+        raise ValueError(f"row is {len(out)} characters, over the {MAX_ROW_CHARS} bound")
+    return out
 
 
 BAD_LINE = (ValueError, AttributeError, TypeError, KeyError, OverflowError, RecursionError)
@@ -351,6 +370,34 @@ def save_offset(state: Path, offset: int) -> None:
         os.close(fd)
 
 
+ID_BYTES = 256
+
+
+def spool_identity(spool: Path, offset: int) -> str:
+    """A fingerprint of the first bytes of the spool (at most ID_BYTES, never past the offset)."""
+    n = min(ID_BYTES, offset)
+    with spool.open("rb") as fh:
+        head = fh.read(n)
+    return f"{len(head)}:{hashlib.sha256(head).hexdigest()}"
+
+
+def same_spool(id_file: Path, spool: Path, offset: int) -> bool:
+    """True when the spool still begins with the bytes the saved offset was measured against.
+    Truncation by size alone (offset > size) misses a spool that rotated and then regrew past the
+    old offset: the writer would seek into the new file and never land its first bytes."""
+    if offset == 0:
+        return True
+    try:
+        want = id_file.read_text().strip()
+    except OSError:
+        return True  # an offset saved before identities existed: trust it once
+    try:
+        n = int(want.split(":", 1)[0])
+        return n <= offset and spool_identity(spool, n) == want
+    except (ValueError, OSError):
+        return False
+
+
 def save_run(path: Path, doc: dict) -> None:
     """The last-run record the health hook reads (a torn one reads as not ok until the next run)."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -375,7 +422,10 @@ def read_batches(spool: Path, offset: int, ingested_at: datetime, batch_rows: in
             if not raw_line.endswith(b"\n"):
                 break  # the receiver is mid-write: leave it for the next run
             pos += len(raw_line)
-            line = raw_line.decode("utf-8", errors="replace").strip()
+            # JSON whitespace only: str.strip() also removes \x0b, \x1c-\x1f, U+0085 and U+00A0, which the
+            # receiver's JSON parser does not, so a line it kept verbatim (and so never stamped with
+            # the real peer address) would parse here with the sender's own peer_ip.
+            line = raw_line.decode("utf-8", errors="replace").strip(" \t\r\n")
             if not line:
                 continue
             try:
@@ -437,7 +487,8 @@ def land(
         return result
     size = spool.stat().st_size
     offset = load_offset(state_file)
-    if offset > size:  # rotated or truncated
+    id_file = state_dir / "lake-offset.id"
+    if offset > size or not same_spool(id_file, spool, offset):  # rotated or truncated
         offset = 0
     if offset == size:
         print("no new honeypot events")
@@ -455,6 +506,8 @@ def land(
             lake.run(sql)
             total += n
         save_offset(state_file, end)
+        with contextlib.suppress(OSError):
+            id_file.write_text(spool_identity(spool, end))
         result["landed"], result["skipped"] = total, skipped_total
     print(f"landed {total} honeypot event(s) -> {table}")
     if skipped_total:
