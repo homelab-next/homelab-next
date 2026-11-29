@@ -132,7 +132,7 @@ def test_the_image_tag_follows_its_inputs(tmp_path):
         if ln.startswith("engine build")
     )
     pk = defaults()[P + "script_packages"]
-    changed = [{**pk[0], "version": "v9.9.9"}, *pk[1:]]
+    changed = [{**pk[0], "version": "9" * 40}, *pk[1:]]
     (tmp_path / "built").unlink()
     two = run_role(
         tmp_path, ROLE, "main", sv(tmp_path, script_packages=changed), env=setup_fakes(tmp_path)

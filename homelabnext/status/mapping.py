@@ -437,7 +437,13 @@ def job_last_run(payload: Any, mapping: Mapping[str, Any], now: float) -> list[D
             future = Draft(item, "unknown", clean_summary(f"started in the future ({iso(start)})"))
             best.setdefault(item, (float("-inf"), future))
             continue
-        due, judged = _late(rec, start, now, mapping)
+        try:
+            due, judged = _late(rec, start, now, mapping)
+        except (
+            ValueError,
+            OverflowError,
+        ):  # one host's odd calendar must not stop every host's jobs
+            due, judged = None, "; lateness not judged (its calendar could not be evaluated)"
         late = due is not None and now > due
         if rec["running"]:
             state = "warn" if late else "ok"

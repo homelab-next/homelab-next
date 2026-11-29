@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The manager's enrolment CA on the guest, before an agent enrols (included by the agent roles
+# whose installer verifies the manager it enrols with). The CA is a PEM certificate in the secret
+# store: public, but delivered through the channel that carries the enrolment password, so a host
+# that merely answers on the manager's address cannot supply its own. A missing or malformed CA
+# stops the run before the password is read. The role names no product.
+# siem_enrollment_ca_ref (required): the including role names it (the siem-agent role: secret:siem/enrollment-ca)
+# where the CA is written (the installer copies it into the agent)
+siem_enrollment_ca_file: /usr/local/share/hnx/siem-agent/enrollment-ca.pem

@@ -131,6 +131,21 @@ def test_the_base_image_is_the_product_version_pinned_by_digest_and_every_packag
     assert pkgs and all(p["version"] not in ("master", "main", "latest") for p in pkgs)
 
 
+def test_every_package_is_pinned_by_a_full_commit_and_a_tag_is_refused():
+    """A tag can be force-moved upstream, so the build would install whatever it names that day:
+    every package is a 40-hex commit (zkg --version checks out exactly that), and the role's own
+    validation refuses a tag."""
+    import re
+
+    role = MODULE / "roles" / MID
+    pkgs = ld.load_yaml(role / "defaults" / "main.yml")[P + "script_packages"]
+    pattern = ld.load_yaml(role / "vars" / "main.yml")[P + "package_version_pattern"]
+    assert all(re.fullmatch(r"[0-9a-f]{40}", p["version"]) for p in pkgs), pkgs
+    assert all(re.match(pattern, p["version"]) for p in pkgs)
+    for tag in ("v1.0.1", "v0.18.8", "main", "latest", "8280c8d"):
+        assert not re.match(pattern, tag), tag
+
+
 # ----------------------------------------------------------------------------- an overlay
 
 

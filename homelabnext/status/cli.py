@@ -300,6 +300,13 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         action="store_true",
         help="serve plain HTTP off loopback (tests, lab-in-a-box): trust is the source address alone",
     )
+    p.add_argument(
+        "--max-per-client",
+        type=_positive_int,
+        default=None,
+        help="connections one client address may hold at once (default: no cap; set it when "
+        "clients connect directly, not through the edge, where every request has the edge's address)",
+    )
     p.add_argument("--docs-base", default="docs")
     p.add_argument("--strategy", help="a strategy directory: serve its pages (docs/strategy.md)")
     p.add_argument(
@@ -341,6 +348,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     common(p)
     remote_opts(p, 8098)
     agents_opt(p, required=True)
+    p.add_argument(
+        "--plain-http",
+        action="store_true",
+        help="serve plain HTTP off loopback: sender tokens and the unscreened detail tier cross "
+        "the network in clear (refused otherwise; prefer loopback behind a TLS proxy)",
+    )
     p.add_argument(
         "--publish-to",
         metavar="URL",
@@ -522,6 +535,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             maps=maps,
             tls=tls,
             plain_http=args.plain_http,
+            max_per_client=args.max_per_client,
         )
     except (ValueError, OSError) as exc:  # TLSConfigError is a ValueError
         print(f"hnx status serve: {exc}", file=sys.stderr)
@@ -749,6 +763,7 @@ def _ingest(args, cfg, store, clock: Callable[[], float]) -> int:
             port=args.port,
             allow_remote=args.allow_remote,
             allowed_hosts=args.allowed_host,
+            plain_http=args.plain_http,
             clock=clock,
             publish=_publisher(args, cfg),
             **({"max_per_client": args.max_per_client} if args.max_per_client is not None else {}),

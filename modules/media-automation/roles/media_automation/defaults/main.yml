@@ -25,6 +25,13 @@ media_automation_seerr_image: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55
 media_automation_tdarr_image: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
 # The guest's own IPv4 address every port is published on (never all interfaces).
 media_automation_bind: "{{ ansible_host }}"
+# The address the Tdarr and NZBGet web interfaces publish on. Neither has a login of its own the role can
+# vouch for (a well-known default or none), so they are never on a LAN address: loopback, where the edge
+# forwards to them behind its forward auth (a site row of its own; the module's one row is the request
+# app), or an address named in media_automation_edge_link_addresses.
+media_automation_ui_bind: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+# Addresses of this guest, besides loopback, that the edge reaches those interfaces on (an overlay address).
+media_automation_edge_link_addresses: []
 # Host port of the sonarr web interface.
 media_automation_sonarr_port: 8989
 # Host port of the radarr web interface.
@@ -41,8 +48,6 @@ media_automation_nzbget_port: 6789
 media_automation_seerr_port: 5055
 # Host port of the tdarr web interface.
 media_automation_tdarr_port: 8265
-# Host port of the transcode server's node endpoint.
-media_automation_tdarr_server_port: 8266
 # The compose project directory (also the helpers and the secret files).
 media_automation_dir: /opt/compose/media-automation
 # The module's data root: config/<app>/ (each app's /config), state/ and export/. Backed up; the library is not here.
