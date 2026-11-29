@@ -305,6 +305,24 @@ def test_main_reads_the_alert_file_and_the_settings_beside_the_script(
     assert alert.main(["x", str(tmp_path / "missing.json"), "k", forwarder]) == 2
 
 
+def test_a_hook_url_that_would_send_the_token_over_a_lan_in_clear_is_refused(
+    forwarder, tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "hnx-alert.json").write_text(json.dumps(CFG))
+    (tmp_path / "hnx-alert.auth").write_text("Bearer " + "x" * 24 + "\n")
+    (tmp_path / "a.json").write_text(json.dumps(ALERT))
+    monkeypatch.setattr(alert, "HERE", str(tmp_path))
+    for url in (
+        "http://intake.example.internal/v1/alerts",
+        "ftp://x/y",
+        "https:///nohost",
+    ):
+        assert alert.main(["x", str(tmp_path / "a.json"), "k", url]) == 2, url
+    assert "never crosses a LAN in clear" in capsys.readouterr().err
+    assert _Forwarder.seen == []  # nothing was sent
+    assert alert.url_problem("https://intake.example.internal/v1/alerts") == ""
+
+
 # ----------------------------------------------------------------------------- index export and restore
 
 

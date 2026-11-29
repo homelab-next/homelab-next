@@ -395,3 +395,69 @@ def test_the_module_answers_in_one_call(tmp_path):
     assert [r["stat"]["exists"] for r in out["results"]] == [True, True, False]
     rc, out = run_module(tmp_path, {"dir": str(snap), "files": [{"size": 1}]})
     assert rc != 0 and out["failed"] and "without a path" in out["msg"]
+
+
+# ------------------------------------------------- F55: take an export only once no writer is left
+
+
+def _hold(path: Path, mode: str):
+    """A separate process holding ``path`` open (r+b: for writing, rb: read only)."""
+    p = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            f"import sys; f = open({str(path)!r}, {mode!r}); print('ready', flush=True); sys.stdin.read()",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert p.stdout.readline().strip() == "ready"
+    return p
+
+
+def _release(p) -> None:
+    p.stdin.close()
+    p.wait(timeout=10)
+
+
+def test_the_lock_refuses_while_a_trainer_still_holds_a_write_descriptor(mod, tmp_path):
+    run, files = export(tmp_path)
+    trainer_written(run)
+    target = run / "sub" / "model.safetensors"
+    holder = _hold(target, "r+b")
+    try:
+        held: list[str] = []
+        strays, _ = mod.lock_entry(str(run), files, *OWNER, holders=held)
+        assert strays == []
+        assert len(held) == 1 and f"pid {holder.pid}" in held[0] and "model.safetensors" in held[0]
+        assert stat.S_IMODE(target.stat().st_mode) != 0o640  # nothing was taken
+    finally:
+        _release(holder)
+    held = []
+    assert mod.lock_entry(str(run), files, *OWNER, holders=held) == ([], True)
+    assert held == [] and stat.S_IMODE(target.stat().st_mode) == 0o640
+
+
+def test_a_read_only_holder_does_not_block_the_lock(mod, tmp_path):
+    run, files = export(tmp_path)
+    trainer_written(run)
+    holder = _hold(run / "sub" / "model.safetensors", "rb")
+    try:
+        held: list[str] = []
+        assert mod.lock_entry(str(run), files, *OWNER, holders=held) == ([], True)
+        assert held == []
+    finally:
+        _release(holder)
+
+
+def test_the_lock_waits_for_a_holder_that_lets_go(mod, tmp_path):
+    import threading
+
+    run, files = export(tmp_path)
+    trainer_written(run)
+    holder = _hold(run / "sub" / "model.safetensors", "r+b")
+    threading.Timer(1.5, _release, args=(holder,)).start()
+    held: list[str] = []
+    assert mod.lock_entry(str(run), files, *OWNER, wait_s=20, holders=held) == ([], True)
+    assert held == []

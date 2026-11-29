@@ -98,7 +98,7 @@
    "tailscale": 1
   },
   "ansible/roles/tailscale_node/tasks/signing_key.yml": {
-   "tailscale": 23
+   "tailscale": 7
   },
   "ansible/roles/tailscale_node/tasks/upgrade.yml": {
    "tailscale": 5
@@ -185,7 +185,7 @@
    "wazuh": 1
   },
   "ansible/roles/wazuh_agent/tasks/signing_key.yml": {
-   "wazuh": 23
+   "wazuh": 7
   },
   "ansible/roles/wazuh_agent/tasks/upgrade.yml": {
    "wazuh": 8
