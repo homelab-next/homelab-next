@@ -74,6 +74,7 @@
   ansible.builtin.file:
     path: "{{ cti_pipeline_handoff_dir }}/{{ item }}"
     state: directory
+    follow: false  # the lane user's own directory: a link it plants is never chased by root
     owner: "{{ cti_pipeline_lane_user[item] }}"
     group: "{{ cti_pipeline_handoff_group[item] }}"
     mode: "2750"
@@ -85,6 +86,7 @@
   ansible.builtin.file:
     path: "{{ cti_pipeline_data_root }}/{{ item.0 }}{{ '' if item.1 == '.' else '/' ~ item.1 }}"
     state: directory
+    follow: false  # the lane user can replace any of these with a link; root re-owns the link, never its target
     owner: "{{ cti_pipeline_lane_user[item.0] }}"
     group: "{{ cti_pipeline_group }}"
     mode: "0700"

@@ -122,3 +122,11 @@ def test_collect_refuses_a_misspelt_notify_ceiling_before_collecting(tmp_path, c
     assert main(collect) == 2
     assert "--notify-ceiling" in capsys.readouterr().err
     assert not state.exists()
+
+
+def test_collect_refuses_an_allow_plaintext_source_it_does_not_know(tmp_path, capsys):
+    base = ["collect", "--registry", str(REGISTRY), "--root", str(ROOT)]
+    base += ["--state", str(tmp_path / "state.json")]
+    assert main([*base, "--allow-plaintext-source", "no-such-source"]) == 2
+    assert "no-such-source" in capsys.readouterr().err
+    assert main([*base, "--allow-plaintext-source", "orchestrator-queues", *FILE_SOURCES]) == 0

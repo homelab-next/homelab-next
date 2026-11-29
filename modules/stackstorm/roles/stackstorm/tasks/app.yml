@@ -94,8 +94,17 @@
             image: "{{ stackstorm_redis_image.split('@')[0].rsplit(':', 1)[0] }}"
             tag: "{{ stackstorm_redis_image.split('@')[0].rsplit(':', 1)[1] }}"
             digest: "{{ stackstorm_redis_image.split('@')[1] }}"
-            # coordination locks only: no persistence; reachable only inside the compose network
-            command: [redis-server, --protected-mode, "no", --save, "", --appendonly, "no"]
+            # coordination locks only: no persistence. The container network is routable from the host,
+            # so the cache requires a password (secret env). The password is fed as a config line on
+            # stdin, never as an argument (argv shows in the host's process list); protected mode
+            # stays on its default (on)
+            command:
+              - sh
+              - -c
+              - |
+                exec redis-server - --save "" --appendonly no <<EOF
+                requirepass $REDIS_PASSWORD
+                EOF
             user: "{{ stackstorm_redis_uid | int }}:{{ stackstorm_redis_gid | int }}"
             read_only: true
             mem_limit: "{{ stackstorm_mem_limit.redis }}"

@@ -398,7 +398,7 @@ Environment's secrets. So for the self-hosted path all three of these are requir
 2. **The job-started hook**, [`runner/job-started.sh`](../examples/private-overlay/runner/job-started.sh)
    in the skeleton, baked into the runner template: it exits non-zero (the runner fails the job
    before its first step) unless `GITHUB_EVENT_NAME` is `workflow_dispatch`, `GITHUB_REF` is
-   `refs/heads/main` and `GITHUB_WORKFLOW_REF` is exactly
+   `refs/heads/main`, `GITHUB_RUN_ATTEMPT` is `1` and `GITHUB_WORKFLOW_REF` is exactly
    `<owner>/<repo>/.github/workflows/deploy.yml@refs/heads/main` of the repository named by
    `HNX_DEPLOY_REPOSITORY`. Install it root-owned, outside the runner's directory, and set the
    variables in the root-owned service environment (a systemd drop-in), never in the runner's
@@ -441,6 +441,12 @@ itself**, so a pull request can rewrite `checks.yml` to pass. What actually gate
 * **The Environment's deployment-branch policy** (`main` only), so a workflow on any other ref
   gets no secret and, through federation, no tailnet node.
 * **The job-started hook** on the self-hosted path.
+* **A first attempt of main's head.** `deploy.yml`'s first step refuses a run whose
+  `GITHUB_RUN_ATTEMPT` is not 1 or whose `GITHUB_SHA` is not the current head of `main`, and the
+  hook refuses a run whose attempt is not 1. A re-run keeps the original run's ref and commit, so the
+  ref-name gates above would pass it: without this, anyone who can re-run workflows could redeploy a
+  superseded `main` and undo a reviewed change. Runs made before this check existed can still be
+  re-run until they leave GitHub's re-run window (30 days).
 
 Today the operator is the **sole writer** of the private repository. GitHub does not let an author
 approve their own pull request, so with a single writer the review rule is satisfied by merging

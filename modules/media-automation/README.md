@@ -13,15 +13,16 @@ transcode node, and the VPN client every download client routes through.
 | Prowlarr | indexer manager, feeds the three above | 9696 |
 | FlareSolverr | challenge solver for Prowlarr | none (compose network only) |
 | qBittorrent | torrent client | 8080 (published **on the VPN container**) |
-| NZBGet | usenet client | 6789 (published **on the VPN container**) |
+| NZBGet | usenet client | 6789 (published **on the VPN container**, on `media_automation_ui_bind`: loopback) |
 | Seerr (the successor of Jellyseerr) | requests; **the registry row's front door** | 5055 |
-| Tdarr | transcode server and an internal node (CPU) | 8265, node port 8266 |
+| Tdarr | transcode server and an internal node (CPU) | 8265, on `media_automation_ui_bind` (loopback); the node port is published nowhere |
 | gluetun | the VPN client (WireGuard) | none of its own |
 
 Slot `media-automation` (provisional: no contract yet), role `role:media_automation`, host role
 `server` (6 CPU, 12 GiB, 60 GB: Tdarr transcodes and the managers' databases are the load). Every web
-interface but Seerr's is **internal only**. The request app's row declares `public_hostname` (the site's value; `auth: own`, so
-the edge adds no forward-auth: Seerr signs in with the media server's accounts) and is public only where the overlay grants
+interface but Seerr's is **internal only**. The request app's row declares `public_hostname` (the site's value; `auth: idp`: a fresh
+Seerr's first-run setup makes whoever signs in first its administrator, so the edge puts its forward-auth in
+front and lets in only the groups of `roles`) and is public only where the overlay grants
 `public_routes` for it; without the grant it is internal. Every interface has its own login (the migration carries the old accounts).
 
 ## The VPN is the only way out for the download clients
@@ -236,3 +237,14 @@ root, the helper units and the library.
 `roles/media_automation/meta/argument_specs.yml` repeats the variable table once per hook entry point
 (main, health, readiness, backup, export, restore, recover, upgrade), as the ansible argument validator
 requires; the variable list is the role's `defaults/main.yml`.
+
+## Tdarr and NZBGet are never on a LAN address
+
+Tdarr has no authentication the role can vouch for, and NZBGet keeps the image's well-known default login,
+so neither web interface is published on the guest's LAN address. `media_automation_ui_bind` (default
+loopback) is where they publish, `hnx_edge_bind_problem` refuses a plain LAN address in `validate`, and
+Tdarr's node port (8266) is published nowhere (the internal node reaches the server inside its container).
+A site that wants either interface in a browser adds a row of its own (`auth: idp`, a `public_hostname`, the
+site's `grants.public_routes`) in its lab registry, so the edge forwards to it behind its forward auth; the
+edge reaches it on the loopback when it runs on this guest, or on an address listed in
+`media_automation_edge_link_addresses` (an overlay address of this guest).

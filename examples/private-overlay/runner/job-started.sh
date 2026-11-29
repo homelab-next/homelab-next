@@ -6,10 +6,10 @@
 #   purpose: Refuse every job on the self-hosted deploy runner except deploy.yml dispatched by hand on main of the one private repository.
 #   owner: maintainers
 #   trigger: [manual]
-#   inputs: "env HNX_DEPLOY_REPOSITORY (owner/repo, set by the runner host) and the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF"
+#   inputs: "env HNX_DEPLOY_REPOSITORY (owner/repo, set by the runner host) and the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF, GITHUB_RUN_ATTEMPT"
 #   outputs: one line on stderr naming why a job was refused, or one line on stdout naming the accepted workflow
 #   exit:
-#     "0": the job is the manual deploy from main; it may run
+#     "0": the job is the first attempt of the manual deploy from main; it may run
 #     "1": any other job; the runner fails it before its first step
 #
 # The runner's job-started hook (docs/private-overlay.md "The self-hosted runner").  Runner labels
@@ -42,4 +42,6 @@ want="${HNX_DEPLOY_REPOSITORY:-}"
   || refuse "ref '${GITHUB_REF:-}': only main deploys"
 [[ "${GITHUB_WORKFLOW_REF:-}" == "$want/.github/workflows/deploy.yml@refs/heads/main" ]] \
   || refuse "workflow '${GITHUB_WORKFLOW_REF:-}' is not $want/.github/workflows/deploy.yml on main"
+[[ "${GITHUB_RUN_ATTEMPT:-}" == "1" ]] \
+  || refuse "attempt '${GITHUB_RUN_ATTEMPT:-}': a re-run keeps the original run's commit, which main may have left behind; only a first attempt deploys"
 printf 'hnx-deploy runner: accepted %s\n' "$GITHUB_WORKFLOW_REF"

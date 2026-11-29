@@ -637,7 +637,7 @@ def test_restore_imports_into_empty_accounts_creates_them_and_compares_counts(tm
     assert r.returncode == 0, r.stdout + r.stderr
     assert len((dst / "import.log").read_text().splitlines()) == 3
     assert (dst / "user.log").read_text().splitlines()[0].startswith("admin")  # accounts first
-    assert not (dst / "data" / "export" / ".restoring").exists()
+    assert not list((dst / "data" / "export").glob(".restoring-*"))
 
 
 def test_restore_refuses_an_account_that_already_holds_feeds(tmp_path):
@@ -657,7 +657,8 @@ def test_restore_that_does_not_reproduce_the_counts_leaves_the_staged_file(tmp_p
     (dst / "after").write_text(json.dumps({**COUNTS, "feeds": 1}))
     r = _restore(dst, source)
     assert r.returncode != 0 and "counts differ" in r.stdout + r.stderr
-    assert list((dst / "data" / "export" / ".restoring").glob("*.sqlite"))
+    # staged in the data root, then renamed to export/.restoring-<account file>/<file>.sqlite
+    assert list((dst / "data" / "export").glob(".restoring-*/*.sqlite"))
 
 
 def test_restore_refuses_a_tampered_file_and_writes_nothing(tmp_path):

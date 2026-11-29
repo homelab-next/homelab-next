@@ -92,8 +92,9 @@
       ansible.builtin.file:
         path: "{{ compose_app_export_script | dirname }}"
         state: directory
-        owner: "{{ compose_app_owner }}"
-        group: "{{ compose_app_group }}"
+        # root:root whatever compose_app_owner is (CWE-732): this directory holds scripts root runs for every role
+        owner: "{{ compose_app_root_owner }}"
+        group: "{{ compose_app_root_group }}"
         mode: "0755"
 
     # A module that bind-mounts export/db into its database container for its own export hook owns
@@ -118,8 +119,8 @@
       ansible.builtin.copy:
         src: hnx-export-run.py
         dest: "{{ compose_app_export_script }}"
-        owner: "{{ compose_app_owner }}"
-        group: "{{ compose_app_group }}"
+        owner: "{{ compose_app_root_owner }}"
+        group: "{{ compose_app_root_group }}"
         mode: "0755"
 
     - name: Does any job need the compose file (a database dump, a pre_exec, or a stop_service)
@@ -133,8 +134,8 @@
       ansible.builtin.copy:
         content: "{{ {'app': compose_app_name, 'export_dir': compose_app_export_dir ~ '/db', 'jobs': compose_app_export_jobs, 'images': compose_app_export_images} | combine({'compose_file': compose_app_dir ~ '/docker-compose.yml'} if compose_app_export_needs_compose else {}) | to_nice_json }}\n"
         dest: "{{ compose_app_export_manifest }}"
-        owner: "{{ compose_app_owner }}"
-        group: "{{ compose_app_group }}"
+        owner: "{{ compose_app_root_owner }}"
+        group: "{{ compose_app_root_group }}"
         mode: "0600"
 
     - name: Install the shared last-run writer and the record directory (role last_run)
@@ -149,8 +150,8 @@
       ansible.builtin.template:
         src: export.service.j2
         dest: "{{ compose_app_unit_dir }}/hnx-export-{{ compose_app_name }}.service"
-        owner: "{{ compose_app_owner }}"
-        group: "{{ compose_app_group }}"
+        owner: "{{ compose_app_root_owner }}"
+        group: "{{ compose_app_root_group }}"
         mode: "0644"
       register: compose_app_export_service_unit
 
@@ -158,8 +159,8 @@
       ansible.builtin.template:
         src: export.timer.j2
         dest: "{{ compose_app_unit_dir }}/hnx-export-{{ compose_app_name }}.timer"
-        owner: "{{ compose_app_owner }}"
-        group: "{{ compose_app_group }}"
+        owner: "{{ compose_app_root_owner }}"
+        group: "{{ compose_app_root_group }}"
         mode: "0644"
       register: compose_app_export_timer_unit
 

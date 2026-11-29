@@ -76,6 +76,7 @@
         path: "{{ synapse_cortex_data_root }}/storage.restoring"
         state: directory
         recurse: true
+        follow: false
         owner: "{{ synapse_cortex_uid | int }}"
         group: "{{ synapse_cortex_gid | int }}"
     - name: Put it in place (storage/ is empty, so this is a rename and nothing is deleted)

@@ -6,6 +6,7 @@
 - name: Read the credentials
   ansible.builtin.set_fact:
     stackstorm_rabbitmq_pw: "{{ lookup('hnx_secret', stackstorm_rabbitmq_login_ref) }}"
+    stackstorm_redis_pw: "{{ lookup('hnx_secret', stackstorm_redis_login_ref) }}"
     stackstorm_mongo_pw: "{{ lookup('hnx_secret', stackstorm_mongo_login_ref) }}"
   no_log: true
 

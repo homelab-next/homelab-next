@@ -32,21 +32,31 @@
       failed_when: >-
         documents_export_check.rc != 0 or
         (documents_export_check.stdout_lines | select('search', 'HNX-EXPORT-CHECK .*"ok": true') | list | length) != 1
+    # export/ is the application's (it mounts it read-write), and this runs as root: the archive is
+    # written in the data root, which is root's, and only RENAMED into export/ (a rename replaces a
+    # link the container left at the name, it never writes through one, CWE-59). The tree is archived
+    # as the name `.library` under export/, so a link planted at that name is archived as a link and
+    # never read through; the transform gives the members the names the restore expects.
+    - name: Clear a stage an earlier run left (the data root's own path)
+      ansible.builtin.file:
+        path: "{{ documents_data_root }}/.library.tar.tmp"
+        state: absent
     - name: Archive the export beside it
       ansible.builtin.command:
-        argv: [tar, --create, --file, "{{ documents_data_root }}/export/.library.tar.tmp",
-               --directory, "{{ documents_data_root }}/export/.library", .]
-      changed_when: true
-    - name: Put the archive in place
-      ansible.builtin.command:
-        argv: [mv, -f, "{{ documents_data_root }}/export/.library.tar.tmp", "{{ documents_data_root }}/export/library.tar"]
+        argv: [tar, --create, --file, "{{ documents_data_root }}/.library.tar.tmp",
+               --directory, "{{ documents_data_root }}/export", --transform, 's,^\.library,.,', .library]
       changed_when: true
     - name: The archive belongs to the application's user and is private (it holds every account's password hash)
       ansible.builtin.file:
-        path: "{{ documents_data_root }}/export/library.tar"
+        path: "{{ documents_data_root }}/.library.tar.tmp"
+        follow: false
         owner: "{{ documents_app_uid | int }}"
         group: "{{ documents_app_gid | int }}"
         mode: "0600"
+    - name: Put the archive in place
+      ansible.builtin.command:
+        argv: [mv, -f, -T, "{{ documents_data_root }}/.library.tar.tmp", "{{ documents_data_root }}/export/library.tar"]
+      changed_when: true
     - name: Read the archive (size, sha256)
       ansible.builtin.stat:
         path: "{{ documents_data_root }}/export/library.tar"

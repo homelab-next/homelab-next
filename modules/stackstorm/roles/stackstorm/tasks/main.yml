@@ -38,6 +38,9 @@
         ST2_DB_PASSWORD: "{{ lookup('hnx_secret', stackstorm_mongo_login_ref) }}"
       rabbitmq:
         RABBITMQ_DEFAULT_PASS: "{{ lookup('hnx_secret', stackstorm_rabbitmq_login_ref) }}"
+      redis:
+        REDIS_PASSWORD: "{{ lookup('hnx_secret', stackstorm_redis_login_ref) }}"
+        REDISCLI_AUTH: "{{ lookup('hnx_secret', stackstorm_redis_login_ref) }}"
   no_log: true
 
 - name: Render and start the stack

@@ -7,7 +7,7 @@
 # entry); the role refuses before it writes otherwise. Deploy with freshrss_opml_src empty for a
 # restore (the feed list would subscribe the accounts first), then restore. Accounts are created from
 # the secrets (their passwords are not in the export); each account's SQLite file is staged in
-# export/.restoring, imported, and the account's counts are compared with the manifest's.
+# export/.restoring-<file> (made in the data root and renamed in: root never writes inside export/), imported, and the account's counts are compared with the manifest's.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -51,27 +51,24 @@
           - (freshrss_restore_manifest.content | b64decode | from_json).accounts | length > 0
         fail_msg: "freshrss: {{ freshrss_restore_source }} is not an intact export (listing, names, kinds, sizes or sha256 differ)"
     - name: Look for a staging directory an earlier restore left
-      ansible.builtin.stat:
-        path: "{{ freshrss_data_root }}/export/.restoring"
+      ansible.builtin.find:
+        paths: "{{ freshrss_data_root }}/export"
+        patterns: [".restoring*"]
+        file_type: any
+        hidden: true
+        recurse: false
         follow: false
       register: freshrss_stale_staging
     - name: Refuse to stage over it
       ansible.builtin.assert:
-        that: not freshrss_stale_staging.stat.exists
-        fail_msg: "freshrss: {{ freshrss_data_root }}/export/.restoring is left from an earlier restore; inspect it and move it away"
+        that: freshrss_stale_staging.files | length == 0
+        fail_msg: "freshrss: {{ freshrss_data_root }}/export/.restoring* is left from an earlier restore; inspect it and move it away"
     - name: The application is up (the importer runs in it)
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ freshrss_dir }}/docker-compose.yml", up, -d, --wait, app]
       changed_when: false
     - name: Create the accounts and set their passwords (they are not in the export)
       ansible.builtin.include_tasks: users.yml
-    - name: Create the staging directory
-      ansible.builtin.file:
-        path: "{{ freshrss_data_root }}/export/.restoring"
-        state: directory
-        owner: "{{ freshrss_app_uid | int }}"
-        group: "{{ freshrss_app_gid | int }}"
-        mode: "0700"
     - name: Restore each account
       ansible.builtin.include_tasks: restore_one.yml
       loop: "{{ freshrss_accounts }}"
@@ -83,10 +80,6 @@
     - name: Every account the export holds was restored (a name the site no longer configures is an error)
       ansible.builtin.assert:
         that: freshrss_restored_n | default(0) | int == (freshrss_restore_manifest.content | b64decode | from_json).accounts | length
-        fail_msg: "freshrss: the export holds an account the site's freshrss_users no longer names (or one that did not restore); the staged files are LEFT in {{ freshrss_data_root }}/export/.restoring"
+        fail_msg: "freshrss: the export holds an account the site's freshrss_users no longer names (or one that did not restore); the staged files are LEFT in {{ freshrss_data_root }}/export/.restoring-*"
       no_log: true
-    - name: Remove the staging directory (a fixed path inside the data root's export directory, empty by now)
-      ansible.builtin.file:
-        path: "{{ freshrss_data_root }}/export/.restoring"
-        state: absent
   tags: [restore]
