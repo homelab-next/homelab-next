@@ -116,8 +116,10 @@ def test_main_renders_the_container_and_keeps_every_key_out_of_the_compose_file(
     assert cmd[cmd.index("-config") + 1] == "/etc/llm-gateway/gateway.json"
     assert cmd[cmd.index("-usage") + 1] == "/var/lib/llm-gateway/usage.jsonl"
     assert "-allow-plaintext" in cmd and "-conformance" not in cmd
-    # no key and no environment of any kind in the compose file; the keys are in the env_file
-    assert "environment" not in svc
+    # no key in the compose file; its only environment is the Go memory limit, a number (the keys
+    # are in the env_file)
+    assert set(svc.get("environment", {})) <= {"GOMEMLIMIT"}
+    assert str(svc["environment"]["GOMEMLIMIT"]).isdigit()
     for secret in (MASTER, CONTROLLER, JOBS, READER, UPSTREAM):
         assert secret not in text and secret not in r.stdout
     env = (tmp_path / "app" / "secrets" / "gateway.env").read_text()
