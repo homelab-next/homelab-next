@@ -21,3 +21,10 @@ def test_missing_and_extra_params_refused():
         check_params("SELECT :a", {})
     with pytest.raises(LakeError, match="not used"):
         check_params("SELECT 1", {"z": 1})
+
+
+def test_line_comment_ends_at_cr_as_the_engine_ends_it():
+    # F11: a placeholder after a CR-ended comment is live SQL, so it is found
+    assert named_params("SELECT 1 --x\rWHERE a = :a") == ["a"]
+    assert named_params("SELECT 1 --x\nWHERE a = :a") == ["a"]
+    assert named_params("SELECT 1 --x :a") == []

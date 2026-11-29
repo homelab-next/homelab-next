@@ -168,9 +168,10 @@ apply to a documents source: it is reindexed when the store answers. The label i
   gateway key whose role list includes the decision role) when the judge is on; one credential per
   private git source and one API token per documents source.
 * **Firewall**: a documents source needs the context guest to reach the document store's port.
-  The row is `tls: none`, so bearer tokens and labelled content cross the LAN in clear;
-  the guest firewall must admit port 8094 from the readers' guests (the agents, the automation
-  host) and the metrics scraper only.
+  The service is plain HTTP and binds loopback (`context_bind`, default loopback; `validate` refuses a plain
+  LAN address, an overlay address of this guest may be listed in `context_edge_link_addresses`): the caddy edge
+  serves the TLS and forwards to it. The site's own row adds the edge route (a `public_hostname`, `grants.public_routes`,
+  `auth: own`: the bearer tokens stay the authentication); readers use `https://<public hostname>`.
 * **Footprint**: 2 vCPU, 3 GiB (the container's `context_mem_limit` is 3g; the model and torch take about
   1 GiB), 20 GB disk (the image is about 2.1 GB; the checkouts are shallow).
 

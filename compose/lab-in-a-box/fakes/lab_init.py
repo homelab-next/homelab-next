@@ -13,7 +13,8 @@
 """One-shot initialiser for the lab-in-a-box stack (stdlib only, idempotent).
 
 1. object store (Garage admin API v2): assign the single-node layout, import the fixed fake
-   access key (allowed to create buckets, for the conformance suite), create the bucket and
+   access key (allowed to create buckets, for the conformance suite) and delete every other key,
+   create the bucket and
    grant the key on it;
 2. catalog: bootstrap the Iceberg REST catalog and create the warehouse that points at that
    bucket.
@@ -111,6 +112,20 @@ def init_object_store(admin: str, token: str, access: str, secret: str, bucket: 
         )
         if code >= 300:
             raise SystemExit(f"lab_init: key import failed: {code} {out}")
+    # no other key survives: a kept volume may still hold the key of an earlier run (the public
+    # .env.example placeholder, say) with full rights on the bucket
+    code, listing = call("GET", f"{admin}/v2/ListKeys", headers=auth)
+    if code != 200 or not isinstance(listing, list):
+        raise SystemExit(f"lab_init: key listing failed: {code} {listing}")
+    for item in listing:
+        other = item.get("id") if isinstance(item, dict) else None
+        if not other or other == access:
+            continue
+        code, out = call(
+            "POST", f"{admin}/v2/DeleteKey?id={urllib.parse.quote(other, safe='')}", headers=auth
+        )
+        if code >= 300:
+            raise SystemExit(f"lab_init: removing the stale key {other} failed: {code} {out}")
     # the object-store conformance suite creates its own buckets through the S3 API
     code, out = call(
         "POST", f"{admin}/v2/UpdateKey?id={key}", {"allow": {"createBucket": True}}, auth

@@ -421,3 +421,20 @@ def test_the_ack_check_uses_the_durable_it_is_given(e2e, tmp_path):
     with pytest.raises(SystemExit) as done:
         e2e.main(["run", "--bus-not-broker-durable", "x", "--help"])
     assert done.value.code == 0
+
+
+@pytest.mark.parametrize("role", ["agent", "stranger", "relay", "audit"])
+def test_peer_env_carries_no_secret(e2e, role):
+    """B-F3: a peer's environment is readable by any process of its uid; it holds no secret."""
+    base = {
+        "PATH": "/usr/bin",
+        "HNX_SECRET_STATUS_FRONT_DOOR_SECRET": "s1",
+        "HNX_SECRET_EVENTS_BROKER": "s2",
+        "HNX_SECRET_EVENTS_ADMIN": "s3",
+    }
+    setup = e2e.Setup(
+        socket=Path("/x"), hub="h", data_root=Path("/y"), uids={}, secret="s1", env=base
+    )
+    env = setup.role_env(role)
+    assert not [k for k in env if k.startswith("HNX_SECRET_")]
+    assert env["PATH"] == "/usr/bin" and env[e2e.ROLE_ENV] == role

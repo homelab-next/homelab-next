@@ -18,6 +18,8 @@
       - honeypot_lake_schema is match('^[a-z][a-z0-9_]{0,62}\Z')
       - honeypot_lake_table is match('^[a-z][a-z0-9_]{0,62}\Z')
       - honeypot_cti_table == '' or honeypot_cti_table is match('^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z')
+      - honeypot_geo_db == '' or honeypot_geo_db is match('^/[A-Za-z0-9._/-]+\Z')
+      - honeypot_asn_db == '' or honeypot_asn_db is match('^/[A-Za-z0-9._/-]+\Z')
       - honeypot_lake_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
       - honeypot_report_oncalendar is match('^[A-Za-z0-9 *:/,._-]{3,80}\Z')
       - honeypot_friendly_ips | map('regex_search', '^([0-9]{1,3}\.){3}[0-9]{1,3}\Z') | select('none') | list | length == 0

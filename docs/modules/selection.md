@@ -68,13 +68,13 @@ and with lake readers selected, it notes that no row is filtered by its label.
   `tlp` column added) run under the lake's own administrator, outside this file;
 - `tables`: per reader, the catalog's `information_schema` (metadata the engine narrows to what
   the reader may see), then every table, `SELECT` with the row filter
-  `coalesce(tlp, 'red') IN (<labels at or below the ceiling>)` below `red` and no filter at `red`;
+  `coalesce(tlp, 'red') IN (<labels at or below the ceiling>)` below `red` and the always-true filter `true` at `red` (none for a `write: true` reader);
   a table without a `tlp` column cannot be read below `red` (the filter fails the query); an
   analyzer's `writes` tables come first, each `SELECT` and `INSERT` with the same filter;
 - `procedures`: no `CALL` procedure for anyone. A table procedure (`ALTER TABLE ... EXECUTE`)
   passes file-based access control's own check; the query engine refuses it on a table with a
-  row filter. Every rule below `red` has one, so only a `red` reader (whose rule has no filter)
-  could run one, which is why an analyzer with `writes` must be below `red`;
+  row filter. Every rule but a `write: true` reader's has one (`true` for a read-only `red` reader),
+  so only a writer could run one, which is why an analyzer with `writes` must be below `red`;
 - `queries`: everyone may run queries; seeing or stopping another's is not granted;
 - `impersonation`: nobody may act as another user, so a signed-in reader cannot name a `red`
   reader as its session user ([engine sign-in](tlp.md#engine-sign-in)).
