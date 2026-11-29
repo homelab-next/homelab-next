@@ -8,6 +8,8 @@
       # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
       - media_automation_bind is match(media_automation_ipv4_pattern)
       - media_automation_bind != '0.0.0.0'
+      # Tdarr and NZBGet: loopback or an edge link address, never a plain LAN address
+      - media_automation_ui_bind | hnx_edge_bind_problem(media_automation_edge_link_addresses) == ''
       - media_automation_ports | map('int') | select('lt', 1) | list | length == 0
       - media_automation_ports | map('int') | select('gt', 65535) | list | length == 0
       - media_automation_uid | int >= 1000 and media_automation_gid | int >= 1000
