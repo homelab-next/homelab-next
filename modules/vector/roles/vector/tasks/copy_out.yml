@@ -1,26 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
-- name: Find the file sources' checkpoints
-  ansible.builtin.find:
-    paths: "{{ vector_data_root }}/state"
-    patterns: ["checkpoints.json"]
-    recurse: true
-  register: vector_checkpoints
-  tags: [backup, export]
-
+# The state directory is the container's (bind-mounted read-write) and this runs as root: the copy
+# is made by a tool that opens every path component with O_NOFOLLOW relative to its parent, so a
+# link the container swaps in is refused, never read (CWE-59; modules/vector/README.md).
 - name: Create the export directory
   ansible.builtin.file:
     path: "{{ vector_export_dir }}/checkpoints"
     state: directory
+    follow: false
     owner: "{{ vector_owner }}"
     group: "{{ vector_group }}"
     mode: "0700"
   tags: [backup, export]
 
-- name: Copy each checkpoint file
-  ansible.builtin.copy:
-    src: "{{ item.path }}"
-    dest: "{{ vector_export_dir }}/checkpoints/{{ item.path | dirname | basename }}.json"
-    remote_src: true
+- name: Copy each checkpoint file out (never through a link)
+  ansible.builtin.command:
+    argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', role_path ~ '/files/hnx_modules/vector/checkpoint_copy.py') }}",
+           export, "{{ vector_data_root }}/state", "{{ vector_export_dir }}/checkpoints"]
+  register: vector_checkpoints_out
+  changed_when: true
+  tags: [backup, export]
+
+- name: Name the copied files
+  ansible.builtin.set_fact:
+    vector_checkpoints: "{{ {'files': vector_checkpoints_out.stdout_lines | map('from_json') | list} }}"
+  tags: [backup, export]
+
+- name: Give each copy to the export's owner
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    follow: false
     owner: "{{ vector_owner }}"
     group: "{{ vector_group }}"
     mode: "0600"
@@ -31,7 +39,7 @@
 
 - name: Hash the copies
   ansible.builtin.stat:
-    path: "{{ vector_export_dir }}/checkpoints/{{ item.path | dirname | basename }}.json"
+    path: "{{ item.path }}"
     checksum_algorithm: sha256
   loop: "{{ vector_checkpoints.files }}"
   loop_control:

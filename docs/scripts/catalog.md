@@ -9,7 +9,7 @@ summary_generated: true
 Every script in the tree, read from its `# hnx-script:` header. What counts as a script,
 the header fields and the checks that keep this page honest: [docs/scripts.md](../scripts.md).
 
-138 scripts: 27 check, 37 job, 9 service, 65 tool.
+139 scripts: 27 check, 37 job, 9 service, 66 tool.
 
 | id | path | kind | owner | purpose | triggers | invariant | exit codes |
 |---|---|---|---|---|---|---|---|
@@ -134,6 +134,7 @@ the header fields and the checks that keep this page honest: [docs/scripts.md](.
 | `threat-intel-helper` | [`modules/misp/roles/misp/files/hnx_misp.py`](../../modules/misp/roles/misp/files/hnx_misp.py) | tool | platform | The threat-intel role's helper for what needs a pipe or an archive (dump the database through zstd, prove a dump whole, load a dump, extract the event directories of an old files tarball). | `role:misp` | - | 0 done; 1 the command refused or failed (the reason on stderr); 2 usage error |
 | `tls-verify-lint` | [`tools/tls_verify_lint.py`](../../tools/tls_verify_lint.py) | check | maintainers | Fail when Python code, a YAML/JSON config or a Caddyfile turns TLS certificate verification off. | `make:tls-lint` | F-07 | 0 clean; 1 verification is disabled somewhere; 2 usage error or a missing dependency |
 | `trivy-scan` | [`ansible/roles/trivy/templates/scan.sh.j2`](../../ansible/roles/trivy/templates/scan.sh.j2) | job | platform | Run one scheduled Trivy package scan (root filesystem, SBOM, optionally container images) and record its exit status. | `timer:trivy/scan`; `role:trivy` | - | 0 the run finished (the scanner's own status is in last-run) |
+| `vector-checkpoints` | [`modules/vector/roles/vector/files/hnx_modules/vector/checkpoint_copy.py`](../../modules/vector/roles/vector/files/hnx_modules/vector/checkpoint_copy.py) | tool | platform | Copy the aggregator's file checkpoints out of, and back into, its state directory as root without following a link the container left there. | `role:vector` | - | 0 copied; 1 a path is a link, a special file or not where it must be (the reason on stderr); 2 usage error |
 | `vector-liveness` | [`modules/vector/roles/vector/files/hnx_modules/vector/liveness.py`](../../modules/vector/roles/vector/files/hnx_modules/vector/liveness.py) | tool | platform | Write the log pipeline's liveness as node-exporter textfile metrics - whether its two containers run, how often they restarted, how old the sidecar's status is and how many rows each route has moved - so a pipeline that is up but delivers nothing is loud. | `timer:vector/hnx-vector-liveness`; `role:vector` | - | 0 the metrics were written (a dead container is a metric, not a failure); 2 usage error or an unsafe output path |
 | `vector-log-pipeline-adapter` | [`modules/vector/roles/vector/files/hnx_modules/vector/log_pipeline.py`](../../modules/vector/roles/vector/files/hnx_modules/vector/log_pipeline.py) | tool | platform | Drive the sidecar's labelling path for the log-pipeline conformance suite. | `role:vector` | - | 0 imported |
 | `vector-ocsf` | [`modules/vector/roles/vector/files/hnx_modules/vector/ocsf.py`](../../modules/vector/roles/vector/files/hnx_modules/vector/ocsf.py) | tool | platform | Remap one labelled event into the rows of its OCSF classes for the sidecar. | `role:vector` | - | 0 imported |

@@ -57,6 +57,7 @@
         owner: "{{ item.owner }}"
         group: "{{ item.group }}"
         recurse: true
+        follow: false  # relay/ is the relay's to write: a link it planted is re-owned as a link
       loop:
         - {path: "{{ broker_state_dir }}/outbox", owner: "{{ broker_user }}", group: "{{ broker_relay_group }}"}
         - {path: "{{ broker_state_dir }}/relay", owner: "{{ broker_relay_user }}", group: "{{ broker_group }}"}

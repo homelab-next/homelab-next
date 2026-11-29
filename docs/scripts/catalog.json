@@ -2465,6 +2465,25 @@
     },
     {
       "exit": {
+        "0": "copied",
+        "1": "a path is a link, a special file or not where it must be (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "vector-checkpoints",
+      "inputs": "export STATE_DIR OUT_DIR | put STATE_DIR SRC_FILE COMPONENT UID GID",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "export prints one JSON object per copied file (component, path, size) on stdout; put prints nothing",
+      "owner": "platform",
+      "path": "modules/vector/roles/vector/files/hnx_modules/vector/checkpoint_copy.py",
+      "purpose": "Copy the aggregator's file checkpoints out of, and back into, its state directory as root without following a link the container left there.",
+      "status": "active",
+      "trigger": [
+        "role:vector"
+      ]
+    },
+    {
+      "exit": {
         "0": "the metrics were written (a dead container is a metric, not a failure)",
         "2": "usage error or an unsafe output path"
       },

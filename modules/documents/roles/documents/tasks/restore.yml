@@ -82,21 +82,29 @@
         fail_msg: "documents: {{ documents_data_root }}/export/.restoring is left from an earlier restore; inspect it and move it away"
     - name: Stage and import
       block:
+        # export/ is the application's: nothing root does is done IN it. The archive is extracted,
+        # checked and handed over in the data root (root's), then renamed into export/ as one step,
+        # which replaces what the container left at the name and never writes through a link (CWE-59).
+        - name: Clear a stage an earlier restore left (the data root's own path)
+          ansible.builtin.file:
+            path: "{{ documents_data_root }}/.restoring"
+            state: absent
         - name: Create the staging directory
           ansible.builtin.file:
-            path: "{{ documents_data_root }}/export/.restoring"
+            path: "{{ documents_data_root }}/.restoring"
             state: directory
+            follow: false
             owner: "{{ documents_app_uid | int }}"
             group: "{{ documents_app_gid | int }}"
             mode: "0700"
         - name: Extract the archive
           ansible.builtin.command:
             argv: [tar, --extract, --file, "{{ documents_restore_source }}/library.tar", --directory,
-                   "{{ documents_data_root }}/export/.restoring", --no-same-owner, --no-same-permissions]
+                   "{{ documents_data_root }}/.restoring", --no-same-owner, --no-same-permissions]
           changed_when: true
         - name: Look for links in what was extracted
           ansible.builtin.command:
-            argv: [find, "{{ documents_data_root }}/export/.restoring", -type, l]
+            argv: [find, "{{ documents_data_root }}/.restoring", -type, l]
           register: documents_staged_links
           changed_when: false
         - name: Refuse links
@@ -105,7 +113,11 @@
             fail_msg: "documents: the extracted export holds a link; nothing was imported"
         - name: Give the staged export to the application's user
           ansible.builtin.command:
-            argv: [chown, -R, "{{ documents_app_uid | int }}:{{ documents_app_gid | int }}", "{{ documents_data_root }}/export/.restoring"]
+            argv: [chown, -R, -h, "{{ documents_app_uid | int }}:{{ documents_app_gid | int }}", "{{ documents_data_root }}/.restoring"]
+          changed_when: true
+        - name: Put the staged export where the application can read it (one rename)
+          ansible.builtin.command:
+            argv: [mv, -T, "{{ documents_data_root }}/.restoring", "{{ documents_data_root }}/export/.restoring"]
           changed_when: true
         - name: Import with the product's importer
           ansible.builtin.command:

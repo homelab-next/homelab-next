@@ -1,8 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
+# The data directory is the container's to write, root copies into it. `cp` with no dereference
+# copies a link in the source as a link (never reads its target), and --remove-destination replaces
+# a file or link the container left in the destination instead of writing through it; a
+# destination directory that is a planted link makes cp fail rather than follow it (CWE-59).
 - name: Restore the data directory from the backup source
-  ansible.builtin.copy:
-    src: "{{ compose_app_restore_source }}/"
-    dest: "{{ compose_app_data_dir }}/"
-    remote_src: true
-    mode: preserve
+  ansible.builtin.command:
+    argv:
+      - cp
+      - --recursive
+      - --no-dereference
+      - --preserve=mode
+      - --remove-destination
+      - "{{ compose_app_restore_source | regex_replace('/*$', '') }}/."
+      - "{{ compose_app_data_dir | regex_replace('/*$', '') }}/"
+  changed_when: true
   tags: [restore]
