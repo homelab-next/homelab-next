@@ -10,7 +10,7 @@ request, with capacity held only by live work.
 | | |
 |---|---|
 | Slot | `orchestration` (adapter `homelabnext.conform.adapters.orchestrator:make`, features `admission`, `fault-injection`) |
-| Registry row | `orchestration` (renamed to the instance the site selects), `protocol: http`, port 8088, `health: /healthz`, `metrics: /metrics` with a bearer credential, `auth: own`, **no public route** |
+| Registry row | `orchestration` (renamed to the instance the site selects), `protocol: http`, port 8088, `health: /healthz`, `metrics: /metrics` with a bearer credential, `auth: own`, an example `public_hostname` (no route unless the site grants `grants.public_routes`) |
 | Host role | `server`: one VM (2 vCPU, 2 GiB, 20 GiB by default), baseline `base` |
 | Role | `role:orchestration`, hooks `main`, `health`, `readiness`, `backup`, `restore`, `upgrade`, `export` |
 | Runner | `exec`, the controller's one built-in kind; the default command is a smoke session that needs no model |

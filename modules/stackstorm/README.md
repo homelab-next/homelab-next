@@ -13,7 +13,7 @@ this module **deploys** it, it does not define it.
 | Product | StackStorm 3.9.0, the official container images (`st2api`, `st2auth`, `st2stream`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2timersengine`, `st2garbagecollector`, `st2web`), MongoDB 4.4.30, RabbitMQ 3.12.14, Redis 7.2.16 |
 | Why containers | StackStorm 3.9 packages target Ubuntu 22.04 and Rocky 9; the lab's base is Debian 13 |
 | Runs as | `compose_app`, every container in the module's role slice (`cgroup_parent`), no capability but `st2web`'s four (nginx starts as root), `no-new-privileges`, every image pinned by tag **and** digest |
-| Row | `automation` (`impl: stackstorm`), http, port 9101, `auth: own`, **no public route** |
+| Row | `automation` (`impl: stackstorm`), http, port 9101, `auth: own`, an example `public_hostname` (no route unless the site grants `grants.public_routes`) |
 | Status | the hub's existing `poll-stackstorm` reader (`status_sources` on the row; fixture `tests/status/fixtures/stackstorm-executions.json`), and `stackstorm-shadow` (built-in `automation-shadow`, schema 2.14): the shadow evidence per rule over 7 days, for promotion reviews |
 | Shadow first | every rule ships **disabled** and every pack rule is in **shadow mode** (it records the broker request it would make and sends nothing) |
 
@@ -77,7 +77,7 @@ hashes from the package index's JSON API, and regenerate `roles/stackstorm/files
    cutover) carries the `base` baseline, **docker_engine applied first**, and the `hnx_runtime` role
    when the bridge is on (`stackstorm_hnx_cli`).
 2. **Registry row** (`lab/services.yml`) exactly as bound: `host` = the guest, `version: 3.9.0`; the
-   overlay copy may add `standing`, `backup_job`, `scope` only. No `public_hostname`, no public route
+   overlay copy may add `standing`, `backup_job`, `scope` only. The example `public_hostname` is replaced by the site's; no route without the grant
    (the manifest has none; adding one is refused).
 3. **Grants**: `egress.stackstorm.server: [internet]` (the interpreter's download and the package
    index, once per version; a run of the pack reaches nothing but the broker's socket).
