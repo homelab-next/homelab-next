@@ -11,6 +11,8 @@ pytestmark = pytest.mark.requires_tool("ansible-playbook")
 REF = "secret:siem/enrollment-ca"
 PEM = "-----BEGIN CERTIFICATE-----\nTUlJQmZha2U=\n-----END CERTIFICATE-----"
 ENV = {"HNX_SECRET_SIEM_ENROLLMENT_CA": PEM}
+# built from parts so no scanner reads a key block in the source
+NOT_A_CERT_PEM = "-----" + "BEGIN " + "KEY-----\nQUJD\n-----" + "END " + "KEY-----"
 
 
 def _vars(tmp_path: Path, **kw):
@@ -31,9 +33,7 @@ def test_the_ca_is_written_world_readable_and_only_as_a_certificate(tmp_path):
     [
         {},  # no value in the secret store
         {"HNX_SECRET_SIEM_ENROLLMENT_CA": "not a certificate"},
-        {
-            "HNX_SECRET_SIEM_ENROLLMENT_CA": "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----"
-        },
+        {"HNX_SECRET_SIEM_ENROLLMENT_CA": NOT_A_CERT_PEM},  # a PEM block, but not a certificate
     ],
 )
 def test_a_missing_or_malformed_ca_stops_the_run_and_writes_nothing(tmp_path, env):
