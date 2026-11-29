@@ -35,7 +35,9 @@ SubagentStop         subagent_stop         --
 
 **Where it goes.**  ``--post URL`` sends it to the hub's push ingest with the bearer token from
 the environment variable ``--token-env`` names (the hub redacts and caps before storing); the URL
-must be ``https://`` (plain ``http://`` only to a loopback address) and a redirect is refused, so
+must be ``https://`` (plain ``http://`` only with ``--allow-loopback-http``, to a literal loopback
+address), the detail is redacted by the shared screener before it is sent (and not sent without
+it), and a redirect is refused, so
 the token never reaches another host.
 ``--spool DIR`` writes one file per event (atomic rename, mode 0600) for the hub's
 ``agent-spool`` source; because that file is on disk, the detail tier is spooled **only** when
@@ -121,19 +123,40 @@ def tool_failed(response: Any) -> bool:
     )
 
 
-def _text(value: Any) -> str | None:
+Screen = Callable[[str], str]
+
+
+def _leaves(value: Any, screen: Screen) -> Any:
+    """``value`` with every string in it screened as the text it is: JSON-encoding first would turn
+    each ``"`` into ``\\"``, which a keyed-value rule does not read."""
+    if isinstance(value, str):
+        return screen(value)
+    if isinstance(value, Mapping):
+        return {k: _leaves(v, screen) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_leaves(v, screen) for v in value]
+    return value
+
+
+def _text(value: Any, screen: Screen | None = None) -> str | None:
+    """``value`` as text, redacted by ``screen`` (when given) over the whole of it, and only then
+    cut to MAX_FIELD: a cut first would leave half a token no rule recognises."""
     if value is None or value == "" or value == {}:
         return None
+    if screen is not None:
+        value = _leaves(value, screen)
     s = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+    if screen is not None:
+        s = screen(s)  # what only the encoded whole shows (a value split across leaves)
     return s[:MAX_FIELD]
 
 
-def _output(response: Any) -> str | None:
+def _output(response: Any, screen: Screen | None = None) -> str | None:
     if isinstance(response, Mapping):
         parts = [response.get(k) for k in ("stdout", "stderr", "output", "content", "result")]
         joined = "\n".join(str(p) for p in parts if isinstance(p, str) and p)
-        return _text(joined or response)
-    return _text(response)
+        return _text(joined or response, screen)
+    return _text(response, screen)
 
 
 def map_event(
@@ -143,8 +166,10 @@ def map_event(
     surface: str | None = None,
     host: str | None = None,
     now: float,
+    screen: Screen | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
-    """One hook payload -> ``(summary, detail or None)``; None for an unknown event."""
+    """One hook payload -> ``(summary, detail or None)``; None for an unknown event.  ``screen``
+    redacts each detail field in full before it is cut (see :func:`_text`)."""
     hook = str(data.get("hook_event_name") or "")
     session = _clean(data.get("session_id"), _ID_BAD, 128)
     if not session:
@@ -161,24 +186,24 @@ def map_event(
         kind, outcome = "session_end", "info"
     elif hook == "UserPromptSubmit":
         kind, outcome = "prompt", "info"
-        detail["prompt"] = _text(data.get("prompt"))
+        detail["prompt"] = _text(data.get("prompt"), screen)
     elif hook == "PreToolUse":
         kind = "tool_start"
-        detail.update(tool_input=_text(tin), command=_text(command))
+        detail.update(tool_input=_text(tin, screen), command=_text(command, screen))
     elif hook == "PostToolUse":
         response = data.get("tool_response")
         failed = tool_failed(response)
         kind, outcome = "tool_end", "error" if failed else "success"
-        detail.update(tool_input=_text(tin), command=_text(command))
-        detail["error" if failed else "tool_output"] = _output(response)
+        detail.update(tool_input=_text(tin, screen), command=_text(command, screen))
+        detail["error" if failed else "tool_output"] = _output(response, screen)
     elif hook == "PermissionRequest":
         kind, outcome = "approval_request", "pending"
-        detail["approval"] = {"decision": "ask", "payload": _text(tin) or ""}
+        detail["approval"] = {"decision": "ask", "payload": _text(tin, screen) or ""}
     elif hook == "Notification":
         message = str(data.get("message") or "")
         if "permission" in message.lower():
             kind, outcome = "approval_request", "pending"
-            detail["approval"] = {"decision": "ask", "payload": message[:MAX_FIELD]}
+            detail["approval"] = {"decision": "ask", "payload": _text(message, screen) or ""}
         else:
             kind, outcome = "notification", "info"
     elif hook == "Stop":
@@ -221,24 +246,15 @@ def map_event(
     return summary, {"event_id": summary["event_id"], "session_id": session, "time": when, **detail}
 
 
-def _screen(detail: dict[str, Any]) -> dict[str, Any] | None:
-    """The detail with secrets redacted by the shared screener, or None when it is unavailable
-    (then the detail is not written to disk at all)."""
+def _screener() -> Screen | None:
+    """The shared screener as a text -> text function, or None when it is unavailable (then no
+    detail is written to disk or sent at all)."""
     try:
         from homelabnext.agent.screen import Screener
     except ImportError:
         return None
     sc = Screener(types=("private-key", "jwt", "token", "secret"))
-    out = dict(detail)
-    for k in ("prompt", "command", "tool_input", "tool_output", "error"):
-        if isinstance(out.get(k), str):
-            out[k] = sc.screen(out[k])[0]
-    if isinstance(out.get("approval"), Mapping):
-        appr = dict(out["approval"])
-        if isinstance(appr.get("payload"), str):
-            appr["payload"] = sc.screen(appr["payload"])[0]
-        out["approval"] = appr
-    return out
+    return lambda text: sc.screen(text)[0]
 
 
 def write_spool(spool: Path, record: Mapping[str, Any], now: float) -> Path:
@@ -264,31 +280,39 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _loopback(host: str | None) -> bool:
+    """A literal loopback address: never a name, which a resolver may answer with another one
+    (``localhost`` is ``::1`` first on many hosts, and nothing says who listens there)."""
     if not host:
         return False
-    if host.lower() == "localhost":
-        return True
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
 
 
-def post_url_problem(url: str) -> str | None:
-    """Why the bearer token may not be sent to ``url`` (None when it may): only ``https://``, or
-    plain ``http://`` to a loopback address, where nothing on the path can read it."""
+def post_url_problem(url: str, allow_loopback_http: bool = False) -> str | None:
+    """Why the bearer token may not be sent to ``url`` (None when it may): only ``https://``, or,
+    when ``allow_loopback_http`` (``--allow-loopback-http``), plain ``http://`` to a literal
+    loopback address.  Plain http is off by default: any local user can bind a loopback port the hub
+    is not on, and would receive the token."""
     parts = urllib.parse.urlsplit(url)
     if parts.username is not None or parts.password is not None:
         return "the ingest URL may not carry credentials"
     if parts.scheme == "https" and parts.hostname:
         return None
-    if parts.scheme == "http" and _loopback(parts.hostname):
+    if parts.scheme == "http" and allow_loopback_http and _loopback(parts.hostname):
         return None
-    return "the ingest URL must be https:// (plain http:// only to a loopback address)"
+    return "the ingest URL must be https:// (plain http:// only with --allow-loopback-http, to a literal loopback address)"
 
 
-def post(url: str, token: str, record: Mapping[str, Any], timeout: float = 3.0) -> int:
-    problem = post_url_problem(url)
+def post(
+    url: str,
+    token: str,
+    record: Mapping[str, Any],
+    timeout: float = 3.0,
+    allow_loopback_http: bool = False,
+) -> int:
+    problem = post_url_problem(url, allow_loopback_http)
     if problem:
         raise ValueError(problem)
     body = {"summary": [record["summary"]]}
@@ -325,6 +349,11 @@ def main(
     where.add_argument("--post", help="the hub's ingest URL (.../ingest/agent-activity)")
     ap.add_argument("--token-env", default="HNX_STATUS_INGEST_TOKEN")
     ap.add_argument("--no-detail", action="store_true", help="never send the private tier")
+    ap.add_argument(
+        "--allow-loopback-http",
+        action="store_true",
+        help="let --post use plain http:// to a literal loopback address (off: https only)",
+    )
     try:
         args = ap.parse_args(argv)
         raw = sys.stdin.buffer.read() if stdin is None else stdin
@@ -332,28 +361,33 @@ def main(
             "cloud" if environ.get("CLAUDE_CODE_REMOTE") == "true" else "local"
         )
         now = clock()
+        screen = None if args.no_detail else _screener()
         mapped = map_event(
             decode_stdin(raw),
             runtime=args.runtime,
             surface=surface,
             host=socket.gethostname(),
             now=now,
+            screen=screen,
         )
         if mapped is None:
             return 0
         summary, detail = mapped
-        if args.no_detail:
+        if screen is None:  # --no-detail, or no screener: never send or write an unredacted detail
             detail = None
-        if args.spool and detail is not None:
-            detail = _screen(detail)  # never write an unredacted detail to disk
-        if detail is None:  # --no-detail, or no screener: the summary must not claim one
+        if detail is None:  # the summary must not claim one
             summary.pop("has_detail", None)
         if args.spool:
             write_spool(Path(args.spool), {"summary": summary, "detail": detail}, now)
         else:
             token = environ.get(args.token_env, "")
             if token:
-                post(args.post, token, {"summary": summary, "detail": detail})
+                post(
+                    args.post,
+                    token,
+                    {"summary": summary, "detail": detail},
+                    allow_loopback_http=args.allow_loopback_http,
+                )
     except SystemExit:
         return 0
     except Exception:  # reporting must never break the agent
