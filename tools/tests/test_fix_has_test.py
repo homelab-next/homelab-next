@@ -866,3 +866,23 @@ def test_go_test_outside_a_module_cannot_be_proved(tmp_path):
     fix = commit("fix: loose", **{"loose/x_test.go": "package loose\n"})
     (c,) = gate.commits_in(f"{base}..{fix}", cwd=r)
     assert "is in no Go module on the parent" in gate.prove(c, cwd=r)
+
+
+HANGS_ON_PARENT = (
+    "import time\n\n\ndef test_clamp():\n    from mod import clamp\n    deadline = time.monotonic() + 60\n"
+    "    while clamp(12) != 10 and time.monotonic() < deadline:  # never true on the parent\n"
+    "        time.sleep(0.05)\n    assert clamp(12) == 10\n"
+)
+
+
+def test_a_test_that_blocks_on_the_parent_is_cut_off_and_counted_as_failing(tmp_path, monkeypatch):
+    """#726's FIFO tests blocked on their parents and held regression-tests until CI cancelled it."""
+    r, c = _py_fix(tmp_path, CLAMP.format(cap=10), HANGS_ON_PARENT)
+    monkeypatch.setattr(gate, "PROVE_TIMEOUT_S", 3)
+    assert gate.prove(c, cwd=r) is None  # proven: it does not pass without the fix
+
+
+def test_the_parent_run_reports_a_timeout_as_its_own_returncode(tmp_path):
+    (tmp_path / "test_block.py").write_text("import time\n\n\ndef test_b():\n    time.sleep(60)\n")
+    run = gate._pytest(sys.executable, tmp_path, tmp_path / "r.xml", ["test_block.py"], timeout=2)
+    assert run.returncode == gate.TIMED_OUT and "timed out" in run.stderr

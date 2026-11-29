@@ -730,14 +730,32 @@ def _prove_go(
     return problems
 
 
-def _pytest(python: str, wt: Path, report: Path, targets: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [
-            python, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-            "--continue-on-collection-errors", f"--junitxml={report}", *targets,
-        ],
-        cwd=wt, capture_output=True, text=True, check=False,
-    )  # fmt: skip
+# A fix's tests on its parent may block for good (a test that plants a FIFO the old code opens), and
+# with no bound one such test held the whole job until CI cancelled it at 25 min. A run past this
+# limit is killed and counted as the test failing without the fix, which is what it shows.
+PROVE_TIMEOUT_S = 300
+TIMED_OUT = 124  # the returncode a killed run reports, as timeout(1) does
+
+
+def _pytest(
+    python: str, wt: Path, report: Path, targets: list[str], timeout: float | None = None
+) -> subprocess.CompletedProcess:
+    cmd = [
+        python, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+        "--continue-on-collection-errors", f"--junitxml={report}", *targets,
+    ]  # fmt: skip
+    try:
+        return subprocess.run(
+            cmd, cwd=wt, capture_output=True, text=True, check=False,
+            timeout=PROVE_TIMEOUT_S if timeout is None else timeout,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired as exc:
+        out = (
+            exc.stdout.decode(errors="replace")
+            if isinstance(exc.stdout, bytes)
+            else exc.stdout or ""
+        )
+        return subprocess.CompletedProcess(cmd, TIMED_OUT, out, f"timed out after {exc.timeout} s")
 
 
 def prove(
@@ -786,7 +804,12 @@ def prove(
                     # a node id pytest cannot reach: its module does not collect on the parent;
                     # run the modules whole so the collection error itself is judged
                     run = _pytest(python, wt, report, modules)
-                if run.returncode == 0:
+                if run.returncode == TIMED_OUT:
+                    # it did not pass without the fix: it blocked there (a hang is a failure)
+                    print(
+                        f"{c.short}: its tests ran past {PROVE_TIMEOUT_S} s on the parent: counted as failing"
+                    )
+                elif run.returncode == 0:
                     problems.append(
                         f"{c.short}: its regression test passes WITHOUT the fix "
                         f"({', '.join(modules)})"
