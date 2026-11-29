@@ -35,13 +35,13 @@
       - stackstorm_allow_live_rules | bool is boolean
       - >-
         [stackstorm_admin_login_ref, stackstorm_mongo_root_login_ref, stackstorm_mongo_login_ref,
-         stackstorm_rabbitmq_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,
+         stackstorm_rabbitmq_login_ref, stackstorm_redis_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,
          stackstorm_webhook_key_ref, stackstorm_status_key_ref] | reject('match', stackstorm_ref_pattern) | list | length == 0
-      # eight distinct references: two secrets in one place would be one leak
+      # nine distinct references: two secrets in one place would be one leak
       - >-
         [stackstorm_admin_login_ref, stackstorm_mongo_root_login_ref, stackstorm_mongo_login_ref,
-         stackstorm_rabbitmq_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,
-         stackstorm_webhook_key_ref, stackstorm_status_key_ref] | unique | list | length == 8
+         stackstorm_rabbitmq_login_ref, stackstorm_redis_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,
+         stackstorm_webhook_key_ref, stackstorm_status_key_ref] | unique | list | length == 9
       - >-
         [stackstorm_admin_user, stackstorm_webhook_user, stackstorm_status_user]
         | reject('match', '^[a-z][a-z0-9_-]{1,31}\Z') | list | length == 0

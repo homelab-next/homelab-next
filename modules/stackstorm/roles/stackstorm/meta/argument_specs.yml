@@ -228,6 +228,10 @@ argument_specs:
         type: str
         description: secret:<name> of the message bus user's password.
         default: secret:stackstorm/rabbitmq-password
+      stackstorm_redis_login_ref: &id900
+        type: str
+        description: secret:<name> of the coordination cache's password (Redis requirepass).
+        default: secret:stackstorm/redis-password
       stackstorm_datastore_key_ref: &id044
         type: str
         description: secret:<name> of the datastore's encryption key (the JSON st2-generate-symmetric-crypto-key
@@ -446,6 +450,7 @@ argument_specs:
       stackstorm_mongo_root_login_ref: *id041
       stackstorm_mongo_login_ref: *id042
       stackstorm_rabbitmq_login_ref: *id043
+      stackstorm_redis_login_ref: *id900
       stackstorm_datastore_key_ref: *id044
       stackstorm_kv_key_ref: *id045
       stackstorm_webhook_key_ref: *id046
@@ -551,6 +556,7 @@ argument_specs:
       stackstorm_mongo_root_login_ref: *id041
       stackstorm_mongo_login_ref: *id042
       stackstorm_rabbitmq_login_ref: *id043
+      stackstorm_redis_login_ref: *id900
       stackstorm_datastore_key_ref: *id044
       stackstorm_kv_key_ref: *id045
       stackstorm_webhook_key_ref: *id046
@@ -655,6 +661,7 @@ argument_specs:
       stackstorm_mongo_root_login_ref: *id041
       stackstorm_mongo_login_ref: *id042
       stackstorm_rabbitmq_login_ref: *id043
+      stackstorm_redis_login_ref: *id900
       stackstorm_datastore_key_ref: *id044
       stackstorm_kv_key_ref: *id045
       stackstorm_webhook_key_ref: *id046
@@ -759,6 +766,7 @@ argument_specs:
       stackstorm_mongo_root_login_ref: *id041
       stackstorm_mongo_login_ref: *id042
       stackstorm_rabbitmq_login_ref: *id043
+      stackstorm_redis_login_ref: *id900
       stackstorm_datastore_key_ref: *id044
       stackstorm_kv_key_ref: *id045
       stackstorm_webhook_key_ref: *id046
@@ -863,6 +871,7 @@ argument_specs:
       stackstorm_mongo_root_login_ref: *id041
       stackstorm_mongo_login_ref: *id042
       stackstorm_rabbitmq_login_ref: *id043
+      stackstorm_redis_login_ref: *id900
       stackstorm_datastore_key_ref: *id044
       stackstorm_kv_key_ref: *id045
       stackstorm_webhook_key_ref: *id046
@@ -971,6 +980,7 @@ argument_specs:
       stackstorm_mongo_root_login_ref: *id041
       stackstorm_mongo_login_ref: *id042
       stackstorm_rabbitmq_login_ref: *id043
+      stackstorm_redis_login_ref: *id900
       stackstorm_datastore_key_ref: *id044
       stackstorm_kv_key_ref: *id045
       stackstorm_webhook_key_ref: *id046

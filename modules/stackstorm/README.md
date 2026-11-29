@@ -135,7 +135,7 @@ hashes from the package index's JSON API, and regenerate `roles/stackstorm/files
    | Secret | How to make it |
    |---|---|
    | `stackstorm/admin-password` | 16-128 of `A-Za-z0-9._~-`: `openssl rand -base64 24 \| tr '+/' '._' \| tr -d '='` |
-   | `stackstorm/mongo-root-password`, `stackstorm/mongo-password`, `stackstorm/rabbitmq-password` | 24-128 of the same set (they go into URLs and `st2.user.conf`): `openssl rand -hex 24` |
+   | `stackstorm/mongo-root-password`, `stackstorm/mongo-password`, `stackstorm/rabbitmq-password`, `stackstorm/redis-password` | 24-128 of the same set (they go into URLs and `st2.user.conf`): `openssl rand -hex 24`. The redis one is seeded create-only by `hnx secrets seed` (rule `stackstorm/redis-password`, kind hex) |
    | `stackstorm/datastore-key` | the JSON `st2-generate-symmetric-crypto-key --key-path <file>` writes (run it from any `st2api` container); store the file's content |
    | `stackstorm/kv-key` | 32-128 of the same set: `openssl rand -hex 32` (the runtime names its own state entries with it; it is also the one datastore key `stanley` may view) |
    | `stackstorm/webhook-key`, `stackstorm/status-token` | 32-128 of the same set: `openssl rand -hex 32`. **You choose these; the role registers them** (by StackStorm's hash, for `st2bridge` and `st2status`), so there is no `st2 apikey create` step |
