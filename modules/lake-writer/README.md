@@ -125,6 +125,27 @@ over it fails with the cap and the number of snapshots seen in the part read, so
 is named; trim it once with the catalog's `remove-snapshots` (or temporarily raise the cap), then the
 retention above keeps it small.
 
+## Health metrics (delivery pipeline, Stage 4)
+
+A table whose writer runs green every ten minutes can still be stalled (the staged batches pile up and nothing
+alerts, LL-608), and a catalog can point at a metadata file the object store no longer has (LL-604). Neither shows
+in a unit's exit code, so a second timer, `hnx-<id>-health.timer` (every 15 minutes, a calendar), runs
+`hnx-lake-writer export-metrics` and writes `hnx_lake_writer.prom` into the host exporter's textfile directory
+(`lake_writer_textfile_dir`, empty turns it off). Read-only: one LIST per table, one catalog GET per table and a HEAD
+per file.
+
+| Series | Meaning |
+|---|---|
+| `hnx_lake_writer_oldest_pending_age_seconds{table}` | age of the oldest staged batch, from the write hour in its key (at most an hour over, never under); absent when nothing waits |
+| `hnx_lake_writer_oldest_pending_limit_seconds{table}` | that table's bound: `lake_writer_max_oldest_age_s` (default 21600, 6 h) or its entry in `lake_writer_max_oldest_age_overrides` |
+| `hnx_lake_writer_pending_objects{table}`, `..._unparsed_objects{table}` | staged objects, and those whose key carries no write hour (their age cannot be judged: a finding when a bound is set) |
+| `hnx_lake_table_metadata_ok{table}` | 1: the catalog's current metadata file and the current snapshot's manifest list exist in the object store; 0: one is missing; absent: could not be checked |
+| `hnx_lake_writer_measured{check="lag"|"metadata"}` | 0 when the object store or the catalog did not answer: **could not measure is its own state**, the command exits 1 and the metrics service alerts `LakeHealthExportBlind` |
+
+The metrics module's rules turn them into pages: `LakeWriterBacklogOld` (age over the table's own limit for 10 minutes),
+`LakeTableMetadataBroken` and `LakeHealthExportBlind`. `hnx-lake-writer status` judges the same bound (also in the health
+hook), and `hnx-lake-writer verify-metadata` runs the integrity check by hand (exit 1 on a broken or an unmeasured table).
+
 ## Hooks
 
 **raw_archive dedupe window (2026-11-28).** `raw_archive.v1.json` sets `x-lake.dedupe_window_hours: 48`: a write looks for a row's `uid` only among rows within 48 hours of its batch's time range (homelabnext/lake/README.md, "Content-key lookup"), instead of the whole table, so the cost of a write stays flat as the archive grows. The accepted cost: an event redelivered more than 48 hours after its first copy is stored twice (an event without a parseable time takes its receive time, which the uid does not include). The in-statement guard still prevents a duplicate within a write.

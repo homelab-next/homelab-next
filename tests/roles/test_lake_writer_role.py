@@ -60,6 +60,7 @@ def pv(tmp_path: Path, **kw) -> dict:
         "data_root": str(tmp_path / "data"),
         "bin_dir": str(tmp_path / "bin"),
         "unit_dir": str(tmp_path / "units"),
+        "textfile_dir": str(tmp_path / "textfile"),
         "last_run_dir": str(tmp_path / "last-run"),
         "last_run_group": GROUP,
         "last_run_writer": str(tmp_path / "bin" / "hnx-last-run"),
@@ -155,6 +156,32 @@ def test_main_installs_the_writer_with_no_secret_in_any_world_readable_file(tmp_
     assert "OnCalendar=*-*-* *:0/10:00 UTC" in timer and "Unit=hnx-writer@%i.service" in timer
     assert "OnBootSec=" not in timer and "OnUnitActiveSec=" not in timer
     assert oct((tmp_path / "data" / "state").stat().st_mode & 0o777) == "0o700"
+    assert (
+        "HNX_LW_MAX_OLDEST_AGE_S=21600" in env and "OVERRIDES" not in env
+    )  # the 6 h default, no table override
+    # the health export: one service and one calendar timer for the instance, writing the textfile
+    health = (tmp_path / "units" / "hnx-writer-health.service").read_text()
+    assert f"export-metrics --out {tmp_path}/textfile/hnx_lake_writer.prom" in health
+    assert f"ReadWritePaths={tmp_path}/textfile" in health and "ReadOnlyPaths=" in health
+    htimer = (tmp_path / "units" / "hnx-writer-health.timer").read_text()
+    assert "OnCalendar=*-*-* *:0/15:00 UTC" in htimer and "OnBootSec=" not in htimer
+    assert oct((tmp_path / "textfile").stat().st_mode & 0o777) == "0o755"
+
+
+def test_a_table_bound_and_an_empty_textfile_dir_are_honoured(tmp_path):
+    installed(tmp_path, max_oldest_age_overrides={"raw_archive": 3600}, max_oldest_age_s=7200)
+    env = (tmp_path / "etc" / "lake-writer.env").read_text()
+    assert "HNX_LW_MAX_OLDEST_AGE_S=7200" in env and "AGE_OVERRIDES=raw_archive=3600" in env
+    off = tmp_path / "off"
+    off.mkdir()
+    installed(off, textfile_dir="")
+    assert not (off / "units" / "hnx-writer-health.timer").exists()
+
+
+def test_an_override_for_a_table_the_module_does_not_write_is_refused(tmp_path):
+    (tmp_path / "units").mkdir(exist_ok=True)
+    r = run(tmp_path, "main", max_oldest_age_overrides={"not_a_table": 60})
+    assert r.returncode != 0
 
 
 def test_a_second_run_changes_nothing(tmp_path):

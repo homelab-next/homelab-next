@@ -1,0 +1,414 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The lake writer's health measurements (delivery pipeline, Stage 4): the age of the oldest staged
+batch per table (LL-608: a stall that nothing alerted on) and the integrity of every table's
+metadata pointers (LL-604), run in process against the object-store fake and a fake catalog.
+
+Every check has three outcomes and the tests hold the third: it can fail to MEASURE, and that is
+neither a pass nor a fail (``ok`` None, ``measured 0``, a non-zero exit)."""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+
+from conformance.fakes.object_store import FakeObjectStore
+
+ROOT = Path(__file__).resolve().parents[2]
+FILES = ROOT / "modules" / "lake-writer" / "roles" / "lake_writer" / "files"
+
+
+def _load(name: str, path: Path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+lw = _load("hnx_lake_writer_health", FILES / "hnx_lake_writer.py")
+
+BUCKET = "soc-staging"
+PREFIX = "lake-writer/staging/"
+NOW = datetime(2026, 11, 28, 12, 30, 0, tzinfo=UTC)
+WAREHOUSE = "lake"
+
+
+@pytest.fixture
+def schemas():
+    return lw.table_schemas(str(FILES / "schemas"))
+
+
+@pytest.fixture
+def store():
+    s = FakeObjectStore()
+    s.create_bucket(BUCKET)
+    s.create_bucket(WAREHOUSE)
+    return s
+
+
+def stage_at(store, table, when, name="a"):
+    key = lw.staging_key(PREFIX, table, when, name)
+    store.put(BUCKET, key, b"{}\n")
+    return key
+
+
+def env(tmp_path, **over):
+    e = {
+        "HNX_LW_STAGING_BUCKET": BUCKET,
+        "HNX_LW_STAGING_PREFIX": PREFIX,
+        "HNX_LW_STATE_DIR": str(tmp_path / "state"),
+        "HNX_LW_SCHEMA_DIR": str(FILES / "schemas"),
+        "HNX_LW_LAKE_USER": "writer",
+        "HNX_LW_LAKE_WAREHOUSE": "wh",
+        "HNX_LW_LAKE_CREDENTIAL": "secret:lake-writer/lake-password",
+        "HNX_LW_TABLES": "dns_activity,raw_archive",
+    }
+    e.update(over)
+    return e
+
+
+def write_last_run(tmp_path, table, ok=True):
+    d = tmp_path / "state" / table
+    d.mkdir(parents=True, exist_ok=True)
+    lw.StateStore(d / "last-run.json").put(
+        "last", {"ok": ok, "at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    )
+
+
+# ------------------------------------------------------------------ the oldest pending age
+
+
+def test_staged_hour_reads_the_hour_in_the_key_and_nothing_else():
+    k = lw.staging_key(PREFIX, "dns_activity", datetime(2026, 11, 28, 7, 41, tzinfo=UTC), "x")
+    assert lw.staged_hour(k) == datetime(2026, 11, 28, 7, tzinfo=UTC)
+    assert lw.staged_hour(f"{PREFIX}dns_activity/b1.jsonl") is None
+    assert lw.staged_hour(f"{PREFIX}dns_activity/dt=2026-13-40/hour=99/b.gz") is None
+
+
+def test_oldest_pending_is_the_oldest_key_and_counts_keys_without_an_hour():
+    keys = [
+        lw.staging_key(PREFIX, "t", NOW - timedelta(hours=9), "a"),
+        lw.staging_key(PREFIX, "t", NOW - timedelta(hours=1), "b"),
+        f"{PREFIX}t/flat.jsonl",
+    ]
+    age, unparsed = lw.oldest_pending(keys, NOW)
+    assert unparsed == 1
+    # the key says the HOUR: the age is that hour's start to now (never under the real age)
+    assert 9 * 3600 <= age <= 10 * 3600
+    assert lw.oldest_pending([], NOW) == (None, 0)
+
+
+def _status(store, schemas, tmp_path, tables=("dns_activity",), **kw):
+    return lw.status(
+        store,
+        schemas,
+        list(tables),
+        bucket=BUCKET,
+        prefix=PREFIX,
+        state_dir=tmp_path / "state",
+        max_pending=0,
+        max_age_s=0,
+        now=NOW,
+        **kw,
+    )
+
+
+def test_status_names_a_table_whose_oldest_batch_waited_over_its_limit(store, schemas, tmp_path):
+    write_last_run(tmp_path, "dns_activity")
+    stage_at(store, "dns_activity", NOW - timedelta(hours=8))
+    doc = _status(store, schemas, tmp_path, max_oldest_age_s=6 * 3600)
+    assert any("oldest staged object has waited" in p for p in doc["problems"])
+    assert doc["tables"]["dns_activity"]["oldest_pending_limit_s"] == 6 * 3600
+    # off by default: the existing callers see no new problem
+    assert _status(store, schemas, tmp_path)["problems"] == []
+
+
+def test_a_per_table_limit_overrides_the_default_in_both_directions(store, schemas, tmp_path):
+    for t in ("dns_activity", "raw_archive"):
+        write_last_run(tmp_path, t)
+        stage_at(store, t, NOW - timedelta(hours=3))
+    doc = _status(
+        store,
+        schemas,
+        tmp_path,
+        tables=("dns_activity", "raw_archive"),
+        max_oldest_age_s=6 * 3600,
+        oldest_limits={"raw_archive": 3600},
+    )
+    assert [p.split(":")[0] for p in doc["problems"]] == ["raw_archive"]
+    doc = _status(
+        store,
+        schemas,
+        tmp_path,
+        tables=("dns_activity",),
+        max_oldest_age_s=3600,
+        oldest_limits={"dns_activity": 12 * 3600},
+    )
+    assert doc["problems"] == []
+
+
+def test_a_staged_key_without_a_write_hour_is_a_finding_not_a_pass(store, schemas, tmp_path):
+    write_last_run(tmp_path, "dns_activity")
+    store.put(BUCKET, f"{PREFIX}dns_activity/flat.jsonl", b"{}\n")
+    doc = _status(store, schemas, tmp_path, max_oldest_age_s=3600)
+    assert any("no write hour" in p for p in doc["problems"])
+
+
+def test_config_reads_the_limits_and_refuses_a_malformed_override(tmp_path):
+    cfg = lw.Config(
+        env(tmp_path, HNX_LW_MAX_OLDEST_AGE_OVERRIDES="raw_archive=3600, dns_activity=7200")
+    )
+    assert cfg.max_oldest_age_s == 6 * 3600
+    assert cfg.oldest_limits == {"raw_archive": 3600, "dns_activity": 7200}
+    for bad in ("raw_archive", "raw_archive=soon", "=5"):
+        with pytest.raises(lw.Refused):
+            lw.Config(env(tmp_path, HNX_LW_MAX_OLDEST_AGE_OVERRIDES=bad))
+
+
+def test_status_command_judges_the_default_limit(store, schemas, tmp_path, capsys):
+    write_last_run(tmp_path, "dns_activity")
+    write_last_run(tmp_path, "raw_archive")
+    stage_at(store, "raw_archive", NOW - timedelta(days=3))
+    cfg = lw.Config(env(tmp_path))
+    assert lw.cmd_status(cfg, schemas, 0, 0, store=store) == lw.EXIT_FAILED
+    assert "raw_archive: the oldest staged object" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ metadata integrity
+
+
+class FakeCatalog:
+    """The catalog's load-table reply per table; a table with no entry is unreachable."""
+
+    def __init__(self, docs):
+        self.docs = docs
+
+    def load_table_doc(self, namespace, table):
+        assert namespace == "soc"
+        if table not in self.docs:
+            raise lw.LakeError("cannot reach the catalog: ConnectionRefusedError")
+        return self.docs[table]
+
+
+def table_doc(table, *, snapshot=True, location=None):
+    loc = location or f"s3://{WAREHOUSE}/soc/{table}/metadata/00003.metadata.json"
+    meta = {"current-snapshot-id": 7 if snapshot else -1, "snapshots": []}
+    if snapshot:
+        meta["snapshots"] = [
+            {
+                "snapshot-id": 6,
+                "manifest-list": f"s3://{WAREHOUSE}/soc/{table}/metadata/snap-6.avro",
+            },
+            {
+                "snapshot-id": 7,
+                "manifest-list": f"s3://{WAREHOUSE}/soc/{table}/metadata/snap-7.avro",
+            },
+        ]
+    return {"metadata-location": loc, "metadata": meta}
+
+
+def put_files(store, table, *, metadata=True, manifest=True):
+    if metadata:
+        store.put(WAREHOUSE, f"soc/{table}/metadata/00003.metadata.json", b"{}")
+    if manifest:
+        store.put(WAREHOUSE, f"soc/{table}/metadata/snap-7.avro", b"x")
+
+
+def test_a_table_whose_metadata_file_and_current_manifest_list_exist_is_ok(store):
+    put_files(store, "dns_activity")
+    ok, detail = lw.verify_table_metadata(
+        FakeCatalog({"dns_activity": table_doc("dns_activity")}), store, "soc", "dns_activity"
+    )
+    assert ok is True, detail
+
+
+def test_a_missing_metadata_file_is_the_ll604_finding(store):
+    put_files(store, "dns_activity", metadata=False)
+    ok, detail = lw.verify_table_metadata(
+        FakeCatalog({"dns_activity": table_doc("dns_activity")}), store, "soc", "dns_activity"
+    )
+    assert ok is False and "metadata file is missing" in detail and "00003.metadata.json" in detail
+
+
+def test_a_missing_current_manifest_list_is_a_finding_but_an_older_one_is_not_looked_at(store):
+    put_files(store, "dns_activity", manifest=False)  # snap-6 (history) is absent too: not judged
+    ok, detail = lw.verify_table_metadata(
+        FakeCatalog({"dns_activity": table_doc("dns_activity")}), store, "soc", "dns_activity"
+    )
+    assert ok is False and "manifest list is missing" in detail and "snap-7" in detail
+
+
+def test_a_table_with_no_snapshot_needs_only_its_metadata_file(store):
+    put_files(store, "dns_activity", manifest=False)
+    doc = table_doc("dns_activity", snapshot=False)
+    assert (
+        lw.verify_table_metadata(FakeCatalog({"dns_activity": doc}), store, "soc", "dns_activity")[
+            0
+        ]
+        is True
+    )
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        {"metadata": {}},  # the catalog names no pointer
+        {"metadata-location": "file:///etc/x.json", "metadata": {}},  # not an object store URI
+        {
+            "metadata-location": f"s3://{WAREHOUSE}/a.json",
+            "metadata": {"current-snapshot-id": 9, "snapshots": []},
+        },
+    ],
+)
+def test_a_pointer_that_cannot_be_followed_is_a_finding(doc, store):
+    store.put(WAREHOUSE, "a.json", b"{}")
+    ok, _ = lw.verify_table_metadata(FakeCatalog({"t": doc}), store, "soc", "t")
+    assert ok is False
+
+
+def test_an_unreachable_catalog_is_could_not_measure_never_a_verdict(store, tmp_path):
+    cfg = lw.Config(env(tmp_path, HNX_LW_TABLES="dns_activity,raw_archive"))
+    put_files(store, "dns_activity")
+    rep = lw.metadata_report(
+        FakeCatalog({"dns_activity": table_doc("dns_activity")}),
+        store,
+        cfg,
+        ["dns_activity", "raw_archive"],
+    )
+    assert rep["dns_activity"]["ok"] is True
+    assert rep["raw_archive"]["ok"] is None and "cannot reach" in rep["raw_archive"]["detail"]
+
+
+def test_verify_metadata_command_exits_nonzero_for_broken_and_for_unmeasured(
+    store, schemas, tmp_path, capsys
+):
+    cfg = lw.Config(env(tmp_path))
+    put_files(store, "dns_activity")
+    cat = FakeCatalog(
+        {"dns_activity": table_doc("dns_activity"), "raw_archive": table_doc("raw_archive")}
+    )
+    assert (
+        lw.cmd_verify_metadata(cfg, schemas, catalog=cat, store=store) == lw.EXIT_FAILED
+    )  # raw_archive files absent
+    assert "raw_archive: BROKEN" in capsys.readouterr().err
+    put_files(store, "raw_archive")
+    assert lw.cmd_verify_metadata(cfg, schemas, catalog=cat, store=store) == lw.EXIT_OK
+    capsys.readouterr()
+    assert (
+        lw.cmd_verify_metadata(cfg, schemas, catalog=FakeCatalog({}), store=store) == lw.EXIT_FAILED
+    )
+    assert "could not measure" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ the metrics file
+
+
+def parse(text):
+    out = {}
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            name, _, value = line.rpartition(" ")
+            out[name] = float(value)
+    return out
+
+
+def test_export_metrics_writes_lag_limit_and_integrity_and_exits_zero(store, schemas, tmp_path):
+    cfg = lw.Config(env(tmp_path, HNX_LW_MAX_OLDEST_AGE_OVERRIDES="raw_archive=3600"))
+    for t in ("dns_activity", "raw_archive"):
+        write_last_run(tmp_path, t)
+        put_files(store, t)
+    stage_at(store, "raw_archive", NOW - timedelta(hours=5))
+    cat = FakeCatalog({t: table_doc(t) for t in ("dns_activity", "raw_archive")})
+    out = tmp_path / "textfile" / "lake_writer.prom"
+    out.parent.mkdir()
+    rc = lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW)
+    assert rc == lw.EXIT_OK
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_measured{check="lag"}'] == 1
+    assert m['hnx_lake_writer_measured{check="metadata"}'] == 1
+    assert (
+        5 * 3600 <= m['hnx_lake_writer_oldest_pending_age_seconds{table="raw_archive"}'] <= 6 * 3600
+    )
+    assert m['hnx_lake_writer_oldest_pending_limit_seconds{table="raw_archive"}'] == 3600
+    assert m['hnx_lake_writer_oldest_pending_limit_seconds{table="dns_activity"}'] == 6 * 3600
+    # nothing waiting: no age series (an absent series is "nothing pending", the count says 0)
+    assert 'hnx_lake_writer_oldest_pending_age_seconds{table="dns_activity"}' not in m
+    assert m['hnx_lake_writer_pending_objects{table="dns_activity"}'] == 0
+    assert m['hnx_lake_table_metadata_ok{table="dns_activity"}'] == 1
+    assert not list(out.parent.glob("*.tmp"))
+    # never world-readable: 0600, handed to the exporter's user by --owner (CodeQL py/overly-permissive-file)
+    assert out.stat().st_mode & 0o777 == 0o600
+
+
+def test_export_metrics_reports_a_broken_table_as_zero(store, schemas, tmp_path):
+    cfg = lw.Config(env(tmp_path))
+    for t in ("dns_activity", "raw_archive"):
+        write_last_run(tmp_path, t)
+    put_files(store, "dns_activity")
+    cat = FakeCatalog({t: table_doc(t) for t in ("dns_activity", "raw_archive")})
+    out = tmp_path / "w.prom"
+    assert lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW) == lw.EXIT_OK
+    m = parse(out.read_text())
+    assert m['hnx_lake_table_metadata_ok{table="raw_archive"}'] == 0
+    assert m['hnx_lake_table_metadata_ok{table="dns_activity"}'] == 1
+
+
+def test_export_metrics_marks_what_it_could_not_measure_and_exits_nonzero(store, schemas, tmp_path):
+    cfg = lw.Config(env(tmp_path))
+    write_last_run(tmp_path, "dns_activity")
+    put_files(store, "dns_activity")
+    out = tmp_path / "w.prom"
+    rc = lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=FakeCatalog({}), now=NOW)
+    assert rc == lw.EXIT_FAILED
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_measured{check="lag"}'] == 1
+    assert 'hnx_lake_table_metadata_ok{table="dns_activity"}' not in m  # no value invented
+
+    class Down(FakeObjectStore):
+        def list(self, *a, **k):
+            raise OSError("object store unreachable")
+
+    down = Down()
+    rc = lw.cmd_export_metrics(cfg, schemas, out, store=down, catalog=FakeCatalog({}), now=NOW)
+    assert rc == lw.EXIT_FAILED
+    m = parse(out.read_text())
+    assert (
+        m['hnx_lake_writer_measured{check="lag"}'] == 0
+        and m['hnx_lake_writer_measured{check="metadata"}'] == 0
+    )
+    assert not any(k.startswith("hnx_lake_writer_pending") for k in m)
+
+
+def test_rest_catalog_load_table_doc_returns_the_pointer_and_the_metadata():
+    from homelabnext.lake.rest_catalog import RestCatalog
+    from tests.lake.fake_lab import FakeLab
+
+    with FakeLab() as lab:
+        lab.tables[("soc", "t")] = {
+            "table-uuid": "u-1",
+            "properties": {},
+            "snapshots": [{"snapshot-id": 1, "manifest-list": "m1"}],
+            "refs": {"main": {"snapshot-id": 1}},
+        }
+        lab.lakes["soc"] = None
+        cat = RestCatalog(lab.url, warehouse="lab")
+        doc = cat.load_table_doc("soc", "t")
+        assert (
+            doc["metadata-location"].startswith("s3://") and doc["metadata"]["table-uuid"] == "u-1"
+        )
+        assert cat.load_table("soc", "t") == doc["metadata"]
+
+
+def test_the_health_unit_hands_the_metrics_file_to_a_configured_owner():
+    # the export writes 0600, so the unit must name the owner (the site sets its exporter's user; the default is
+    # a neutral root, never a product name: X-11)
+    root = Path(__file__).resolve().parents[2] / "modules/lake-writer/roles/lake_writer"
+    unit = (root / "templates/lake-writer-health.service.j2").read_text(encoding="utf-8")
+    assert "--owner {{ lake_writer_textfile_owner }}" in unit
+    defaults = yaml.safe_load((root / "defaults/main.yml").read_text(encoding="utf-8"))
+    assert defaults["lake_writer_textfile_owner"] == "root"

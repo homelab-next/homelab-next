@@ -1158,13 +1158,13 @@
         "100": "the probe could not measure (bad usage, an unreadable record, the metrics API unreachable)"
       },
       "id": "lab-checks-probe",
-      "inputs": "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]",
+      "inputs": "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]",
       "kind": "tool",
       "language": "python",
       "outputs": "one line of evidence on stdout (the reason on a failure)",
       "owner": "platform",
       "path": "modules/lab-checks/roles/lab_checks/files/hnx-lab-probe",
-      "purpose": "Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record, a lake table's freshness or statistics coverage through the lake-catalog REST interface); each exits by the invariants runner's semantics.",
+      "purpose": "Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record, the alert forwarder's last post, a lake table's freshness or statistics coverage through the lake-catalog REST interface); each exits by the invariants runner's semantics.",
       "status": "active",
       "trigger": [
         "role:lab_checks"
@@ -1369,17 +1369,18 @@
         "2": "refused before anything was read or written (a namespace that is not soc, an unknown table, a missing setting)"
       },
       "id": "lake-writer",
-      "inputs": "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python",
+      "inputs": "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] | verify-metadata | export-metrics --out FILE [--owner USER]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-lake-writer",
       "kind": "job",
       "language": "python",
-      "outputs": "rows committed through LakeClient.write_batch; per table a checkpoint and a last-run record under the state directory; staged objects deleted once committed; refused rows under <prefix><table>/_rejected/ in the staging bucket; one JSON line per table on stdout",
+      "outputs": "rows committed through LakeClient.write_batch; export-metrics writes node-exporter textfile metrics (staged backlog, oldest pending age and its limit, metadata integrity) atomically; per table a checkpoint and a last-run record under the state directory; staged objects deleted once committed; refused rows under <prefix><table>/_rejected/ in the staging bucket; one JSON line per table on stdout",
       "owner": "platform",
       "path": "modules/lake-writer/roles/lake_writer/files/hnx_lake_writer.py",
       "purpose": "Commit the log pipeline's staged OCSF batches to the fresh tables of the soc lake namespace, one writer per table, commit then checkpoint, refusing any namespace but soc and any event without its pipeline TLP label.",
       "status": "active",
       "trigger": [
         "timer:lake_writer/lake-writer",
+        "timer:lake_writer/lake-writer-health",
         "role:lake_writer"
       ]
     },
@@ -1431,6 +1432,7 @@
         "timer:intel_ingest/intel-ingest",
         "timer:lab_checks/lab-checks",
         "timer:lake_writer/lake-writer",
+        "timer:lake_writer/lake-writer-health",
         "timer:lynis/scan",
         "timer:media_automation/cleanup-downloads",
         "timer:media_automation/rename-cleanup",
@@ -2111,11 +2113,11 @@
     {
       "exit": {
         "0": "checked (and alerted, if the firing set changed)",
-        "1": "the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver)",
+        "1": "the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver)",
         "2": "the alert or the heartbeat could not be sent; it stays owed to the next run"
       },
       "id": "prometheus-alert-notify",
-      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state file",
+      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state file; --test (post one channel-test message); --self-test-storm (render a 60-alert storm, post nothing)",
       "installs_to": "/usr/local/libexec/homelabnext/prometheus-alert-notify",
       "kind": "job",
       "language": "python",

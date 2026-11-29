@@ -599,6 +599,40 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the log pipeline liveness check has not written metrics for over 5 minutes"
 {% endraw %}
+  # Lake writer health (module lake-writer, textfile metrics hnx_lake_*; delivery pipeline Stage 4): a writer can be
+  # "running" every ten minutes while a table's staged batches pile up (raw_archive stalled for three days, LL-608)
+  # or while the catalog points at a file that is gone (LL-604). A host without the writer exposes none of these.
+  - name: hnx-lake-writer
+    rules:
+      # per table, against that table's own limit (exported beside the age, so the bound lives in one place: the site's)
+      - alert: LakeWriterBacklogOld
+        expr: hnx_lake_writer_oldest_pending_limit_seconds > 0 and hnx_lake_writer_oldest_pending_age_seconds > hnx_lake_writer_oldest_pending_limit_seconds
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the oldest staged batch has waited {{ $value | humanizeDuration }}, over its limit: the writer is not draining it (journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
+{% endraw %}
+      - alert: LakeTableMetadataBroken
+        expr: hnx_lake_table_metadata_ok == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the catalog's current metadata file or manifest list is missing from the object store, so reads and commits fail (LL-604: do not write to the table, restore the file or re-register at a surviving metadata file)"
+{% endraw %}
+      # the check itself: could not be made (the object store or the catalog did not answer), or the export stopped running
+      - alert: LakeHealthExportBlind
+        expr: hnx_lake_writer_measured == 0 or time() - hnx_lake_writer_export_timestamp_seconds > 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the lake writer health export could not measure (or has not run for an hour): backlog age and metadata integrity are unchecked (systemctl status hnx-lake-writer-health; the object store and the catalog)"
+{% endraw %}
 {% if prometheus_llm_probes_on | bool %}
   # one-token completions through the LLM gateway (README "Inference probes"): the path a caller takes
   - name: hnx-llm-probes

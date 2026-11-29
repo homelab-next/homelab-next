@@ -195,8 +195,16 @@ class RestCatalog:
                 return names
         raise LakeError("catalog table listing did not terminate")
 
-    def load_table(self, namespace: str, table: str) -> dict[str, Any]:
+    def load_table_doc(self, namespace: str, table: str) -> dict[str, Any]:
+        """The whole load-table reply: ``metadata-location`` (the pointer the catalog holds) and
+        ``metadata`` (what that file says)."""
         doc = self._call("GET", self._ns(namespace) + f"/tables/{_q(table)}")
+        if not isinstance(doc, dict):
+            raise LakeError(f"catalog: table {table!r} load returned no document")
+        return doc
+
+    def load_table(self, namespace: str, table: str) -> dict[str, Any]:
+        doc = self.load_table_doc(namespace, table)
         meta = (doc or {}).get("metadata")
         if not isinstance(meta, dict):
             raise LakeError(f"catalog: table {table!r} has no metadata in its load result")

@@ -215,6 +215,49 @@ def test_lastrun_probe(tmp_path):
     assert run("timer:a/broken") == 100
 
 
+def test_lastpost_probe_passes_only_a_recent_successful_post(tmp_path):
+    import calendar
+
+    now = calendar.timegm(time.strptime("2026-11-28T12:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+    f = tmp_path / "send-status.json"
+
+    def run(rec=None, age=900, raw=None):
+        if raw is not None:
+            f.write_text(raw)
+        elif rec is not None:
+            f.write_text(json.dumps(rec))
+        return probe.main(["lastpost", str(f), str(age), "--now", str(now)])
+
+    assert run({"time": "2026-11-28T11:55:00Z", "ok": True, "error": ""}) == 0
+    assert (
+        run({"time": "2026-11-28T11:00:00Z", "ok": True, "error": ""}) == 1
+    )  # old: the path stopped posting
+    assert (
+        run(
+            {
+                "time": "2026-11-28T11:59:00Z",
+                "ok": False,
+                "error": "HTTP 400 from the notify endpoint",
+            }
+        )
+        == 1
+    )
+    assert run(raw="{not json") == 100 and run(raw='{"ok": "yes", "time": "x"}') == 100
+    assert run({"time": "yesterday", "ok": True}) == 100
+    f.unlink()
+    assert probe.main(["lastpost", str(f), "900"]) == 1  # never posted
+
+
+def test_prom_probe_empty_cant_is_could_not_measure_not_a_pass_or_a_fail(server):
+    _Handler.routes = {
+        "/api/v1/query": (200, json.dumps({"status": "success", "data": {"result": []}}).encode())
+    }
+    q = ["prom", server, "min(x)", "--eq", "1"]
+    assert probe.main([*q, "--empty", "cant"]) == 100
+    assert probe.main([*q, "--empty", "fail"]) == 1
+    assert probe.main([*q, "--empty", "zero"]) == 1  # zero is not the wanted 1
+
+
 NOW_S = 1_795_000_000  # the probe is given this as --now, so no test reads the wall clock
 
 
