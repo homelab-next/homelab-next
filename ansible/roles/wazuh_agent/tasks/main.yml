@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Control siem-agent (ADR-0016 decision 7): the vendor's pinned agent from its signed apt
-# repository. The deployment variables (WAZUH_MANAGER, WAZUH_REGISTRATION_PASSWORD, ...) take effect
+# repository. The installer's deployment variables (the manager, the password, ...) take effect
 # on the first install only: moving the agent to another manager later is a reinstall
 # (docs/compute-model.md, "Bound products"), unless the site opts into the agent_rehome role.
 - name: Validate the inputs
@@ -9,7 +9,7 @@
 - name: Refuse a host that is not Debian-family (the role installs from the vendor apt repository)
   ansible.builtin.assert:
     that: ansible_facts['os_family'] == 'Debian'
-    fail_msg: "wazuh_agent supports Debian-family guests only (got {{ ansible_facts['os_family'] }})"
+    fail_msg: "the SIEM agent role supports Debian-family guests only (got {{ ansible_facts['os_family'] }})"
 
 - name: Install gpg (it checks the vendor key's fingerprint)
   ansible.builtin.apt:
@@ -28,6 +28,15 @@
     components: main
     signed_by: "{{ wazuh_agent_keyring }}"
 
+# The enrolment sends the shared password over TLS: the installer verifies the manager's certificate
+# against the enrolment CA this role publishes first, so a host that merely answers on the manager's
+# address learns nothing. A missing CA stops the run here, before the password is read.
+- name: Publish the manager's enrolment CA to the guest
+  ansible.builtin.include_role:
+    name: siem_enrollment_ca
+  vars:
+    siem_enrollment_ca_ref: "{{ hostvars[inventory_hostname].siem_enrollment_ca_ref | default('secret:siem/enrollment-ca') }}"
+
 # The package is held (below), so moving it to a new pin (the upgrade hook's bump path) must be
 # allowed to change that one held package; the hold is set again right after.
 - name: Install the pinned agent (the first install enrolls it with the manager)
@@ -39,6 +48,7 @@
     {{ {'WAZUH_MANAGER': lookup('hnx_registry', wazuh_agent_manager_id, field='host'),
         'WAZUH_MANAGER_PORT': lookup('hnx_registry', wazuh_agent_manager_id, field='port') | string,
         'WAZUH_REGISTRATION_PORT': wazuh_agent_enrollment_port | string,
+        'WAZUH_REGISTRATION_CA': siem_enrollment_ca_path,
         'WAZUH_REGISTRATION_PASSWORD': lookup('hnx_secret', wazuh_agent_enrollment_ref)}
        | combine({'WAZUH_AGENT_NAME': wazuh_agent_name} if wazuh_agent_name else {})
        | combine({'WAZUH_AGENT_GROUP': wazuh_agent_groups | join(',')} if wazuh_agent_groups else {}) }}
@@ -52,6 +62,8 @@
 - name: Re-home an agent enrolled with another manager (opt-in, role agent_rehome)
   ansible.builtin.include_role:
     name: agent_rehome
+  vars:
+    agent_rehome_enrollment_ca_ref: "{{ hostvars[inventory_hostname].siem_enrollment_ca_ref | default('secret:siem/enrollment-ca') }}"
   when: agent_rehome_enabled | default(false) | bool
 
 # What the agent watches (file-integrity paths, the audit log, the remote-command switches) is the

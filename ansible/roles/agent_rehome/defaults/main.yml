@@ -9,6 +9,11 @@
 # *.pre-rehome-<stamp> files, start it (the old manager still holds the old key).
 # The site names the agent's files, service and commands (the role carries no product name).
 agent_rehome_enabled: false
+# The enrolment verifies the manager (the enrolment command's -v): the manager's enrolment CA is a
+# PEM certificate in the secret store, written next to the agent's configuration (a site may name
+# another file) and handed to the command. Without a CA the move refuses, never enrols blind.
+agent_rehome_enrollment_ca_ref: "secret:siem/enrollment-ca"
+agent_rehome_enrollment_ca_file: "{{ agent_rehome_config_file | dirname }}/rootCA.pem"
 agent_rehome_stamp: "{{ now(utc=true).strftime('%Y%m%d') }}"
 agent_rehome_config_group: root
 agent_rehome_systemctl_cli: systemctl

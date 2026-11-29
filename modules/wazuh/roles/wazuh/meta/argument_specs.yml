@@ -142,6 +142,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -372,6 +379,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -602,6 +616,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -831,6 +852,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -1060,6 +1088,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -1289,6 +1324,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -1522,6 +1564,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,

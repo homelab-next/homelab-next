@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Fail unless the enrolment CA is published
+  ansible.builtin.stat:
+    path: "{{ siem_enrollment_ca_file }}"
+  register: siem_enrollment_ca_stat
+  failed_when: not siem_enrollment_ca_stat.stat.exists
+  tags: [readiness]

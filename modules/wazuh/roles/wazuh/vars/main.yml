@@ -51,6 +51,12 @@ wazuh_indexer_san: >-
       + (wazuh_indexer_cert_names | select('match', wazuh_ipv4_pattern) | map('regex_replace', '^', 'IP:') | list)
       + (wazuh_indexer_cert_names | reject('match', wazuh_ipv4_pattern) | map('regex_replace', '^', 'DNS:') | list))
      | unique | join(',') }}
+# the same for the enrolment service's certificate (the agents verify the manager with it)
+wazuh_enrollment_san: >-
+  {{ (['DNS:localhost']
+      + (wazuh_enrollment_cert_names | select('match', wazuh_ipv4_pattern) | map('regex_replace', '^', 'IP:') | list)
+      + (wazuh_enrollment_cert_names | reject('match', wazuh_ipv4_pattern) | map('regex_replace', '^', 'DNS:') | list))
+     | unique | join(',') }}
 # a real newline for the config lines curl reads from its standard input (a Jinja string literal keeps "\n" as two characters)
 wazuh_nl: "\n"
 wazuh_bs: "\\"

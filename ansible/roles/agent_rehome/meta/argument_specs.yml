@@ -15,6 +15,13 @@ argument_specs:
         type: str
         description: Secret reference (secret:<name>) of the manager's enrolment password, resolved by the hnx_secret lookup.
         required: true
+      agent_rehome_enrollment_ca_ref:
+        type: str
+        description: Secret reference (secret:<name>) of the manager's enrolment CA (a PEM certificate), written to the CA file and given to the enrolment command with -v.
+        default: secret:siem/enrollment-ca
+      agent_rehome_enrollment_ca_file:
+        type: path
+        description: Where the enrolment CA is written (default rootCA.pem beside the agent's configuration file).
       agent_rehome_enrollment_port:
         type: int
         description: The manager's enrolment port.
