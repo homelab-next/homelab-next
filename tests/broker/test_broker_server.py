@@ -988,6 +988,12 @@ def test_one_peer_cannot_hold_every_connection_slot(tmp_path):
             time.sleep(0.01)
         assert srv._server._uid_held, "the server never counted the holding connection"
         assert _raw(srv.path, b'{"op": "actions"}')["error"] == "busy"  # same uid: over its cap
+    # the held connection's handler thread gives its slot back when it sees the close, on its own
+    # thread and a moment after the `with` ends: wait for it (a loaded CI shard read 7), then
+    # require that nothing leaked
+    deadline = time.monotonic() + 5
+    while srv.slots._value != 8 and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert srv.slots._value == 8  # nothing leaked
     assert BrokerServer(svc, sock).max_per_uid == 8
     with pytest.raises(ValueError, match="max_per_uid"):
