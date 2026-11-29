@@ -1479,7 +1479,7 @@ fixtures only.
   warning only; the next schema version should say the key is ignored and name the username
   header, so the description stops telling an overlay author to set a value that is not obeyed.
 
-## A credentialed poll over plain http: the opt-ins and the real path
+**A credentialed poll over plain http: the opt-ins and the real path.**
 
 A credentialed `poll-http-json`/product source over plain http to a non-loopback host is refused
 (F15). Three ways to deal with it, best first:
