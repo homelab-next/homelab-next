@@ -381,7 +381,7 @@ def test_deploy_reads_role_credentials_from_openbao(deploy):
     assert env["BAO_ROLE_ID"] == "${{ vars.BAO_ROLE_ID }}"
     assert env["BAO_SECRET_ID"] == "${{ secrets.BAO_SECRET_ID }}"
     assert env["HNX_VAULT_PASSWORD_REF"] == "${{ vars.HNX_VAULT_PASSWORD_REF }}"
-    _, pins = _step(job, "refuse an unpinned sops, or no OpenBao")
+    pins = next(st for st in job["steps"] if "BAO_ADDR" in (st.get("env") or {}))
     assert "BAO_ADDR" in pins["env"] and "https://" in pins["run"]
     ca = [s for s in job["steps"] if "BAO_CACERT_PEM" in (s.get("env") or {})]
     assert len(ca) == 1 and "BAO_CACERT=" in ca[0]["run"]
