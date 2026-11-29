@@ -508,3 +508,73 @@ def test_runners_idle_past_the_ttl_are_released_keeping_the_buffer():
     f.rounds = 3
     f.round()  # round 4: the oldest go, the buffer (1) stays
     assert sorted(main.deleted) == [0, 1, 2]
+
+
+# ----------------------------------------------------------------------------- the job-started hook
+HOOK = FILES / "hnx_ci_job_started.sh"
+POOL_REPO = "owner-fake/repo-fake"
+PUSH = {
+    "GITHUB_REPOSITORY": POOL_REPO,
+    "GITHUB_EVENT_NAME": "push",
+    "GITHUB_REF": "refs/heads/main",
+    "GITHUB_WORKFLOW_REF": f"{POOL_REPO}/.github/workflows/ci.yml@refs/heads/main",
+}
+PULL = {
+    "GITHUB_REPOSITORY": POOL_REPO,
+    "GITHUB_EVENT_NAME": "pull_request",
+    "GITHUB_REF": "refs/pull/7/merge",
+    "GITHUB_WORKFLOW_REF": f"{POOL_REPO}/.github/workflows/ci.yml@refs/pull/7/merge",
+}
+
+
+def _hook(tmp_path, env, head=POOL_REPO, payload=None):
+    import os
+    import shutil
+
+    bash, jq = shutil.which("bash"), shutil.which("jq")
+    if bash is None or jq is None:
+        pytest.skip("bash and jq are needed")
+    event = tmp_path / "event.json"
+    event.write_text(
+        payload
+        if payload is not None
+        else json.dumps({"pull_request": {"head": {"repo": {"full_name": head}}}})
+    )
+    return subprocess.run(
+        [bash, str(HOOK)], capture_output=True, text=True,
+        env={"PATH": os.environ["PATH"], "GITHUB_EVENT_PATH": str(event), **env},
+    )  # fmt: skip
+
+
+def test_the_hook_accepts_a_push_to_main_and_a_same_repository_pull_request(tmp_path):
+    for env in (PUSH, PULL):
+        r = _hook(tmp_path, env)
+        assert r.returncode == 0 and "accepted" in r.stdout, r.stderr
+
+
+@pytest.mark.parametrize(
+    ("env", "kwargs", "why"),
+    [
+        # a fork's pull request: its own workflow file named the pool's labels
+        (PULL, {"head": "fork-owner-fake/repo-fake"}, "not from"),
+        (PULL, {"payload": "{}"}, "head repository"),
+        (PULL, {"payload": "not json"}, "not JSON"),
+        # the right head, a workflow file the pull request added
+        ({**PULL, "GITHUB_WORKFLOW_REF": f"{POOL_REPO}/.github/workflows/x.yml@refs/pull/7/merge"}, {}, "ci.yml"),
+        ({**PULL, "GITHUB_REF": "refs/heads/evil"}, {}, "merge ref"),
+        # a push to another branch, or from another workflow file
+        ({**PUSH, "GITHUB_REF": "refs/heads/evil",
+          "GITHUB_WORKFLOW_REF": f"{POOL_REPO}/.github/workflows/ci.yml@refs/heads/evil"}, {}, "only main"),
+        ({**PUSH, "GITHUB_WORKFLOW_REF": f"{POOL_REPO}/.github/workflows/x.yml@refs/heads/main"}, {}, "ci.yml"),
+        ({**PUSH, "GITHUB_WORKFLOW_REF": "other-fake/repo/.github/workflows/ci.yml@refs/heads/main"}, {}, "ci.yml"),
+        # every other event
+        ({**PUSH, "GITHUB_EVENT_NAME": "pull_request_target"}, {}, "event"),
+        ({**PUSH, "GITHUB_EVENT_NAME": "workflow_dispatch"}, {}, "event"),
+        ({**PUSH, "GITHUB_EVENT_NAME": "schedule"}, {}, "event"),
+        ({**PUSH, "GITHUB_REPOSITORY": ""}, {}, "owner/repo"),
+    ],
+)  # fmt: skip
+def test_the_hook_refuses_every_other_job(tmp_path, env, kwargs, why):
+    r = _hook(tmp_path, env, **kwargs)
+    assert r.returncode == 1 and r.stdout == "", r.stdout
+    assert "refusing this job" in r.stderr and why in r.stderr, r.stderr
