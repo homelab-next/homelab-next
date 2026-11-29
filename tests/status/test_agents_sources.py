@@ -222,7 +222,7 @@ def test_hook_never_sends_plain_http_through_an_environment_proxy(monkeypatch):
         # plain http is off unless asked for, and then only to a literal loopback address
         ("http://127.0.0.1:8080/ingest/agent-activity", False, True),  # no-raw-endpoint: allow loopback form under test
         ("http://[::1]:8080/ingest/agent-activity", False, True),  # no-raw-endpoint: allow loopback form under test
-        ("http://localhost:8080/ingest/agent-activity", False, False),  # no-raw-endpoint: a name resolves to whoever answers
+        ("http://localhost:8080/ingest/agent-activity", False, False),  # no-raw-endpoint: allow loopback name under test
         ("http://status.example.invalid/ingest/agent-activity", False, False),
         ("http://192.0.2.10/ingest/agent-activity", False, False),  # no-raw-endpoint: allow RFC 5737 address, never contacted
         ("ftp://status.example.invalid/ingest", False, False),
