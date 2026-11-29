@@ -81,6 +81,8 @@
               - "{{ wazuh_data_root }}/certs/manager-key.pem:/etc/ssl/filebeat.key:ro"
               - "{{ wazuh_data_root }}/config/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro"
               - "{{ wazuh_data_root }}/config/authd.pass:/wazuh-config-mount/etc/authd.pass:ro"
+              - "{{ wazuh_data_root }}/certs/enrollment.pem:/wazuh-config-mount/etc/sslmanager.cert:ro"
+              - "{{ wazuh_data_root }}/certs/enrollment-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro"
             # the daemons' pid files live in RAM: an unclean stop (a hard reset) leaves none behind, so the
             # product's start never skips a daemon because a recycled pid looks alive (README, "Pid files").
             # 1777: the daemons write their own pid files as the product's service account; compose_app
