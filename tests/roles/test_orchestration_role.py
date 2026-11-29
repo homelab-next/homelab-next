@@ -997,6 +997,22 @@ def test_an_export_of_a_database_that_is_not_a_controller_store_or_is_missing_is
     assert not (var / "export" / "listing.jsonl").exists()
 
 
+def test_an_export_of_a_damaged_store_is_refused_with_sqlites_own_finding(tmp_path, binary):
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0
+    var = tmp_path / "var" / "orchestration"
+    make_store(var / "controller.db", jobs=250)
+    db = var / "controller.db"
+    raw = bytearray(db.read_bytes())
+    page = int.from_bytes(raw[16:18], "big")
+    raw[page * 2 + 8 : page * 2 + 8 + 200] = b"\xff" * 200  # inside the table's leaf page
+    db.write_bytes(raw)
+    r = run_role(tmp_path, ROLE, "export", v, env=SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "integrity_check failed on the copy: " in out, out
+    assert not (var / "export" / "listing.jsonl").exists()
+
+
 def restore(tmp_path, v, src):
     v = {
         **v,
