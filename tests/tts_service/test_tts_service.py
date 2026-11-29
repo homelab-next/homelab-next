@@ -492,3 +492,15 @@ def test_the_config_refuses_a_bad_limit_or_timeout(tmp_path):
             server.Config.from_env({**base, **over})
     cfg = server.Config.from_env(base)
     assert cfg.max_text_chars == 200_000 and cfg.job_timeout_s == 7200
+
+
+def test_the_access_log_escapes_control_characters_of_the_request_line(capsys):
+    """F49: the overridden log_message wrote the client's request line raw (terminal escapes, bare
+    CR), which the standard library's own method escapes."""
+    handler = server.make_handler(object())
+    h = handler.__new__(handler)
+    h.client_address = ("client", 1)
+    h.log_message('"%s" %s %s', "GET /\x1b]0;owned\x07\r HTTP/1.1", "400", "-")
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\x07" not in err and "\r" not in err
+    assert "\\x1b" in err and err.endswith("\n") and err.count("\n") == 1

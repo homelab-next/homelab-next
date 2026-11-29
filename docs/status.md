@@ -518,7 +518,7 @@ Each source reports the sessions it fed: an errored session is a `fail` item, a 
 counts. `hnx status collect --agents examples/status/agents.yml` runs them.
 
 **Push ingest** (`hnx status ingest --agents FILE [--bind ... --allow-remote --allowed-host
-NAME]`, default port 8098, loopback by default): `POST /ingest/agent-activity` with
+NAME] [--plain-http]`, default port 8098, loopback by default; off loopback it refuses to serve unless `--plain-http` names the plaintext choice): `POST /ingest/agent-activity` with
 `Authorization: Bearer <token>` and a JSON body `{"summary": [...], "detail": [...]}`. Answers:
 403 foreign Host/Origin, 404 other path, 405 other method, 401 no or unknown token, 429 over the
 sender's `rate_per_min`, 411 no length, 413 over `max_body_bytes` or `max_events`, 415 not JSON,
