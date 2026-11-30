@@ -405,7 +405,7 @@ def test_body_is_the_proposal_rendered_with_its_front_matter_and_a_raw_toggle(se
     assert '<table class="fm">' in c and "<th>agent</th>" in c
     assert "<pre><code>sudo rotate --all</code></pre>" in c and "show raw" in c
     assert "<h4>" not in c and "params" not in c and "Modify" not in c
-    assert c.count("Hermes vault proposal") == 0 and "sha256:" not in c
+    assert c.count("Hermes vault proposal") == 0 and "bytes:" not in c
 
 
 def test_hostile_text_in_header_and_body_is_inert(served, board):  # noqa: F811
