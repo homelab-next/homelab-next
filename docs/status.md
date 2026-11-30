@@ -1063,7 +1063,14 @@ other header needs its own strip.
 With an `approvals:` block in `agents.yml` (it needs `private:`), `hnx status serve --agents FILE`
 adds `/approvals`: the broker requests awaiting an approver (action, actor, target, params,
 created, digest, age) and the last 20 approvals and denials, with an approve/deny form on each
-request. `?request=ID` shows one request (the broker's notification links there). Its menu
+request. `?request=ID` shows one request (the broker's notification links there). The page is laid out as the
+old approvals board: an amber "Needs your approval" panel with a count, a risk-coloured edge and
+badge per request (from the request's own `risk`/`severity`), a kind badge (the note `type`, else
+the action), summary, age, agent, and expandable details with the safely rendered Markdown. The
+query string drives `risk=`, `kind=`, `agent=`, `state=pending|approved`, `sort=queue|oldest|newest|risk`,
+`open=all` and `refresh=15|30|60` (opt-in meta refresh); there is no script. A request is approved
+or denied exactly as filed, with an optional note: Modify and bulk approve are not offered (the
+broker has no edit-then-approve and decides one digest at a time). Its menu
 entry is `panel: approvals` in `group: private` (views 1.4): it is listed only when `approvals:`
 is configured, only to a request through the front door in a viewer group, never on the
 static page or in the served `status.json`. A person in only an approver group sees no private
