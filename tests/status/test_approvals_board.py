@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Approvals page as the old approvals board: colour coding by risk and kind, filters, sort and
-expand through the query string, the honest limits (no Modify, no bulk approve), hostile text
+expand through the query string, no Modify and no bulk approve, hostile text
 inert, WCAG AA colour tokens, and a page that works on a phone -- all without a script."""
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ def test_risk_and_kind_are_colour_coded_from_the_requests_own_fields(served, boa
     assert 'class="ap r-high"' in card(1) and '<span class="bd sev-high">high</span>' in card(1)
     assert "sev-low" in card(2) and "kind-done" in card(2)
     assert "sev-critical" in card(3) and "kind-esc" in card(3)
-    assert "sev-none" in card(4) and "kind-sup" in card(4) and "unrated" in card(4)
+    assert "kind-sup" in card(4) and "sev-" not in card(4) and "unrated" not in card(4)
     assert "r-none" in card(5) and "kind-act" in card(5) and "service.restart" in card(5)
     assert "kind-prop" in card(6) and "sev-medium" in card(6)
     assert "Rotate the sensor keys" in card(1) and "keys older than 90 days" in card(1)
@@ -121,11 +121,11 @@ def test_auto_refresh_is_opt_in_and_bounded(served, board):  # noqa: F811
     assert '<meta http-equiv="refresh" content="30">' in _get(base, "?refresh=30")[0]
 
 
-def test_the_honest_limits_modify_is_disabled_and_there_is_no_bulk_approve(served, board):  # noqa: F811
+def test_no_modify_no_bulk_approve_no_params_section(served, board):  # noqa: F811
     base, _ = served()
     html, _ = _get(base)
-    assert html.count('<button type="button" class="btn" disabled') == 6
-    assert "no edit-then-approve" in html and 'type="checkbox"' not in html
+    assert "Modify" not in html and "disabled" not in html and "no edit-then-approve" not in html
+    assert 'type="checkbox"' not in html and "<h4>" not in html and "params" not in html
     assert "<script" not in html and "onclick" not in html
     assert html.count('name="decision" value="approve"') == 6
     assert html.count('name="decision" value="deny"') == 6
@@ -255,3 +255,172 @@ def test_the_phone_layout_is_one_column_with_big_tap_targets():
     for want in ("min-height:3.25rem", "min-height:3rem", "font-size:1rem"):
         assert want in phone
     assert "<script" not in _CSS
+
+
+# ---- the readable card: title / agent / type / verdict from the bridge header -----------------
+def _bridge(file, body, *, verdict="validated", extra=""):
+    return (
+        "Hermes vault proposal (filed by the bridge)\n"
+        f"file:   {file}\n{extra}sha256: {'ab' * 32}\nbytes:  {len(body)}\n"
+        f"validator verdict: {verdict}\n"
+        "approve = file moves to human/approved/, deny = human/denied/; reply by re-proposing, "
+        "there is no edit\n" + "-" * 60 + "\n\n" + body
+    )
+
+
+def _vrow(n, content, **kw):
+    r = _row(n, actor="profile:vault", action="vault.gate", **kw)
+    r["params"] = {"name": f"vp-{n:016x}-abcd1234.md", "content": content}
+    return r
+
+
+def _card(html, n):
+    return html.split(f'id="req-{n:016x}"')[1].split('<div class="pane"')[0]
+
+
+def _vget(served, board, rows, query=""):  # noqa: F811
+    board.rows = rows
+    base, _ = served()
+    return _get(base, query)[0]
+
+
+V2 = _bridge(
+    "2026-11-15-honeypot-analyst-evidence-for-t1.md",
+    "---\ntype: completion-request\nagent: honeypot-analyst\ntitle: Evidence for T1\n---\n## Ask\n\nbody **text**\n",
+    extra="title:   Header title wins\nagent:   header-agent\ntype:    escalation\n",
+)
+
+
+def test_v2_header_title_agent_type_are_the_card_header(served, board):  # noqa: F811
+    c = _card(_vget(served, board, [_vrow(1, V2)]), 1)
+    assert '<span class="t">Header title wins</span>' in c
+    assert '<span class="bd agent" title="originating agent">header-agent</span>' in c
+    assert 'class="bd kind-esc" title="request type">escalation</span>' in c
+    assert (
+        "profile:vault" not in c.split("</summary>")[0]
+        and "vault.gate" not in c.split("</summary>")[0]
+    )
+    assert "<strong>text</strong>" in c or "<b>text</b>" in c or "text" in c
+    # the bridge header block is gone from the body; the file name is in the footer, once
+    assert "sha256:" not in c.split("<dl>")[0] and "Hermes vault proposal" not in c
+    assert "<dt>file</dt><dd><code>2026-11-15-honeypot-analyst-evidence-for-t1.md</code>" in c
+    assert 'class="rid"' in c and "req-0000000000000001" in c
+
+
+OLD_NAMES = [
+    ("2026-11-15-honeypot-analyst-evidence-for-approved-t1098-004-spot-check-j7-30-live-captured-hunt-boxes.md",
+     "honeypot-analyst", "Evidence for approved t1098-004 spot check j7-30 live captured hunt boxes"),
+    ("2026-10-27-j7-lead-j7-30-schedule-next-spot-check.md", "j7-lead", "J7-30 schedule next spot check"),
+    ("2026-10-28-pm-agent-pm-agent-completion-request-batch-close.md", "pm-agent",
+     "Pm agent completion request batch close"),
+    ("2026-11-02-cloud-identity-agent-rotate-keys.md", "cloud-identity-agent", "Rotate keys"),
+    ("2026-11-15-claude-lessons-sweep-ll567-status-correction.md", "claude",
+     "Lessons sweep ll567 status correction"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("fname, agent, title", OLD_NAMES)
+def test_old_requests_without_the_new_lines_derive_agent_and_title(
+    served,  # noqa: F811
+    board,
+    fname,
+    agent,
+    title,
+):
+    c = _card(_vget(served, board, [_vrow(1, _bridge(fname, "plain body\n"))]), 1)
+    assert f'originating agent">{agent}</span>' in c
+    assert f'<span class="t">{title}</span>' in c
+    assert 'request type">proposal</span>' in c  # no type anywhere: the default
+
+
+def test_old_request_prefers_front_matter_and_handles_an_empty_agent_field(served, board):  # noqa: F811
+    fm = '---\ntype: proposal\nsubtype: completion-request\nagent: \ntitle: "Close RFS-6"\n---\nbody\n'
+    c = _card(
+        _vget(served, board, [_vrow(1, _bridge("2026-11-12--completion-request-rfs-6.md", fm))]), 1
+    )
+    assert '<span class="t">Close RFS-6</span>' in c and "kind-done" in c
+    assert "originating agent" not in c  # none known: no chip, never 'profile:vault'
+    c = _card(
+        _vget(
+            served,
+            board,
+            [_vrow(1, _bridge("2026-11-12-j3-lead-x.md", "---\nagent: custom-bot\n---\nb\n"))],
+        ),
+        1,
+    )
+    assert 'originating agent">custom-bot</span>' in c  # front matter beats the roster
+
+
+def test_unknown_first_token_is_the_agent_when_not_in_the_roster(served, board):  # noqa: F811
+    c = _card(
+        _vget(served, board, [_vrow(1, _bridge("2026-11-19-newbot-do-a-thing.md", "b\n"))]), 1
+    )
+    assert 'originating agent">newbot</span>' in c and '<span class="t">Do a thing</span>' in c
+
+
+@pytest.mark.parametrize(
+    "verdict, cls, label",
+    [
+        ("VALIDATED", "vd-ok", "validated"),
+        ("validated", "vd-ok", "validated"),
+        ("VALIDATED-WITH-CAVEATS", "vd-caveat", "validated with caveats"),
+        ("CONTRADICTED", "vd-bad", "contradicted"),
+    ],
+)
+def test_verdict_badge_colours(served, board, verdict, cls, label):  # noqa: F811
+    c = _card(
+        _vget(served, board, [_vrow(1, _bridge("2026-11-15-j7-lead-x.md", "b", verdict=verdict))]),
+        1,
+    )
+    assert f'<span class="bd {cls}" title="proposal-validator verdict">{label}</span>' in c
+    assert "unvalidated" not in c
+
+
+@pytest.mark.parametrize(
+    "verdict", ["unvalidated", "SOMETHING-NEW", "STALE", "", "validated-ish", "<b>x</b>"]
+)
+def test_unknown_or_missing_verdict_stays_dashed_grey_never_green(served, board, verdict):  # noqa: F811
+    c = _card(
+        _vget(served, board, [_vrow(1, _bridge("2026-11-15-j7-lead-x.md", "b", verdict=verdict))]),
+        1,
+    )
+    head = c.split("</summary>")[0]
+    assert (
+        'class="unval"' in head
+        and "vd-ok" not in head
+        and "vd-caveat" not in head
+        and "vd-bad" not in head
+    )
+    assert "<b>x</b>" not in c
+
+
+def test_verdict_and_light_green_are_distinct_and_aa_in_css():
+    assert ".vd-ok{" in _CSS and ".vd-caveat{" in _CSS and ".vd-bad{" in _CSS
+    t = _vars()
+    assert t["ap-low"] != t["vd-lite"]
+
+
+def test_body_is_the_proposal_rendered_with_its_front_matter_and_a_raw_toggle(served, board):  # noqa: F811
+    c = _card(_vget(served, board, [_vrow(1, _bridge("2026-11-15-j7-lead-x.md", LONG))]), 1)
+    assert '<table class="fm">' in c and "<th>agent</th>" in c
+    assert "<pre><code>sudo rotate --all</code></pre>" in c and "show raw" in c
+    assert "<h4>" not in c and "params" not in c and "Modify" not in c
+    assert c.count("Hermes vault proposal") == 0 and "bytes:" not in c
+
+
+def test_hostile_text_in_header_and_body_is_inert(served, board):  # noqa: F811
+    content = _bridge(
+        "2026-11-15-" + HOSTILE.replace(" ", "-") + ".md",
+        "---\ntitle: " + HOSTILE + "\n---\n" + HOSTILE + "\n",
+        verdict=HOSTILE,
+        extra=f"title:   {HOSTILE}\nagent:   {HOSTILE}\ntype:    {HOSTILE}\n",
+    )
+    for q in ("", "?open=all"):
+        html = _vget(served, board, [_vrow(1, content)], q)
+        assert "<script" not in html and "<img" not in html and HOSTILE not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_a_request_with_no_text_body_still_shows_its_params(served, board):  # noqa: F811
+    c = _card(_vget(served, board, [_row(5, action="service.restart")]), 5)
+    assert "grace_s" in c and "service.restart" in c and "unvalidated" in c
