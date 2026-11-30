@@ -124,6 +124,76 @@ def _age(created: str, now: float) -> str:
     return f"{s // 86400}d"
 
 
+def _age_s(created: str, now: float) -> int | None:
+    try:
+        then = datetime.fromisoformat(str(created).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+    return max(0, int(now - then))
+
+
+#: risk order, worst first; anything else is "unrated".  Class names below come from these fixed
+#: tables, never from request text.
+RISKS = ("critical", "high", "medium", "low")
+_RISK_KEYS = ("risk", "risk_level", "severity")
+_SORTS = {"queue": "queue order", "oldest": "oldest first", "newest": "newest first",
+          "risk": "worst risk first"}  # fmt: skip
+_REFRESH = (15, 30, 60)
+_TEXT_PARAMS = ("content", "body", "text", "proposal", "note")
+
+
+def _kind_class(kind: str) -> str:
+    """The colour class of a request kind: a fixed table over the note ``type`` (or, with none,
+    the action).  Unknown kinds are ``act`` (the action colour); the label is escaped text."""
+    k = kind.lower()
+    if k.endswith("completion-request"):
+        return "kind-done"
+    if k in ("escalation", "incident") or k.startswith("escalat"):
+        return "kind-esc"
+    if k == "request-for-support" or k.startswith("support"):
+        return "kind-sup"
+    if k == "proposal" or k.endswith("-proposal") or k == "exercise-scheduling":
+        return "kind-prop"
+    return "kind-act"
+
+
+def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
+    """What colour coding and the row header use, read from the request the broker carries: the
+    proposal's own front matter (``type``, ``risk``/``severity``, ``title``, ``summary``,
+    ``agent``) when a text param has one, else the action, actor and a ``risk`` param.  Display
+    only -- nothing here reaches the decision."""
+    raw = r.get("params", {})
+    raw = raw if isinstance(raw, Mapping) else {}
+    fm: dict[str, str] = {}
+    texts = [raw[k] for k in _TEXT_PARAMS if isinstance(raw.get(k), str)]
+    texts += [v for k, v in sorted(raw.items()) if isinstance(v, str) and v not in texts]
+    for text in texts:
+        found, _ = mdsafe.split_frontmatter(text[: mdsafe.MAX_CHARS])
+        if found:
+            fm = found
+            break
+    risk = next(
+        (
+            str(v).strip().lower()
+            for v in (*(fm.get(k) for k in _RISK_KEYS), *(raw.get(k) for k in _RISK_KEYS))
+            if v and str(v).strip().lower() in RISKS
+        ),
+        "",
+    )
+    kind = (fm.get("type") or str(r.get("action") or "request")).strip()[:60]
+    title = fm.get("title") or next(
+        (str(raw[k]) for k in ("title", "name") if isinstance(raw.get(k), str) and raw[k]), ""
+    )
+    return {
+        "risk": risk,
+        "kind": kind,
+        "title": title or f"{r.get('action') or 'request'} {r.get('target') or ''}".strip(),
+        "summary": fm.get("summary", ""),
+        "agent": (fm.get("agent") or str(r.get("actor") or "")).strip()[:80],
+        "date": fm.get("date", ""),
+    }
+
+
 def _reason(exc: Exception) -> str:
     return str(getattr(exc, "reason", "") or type(exc).__name__)
 
@@ -281,10 +351,16 @@ class ApprovalsSite:
         self.access_log.append(d.user or "", "approvals", request=only)
         can_decide = self._approver(client, headers).allowed
         private = authorize(self.front_door, client, headers).allowed
-        return self._page(doc, d, private, can_decide, only)
+        return self._page(doc, d, private, can_decide, only, q)
 
     def _page(
-        self, doc, d: Decision, private: bool, can_decide: bool, only: str | None
+        self,
+        doc,
+        d: Decision,
+        private: bool,
+        can_decide: bool,
+        only: str | None,
+        q: Mapping[str, list[str]] | None = None,
     ) -> Response:
         user = d.user or ""
         try:
@@ -317,15 +393,168 @@ class ApprovalsSite:
             parts.append(
                 f'<p>Showing request <code>{_e(only)}</code> &middot; <a href="{PAGE}">all</a></p>'
             )
-        if not rows:
-            parts.append('<p class="muted">nothing awaits an approver</p>')
-        for r in rows:
-            parts.append(self._request_block(r, user, now, can_decide))
+        parts.append(self._board(rows, user, now, can_decide, only, q or {}))
         parts.append("<h3>Recent decisions</h3>")
         parts.append(self._recent_table(recent))
-        return self._shell(doc, private, "".join(parts))
+        refresh = self._view(q or {}, "refresh")
+        return self._shell(
+            doc,
+            private,
+            "".join(parts),
+            refresh_s=int(refresh) if refresh in map(str, _REFRESH) else None,
+        )
 
-    def _request_block(self, r: Mapping[str, Any], user: str, now: float, can_decide: bool) -> str:
+    # ---------------------------------------------------------------- the board
+    @staticmethod
+    def _view(q: Mapping[str, list[str]], key: str) -> str:
+        return (q.get(key) or [""])[0]
+
+    def _board(self, rows, user: str, now: float, can_decide: bool, only, q) -> str:
+        """The agentmetry board, server-rendered: an amber panel headed "Needs your approval" with
+        a count, filter/sort chips (query-string links), then one card per request -- a risk-coloured
+        edge, title, summary, badges, and the decision form -- each expandable through
+        ``<details>`` (``open=all`` opens every one)."""
+        items = []
+        for r in rows:
+            f = _facts(r)
+            age = _age_s(str(r.get("created", "")), now)
+            items.append({"row": r, "f": f, "age": age, "armed": approval_valid(r)})
+
+        def present(key: str) -> list[str]:
+            seen: dict[str, int] = {}
+            for i in items:
+                seen[i["f"][key]] = seen.get(i["f"][key], 0) + 1
+            return sorted(seen, key=lambda v: (-seen[v], v))
+
+        sel = {"risk": self._view(q, "risk"), "kind": self._view(q, "kind"),
+               "agent": self._view(q, "agent"), "state": self._view(q, "state")}  # fmt: skip
+        sel["risk"] = sel["risk"] if sel["risk"] in (*RISKS, "unrated") else ""
+        sel["kind"] = sel["kind"] if sel["kind"] in present("kind") else ""
+        sel["agent"] = sel["agent"] if sel["agent"] in present("agent") else ""
+        sel["state"] = sel["state"] if sel["state"] in ("pending", "approved") else ""
+        sort = self._view(q, "sort")
+        sort = sort if sort in _SORTS else "queue"
+        expand = self._view(q, "open") == "all" or only is not None
+        refresh = self._view(q, "refresh")
+        refresh = refresh if refresh in map(str, _REFRESH) else ""
+
+        def keep(i) -> bool:
+            f = i["f"]
+            return (
+                (not sel["risk"] or (f["risk"] or "unrated") == sel["risk"])
+                and (not sel["kind"] or f["kind"] == sel["kind"])
+                and (not sel["agent"] or f["agent"] == sel["agent"])
+                and (not sel["state"] or (sel["state"] == "approved") == i["armed"])
+            )
+
+        shown = [i for i in items if keep(i)]
+        if sort == "oldest":
+            shown.sort(key=lambda i: -(i["age"] if i["age"] is not None else -1))
+        elif sort == "newest":
+            shown.sort(key=lambda i: i["age"] if i["age"] is not None else 1 << 60)
+        elif sort == "risk":
+            order = {r: n for n, r in enumerate(RISKS)}
+            shown.sort(
+                key=lambda i: (
+                    order.get(i["f"]["risk"], len(RISKS)),
+                    -(i["age"] if i["age"] is not None else -1),
+                )
+            )
+
+        def href(**change: str) -> str:
+            want = {**sel, "sort": "" if sort == "queue" else sort,
+                    "open": "all" if self._view(q, "open") == "all" else "",
+                    "refresh": refresh, **change}  # fmt: skip
+            qs = urllib.parse.urlencode({k: v for k, v in want.items() if v})
+            return _e(PAGE + ("?" + qs if qs else ""))
+
+        def chip(label: str, key: str, value: str, cls: str = "", count: int | None = None) -> str:
+            text = _e(label) + (f" {count}" if count is not None else "")
+            if sel.get(key, "") == value:
+                return f'<b class="on {cls}">{text}</b>'
+            return f'<a class="{cls}" href="{href(**{key: value})}">{text}</a>'
+
+        rc = {r: sum(1 for i in items if i["f"]["risk"] == r) for r in RISKS}
+        rc["unrated"] = sum(1 for i in items if not i["f"]["risk"])
+        risk_chips = [chip("all", "risk", "", count=len(items))] + [
+            chip(r, "risk", r, "sev-none" if r == "unrated" else f"sev-{r}", rc[r])
+            for r in (*RISKS, "unrated")
+            if rc[r]
+        ]
+        kinds = present("kind")
+        kind_chips = [chip("all", "kind", "")] + [
+            chip(k, "kind", k, _kind_class(k), sum(1 for i in items if i["f"]["kind"] == k))
+            for k in kinds[:12]
+        ]
+        agents = present("agent")
+        agent_chips = [chip("all", "agent", "")] + [
+            chip(a or "unknown", "agent", a, "", sum(1 for i in items if i["f"]["agent"] == a))
+            for a in agents[:12]
+            if a
+        ]
+        state_chips = [chip("all", "state", ""), chip("needs a decision", "state", "pending"),
+                       chip("approved, not yet run", "state", "approved")]  # fmt: skip
+        sort_chips = [
+            f"<b class='on'>{_e(t)}</b>"
+            if sort == k
+            else f'<a href="{href(sort="" if k == "queue" else k)}">{_e(t)}</a>'
+            for k, t in _SORTS.items()
+        ]
+        view_chips = [
+            f'<a href="{href(open="" if self._view(q, "open") == "all" else "all")}">'
+            f"{'collapse all' if self._view(q, 'open') == 'all' else 'expand all'}</a>",
+            f'<a href="{href(refresh="" if refresh else "30")}">auto-refresh: '
+            f"{'on (30s), turn off' if refresh else 'off, turn on'}</a>",
+        ]
+
+        def row(label: str, chips: list[str]) -> str:
+            return f'<div class="flt"><span>{label}</span><div class="chips">{"".join(chips)}</div></div>'
+
+        toolbar = (
+            row("risk", risk_chips)
+            + (row("kind", kind_chips) if len(kinds) > 1 else "")
+            + (row("agent", agent_chips) if len([a for a in agents if a]) > 1 else "")
+            + (row("state", state_chips) if any(i["armed"] for i in items) else "")
+            + row("sort", sort_chips)
+            + row("view", view_chips)
+        )
+        count = f"{len(shown)} of {len(items)}" if len(shown) != len(items) else str(len(items))
+        oldest = max(
+            (i for i in items if i["age"] is not None), key=lambda i: i["age"], default=None
+        )
+        waiting = (
+            f'<span class="muted">oldest waiting: {_e(_age(str(oldest["row"].get("created")), now))}</span>'
+            if oldest
+            else ""
+        )
+        head = (
+            f'<div class="aps-h"><b>Needs your approval</b><span class="cnt">{count}</span>'
+            f'<span class="sp"></span>{waiting}</div>'
+        )
+        if not items:
+            body = '<p class="muted" style="padding:0 1rem">nothing awaits an approver</p>'
+        elif not shown:
+            body = '<p class="muted" style="padding:0 1rem">no request matches these filters</p>'
+        else:
+            body = "".join(
+                self._request_block(i["row"], user, now, can_decide, i["f"], i["age"], expand)
+                for i in shown
+            )
+        return (
+            f'<div class="aps">{head}<div style="padding:.5rem 1rem 0">{toolbar}</div>{body}</div>'
+        )
+
+    def _request_block(
+        self,
+        r: Mapping[str, Any],
+        user: str,
+        now: float,
+        can_decide: bool,
+        f: Mapping[str, Any] | None = None,
+        age: int | None = None,
+        expand: bool = False,
+    ) -> str:
+        f = f if f is not None else _facts(r)
         rid, digest = str(r.get("request_id", "")), str(r.get("digest", ""))
         raw = r.get("params", {})
         raw = raw if isinstance(raw, Mapping) else {}
@@ -341,7 +570,7 @@ class ApprovalsSite:
         # agent-written text, so possibly attacker-influenced: ``mdsafe`` escapes every character
         # and emits only its own small tag set; the exact raw text stays one click away
         blocks = "".join(
-            f"<h4>param <code>{_e(k)}</code></h4>{mdsafe.with_raw(v)}"
+            f'<h4>param <code>{_e(k)}</code></h4><div class="body">{mdsafe.with_raw(v)}</div>'
             for k, v in sorted(long.items())
         )
         facts = "".join(
@@ -356,12 +585,40 @@ class ApprovalsSite:
             )
         )
         valid = approval_valid(r)
-        state = " (approved, not yet run)" if valid else ""
+        risk = f["risk"]
+        sev = (
+            f'<span class="bd sev-{risk}">{risk}</span>'
+            if risk
+            else '<span class="bd sev-none" title="the request carries no risk or severity">unrated</span>'
+        )
+        agecls = (
+            "" if age is None else " age-3" if age >= 259200 else " age-1" if age >= 86400 else ""
+        )
+        meta = (
+            f"{sev}"
+            f'<span class="bd {_kind_class(f["kind"])}" title="request kind">{_e(f["kind"])}</span>'
+            f'<span class="{agecls.strip()}" title="{_e(r.get("created") or "")}">'
+            f"{_e(_age(str(r.get('created', '')), now)) or '?'} old</span>"
+            + (f"<span>{_e(f['date'])}</span>" if f["date"] else "")
+            + (f"<span>by <code>{_e(f['agent'])}</code></span>" if f["agent"] else "")
+            + f'<code title="request id">{_e(rid)}</code>'
+            '<span class="unval" title="No proposal-validator verdict reaches the hub: the broker '
+            'request does not carry one. Advisory only; the request is decidable as normal.">'
+            "unvalidated</span>"
+            + ('<span class="bd armed">approved, not yet run</span>' if valid else "")
+        )
+        summ = f'<div class="sm">{_e(f["summary"])}</div>' if f["summary"] else ""
+        opened = " open" if expand else ""
         out = [
-            f'<div class="pane" id="{_e(rid)}"><h3>Request <code>{_e(rid)}</code>{_e(state)}</h3>',
+            f'<div class="pane" id="{_e(rid)}"><div class="ap r-{risk or "none"}">'
+            f'<details{opened}><summary><span class="t">{_e(f["title"])}</span>{summ}'
+            f'<div class="meta">{meta}</div></summary>'
             f"<dl>{facts}</dl><h4>params</h4>{params}"
             f'<details class="raw"><summary>show raw params (JSON)</summary>'
-            f"<pre>{_e(rawjson)}</pre></details>{blocks}",
+            f"<pre>{_e(rawjson)}</pre></details>{blocks}"
+            '<p class="muted">Modify is not available: the broker has no edit-then-approve, so a '
+            "request is approved exactly as filed. To change it, deny it with a note and have the "
+            "agent re-propose.</p></details>",
         ]
         if can_decide and not valid:
             hidden = "".join(
@@ -373,12 +630,16 @@ class ApprovalsSite:
                 )
             )
             out.append(
-                f'<form method="post" action="{DECIDE}">{hidden}'
-                f'<label>note <input type="text" name="note" maxlength="{MAX_NOTE}"></label> '
-                '<button type="submit" name="decision" value="approve">Approve</button> '
-                '<button type="submit" name="decision" value="deny">Deny</button></form>'
+                f'<form class="act" method="post" action="{DECIDE}">{hidden}'
+                f'<input type="text" name="note" maxlength="{MAX_NOTE}" '
+                'placeholder="reason / note (optional)" aria-label="reason or note">'
+                '<div class="btns"><button type="button" class="btn" disabled '
+                'title="the broker has no edit-then-approve: deny and re-propose">Modify</button>'
+                '<button type="submit" class="btn deny" name="decision" value="deny">Deny</button>'
+                '<button type="submit" class="btn approve" name="decision" value="approve">'
+                "Approve</button></div></form>"
             )
-        out.append("</div>")
+        out.append("</div></div>")
         return "".join(out)
 
     @staticmethod
@@ -406,21 +667,40 @@ class ApprovalsSite:
     def _recent_table(rows) -> str:
         if not rows:
             return '<p class="muted">no decisions yet</p>'
+
+        def cell(r, k: str) -> str:
+            cls = (
+                {"approve": ' class="dec-approve"', "deny": ' class="dec-deny"'}.get(
+                    str(r.get(k)), ""
+                )
+                if k == "operation"
+                else ""
+            )
+            return f"<td{cls}>{_e(r.get(k) or '')}</td>"
+
         body = "".join(
             "<tr>"
-            + "".join(
-                f"<td>{_e(r.get(k) or '')}</td>"
-                for k in ("at", "operation", "caller", "action", "request_id")
-            )
+            + "".join(cell(r, k) for k in ("at", "operation", "caller", "action", "request_id"))
             + "</tr>"
             for r in rows
         )
         head = "".join(f"<th>{h}</th>" for h in ("When", "Decision", "By", "Action", "Request"))
-        return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+        return (
+            f'<div class="tblwrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody>'
+            "</table></div>"
+        )
 
-    def _shell(self, doc, private: bool, main: str, *, code: int = 200) -> Response:
+    def _shell(
+        self, doc, private: bool, main: str, *, code: int = 200, refresh_s: int | None = None
+    ) -> Response:
         """``private``: the request may see the private menu group (the viewer group)."""
-        html = shell_html(doc, "Approvals", main, nav=nav_html(doc, live=True, private=private))
+        html = shell_html(
+            doc,
+            "Approvals",
+            main,
+            nav=nav_html(doc, live=True, private=private),
+            refresh_s=refresh_s,
+        )
         return code, HTML, html.encode("utf-8"), dict(_PAGE_HEADERS)
 
     # ---------------------------------------------------------------- the decision

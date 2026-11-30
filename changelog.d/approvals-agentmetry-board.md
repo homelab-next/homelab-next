@@ -1,0 +1,4 @@
+---
+group: Changed
+---
+the status hub's Approvals page now clones the old approvals board: an amber "Needs your approval" panel with a count, a risk-coloured edge per request (critical, high, medium, low, unrated, read from the request's own `risk`/`severity`), a kind badge (proposal, completion-request, escalation, request-for-support, other), summary, age, agent, an "unvalidated" badge, expandable details with the safely rendered Markdown, a per-request reason box with Deny and Approve, query-string filters (risk, kind, agent, state), sort, expand-all and opt-in auto-refresh, and a phone layout with large tap targets. No script; the decision path (front door, approver group, same-origin, CSRF token, digest) is unchanged. Modify and bulk approve are shown as not available: the broker has no edit-then-approve and decides one digest at a time.
