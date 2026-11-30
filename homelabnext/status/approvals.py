@@ -157,17 +157,123 @@ def _kind_class(kind: str) -> str:
     return "kind-act"
 
 
+#: the lab's agent names (the charters under the hermes agents role), longest prefix wins when an old
+#: proposal's file name ``YYYY-MM-DD-<agent>-<slug>.md`` has to be split; agent names hold hyphens
+_ROSTER = (
+    "actor-analyst", "adversary-emulation", "alertmanager-reader", "aoc-range-builder",
+    "asset-bom-curator", "backup-outcome-monitor", "baseline-analyst", "cloud-identity-agent",
+    "concierge", "crypto-zt-debt-agent", "detection-engineering", "dns-network-monitor",
+    "exploit-research", "honeypot-analyst", "identity-posture-agent", "j1-lead", "j3-lead",
+    "j5-lead", "j6-lead", "j66-patch-manager", "j7-lead", "j8-lead", "malware-analyst",
+    "media-monitor", "pipeline-health-analyst", "pm-agent", "power-health-monitor",
+    "proposal-validator", "raptor-code-auditor", "rfi-manager", "tax-advisor", "threat-hunt-agent",
+    "yardi-helpdesk",
+)  # fmt: skip
+_ROSTER_BY_LEN = tuple(sorted(_ROSTER, key=len, reverse=True))
+_BRIDGE_FIRST = "Hermes vault proposal"
+_RULE_RE = re.compile(r"^-{20,}\s*$")
+_HDR_RE = re.compile(r"^([a-z][a-z ]{0,30}):[ \t]*(.*)$")
+_HDR_KEYS = {"file": 200, "title": 300, "agent": 80, "type": 60, "validator verdict": 60}
+_DATE_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(.*)$")
+
+
+def parse_bridge(text: str) -> tuple[dict[str, str] | None, str]:
+    """``(header, body)`` of a vault.gate ``content`` param: the bridge's header block (its first line,
+    ``key: value`` lines, a rule of dashes) and the proposal text after it; ``(None, text)`` for
+    anything else.  ``approve = ...`` and any unknown line are skipped, so header versions 1 and 2
+    both parse.  Display only."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    if not lines[0].startswith(_BRIDGE_FIRST):
+        return None, text
+    hdr: dict[str, str] = {}
+    for i, ln in enumerate(lines[1:60], 1):
+        if _RULE_RE.match(ln):
+            rest = lines[i + 1 :]
+            if rest and not rest[0].strip():
+                rest = rest[1:]
+            return hdr, "\n".join(rest)
+        m = _HDR_RE.match(ln)
+        if m and m.group(1).strip() in _HDR_KEYS and m.group(1).strip() not in hdr:
+            key = m.group(1).strip()
+            hdr[key] = " ".join(m.group(2).split())[: _HDR_KEYS[key]]
+    return None, text
+
+
+def _humanize(slug: str) -> str:
+    """``evidence-for-t1098-004-spot-check`` -> ``Evidence for t1098-004 spot check``: words split on
+    hyphens, but a hyphen between two number-bearing tokens (ids, dates) stays."""
+    toks = [t for t in slug.split("-") if t]
+    out = ""
+    for i, t in enumerate(toks):
+        if i:
+            p = toks[i - 1]
+            keep = any(c.isdigit() for c in p) and any(c.isdigit() for c in t)
+            out += ("-" if keep else " ") + t
+        else:
+            out = t
+    return (out[:1].upper() + out[1:])[:200]
+
+
+def split_name(name: str, known_agent: str = "") -> tuple[str, str]:
+    """``(agent, slug)`` of a vault file name ``YYYY-MM-DD-<agent>-<slug>.md``: the known agent
+    (the note's own front matter) when it prefixes the name, else the longest roster name, else the
+    first token; an empty agent field (``2026-11-12--slug.md``) gives no agent."""
+    base = name.rsplit("/", 1)[-1].removesuffix(".md")
+    m = _DATE_NAME_RE.match(base)
+    rest = m.group(1) if m else base
+    if rest.startswith("-"):
+        return "", rest.lstrip("-")
+    for cand in ([known_agent] if known_agent else []) + list(_ROSTER_BY_LEN):
+        if cand and (rest == cand or rest.startswith(cand + "-")):
+            return cand, rest[len(cand) :].lstrip("-")
+    first, _, slug = rest.partition("-")
+    return first, slug
+
+
+#: validator verdicts the hub colours (the vocabulary of the proposal-validator); anything else is
+#: shown grey and dashed, never green
+_VERDICT_CLASS = {
+    "VALIDATED": "vd-ok",
+    "VALIDATED-WITH-CAVEATS": "vd-caveat",
+    "CONTRADICTED": "vd-bad",
+}
+
+
+def verdict_badge(verdict: str) -> str:
+    """The verdict badge: a fixed class table over the verdict word; an unknown or missing value is
+    the dashed grey ``unvalidated`` look (the value, escaped, is the label when there is one)."""
+    word = " ".join(verdict.upper().split())
+    cls = _VERDICT_CLASS.get(word)
+    if cls:
+        return f'<span class="bd {cls}" title="proposal-validator verdict">{_e(word.lower().replace("-", " "))}</span>'
+    label = word.lower() if word and word != "UNVALIDATED" else "unvalidated"
+    return (
+        f'<span class="unval" title="no recognised proposal-validator verdict; advisory only, '
+        f'the request is decidable as normal">{_e(label[:40])}</span>'
+    )
+
+
 def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
-    """What colour coding and the row header use, read from the request the broker carries: the
-    proposal's own front matter (``type``, ``risk``/``severity``, ``title``, ``summary``,
-    ``agent``) when a text param has one, else the action, actor and a ``risk`` param.  Display
-    only -- nothing here reaches the decision."""
+    """What colour coding and the card header use, read from the request the broker carries: the
+    bridge's header block (``title``/``agent``/``type``/``file``/``validator verdict``) of a vault
+    proposal -- derived from the file name and the proposal's own front matter for requests filed
+    before the header carried them -- else the action, actor and a ``risk`` param.  Display only --
+    nothing here reaches the decision."""
     raw = r.get("params", {})
     raw = raw if isinstance(raw, Mapping) else {}
+    pairs = [(k, raw[k]) for k in _TEXT_PARAMS if isinstance(raw.get(k), str)]
+    pairs += [(k, v) for k, v in sorted(raw.items()) if isinstance(v, str) and (k, v) not in pairs]
+    hdr: dict[str, str] | None = None
+    primary: tuple[str, str] | None = None
+    for k, v in pairs:
+        h, body = parse_bridge(v)
+        if h is not None:
+            hdr, primary = h, (k, body)
+            break
+    if primary is None:
+        primary = next(((k, v) for k, v in pairs if "\n" in v), None)
     fm: dict[str, str] = {}
-    texts = [raw[k] for k in _TEXT_PARAMS if isinstance(raw.get(k), str)]
-    texts += [v for k, v in sorted(raw.items()) if isinstance(v, str) and v not in texts]
-    for text in texts:
+    for text in ([primary[1]] if primary else []) + [v for _, v in pairs]:
         found, _ = mdsafe.split_frontmatter(text[: mdsafe.MAX_CHARS])
         if found:
             fm = found
@@ -180,17 +286,30 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "",
     )
-    kind = (fm.get("type") or str(r.get("action") or "request")).strip()[:60]
+    fname = ""
+    agent = fm.get("agent", "").strip()
     title = fm.get("title") or next(
         (str(raw[k]) for k in ("title", "name") if isinstance(raw.get(k), str) and raw[k]), ""
     )
+    if hdr is not None:
+        fname = hdr.get("file", "").rsplit("/", 1)[-1]
+        derived_agent, slug = split_name(fname, agent) if fname else ("", "")
+        agent = hdr.get("agent") or agent or derived_agent
+        title = hdr.get("title") or fm.get("title") or (_humanize(slug) if slug else "")
+        kind = hdr.get("type") or fm.get("subtype") or fm.get("type") or "proposal"
+    else:
+        kind = fm.get("type") or str(r.get("action") or "request")
+        agent = agent or str(r.get("actor") or "")
     return {
         "risk": risk,
-        "kind": kind,
+        "kind": kind.strip()[:60],
         "title": title or f"{r.get('action') or 'request'} {r.get('target') or ''}".strip(),
         "summary": fm.get("summary", ""),
-        "agent": (fm.get("agent") or str(r.get("actor") or "")).strip()[:80],
+        "agent": agent.strip()[:80],
         "date": fm.get("date", ""),
+        "file": fname,
+        "verdict": (hdr or {}).get("validator verdict", ""),
+        "body": primary,
     }
 
 
@@ -558,53 +677,56 @@ class ApprovalsSite:
         rid, digest = str(r.get("request_id", "")), str(r.get("digest", ""))
         raw = r.get("params", {})
         raw = raw if isinstance(raw, Mapping) else {}
-        # a multi-line text param (a proposal's body) is shown as the text it is, one block per
-        # param, so a person can read what they approve; the rest stays JSON.  Display only: the
-        # digest the form carries is the broker's, over the params as filed.
-        long = {k: v for k, v in raw.items() if isinstance(v, str) and "\n" in v}
-        short = {k: v for k, v in raw.items() if k not in long} if long else raw
-        rawjson = json.dumps(
-            short if long else r.get("params", {}), indent=2, sort_keys=True, ensure_ascii=False
-        )
-        params = self._params_table(short) if short else '<p class="muted">no other params</p>'
-        # agent-written text, so possibly attacker-influenced: ``mdsafe`` escapes every character
-        # and emits only its own small tag set; the exact raw text stays one click away
-        blocks = "".join(
-            f'<h4>param <code>{_e(k)}</code></h4><div class="body">{mdsafe.with_raw(v)}</div>'
-            for k, v in sorted(long.items())
-        )
+        # the proposal text (the bridge's header block already stripped) is the card's main content,
+        # rendered by ``mdsafe``: it escapes every character and emits only its own small tag set,
+        # and the exact raw text stays one click away.  A request with no text body (a plain
+        # action) shows its params as JSON instead, so a person still sees what they approve.
+        # Display only: the digest the form carries is the broker's, over the params as filed.
+        primary = f.get("body")
+        if primary:
+            content = f'<div class="body">{mdsafe.with_raw(primary[1])}</div>'
+            extra = {
+                k: v for k, v in raw.items() if k != primary[0] and isinstance(v, str) and "\n" in v
+            }
+            content += "".join(
+                f'<p class="muted">{_e(k)}</p><div class="body">{mdsafe.with_raw(v)}</div>'
+                for k, v in sorted(extra.items())
+            )
+        else:
+            rawjson = json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False)
+            content = f'<pre class="body">{_e(rawjson)}</pre>'
         facts = "".join(
             f"<dt>{_e(k)}</dt><dd>{v}</dd>"
             for k, v in (
                 ("action", f"<code>{_e(r.get('action'))}</code>"),
                 ("actor", f"<code>{_e(r.get('actor'))}</code>"),
                 ("target", _e(r.get("target") or "")),
+                ("file", f"<code>{_e(f['file'])}</code>" if f.get("file") else ""),
                 ("created", _e(r.get("created"))),
                 ("age", _e(_age(str(r.get("created", "")), now))),
                 ("digest", f"<code>{_e(digest)}</code>"),
             )
+            if v
         )
         valid = approval_valid(r)
         risk = f["risk"]
-        sev = (
-            f'<span class="bd sev-{risk}">{risk}</span>'
-            if risk
-            else '<span class="bd sev-none" title="the request carries no risk or severity">unrated</span>'
-        )
+        sev = f'<span class="bd sev-{risk}">{risk}</span>' if risk else ""
         agecls = (
             "" if age is None else " age-3" if age >= 259200 else " age-1" if age >= 86400 else ""
         )
         meta = (
-            f"{sev}"
-            f'<span class="bd {_kind_class(f["kind"])}" title="request kind">{_e(f["kind"])}</span>'
-            f'<span class="{agecls.strip()}" title="{_e(r.get("created") or "")}">'
+            (
+                f'<span class="bd agent" title="originating agent">{_e(f["agent"])}</span>'
+                if f["agent"]
+                else ""
+            )
+            + f'<span class="bd {_kind_class(f["kind"])}" title="request type">{_e(f["kind"])}</span>'
+            + verdict_badge(f.get("verdict", ""))
+            + sev
+            + f'<span class="{agecls.strip()}" title="{_e(r.get("created") or "")}">'
             f"{_e(_age(str(r.get('created', '')), now)) or '?'} old</span>"
             + (f"<span>{_e(f['date'])}</span>" if f["date"] else "")
-            + (f"<span>by <code>{_e(f['agent'])}</code></span>" if f["agent"] else "")
-            + f'<code title="request id">{_e(rid)}</code>'
-            '<span class="unval" title="No proposal-validator verdict reaches the hub: the broker '
-            'request does not carry one. Advisory only; the request is decidable as normal.">'
-            "unvalidated</span>"
+            + f'<code class="rid" title="request id">{_e(rid)}</code>'
             + ('<span class="bd armed">approved, not yet run</span>' if valid else "")
         )
         summ = f'<div class="sm">{_e(f["summary"])}</div>' if f["summary"] else ""
@@ -613,12 +735,7 @@ class ApprovalsSite:
             f'<div class="pane" id="{_e(rid)}"><div class="ap r-{risk or "none"}">'
             f'<details{opened}><summary><span class="t">{_e(f["title"])}</span>{summ}'
             f'<div class="meta">{meta}</div></summary>'
-            f"<dl>{facts}</dl><h4>params</h4>{params}"
-            f'<details class="raw"><summary>show raw params (JSON)</summary>'
-            f"<pre>{_e(rawjson)}</pre></details>{blocks}"
-            '<p class="muted">Modify is not available: the broker has no edit-then-approve, so a '
-            "request is approved exactly as filed. To change it, deny it with a note and have the "
-            "agent re-propose.</p></details>",
+            f"{content}<dl>{facts}</dl></details>",
         ]
         if can_decide and not valid:
             hidden = "".join(
@@ -633,26 +750,13 @@ class ApprovalsSite:
                 f'<form class="act" method="post" action="{DECIDE}">{hidden}'
                 f'<input type="text" name="note" maxlength="{MAX_NOTE}" '
                 'placeholder="reason / note (optional)" aria-label="reason or note">'
-                '<div class="btns"><button type="button" class="btn" disabled '
-                'title="the broker has no edit-then-approve: deny and re-propose">Modify</button>'
+                '<div class="btns">'
                 '<button type="submit" class="btn deny" name="decision" value="deny">Deny</button>'
                 '<button type="submit" class="btn approve" name="decision" value="approve">'
                 "Approve</button></div></form>"
             )
         out.append("</div></div>")
         return "".join(out)
-
-    @staticmethod
-    def _params_table(params: Mapping[str, Any]) -> str:
-        def show(v: Any) -> str:
-            if isinstance(v, str):
-                return _e(v)
-            return f"<code>{_e(json.dumps(v, sort_keys=True, ensure_ascii=False))}</code>"
-
-        rows = "".join(
-            f"<tr><th>{_e(k)}</th><td>{show(v)}</td></tr>" for k, v in sorted(params.items())
-        )
-        return f'<table class="fm"><tbody>{rows}</tbody></table>'
 
     def _recent(self) -> list[Mapping[str, Any]]:
         # two bounded reads (``tail``): the hub never pulls more than RECENT rows of each; the
