@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: named actions decided allow, deny or needs-approval, lanes, exec handlers, approvals, state, Code Mode tokens, running it and its MCP tools.'
-summary_of: outline:sha256:71e701a0a3652dd3
+summary_of: outline:sha256:fcc3b7194f56c73b
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -241,6 +241,9 @@ set. The served manifest may leave out any action (default deny) and add its own
    and whitespace to `-`) only where that refuses more: an approver whose folded subject is the
    requesting profile's name is self-approval, and one whose folded subject names a granted
    profile is an agent.
+   An approver may also **approve with changes** ([below](#approval-with-changes)): the approval
+   then carries the approver's edited text, bound by its own digest beside the request's, and the
+   request as filed is never altered.
 3. The owner runs it. The broker re-decides with the approval, takes the request's claim, and
    only then consumes the approval (an exclusive-create marker, so single use across processes and
    restarts) and runs once: a run refused on the way (arguments that no longer validate, a lost
@@ -258,6 +261,52 @@ A request's digest binds its action, actor, target and params. An argument an in
 marks `secret` enters the request (and the digest, which is persisted, audited and sent with
 `decision.requested`) as `hmac-sha256:<hex>`, keyed with the state directory's `digest.key`, so
 the digest still changes with the value but cannot be used to guess a short secret offline.
+
+### Approval with changes
+
+A request can be **approved as filed**, **approved with changes**, or **denied**. An approval with
+changes is an `approve` that also carries the approver's edited text for one text param of the
+request (the hub's *Edit before approving* box sends the proposal body). It is additive: an
+`approve` with none of the fields below is exactly what it was.
+
+| field (on `approve` only) | meaning |
+|---|---|
+| `modified_text` | the approver's text: non-empty, valid UTF-8, at most 65536 **bytes** (`schemas/broker/approval` `modified_text.maxLength`, one source), no control character but newline and tab (a carriage return is refused: send `\n`) |
+| `modified_param` | the request param whose text it replaces: it must be a key of the request's `params` holding a string (`modified-param-invalid` otherwise) |
+| `modified_digest` | optional on the wire: `sha256:<hex>` of the UTF-8 bytes of `modified_text`. When sent it must equal the text's own (`modified-digest-mismatch`), so a text altered in transit is refused; the broker computes it when absent |
+
+`modified_text` and `modified_param` go together; a `deny` that carries them is refused
+(`modified-text-invalid`). A refusal is `InvalidArguments` with one of the reasons above (or
+`modified-text-invalid` for a text that is empty, too big, not UTF-8 or holds a control
+character), is audited `invalid`, files nothing and never echoes the text; the request stays
+pending. The approver rules (allowlist, no self-approval, no agent approver) and single use apply
+exactly as for any approval.
+
+**What an approval binds.** The approval document keeps `request_digest`, the digest of the request
+**as filed**, which never changes (the request record is not edited: the original text stays in
+`params`), and adds `modified_text`, `modified_digest` (`sha256` of its UTF-8 bytes) and
+`modified_param` (all three or none: `schemas/broker/approval` 1.1). `decide` checks both: a stored
+approval whose `modified_text` no longer hashes to its `modified_digest` is void
+(`approval-digest-mismatch`), as one whose `request_digest` no longer matches is. The audit record
+of the `approve` (`schemas/broker/audit` 1.5) carries `request_digest` (the original) and
+`modified_digest`; the text itself is in the approval document, not the audit chain, so the chain
+holds the original digest and the digest of the change without a second copy of a possibly large
+text.
+
+**What the caller sees.** `status` (the owner's `detail`) adds, always, `modified` (bool) and
+`original_digest` (the request's digest as filed). With an approval with changes it also returns
+`modified: true`, `approved_text` (the approver's text), `modified_param`, `modified_digest` and
+`approval_id`. If the stored text no longer matches its digest it returns `modified: false`,
+`modified_invalid: true` and no text. A consumer that applies an approval applies `approved_text`
+**where `modified_param` says**, and records `modified_digest` beside `original_digest`. For a vault
+proposal the param is the note's `content`: the hub sends only the body after the bridge's header
+block, so the consumer keeps the header block of the original, replaces the body with
+`approved_text`, and writes its own banner saying who changed it and both digests.
+
+The broker does **not** run a handler with the edited text: an action's handler still receives the
+request's `params` as filed, so approval with changes is for an action whose consumer reads
+`approved_text` itself (the vault bridge). The hub offers *Edit before approving* only on a card
+whose proposal has text.
 
 ## State
 
@@ -1332,7 +1381,7 @@ it authenticates a person, then speaks to the socket with `BrokerClient`
 | op | fields | result |
 |---|---|---|
 | `pending` | - | `{"requests": [{request_id, action, actor, target, params, created, digest, approved, approval_state}]}` |
-| `approve` | `request_id`, `approver: {issuer, subject}`, `note` (optional, at most 500 chars, the approval schema's `note.maxLength`) | the approval document (`schemas/broker/approval`) |
+| `approve` | `request_id`, `approver: {issuer, subject}`, `note` (optional, at most 500 chars, the approval schema's `note.maxLength`); optional, together: `modified_text`, `modified_param`, and `modified_digest` ([approval with changes](#approval-with-changes)) | the approval document (`schemas/broker/approval`) |
 | `deny` | as `approve` | the denial document |
 | `audit` | optional filters `action`, `caller`, `outcome`, `operation`, `request_id`; `tail` (default 50, 0-500) | `{"records": [...]}` (`schemas/broker/audit`) |
 
@@ -1414,7 +1463,9 @@ short:
   username) is a recommended follow-up: the hub does not receive it today;
 - the form carries the request id **and the digest shown**; the hub refuses (`409`) when the
   broker's current digest differs, so a person approves exactly what they read, and the broker
-  binds the approval to that digest again;
+  binds the approval to that digest again; an *Approve with changes* form also carries the edited
+  text, which the hub sends with its sha256 and the broker binds as well
+  ([approval with changes](#approval-with-changes));
 - `POST` only, same-origin `Origin`/`Referer`, an HMAC token bound to the request, the digest and
   the approver; a re-submit is answered "already" and files nothing; every attempt is logged.
 

@@ -1,0 +1,15 @@
+{
+  "action": "service.restart",
+  "approval_id": "appr-0002",
+  "args": {},
+  "at": "2026-01-15T10:01:00.000000Z",
+  "audit_id": "aud-0002",
+  "caller": "sso:approver-one",
+  "manifest_id": "example-lab-broker",
+  "modified_digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "operation": "approve",
+  "outcome": "ok",
+  "reason": "",
+  "request_digest": "sha256:abababababababababababababababababababababababababababababababab",
+  "request_id": "req-0001"
+}

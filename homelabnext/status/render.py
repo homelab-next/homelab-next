@@ -141,6 +141,16 @@ font-size:.85rem}.flt>span{color:var(--mute);min-width:3.6rem}.flt .chips{margin
 .ap .body{margin-top:.6rem;padding:.4rem .75rem;background:var(--bg);border-radius:.3rem;
 max-height:34rem;overflow:auto}.tblwrap{overflow-x:auto}
 .dec-approve{color:var(--ap-low)}.dec-deny{color:var(--ap-crit)}
+.state{margin-top:.55rem;padding:.5rem .75rem;border-radius:.3rem;background:var(--bg);
+border-left:3px solid var(--mute)}.st-approved{border-left-color:var(--ap-low)}
+.st-applied{border-left-color:var(--ap-low)}.st-denied{border-left-color:var(--ap-crit)}
+.fb{margin:.5rem 0 0}.fb.bad{color:var(--ap-crit)}.flash{border-left:3px solid var(--ap-low);
+padding:.4rem .75rem}.gone{margin:.5rem 0}
+.editbox{margin-top:.55rem}.editbox>summary{display:inline-block;cursor:pointer}
+.edit{display:flex;flex-direction:column;gap:.5rem;margin-top:.5rem}
+.edit textarea{display:block;width:100%;box-sizing:border-box;min-height:12rem;margin-top:.25rem;
+font:inherit;font-family:ui-monospace,monospace;font-size:.9rem}
+.edit input[type=text]{min-height:2.4rem}
 @media (max-width:40rem){.ap{padding:.7rem .75rem}.act{flex-direction:column;align-items:stretch}
 .act input[type=text]{flex:none;width:100%;min-height:3rem;font-size:1rem}
 .act .btns{width:100%}.btn{flex:1;min-height:3.25rem;font-size:1.05rem}

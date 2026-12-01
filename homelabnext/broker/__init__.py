@@ -60,9 +60,11 @@ anyone else is ``deny`` / ``not-request-owner``.  The decision names the ``opera
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
+import unicodedata
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from functools import cache
@@ -122,6 +124,41 @@ def approval_note_max() -> int:
 
     schema = json.loads(paths.schema_file("broker", "approval.schema.json").read_text("utf-8"))
     return int(schema["properties"]["note"]["maxLength"])
+
+
+@cache
+def modified_text_max() -> int:
+    """The longest ``modified_text`` an approval may carry, in UTF-8 **bytes** (so also in
+    characters): ``schemas/broker/approval``'s ``modified_text.maxLength``, the one source the
+    service, the socket relay and the hub's form all read."""
+    from homelabnext import paths
+
+    schema = json.loads(paths.schema_file("broker", "approval.schema.json").read_text("utf-8"))
+    return int(schema["properties"]["modified_text"]["maxLength"])
+
+
+def modified_text_problem(text: Any) -> str | None:
+    """Why ``text`` cannot be an approver's ``modified_text``, else None: it is non-empty text,
+    valid UTF-8 (no lone surrogate), at most :func:`modified_text_max` bytes, and holds no control
+    character but newline and tab (a carriage return is refused: a client sends ``\\n``).  The text
+    is never echoed back."""
+    if not isinstance(text, str) or not text.strip():
+        return "modified_text is non-empty text"
+    try:
+        raw = text.encode("utf-8")
+    except UnicodeEncodeError:
+        return "modified_text is not valid UTF-8"
+    if len(raw) > modified_text_max():
+        return f"modified_text is at most {modified_text_max()} bytes"
+    if any(unicodedata.category(c) == "Cc" and c not in "\n\t" for c in text):
+        return "modified_text holds a control character"
+    return None
+
+
+def modified_text_digest(text: str) -> str:
+    """``sha256:<hex>`` of the UTF-8 bytes of ``text``: what an approval-with-changes binds to,
+    beside the request's own digest."""
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def request_digest(request: Mapping[str, Any]) -> str:
@@ -250,6 +287,11 @@ def _evaluate(manifest, request, approval, actual, now):
         return "needs-approval", "approval-required", None
     aid = approval.get("approval_id")
     if approval["request_digest"] != actual or approval["request_id"] != request["request_id"]:
+        return "deny", "approval-digest-mismatch", aid
+    if "modified_text" in approval and (
+        not isinstance(approval["modified_text"], str)
+        or approval.get("modified_digest") != modified_text_digest(approval["modified_text"])
+    ):  # an approval with changes binds the text too: edited on disk, it is void
         return "deny", "approval-digest-mismatch", aid
     if approval["decision"] != "approved":
         return "deny", "approval-denied", aid

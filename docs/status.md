@@ -1068,8 +1068,23 @@ old approvals board: an amber "Needs your approval" panel with a count, a risk-c
 badge per request (from the request's own `risk`/`severity`), a kind badge (the note `type`, else
 the action), summary, age, agent, and expandable details with the safely rendered Markdown. The
 query string drives `risk=`, `kind=`, `agent=`, `state=pending|approved`, `sort=queue|oldest|newest|risk`,
-`open=all` and `refresh=15|30|60` (opt-in meta refresh); there is no script. A request is approved
-or denied exactly as filed, with an optional note: Modify and bulk approve are not offered (the
+`open=all` and `refresh=15|30|60` (opt-in meta refresh). **Nothing needs the Back button.** A card
+opens and closes with its native `<details>`; Approve, Deny and *Approve with changes* are plain forms
+and the filter and sort chips are plain links, so the page works with scripting off, where a decision
+answers `303` back to `/approvals?flash=...` (one sentence says what happened) instead of a result
+page. The page's one small inline script (allowed by its hash in the CSP, with `connect-src
+'self'`) only makes those in place: a decision is posted with `fetch` and the card shows its new
+state (no buttons, the "Needs your approval" count down, a row in Recent decisions), and a chip
+fetches the board and swaps it with `history.replaceState`, so no history entry is added. A card
+that cannot be decided says why in words (`Approved by sso:alice 2m ago - waiting for the bridge to
+apply it.`, `Approved with changes by ...`, `Waiting for an approver. You can read this request but
+not decide it.`; `?request=ID` of a request that has left the queue says `Applied` or `Denied`),
+never a disabled row of buttons. A request is approved or denied as filed, with an optional note, or
+**approved with changes**: a card whose proposal has text carries an *Edit before approving* box (a
+`<textarea>` of the proposal body, never the bridge's header block, and a note) whose form posts
+`decision=modify` with `modified_text` and `modified_param`; the hub sends the text and its sha256
+to the broker, which binds the approval to the request digest **and** that sha256
+([broker](broker.md#approval-with-changes)). Bulk approve is not offered (the
 broker has no edit-then-approve and decides one digest at a time). Its menu
 entry is `panel: approvals` in `group: private` (views 1.4): it is listed only when `approvals:`
 is configured, only to a request through the front door in a viewer group, never on the
@@ -1131,16 +1146,23 @@ order: `403` the front door or the approver groups fail; `403` a foreign `Host`/
 console's DNS-rebinding guard), an `Origin` (else `Referer`) that is not `public_origin` (scheme,
 host and port; without it, not the `Host`'s host and port), or a `Sec-Fetch-Site` other than
 `same-origin`; `415` not `application/x-www-form-urlencoded`; `411` no length; `413` over
-8 KiB; `400` a field other than `request_id`, `digest`, `decision` (approve, deny), `token` and
-`note` (at most 500 characters: the approval schema's `note.maxLength`), a repeated or malformed one; `403` a CSRF token that is not the
+`MAX_FORM_BYTES` (8 KiB plus six times the 64 KiB text limit: a browser's percent-encoded newline is
+six bytes); `400` a field other than `request_id`, `digest`, `decision` (approve, deny, modify), `token`,
+`note` (at most 500 characters: the approval schema's `note.maxLength`) and, with `modify` only,
+`modified_text` (non-empty UTF-8, at most 65536 bytes, no control character but newline and tab;
+line ends become `\n`; it must differ from the proposal) and `modified_param` (which must be this
+request's own proposal text param), a repeated or malformed one; `403` a CSRF token that is not the
 HMAC (under the `csrf_key` above, else a key drawn when the hub starts) of its issue time, the
 request id, the digest shown and this approver, or older than 30 minutes; `409` the broker's current digest for the request is
 not the one in the form (**the person approves exactly what they saw**) or the request no longer
-awaits approval; `403` a broker refusal (with its reason); `502` the broker is unreachable; `200`
-done. Re-submitting a decision the same person already made answers `200` "already" and files
-nothing. Every attempt, refused or not, is a line in the access log (`view: approve | deny |
-decide`, `request`, `outcome`, `reason`), shown on `/private/access-log`. The page has no script;
-its CSP is the hub's with `form-action 'self'`, and it is served with `Referrer-Policy:
+awaits approval; `403` a broker refusal (with its reason); `502` the broker is unreachable; done:
+`200` JSON (`ok`, `outcome`, `message`, `state_html`, `recent_html`) to a request that asks for
+`Accept: application/json` (the page's script), else `303` to `/approvals?flash=WORD.REQUEST_ID`.
+Re-submitting a decision the same person already made is "already" (`outcome: already-approved |
+already-denied`) and files nothing. Every attempt, refused or not, is a line in the access log (`view: approve | deny |
+decide | modify`, `request`, `outcome`, `reason`), shown on `/private/access-log`. The page's CSP is
+the hub's with `form-action 'self'`, `script-src` its one script's hash and `connect-src 'self'`
+(no `unsafe-inline`), and it is served with `Referrer-Policy:
 same-origin` (the rest of the hub sends `no-referrer`, under which a browser posts the form with
 `Origin: null`, which is refused). "Already" means the decision still stands: a request whose
 approval expired shows its form again, and one whose approval was consumed (it ran) is no longer

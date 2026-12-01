@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/broker/approval/1.1",
+  "title": "Broker approval record",
+  "description": "A human or policy approval of exactly one request. request_digest binds the approval to the request as it was approved; if the request later changes, its digest no longer matches and the approval is void. approver is an identity, and the broker refuses self-approval. 1.1 adds, additively, an approval with changes: modified_text (the approver's edited text, at most 65536 UTF-8 bytes, no control character but newline and tab), modified_digest (sha256 of its UTF-8 bytes) and modified_param (the request param whose text it replaces), all three together (the broker files them only on an approval). The approval still binds request_digest, the request as filed, which is never changed; modified_digest binds the edit. A consumer that applies the approval applies modified_text where it names modified_param.",
+  "type": "object",
+  "properties": {
+    "approval_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+    },
+    "request_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+    },
+    "request_digest": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+    },
+    "decision": {
+      "enum": [
+        "approved",
+        "denied"
+      ]
+    },
+    "approver": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+        },
+        "issuer": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+        }
+      },
+      "required": [
+        "subject",
+        "issuer"
+      ],
+      "additionalProperties": false
+    },
+    "approved_at": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+    },
+    "expires_at": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "modified_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536
+    },
+    "modified_digest": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+    },
+    "modified_param": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,63}$"
+    }
+  },
+  "required": [
+    "approval_id",
+    "request_id",
+    "request_digest",
+    "decision",
+    "approver",
+    "approved_at"
+  ],
+  "additionalProperties": false,
+  "dependentRequired": {
+    "modified_text": [
+      "modified_digest",
+      "modified_param"
+    ],
+    "modified_digest": [
+      "modified_text"
+    ],
+    "modified_param": [
+      "modified_text"
+    ]
+  }
+}
