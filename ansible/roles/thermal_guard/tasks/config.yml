@@ -7,9 +7,11 @@
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
-    mode: "{{ item.mode }}"
+    mode: "{{ item.mode | default(omit) }}"
   loop:
-    - {path: "{{ thermal_guard_conf_dir }}", mode: "0755"}
+    # The conf dir is shared with other roles (needrestart keeps it 0700 for its token file, hardware_metrics uses it too):
+    # this role only makes sure it exists and never sets its mode, or two roles flip it on every run (found 2026-11-30).
+    - {path: "{{ thermal_guard_conf_dir }}"}
     - {path: "{{ thermal_guard_libexec_dir }}", mode: "0755"}
     - {path: "{{ thermal_guard_state_dir }}", mode: "0700"}
     - {path: "{{ thermal_guard_textfile_dir }}", mode: "0755"}
