@@ -508,3 +508,14 @@ def test_validate_refuses_values_that_could_add_a_line_or_a_bad_ladder(tmp_path,
     r = run_role(tmp_path, "thermal_guard", "config", _vars(tmp_path, **bad))
     assert r.returncode != 0
     assert not (tmp_path / "etc/thermal-guard.json").exists()
+
+
+def test_validate_accepts_a_correct_ladder_whatever_the_key_order(tmp_path):
+    """Regression (first real apply, 2026-11-30): inventory/JSON render mapping keys alphabetically
+    (cool, halt, shed, warn). The monotonic check read dict order, so every correct ladder was refused."""
+    srcs = [
+        {"name": "cpu", "kind": "cpu", "thresholds": {"cool": 88, "halt": 96, "shed": 92, "warn": 85}},
+        {"name": "nvme", "kind": "nvme", "thresholds": {"cool": 75, "halt": None, "shed": 80, "warn": 70}},
+    ]
+    r = run_role(tmp_path, "thermal_guard", "config", _vars(tmp_path, thermal_guard_sources=srcs))
+    assert r.returncode == 0, r.stdout[-600:] + r.stderr[-600:]

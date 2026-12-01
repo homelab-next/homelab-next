@@ -62,7 +62,9 @@
       - item.thresholds is mapping
       - item.thresholds.keys() | difference(thermal_guard_stages) | length == 0
       - item.thresholds.values() | reject('none') | map('float') | select('ge', 20.0) | select('le', 150.0) | list | length == item.thresholds.values() | reject('none') | list | length
-      - (item.thresholds.values() | reject('none') | map('float') | list) == (item.thresholds.values() | reject('none') | map('float') | sort | list)
+      # Ordered by the stage ladder, NOT by the mapping's own key order: the rendered inventory and JSON sort keys alphabetically
+      # (cool, halt, shed, warn), which made every correct ladder look decreasing (found on the first real pm205 apply, 2026-11-30).
+      - (thermal_guard_stages | select('in', item.thresholds) | map('extract', item.thresholds) | reject('none') | map('float') | list) == (thermal_guard_stages | select('in', item.thresholds) | map('extract', item.thresholds) | reject('none') | map('float') | sort | list)
       - item.required is not defined or item.required is boolean
       - item.match is not defined or (item.match is sequence and item.match is not string)
     fail_msg: >-
