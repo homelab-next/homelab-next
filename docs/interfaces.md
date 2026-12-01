@@ -508,8 +508,8 @@ change until its ADR is accepted):
 | `agent/profile` | 1.7 | `schemas/agent/profile.schema.json` | stable |
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
-| `broker/approval` | 1.0 | `schemas/broker/approval.schema.json` | stable |
-| `broker/audit` | 1.4 | `schemas/broker/audit.schema.json` | stable |
+| `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
+| `broker/audit` | 1.5 | `schemas/broker/audit.schema.json` | stable |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
 | `broker/manifest` | 1.9 | `schemas/broker/manifest.schema.json` | stable |
@@ -598,7 +598,7 @@ change until its ADR is accepted):
 | `strategy/rfi` | 2.0 | `schemas/strategy/rfi.schema.json` | stable |
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
-| `workflows/pack` | 1.0 | `schemas/workflows/pack.schema.json` | stable |
+| `workflows/pack` | 1.1 | `schemas/workflows/pack.schema.json` | stable |
 | `workflows/stackstorm` | 1.2 | `schemas/workflows/stackstorm.schema.json` | stable |
 <!-- /hnx:gen -->
 

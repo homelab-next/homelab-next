@@ -50,7 +50,9 @@ op                        peer    fields
 ``status`` / ``run`` /    caller  ``request_id``
 ``cancel``
 ``pending-for-me``        caller  -
-``approve`` / ``deny``    relay   ``request_id``, ``approver: {issuer, subject}``, ``note``
+``approve`` / ``deny``    relay   ``request_id``, ``approver: {issuer, subject}``, ``note``;
+                                  ``approve`` also ``modified_text``,
+                                  ``modified_param``, ``modified_digest``
 ``pending``               relay   -
 ``agents``                operator -
 ``audit``                 relay   ``action``, ``caller``, ``outcome``, ``operation``,
@@ -197,7 +199,9 @@ CALLER_OPS: dict[str, frozenset[str]] = {
 }
 #: what an approval relay may ask
 RELAY_OPS: dict[str, frozenset[str]] = {
-    "approve": frozenset({"request_id", "approver", "note"}),
+    "approve": frozenset(
+        {"request_id", "approver", "note", "modified_text", "modified_param", "modified_digest"}
+    ),
     "deny": frozenset({"request_id", "approver", "note"}),
     "pending": frozenset(),
     "audit": frozenset({"action", "caller", "outcome", "operation", "request_id", "tail"}),
@@ -779,8 +783,13 @@ def _relay_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any
     limit = approval_note_max()
     if note is not None and not (isinstance(note, str) and len(note) <= limit):
         raise _BadField(f"note is a string of at most {limit} characters")
-    fn = svc.approve if op == "approve" else svc.deny
-    return fn(rid, f"{issuer}:{subject}", note=note)
+    if op == "deny":
+        return svc.deny(rid, f"{issuer}:{subject}", note=note)
+    mod = {k: body.get(k) for k in ("modified_text", "modified_param", "modified_digest")}
+    for k, v in mod.items():  # type only here; the service judges the text, param and digest
+        if v is not None and not isinstance(v, str):
+            raise _BadField(f"{k} is a string")
+    return svc.approve(rid, f"{issuer}:{subject}", note=note, **mod)
 
 
 # ---------------------------------------------------------------- the socket server

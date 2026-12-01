@@ -161,14 +161,34 @@ class BrokerClient:
 
     # ---------------------------------------------------------------- an approval relay
     def approve(
-        self, request_id: str, issuer: str, subject: str, *, note: str | None = None
+        self,
+        request_id: str,
+        issuer: str,
+        subject: str,
+        *,
+        note: str | None = None,
+        modified_text: str | None = None,
+        modified_param: str | None = None,
+        modified_digest: str | None = None,
     ) -> dict[str, Any]:
-        """File an approval for the human ``issuer``/``subject`` this relay authenticated."""
+        """File an approval for the human ``issuer``/``subject`` this relay authenticated: as
+        filed, or with the approver's changes (``modified_text`` replacing the text of request
+        param ``modified_param``; a ``modified_digest`` given must be the text's sha256)."""
+        extra = {
+            k: v
+            for k, v in (
+                ("modified_text", modified_text),
+                ("modified_param", modified_param),
+                ("modified_digest", modified_digest),
+            )
+            if v is not None
+        }
         return self.request(
             "approve",
             request_id=request_id,
             approver={"issuer": issuer, "subject": subject},
             note=note,
+            **extra,
         )
 
     def deny(

@@ -12,6 +12,11 @@ summary_of: outline:sha256:c60df505d993e6ba
 - **Amended:** 2026-11-07 by ADR-0044 (decision 14): decision 10's relay operations gain the
   records, hold and recall operations, and decision 17's import becomes decision 10's
 - **Amended-by:** ADR-0044
+- **Amended:** 2026-11-30: decision 10's `approve` gains an optional approval with changes
+  (`modified_text`, `modified_param`, `modified_digest`; approval schema 1.1, audit 1.5): the
+  approval binds the request digest as filed and the digest of the approver's text, the request is
+  never edited, and the owner's `status` returns `approved_text` and `modified: true`. Additive:
+  an `approve` without the fields is unchanged. See `docs/broker.md#approval-with-changes`.
 
 ## Context
 

@@ -24,7 +24,8 @@ forward-auth username **unchanged**: the IdP's ``preferred_username`` claim
 ``X-Auth-Request-Preferred-Username`` and the edge copies (never ``X-Auth-Request-User``: that is
 the proxy's user-id claim, an email or ``sub`` under its defaults, which no allowlist names; the
 SSH CA signs from the same claim, so a person is one name on both) -- **never anything from the
-form body**, which may carry only ``request_id``, ``digest``, ``decision``, ``token`` and ``note``.
+form body**, which may carry only ``request_id``, ``digest``, ``decision``, ``token``, ``note`` and,
+for ``decision=modify`` (approve with the approver's changes), ``modified_text`` and ``modified_param``.
 The broker matches its approver allowlist exactly, and an IdP's usernames may be case-sensitive (in
 some IdPs ``Bob`` and ``bob`` can be two accounts; the default IdP stores them lower case), so the
 hub never folds one into another: a username that is not already a canonical approver subject
@@ -37,7 +38,7 @@ one, ``Referer``) -- scheme, host and port equal to the configured ``public_orig
 one, host and port equal to the request's ``Host`` (:func:`same_origin`) -- and no cross-site
 ``Sec-Fetch-Site`` (``403``);
 ``application/x-www-form-urlencoded`` (``415``) with a ``Content-Length`` (``411``) of at most
-8 KiB (``413``) holding exactly the fields above, each well-formed (``400``); the CSRF token
+:data:`MAX_FORM_BYTES` (``413``) holding exactly the fields above, each well-formed (``400``); the CSRF token
 (``403``): an HMAC over the issue time, the request id, the digest shown and the approver, valid
 for :data:`TOKEN_TTL_S`, under the key ``approvals.csrf_key`` names in the secret store (so a token
 survives a restart and verifies on every hub instance with that key; without it, a key drawn when
@@ -48,15 +49,32 @@ decided" and files nothing; a request no longer awaiting approval is ``409``; a 
 ``403`` with its reason; an unreachable broker ``502``.  Every attempt, refused or not, is one line
 in the hub's access log (``view: approve | deny | decide``, ``request``, ``outcome``, ``reason``).
 
-Rendering is escaped text only and the page has no script; its CSP is the hub's, except that
-``form-action`` is ``'self'`` so the decision forms can post back to the hub, and its
+Rendering is escaped text only.  The page carries one small inline script (its hash is in the page's
+CSP, with ``connect-src 'self'``), and **everything works with it off**: a card opens and closes
+with its native ``<details>``; Approve, Deny and "Approve with changes" are plain forms; the filter
+and sort chips are plain links.  With the script on, nothing navigates: a decision is posted with
+``fetch`` (``Accept: application/json``) and the card is updated in place (the decided state, no
+buttons, the count), and a chip fetches the board and swaps it, with ``history.replaceState``, so
+the browser's Back button is never needed.  Without the script a decision answers ``303`` back to
+the page (``?flash=...`` says what happened), not a result page to click away from.  Its CSP is the
+hub's, except that ``form-action`` is ``'self'`` so the forms can post back to the hub, and its
 ``Referrer-Policy`` is ``same-origin`` (the hub's ``no-referrer`` would make a browser send
 ``Origin: null`` with the form, which the same-origin check refuses).  A request shows its form
 again when its approval expired (``approval_state``, else ``approved``: :func:`approval_valid`).
+A request that cannot be decided (already approved and waiting to be applied, or the viewer is
+not an approver) shows a plain-words state line instead of buttons, never a disabled row of them.
+
+**Approve with changes.**  A card whose proposal has text carries an *Edit before approving* box
+(a ``<details>`` holding a ``<textarea>`` of the proposal body, never the bridge's header, and a note);
+its form posts ``decision=modify`` with ``modified_text`` (UTF-8, bounded, no control characters; line
+ends normalised to ``\\n``) and ``modified_param`` (the request param it replaces, which must be the
+card's own proposal param).  The hub sends the text and its sha256 to the broker, which binds the
+approval to the request digest as filed **and** to that sha256 (``docs/broker.md``).
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -65,11 +83,16 @@ import re
 import time
 import urllib.parse
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from homelabnext._http import content_length
-from homelabnext.broker import approval_note_max
+from homelabnext.broker import (
+    approval_note_max,
+    modified_text_digest,
+    modified_text_max,
+    modified_text_problem,
+)
 from homelabnext.broker.state import is_id
 
 from . import mdsafe
@@ -83,19 +106,145 @@ HTML = "text/html; charset=utf-8"
 PAGE = "/approvals"
 DECIDE = "/approvals/decide"
 TOKEN_TTL_S = 1800
-MAX_FORM_BYTES = 8192
 MAX_NOTE = approval_note_max()  # the approval schema's limit: one source
+MAX_MODIFIED = modified_text_max()  # likewise the schema's, in UTF-8 bytes
+#: the largest form: a note, the ids and a token, and the edited text with every byte percent-encoded
+#: and every newline sent as ``%0D%0A`` (six bytes), as a browser's textarea does
+MAX_FORM_BYTES = 6 * MAX_MODIFIED + 8192
 RECENT = 20
-FORM_FIELDS = frozenset({"request_id", "digest", "decision", "token", "note"})
-_REQUIRED = FORM_FIELDS - {"note"}
+FORM_FIELDS = frozenset(
+    {"request_id", "digest", "decision", "token", "note", "modified_text", "modified_param"}
+)
+_REQUIRED = frozenset({"request_id", "digest", "decision", "token"})
+_PARAM_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+#: what ``?flash=<word>.<request id>`` may say after a decision made without the script
+_FLASH = {
+    "approved": "approved",
+    "approved-changes": "approved with changes",
+    "denied": "denied",
+    "already-approved": "was already approved",
+    "already-denied": "was already denied",
+}
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 #: an approver subject as ``schemas/broker/approval`` takes it, and as the allowlist names it
 SUBJECT_RE = re.compile(r"[a-z][a-z0-9._-]{0,63}")  # fullmatch: "$" would take a "\n"
 _TOKEN_RE = re.compile(r"^[0-9]{1,12}\.[0-9a-f]{64}$")
-_DECISIONS = {"approve": "approved", "deny": "denied"}
-#: the hub's CSP with forms allowed to post back to the hub (and nowhere else)
+_DECISIONS = {"approve": "approved", "deny": "denied", "modify": "approved with changes"}
+#: the page's one script: every interaction is an enhancement of a link or a form that works without
+#: it.  It reads attributes and sets ``textContent``; the HTML it inserts is what this module
+#: rendered (escaped) in answer to the page's own POST or GET.
+_JS = r"""
+(function () {
+  "use strict";
+  var doc = document;
+  function q(s, r) { return (r || doc).querySelector(s); }
+  function qa(s, r) { return Array.prototype.slice.call((r || doc).querySelectorAll(s)); }
+  function say(card, text, bad) {
+    var m = q(".fb", card);
+    if (!m) { m = doc.createElement("p"); card.appendChild(m); }
+    m.className = "fb" + (bad ? " bad" : "");
+    m.setAttribute("role", "status");
+    m.textContent = text;
+  }
+  function recount() {
+    var c = q(".aps-h .cnt");
+    if (!c) { return; }
+    var shown = qa(".pane[data-needs='1']").length;
+    var total = Math.max(shown, parseInt(c.getAttribute("data-total") || "0", 10));
+    c.setAttribute("data-total", String(total));
+    c.textContent = shown === total ? String(total) : shown + " of " + total;
+  }
+  function settle(card, j) {
+    qa("form, .editbox, .state", card).forEach(function (n) { n.remove(); });
+    var ap = q(".ap", card);
+    if (ap && j.state_html) { ap.insertAdjacentHTML("beforeend", j.state_html); }
+    var d = q("details", card);
+    if (d) { d.open = false; }
+    var c = q(".aps-h .cnt");
+    if (c && card.getAttribute("data-needs") === "1") {
+      c.setAttribute("data-total", String(Math.max(0, parseInt(c.getAttribute("data-total") || "1", 10) - 1)));
+    }
+    card.setAttribute("data-needs", "0");
+    recount();
+    var tb = q("#recent tbody");
+    if (tb && j.recent_html) {
+      tb.insertAdjacentHTML("afterbegin", j.recent_html);
+      qa("#recent .none").forEach(function (n) { n.remove(); });
+      var w = tb.closest(".tblwrap");
+      if (w) { w.hidden = false; }
+    }
+  }
+  doc.addEventListener("submit", function (ev) {
+    var f = ev.target;
+    if (!f || !f.classList || !(f.classList.contains("act") || f.classList.contains("edit"))) { return; }
+    if (!window.fetch || !window.URLSearchParams || !window.FormData) { return; }
+    var btn = ev.submitter;
+    if (f.classList.contains("act") && !(btn && btn.name)) { return; }
+    var card = f.closest(".pane");
+    if (!card) { return; }
+    ev.preventDefault();
+    var body = new URLSearchParams(new FormData(f));
+    if (btn && btn.name) { body.set(btn.name, btn.value); }
+    var btns = qa("button", card);
+    btns.forEach(function (b) { b.disabled = true; });
+    function undo() { btns.forEach(function (b) { b.disabled = false; }); }
+    fetch(f.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
+      body: body.toString()
+    }).then(function (r) {
+      return r.text().then(function (t) { return {ok: r.ok, status: r.status, text: t}; });
+    }).then(function (x) {
+      var j = null;
+      try { j = JSON.parse(x.text); } catch (e) { j = null; }
+      if (x.ok && j && j.ok) { settle(card, j); return; }
+      say(card, (j && j.message) || x.text || ("refused (" + x.status + ")"), true);
+      undo();
+    }, function () {
+      say(card, "The hub did not answer; nothing was changed.", true);
+      undo();
+    });
+  });
+  doc.addEventListener("click", function (ev) {
+    var a = ev.target && ev.target.closest ? ev.target.closest("a") : null;
+    if (!a || ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) { return; }
+    var u;
+    try { u = new URL(a.href, location.href); } catch (e) { return; }
+    if (u.origin !== location.origin || u.pathname !== "/approvals") { return; }
+    var swap = a.closest(".aps .chips");
+    var plain = a.hasAttribute("data-replace");
+    if (!swap && !plain) { return; }
+    ev.preventDefault();
+    var to = u.pathname + u.search;
+    if (plain || !window.fetch || !window.DOMParser || !history.replaceState) { location.replace(to); return; }
+    fetch(to, {credentials: "same-origin", headers: {"Accept": "text/html"}}).then(function (r) {
+      if (!r.ok) { throw new Error("status"); }
+      return r.text();
+    }).then(function (t) {
+      var n = new DOMParser().parseFromString(t, "text/html").querySelector(".aps");
+      var o = q(".aps");
+      if (!n || !o) { throw new Error("shape"); }
+      o.replaceWith(doc.importNode(n, true));
+      history.replaceState(null, "", to);
+    }).catch(function () { location.replace(to); });
+  });
+})();
+"""
+
+
+def script_hash() -> str:
+    """CSP source for the page's one inline ``<script>``."""
+    return (
+        "'sha256-" + base64.b64encode(hashlib.sha256(_JS.encode("utf-8")).digest()).decode() + "'"
+    )
+
+
+#: the hub's CSP with forms allowed to post back to the hub (and nowhere else), and the one inline
+#: script (by hash) allowed to fetch from the hub only
 CSP = (
-    f"default-src 'none'; style-src {style_hash()}; img-src 'self' data:; "
+    f"default-src 'none'; style-src {style_hash()}; script-src {script_hash()}; "
+    "connect-src 'self'; img-src 'self' data:; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
 #: ``Referrer-Policy: same-origin`` on these pages (the hub's is ``no-referrer``): under
@@ -508,13 +657,21 @@ class ApprovalsSite:
             f'<p class="muted">signed in as <code>{_e(user)}</code> &middot; {_e(role)} &middot; '
             f"{filed}</p>",
         ]
+        flash = self._flash(q or {})
+        if flash:
+            parts.append(f'<p class="flash" role="status">{_e(flash)}</p>')
         if only:
             parts.append(
-                f'<p>Showing request <code>{_e(only)}</code> &middot; <a href="{PAGE}">all</a></p>'
+                f"<p>Showing request <code>{_e(only)}</code> &middot; "
+                f'<a href="{PAGE}" data-replace>all</a></p>'
             )
-        parts.append(self._board(rows, user, now, can_decide, only, q or {}))
-        parts.append("<h3>Recent decisions</h3>")
+        decided = self._decided_by(rows, recent)
+        parts.append(self._board(rows, user, now, can_decide, only, q or {}, decided))
+        if only and not rows:
+            parts.append(self._gone(only, recent, now))
+        parts.append('<h3>Recent decisions</h3><div id="recent">')
         parts.append(self._recent_table(recent))
+        parts.append("</div>")
         refresh = self._view(q or {}, "refresh")
         return self._shell(
             doc,
@@ -523,16 +680,82 @@ class ApprovalsSite:
             refresh_s=int(refresh) if refresh in map(str, _REFRESH) else None,
         )
 
+    @staticmethod
+    def _flash(q: Mapping[str, list[str]]) -> str:
+        """The sentence for ``?flash=<word>.<request id>`` (a decision made without the script),
+        else "": only a word from :data:`_FLASH` and a well-formed id are ever shown."""
+        word, _, rid = (q.get("flash") or [""])[0].partition(".")
+        if word in _FLASH and is_id(rid):
+            return f"Request {rid} {_FLASH[word]}."
+        return ""
+
+    def _decided_by(self, rows, recent) -> dict[str, Mapping[str, Any]]:
+        """Who approved each request that waits only to be applied (a valid approval), when and with
+        what changes: the latest ``approve`` audit record of it, from the recent decisions already
+        read, else one bounded lookup (at most :data:`RECENT` of them).  Display only."""
+        want = [r["request_id"] for r in rows if approval_valid(r) and is_id(r.get("request_id"))]
+        found: dict[str, Mapping[str, Any]] = {}
+        for rec in recent:  # newest first
+            rid = rec.get("request_id")
+            if rec.get("operation") == "approve" and rid in want and rid not in found:
+                found[rid] = rec
+        for rid in [w for w in want if w not in found][:RECENT]:
+            try:
+                got = self.client.audit(request_id=rid, operation="approve", outcome="ok", tail=1)
+            except Exception:
+                continue
+            if got:
+                found[rid] = got[-1]
+        return found
+
+    @staticmethod
+    def _state_line(kind: str, rec: Mapping[str, Any] | None, now: float, cls: str = "") -> str:
+        """The plain-words state of a card that has no buttons: who decided, how long ago, and what
+        happens next.  ``kind``: ``approved`` (waiting to be applied), ``applied``, ``denied``,
+        ``readonly`` (the viewer may not decide) or ``waiting``.  All text is escaped."""
+        rec = rec or {}
+        who = _e(rec.get("caller") or "") if rec.get("caller") else ""
+        at = str(rec.get("at") or "")
+        ago = _age(at, now) if at else ""
+        when = "" if not ago else " just now" if ago in ("0s", "1s") else f" {ago} ago"
+        by = f" by <b>{who}</b>" if who else ""
+        edit = " with changes" if rec.get("modified_digest") else ""
+        text = {
+            "approved": f"Approved{edit}{by}{when} - waiting for the bridge to apply it.",
+            "applied": f"Approved{edit}{by}{when}. Applied: nothing more to do.",
+            "denied": f"Denied{by}{when}. It will not be applied.",
+            "readonly": "Waiting for an approver. You can read this request but not decide it.",
+            "waiting": "Waiting for an approver.",
+        }[kind]
+        return f'<div class="state st-{kind}{cls}" role="status">{text}</div>'
+
+    def _gone(self, rid: str, recent, now: float) -> str:
+        """``?request=ID`` of a request no longer awaiting an approver: what became of it, from the
+        decisions on record, in plain words."""
+        try:
+            rows = self.client.audit(request_id=rid, outcome="ok", tail=20)
+        except Exception:
+            rows = []
+        rows = [r for r in [*rows, *(x for x in recent if x.get("request_id") == rid)]
+                if r.get("operation") in ("approve", "deny")]  # fmt: skip
+        if not rows:
+            return ""
+        last = max(rows, key=lambda r: str(r.get("at", "")))
+        kind = "applied" if last.get("operation") == "approve" else "denied"
+        return f'<div class="gone">{self._state_line(kind, last, now)}</div>'
+
     # ---------------------------------------------------------------- the board
     @staticmethod
     def _view(q: Mapping[str, list[str]], key: str) -> str:
         return (q.get(key) or [""])[0]
 
-    def _board(self, rows, user: str, now: float, can_decide: bool, only, q) -> str:
+    def _board(self, rows, user: str, now: float, can_decide: bool, only, q, decided=None) -> str:
         """The agentmetry board, server-rendered: an amber panel headed "Needs your approval" with
-        a count, filter/sort chips (query-string links), then one card per request -- a risk-coloured
-        edge, title, summary, badges, and the decision form -- each expandable through
-        ``<details>`` (``open=all`` opens every one)."""
+        a count of the requests still needing a decision, filter/sort chips (query-string links, which
+        the page's script swaps in place), then one card per request -- a risk-coloured edge, title,
+        summary, badges, and the decision forms or, when it cannot be decided, a plain-words state
+        line -- each expandable through ``<details>`` (``open=all`` opens every one)."""
+        decided = decided or {}
         items = []
         for r in rows:
             f = _facts(r)
@@ -637,7 +860,9 @@ class ApprovalsSite:
             + row("sort", sort_chips)
             + row("view", view_chips)
         )
-        count = f"{len(shown)} of {len(items)}" if len(shown) != len(items) else str(len(items))
+        need_shown = sum(1 for i in shown if not i["armed"])
+        need_all = sum(1 for i in items if not i["armed"])
+        count = f"{need_shown} of {need_all}" if need_shown != need_all else str(need_all)
         oldest = max(
             (i for i in items if i["age"] is not None), key=lambda i: i["age"], default=None
         )
@@ -647,7 +872,8 @@ class ApprovalsSite:
             else ""
         )
         head = (
-            f'<div class="aps-h"><b>Needs your approval</b><span class="cnt">{count}</span>'
+            f'<div class="aps-h"><b>Needs your approval</b>'
+            f'<span class="cnt" data-total="{need_all}">{count}</span>'
             f'<span class="sp"></span>{waiting}</div>'
         )
         if not items:
@@ -656,7 +882,9 @@ class ApprovalsSite:
             body = '<p class="muted" style="padding:0 1rem">no request matches these filters</p>'
         else:
             body = "".join(
-                self._request_block(i["row"], user, now, can_decide, i["f"], i["age"], expand)
+                self._request_block(
+                    i["row"], user, now, can_decide, i["f"], i["age"], expand, decided
+                )
                 for i in shown
             )
         return (
@@ -672,6 +900,7 @@ class ApprovalsSite:
         f: Mapping[str, Any] | None = None,
         age: int | None = None,
         expand: bool = False,
+        decided: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> str:
         f = f if f is not None else _facts(r)
         rid, digest = str(r.get("request_id", "")), str(r.get("digest", ""))
@@ -731,20 +960,19 @@ class ApprovalsSite:
         )
         summ = f'<div class="sm">{_e(f["summary"])}</div>' if f["summary"] else ""
         opened = " open" if expand else ""
+        needs = can_decide and not valid
         out = [
-            f'<div class="pane" id="{_e(rid)}"><div class="ap r-{risk or "none"}">'
+            f'<div class="pane" id="{_e(rid)}" data-needs="{1 if not valid else 0}">'
+            f'<div class="ap r-{risk or "none"}">'
             f'<details{opened}><summary><span class="t">{_e(f["title"])}</span>{summ}'
             f'<div class="meta">{meta}</div></summary>'
             f"{content}<dl>{facts}</dl></details>",
         ]
-        if can_decide and not valid:
+        if needs:
+            token = self.token(rid, digest, user)
             hidden = "".join(
                 f'<input type="hidden" name="{k}" value="{_e(v)}">'
-                for k, v in (
-                    ("request_id", rid),
-                    ("digest", digest),
-                    ("token", self.token(rid, digest, user)),
-                )
+                for k, v in (("request_id", rid), ("digest", digest), ("token", token))
             )
             out.append(
                 f'<form class="act" method="post" action="{DECIDE}">{hidden}'
@@ -755,8 +983,38 @@ class ApprovalsSite:
                 '<button type="submit" class="btn approve" name="decision" value="approve">'
                 "Approve</button></div></form>"
             )
+            out.append(self._edit_form(rid, hidden, primary))
+        elif valid:
+            out.append(self._state_line("approved", (decided or {}).get(rid), now))
+        elif not can_decide:
+            out.append(self._state_line("readonly", None, now))
         out.append("</div></div>")
         return "".join(out)
+
+    @staticmethod
+    def _edit_form(rid: str, hidden: str, primary: tuple[str, str] | None) -> str:
+        """The *Edit before approving* box: the proposal body (the bridge's header block already
+        stripped) in a ``<textarea>`` inside a native ``<details>``, a note, and "Approve with
+        changes".  None for a request with no proposal text, or text the approval cannot carry (too
+        big, or with control characters): there is nothing to edit, or editing would be refused."""
+        if not primary or modified_text_problem(primary[1]) is not None:
+            return ""
+        name, body = primary
+        if not _PARAM_RE.match(name):
+            return ""
+        return (
+            '<details class="editbox"><summary class="btn edit-open">Edit before approving'
+            f'</summary><form class="edit" method="post" action="{DECIDE}">{hidden}'
+            '<input type="hidden" name="decision" value="modify">'
+            f'<input type="hidden" name="modified_param" value="{_e(name)}">'
+            '<label class="muted">Proposal text (plain text; the bridge header is not shown and '
+            f'is kept)<textarea name="modified_text" rows="14" maxlength="{MAX_MODIFIED}" '
+            f'spellcheck="false">\n{_e(body)}</textarea></label>'
+            f'<input type="text" name="note" maxlength="{MAX_NOTE}" '
+            'placeholder="what you changed and why (optional)" aria-label="note">'
+            '<div class="btns"><button type="submit" class="btn approve">'
+            "Approve with changes</button></div></form></details>"
+        )
 
     def _recent(self) -> list[Mapping[str, Any]]:
         # two bounded reads (``tail``): the hub never pulls more than RECENT rows of each; the
@@ -768,30 +1026,34 @@ class ApprovalsSite:
         return sorted(rows, key=lambda r: str(r.get("at", "")), reverse=True)[:RECENT]
 
     @staticmethod
-    def _recent_table(rows) -> str:
-        if not rows:
-            return '<p class="muted">no decisions yet</p>'
+    def _recent_row(r: Mapping[str, Any]) -> str:
+        """One row of the recent decisions: an approval with changes says so."""
 
-        def cell(r, k: str) -> str:
+        def cell(k: str) -> str:
+            op = str(r.get("operation"))
             cls = (
-                {"approve": ' class="dec-approve"', "deny": ' class="dec-deny"'}.get(
-                    str(r.get(k)), ""
-                )
+                {"approve": ' class="dec-approve"', "deny": ' class="dec-deny"'}.get(op, "")
                 if k == "operation"
                 else ""
             )
-            return f"<td{cls}>{_e(r.get(k) or '')}</td>"
+            text = r.get(k) or ""
+            if k == "operation" and op == "approve" and r.get("modified_digest"):
+                text = "approve (with changes)"
+            return f"<td{cls}>{_e(text)}</td>"
 
-        body = "".join(
-            "<tr>"
-            + "".join(cell(r, k) for k in ("at", "operation", "caller", "action", "request_id"))
-            + "</tr>"
-            for r in rows
-        )
+        keys = ("at", "operation", "caller", "action", "request_id")
+        return "<tr>" + "".join(cell(k) for k in keys) + "</tr>"
+
+    @classmethod
+    def _recent_table(cls, rows) -> str:
+        """The recent decisions.  With none, the table is there but hidden, under "no decisions
+        yet": the page's script fills it in place when a decision is made."""
+        body = "".join(cls._recent_row(r) for r in rows)
         head = "".join(f"<th>{h}</th>" for h in ("When", "Decision", "By", "Action", "Request"))
         return (
-            f'<div class="tblwrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody>'
-            "</table></div>"
+            ("" if rows else '<p class="muted none">no decisions yet</p>')
+            + f'<div class="tblwrap"{"" if rows else " hidden"}><table><thead><tr>{head}</tr>'
+            f"</thead><tbody>{body}</tbody></table></div>"
         )
 
     def _shell(
@@ -804,6 +1066,7 @@ class ApprovalsSite:
             main,
             nav=nav_html(doc, live=True, private=private),
             refresh_s=refresh_s,
+            tail=f"<script>{_JS}</script>",
         )
         return code, HTML, html.encode("utf-8"), dict(_PAGE_HEADERS)
 
@@ -874,48 +1137,110 @@ class ApprovalsSite:
             return refuse(400, "decide", "malformed request_id")
         log["request"] = rid
         if op not in _DECISIONS:
-            return refuse(400, "decide", "decision is approve or deny")
+            return refuse(400, "decide", "decision is approve, deny or modify")
         log["decision"] = op
         if not _DIGEST_RE.match(digest):
             return refuse(400, op, "malformed digest")
         if note is not None and len(note) > MAX_NOTE:
             return refuse(400, op, "note too long")
+        text = param = None
+        if op == "modify":
+            if "modified_text" not in f or "modified_param" not in f:
+                return refuse(400, op, "modify needs modified_text and modified_param")
+            # a browser sends a textarea's line ends as CRLF; the approval carries LF only
+            text = f["modified_text"].replace("\r\n", "\n").replace("\r", "\n")
+            param = f["modified_param"]
+            bad = modified_text_problem(text)
+            if bad:
+                return refuse(400, op, bad)
+            if not _PARAM_RE.match(param):
+                return refuse(400, op, "malformed modified_param")
+        elif "modified_text" in f or "modified_param" in f:
+            return refuse(400, op, "modified_text goes only with decision=modify")
         if not self.token_ok(f["token"], rid, digest, user):
             return refuse(403, op, "bad or expired form token")
 
-        private = authorize(self.front_door, client, headers).allowed
+        bop = "deny" if op == "deny" else "approve"  # the broker's operation (and audit name)
+        who = f"{self.settings.issuer}:{subject}"
+        now = self.clock()
         try:
             pending = {r.get("request_id"): r for r in self.client.pending()}
             row = pending.get(rid)
-            if row is None or (approval_valid(row) and op == "approve"):
+            if row is None or (approval_valid(row) and bop == "approve"):
                 # "already" only while the decision still stands: a denial removes the request,
                 # a valid approval keeps it pending; an approval that ran (the request is gone)
                 # or expired (the request is pending without one) is not "already approved"
-                standing = op == "deny" if row is None else True
-                if standing and self._already(rid, op, subject):
+                standing = bop == "deny" if row is None else True
+                if standing and self._already(rid, bop, subject):
                     self.access_log.append(user, op, outcome="unchanged", reason="already", **log)
-                    return self._result(
-                        doc, private, f"Request {rid} was already {_DECISIONS[op]}."
+                    return self._answer(
+                        headers,
+                        rid,
+                        "already-approved" if bop == "approve" else "already-denied",
+                        f"Request {rid} was already {_DECISIONS[bop]}.",
+                        self._state_line(
+                            "approved" if bop == "approve" else "denied", {"caller": who}, now
+                        ),
                     )
                 return refuse(409, op, "not awaiting approval")
             if row.get("digest") != digest:
                 return refuse(409, op, "digest mismatch: the request is not what was shown")
-            fn = self.client.approve if op == "approve" else self.client.deny
-            fn(rid, self.settings.issuer, subject, note=note)
+            if op == "modify":
+                primary = _facts(row)["body"]
+                if primary is None or primary[0] != param:
+                    return refuse(400, op, "modified_param is not this request's proposal text")
+                if text == primary[1].replace("\r\n", "\n"):
+                    return refuse(400, op, "no changes to the text: use Approve")
+                self.client.approve(
+                    rid,
+                    self.settings.issuer,
+                    subject,
+                    note=note,
+                    modified_text=text,
+                    modified_param=param,
+                    modified_digest=modified_text_digest(text),
+                )
+            elif op == "approve":
+                self.client.approve(rid, self.settings.issuer, subject, note=note)
+            else:
+                self.client.deny(rid, self.settings.issuer, subject, note=note)
         except Exception as exc:
             reason = _reason(exc)
             code = 502 if reason == "transport-error" else 403
             return refuse(code, op, f"broker: {reason}")
         self.access_log.append(user, op, outcome="ok", **log)
-        return self._result(doc, private, f"Request {rid} {_DECISIONS[op]}.")
+        stamp = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rec = {
+            "at": stamp, "operation": bop, "caller": who, "request_id": rid,
+            "action": row.get("action"),
+            "modified_digest": modified_text_digest(text) if text is not None else None,
+        }  # fmt: skip
+        word = {"approve": "approved", "deny": "denied", "modify": "approved-changes"}[op]
+        return self._answer(
+            headers, rid, word, f"Request {rid} {_DECISIONS[op]}.",
+            self._state_line("approved" if bop == "approve" else "denied", rec, now),
+            self._recent_row(rec),
+        )  # fmt: skip
 
     def _already(self, rid: str, op: str, subject: str) -> bool:
         who = f"{self.settings.issuer}:{subject}"
         rows = self.client.audit(request_id=rid, operation=op, outcome="ok", tail=50)
         return any(r.get("caller") == who for r in rows)
 
-    def _result(self, doc, private: bool, message: str) -> Response:
-        main = (
-            f'<h2>Approvals</h2><p>{_e(message)}</p><p><a href="{PAGE}">Back to approvals</a></p>'
+    @staticmethod
+    def _answer(
+        headers: Any, rid: str, word: str, message: str, state_html: str, recent_html: str = ""
+    ) -> Response:
+        """A decision made: JSON for the page's script (it updates the card in place), else ``303``
+        back to the page, so a form post without the script leaves no result page to click away
+        from.  ``word`` is one of :data:`_FLASH`'s keys."""
+        if "application/json" in (headers.get("Accept") or ""):
+            doc = {"ok": True, "request_id": rid, "outcome": word, "message": message,
+                   "state_html": state_html, "recent_html": recent_html}  # fmt: skip
+            return 200, "application/json", json.dumps(doc).encode("utf-8"), {}
+        return (
+            303,
+            "text/plain; charset=utf-8",
+            b"see /approvals\n",
+            {"Location": f"{PAGE}?{urllib.parse.urlencode({'flash': f'{word}.{rid}'})}"},
         )
-        return self._shell(doc, private, main)

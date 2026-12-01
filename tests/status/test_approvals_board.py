@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Approvals page as the old approvals board: colour coding by risk and kind, filters, sort and
-expand through the query string, no Modify and no bulk approve, hostile text
-inert, WCAG AA colour tokens, and a page that works on a phone -- all without a script."""
+expand through the query string, an Edit-before-approving box beside Approve and Deny (and no bulk
+approve), hostile text inert, WCAG AA colour tokens, and a page that works on a phone -- every one
+of them a plain link or form that works with the page's one small script off."""
 
 from __future__ import annotations
 
@@ -63,6 +64,12 @@ def _get(base, query="", headers=APPROVER):
     return body.decode(), hdrs
 
 
+def _markup(html: str) -> str:
+    """The page without its one inline script: what a browser with scripting off is left with."""
+    head, _, rest = html.partition("<script>")
+    return head + rest.partition("</script>")[2]
+
+
 def test_risk_and_kind_are_colour_coded_from_the_requests_own_fields(served, board):  # noqa: F811
     base, _ = served()
     html, _ = _get(base)
@@ -76,7 +83,7 @@ def test_risk_and_kind_are_colour_coded_from_the_requests_own_fields(served, boa
     assert "Rotate the sensor keys" in card(1) and "keys older than 90 days" in card(1)
     assert "unvalidated" in card(1)
     assert 'class="age-3"' in card(5) and 'class="age-1"' in card(1)  # 4.6d red, 1.1d amber
-    assert "Needs your approval" in html and '<span class="cnt">6</span>' in html
+    assert "Needs your approval" in html and '<span class="cnt" data-total="6">6</span>' in html
 
 
 def test_long_markdown_renders_tables_and_code_safely_and_cards_expand_by_query(served, board):  # noqa: F811
@@ -97,7 +104,10 @@ def test_filters_and_sort_by_query_string(served, board):  # noqa: F811
     ids = lambda h: re.findall(r'<div class="pane" id="(req-\w+)"', h)  # noqa: E731
     assert len(ids(_get(base)[0])) == 6
     html, _ = _get(base, "?risk=critical")
-    assert ids(html) == ["req-0000000000000003"] and '<span class="cnt">1 of 6</span>' in html
+    assert (
+        ids(html) == ["req-0000000000000003"]
+        and '<span class="cnt" data-total="6">1 of 6</span>' in html
+    )
     assert ids(_get(base, "?risk=unrated")[0]) == [f"req-{n:016x}" for n in (4, 5)]
     assert ids(_get(base, "?kind=completion-request")[0]) == ["req-0000000000000002"]
     assert ids(_get(base, "?agent=soc")[0]) == [f"req-{n:016x}" for n in (3, 4)]
@@ -108,7 +118,8 @@ def test_filters_and_sort_by_query_string(served, board):  # noqa: F811
     assert "no request matches" in none and ids(none) == []
     # junk values are ignored, never reflected
     junk, _ = _get(base, '?risk="><script>&kind=zz&sort=zz&refresh=1')
-    assert len(ids(junk)) == 6 and "<script" not in junk and 'http-equiv="refresh"' not in junk
+    assert len(ids(junk)) == 6 and "<script" not in _markup(junk)
+    assert 'http-equiv="refresh"' not in junk
     # chips keep the other selections and are escaped hrefs
     html, _ = _get(base, "?risk=high&sort=risk")
     assert 'href="/approvals?risk=high&amp;sort=risk&amp;open=all"' in html
@@ -121,15 +132,19 @@ def test_auto_refresh_is_opt_in_and_bounded(served, board):  # noqa: F811
     assert '<meta http-equiv="refresh" content="30">' in _get(base, "?refresh=30")[0]
 
 
-def test_no_modify_no_bulk_approve_no_params_section(served, board):  # noqa: F811
+def test_edit_box_beside_approve_deny_no_bulk_approve_no_params_section(served, board):  # noqa: F811
     base, _ = served()
-    html, _ = _get(base)
-    assert "Modify" not in html and "disabled" not in html and "no edit-then-approve" not in html
+    html = _markup(_get(base)[0])
+    assert "no edit-then-approve" not in html and "disabled" not in html
     assert 'type="checkbox"' not in html and "<h4>" not in html and "params" not in html
     assert "<script" not in html and "onclick" not in html
     assert html.count('name="decision" value="approve"') == 6
     assert html.count('name="decision" value="deny"') == 6
     assert html.count('placeholder="reason / note (optional)"') == 6
+    # a card with proposal text can be edited; the plain action (no text body) has nothing to edit
+    assert html.count("Edit before approving") == 5 and html.count("Approve with changes") == 5
+    assert html.count('name="decision" value="modify"') == 5
+    assert html.count('<textarea name="modified_text"') == 5
 
 
 def test_each_card_is_its_own_form_with_its_own_token_and_digest(served, board):  # noqa: F811
@@ -143,7 +158,7 @@ def test_each_card_is_its_own_form_with_its_own_token_and_digest(served, board):
         tok = re.search(r'name="token" value="([^"]+)"', f).group(1)
         assert site.token_ok(tok, rid, dig, "operator")
     assert _post(base, _form(site, rid="req-0000000000000002", digest="sha256:" + "02" * 32,
-                             decision="deny", note="not now"))[0] == 200  # fmt: skip
+                             decision="deny", note="not now"))[0] == 303  # fmt: skip
     assert (
         board.calls[-1][:2] == ("deny", "req-0000000000000002") and board.calls[-1][-1] == "not now"
     )
@@ -154,6 +169,7 @@ def test_an_armed_request_has_a_badge_and_no_form_and_a_viewer_has_no_forms(serv
     base, _ = served()
     html, _ = _get(base)
     assert "approved, not yet run" in html and html.count('<form class="act"') == 5
+    assert "waiting for the bridge to apply it" in html  # a plain-words line, not buttons
     assert ids_with_state(_get(base, "?state=approved")[0]) == ["req-0000000000000001"]
     viewer, _ = _get(base, headers=VIEWER)
     assert "<form" not in viewer and "bd sev-high" in viewer
@@ -179,18 +195,20 @@ def test_hostile_text_in_every_field_stays_inert(served, board):  # noqa: F811
     base, _ = served()
     for q in ("", "?open=all", f"?kind={quote(HOSTILE)}", f"?agent={quote(HOSTILE)}"):
         html, _ = _get(base, q)
-        assert "<script" not in html and "<img" not in html and HOSTILE not in html
+        assert "<script" not in _markup(html) and "<img" not in html and HOSTILE not in html
     html, _ = _get(base)
     assert "&lt;script&gt;" in html
     assert 'class="bd kind-act"' in html  # an unknown, hostile kind gets the neutral colour
     assert not re.search(r'class="[^"]*[<>"\s]sev-[^"]*<', html)
 
 
-def test_the_page_stays_scriptless_with_the_hubs_csp(served, board):  # noqa: F811
+def test_the_one_script_is_hash_allowed_and_the_page_has_its_viewport(served, board):  # noqa: F811
     base, _ = served()
     html, hdrs = _get(base)
-    assert "<script" not in html and "script" not in hdrs["Content-Security-Policy"]
-    assert "form-action 'self'" in hdrs["Content-Security-Policy"]
+    csp = hdrs["Content-Security-Policy"]
+    assert html.count("<script") == 1 and "<script" not in _markup(html)
+    assert "script-src 'sha256-" in csp and "unsafe" not in csp
+    assert "form-action 'self'" in csp
     assert re.search(
         r"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">", html
     )
@@ -417,7 +435,7 @@ def test_hostile_text_in_header_and_body_is_inert(served, board):  # noqa: F811
     )
     for q in ("", "?open=all"):
         html = _vget(served, board, [_vrow(1, content)], q)
-        assert "<script" not in html and "<img" not in html and HOSTILE not in html
+        assert "<script" not in _markup(html) and "<img" not in html and HOSTILE not in html
     assert "&lt;script&gt;" in html
 
 
