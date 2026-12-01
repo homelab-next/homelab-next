@@ -527,3 +527,20 @@ def test_validate_accepts_a_correct_ladder_whatever_the_key_order(tmp_path):
     ]
     r = run_role(tmp_path, "thermal_guard", "config", _vars(tmp_path, thermal_guard_sources=srcs))
     assert r.returncode == 0, r.stdout[-600:] + r.stderr[-600:]
+
+
+def test_conf_dir_mode_is_not_managed_by_this_role():
+    """The conf dir is shared (needrestart keeps it 0700 for its token file); setting its mode here made two roles flip it on
+    every run, so a second apply changed 2 tasks instead of 0 (found on the first real pm205 apply, 2026-11-30)."""
+    import yaml
+
+    tasks = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[2] / "ansible/roles/thermal_guard/tasks/config.yml"
+        ).read_text()
+    )
+    loop = next(
+        t for t in tasks if t.get("name", "").startswith("Ensure the configuration, libexec")
+    )["loop"]
+    conf = next(i for i in loop if "thermal_guard_conf_dir" in i["path"])
+    assert "mode" not in conf
