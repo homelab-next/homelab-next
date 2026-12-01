@@ -1,3 +1,7 @@
+---
+summary: Design for one reviewed agent file per agent, replacing today's scattered profile, manifest, ceiling and persona files.
+summary_of: outline:sha256:9a2f700806eee6fd
+---
 # Agent file: one reviewed definition per agent (design)
 
 Status: draft for the operator's review, 2026-11-29.
@@ -173,7 +177,7 @@ override any of them.
    (steps, timeouts, unit env) stays module configuration: it describes the job's work, not the agent. Lanes (real/shadow)
    and `overlap` go in the agent file's `runtime` section. **(lead's call)**
 4. **Schedules**: the generated schedule table replaces `lab/agents-guests/cti-interim/schedules.json` with the same fields
-   (`cron`, `oncalendar`, `priority`, `coalesce`) while the interim scheduler reads it; `tests/test_cti_interim_scheduler.py`
+   (`cron`, `oncalendar`, `priority`, `coalesce`) while the interim scheduler reads it; the interim scheduler's own test in the overlay
    is retargeted at the generated table, and homelab-next's `TIMERS` table becomes a fixture derived from the agent files,
    so there is one source. `coalesce: false` keeps today's meaning; `overlap: skip` is the orchestrator's and stays in
    `runtime`. **(lead's call)**
