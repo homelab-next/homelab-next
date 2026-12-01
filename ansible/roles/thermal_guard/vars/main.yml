@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory.
+thermal_guard_unit: hnx-thermal-guard
+thermal_guard_script: "{{ thermal_guard_libexec_dir }}/hnx-thermal-guard"
+thermal_guard_config: "{{ thermal_guard_conf_dir }}/thermal-guard.json"
+thermal_guard_notify_auth_file: "{{ thermal_guard_conf_dir }}/thermal-guard-notify.auth"
+thermal_guard_known_kinds: [cpu, nvme, gpu, bmc]
+thermal_guard_stages: [warn, cool, shed, halt]
+thermal_guard_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+thermal_guard_cli_pattern: '^[A-Za-z0-9_./-]+\Z'
+thermal_guard_calendar_pattern: '^[0-9*][0-9*:/, -]*( UTC)?\Z'
+thermal_guard_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

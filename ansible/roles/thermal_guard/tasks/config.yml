@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+# Split from main so it runs without the package install (and in the tests, against fake commands).
+- name: Validate the settings
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Ensure the configuration, libexec and state directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ thermal_guard_conf_dir }}", mode: "0755"}
+    - {path: "{{ thermal_guard_libexec_dir }}", mode: "0755"}
+    - {path: "{{ thermal_guard_state_dir }}", mode: "0700"}
+    - {path: "{{ thermal_guard_textfile_dir }}", mode: "0755"}
+
+- name: Write the publish token (owner-only)
+  when: thermal_guard_notify == 'notify' and thermal_guard_notify_auth_ref != ''
+  ansible.builtin.copy:
+    dest: "{{ thermal_guard_notify_auth_file }}"
+    content: "{{ lookup('hnx_secret', thermal_guard_notify_auth_ref) }}\n"
+    mode: "0600"
+  no_log: true
+
+- name: Install the guard
+  ansible.builtin.copy:
+    src: hnx-thermal-guard.py
+    dest: "{{ thermal_guard_script }}"
+    mode: "0700"
+
+- name: Write the guard's configuration
+  ansible.builtin.copy:
+    dest: "{{ thermal_guard_config }}"
+    mode: "0644"
+    content: "{{ thermal_guard_settings | to_nice_json }}\n"
+  vars:
+    thermal_guard_settings:
+      enforce: "{{ thermal_guard_enforce | bool }}"
+      sources: "{{ thermal_guard_sources }}"
+      cycles_per_run: "{{ thermal_guard_cycles_per_run | int }}"
+      cycle_seconds: "{{ thermal_guard_cycle_seconds | int }}"
+      consecutive: "{{ thermal_guard_consecutive | int }}"
+      clear_cycles: "{{ thermal_guard_clear_cycles | int }}"
+      clear_margin: "{{ thermal_guard_clear_margin | float }}"
+      dead_cycles: "{{ thermal_guard_dead_cycles | int }}"
+      dead_treated_after_cycles: "{{ thermal_guard_dead_treated_after_cycles | int }}"
+      dead_treated_as: "{{ thermal_guard_dead_treated_as }}"
+      cool:
+        fan_boost_cmd: "{{ thermal_guard_fan_boost_cmd }}"
+        fan_restore_cmd: "{{ thermal_guard_fan_restore_cmd }}"
+        gpu_power_cap_watts: "{{ thermal_guard_cool_power_cap_watts | int }}"
+        gpu_power_cap_restore_watts: "{{ thermal_guard_normal_power_cap_watts | int }}"
+      shed_guests: "{{ thermal_guard_shed_guests | map('int') | list }}"
+      shed_per_cycle: "{{ thermal_guard_shed_per_cycle | int }}"
+      halt_guests: "{{ thermal_guard_halt_guests | map('int') | list }}"
+      halt_host: "{{ thermal_guard_halt_host | bool }}"
+      guest_stop_timeout: "{{ thermal_guard_guest_stop_timeout | int }}"
+      halt_guest_timeout: "{{ thermal_guard_halt_guest_timeout | int }}"
+      notify:
+        mode: "{{ thermal_guard_notify }}"
+        url: "{{ thermal_guard_notify_url }}"
+        topic: "{{ thermal_guard_notify_topic }}"
+        priority: "{{ thermal_guard_notify_priority | int }}"
+        token_file: "{{ thermal_guard_notify_auth_file if (thermal_guard_notify == 'notify' and thermal_guard_notify_auth_ref != '') else '' }}"
+      hwmon_dir: "{{ thermal_guard_hwmon_dir }}"
+      ipmitool_cli: "{{ thermal_guard_ipmitool_cli }}"
+      nvidia_smi_cli: "{{ thermal_guard_nvidia_smi_cli }}"
+      qm_cli: "{{ thermal_guard_qm_cli }}"
+      shutdown_cli: "{{ thermal_guard_shutdown_cli }}"
+      state_dir: "{{ thermal_guard_state_dir }}"
+      textfile_dir: "{{ thermal_guard_textfile_dir }}"
+  register: thermal_guard_cfg
+
+- name: Test the notify path once when the configuration changed (--test; skipped in check mode)
+  ansible.builtin.command:
+    argv: ["{{ thermal_guard_script }}", --config, "{{ thermal_guard_config }}", --test]
+  register: thermal_guard_test
+  changed_when: true
+  failed_when: false
+  when:
+    - thermal_guard_notify_test_on_change | bool
+    - thermal_guard_notify == 'notify'
+    - thermal_guard_cfg is changed
+    - not ansible_check_mode
+
+- name: Fail the play when the notify path could not deliver the test message
+  ansible.builtin.assert:
+    that: thermal_guard_test is skipped or thermal_guard_test.rc == 0
+    fail_msg: >-
+      thermal_guard: the notify path did not deliver its test message
+      ({{ (thermal_guard_test.stderr | default('') | trim) or (thermal_guard_test.stdout | default('') | trim) }});
+      a guard that cannot tell anyone is not a control (thermal_guard_notify_test_on_change: false skips the test)
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ thermal_guard_last_run_dir }}"
+    last_run_group: "{{ thermal_guard_last_run_group }}"
+    last_run_writer: "{{ thermal_guard_last_run_writer }}"
+
+- name: Install the service and timer
+  ansible.builtin.template:
+    src: "{{ thermal_guard_unit }}.{{ item }}.j2"
+    dest: "{{ thermal_guard_systemd_dir }}/{{ thermal_guard_unit }}.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: thermal_guard_units
+
+- name: Reload systemd when a unit changed
+  ansible.builtin.command:
+    argv: ["{{ thermal_guard_systemctl_cli }}", daemon-reload]
+  when: thermal_guard_units is changed
+  changed_when: true
+
+- name: Read whether the timer is enabled and active
+  ansible.builtin.command:
+    argv: ["{{ thermal_guard_systemctl_cli }}", "{{ item }}", "{{ thermal_guard_unit }}.timer"]
+  loop: [is-enabled, is-active]
+  register: thermal_guard_timer_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable and start the timer
+  ansible.builtin.command:
+    argv: ["{{ thermal_guard_systemctl_cli }}", enable, --now, "{{ thermal_guard_unit }}.timer"]
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - thermal_guard_timer_state.results[0].stdout | trim != 'enabled' or thermal_guard_timer_state.results[1].stdout | trim != 'active'
+
+- name: Run one cycle so the state exists before the first timer tick
+  ansible.builtin.command:
+    argv: ["{{ thermal_guard_script }}", --config, "{{ thermal_guard_config }}"]
+  changed_when: false
+  when: not ansible_check_mode

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to upgrade (the guard keeps only its state and audit log, rewritten by the next cycle)
+  ansible.builtin.debug:
+    msg: thermal_guard holds no data a upgrade hook must handle
+  tags: [upgrade]

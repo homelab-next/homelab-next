@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role thermal_guard, control thermal-guard); local changes are overwritten.
+[Unit]
+Description=homelabnext thermal guard every minute, four cycles a run (control thermal-guard)
+
+[Timer]
+OnCalendar={{ thermal_guard_interval }}
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
