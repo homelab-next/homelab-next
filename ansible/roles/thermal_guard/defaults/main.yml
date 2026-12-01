@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+# Thermal guard (control thermal-guard, applied per hypervisor): a timer runs a small script every
+# 15 s (a timer each minute, four cycles a run) that reads the host's temperatures and answers an overheat in graduated steps. The ladder:
+#   warn  notify only
+#   cool  fans up (thermal_guard_fan_boost_cmd) and the GPU power cap down (thermal_guard_cool_power_cap_watts)
+#   shed  stop the guests in thermal_guard_shed_guests, one per cycle, while the host is still hot
+#   halt  stop the guests in thermal_guard_halt_guests, then power the host off only if thermal_guard_halt_host
+# ENFORCEMENT IS OFF BY DEFAULT: with thermal_guard_enforce false the guard logs, audits and notifies
+# exactly as it would act and changes nothing. Watch it against real temperatures first.
+# Nothing that kills load is built in: the guest lists and thermal_guard_halt_host are yours, and
+# default to nothing. The only guest command ever issued is a graceful stop; a guest is never
+# rebooted or reset (a GPU guest must not be power-cycled on a hot host).
+thermal_guard_enforce: false
+# Sources and their lines (degrees C). kind: cpu (k10temp: Tctl and Tccd), nvme (Composite), gpu
+# (the GPU tool, host-bound cards), bmc (the board controller's temperature sensors, in-band; `match`
+# is a list of full-match patterns on the sensor names). A line of null is a stage this source never
+# asks for. required: true means "not on this host" counts as a dead sensor; false means absent is fine.
+# The values are a starting point to review against the hardware's own limits, not measured limits.
+thermal_guard_sources:
+  - {name: cpu, kind: cpu, required: true, thresholds: {warn: 85, cool: 88, shed: 92, halt: 96}}
+  - {name: nvme, kind: nvme, required: false, thresholds: {warn: 70, cool: 75, shed: 80, halt: null}}
+  - {name: gpu, kind: gpu, required: false, thresholds: {warn: 80, cool: 83, shed: 88, halt: 93}}
+  - {name: bmc, kind: bmc, required: false, match: ["CPU\\d_TEMP", "DIMM.*_TEMP", "VR_.*_TEMP"], thresholds: {warn: 80, cool: 85, shed: 90, halt: 95}}
+# A stage needs this many consecutive cycles at or over its line (15 s each: 3 is 45 s).
+thermal_guard_consecutive: 3
+# A stage is released after this many cycles at least thermal_guard_clear_margin under its line.
+thermal_guard_clear_cycles: 6
+thermal_guard_clear_margin: 3.0
+# A source with no valid reading for dead_cycles is alerted; after dead_treated_after_cycles it counts
+# as dead_treated_as (warn, cool, shed or halt). Cool is reversible; do not set shed or halt lightly.
+thermal_guard_dead_cycles: 8
+thermal_guard_dead_treated_after_cycles: 40
+thermal_guard_dead_treated_as: cool
+# The cool stage. The fan commands are argv lists the site supplies (the board's raw fan command is
+# vendor specific and not guessed here); empty: the stage only caps the GPUs. GPU power cap in watts
+# while cool (0: do not touch the cap) and the cap to put back when the host recovers.
+thermal_guard_fan_boost_cmd: []
+thermal_guard_fan_restore_cmd: []
+thermal_guard_cool_power_cap_watts: 0
+thermal_guard_normal_power_cap_watts: 0
+# The shed and halt stages. VMIDs, stopped in this order (list the load you can lose first, the
+# services that carry alerting and logs last). Empty: the stage notifies and stops nothing.
+thermal_guard_shed_guests: []
+thermal_guard_shed_per_cycle: 1
+thermal_guard_halt_guests: []
+thermal_guard_halt_host: false
+thermal_guard_guest_stop_timeout: 60
+thermal_guard_halt_guest_timeout: 30
+# Notifications go straight from the node to the notify server (JSON publish: topic, title, message,
+# priority, tags), like the node notify target, so they do not depend on any guest being up.
+# thermal_guard_notify: none or notify. With notify, url (http or https) and topic are required.
+thermal_guard_notify: none
+thermal_guard_notify_url: ""
+thermal_guard_notify_topic: homelabnext-thermal
+thermal_guard_notify_priority: 4
+# Empty: the topic is open. Else secret:<name> of a publish token (Bearer).
+thermal_guard_notify_auth_ref: ""
+thermal_guard_notify_allow_plain_http: false
+thermal_guard_notify_test_on_change: true
+# The timer fires every minute (the schedule page reads calendars down to the minute); each run takes
+# cycles_per_run cycles cycle_seconds apart, so the host is read every 15 s.
+thermal_guard_interval: "*-*-* *:*:00 UTC"
+thermal_guard_cycles_per_run: 4
+thermal_guard_cycle_seconds: 15
+thermal_guard_hwmon_dir: /sys/class/hwmon
+thermal_guard_ipmitool_cli: ipmitool
+thermal_guard_nvidia_smi_cli: nvidia-smi
+thermal_guard_qm_cli: qm
+thermal_guard_shutdown_cli: shutdown
+thermal_guard_textfile_dir: /var/lib/homelabnext-textfile
+thermal_guard_state_dir: /var/lib/homelabnext/thermal-guard
+thermal_guard_conf_dir: /etc/homelabnext
+thermal_guard_libexec_dir: /usr/local/libexec/homelabnext
+thermal_guard_systemd_dir: /etc/systemd/system
+thermal_guard_systemctl_cli: systemctl
+# health: the state file is younger than this
+thermal_guard_health_max_age_seconds: 120
+# Each run's last-run record (role last_run, docs/role-interface.md section 8): the shared
+# per-host directory the status hub's job-last-run mapping reads, and the group that may read it.
+thermal_guard_last_run_dir: /var/lib/homelabnext/last-run
+thermal_guard_last_run_group: root

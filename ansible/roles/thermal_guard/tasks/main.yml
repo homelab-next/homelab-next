@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Control thermal-guard: the guard script, its configuration and a 15 s timer (dry-run unless enforce).
+- name: Refuse a host that is not Debian-family
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: "thermal_guard supports Debian-family hosts only (got {{ ansible_facts['os_family'] }})"
+
+- name: Validate the settings
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Check the commands the chosen sources read are on this host
+  ansible.builtin.include_tasks: readiness.yml
+
+- name: Write the guard, its configuration and its timer
+  ansible.builtin.include_tasks: config.yml

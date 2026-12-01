@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: A hypervisor's thermal emergency guard - graduated warn, cool, shed and halt steps on CPU, NVMe, GPU and board temperatures, dry-run until enforcement is switched on.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

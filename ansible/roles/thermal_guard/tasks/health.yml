@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: a cycle ran in the last couple of minutes and the last notification was delivered.
+- block:
+    - name: Validate the settings
+      ansible.builtin.include_tasks: validate.yml
+    - name: Stat the state file
+      ansible.builtin.stat:
+        path: "{{ thermal_guard_state_dir }}/state.json"
+      register: thermal_guard_state
+      check_mode: false
+    - name: Read the last send attempt
+      ansible.builtin.slurp:
+        src: "{{ thermal_guard_state_dir }}/send-status.json"
+      register: thermal_guard_send
+      failed_when: false
+      check_mode: false
+    - name: Fail unless a cycle ran recently and the last message was delivered
+      vars:
+        thermal_guard_send_doc: "{{ (thermal_guard_send.content | b64decode | from_json) if thermal_guard_send.content is defined else {'ok': true} }}"
+      ansible.builtin.assert:
+        that:
+          - thermal_guard_state.stat.exists
+          - (now().timestamp() - thermal_guard_state.stat.mtime) < thermal_guard_health_max_age_seconds | int
+          - thermal_guard_send_doc.ok | bool
+        fail_msg: >-
+          thermal_guard: no cycle in the last {{ thermal_guard_health_max_age_seconds }} s
+          (is {{ thermal_guard_unit }}.timer running?) or the last notification was not delivered:
+          {{ thermal_guard_send_doc.error | default('') }}
+  tags: [health]

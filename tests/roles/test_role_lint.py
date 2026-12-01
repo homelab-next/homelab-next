@@ -93,6 +93,7 @@ SHIPPED = [
     "subnet_router",
     "suricata_enroll",
     "tailscale_node",
+    "thermal_guard",
     "trivy",
     "unattended_upgrades",
     "vllm_server",

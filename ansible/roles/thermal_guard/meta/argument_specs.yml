@@ -1,0 +1,236 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the thermal guard, its configuration and its 15 s timer; dry-run unless enforcement is on.
+    options: &id001
+      thermal_guard_enforce:
+        type: bool
+        description: 'Act on the ladder. False (the default) is dry-run: log, audit and notify as if acting, change nothing.'
+        default: false
+      thermal_guard_sources:
+        type: list
+        description: 'The temperature sources and their lines: name, kind (cpu, nvme, gpu, bmc), required, thresholds {warn, cool, shed, halt} (null for a stage never asked for), and for bmc a match list
+          of sensor-name patterns.'
+        default:
+        - name: cpu
+          kind: cpu
+          required: true
+          thresholds:
+            warn: 85
+            cool: 88
+            shed: 92
+            halt: 96
+        - name: nvme
+          kind: nvme
+          required: false
+          thresholds:
+            warn: 70
+            cool: 75
+            shed: 80
+            halt: null
+        - name: gpu
+          kind: gpu
+          required: false
+          thresholds:
+            warn: 80
+            cool: 83
+            shed: 88
+            halt: 93
+        - name: bmc
+          kind: bmc
+          required: false
+          match:
+          - CPU\d_TEMP
+          - DIMM.*_TEMP
+          - VR_.*_TEMP
+          thresholds:
+            warn: 80
+            cool: 85
+            shed: 90
+            halt: 95
+        elements: dict
+      thermal_guard_consecutive:
+        type: int
+        description: 'See defaults/main.yml: consecutive.'
+        default: 3
+      thermal_guard_clear_cycles:
+        type: int
+        description: 'See defaults/main.yml: clear cycles.'
+        default: 6
+      thermal_guard_clear_margin:
+        type: float
+        description: 'See defaults/main.yml: clear margin.'
+        default: 3.0
+      thermal_guard_dead_cycles:
+        type: int
+        description: 'See defaults/main.yml: dead cycles.'
+        default: 8
+      thermal_guard_dead_treated_after_cycles:
+        type: int
+        description: 'See defaults/main.yml: dead treated after cycles.'
+        default: 40
+      thermal_guard_dead_treated_as:
+        type: str
+        description: 'See defaults/main.yml: dead treated as.'
+        default: cool
+      thermal_guard_fan_boost_cmd:
+        type: list
+        description: 'See defaults/main.yml: fan boost cmd.'
+        default: []
+        elements: str
+      thermal_guard_fan_restore_cmd:
+        type: list
+        description: 'See defaults/main.yml: fan restore cmd.'
+        default: []
+        elements: str
+      thermal_guard_cool_power_cap_watts:
+        type: int
+        description: 'See defaults/main.yml: cool power cap watts.'
+        default: 0
+      thermal_guard_normal_power_cap_watts:
+        type: int
+        description: 'See defaults/main.yml: normal power cap watts.'
+        default: 0
+      thermal_guard_shed_guests:
+        type: list
+        description: 'See defaults/main.yml: shed guests.'
+        default: []
+        elements: int
+      thermal_guard_shed_per_cycle:
+        type: int
+        description: 'See defaults/main.yml: shed per cycle.'
+        default: 1
+      thermal_guard_halt_guests:
+        type: list
+        description: 'See defaults/main.yml: halt guests.'
+        default: []
+        elements: int
+      thermal_guard_halt_host:
+        type: bool
+        description: 'See defaults/main.yml: halt host.'
+        default: false
+      thermal_guard_guest_stop_timeout:
+        type: int
+        description: 'See defaults/main.yml: guest stop timeout.'
+        default: 60
+      thermal_guard_halt_guest_timeout:
+        type: int
+        description: 'See defaults/main.yml: halt guest timeout.'
+        default: 30
+      thermal_guard_notify:
+        type: str
+        required: true
+        description: 'How an overheat reaches the operator: none or notify (a direct publish to the notify server; url and topic). Required: choose it on purpose.'
+      thermal_guard_notify_url:
+        type: str
+        description: 'See defaults/main.yml: notify url.'
+        default: ''
+      thermal_guard_notify_topic:
+        type: str
+        description: 'See defaults/main.yml: notify topic.'
+        default: homelabnext-thermal
+      thermal_guard_notify_priority:
+        type: int
+        description: 'See defaults/main.yml: notify priority.'
+        default: 4
+      thermal_guard_notify_auth_ref:
+        type: str
+        description: 'See defaults/main.yml: notify auth ref.'
+        default: ''
+      thermal_guard_notify_allow_plain_http:
+        type: bool
+        description: 'See defaults/main.yml: notify allow plain http.'
+        default: false
+      thermal_guard_notify_test_on_change:
+        type: bool
+        description: 'See defaults/main.yml: notify test on change.'
+        default: true
+      thermal_guard_interval:
+        type: str
+        description: 'See defaults/main.yml: interval.'
+        default: '*-*-* *:*:00 UTC'
+      thermal_guard_hwmon_dir:
+        type: str
+        description: 'See defaults/main.yml: hwmon dir.'
+        default: /sys/class/hwmon
+      thermal_guard_ipmitool_cli:
+        type: str
+        description: 'See defaults/main.yml: ipmitool cli.'
+        default: ipmitool
+      thermal_guard_nvidia_smi_cli:
+        type: str
+        description: 'See defaults/main.yml: nvidia smi cli.'
+        default: nvidia-smi
+      thermal_guard_qm_cli:
+        type: str
+        description: 'See defaults/main.yml: qm cli.'
+        default: qm
+      thermal_guard_shutdown_cli:
+        type: str
+        description: 'See defaults/main.yml: shutdown cli.'
+        default: shutdown
+      thermal_guard_textfile_dir:
+        type: str
+        description: 'See defaults/main.yml: textfile dir.'
+        default: /var/lib/homelabnext-textfile
+      thermal_guard_state_dir:
+        type: str
+        description: 'See defaults/main.yml: state dir.'
+        default: /var/lib/homelabnext/thermal-guard
+      thermal_guard_conf_dir:
+        type: str
+        description: 'See defaults/main.yml: conf dir.'
+        default: /etc/homelabnext
+      thermal_guard_systemd_dir:
+        type: str
+        description: 'See defaults/main.yml: systemd dir.'
+        default: /etc/systemd/system
+      thermal_guard_systemctl_cli:
+        type: str
+        description: 'See defaults/main.yml: systemctl cli.'
+        default: systemctl
+      thermal_guard_health_max_age_seconds:
+        type: int
+        description: 'See defaults/main.yml: health max age seconds.'
+        default: 120
+      thermal_guard_libexec_dir:
+        type: str
+        description: 'See defaults/main.yml: libexec dir.'
+        default: /usr/local/libexec/homelabnext
+      thermal_guard_last_run_dir:
+        type: str
+        description: The shared last-run record directory / group (role last_run).
+        default: /var/lib/homelabnext/last-run
+      thermal_guard_last_run_group:
+        type: str
+        description: The shared last-run record directory / group (role last_run).
+        default: root
+      thermal_guard_cycles_per_run:
+        type: int
+        description: Cycles a timer run takes, and the seconds between them (see defaults/main.yml).
+        default: 4
+      thermal_guard_cycle_seconds:
+        type: int
+        description: Cycles a timer run takes, and the seconds between them (see defaults/main.yml).
+        default: 15
+  config:
+    short_description: Write the guard, its configuration and its units, and run one cycle (no readiness check).
+    options: *id001
+  health:
+    short_description: Fail unless a cycle ran in the last two minutes and the last notification was delivered.
+    options: *id001
+  readiness:
+    short_description: Refuse a host that lacks a command the chosen sources and stages need.
+    options: *id001
+  backup:
+    short_description: Nothing to back up (the guard keeps only its state and audit log).
+    options: *id001
+  restore:
+    short_description: Nothing to restore.
+    options: *id001
+  upgrade:
+    short_description: Nothing pinned.
+    options: *id001
+  export:
+    short_description: Nothing to export.
+    options: *id001

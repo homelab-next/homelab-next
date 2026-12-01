@@ -1490,6 +1490,7 @@
         "timer:status_hub/hnx-hub-collect",
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
+        "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",
         "timer:vector/hnx-vector-liveness",
@@ -2442,6 +2443,26 @@
       "status": "active",
       "trigger": [
         "role:synapse_cortex"
+      ]
+    },
+    {
+      "exit": {
+        "0": "one cycle ran (readings taken, state written, any due action taken or, in dry-run, only logged)",
+        "2": "the configuration could not be read or the state directory could not be written"
+      },
+      "id": "thermal-guard",
+      "inputs": "the role's JSON configuration, the previous state file, and the read-only output of the sensor sources (hwmon sysfs, the board tool, the GPU tool)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-thermal-guard",
+      "kind": "job",
+      "language": "python",
+      "outputs": "the state file, an append-only audit log, a node-exporter textfile, and notify messages on a change of stage",
+      "owner": "platform",
+      "path": "ansible/roles/thermal_guard/files/hnx-thermal-guard.py",
+      "purpose": "Watch a hypervisor's temperatures every 15 seconds (CPU, NVMe, GPU, board controller) and answer an overheat in graduated, configurable steps (warn, cool, shed, halt); dry-run unless enforcement is switched on.",
+      "status": "active",
+      "trigger": [
+        "timer:thermal_guard/hnx-thermal-guard",
+        "role:thermal_guard"
       ]
     },
     {
