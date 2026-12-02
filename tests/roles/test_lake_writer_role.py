@@ -165,8 +165,12 @@ def test_main_installs_the_writer_with_no_secret_in_any_world_readable_file(tmp_
     assert f"ReadWritePaths={tmp_path}/textfile" in health and "ReadOnlyPaths=" in health
     # root with an EMPTY bounding set has no DAC override and could not read the writer user's 0700/0600
     # state (the health unit failed every run on that); only the read override is kept, state read-only
-    # NO capability at all (the unit holds the lake credentials): the state is read by group permission
-    assert "\nCapabilityBoundingSet=\n" in health and "=CAP_" not in health
+    # NO read override at all (the unit holds the lake credentials): the state is read by group permission.  The ONE capability kept is
+    # CAP_CHOWN: the export chowns its metrics temp file to the node exporter's user (--owner), which an empty set refused (EPERM, 2026-12-02)
+    assert "\nCapabilityBoundingSet=CAP_CHOWN\n" in health and "CAP_DAC" not in health.replace(
+        "DAC override", ""
+    )
+    assert health.count("=CAP_") == 1
     assert f"\nSupplementaryGroups={GROUP}\n" in health
     assert f"ReadOnlyPaths={tmp_path}/data/state\n" in health and "\nUser=" not in health
     assert "\nCapabilityBoundingSet=\n" in service  # the writer keeps none: it owns its state
