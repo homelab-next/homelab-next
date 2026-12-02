@@ -98,21 +98,38 @@ lost checkpoint, the same events under another batch name).
 
 ## Throughput and per-run safety (ADR-0053)
 
-* **`lake_writer_dedupe_lookup`** (default `true`, no change on upgrade). `true`: `write_batch` first
-  looks up the stored content keys (500 per query, each reading the whole 48 h window of a hash-keyed
-  table) and sends only the rest; `rows_skipped` is exact. `false`: no lookup; the INSERTs' own
-  `NOT EXISTS` guard keeps duplicates out and the counts come from the engine's update count
-  (`rows_skipped` = rows offered minus rows written; exact when the engine reports update counts, Trino
-  does). Replay after a crash at any point (before, between or after the INSERTs, before the ledger
-  entry, a lost reply) adds no row either way: the proof is in ADR-0053, the tests are
-  `tests/lake/test_trino_rest.py` (`test_a_crash_after_statement_k_...`). **A busy table (hundreds of
-  thousands of rows a day) should set it `false`.**
+* **`lake_writer_dedupe_lookup_off_tables`** (default `[]`: every table keeps its lookup, no change on
+  upgrade). A table not listed first looks up the stored content keys (500 per query, each reading the
+  schema's whole window) and sends only the rest: `rows_skipped` is exact and a stored copy is found
+  whatever its `time`. A listed table makes no lookup; the INSERT's own `NOT EXISTS` guard, bounded to the
+  statement's own time range (+/- 1 s), keeps duplicates out and the counts come from the engine's update
+  count. **List a table only when (1) a re-delivered row has the same `time` as its first copy and (2) the
+  table has one writer.** (1) holds for `raw_archive` events that carry a timestamp (its `uid` is a hash of
+  the whole event, the timestamp included); an event with no timestamp takes the receive time, which the
+  `uid` does not include, so its late re-delivery is stored twice (ADR-0053, decision 3). (2) is detected,
+  not enforced (next bullet). Replay after a crash at any point adds no row for a listed table under (1) and
+  (2): proof in ADR-0053, tests `tests/lake/test_trino_rest.py`. A site lists `raw_archive` in its overlay:
+  `lake_writer_dedupe_lookup_off_tables: [raw_archive]`.
+* **One writer per listed table** (`lake_writer_writer_id`, default the host's name;
+  `lake_writer_writer_lease_s`, default 3600). Each commit to a listed table records `hnx.writer` (id and
+  time) in the table properties; a write by another id within the lease is refused (`WriterConflict`; the
+  run fails, nothing is lost, the staged objects wait) and `hnx_lake_writer_last_run_ok` goes 0. After
+  the lease a new id takes over (a moved writer). This **detects** a second writer, it does not exclude
+  one (check and claim are two steps; a client that sets no id claims and checks nothing), and the
+  `INSERT` guard is **not a uniqueness guarantee across writers**. Table maintenance
+  (`lake_optimize`, compaction, snapshot expiry) rewrites files and inserts no rows, so it is not a second
+  writer and is neither refused nor claimed. Lab check (a manual read, no automatic check yet): a listed
+  table's `hnx.writer` catalog property should name this host and no other.
 * **Statements and files.** Each INSERT is one Iceberg commit and writes at least one new data file, so
   the files per object equal the INSERTs per object. At the default 900,000 characters a statement
   carries about 1.7k raw-archive rows (the per-row `CAST(? AS type)` template is about a third of its
   text); a 12k-37k row object is 8-22 INSERTs. `lake_writer_max_query_length` (0: 900,000) raises the
-  cap; set it below the query service's `query.max-length` (`trino_query_max_length` in the trino module,
-  engine default 1,000,000, which that module writes only when changed). At 8,000,000 a 37k row object is
+  cap; it must stay **below** the query service's `query.max-length` (`trino_query_max_length` in the trino module,
+  engine default 1,000,000, which that module writes only when changed; another host, so the two are not
+  compared at deploy time). Above 1,000,000 validation requires `lake_writer_query_service_max_length` (your
+  acknowledgement of the raised engine cap) to be larger; raise the engine first. If the engine still refuses
+  a statement as too long, the writer halves its cap for that run, cuts the same rows again and records
+  `query_cap_reductions` in the run record (never blocked forever). At 8,000,000 a 37k row object is
   about 3 statements. Compaction (the nightly settled-day one, and any hourly hot-table one) is still
   needed; a larger limit only makes it a smaller job. Raising the limit is untested against a live engine
   (a very large VALUES list costs the engine parse and plan time): raise it in steps and watch the
@@ -120,8 +137,10 @@ lost checkpoint, the same events under another batch name).
 * **`lake_writer_max_run_s`** (default 1200, at most 1500; the unit's `TimeoutStartSec` is 30 min): a run
   stops starting objects after this many seconds, commits what it read and ends cleanly; the next timer
   run continues. **`lake_writer_record_every`** (default 10): the run is recorded as a partial
-  `last-run.json` (`"partial": true`, `at` = latest progress, `ok` = no error so far) every N committed
-  objects; the final record replaces it. On SIGTERM the object in flight is finished, no new one starts,
+  `last-run.json` (`"partial": true`, `at` = latest progress, `ok` = no error **so far**) every N
+  committed objects; the final record replaces it. A finished run's `ok` = no error and not every row
+  refused. The health export therefore reports `hnx_lake_writer_last_run_ok` 1 only for a finished run and
+  `hnx_lake_writer_last_run_partial` 1 for a record that is a run's progress. On SIGTERM the object in flight is finished, no new one starts,
   and the run is recorded (`"stopped": "sigterm"`; a time-budget stop is `"stopped": "time-budget"`).
   A run killed with SIGKILL or by the timeout still leaves its last partial record, so the
   `hnx_lake_writer_*` health export and the staleness check see progress.

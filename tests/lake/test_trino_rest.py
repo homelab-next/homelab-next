@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -574,7 +575,7 @@ def _statements(lab):
 
 def test_without_the_lookup_a_write_makes_no_key_lookup_and_the_counts_come_from_the_engine():
     with FakeLab(max_query_length=60_000) as lab:
-        lake = _lake(lab, max_query_length=50_000, dedupe_lookup=False)
+        lake = _lake(lab, max_query_length=50_000, dedupe_lookup_off=("authentication",))
         rows = _example_rows(200)
         lab.statements.clear()
         res = lake.write_batch("authentication", rows, idempotency_key="a", source="s")
@@ -590,7 +591,7 @@ def test_without_the_lookup_a_write_makes_no_key_lookup_and_the_counts_come_from
 
 def test_the_lookup_stays_the_default():
     with FakeLab() as lab:
-        assert _lake(lab).dedupe_lookup is True
+        assert _lake(lab).dedupe_lookup_off == frozenset()
         lake = _lake(lab)
         lab.statements.clear()
         lake.write_batch("authentication", _example_rows(5), idempotency_key="d")
@@ -605,7 +606,7 @@ def test_a_crash_after_statement_k_then_a_replay_leaves_every_row_once(k, lost_r
     # replay (no lookup, the same batch id) ends with exactly the batch, each row once, writes
     # exactly the rows the crash left out, and records the ledger entry
     with FakeLab(max_query_length=60_000) as lab:
-        lake = _lake(lab, max_query_length=50_000, dedupe_lookup=False)
+        lake = _lake(lab, max_query_length=50_000, dedupe_lookup_off=("authentication",))
         rows = _example_rows(200)
         n = len(lake._inserts(lake._schema("authentication"), rows))
         assert n == 4, "the sizing of this test: four statements"
@@ -621,7 +622,9 @@ def test_a_crash_after_statement_k_then_a_replay_leaves_every_row_once(k, lost_r
         stored = _count(lake)
         assert stored["n"] == stored["u"] <= 200
         assert (stored["n"] > 0) == (k > 0 or (lost_reply and k < n))
-        fresh = _lake(lab, max_query_length=50_000, dedupe_lookup=False, fresh=False)
+        fresh = _lake(
+            lab, max_query_length=50_000, dedupe_lookup_off=("authentication",), fresh=False
+        )
         res = fresh.write_batch("authentication", rows, **kw)
         assert _count(fresh) == {"n": 200, "u": 200}
         assert (res.rows_written, res.rows_skipped) == (200 - stored["n"], stored["n"])
@@ -635,12 +638,12 @@ def test_a_replay_with_different_statement_boundaries_still_adds_no_duplicate():
     # the second run cuts the same rows at other places (another limit, a reversed order): the
     # guard matches on the content key within each statement's time range, so nothing doubles
     with FakeLab(max_query_length=60_000) as lab:
-        a = _lake(lab, max_query_length=50_000, dedupe_lookup=False)
+        a = _lake(lab, max_query_length=50_000, dedupe_lookup_off=("authentication",))
         rows = _example_rows(200)
         _crashing(a, 3)
         with pytest.raises(_Crash):
             a.write_batch("authentication", rows, idempotency_key="b")
-        b = _lake(lab, max_query_length=30_000, dedupe_lookup=False, fresh=False)
+        b = _lake(lab, max_query_length=30_000, dedupe_lookup_off=("authentication",), fresh=False)
         res = b.write_batch("authentication", list(reversed(rows)), idempotency_key="b")
         assert _count(b) == {"n": 200, "u": 200}
         assert res.rows_written + res.rows_skipped == 200 and res.rows_skipped > 0
@@ -651,21 +654,23 @@ def test_rows_with_spread_times_replay_without_the_lookup():
     import datetime as dt
 
     with FakeLab(max_query_length=60_000) as lab:
-        lake = _lake(lab, max_query_length=50_000, dedupe_lookup=False)
+        lake = _lake(lab, max_query_length=50_000, dedupe_lookup_off=("authentication",))
         base = _example_rows(200)
         t0 = dt.datetime(2026, 11, 20, tzinfo=dt.UTC)
         rows = [{**r, "time": t0 + dt.timedelta(minutes=37 * i)} for i, r in enumerate(base)]
         _crashing(lake, 2, lost_reply=True)
         with pytest.raises(_Crash):
             lake.write_batch("authentication", rows, idempotency_key="b")
-        fresh = _lake(lab, max_query_length=50_000, dedupe_lookup=False, fresh=False)
+        fresh = _lake(
+            lab, max_query_length=50_000, dedupe_lookup_off=("authentication",), fresh=False
+        )
         fresh.write_batch("authentication", rows, idempotency_key="b")
         assert _count(fresh) == {"n": 200, "u": 200}
 
 
 def test_a_second_object_that_repeats_rows_of_the_first_adds_none_without_the_lookup():
     with FakeLab() as lab:
-        lake = _lake(lab, dedupe_lookup=False)
+        lake = _lake(lab, dedupe_lookup_off=("authentication",))
         rows = _example_rows(50)
         lake.write_batch("authentication", rows, idempotency_key="o1")
         res = lake.write_batch("authentication", rows[10:] + _example_rows(60)[50:], idempotency_key="o2")  # fmt: skip
@@ -697,3 +702,151 @@ def test_a_larger_limit_makes_fewer_statements():
         s = small._schema("authentication")
         assert len(big._inserts(s, rows)) < len(small._inserts(s, rows))
         assert len(big._inserts(s, rows)) == 1
+
+
+# ------------------------------------------------- the lookup is off per table, never globally
+def _replay(lake, row, minutes, key):
+    """The same event (same uid) re-delivered ``minutes`` later: only its time changed."""
+    t = datetime.fromisoformat(row["time"]) + timedelta(minutes=minutes)
+    return lake.write_batch("authentication", [{**row, "time": t}], idempotency_key=key)
+
+
+def test_the_same_uid_replayed_with_a_changed_time_is_caught_by_the_lookup_not_by_the_guard():
+    # the documented limitation of a table without the lookup: the guard sees a stored copy only
+    # within the statement's own time range (+/- 1 s), so a re-delivered event whose receive time
+    # moved is stored twice. With the lookup (the default) it is found whatever its time.
+    with FakeLab() as lab:
+        on = _lake(lab)
+        row = _example_rows(1)[0]
+        on.write_batch("authentication", [row], idempotency_key="first")
+        res = _replay(on, row, 90, "again")
+        assert (res.rows_written, res.rows_skipped) == (0, 1)
+        assert _count(on) == {"n": 1, "u": 1}
+        off = _lake(lab, dedupe_lookup_off=("authentication",), fresh=False)
+        res = _replay(off, row, 90, "again-off")
+        assert (res.rows_written, res.rows_skipped) == (1, 0)
+        assert _count(off) == {"n": 2, "u": 1}, "documented: same uid stored twice, no lookup"
+        # a replay with the SAME time (what raw_archive's content key guarantees) is still skipped
+        res = _replay(off, row, 0, "same-time")
+        assert (res.rows_written, res.rows_skipped) == (0, 1)
+        assert _count(off) == {"n": 2, "u": 1}
+
+
+def test_a_table_not_on_the_allow_list_keeps_its_lookup():
+    with FakeLab() as lab:
+        lake = _lake(lab, dedupe_lookup_off=("detection_finding",))
+        assert lake.dedupe_lookup_off == frozenset({"detection_finding"})
+        lab.statements.clear()
+        lake.write_batch("authentication", _example_rows(5), idempotency_key="a")
+        assert [t for t in lab.statements if "IN (" in t], "authentication still looks its keys up"
+        lab.statements.clear()
+        res = lake.write_batch("authentication", _example_rows(5), idempotency_key="b")
+        assert (res.rows_written, res.rows_skipped) == (0, 5)
+        assert not _statements(lab), "the lookup found them all: no INSERT was sent"
+
+
+# ------------------------------------------------------------ one writer per table: detected
+def test_a_second_writer_of_a_table_without_the_lookup_is_refused_within_the_lease():
+    from homelabnext.lake.errors import WriterConflict
+
+    now = {"t": 1_000_000.0}
+    with FakeLab() as lab:
+        kw = {"dedupe_lookup_off": ("authentication",), "writer_lease_s": 600, "clock": lambda: now["t"]}  # fmt: skip
+        a = _lake(lab, writer_id="host-a", **kw)
+        a.write_batch("authentication", _example_rows(3), idempotency_key="a1")
+        props = lab.tables[("t_ns", "authentication")]["properties"]
+        assert json.loads(props["hnx.writer"]) == {"at": 1_000_000, "id": "host-a"}
+        b = _lake(lab, writer_id="host-b", fresh=False, **kw)
+        now["t"] += 599
+        before = _count(b)
+        with pytest.raises(WriterConflict, match="host-a"):
+            b.write_batch("authentication", _example_rows(6)[3:], idempotency_key="b1")
+        assert _count(b) == before, "refused before any INSERT"
+        a.write_batch(
+            "authentication", _example_rows(4)[3:], idempotency_key="a2"
+        )  # the owner goes on
+        now["t"] += 601  # the owner went quiet past the lease: a moved writer takes over
+        b.write_batch("authentication", _example_rows(6)[4:], idempotency_key="b2")
+        assert json.loads(props["hnx.writer"])["id"] == "host-b"
+        assert _count(b)["n"] == 6
+
+
+def test_writer_claims_apply_only_to_tables_without_the_lookup_and_only_with_an_id():
+    with FakeLab() as lab:
+        _lake(lab).write_batch("authentication", _example_rows(2), idempotency_key="x")  # no id
+        assert "hnx.writer" not in lab.tables[("t_ns", "authentication")]["properties"]
+        lake = _lake(lab, writer_id="h", fresh=False)  # id, but the table keeps its lookup
+        lake.write_batch("authentication", _example_rows(4)[2:], idempotency_key="y")
+        assert "hnx.writer" not in lab.tables[("t_ns", "authentication")]["properties"]
+
+
+# --------------------------------------------------- the engine's own query cap is below ours
+def test_a_statement_the_engine_refuses_as_too_long_halves_the_cap_and_the_write_completes():
+    with FakeLab(max_query_length=60_000) as lab:  # the engine's cap is below the client's
+        lake = _lake(lab, max_query_length=200_000, dedupe_lookup_off=("authentication",))
+        res = lake.write_batch("authentication", _example_rows(200), idempotency_key="big")
+        assert res.rows_written == 200 and res.counts_exact
+        assert _count(lake) == {"n": 200, "u": 200}
+        assert lake.query_cap_reductions == [(200_000, 100_000), (100_000, 50_000)]
+        assert lake.max_query_length == 50_000
+        # not blocked forever: the next object goes straight at the lower cap
+        res = lake.write_batch("authentication", _example_rows(300)[200:], idempotency_key="next")
+        assert res.rows_written == 100 and len(lake.query_cap_reductions) == 2
+
+
+def test_the_lookup_query_halves_the_cap_too_and_another_error_is_not_swallowed():
+    with FakeLab(max_query_length=20_000) as lab:
+        lake = _lake(lab, max_query_length=200_000)
+        res = lake.write_batch("authentication", _example_rows(60), idempotency_key="k")
+        assert res.rows_written == 60 and lake.query_cap_reductions
+    with FakeLab(max_query_length=1_000) as lab:  # no cap >= 1024 can help: it ends in an error
+        lake = _lake(lab, max_query_length=4_096)
+        with pytest.raises(LakeError, match="more than max_query_length"):
+            lake.write_batch("authentication", _example_rows(5), idempotency_key="z")
+        assert lake.max_query_length == 1024, "halved to the floor, never below it"
+
+
+# ------------------------------------------------------------------- the engine's update count
+def _strip_counts(lake, value):
+    real = _engine(lake).execute
+
+    def execute(sql, args=(), **kw):
+        res = real(sql, args, **kw)
+        if "INSERT INTO" in sql:
+            res.update_count = value
+        return res
+
+    _engine(lake).execute = execute
+
+
+def test_no_update_count_marks_the_result_inexact_and_keeps_the_sum():
+    with FakeLab() as lab:
+        lake = _lake(lab, dedupe_lookup_off=("authentication",))
+        rows = _example_rows(20)
+        lake.write_batch("authentication", rows[:10], idempotency_key="a")
+        _strip_counts(lake, None)
+        res = lake.write_batch("authentication", [*rows, rows[0]], idempotency_key="b")
+        # 10 were stored (the guard skipped them) but the engine did not say so: the rows offered are
+        # counted written (an upper bound) and the result says it is not exact; the one in-batch repeat
+        # is known skipped
+        assert res.counts_exact is False
+        assert (res.rows_written, res.rows_skipped) == (20, 1)
+        assert res.rows_written + res.rows_skipped == res.rows_in
+        assert _count(lake) == {"n": 20, "u": 20}
+
+
+def test_a_count_above_the_rows_offered_is_clamped_logged_and_inexact(caplog):
+    with FakeLab() as lab:
+        lake = _lake(lab, dedupe_lookup_off=("authentication",))
+        _strip_counts(lake, 10_000)
+        with caplog.at_level("WARNING"):
+            res = lake.write_batch("authentication", _example_rows(5), idempotency_key="c")
+        assert res.counts_exact is False and (res.rows_written, res.rows_skipped) == (5, 0)
+        assert res.rows_skipped >= 0
+        assert "not within 0.." in caplog.text
+
+
+def test_an_engine_count_in_range_is_exact():
+    with FakeLab() as lab:
+        res = _lake(lab).write_batch("authentication", _example_rows(5), idempotency_key="d")
+        assert res.counts_exact is True

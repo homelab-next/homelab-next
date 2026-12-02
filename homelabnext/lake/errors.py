@@ -70,6 +70,12 @@ class BatchSourceMismatch(LakeError):
     commit as this one's and write nothing, so the write is refused instead."""
 
 
+class WriterConflict(LakeError):
+    """Another writer holds the table's writer claim (a recent commit by a different writer
+    identity): a table whose writes rely on the INSERT's own guard has exactly one writer, so the
+    write is refused instead of risking a duplicate from two guards that cannot see each other."""
+
+
 def check_replay_source(table: str, batch_id: str, stored: str | None, source: str | None) -> None:
     """Judge a replay of ``batch_id`` committed by ``stored`` (``None``: no source recorded,
     a legacy ledger entry included) for a write that claims ``source`` (its ``expect_source``

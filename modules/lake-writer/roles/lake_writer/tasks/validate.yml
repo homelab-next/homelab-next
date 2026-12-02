@@ -31,8 +31,13 @@
       - lake_writer_max_attempts | int >= 1 and lake_writer_max_attempts | int <= 20
       - lake_writer_max_batches | int >= 0
       - lake_writer_max_commit_rows | int >= 1
-      - lake_writer_dedupe_lookup is boolean
+      - lake_writer_dedupe_lookup_off_tables is sequence and lake_writer_dedupe_lookup_off_tables is not string
+      - lake_writer_dedupe_lookup_off_tables | difference(lake_writer_tables) | length == 0
+      - lake_writer_writer_id is string and lake_writer_writer_id | length <= 128
+      - lake_writer_writer_lease_s | int >= 1
+      - lake_writer_query_service_max_length | int >= 0
       - lake_writer_max_query_length | int == 0 or (lake_writer_max_query_length | int >= 1024 and lake_writer_max_query_length | int <= 100000000)
+      - lake_writer_max_query_length | int <= 1000000 or lake_writer_max_query_length | int < lake_writer_query_service_max_length | int
       - lake_writer_max_run_s | int >= 0 and lake_writer_max_run_s | int <= 1500
       - lake_writer_record_every | int >= 0
       - lake_writer_snapshot_keep | int >= 0

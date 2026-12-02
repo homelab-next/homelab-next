@@ -35,19 +35,32 @@ writers of one table at the same moment could still both append a row (two appen
 conflict in the table format), which is why one writer per ``(table, source)`` is assumed.  The snapshot recorded is the one whose summary carries the last INSERT's
 ``trino_query_id``.
 
-Without the lookup (``dedupe_lookup=False``): the lookup only supplies the exact ``rows_skipped``
-and spares the engine rows it would skip anyway; correctness never rested on it, because every
-INSERT carries the guard above.  A crash after any statement k of n leaves k statements' rows
-stored; the retry rebuilds the statements from the same rows (their boundaries do not matter: the
-guard matches on the content key within the statement's own time range, which always contains the
-time of every row of that statement, and a stored copy of a row has that same time) and each row
-already stored is skipped by its statement's guard, the rest are appended once.  The counts come
-from the engine (``update_count``): ``rows_written`` is what the statements wrote and
-``rows_skipped`` is the rest of the batch (rows already stored, and repeats within the batch).
-An engine that reports no update count makes the fallback count every offered row as written.
-A key whose stored copy has a different time than the replayed row (only possible when the time
-column is not part of the key and a source re-sends a changed event under one key) is not found
-by the bounded guard; the lookup, bounded to the schema's ``dedupe_window_hours``, would find it.
+Without the lookup (a table named in ``dedupe_lookup_off``): the lookup only supplies the exact
+``rows_skipped`` and spares the engine rows it would skip anyway, and it finds a stored copy
+whatever its time; the INSERT's guard finds a stored copy only within the statement's own time
+range.  Replay after a crash is therefore safe without the lookup exactly when a re-sent row has
+the same time as its stored copy (the content key contains the time, or is a digest of a record
+that includes it): a crash after any statement k of n leaves k statements' rows stored; the retry
+rebuilds the statements from the same rows (their boundaries do not matter: the guard matches on
+the content key within the statement's own time range, which always contains the time of every row
+of that statement, and a stored copy of a row has that same time) and each row already stored is
+skipped by its statement's guard, the rest are appended once.  The counts come from the engine
+(``update_count``): ``rows_written`` is what the statements wrote and ``rows_skipped`` is the rest
+of the batch.  An engine that reports no update count (or one outside 0..rows offered) makes the
+result ``counts_exact=False``: ``rows_written`` is then the rows offered, an upper bound.
+A key whose stored copy has a different time than the replayed row (a source that re-sends an
+event under one key with a new time) is NOT found by the bounded guard; with the lookup on it is.
+That is why the lookup is off per table, never globally.
+
+The guard is not a uniqueness guarantee across writers: two writers' statements each evaluate
+``NOT EXISTS`` on the snapshot they read, and both can append.  One writer per table is assumed;
+``writer_id`` makes that detectable for the tables without the lookup: each commit records
+``hnx.writer`` (the id and the time), and a write by another id within ``writer_lease_s`` of the
+recorded time is refused (:class:`~.errors.WriterConflict`); after the lease a new id takes over
+(a moved writer).  The check and the claim are not one atomic step (a first claim by two writers
+at the same moment, or a clash within one metadata round trip, is not caught): this detects a
+second writer, it does not make one impossible.  OPTIMIZE and other maintenance rewrite files and
+insert no rows, so they are not a second writer.
 
 The batch ledger is bounded: each table keeps the newest ``ledger_size`` batch entries (each
 numbered by a ``seq``), and the commit that records a batch removes older ones in the same
@@ -63,15 +76,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .base import AdapterBase
 from .ddl import _trino_type, add_column_sql, trino_ddl
-from .errors import LakeError, SchemaMismatch, UnknownTable, check_replay_source, claimed_source
+from .errors import (
+    LakeError,
+    SchemaMismatch,
+    UnknownTable,
+    WriterConflict,
+    check_replay_source,
+    claimed_source,
+)
 from .protocol import Mark, TableInfo, WriteResult
 from .rest_catalog import CommitConflict, RestCatalog, current_schema_fields, current_snapshot
 from .sqlparams import check_params, to_qmark
@@ -83,6 +104,13 @@ __all__ = ["TrinoRestLake", "rest_schema_diffs"]
 
 PROP_BATCH = "hnx.batch."
 PROP_MARK = "hnx.mark."
+PROP_WRITER = "hnx.writer"
+#: the writer claim of a table without the lookup lapses after this many seconds without a commit
+WRITER_LEASE_S = 3600
+
+log = logging.getLogger(__name__)
+
+_QUERY_TOO_LARGE = "QUERY_TEXT_TOO_LARGE"
 #: the client tag every INSERT of a write carries, followed by the batch id's digest
 BATCH_TAG = "hnx-batch:"
 KEY_CHUNK = 500
@@ -186,7 +214,10 @@ class TrinoRestLake(AdapterBase):
         evolve_additive: bool = False,
         max_query_length: int = MAX_QUERY_LENGTH,
         ledger_size: int = LEDGER_SIZE,
-        dedupe_lookup: bool = True,
+        dedupe_lookup_off: Collection[str] = (),
+        writer_id: str | None = None,
+        writer_lease_s: int = WRITER_LEASE_S,
+        clock=time.time,
     ):
         if not _NS.fullmatch(namespace):
             raise LakeError(f"namespace must be a lower-case identifier, got {namespace!r}")
@@ -195,12 +226,18 @@ class TrinoRestLake(AdapterBase):
                 f"max_query_length must be an integer >= 1024, got {max_query_length!r}"
             )
         self.max_query_length = max_query_length
-        #: True (default): ``write_batch`` first looks up which content keys are stored and sends
-        #: only the rest (an exact ``rows_skipped`` and fewer redundant rows on the wire).  False:
-        #: the lookup is not made and the statements' own ``NOT EXISTS`` guard alone keeps a
-        #: duplicate out (module docstring, "Without the lookup"); the written count is then the
-        #: engine's own update count, so ``rows_skipped`` is exact only when the engine reports it.
-        self.dedupe_lookup = bool(dedupe_lookup)
+        #: tables whose ``write_batch`` makes no content-key lookup: the statements' own
+        #: ``NOT EXISTS`` guard alone keeps a duplicate out (module docstring, "Without the
+        #: lookup"), bounded to each statement's time range.  Every other table (the default:
+        #: all) looks the keys up first, over the schema's whole window.
+        self.dedupe_lookup_off = frozenset(dedupe_lookup_off)
+        if not isinstance(writer_lease_s, int) or writer_lease_s < 1:
+            raise LakeError(f"writer_lease_s must be a positive integer, got {writer_lease_s!r}")
+        #: the identity this process claims on a table without the lookup (None: no claim, no check)
+        self.writer_id, self.writer_lease_s, self._clock = writer_id, writer_lease_s, clock
+        #: ``(from, to)`` of each time the engine refused a statement as too long and the cap was
+        #: halved for the rest of this process (the writer records it in its run record)
+        self.query_cap_reductions: list[tuple[int, int]] = []
         if not isinstance(ledger_size, int) or ledger_size < 1:
             raise LakeError(f"ledger_size must be a positive integer, got {ledger_size!r}")
         self.ledger_size = ledger_size
@@ -508,7 +545,14 @@ class TrinoRestLake(AdapterBase):
             return WriteResult(len(norm), 0, len(norm), True, entry.get("snapshot_id"))
         fresh: list[dict[str, Any]] = []
         if norm:
-            have = self._existing_keys(s, norm) if self.dedupe_lookup else set()
+            have: set[tuple] = set()
+            while table not in self.dedupe_lookup_off:
+                try:
+                    have = self._existing_keys(s, norm)
+                    break
+                except LakeError as exc:
+                    if not self._halve_cap(s, exc):
+                        raise
             seen: set[tuple] = set()
             for r in norm:
                 k = content_key(s, r)
@@ -518,19 +562,73 @@ class TrinoRestLake(AdapterBase):
                 fresh.append(r)
         if not fresh:  # nothing new: no commit (same as the other adapters)
             return WriteResult(len(norm), 0, len(norm), False, None)
-        query_id, written = "", 0
+        if table in self.dedupe_lookup_off:
+            self._check_writer_claim(s, meta)
+        query_id, written, exact = "", 0, True
         tags = (BATCH_TAG + _digest(idempotency_key, 32),)
-        for sql, args in self._inserts(s, fresh):  # the ledger is written once, after the last
-            res = self._trino.execute(sql, args, client_tags=tags)
-            query_id = res.query_id
-            # the server's own count: a row the NOT EXISTS guard skipped was not written
-            written += (
-                res.update_count
-                if res.update_count is not None
-                else (len(args) - (2 if sql.endswith(" <= ?)") else 0)) // len(s.columns)
-            )
+        while True:  # a statement the engine refuses as too long: halve the cap, cut again
+            try:
+                for sql, args in self._inserts(
+                    s, fresh
+                ):  # the ledger is written once, after the last
+                    offered = (len(args) - (2 if sql.endswith(" <= ?)") else 0)) // len(s.columns)
+                    res = self._trino.execute(sql, args, client_tags=tags)
+                    query_id = res.query_id
+                    # the server's own count: a row the NOT EXISTS guard skipped was not written
+                    n = res.update_count
+                    if n is None or not 0 <= n <= offered:
+                        log.warning(
+                            "%s: the engine's insert count %r is not within 0..%d rows offered; "
+                            "counting the rows offered (counts_exact=False)",
+                            s.name,
+                            n,
+                            offered,
+                        )
+                        exact, n = False, offered
+                    written += n
+                break
+            except LakeError as exc:
+                if not self._halve_cap(s, exc):
+                    raise
         snap_id = self._record(s, query_id, idempotency_key, source, high_water)
-        return WriteResult(len(norm), written, len(norm) - written, False, snap_id)
+        skipped = len(norm) - written
+        return WriteResult(len(norm), written, skipped, False, snap_id, exact)
+
+    def _halve_cap(self, s: TableSchema, exc: LakeError) -> bool:
+        """Handle the engine's "query text too long" refusal: its ``query.max-length`` is below
+        ``max_query_length`` (another host, another setting).  Halve the cap for the rest of this
+        process and say so; False when the error is another one or the cap cannot go lower.  A
+        statement is cut again from the same rows: the guard skips what earlier statements stored."""
+        if getattr(exc, "error_name", "") != _QUERY_TOO_LARGE or self.max_query_length // 2 < 1024:
+            return False
+        new = self.max_query_length // 2
+        log.warning(
+            "%s: the engine refused a statement over its query.max-length; max_query_length "
+            "%d -> %d for this process",
+            s.name,
+            self.max_query_length,
+            new,
+        )
+        self.query_cap_reductions.append((self.max_query_length, new))
+        self.max_query_length = new
+        return True
+
+    def _check_writer_claim(self, s: TableSchema, meta: Mapping[str, Any]) -> None:
+        """Refuse the write when another writer committed to this table within the lease."""
+        if self.writer_id is None:
+            return
+        raw = (meta.get("properties") or {}).get(PROP_WRITER)
+        try:
+            claim = json.loads(raw) if raw else None
+            other, at = claim["id"], float(claim["at"])
+        except (ValueError, TypeError, KeyError):
+            return  # no claim, or an unreadable one: this writer takes the table
+        if other != self.writer_id and 0 <= self._clock() - at < self.writer_lease_s:
+            raise WriterConflict(
+                f"{s.name}: writer {other!r} committed {int(self._clock() - at)} s ago (lease "
+                f"{self.writer_lease_s} s); this writer is {self.writer_id!r}. A table without the "
+                f"lookup has one writer: stop the other, or wait out the lease"
+            )
 
     def _inserts(self, s: TableSchema, rows: list[dict[str, Any]]) -> list[tuple[str, list[Any]]]:
         """``rows`` as guarded INSERT statements (``INSERT INTO t (cols) SELECT * FROM (VALUES
@@ -630,6 +728,10 @@ class TrinoRestLake(AdapterBase):
                         "snapshot_id": snap_id,
                     },
                     sort_keys=True,
+                )
+            if self.writer_id is not None and s.name in self.dedupe_lookup_off:
+                props[PROP_WRITER] = json.dumps(
+                    {"id": self.writer_id, "at": int(self._clock())}, sort_keys=True
                 )
             try:
                 self._rest.set_properties(

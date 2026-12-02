@@ -1224,13 +1224,29 @@ def test_sigterm_is_handled_by_the_commit_command(lake, store, schemas, tmp_path
 
 def test_the_new_settings_have_backward_compatible_defaults_and_are_validated(tmp_path):
     cfg = lw.Config(_env(tmp_path))
-    assert (cfg.dedupe_lookup, cfg.max_query_length, cfg.max_run_s, cfg.record_every) == (True, 0, 0, 0)  # fmt: skip
-    cfg = lw.Config(_env(tmp_path, HNX_LW_DEDUPE_LOOKUP="false", HNX_LW_MAX_QUERY_LENGTH="4000000",
+    assert (cfg.dedupe_lookup_off, cfg.max_query_length, cfg.max_run_s, cfg.record_every) == ((), 0, 0, 0)  # fmt: skip
+    assert cfg.writer_id and cfg.writer_lease_s == 3600
+    cfg = lw.Config(_env(tmp_path, HNX_LW_DEDUPE_LOOKUP_OFF_TABLES="raw_archive, dns_activity",
+                         HNX_LW_MAX_QUERY_LENGTH="900000", HNX_LW_WRITER_ID="w1",
                          HNX_LW_MAX_RUN_S="1200", HNX_LW_RECORD_EVERY="10"))  # fmt: skip
-    assert (cfg.dedupe_lookup, cfg.max_query_length, cfg.max_run_s, cfg.record_every) == (False, 4_000_000, 1200, 10)  # fmt: skip
-    for bad in ({"HNX_LW_MAX_QUERY_LENGTH": "100"}, {"HNX_LW_MAX_RUN_S": "-1"}, {"HNX_LW_RECORD_EVERY": "-3"}):  # fmt: skip
+    assert cfg.dedupe_lookup_off == ("raw_archive", "dns_activity") and cfg.writer_id == "w1"
+    assert (cfg.max_query_length, cfg.max_run_s, cfg.record_every) == (900_000, 1200, 10)
+    for bad in ({"HNX_LW_MAX_QUERY_LENGTH": "100"}, {"HNX_LW_MAX_RUN_S": "-1"}, {"HNX_LW_RECORD_EVERY": "-3"},
+                {"HNX_LW_WRITER_LEASE_S": "0"}):  # fmt: skip
         with pytest.raises(lw.Refused):
             lw.Config(_env(tmp_path, **bad))
+
+
+def test_a_query_cap_over_the_engine_default_needs_the_acknowledged_engine_cap(tmp_path):
+    with pytest.raises(lw.Refused, match=r"query\.max-length"):
+        lw.Config(_env(tmp_path, HNX_LW_MAX_QUERY_LENGTH="4000000"))
+    with pytest.raises(lw.Refused):  # acknowledged, but not above the writer's own cap
+        lw.Config(_env(tmp_path, HNX_LW_MAX_QUERY_LENGTH="4000000", HNX_LW_QUERY_SERVICE_MAX_LENGTH="4000000"))  # fmt: skip
+    cfg = lw.Config(_env(tmp_path, HNX_LW_MAX_QUERY_LENGTH="4000000", HNX_LW_QUERY_SERVICE_MAX_LENGTH="8000000"))  # fmt: skip
+    assert cfg.max_query_length == 4_000_000
+    assert (
+        lw.Config(_env(tmp_path, HNX_LW_MAX_QUERY_LENGTH="1000000")).max_query_length == 1_000_000
+    )
 
 
 def test_the_script_hands_the_write_path_settings_to_the_lake_client(
@@ -1248,8 +1264,55 @@ def test_the_script_hands_the_write_path_settings_to_the_lake_client(
         return _Lake()
 
     monkeypatch.setattr(adapter, "make_lake", fake)
-    cfg = lw.Config(_env(tmp_path, HNX_LW_DEDUPE_LOOKUP="false", HNX_LW_MAX_QUERY_LENGTH="4000000"))
+    cfg = lw.Config(_env(tmp_path, HNX_LW_DEDUPE_LOOKUP_OFF_TABLES="raw_archive", HNX_LW_WRITER_ID="w1",
+                         HNX_LW_MAX_QUERY_LENGTH="900000"))  # fmt: skip
     lw.open_lake(cfg, schemas, ensure=False)
-    assert seen["dedupe_lookup"] is False and seen["max_query_length"] == 4_000_000
+    assert (
+        tuple(seen["dedupe_lookup_off"]) == ("raw_archive",) and seen["max_query_length"] == 900_000
+    )
+    assert seen["writer_id"] == "w1" and seen["writer_lease_s"] == 3600
     lw.open_lake(lw.Config(_env(tmp_path)), schemas, ensure=False)
-    assert seen["dedupe_lookup"] is True and seen["max_query_length"] is None
+    assert tuple(seen["dedupe_lookup_off"]) == () and seen["max_query_length"] is None
+    bad = lw.Config(_env(tmp_path, HNX_LW_DEDUPE_LOOKUP_OFF_TABLES="no_such_table"))
+    with pytest.raises(lw.Refused, match="no known table"):
+        lw.open_lake(bad, schemas, ensure=False)
+
+
+def test_a_writer_conflict_is_not_retried_and_fails_the_run(lake, store, schemas, tmp_path):
+    from homelabnext.lake.errors import WriterConflict
+
+    _stage_n(store, 1)
+    calls = []
+
+    def write_batch(*a, **k):
+        calls.append(1)
+        raise WriterConflict("another writer")
+
+    lake.write_batch = write_batch
+    res = make(lake, store, schemas, tmp_path, max_attempts=5).run()
+    assert not res["ok"] and "WriterConflict" in res["error"] and len(calls) == 1
+    assert len(staged(store)) == 1
+
+
+def test_the_run_record_says_when_counts_are_inexact_and_when_the_cap_was_halved(
+    lake, store, schemas, tmp_path
+):
+    from homelabnext.lake.protocol import WriteResult
+
+    _stage_n(store, 1)
+    res = make(lake, store, schemas, tmp_path).run()
+    assert res["counts_exact"] is True and "query_cap_reductions" not in res
+    _stage_n(store, 1)
+    real = lake.write_batch
+
+    def write_batch(*a, **k):
+        r = real(*a, **k)
+        return WriteResult(
+            r.rows_in, r.rows_written, r.rows_skipped, r.replayed, r.snapshot_id, False
+        )
+
+    lake.write_batch = write_batch
+    lake.query_cap_reductions = [(900_000, 450_000)]
+    res = make(lake, store, schemas, tmp_path).run()
+    assert res["ok"] and res["counts_exact"] is False
+    assert res["query_cap_reductions"] == [[900_000, 450_000]]

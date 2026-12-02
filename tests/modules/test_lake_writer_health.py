@@ -412,3 +412,37 @@ def test_the_health_unit_hands_the_metrics_file_to_a_configured_owner():
     assert "--owner {{ lake_writer_textfile_owner }}" in unit
     defaults = yaml.safe_load((root / "defaults/main.yml").read_text(encoding="utf-8"))
     assert defaults["lake_writer_textfile_owner"] == "root"
+
+
+def test_a_partial_record_exports_not_ok_and_partial_and_a_finished_run_ok(
+    store, schemas, tmp_path
+):
+    # ``ok`` of a finished run: no error and not all rows refused. A partial record (a run that was
+    # killed, or is still going) only says "no error so far": it must not read as a healthy finished run.
+    cfg = lw.Config(env(tmp_path))
+    at = NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+    for t, last in (
+        ("dns_activity", {"ok": True, "at": at, "partial": True}),
+        ("raw_archive", {"ok": True, "at": at}),
+    ):
+        d = tmp_path / "state" / t
+        d.mkdir(parents=True)
+        lw.StateStore(d / "last-run.json").put("last", last)
+    out = tmp_path / "textfile" / "lake_writer.prom"
+    out.parent.mkdir()
+    lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=None, now=NOW)
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_last_run_ok{table="dns_activity"}'] == 0
+    assert m['hnx_lake_writer_last_run_partial{table="dns_activity"}'] == 1
+    assert m['hnx_lake_writer_last_run_ok{table="raw_archive"}'] == 1
+    assert m['hnx_lake_writer_last_run_partial{table="raw_archive"}'] == 0
+
+
+def test_status_names_a_stale_partial_record_as_an_unfinished_run(store, tmp_path):
+    d = tmp_path / "state" / "dns_activity"
+    d.mkdir(parents=True)
+    old = (NOW - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lw.StateStore(d / "last-run.json").put("last", {"ok": True, "at": old, "partial": True})
+    st = lw.status(store, {"dns_activity": 1}, ["dns_activity"], bucket=BUCKET,
+                   state_dir=tmp_path / "state", max_pending=0, max_age_s=2400, prefix=PREFIX, now=NOW)  # fmt: skip
+    assert any("partial record: the run did not finish" in p for p in st["problems"])

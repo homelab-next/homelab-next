@@ -151,16 +151,33 @@ argument_specs:
         description: Rows one commit carries at most; a run's staged objects are committed together, in as
           few Iceberg snapshots as this allows.
         default: 25000
-      lake_writer_dedupe_lookup:
-        type: bool
-        description: Look up the stored content keys before the INSERTs (an exact rows_skipped, one extra
-          table read per 500 rows). false - the INSERTs' own NOT EXISTS guard alone keeps a duplicate out
-          (replay-safe) and rows_skipped is the batch's rest after the engine's update count.
-        default: true
+      lake_writer_dedupe_lookup_off_tables:
+        type: list
+        elements: str
+        description: Tables written without the content-key lookup (the INSERT's own NOT EXISTS guard alone
+          keeps a duplicate out, within the statement's time range). Default empty - every table looks the
+          keys up. List a table only when a re-delivered row has the same time as its first copy and the
+          table has one writer.
+        default: []
+      lake_writer_writer_id:
+        type: str
+        description: The writer identity claimed on the tables listed above (recorded with the commit time);
+          a write by another identity within the lease is refused. Empty - this host's name.
+        default: ""
+      lake_writer_writer_lease_s:
+        type: int
+        description: Seconds a writer claim holds after the last commit; after that another writer takes over.
+        default: 3600
       lake_writer_max_query_length:
         type: int
         description: The longest query text one INSERT carries, in characters; 0 - the client's own
-          (900000). A larger value needs the query service's query.max-length raised above it.
+          (900000). Over 1000000 it needs lake_writer_query_service_max_length naming the query service's
+          raised query.max-length.
+        default: 0
+      lake_writer_query_service_max_length:
+        type: int
+        description: The site's acknowledgement of the query service's query.max-length (the trino module's
+          trino_query_max_length); 0 - none. lake_writer_max_query_length may exceed 1000000 only below this.
         default: 0
       lake_writer_max_run_s:
         type: int

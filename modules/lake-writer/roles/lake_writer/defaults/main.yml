@@ -69,16 +69,29 @@ lake_writer_max_batches: 500
 # one commit carries at most this many rows: a run's staged objects are committed together (one Iceberg
 # snapshot per commit, not one per object)
 lake_writer_max_commit_rows: 25000
-# true: before its INSERTs the client looks up which content keys are stored (an exact rows_skipped,
-# but one extra read of the table per 500 rows). false: the INSERTs' own NOT EXISTS guard alone keeps a
-# duplicate out (replay-safe at every crash point, README "Throughput") and rows_skipped is the rest
-# of the batch after the engine's own update count. Default true: no behaviour change on upgrade.
-lake_writer_dedupe_lookup: true
+# tables written WITHOUT the content-key lookup (README "Throughput", ADR-0053). Default: none, every
+# table looks the stored keys up before its INSERTs (an exact rows_skipped, and a stored copy is found
+# whatever its time). A table listed here relies on the INSERT's own NOT EXISTS guard, which finds a stored
+# copy only within the statement's own time range (+/- 1 s): list a table ONLY when a re-delivered row
+# always has the same time as its first copy (its key is a digest of a record that includes the time) and
+# the table has exactly one writer. A site's overlay lists tables, e.g. [raw_archive].
+lake_writer_dedupe_lookup_off_tables: []
+# the writer identity recorded (hnx.writer, with the commit time) on every table listed above: a write by
+# another identity within the lease below is refused, so a second writer is detected, not silently
+# tolerated. "" = this host's name.
+lake_writer_writer_id: ""
+# seconds a writer claim holds after the last commit; after it another writer id takes the table over
+lake_writer_writer_lease_s: 3600
 # the longest query text one INSERT carries, in characters (0: the client's own default, 900000, below
-# the engine's default query.max-length of 1000000). A larger value needs trino_query_max_length raised
-# above it, or the engine refuses the statement; one staged object is then a handful of INSERTs (and
-# files) instead of ~22.
+# the engine's default query.max-length of 1000000). A value over 1000000 needs trino_query_max_length
+# (the trino module, another host) raised above it FIRST and named in
+# lake_writer_query_service_max_length below, or validation refuses it. If the engine still refuses a
+# statement as too long, the writer halves its cap for that run and records it (query_cap_reductions).
 lake_writer_max_query_length: 0
+# the site's acknowledgement of the query service's own query.max-length (trino_query_max_length):
+# 0 = none (the engine default 1000000 is assumed). lake_writer_max_query_length may exceed 1000000 only
+# when this is larger than it. This is a statement the operator makes, not a value the writer reads.
+lake_writer_query_service_max_length: 0
 # a run stops starting objects after this many seconds (0: no budget) and ends cleanly, recorded; keep
 # it well under the unit's TimeoutStartSec (30 min). The next timer run continues.
 lake_writer_max_run_s: 1200

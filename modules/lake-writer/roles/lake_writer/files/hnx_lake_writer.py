@@ -62,6 +62,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import sys
 import time
 from datetime import UTC, datetime
@@ -75,6 +76,7 @@ from homelabnext.lake.errors import (
     RowRejected,
     SchemaMismatch,
     UnknownTable,
+    WriterConflict,
 )
 from homelabnext.lake.rows import row_from_event
 from homelabnext.lake.tables import load_schemas
@@ -268,6 +270,8 @@ def last_run(state_dir, table):
 _STAGED_HOUR = re.compile(r"/dt=(\d{4})-(\d{2})-(\d{2})/hour=(\d{2})/")
 #: a table's staged backlog may wait this long before it is a finding (6 h), unless the table says otherwise
 DEFAULT_MAX_OLDEST_AGE_S = 6 * 3600
+#: the query service's own default ``query.max-length``: a larger writer cap needs the site's acknowledgement
+ENGINE_DEFAULT_QUERY_LENGTH = 1_000_000
 
 
 def staged_hour(key):
@@ -383,7 +387,9 @@ class Writer:
     def _progress(self, res, mark):
         """Record the run so far (every ``record_every`` committed objects) as a partial last run: a
         run killed by the unit's timeout still leaves a record whose ``at`` is its latest progress,
-        so the health export sees the table moving. The final record of a run replaces it."""
+        so the health export sees the table moving. The final record of a run replaces it.
+        ``ok`` here means *no error so far*; a partial record is never a finished run, so the health
+        export reports ``last_run_ok`` 0 and ``last_run_partial`` 1 for it."""
         if not self.record_every or res["batches"] - mark[0] < self.record_every:
             return
         mark[0] = res["batches"]
@@ -415,6 +421,7 @@ class Writer:
                 BatchSourceMismatch,
                 UnknownTable,
                 CheckpointError,
+                WriterConflict,
             ):
                 raise
             except LakeError as exc:  # a commit conflict or a lake that is away: replay-safe
@@ -452,6 +459,7 @@ class Writer:
             res["rows_written"] += out.rows_written
             res["rows_skipped"] += out.rows_skipped
             res["replayed"] += 1 if out.replayed else 0
+            res["counts_exact"] = res["counts_exact"] and getattr(out, "counts_exact", True)
             res["commits"] += 1
         for key in keys:
             if self._before_delete is not None:
@@ -502,6 +510,7 @@ class Writer:
             "failed": [],
             "error": None,
             "stopped": None,
+            "counts_exact": True,
         }
         started, mark = self._monotonic(), [0]
         try:
@@ -533,6 +542,9 @@ class Writer:
                 self._flush(group, rows, res)
         except LakeError as exc:
             res["error"] = _cut(f"{type(exc).__name__}: {exc}", 400)
+        cut = getattr(self.lake, "query_cap_reductions", None)
+        if cut:  # the engine refused a statement as too long: the cap was halved for this run
+            res["query_cap_reductions"] = [list(c) for c in cut]
         res["pending_after"] = len(self.pending()) if res["error"] is None else None
         res["ok"] = res["error"] is None and not (
             res["rows_rejected"] and not (res["rows_written"] or res["rows_skipped"])
@@ -632,7 +644,8 @@ def status(
             now - datetime.strptime(last["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         ).total_seconds()
         if max_age_s and age > max_age_s:
-            problems.append(f"{t}: the last run was {int(age)} s ago (over {max_age_s})")
+            note = " (a partial record: the run did not finish)" if last.get("partial") else ""
+            problems.append(f"{t}: the last run was {int(age)} s ago (over {max_age_s}){note}")
         if max_pending and pending > max_pending:
             problems.append(f"{t}: {pending} staged objects wait (over {max_pending})")
     return {"tables": out, "problems": problems}
@@ -683,10 +696,30 @@ class Config:
                 "HNX_LW_MAX_COMMIT_ROWS must be >= 1, HNX_LW_CATALOG_MAX_BYTES >= 1024, "
                 "the snapshot retention settings >= 0 (0 turns a limit off)"
             )
-        # the lake client's write path: the content-key lookup before the INSERTs (true: as before), and
-        # the longest query text it sends (0: the client's own, below the engine's default max length)
-        self.dedupe_lookup = e.get("HNX_LW_DEDUPE_LOOKUP", "true") != "false"
+        # the lake client's write path: the tables written WITHOUT the content-key lookup (default none:
+        # every table looks its keys up first), the writer identity those tables' single-writer claim
+        # uses, and the longest query text it sends (0: the client's own, below the engine's default
+        # max length); TRINO_QUERY_MAX_LENGTH is the site's acknowledgement of the engine's own cap
+        self.dedupe_lookup_off = tuple(
+            t.strip() for t in e.get("HNX_LW_DEDUPE_LOOKUP_OFF_TABLES", "").split(",") if t.strip()
+        )
+        self.writer_id = e.get("HNX_LW_WRITER_ID", "").strip() or socket.gethostname()
+        self.writer_lease_s = int(e.get("HNX_LW_WRITER_LEASE_S", "3600"))
         self.max_query_length = int(e.get("HNX_LW_MAX_QUERY_LENGTH", "0"))
+        self.query_service_max_length = int(e.get("HNX_LW_QUERY_SERVICE_MAX_LENGTH", "0"))
+        if self.writer_lease_s < 1 or self.query_service_max_length < 0:
+            raise Refused(
+                "HNX_LW_WRITER_LEASE_S must be >= 1, HNX_LW_QUERY_SERVICE_MAX_LENGTH >= 0"
+            )
+        if self.max_query_length > ENGINE_DEFAULT_QUERY_LENGTH and (
+            self.max_query_length >= self.query_service_max_length
+        ):
+            raise Refused(
+                f"HNX_LW_MAX_QUERY_LENGTH {self.max_query_length} is over the engine's default "
+                f"query.max-length ({ENGINE_DEFAULT_QUERY_LENGTH}) and HNX_LW_QUERY_SERVICE_MAX_LENGTH "
+                f"({self.query_service_max_length}) does not acknowledge a larger one: raise the "
+                "query service's setting first, then name it"
+            )
         # per-run safety: stop starting objects after this many seconds (0: no budget); record the run
         # every N committed objects (0: only at the end)
         self.max_run_s = int(e.get("HNX_LW_MAX_RUN_S", "0"))
@@ -719,6 +752,9 @@ def open_lake(cfg, schemas, *, ensure):
     the writer's account. ``ensure`` creates the namespace and any missing table (and refuses one
     that differs); without it nothing is created or altered."""
     require_namespace(cfg.namespace)
+    unknown = [t for t in cfg.dedupe_lookup_off if t not in schemas]
+    if unknown:
+        raise Refused(f"HNX_LW_DEDUPE_LOOKUP_OFF_TABLES names no known table: {unknown}")
     from homelabnext.conform.adapters.lake import make_lake
 
     lake = make_lake(
@@ -734,7 +770,9 @@ def open_lake(cfg, schemas, *, ensure):
         catalog_credential=cfg.catalog_credential,
         ca_file=cfg.ca_file,
         catalog_max_bytes=cfg.catalog_max_bytes,
-        dedupe_lookup=cfg.dedupe_lookup,
+        dedupe_lookup_off=cfg.dedupe_lookup_off,
+        writer_id=cfg.writer_id,
+        writer_lease_s=cfg.writer_lease_s,
         max_query_length=cfg.max_query_length or None,
     )
     require_namespace(lake_namespace(lake))
@@ -980,7 +1018,14 @@ def render_metrics(tables, lag, meta, now):
             "hnx_lake_writer_oldest_pending_unparsed_objects",
             "staged objects whose key carries no write hour",
         )
-        fam("hnx_lake_writer_last_run_ok", "1 when the table's last run succeeded")
+        fam(
+            "hnx_lake_writer_last_run_ok",
+            "1 when the table's last run finished without an error; 0 for a failed run and for a partial record (a run that has not finished)",
+        )
+        fam(
+            "hnx_lake_writer_last_run_partial",
+            "1 when the table's last record is a run's progress (the run was killed or is still running), 0 for a finished run",
+        )
         for t in tables:
             r = lag[t]
             lab = f'table="{_label(t)}"'
@@ -997,7 +1042,11 @@ def render_metrics(tables, lag, meta, now):
             )
             last = r["last"]
             if last is not None:
-                L.append(f"hnx_lake_writer_last_run_ok{{{lab}}} {1 if last.get('ok') else 0}")
+                partial = bool(last.get("partial"))
+                L.append(
+                    f"hnx_lake_writer_last_run_ok{{{lab}}} {1 if last.get('ok') and not partial else 0}"
+                )
+                L.append(f"hnx_lake_writer_last_run_partial{{{lab}}} {1 if partial else 0}")
     if meta is not None:
         fam(
             "hnx_lake_table_metadata_ok",

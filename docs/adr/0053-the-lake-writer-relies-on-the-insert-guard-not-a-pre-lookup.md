@@ -1,6 +1,6 @@
 ---
-summary: The lake writer may skip the key pre-lookup (each INSERT's NOT EXISTS guard is replay-safe) and ends runs on a time budget with periodic records.
-summary_of: outline:sha256:6564113caafc55cb
+summary: A site may list tables that skip the key pre-lookup (the INSERT guard is replay-safe while a row keeps its time); runs end on a time budget.
+summary_of: outline:sha256:e156bfe042011eeb
 ---
 # ADR-0053: The lake writer relies on the INSERT guard, not a pre-lookup
 
@@ -25,39 +25,97 @@ The lookups only supplied the exact `rows_skipped` figure.
 
 ## Decision
 
-1. `TrinoRestLake` takes `dedupe_lookup` (default true). With it false, `write_batch` makes no lookup; it
-   still removes repeats inside the batch in memory, and it takes `rows_written` from the engine's update
-   count, so `rows_skipped` is the rest of the batch. It is exact only when the engine reports update
-   counts (Trino does); without a count every offered row is counted written.
-2. Replay safety at every crash point holds without the lookup (proof below) and is tested per point
-   (`tests/lake/test_trino_rest.py::test_a_crash_after_statement_k_then_a_replay_leaves_every_row_once`:
-   every k of n, with the next statement not run and with it run and its reply lost).
-3. The module setting `lake_writer_dedupe_lookup` defaults to **true**: an upgrade changes no behaviour
-   and no count. A site that wants the throughput sets it false (the overlay does).
-4. `lake_writer_max_query_length` (default 0, the client's 900,000) lets a site send fewer, larger
-   statements; it must stay below the query service's `query.max-length`, now the `trino_query_max_length`
-   setting of the trino module (default 1,000,000, the engine's own, not written).
-5. A run stops starting objects after `lake_writer_max_run_s` (default 1200 s, validated at most 1500, under
-   the unit's 30 minute `TimeoutStartSec`), records its progress as a partial last run every
+1. **The lookup is off per table, never globally.** `TrinoRestLake` takes `dedupe_lookup_off`, the tables
+   written without a lookup (default: none, so every table looks its keys up as before). The module
+   setting is `lake_writer_dedupe_lookup_off_tables` (a list, default `[]`); the single boolean this
+   change first had is gone, because a boolean and a list would be two ways to say one thing and the
+   boolean cannot express "only where it is safe". For a listed table `write_batch` makes no lookup, still
+   removes repeats inside the batch in memory, and takes `rows_written` from the engine's update count.
+2. **When a table may be listed.** The guard finds a stored copy only within the statement's own time range
+   (its rows' min and max time, one second either side). So a table may be listed only when a re-sent row
+   has the same `time` as its first copy and the table has one writer (decision 4). With a stable `uid`
+   and a *changed* `time` the guard does not see the stored copy and the row is stored twice; the lookup
+   would find it. This is a documented limitation of a listed table, tested
+   (`test_the_same_uid_replayed_with_a_changed_time_is_caught_by_the_lookup_not_by_the_guard`: lookup on
+   catches it, listed table does not, the same time is skipped by both), not a property to hope for.
+3. **What was verified for `raw_archive`, the only table the overlay lists.** Its `uid` is
+   `sha256(table, route, the whole event minus its labels)[:40]` (`ocsf.uid_for`, `ocsf.seed_of`) and its
+   `time` is the event's own timestamp (`ocsf.event_time`: the Wazuh `timestamp`, a CEF `rt`, a sensor
+   `timestamp` or `ts`). The timestamp is part of the event, so it is part of the seed: the same `uid` has the
+   same `time` for every event that has a timestamp, and the syslog path stamps its receive time into the
+   event before the seed is built (`sidecar._parse`), so that is covered too. **The exception:** an event
+   with no parseable timestamp takes the receive time as `time` (`parse_time`'s fallback), which the seed
+   does not contain, so its re-delivery has the same `uid` and a new `time`. For those events a listed
+   table stores the copy twice if the re-delivery is more than one second later, where the lookup (bounded to
+   the schema's 48 h `dedupe_window_hours`) would have found it within 48 h. That is a duplicate, never a
+   loss, only for timestamp-less events re-delivered after a staged-object replay that outlived the ledger,
+   and the cost the operator accepts for a writer that keeps up (a backlog that cannot drain stores nothing).
+   `raw_archive` already accepted double storage beyond 48 h (`test_raw_archive_dedupe_window`).
+4. **The guard is not a uniqueness guarantee across writers.** Two writers' statements each evaluate `NOT
+   EXISTS` on the snapshot they read and both can append; the writer's flock is local to its state
+   directory. The module therefore makes a second writer *detectable* on a listed table: every commit
+   records `hnx.writer` (the writer id, default the host's name, and the commit time) in the table's
+   properties through the same REST commit as the batch ledger, and a write by another id within
+   `lake_writer_writer_lease_s` (3600 s) of that time is refused (`WriterConflict`, not retried, the run
+   fails, the staged objects stay). After the lease another id takes over, so a moved writer needs no
+   manual step. It is detection, not exclusion: the check and the claim are two steps (two writers
+   starting at the same moment, or inside one metadata round trip, are not caught), and a writer that does
+   not set an id (a manual tool, an older release) claims and checks nothing. A table that keeps its
+   lookup has the same exposure to concurrent writers as before this change and is not claimed.
+   `hnx-lake` maintenance (`lake_optimize`, compaction, snapshot expiry) rewrites files and inserts no rows:
+   it is not a second writer, takes no claim and is not refused by one.
+5. **The query cap.** `lake_writer_max_query_length` (default 0: the client's 900,000) lets a site send
+   fewer, larger statements. It must stay below the query service's `query.max-length`
+   (`trino_query_max_length` of the trino module, default 1,000,000), which lives on another host and
+   role, so the two cannot be compared at deploy time. Three layers instead: (a) validation refuses a
+   writer cap above 1,000,000 unless `lake_writer_query_service_max_length`, the site's acknowledgement of the
+   engine's raised cap, is larger than it (the script refuses the same from its environment); (b) at run
+   time an engine refusal `QUERY_TEXT_TOO_LARGE` halves the cap for the process (down to 1,024), cuts the
+   same rows again (replay-safe) and records `query_cap_reductions` in the run record, so an object is
+   never blocked forever by a mismatch; (c) the README says to raise the engine first.
+6. **Replay safety at every crash point** holds for a listed table when re-sent rows keep their time (proof
+   below) and is tested per point
+   (`test_a_crash_after_statement_k_then_a_replay_leaves_every_row_once`: every k of n, with the next
+   statement not run and with it run and its reply lost).
+7. **Counts.** A returned update count outside 0..rows offered, or none, is clamped to the rows offered,
+   logged, and the `WriteResult` carries `counts_exact=False` (new field, default true); the writer's run
+   record carries `counts_exact`. `rows_written + rows_skipped == rows_in` holds either way (the
+   backfill's sum check), and `rows_skipped` is then only the rows known skipped before the engine.
+8. **Run safety.** A run stops starting objects after `lake_writer_max_run_s` (default 1200 s, at most
+   1500, under the unit's 30 minute `TimeoutStartSec`), records its progress as a partial last run every
    `lake_writer_record_every` objects (default 10), and on SIGTERM finishes the object in flight and
-   records. A killed run still leaves a record whose `at` is its latest progress.
+   records. `ok` is defined: a *finished* run's `ok` means no error and not every row refused; a partial
+   record's `ok` means only "no error so far". The health export says so: `hnx_lake_writer_last_run_ok` is
+   1 only for a finished, error-free run, and `hnx_lake_writer_last_run_partial` is 1 for a record that
+   is a run's progress.
+9. **The overlay lists tables; this branch sets nothing for a site.** The module default is no table, so a
+   site changes nothing on upgrade. The site's overlay (`group_vars` of the guest that runs the
+   lake-writer, which must include `raw_archive` in `lake_writer_tables`) carries exactly:
 
-### Crash-point proof (no lookup)
+   ```yaml
+   lake_writer_dedupe_lookup_off_tables:
+     - raw_archive
+   ```
+
+   and, only after the trino role's `trino_query_max_length` was raised in the same overlay and applied,
+   the optional pair `lake_writer_max_query_length: 4000000` and
+   `lake_writer_query_service_max_length: 8000000`. No tracked overlay file sets any of these yet; the
+   overlay change is a separate PR in that repository.
+
+### Crash-point proof (listed table, no lookup)
 
 Let a batch have rows R, cut into statements S1..Sn, and let each Si carry its rows' content keys and the
 bound `[min time - 1 s, max time + 1 s]` of its own rows. Statements are atomic (one Iceberg commit each).
 A crash leaves a prefix of statements stored, and possibly Sk+1 as well (the reply was lost); the ledger
 entry is absent (it is written last, so no replay is ever answered from it wrongly). On replay the rows
-are cut again, possibly at other boundaries (another limit or order). For any row r stored by an earlier
-statement, the replay statement that carries r has a bound containing r's own time (the bound is built
-from its rows), and a stored copy of r has that same time, so its guard finds the copy and skips r. A row
-not stored is appended once, because a statement's rows are distinct (the batch is deduped in memory) and
-no two statements of a replay carry the same key. Therefore the final table holds each row exactly once,
-whatever the crash point and the boundaries. The one place this stops being true is a content key whose
-stored copy has a different time than the replayed row (the key does not contain the time column and a
-source re-sends a changed event under one key): the lookup, bounded to the schema's
-`dedupe_window_hours`, would catch that; the content key (`uid`) is a hash of the event, so it does not
-occur for the raw archive. Two writers of one table at once remain outside the guarantee, as before.
+are cut again, possibly at other boundaries. **Assume a re-sent row has the same time as its stored copy**
+(decision 2). For any row r stored by an earlier statement, the replay statement that carries r has a
+bound containing r's own time (the bound is built from its rows), and the stored copy has that same time,
+so its guard finds the copy and skips r. A row not stored is appended once, because a statement's rows are
+distinct (the batch is deduped in memory) and no two statements of a replay carry the same key.
+Therefore, under the assumption and one writer, the table holds each row exactly once whatever the
+crash point and the boundaries. Without the same-time assumption (a stable key, a changed time) or with
+two writers, the proof does not hold, and the decisions above say what is detected and what is not.
 
 ## Consequences
 
@@ -68,7 +126,7 @@ occur for the raw archive. Two writers of one table at once remain outside the g
   Compaction therefore stays necessary: the nightly settled-day compaction (#723) and, if the lead adds it,
   an hourly compaction of the hot day both operate on the same table, and the writer's guard reads see
   compacted or uncompacted files alike (the guard reads a snapshot, never a file list).
-- `rows_skipped` on a site with the lookup off is the engine's count, not a lookup's: a metric reading it
+- `rows_skipped` of a listed table is the engine's count, not a lookup's: a metric reading it
   as "duplicates seen" must know which mode runs.
 - A larger statement is only as safe as the engine's parse and plan of it, which this change did not
   measure live; the default stays at the engine's limit.
