@@ -1570,10 +1570,13 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
     }
     assert sorted(by) == [
         "LakeHealthExportBlind",
+        "LakeHealthExportMissing",
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
+        "LakeWriterNeverRan",
         "LakeWriterRunFailing",
         "LakeWriterRunKilled",
+        "LakeWriterStateNotMeasured",
     ]
     # a finished failed run held for three timer runs; a killed run (a partial record past twice the budget)
     failing, killed = by["LakeWriterRunFailing"], by["LakeWriterRunKilled"]
@@ -1591,7 +1594,19 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
     assert by["LakeWriterBacklogOld"]["labels"]["severity"] == "critical"
     assert by["LakeTableMetadataBroken"]["expr"] == "hnx_lake_table_metadata_ok == 0"
     # "could not measure" is its own alert, never a pass
-    assert "hnx_lake_writer_measured == 0" in by["LakeHealthExportBlind"]["expr"]
+    # ... and the state check has its own alert, so one unreadable table does not read "lake unanswered"
+    assert 'measured{check=~"lag|metadata"} == 0' in by["LakeHealthExportBlind"]["expr"]
+    assert 'measured{check=~"state|runtime"} == 0' in by["LakeWriterStateNotMeasured"]["expr"]
+    assert "state" in by["LakeWriterStateNotMeasured"]["annotations"]["summary"]
+    assert "last_run_present == 0" in by["LakeWriterNeverRan"]["expr"]
+    # a vanished metrics file leaves no series for the age rule: its own rule, scoped to hosts that exported
+    # within a day (a bare absent() would page every host that never ran the writer)
+    miss = by["LakeHealthExportMissing"]["expr"]
+    assert miss == (
+        "last_over_time(hnx_lake_writer_export_timestamp_seconds[1d]) "
+        "unless hnx_lake_writer_export_timestamp_seconds"
+    )
+    assert "absent(" not in miss
     assert "export_timestamp_seconds > 3600" in by["LakeHealthExportBlind"]["expr"]
     assert all("{{ $labels.instance }}" in x["annotations"]["summary"] for x in by.values())
 

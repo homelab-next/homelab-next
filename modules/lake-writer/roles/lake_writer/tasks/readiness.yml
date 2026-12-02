@@ -21,7 +21,7 @@
     # imports the platform's lake library and its two clients from that release.
     - name: The runtime release's interpreter can import the platform's lake and object-store clients
       ansible.builtin.command:
-        argv: ["{{ lake_writer_runtime_python }}", -I, -c, "from homelabnext.conform.adapters.lake import make_clients; from homelabnext.conform.adapters.s3 import make_object_store; from homelabnext.lake.checkpoint import Ingestor; from homelabnext.lake.rows import row_from_event"]
+        argv: ["{{ lake_writer_runtime_python }}", -I, -c, "from homelabnext.conform.adapters.lake import make_clients; from homelabnext.conform.adapters.s3 import make_object_store; from homelabnext.lake.checkpoint import Ingestor; from homelabnext.lake.rows import row_from_event; import inspect; from homelabnext.state import StateStore; assert \"read_only\" in inspect.signature(StateStore).parameters"]
       register: lake_writer_runtime_probe
       changed_when: false
       failed_when: false
@@ -31,6 +31,7 @@
         fail_msg: >-
           lake-writer: {{ lake_writer_runtime_python }} cannot import homelabnext's lake library and
           clients (exit {{ lake_writer_runtime_probe.rc }}). The writer runs from the homelab-next runtime
-          release: apply the hnx_runtime role (ansible/roles/hnx_runtime, docs/broker.md "Deploying with
+          release (it must also carry StateStore(read_only=True), the health export's lock-free state read: apply
+          the runtime release FIRST, then this module, or the health timer cannot measure): apply the hnx_runtime role (ansible/roles/hnx_runtime, docs/broker.md "Deploying with
           Ansible") to this guest first; no module installs it
   tags: [readiness]

@@ -1308,3 +1308,83 @@ def test_the_run_record_says_when_counts_are_inexact_and_when_the_cap_was_halved
     assert res["foreign_batches"] == 2
     assert res["ok"] and res["counts_exact"] is False
     assert res["query_cap_reductions"] == [[900_000, 450_000]]
+
+
+def test_a_run_opens_the_tables_state_to_the_group_and_heals_an_old_private_tree(
+    lake, store, schemas, tmp_path
+):
+    """The health unit reads the state through the module's group with no capability: after a run the
+    table dir is 0750 and last-run.json 0640 (a 0700/0600 tree from before is healed), never 'other'."""
+    import os
+
+    d = tmp_path / "state" / "dns_activity"
+    d.mkdir(parents=True)
+    os.chmod(d, 0o700)
+    for _ in range(2):  # the second run replaces an existing record: put() keeps the old mode
+        lw.run_table(
+            lake,
+            store,
+            schemas["dns_activity"],
+            namespace="soc",
+            bucket=BUCKET,
+            prefix=PREFIX,
+            state_dir=tmp_path / "state",
+        )
+        assert d.stat().st_mode & 0o777 == 0o750
+        assert (d / "last-run.json").stat().st_mode & 0o777 == 0o640
+        os.chmod(d / "last-run.json", 0o600)
+
+
+def test_a_new_last_run_record_is_never_visible_with_the_private_mode(
+    lake, store, schemas, tmp_path, monkeypatch
+):
+    """The temp file is 0640 before it is renamed to last-run.json: a concurrent health export never
+    sees 0600 on the new-file path."""
+    import os
+
+    modes = []
+    real_replace = os.replace
+
+    def spy(src, dst):
+        if str(dst).endswith("last-run.json"):
+            modes.append(os.stat(src).st_mode & 0o777)
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    lw.run_table(
+        lake,
+        store,
+        schemas["dns_activity"],
+        namespace="soc",
+        bucket=BUCKET,
+        prefix=PREFIX,
+        state_dir=tmp_path / "state",
+    )
+    assert modes == [0o640]
+    assert (tmp_path / "state" / "dns_activity" / "last-run.json").stat().st_mode & 0o777 == 0o640
+
+
+def test_a_partial_record_is_group_readable_like_the_final_one(lake, store, schemas, tmp_path):
+    # the health unit reads the state through its group: the progress record must not be 0600
+    _stage_n(store, 4)
+    w = make(lake, store, schemas, tmp_path, max_commit_rows=1, record_every=2)
+    modes = []
+    real_put = w.record.put
+
+    def put(k, v):
+        out = real_put(k, v)
+        if v.get("partial"):
+            modes.append(
+                (tmp_path / "state" / "dns_activity" / "last-run.json").stat().st_mode & 0o777
+            )
+        return out
+
+    w.record.put = put
+    w.run()
+    assert modes and set(modes) == {0o640}
+    # an old 0600 record is healed by the next partial record too
+    path = tmp_path / "state" / "dns_activity" / "last-run.json"
+    path.chmod(0o600)
+    _stage_n(store, 2)
+    make(lake, store, schemas, tmp_path, max_commit_rows=1, record_every=1).run()
+    assert path.stat().st_mode & 0o777 == 0o640
