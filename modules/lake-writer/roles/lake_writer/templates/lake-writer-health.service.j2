@@ -37,6 +37,11 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
+# root with an empty bounding set has no DAC override (and gets none: that would read any file on the
+# host while this unit holds the lake and object-store credentials). It reads the writer's state
+# through plain group permission instead: the module's group as a supplementary group, the state
+# tree group-readable (0750 dirs, 0640 last-run records) and ReadOnlyPaths besides.
+SupplementaryGroups={{ lake_writer_group }}
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
