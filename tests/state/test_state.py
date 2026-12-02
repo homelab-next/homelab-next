@@ -273,3 +273,32 @@ def test_new_file_is_0600_and_existing_mode_is_kept(tmp_path):
         assert p.stat().st_mode & 0o777 == 0o400
     finally:
         os.umask(old)
+
+
+def test_read_only_store_reads_without_any_write_lock_or_directory(tmp_path, monkeypatch):
+    d = tmp_path / "t"
+    StateStore(d / "s.json").put("k", 1)
+    (d / "s.json.lock").unlink()  # no sidecar: a read-only reader must not create one
+    import homelabnext.state.store as store_mod
+
+    def boom(*a, **k):
+        raise AssertionError("a read-only store must not lock or write")
+
+    monkeypatch.setattr(store_mod, "file_lock", boom)
+    monkeypatch.setattr(store_mod, "atomic_write_text", boom)
+    ro = StateStore(d / "s.json", read_only=True)
+    assert ro.get("k") == 1 and ro.keys() == ["k"] and "k" in ro
+    assert not (d / "s.json.lock").exists()
+    for call in (lambda: ro.put("x", 1), lambda: ro.delete("k"), lambda: ro.update("k", str)):
+        with pytest.raises(Exception, match="read-only"):
+            call()
+    missing = StateStore(tmp_path / "nodir" / "s.json", read_only=True)
+    assert missing.get("k") is None and not (tmp_path / "nodir").exists()
+
+
+def test_read_only_store_leaves_a_corrupt_file_in_place_and_raises(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text("{not json")
+    with pytest.raises(StateCorruptError):
+        StateStore(p, read_only=True).get("k")
+    assert p.read_text() == "{not json" and not quarantined_files(p)

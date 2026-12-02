@@ -188,8 +188,17 @@ class StateStore:
         quarantine: bool = True,
         legacy: Callable[[Any], dict[str, Any] | None] | None = None,
         lock_timeout: float | None = None,
+        read_only: bool = False,
     ):
         self.path = Path(path)
+        #: a reader that never writes: no directory creation, no lock sidecar, no quarantine
+        #: rename, and the mutating methods raise.  Lock-free reads are correct because every
+        #: write is a temp file + fsync + ``os.replace`` (:func:`atomic_write_text`): a reader
+        #: sees the whole old file or the whole new one.  A corrupt file raises
+        #: :class:`StateCorruptError` (it is left in place) instead of being quarantined.
+        self.read_only = read_only
+        if read_only:
+            quarantine = False
         #: seconds to wait for the lock before :class:`StateLockBusy` (None: block)
         self.lock_timeout = lock_timeout
         self.schema_version = schema_version
@@ -198,7 +207,8 @@ class StateStore:
         self.clock = clock
         self.quarantine = quarantine
         self.legacy = legacy
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not read_only:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock_path = self.path.with_name(self.path.name + ".lock")
 
     # ---------------------------------------------------------------- public API
@@ -207,12 +217,14 @@ class StateStore:
             return self._load().get(key, default)
 
     def put(self, key: str, value: Any) -> None:
+        self._require_writable()
         with self._locked():
             data = self._load()
             data[key] = value
             self._write(data)
 
     def delete(self, key: str) -> bool:
+        self._require_writable()
         with self._locked():
             data = self._load()
             if key not in data:
@@ -224,6 +236,7 @@ class StateStore:
     def rewrite(self, fn: Callable[[dict[str, Any]], bool]) -> None:
         """Atomic read-modify-write of the whole map under the lock: ``fn`` changes the data in
         place and returns whether it changed anything (only then is the file written)."""
+        self._require_writable()
         with self._locked():
             data = self._load()
             if fn(data):
@@ -231,6 +244,7 @@ class StateStore:
 
     def delete_many(self, keys: Iterable[str]) -> int:
         """Delete every key of ``keys`` that exists in one write; returns how many went."""
+        self._require_writable()
         with self._locked():
             data = self._load()
             gone = [k for k in dict.fromkeys(keys) if k in data]
@@ -242,6 +256,7 @@ class StateStore:
 
     def update(self, key: str, fn: Callable[[Any], Any], default: Any = None) -> Any:
         """Atomic read-modify-write of one key under the lock; returns the new value."""
+        self._require_writable()
         with self._locked():
             data = self._load()
             new = fn(data.get(key, default))
@@ -262,7 +277,13 @@ class StateStore:
             return key in self._load()
 
     # ---------------------------------------------------------------- internals
+    def _require_writable(self) -> None:
+        if self.read_only:
+            raise StateError(f"{self.path}: opened read-only")
+
     def _locked(self) -> contextlib.AbstractContextManager[None]:
+        if self.read_only:
+            return contextlib.nullcontext()
         return file_lock(self._lock_path, timeout=self.lock_timeout)
 
     @property

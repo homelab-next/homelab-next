@@ -78,7 +78,7 @@ from homelabnext.lake.errors import (
 from homelabnext.lake.rows import row_from_event
 from homelabnext.lake.tables import load_schemas
 from homelabnext.lake.validate import normalize_rows
-from homelabnext.state import StateStore
+from homelabnext.state import StateError, StateStore
 from homelabnext.state.store import StateLockBusy, file_lock
 
 #: the one namespace this writer writes
@@ -258,9 +258,10 @@ def rejected_keys(store, bucket, prefix, table):
 
 
 def last_run(state_dir, table):
-    """The table's last-run record, or None; reads only, and creates nothing."""
+    """The table's last-run record, or None; reads only: no lock sidecar, no directory, no
+    quarantine (the health unit has read access to the state and nothing else)."""
     path = Path(state_dir) / table / "last-run.json"
-    return StateStore(path).get("last") if path.is_file() else None
+    return StateStore(path, read_only=True).get("last") if path.is_file() else None
 
 
 #: the write hour the log pipeline puts in every staged key (:data:`STAGING_LAYOUT`)
@@ -561,7 +562,7 @@ def status(
         unreadable = None
         try:
             last = last_run(state_dir, t)
-        except OSError as exc:
+        except (OSError, StateError) as exc:
             if not tolerate_unreadable_state:
                 raise
             last, unreadable = None, f"{type(exc).__name__}: {_cut(str(exc), 200)}"

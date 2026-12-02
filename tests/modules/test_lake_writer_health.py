@@ -475,3 +475,54 @@ def test_status_still_raises_on_an_unreadable_state_unless_told_to_tolerate_it(
     r = lw.status(store, schemas, ["raw_archive"], tolerate_unreadable_state=True, **kw)
     assert "state_unreadable" in r["tables"]["raw_archive"]
     assert any("state cannot be read" in p for p in r["problems"])
+
+
+def test_export_reads_the_state_with_no_write_lock_or_file_creation(
+    store, schemas, tmp_path, monkeypatch
+):
+    """The health unit holds only a read override: reading a table's last-run must not open the
+    ``.lock`` sidecar for writing (the unit failed on exactly that), create anything, or quarantine."""
+    import homelabnext.state.store as store_mod
+
+    cfg = lw.Config(env(tmp_path))
+    for t in ("dns_activity", "raw_archive"):
+        write_last_run(tmp_path, t)
+        put_files(store, t)
+    sd = tmp_path / "state"
+    (
+        sd / "raw_archive" / "last-run.json.lock"
+    ).unlink()  # the sidecar is gone or unopenable: no matter
+    (sd / "dns_activity" / "last-run.json.lock").chmod(0)  # the other user's 0600, unopenable here
+
+    def boom(*a, **k):
+        raise AssertionError("the health read path must not lock or write the state")
+
+    monkeypatch.setattr(store_mod, "file_lock", boom)
+    monkeypatch.setattr(store_mod, "atomic_write_text", boom)
+    before = sorted(str(p) for p in sd.rglob("*"))
+    cat = FakeCatalog({t: table_doc(t) for t in ("dns_activity", "raw_archive")})
+    out = tmp_path / "w.prom"
+    assert lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW) == lw.EXIT_OK
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_measured{check="state"}'] == 1
+    assert m['hnx_lake_writer_last_run_ok{table="raw_archive"}'] == 1
+    assert sorted(str(p) for p in sd.rglob("*")) == before  # nothing created, nothing renamed
+
+
+def test_a_corrupt_state_file_is_one_unmeasured_table_not_a_crash(store, schemas, tmp_path):
+    cfg = lw.Config(env(tmp_path))
+    for t in ("dns_activity", "raw_archive"):
+        write_last_run(tmp_path, t)
+        put_files(store, t)
+    bad = tmp_path / "state" / "raw_archive" / "last-run.json"
+    bad.write_text("{torn")
+    cat = FakeCatalog({t: table_doc(t) for t in ("dns_activity", "raw_archive")})
+    out = tmp_path / "w.prom"
+    assert (
+        lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW)
+        == lw.EXIT_FAILED
+    )
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_state_readable{table="raw_archive"}'] == 0
+    assert m['hnx_lake_writer_last_run_ok{table="dns_activity"}'] == 1
+    assert bad.read_text() == "{torn"  # left for the operator, not quarantined
