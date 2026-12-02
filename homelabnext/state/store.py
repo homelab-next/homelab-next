@@ -139,7 +139,12 @@ def _fsync_dir(d: Path) -> None:
 
 
 def atomic_write_text(
-    path: str | os.PathLike, text: str, *, exclusive: bool = False, mode: int | None = None
+    path: str | os.PathLike,
+    text: str,
+    *,
+    exclusive: bool = False,
+    mode: int | None = None,
+    new_file_mode: int = NEW_FILE_MODE,
 ) -> Path:
     """Write ``text`` to ``path`` so a reader sees the whole old file or the whole new one.
 
@@ -147,7 +152,8 @@ def atomic_write_text(
     replace the target (``os.replace``).  With ``exclusive=True`` the temp file is hard-linked to
     the target instead, which fails with :class:`FileExistsError` when the name already exists:
     an exclusive create that never overwrites and never leaves a partial file under the name.
-    ``mode`` defaults to the replaced file's mode, else ``0600``.
+    ``mode`` defaults to the replaced file's mode, else ``new_file_mode`` (``0600``); the mode is set
+    on the temp file before the rename, so the name never shows another mode.
     """
     p = Path(path)
     tmp = p.with_name(f".{p.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
@@ -155,7 +161,7 @@ def atomic_write_text(
         try:
             mode = p.stat().st_mode & 0o7777
         except FileNotFoundError:
-            mode = NEW_FILE_MODE
+            mode = new_file_mode
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, NEW_FILE_MODE)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -189,6 +195,7 @@ class StateStore:
         legacy: Callable[[Any], dict[str, Any] | None] | None = None,
         lock_timeout: float | None = None,
         read_only: bool = False,
+        new_file_mode: int = NEW_FILE_MODE,
     ):
         self.path = Path(path)
         #: a reader that never writes: no directory creation, no lock sidecar, no quarantine
@@ -197,6 +204,8 @@ class StateStore:
         #: sees the whole old file or the whole new one.  A corrupt file raises
         #: :class:`StateCorruptError` (it is left in place) instead of being quarantined.
         self.read_only = read_only
+        #: the mode of a file this store creates (an existing file keeps its own); default 0600
+        self.new_file_mode = new_file_mode
         if read_only:
             quarantine = False
         #: seconds to wait for the lock before :class:`StateLockBusy` (None: block)
@@ -374,4 +383,4 @@ class StateStore:
     def _write(self, data: dict[str, Any]) -> None:
         self._sweep_orphans()
         doc = {"schema_version": self.schema_version, "data": data}
-        atomic_write_text(self.path, self._encode(doc))
+        atomic_write_text(self.path, self._encode(doc), new_file_mode=self.new_file_mode)

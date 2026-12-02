@@ -633,6 +633,18 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the lake writer health export could not measure (or has not run for an hour): backlog age and metadata integrity are unchecked (systemctl status hnx-lake-writer-health; the object store and the catalog)"
 {% endraw %}
+      # the metrics file itself vanished: its series goes stale after 5 minutes, so the age rule above has nothing to
+      # evaluate. A host that exported within the last day and no longer does pages (a host that never ran the writer
+      # exposes nothing and never pages, unlike a bare absent()).
+      - alert: LakeHealthExportMissing
+        expr: last_over_time(hnx_lake_writer_export_timestamp_seconds[1d]) unless hnx_lake_writer_export_timestamp_seconds
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the lake writer health export's metrics file has disappeared (it exported within the last day): backlog age and metadata integrity are unchecked (systemctl status hnx-lake-writer-health.timer; ls the textfile directory)"
+{% endraw %}
       # the per-table state (last-run records) could not be read, or the runtime release is too old to read it: the backlog age
       # and the metadata checks still ran, so this is its own alert (a permission or a deploy-order fault, not a lake outage)
       - alert: LakeWriterStateNotMeasured

@@ -584,3 +584,41 @@ def test_an_old_runtime_without_read_only_state_is_a_loud_not_measured_never_a_t
             max_pending=0,
             max_age_s=0,
         )
+
+
+def test_a_table_dir_the_reader_cannot_traverse_is_unreadable_never_ran(
+    store, schemas, tmp_path, monkeypatch
+):
+    """A legacy 0700 table dir answers EACCES. The old is_file() pre-check read that as False, i.e.
+    'never ran'; now it is an unreadable table (state_readable 0, measured state 0), and only a
+    genuinely missing file is 'never ran'."""
+    cfg = lw.Config(env(tmp_path))
+    for t in ("dns_activity", "raw_archive"):
+        write_last_run(tmp_path, t)
+        put_files(store, t)
+    target = str(tmp_path / "state" / "raw_archive")
+    real_rb, real_stat = Path.read_bytes, Path.stat
+
+    def guard(self):
+        if str(self).startswith(target):
+            raise PermissionError(13, "Permission denied", str(self))
+
+    def read_bytes(self):
+        guard(self)
+        return real_rb(self)
+
+    def stat(self, *a, **k):
+        guard(self)
+        return real_stat(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(Path, "stat", stat)
+    cat = FakeCatalog({t: table_doc(t) for t in ("dns_activity", "raw_archive")})
+    out = tmp_path / "w.prom"
+    rc = lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW)
+    m = parse(out.read_text())
+    assert rc == lw.EXIT_FAILED
+    assert m['hnx_lake_writer_state_readable{table="raw_archive"}'] == 0
+    assert 'hnx_lake_writer_last_run_present{table="raw_archive"}' not in m  # not "never ran"
+    assert m['hnx_lake_writer_measured{check="state"}'] == 0
+    assert m['hnx_lake_writer_last_run_present{table="dns_activity"}'] == 1

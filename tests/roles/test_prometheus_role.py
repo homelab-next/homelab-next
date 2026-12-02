@@ -1570,6 +1570,7 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
     }
     assert sorted(by) == [
         "LakeHealthExportBlind",
+        "LakeHealthExportMissing",
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
         "LakeWriterNeverRan",
@@ -1586,6 +1587,14 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
     assert 'measured{check=~"state|runtime"} == 0' in by["LakeWriterStateNotMeasured"]["expr"]
     assert "state" in by["LakeWriterStateNotMeasured"]["annotations"]["summary"]
     assert "last_run_present == 0" in by["LakeWriterNeverRan"]["expr"]
+    # a vanished metrics file leaves no series for the age rule: its own rule, scoped to hosts that exported
+    # within a day (a bare absent() would page every host that never ran the writer)
+    miss = by["LakeHealthExportMissing"]["expr"]
+    assert miss == (
+        "last_over_time(hnx_lake_writer_export_timestamp_seconds[1d]) "
+        "unless hnx_lake_writer_export_timestamp_seconds"
+    )
+    assert "absent(" not in miss
     assert "export_timestamp_seconds > 3600" in by["LakeHealthExportBlind"]["expr"]
     assert all("{{ $labels.instance }}" in x["annotations"]["summary"] for x in by.values())
 

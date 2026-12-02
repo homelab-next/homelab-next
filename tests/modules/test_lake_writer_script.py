@@ -1132,3 +1132,32 @@ def test_a_run_opens_the_tables_state_to_the_group_and_heals_an_old_private_tree
         assert d.stat().st_mode & 0o777 == 0o750
         assert (d / "last-run.json").stat().st_mode & 0o777 == 0o640
         os.chmod(d / "last-run.json", 0o600)
+
+
+def test_a_new_last_run_record_is_never_visible_with_the_private_mode(
+    lake, store, schemas, tmp_path, monkeypatch
+):
+    """The temp file is 0640 before it is renamed to last-run.json: a concurrent health export never
+    sees 0600 on the new-file path."""
+    import os
+
+    modes = []
+    real_replace = os.replace
+
+    def spy(src, dst):
+        if str(dst).endswith("last-run.json"):
+            modes.append(os.stat(src).st_mode & 0o777)
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    lw.run_table(
+        lake,
+        store,
+        schemas["dns_activity"],
+        namespace="soc",
+        bucket=BUCKET,
+        prefix=PREFIX,
+        state_dir=tmp_path / "state",
+    )
+    assert modes == [0o640]
+    assert (tmp_path / "state" / "dns_activity" / "last-run.json").stat().st_mode & 0o777 == 0o640

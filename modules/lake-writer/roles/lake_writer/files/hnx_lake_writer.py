@@ -271,8 +271,9 @@ def last_run(state_dir, table):
     """The table's last-run record, or None; reads only: no lock sidecar, no directory, no
     quarantine (the health unit has read access to the state and nothing else)."""
     path = Path(state_dir) / table / "last-run.json"
-    if not path.is_file():
-        return None
+    # no is_file() pre-check: it answers False on ANY stat error, so an EACCES on a still-0700 table
+    # directory would read as "never ran". Only a missing file is None; every other OSError propagates
+    # (the caller records the table as unreadable).
     try:
         store = StateStore(path, read_only=True)
     except TypeError as exc:  # an older runtime release: no read_only mode
@@ -280,7 +281,10 @@ def last_run(state_dir, table):
             f"runtime too old: StateStore has no read_only mode ({_cut(str(exc), 120)}); "
             "apply the runtime release before the module"
         ) from exc
-    return store.get("last")
+    try:
+        return store.get("last")
+    except FileNotFoundError:
+        return None
 
 
 #: the write hour the log pipeline puts in every staged key (:data:`STAGING_LAYOUT`)
@@ -376,7 +380,8 @@ class Writer:
             source=self.source,
             before_checkpoint=before_checkpoint,
         )
-        self.record = StateStore(self.dir / "last-run.json")
+        # a NEW record is created group-readable from the start (no 0600 window for the health export)
+        self.record = StateStore(self.dir / "last-run.json", new_file_mode=LAST_RUN_MODE)
 
     def pending(self):
         return pending_keys(self.store, self.bucket, self.prefix, self.table)
@@ -521,7 +526,7 @@ class Writer:
         self._ensure_dir()
         self.record.put("last", res)
         # put() keeps an existing file's mode: open the record to the group the health export joins
-        os.chmod(self.dir / "last-run.json", LAST_RUN_MODE)
+        os.chmod(self.dir / "last-run.json", LAST_RUN_MODE)  # an EXISTING record keeps its old mode
         return res
 
     def _ensure_dir(self):
