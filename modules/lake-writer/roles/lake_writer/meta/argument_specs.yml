@@ -151,6 +151,35 @@ argument_specs:
         description: Rows one commit carries at most; a run's staged objects are committed together, in as
           few Iceberg snapshots as this allows.
         default: 25000
+      lake_writer_dedupe_lookup_off_tables:
+        type: list
+        elements: str
+        description: Tables written without the content-key lookup (the INSERT's own NOT EXISTS guard alone
+          keeps a duplicate out, within the statement's time range). Default empty - every table looks the
+          keys up. List a table only when a re-delivered row has the same time as its first copy and the
+          table has one writer.
+        default: []
+      lake_writer_max_query_length:
+        type: int
+        description: The longest query text one INSERT carries, in characters; 0 - the client's own
+          (900000). Over 1000000 it needs lake_writer_query_service_max_length naming the query service's
+          raised query.max-length.
+        default: 0
+      lake_writer_query_service_max_length:
+        type: int
+        description: The site's acknowledgement of the query service's query.max-length (the trino module's
+          trino_query_max_length); 0 - none. lake_writer_max_query_length may exceed 1000000 only below this.
+        default: 0
+      lake_writer_max_run_s:
+        type: int
+        description: A run stops starting objects after this many seconds and ends cleanly (0 - no
+          budget; at most 1500, under the unit's 30 minute timeout).
+        default: 1200
+      lake_writer_record_every:
+        type: int
+        description: The run's progress is recorded every N committed objects, so a run killed by the
+          unit's timeout still leaves a record (0 - only at the end).
+        default: 10
       lake_writer_snapshot_keep:
         type: int
         description: Snapshot retention, count; snapshots beyond the newest N are expired after a successful

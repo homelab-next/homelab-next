@@ -1109,6 +1109,207 @@ def test_an_unreadable_object_in_a_group_stays_staged_and_commits_alone_next_run
     assert res["ok"] and spy.commits[1][0] == f"{PREFIX}dns_activity/b2.jsonl" and count(lake) == 3
 
 
+# ------------------------------------------------------------------ per-run safety
+def _stage_n(store, n):
+    for i in range(1, n + 1):
+        stage(store, "dns_activity", f"b{i:03d}.jsonl", [event("dns_activity", i)])
+
+
+class _Ticker:
+    """A monotonic clock that advances ``step`` seconds per reading."""
+
+    def __init__(self, step):
+        self.t, self.step = 0.0, step
+
+    def __call__(self):
+        self.t += self.step
+        return self.t
+
+
+def test_a_time_budget_stops_starting_objects_and_records_a_clean_run(
+    lake, store, schemas, tmp_path
+):
+    _stage_n(store, 6)
+    w = make(lake, store, schemas, tmp_path, max_commit_rows=1, max_run_s=10, monotonic=_Ticker(4))
+    res = w.run()
+    assert res["ok"] and res["stopped"] == "time-budget" and res["error"] is None
+    assert 0 < res["batches"] < 6 and res["pending_after"] == 6 - res["batches"]
+    assert count(lake) == res["batches"] and len(staged(store)) == 6 - res["batches"]
+    assert lw.last_run(tmp_path / "state", "dns_activity")["stopped"] == "time-budget"
+    # the next run continues and finishes the table
+    res2 = make(lake, store, schemas, tmp_path, max_commit_rows=1).run()
+    assert res2["stopped"] is None and res2["pending_after"] == 0 and count(lake) == 6
+
+
+def test_no_budget_means_no_stop(lake, store, schemas, tmp_path):
+    _stage_n(store, 3)
+    res = make(lake, store, schemas, tmp_path, monotonic=_Ticker(10_000)).run()
+    assert res["stopped"] is None and res["batches"] == 3
+
+
+def test_a_stop_request_finishes_the_object_in_flight_and_records(lake, store, schemas, tmp_path):
+    _stage_n(store, 4)
+    w = make(lake, store, schemas, tmp_path, max_commit_rows=1)
+    real = lake.write_batch
+
+    def write_batch(*a, **k):
+        out = real(*a, **k)
+        w.stop("sigterm")  # SIGTERM arrives while the first object is being committed
+        return out
+
+    lake.write_batch = write_batch
+    res = w.run()
+    assert res["ok"] and res["stopped"] == "sigterm" and res["batches"] == 1
+    assert count(lake) == 1 and len(staged(store)) == 3
+
+
+def test_progress_is_recorded_every_n_objects_and_survives_a_kill(lake, store, schemas, tmp_path):
+    _stage_n(store, 5)
+    w = make(lake, store, schemas, tmp_path, max_commit_rows=1, record_every=2)
+    seen = []
+    real_put = w.record.put
+
+    def put(k, v):
+        seen.append((v.get("partial"), v["batches"]))
+        return real_put(k, v)
+
+    w.record.put = put
+    killed = {"n": 0}
+    real = lake.write_batch
+
+    def write_batch(*a, **k):
+        killed["n"] += 1
+        if killed["n"] == 5:
+            raise SystemExit("killed")  # the unit's timeout: no final record is written
+        return real(*a, **k)
+
+    lake.write_batch = write_batch
+    with pytest.raises(SystemExit):
+        w.run()
+    assert seen == [(True, 2), (True, 4)]
+    last = lw.last_run(tmp_path / "state", "dns_activity")
+    assert last["partial"] is True and last["ok"] is True and last["batches"] == 4
+    st = lw.status(store, {"dns_activity": 1}, ["dns_activity"], bucket=BUCKET,
+                   state_dir=tmp_path / "state", max_pending=0, max_age_s=2400, prefix=PREFIX, now=T0)  # fmt: skip
+    assert not [p for p in st["problems"] if "never ran" in p or "last run" in p]
+
+
+def test_the_final_record_replaces_a_partial_one(lake, store, schemas, tmp_path):
+    _stage_n(store, 3)
+    res = make(lake, store, schemas, tmp_path, max_commit_rows=1, record_every=1).run()
+    last = lw.last_run(tmp_path / "state", "dns_activity")
+    assert "partial" not in last and last["batches"] == 3 == res["batches"]
+
+
+def test_sigterm_is_handled_by_the_commit_command(lake, store, schemas, tmp_path, monkeypatch):
+    import os
+    import signal
+
+    _stage_n(store, 4)
+    cfg = lw.Config(_env(tmp_path, HNX_LW_MAX_COMMIT_ROWS="1"))
+    real = lake.write_batch
+
+    def write_batch(*a, **k):
+        out = real(*a, **k)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return out
+
+    lake.write_batch = write_batch
+    before = signal.getsignal(signal.SIGTERM)
+    assert lw.cmd_commit(cfg, ["dns_activity"], schemas, lake=lake, store=store) == 0
+    assert signal.getsignal(signal.SIGTERM) is before, "the handler is put back"
+    last = lw.last_run(tmp_path / "state", "dns_activity")
+    assert last["stopped"] == "sigterm" and last["ok"]
+
+
+def test_the_new_settings_have_backward_compatible_defaults_and_are_validated(tmp_path):
+    cfg = lw.Config(_env(tmp_path))
+    assert (cfg.dedupe_lookup_off, cfg.max_query_length, cfg.max_run_s, cfg.record_every) == ((), 0, 0, 0)  # fmt: skip
+    assert cfg.host
+    cfg = lw.Config(_env(tmp_path, HNX_LW_DEDUPE_LOOKUP_OFF_TABLES="raw_archive, dns_activity",
+                         HNX_LW_MAX_QUERY_LENGTH="900000",
+                         HNX_LW_MAX_RUN_S="1200", HNX_LW_RECORD_EVERY="10"))  # fmt: skip
+    assert cfg.dedupe_lookup_off == ("raw_archive", "dns_activity")
+    assert (cfg.max_query_length, cfg.max_run_s, cfg.record_every) == (900_000, 1200, 10)
+    for bad in ({"HNX_LW_MAX_QUERY_LENGTH": "100"}, {"HNX_LW_MAX_RUN_S": "-1"}, {"HNX_LW_RECORD_EVERY": "-3"},
+                {"HNX_LW_QUERY_SERVICE_MAX_LENGTH": "-1"}):  # fmt: skip
+        with pytest.raises(lw.Refused):
+            lw.Config(_env(tmp_path, **bad))
+
+
+def test_a_query_cap_over_the_engine_default_needs_the_acknowledged_engine_cap(tmp_path):
+    with pytest.raises(lw.Refused, match=r"query\.max-length"):
+        lw.Config(_env(tmp_path, HNX_LW_MAX_QUERY_LENGTH="4000000"))
+    with pytest.raises(lw.Refused):  # acknowledged, but not above the writer's own cap
+        lw.Config(_env(tmp_path, HNX_LW_MAX_QUERY_LENGTH="4000000", HNX_LW_QUERY_SERVICE_MAX_LENGTH="4000000"))  # fmt: skip
+    cfg = lw.Config(_env(tmp_path, HNX_LW_MAX_QUERY_LENGTH="4000000", HNX_LW_QUERY_SERVICE_MAX_LENGTH="8000000"))  # fmt: skip
+    assert cfg.max_query_length == 4_000_000
+    assert (
+        lw.Config(_env(tmp_path, HNX_LW_MAX_QUERY_LENGTH="1000000")).max_query_length == 1_000_000
+    )
+
+
+def test_the_script_hands_the_write_path_settings_to_the_lake_client(
+    tmp_path, schemas, monkeypatch
+):
+    import homelabnext.conform.adapters.lake as adapter
+
+    seen = {}
+
+    class _Lake:
+        _ns = "soc"
+
+    def fake(**kw):
+        seen.update(kw)
+        return _Lake()
+
+    monkeypatch.setattr(adapter, "make_lake", fake)
+    cfg = lw.Config(_env(tmp_path, HNX_LW_DEDUPE_LOOKUP_OFF_TABLES="raw_archive", HNX_LW_TABLES="raw_archive,dns_activity",
+                         HNX_LW_MAX_QUERY_LENGTH="900000"))  # fmt: skip
+    lw.open_lake(cfg, schemas, ensure=False)
+    assert (
+        tuple(seen["dedupe_lookup_off"]) == ("raw_archive",) and seen["max_query_length"] == 900_000
+    )
+    assert seen["host"] == cfg.host
+    lw.open_lake(lw.Config(_env(tmp_path)), schemas, ensure=False)
+    assert tuple(seen["dedupe_lookup_off"]) == () and seen["max_query_length"] is None
+    for off in (
+        "no_such_table",
+        "raw_archive",
+    ):  # unknown, or a schema that exists but is not configured
+        bad = lw.Config(
+            _env(tmp_path, HNX_LW_DEDUPE_LOOKUP_OFF_TABLES=off, HNX_LW_TABLES="dns_activity")
+        )
+        with pytest.raises(lw.Refused, match="not in HNX_LW_TABLES"):
+            lw.open_lake(bad, schemas, ensure=False)
+
+
+def test_the_run_record_says_when_counts_are_inexact_and_when_the_cap_was_halved(
+    lake, store, schemas, tmp_path
+):
+    from homelabnext.lake.protocol import WriteResult
+
+    _stage_n(store, 1)
+    res = make(lake, store, schemas, tmp_path).run()
+    assert res["counts_exact"] is True and "query_cap_reductions" not in res
+    _stage_n(store, 1)
+    real = lake.write_batch
+
+    def write_batch(*a, **k):
+        r = real(*a, **k)
+        return WriteResult(
+            r.rows_in, r.rows_written, r.rows_skipped, r.replayed, r.snapshot_id, False
+        )
+
+    lake.write_batch = write_batch
+    lake.query_cap_reductions = [(900_000, 450_000)]
+    lake.foreign_batches = 2
+    res = make(lake, store, schemas, tmp_path).run()
+    assert res["foreign_batches"] == 2
+    assert res["ok"] and res["counts_exact"] is False
+    assert res["query_cap_reductions"] == [[900_000, 450_000]]
+
+
 def test_a_run_opens_the_tables_state_to_the_group_and_heals_an_old_private_tree(
     lake, store, schemas, tmp_path
 ):
@@ -1161,3 +1362,29 @@ def test_a_new_last_run_record_is_never_visible_with_the_private_mode(
     )
     assert modes == [0o640]
     assert (tmp_path / "state" / "dns_activity" / "last-run.json").stat().st_mode & 0o777 == 0o640
+
+
+def test_a_partial_record_is_group_readable_like_the_final_one(lake, store, schemas, tmp_path):
+    # the health unit reads the state through its group: the progress record must not be 0600
+    _stage_n(store, 4)
+    w = make(lake, store, schemas, tmp_path, max_commit_rows=1, record_every=2)
+    modes = []
+    real_put = w.record.put
+
+    def put(k, v):
+        out = real_put(k, v)
+        if v.get("partial"):
+            modes.append(
+                (tmp_path / "state" / "dns_activity" / "last-run.json").stat().st_mode & 0o777
+            )
+        return out
+
+    w.record.put = put
+    w.run()
+    assert modes and set(modes) == {0o640}
+    # an old 0600 record is healed by the next partial record too
+    path = tmp_path / "state" / "dns_activity" / "last-run.json"
+    path.chmod(0o600)
+    _stage_n(store, 2)
+    make(lake, store, schemas, tmp_path, max_commit_rows=1, record_every=1).run()
+    assert path.stat().st_mode & 0o777 == 0o640

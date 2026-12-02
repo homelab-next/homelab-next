@@ -35,6 +35,32 @@ writers of one table at the same moment could still both append a row (two appen
 conflict in the table format), which is why one writer per ``(table, source)`` is assumed.  The snapshot recorded is the one whose summary carries the last INSERT's
 ``trino_query_id``.
 
+Without the lookup (a table named in ``dedupe_lookup_off``): the lookup only supplies the exact
+``rows_skipped`` and spares the engine rows it would skip anyway, and it finds a stored copy
+whatever its time; the INSERT's guard finds a stored copy only within the statement's own time
+range.  Replay after a crash is therefore safe without the lookup exactly when a re-sent row has
+the same time as its stored copy (the content key contains the time, or is a digest of a record
+that includes it): a crash after any statement k of n leaves k statements' rows stored; the retry
+rebuilds the statements from the same rows (their boundaries do not matter: the guard matches on
+the content key within the statement's own time range, which always contains the time of every row
+of that statement, and a stored copy of a row has that same time) and each row already stored is
+skipped by its statement's guard, the rest are appended once.  The counts come from the engine
+(``update_count``): ``rows_written`` is what the statements wrote and ``rows_skipped`` is the rest
+of the batch.  An engine that reports no update count (or one outside 0..rows offered) makes the
+result ``counts_exact=False``: ``rows_written`` is then the rows offered, an upper bound.
+A key whose stored copy has a different time than the replayed row (a source that re-sends an
+event under one key with a new time) is NOT found by the bounded guard; with the lookup on it is.
+That is why the lookup is off per table, never globally.
+
+The guard is not a uniqueness guarantee across writers: two writers' statements each evaluate
+``NOT EXISTS`` on the snapshot they read, and both can append.  One writer host per table is a
+requirement (the writer's flock keeps two runs on one host apart; nothing keeps two hosts apart), and
+for a table without the lookup a second writer can store duplicates.  The one detector is purely
+observational: with ``host`` set, each batch ledger entry records the host and the commit time (in
+the commit that is made anyway), and a write that finds the table's newest entry from ANOTHER host
+within ``FOREIGN_WINDOW_S`` counts it in ``foreign_batches`` and logs it.  It never refuses or raises.
+OPTIMIZE and other maintenance rewrite files and insert no rows, so they are not a second writer.
+
 The batch ledger is bounded: each table keeps the newest ``ledger_size`` batch entries (each
 numbered by a ``seq``), and the commit that records a batch removes older ones in the same
 catalog update.  Iceberg rewrites every property in each metadata file, so an unbounded ledger
@@ -49,15 +75,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .base import AdapterBase
 from .ddl import _trino_type, add_column_sql, trino_ddl
-from .errors import LakeError, SchemaMismatch, UnknownTable, check_replay_source, claimed_source
+from .errors import (
+    LakeError,
+    SchemaMismatch,
+    UnknownTable,
+    check_replay_source,
+    claimed_source,
+)
 from .protocol import Mark, TableInfo, WriteResult
 from .rest_catalog import CommitConflict, RestCatalog, current_schema_fields, current_snapshot
 from .sqlparams import check_params, to_qmark
@@ -69,6 +102,12 @@ __all__ = ["TrinoRestLake", "rest_schema_diffs"]
 
 PROP_BATCH = "hnx.batch."
 PROP_MARK = "hnx.mark."
+#: a newest ledger entry from another host this recent counts as a foreign batch (observation only)
+FOREIGN_WINDOW_S = 3600
+
+log = logging.getLogger(__name__)
+
+_QUERY_TOO_LARGE = "QUERY_TEXT_TOO_LARGE"
 #: the client tag every INSERT of a write carries, followed by the batch id's digest
 BATCH_TAG = "hnx-batch:"
 KEY_CHUNK = 500
@@ -172,6 +211,9 @@ class TrinoRestLake(AdapterBase):
         evolve_additive: bool = False,
         max_query_length: int = MAX_QUERY_LENGTH,
         ledger_size: int = LEDGER_SIZE,
+        dedupe_lookup_off: Collection[str] = (),
+        host: str | None = None,
+        clock=time.time,
     ):
         if not _NS.fullmatch(namespace):
             raise LakeError(f"namespace must be a lower-case identifier, got {namespace!r}")
@@ -180,6 +222,17 @@ class TrinoRestLake(AdapterBase):
                 f"max_query_length must be an integer >= 1024, got {max_query_length!r}"
             )
         self.max_query_length = max_query_length
+        #: tables whose ``write_batch`` makes no content-key lookup: the statements' own
+        #: ``NOT EXISTS`` guard alone keeps a duplicate out (module docstring, "Without the
+        #: lookup"), bounded to each statement's time range.  Every other table (the default:
+        #: all) looks the keys up first, over the schema's whole window.
+        self.dedupe_lookup_off = frozenset(dedupe_lookup_off)
+        #: this writer's host name, recorded in each batch ledger entry (None: nothing recorded, nothing
+        #: observed); ``foreign_batches`` counts the writes that found another host's batch just before
+        self.host, self._clock, self.foreign_batches = host, clock, 0
+        #: ``(from, to)`` of each time the engine refused a statement as too long and the cap was
+        #: halved for the rest of this process (the writer records it in its run record)
+        self.query_cap_reductions: list[tuple[int, int]] = []
         if not isinstance(ledger_size, int) or ledger_size < 1:
             raise LakeError(f"ledger_size must be a positive integer, got {ledger_size!r}")
         self.ledger_size = ledger_size
@@ -487,7 +540,14 @@ class TrinoRestLake(AdapterBase):
             return WriteResult(len(norm), 0, len(norm), True, entry.get("snapshot_id"))
         fresh: list[dict[str, Any]] = []
         if norm:
-            have = self._existing_keys(s, norm)
+            have: set[tuple] = set()
+            while table not in self.dedupe_lookup_off:
+                try:
+                    have = self._existing_keys(s, norm)
+                    break
+                except LakeError as exc:
+                    if not self._halve_cap(s, exc):
+                        raise
             seen: set[tuple] = set()
             for r in norm:
                 k = content_key(s, r)
@@ -497,19 +557,91 @@ class TrinoRestLake(AdapterBase):
                 fresh.append(r)
         if not fresh:  # nothing new: no commit (same as the other adapters)
             return WriteResult(len(norm), 0, len(norm), False, None)
-        query_id, written = "", 0
+        self._observe_foreign(s, meta)
+        query_id, written, exact = "", 0, True
+        before = 0
         tags = (BATCH_TAG + _digest(idempotency_key, 32),)
-        for sql, args in self._inserts(s, fresh):  # the ledger is written once, after the last
-            res = self._trino.execute(sql, args, client_tags=tags)
-            query_id = res.query_id
-            # the server's own count: a row the NOT EXISTS guard skipped was not written
-            written += (
-                res.update_count
-                if res.update_count is not None
-                else (len(args) - (2 if sql.endswith(" <= ?)") else 0)) // len(s.columns)
-            )
+        while True:  # a statement the engine refuses as too long: halve the cap, cut again
+            written = 0
+            try:
+                for sql, args in self._inserts(
+                    s, fresh
+                ):  # the ledger is written once, after the last
+                    offered = (len(args) - (2 if sql.endswith(" <= ?)") else 0)) // len(s.columns)
+                    res = self._trino.execute(sql, args, client_tags=tags)
+                    query_id = res.query_id
+                    # the server's own count: a row the NOT EXISTS guard skipped was not written
+                    n = res.update_count
+                    if n is None or not 0 <= n <= offered:
+                        log.warning(
+                            "%s: the engine's insert count %r is not within 0..%d rows offered; "
+                            "counting the rows offered (counts_exact=False)",
+                            s.name,
+                            n,
+                            offered,
+                        )
+                        exact, n = False, offered
+                    written += n
+                break
+            except LakeError as exc:
+                if not self._halve_cap(s, exc):
+                    raise
+                # the statements of the failed attempt wrote ``written`` rows (as far as the engine
+                # said); the next attempt cuts the SAME rows again and its guard skips those.  The
+                # totals of the attempts are added, never the attempts' rows, and the result is
+                # inexact: a statement the engine refused may have landed without a reply
+                before, exact = before + written, False
+        written = min(before + written, len(fresh))
         snap_id = self._record(s, query_id, idempotency_key, source, high_water)
-        return WriteResult(len(norm), written, len(norm) - written, False, snap_id)
+        return WriteResult(len(norm), written, len(norm) - written, False, snap_id, exact)
+
+    def _halve_cap(self, s: TableSchema, exc: LakeError) -> bool:
+        """Handle the engine's "query text too long" refusal: its ``query.max-length`` is below
+        ``max_query_length`` (another host, another setting).  Halve the cap for the rest of this
+        process and say so; False when the error is another one or the cap cannot go lower.  A
+        statement is cut again from the same rows: the guard skips what earlier statements stored."""
+        if getattr(exc, "error_name", "") != _QUERY_TOO_LARGE or self.max_query_length <= 1024:
+            return False
+        new = max(1024, self.max_query_length // 2)
+        log.warning(
+            "%s: the engine refused a statement over its query.max-length; max_query_length "
+            "%d -> %d for this process",
+            s.name,
+            self.max_query_length,
+            new,
+        )
+        self.query_cap_reductions.append((self.max_query_length, new))
+        self.max_query_length = new
+        return True
+
+    def _observe_foreign(self, s: TableSchema, meta: Mapping[str, Any]) -> None:
+        """Count (and log) a table whose newest batch came from another host within
+        :data:`FOREIGN_WINDOW_S`.  Observation only: it never refuses, raises or waits."""
+        if self.host is None:
+            return
+        try:
+            ledger = _ledger(meta.get("properties") or {}, exclude="")
+            if not ledger:
+                return
+            last = json.loads(meta["properties"][ledger[-1][1]])
+            other, at = last.get("host"), float(last.get("at"))
+            if (
+                other is None
+                or other == self.host
+                or not 0 <= self._clock() - at < FOREIGN_WINDOW_S
+            ):
+                return
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return
+        self.foreign_batches += 1
+        log.warning(
+            "%s: the newest batch was committed by host %r %d s ago; this writer is %r "
+            "(one writer host per table: a second writer can store duplicates)",
+            s.name,
+            other,
+            int(self._clock() - at),
+            self.host,
+        )
 
     def _inserts(self, s: TableSchema, rows: list[dict[str, Any]]) -> list[tuple[str, list[Any]]]:
         """``rows`` as guarded INSERT statements (``INSERT INTO t (cols) SELECT * FROM (VALUES
@@ -594,7 +726,17 @@ class TrinoRestLake(AdapterBase):
             seq = max((n for n, _ in ledger), default=0) + 1
             props = {
                 key: json.dumps(
-                    {"batch_id": batch_id, "snapshot_id": snap_id, "seq": seq, "source": source},
+                    {
+                        "batch_id": batch_id,
+                        "snapshot_id": snap_id,
+                        "seq": seq,
+                        "source": source,
+                        **(
+                            {}
+                            if self.host is None
+                            else {"host": self.host, "at": int(self._clock())}
+                        ),
+                    },
                     sort_keys=True,
                 )
             }

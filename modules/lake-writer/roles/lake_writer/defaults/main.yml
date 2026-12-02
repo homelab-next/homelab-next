@@ -69,6 +69,29 @@ lake_writer_max_batches: 500
 # one commit carries at most this many rows: a run's staged objects are committed together (one Iceberg
 # snapshot per commit, not one per object)
 lake_writer_max_commit_rows: 25000
+# tables written WITHOUT the content-key lookup (README "Throughput", ADR-0053). Default: none, every
+# table looks the stored keys up before its INSERTs (an exact rows_skipped, and a stored copy is found
+# whatever its time). A table listed here relies on the INSERT's own NOT EXISTS guard, which finds a stored
+# copy only within the statement's own time range (+/- 1 s): list a table ONLY when a re-delivered row
+# has the same time as its first copy (its key is a digest of a record that includes the time) or a
+# duplicate beyond that bound is acceptable, and the table has exactly ONE WRITER HOST (not enforced). A site's overlay lists tables, e.g. [raw_archive].
+lake_writer_dedupe_lookup_off_tables: []
+# the longest query text one INSERT carries, in characters (0: the client's own default, 900000, below
+# the engine's default query.max-length of 1000000). A value over 1000000 needs trino_query_max_length
+# (the trino module, another host) raised above it FIRST and named in
+# lake_writer_query_service_max_length below, or validation refuses it. If the engine still refuses a
+# statement as too long, the writer halves its cap for that run and records it (query_cap_reductions).
+lake_writer_max_query_length: 0
+# the site's acknowledgement of the query service's own query.max-length (trino_query_max_length):
+# 0 = none (the engine default 1000000 is assumed). lake_writer_max_query_length may exceed 1000000 only
+# when this is larger than it. This is a statement the operator makes, not a value the writer reads.
+lake_writer_query_service_max_length: 0
+# a run stops starting objects after this many seconds (0: no budget) and ends cleanly, recorded; keep
+# it well under the unit's TimeoutStartSec (30 min). The next timer run continues.
+lake_writer_max_run_s: 1200
+# the run's progress is recorded (last-run.json, partial) every N committed objects (0: only at the
+# end), so a run the unit's timeout kills still leaves a record and health sees the table moving
+lake_writer_record_every: 10
 # snapshot retention (README, "Snapshot retention"): after a run whose commits all succeeded, snapshots
 # beyond the newest N, or older than H hours, are expired through the catalog (metadata only; main's
 # snapshot is never expired, and a table with a tag or branch is never touched). 0 turns a limit off.

@@ -1574,8 +1574,20 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
         "LakeWriterNeverRan",
+        "LakeWriterRunFailing",
+        "LakeWriterRunKilled",
         "LakeWriterStateNotMeasured",
     ]
+    # a finished failed run held for three timer runs; a killed run (a partial record past twice the budget)
+    failing, killed = by["LakeWriterRunFailing"], by["LakeWriterRunKilled"]
+    assert (
+        failing["expr"]
+        == "hnx_lake_writer_last_run_ok == 0 and hnx_lake_writer_last_run_partial == 0"
+    )
+    assert failing["for"] == "30m" and failing["labels"]["severity"] == "critical"
+    assert "hnx_lake_writer_last_run_partial == 1" in killed["expr"]
+    assert "last_run_age_seconds > 2 * hnx_lake_writer_run_budget_seconds" in killed["expr"]
+    assert "never finished" in killed["annotations"]["summary"]
     # the limit is the writer's own per-table series, so one table's bound never loosens another's
     lag = by["LakeWriterBacklogOld"]["expr"]
     assert "oldest_pending_age_seconds > hnx_lake_writer_oldest_pending_limit_seconds" in lag

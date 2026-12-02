@@ -623,6 +623,26 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the catalog's current metadata file or manifest list is missing from the object store, so reads and commits fail (LL-604: do not write to the table, restore the file or re-register at a surviving metadata file)"
 {% endraw %}
+      # a FINISHED run that failed (an error, every row refused, a refused commit), held for several runs (the timer is 10 minutes)
+      - alert: LakeWriterRunFailing
+        expr: hnx_lake_writer_last_run_ok == 0 and hnx_lake_writer_last_run_partial == 0
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the last writer runs failed for 30 minutes (journalctl -u 'hnx-lake-writer@{{ $labels.table }}'; hnx-lake-writer status)"
+{% endraw %}
+      # a run that was killed mid-way: its last record is still a partial one after twice the run budget
+      - alert: LakeWriterRunKilled
+        expr: hnx_lake_writer_last_run_partial == 1 and hnx_lake_writer_run_budget_seconds > 0 and hnx_lake_writer_last_run_age_seconds > 2 * hnx_lake_writer_run_budget_seconds
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the last writer run never finished (its partial record is older than twice the run budget): killed by the unit timeout or a crash (journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
+{% endraw %}
       # the check itself: could not be made (the object store or the catalog did not answer), or the export stopped running
       - alert: LakeHealthExportBlind
         expr: hnx_lake_writer_measured{check=~"lag|metadata"} == 0 or time() - hnx_lake_writer_export_timestamp_seconds > 3600

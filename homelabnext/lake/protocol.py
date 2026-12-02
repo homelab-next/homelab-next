@@ -42,6 +42,11 @@ class WriteResult:
     rows_skipped: int  # already present (content key) or repeated inside the batch
     replayed: bool  # the idempotency key had already been committed: nothing was touched
     snapshot_id: str | None = None
+    #: False when the engine reported no (or an impossible) INSERT count: ``rows_written`` is then
+    #: the rows offered to the engine (an upper bound; the engine's guard may have skipped some) and
+    #: ``rows_skipped`` only the rows known skipped before the engine (stored per the lookup, or
+    #: repeated inside the batch).  ``rows_written + rows_skipped == rows_in`` holds either way.
+    counts_exact: bool = True
 
 
 @runtime_checkable

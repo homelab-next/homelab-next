@@ -96,6 +96,57 @@ lost checkpoint, the same events under another batch name).
 * A store that cannot read one object fails that object only.
 * Timers are on the calendar (`*-*-* *:0/10:00 UTC`), never an interval (LL-041).
 
+## Throughput and per-run safety (ADR-0053)
+
+* **`lake_writer_dedupe_lookup_off_tables`** (default `[]`: every table keeps its lookup, no change on
+  upgrade). A table not listed first looks up the stored content keys (500 per query, each reading the
+  schema's whole window) and sends only the rest: `rows_skipped` is exact and a stored copy is found
+  whatever its `time`. A listed table makes no lookup; the INSERT's own `NOT EXISTS` guard, bounded to the
+  statement's own time range (+/- 1 s), keeps duplicates out and the counts come from the engine's update
+  count. **List a table only when (1) a re-delivered row has the same `time` as its first copy and (2) the
+  table has one writer.** (1) holds for `raw_archive` events that carry a timestamp (its `uid` is a hash of
+  the whole event, the timestamp included); an event with no timestamp takes the receive time, which the
+  `uid` does not include, so its re-delivery more than a second later is stored twice: accepted for the forensic archive, bounded (one
+  row per re-delivery) and measurable (`count(*) - count(DISTINCT uid)`); the bound is not widened (ADR-0053,
+  decision 3). (2) is a requirement, only observed (next bullet). Replay after a crash at any point adds no row for a listed table under (1) and
+  (2): proof in ADR-0053, tests `tests/lake/test_trino_rest.py`. A site lists `raw_archive` in its overlay:
+  `lake_writer_dedupe_lookup_off_tables: [raw_archive]`.
+* **One writer HOST per table.** This is a requirement, not something the module enforces: the writer's
+  flock (state dir) keeps two runs on one host apart, nothing keeps two hosts apart, and the `INSERT`
+  guard is **not a uniqueness guarantee across writers**. A second writer host can store duplicates in a
+  listed table. One cheap detector: each batch ledger entry records the writer's host name and time (in
+  the commit made anyway), and a run that finds the table's newest batch from another host within the last
+  hour counts it: `foreign_batches` in `last-run.json`, `hnx_lake_writer_foreign_batch_total{table}` in the
+  health export, a warning in the journal. Observation only: nothing is refused or delayed (a replacement
+  host shows one count). Table maintenance (`lake_optimize`, compaction, snapshot expiry) rewrites files
+  and inserts no rows, so it is not a second writer.
+* **Statements and files.** Each INSERT is one Iceberg commit and writes at least one new data file, so
+  the files per object equal the INSERTs per object. At the default 900,000 characters a statement
+  carries about 1.7k raw-archive rows (the per-row `CAST(? AS type)` template is about a third of its
+  text); a 12k-37k row object is 8-22 INSERTs. `lake_writer_max_query_length` (0: 900,000) raises the
+  cap; it must stay **below** the query service's `query.max-length` (`trino_query_max_length` in the trino module,
+  engine default 1,000,000, which that module writes only when changed; another host, so the two are not
+  compared at deploy time). Above 1,000,000 validation requires `lake_writer_query_service_max_length` (your
+  acknowledgement of the raised engine cap) to be larger; raise the engine first. If the engine still refuses
+  a statement as too long, the writer halves its cap for that run, cuts the same rows again and records
+  `query_cap_reductions` in the run record (never blocked forever). At 8,000,000 a 37k row object is
+  about 3 statements. Compaction (the nightly settled-day one, and any hourly hot-table one) is still
+  needed; a larger limit only makes it a smaller job. Raising the limit is untested against a live engine
+  (a very large VALUES list costs the engine parse and plan time): raise it in steps and watch the
+  statement time.
+* **`lake_writer_max_run_s`** (default 1200, at most 1500; the unit's `TimeoutStartSec` is 30 min): a run
+  stops starting objects after this many seconds, commits what it read and ends cleanly; the next timer
+  run continues. **`lake_writer_record_every`** (default 10): the run is recorded as a partial
+  `last-run.json` (`"partial": true`, `at` = latest progress, `ok` = no error **so far**) every N
+  committed objects; the final record replaces it. A finished run's `ok` = no error and not every row
+  refused. The health export therefore reports `hnx_lake_writer_last_run_ok` 1 only for a finished run and
+  `hnx_lake_writer_last_run_partial` 1 for a record that is a run's progress; the alerts `LakeWriterRunFailing`
+  (a finished failed run for 30 minutes) and `LakeWriterRunKilled` (a partial record older than twice
+  `hnx_lake_writer_run_budget_seconds`) read them. On SIGTERM the object in flight is finished, no new one starts,
+  and the run is recorded (`"stopped": "sigterm"`; a time-budget stop is `"stopped": "time-budget"`).
+  A run killed with SIGKILL or by the timeout still leaves its last partial record, so the
+  `hnx_lake_writer_*` health export and the staleness check see progress.
+
 ## Snapshot retention
 
 Every commit is an Iceberg snapshot and nothing removes one, so a table's metadata grows without bound

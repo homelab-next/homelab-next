@@ -113,6 +113,13 @@ argument_specs:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
         default: 9GB
+      trino_query_max_length:
+        type: int
+        description: The longest query text the engine accepts, in characters (query.max-length). The
+          default is the engine's own (1000000) and is not written to the configuration; a client that
+          sends large multi-row INSERTs (the log pipeline's lake writer) needs it raised, and its own
+          limit (lake_writer_max_query_length) must stay below it.
+        default: 1000000
       trino_mem_limit:
         type: str
         description: The container's memory limit, like 20g (at least 2 GB over the heap).
@@ -527,6 +534,13 @@ argument_specs:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
         default: 9GB
+      trino_query_max_length:
+        type: int
+        description: The longest query text the engine accepts, in characters (query.max-length). The
+          default is the engine's own (1000000) and is not written to the configuration; a client that
+          sends large multi-row INSERTs (the log pipeline's lake writer) needs it raised, and its own
+          limit (lake_writer_max_query_length) must stay below it.
+        default: 1000000
       trino_mem_limit:
         type: str
         description: The container's memory limit, like 20g (at least 2 GB over the heap).
@@ -859,6 +873,13 @@ argument_specs:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
         default: 9GB
+      trino_query_max_length:
+        type: int
+        description: The longest query text the engine accepts, in characters (query.max-length). The
+          default is the engine's own (1000000) and is not written to the configuration; a client that
+          sends large multi-row INSERTs (the log pipeline's lake writer) needs it raised, and its own
+          limit (lake_writer_max_query_length) must stay below it.
+        default: 1000000
       trino_mem_limit:
         type: str
         description: The container's memory limit, like 20g (at least 2 GB over the heap).
@@ -1191,6 +1212,13 @@ argument_specs:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
         default: 9GB
+      trino_query_max_length:
+        type: int
+        description: The longest query text the engine accepts, in characters (query.max-length). The
+          default is the engine's own (1000000) and is not written to the configuration; a client that
+          sends large multi-row INSERTs (the log pipeline's lake writer) needs it raised, and its own
+          limit (lake_writer_max_query_length) must stay below it.
+        default: 1000000
       trino_mem_limit:
         type: str
         description: The container's memory limit, like 20g (at least 2 GB over the heap).
@@ -1523,6 +1551,13 @@ argument_specs:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
         default: 9GB
+      trino_query_max_length:
+        type: int
+        description: The longest query text the engine accepts, in characters (query.max-length). The
+          default is the engine's own (1000000) and is not written to the configuration; a client that
+          sends large multi-row INSERTs (the log pipeline's lake writer) needs it raised, and its own
+          limit (lake_writer_max_query_length) must stay below it.
+        default: 1000000
       trino_mem_limit:
         type: str
         description: The container's memory limit, like 20g (at least 2 GB over the heap).
@@ -1859,6 +1894,13 @@ argument_specs:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
         default: 9GB
+      trino_query_max_length:
+        type: int
+        description: The longest query text the engine accepts, in characters (query.max-length). The
+          default is the engine's own (1000000) and is not written to the configuration; a client that
+          sends large multi-row INSERTs (the log pipeline's lake writer) needs it raised, and its own
+          limit (lake_writer_max_query_length) must stay below it.
+        default: 1000000
       trino_mem_limit:
         type: str
         description: The container's memory limit, like 20g (at least 2 GB over the heap).
