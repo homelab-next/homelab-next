@@ -42,7 +42,12 @@ SystemCallArchitectures=native
 # through plain group permission instead: the module's group as a supplementary group, the state
 # tree group-readable (0750 dirs, 0640 last-run records) and ReadOnlyPaths besides.
 SupplementaryGroups={{ lake_writer_group }}
-CapabilityBoundingSet=
+# The export hands its metrics file to the node exporter's user (--owner above: shutil.chown on the temp file), which root can do only
+# with CAP_CHOWN: an EMPTY bounding set made every export fail with `PermissionError: [Errno 1] Operation not permitted` on the .tmp file
+# (2026-12-02, hnx-siem-01: the run exited 1 after reading everything, so no health series was ever published). CAP_CHOWN alone: it
+# reaches no file the unit may not already write (ProtectSystem=strict, ReadWritePaths is the textfile directory only) and gives no read
+# override, so the credentials this unit holds stay as unreadable to a hijacked process as before.
+CapabilityBoundingSet=CAP_CHOWN
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 ReadOnlyPaths={{ lake_writer_state_dir }}

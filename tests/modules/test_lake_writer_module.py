@@ -140,6 +140,24 @@ def test_one_template_unit_and_one_timer_per_table_on_the_calendar_never_an_inte
     assert "ProtectSystem=strict" in service and "CapabilityBoundingSet=\n" in service
 
 
+@pytest.mark.static
+def test_the_health_unit_that_chowns_its_metrics_file_holds_cap_chown_and_nothing_wider():
+    """`--owner` makes the export chown its temp file (shutil.chown), which root can do only with CAP_CHOWN: an empty bounding set
+    failed every health run on hnx-siem-01 (2026-12-02) after the read was done. CAP_CHOWN alone, never a DAC override."""
+    health = (ROLE / "templates" / "lake-writer-health.service.j2").read_text()
+    assert "--owner" in health, "this test guards the unit that chowns its output"
+    assert "\nCapabilityBoundingSet=CAP_CHOWN\n" in health
+    assert "CAP_DAC" not in health.replace("no DAC override", "").replace("DAC override", "")
+    assert (
+        "ProtectSystem=strict" in health
+        and "ReadWritePaths={{ lake_writer_textfile_dir }}" in health
+    )
+    # the writer unit chowns nothing: its set stays empty
+    assert (
+        "\nCapabilityBoundingSet=\n" in (ROLE / "templates" / "lake-writer.service.j2").read_text()
+    )
+
+
 # ----------------------------------------------------------------------------- an overlay
 
 
