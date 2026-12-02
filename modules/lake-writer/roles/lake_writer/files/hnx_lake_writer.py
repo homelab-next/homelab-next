@@ -700,8 +700,8 @@ class Config:
                 "the snapshot retention settings >= 0 (0 turns a limit off)"
             )
         # the lake client's write path: the tables written WITHOUT the content-key lookup (default none:
-        # every table looks its keys up first), the writer identity those tables' single-writer claim
-        # uses, and the longest query text it sends (0: the client's own, below the engine's default
+        # every table looks its keys up first; each listed table must have exactly ONE writer host, see
+        # ADR-0053) and the longest query text it sends (0: the client's own, below the engine's default
         # max length); TRINO_QUERY_MAX_LENGTH is the site's acknowledgement of the engine's own cap
         self.dedupe_lookup_off = tuple(
             t.strip() for t in e.get("HNX_LW_DEDUPE_LOOKUP_OFF_TABLES", "").split(",") if t.strip()
