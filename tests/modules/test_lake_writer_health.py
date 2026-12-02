@@ -526,3 +526,61 @@ def test_a_corrupt_state_file_is_one_unmeasured_table_not_a_crash(store, schemas
     assert m['hnx_lake_writer_state_readable{table="raw_archive"}'] == 0
     assert m['hnx_lake_writer_last_run_ok{table="dns_activity"}'] == 1
     assert bad.read_text() == "{torn"  # left for the operator, not quarantined
+
+
+def test_a_table_that_never_ran_is_exported_as_not_present_not_as_healthy(store, schemas, tmp_path):
+    cfg = lw.Config(env(tmp_path))
+    write_last_run(tmp_path, "dns_activity")  # raw_archive has no record at all
+    for t in ("dns_activity", "raw_archive"):
+        put_files(store, t)
+    cat = FakeCatalog({t: table_doc(t) for t in ("dns_activity", "raw_archive")})
+    out = tmp_path / "w.prom"
+    rc = lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW)
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_last_run_present{table="raw_archive"}'] == 0
+    assert m['hnx_lake_writer_last_run_present{table="dns_activity"}'] == 1
+    assert 'hnx_lake_writer_last_run_ok{table="raw_archive"}' not in m
+    # missing is not unreadable: the state check itself was made
+    assert m['hnx_lake_writer_measured{check="state"}'] == 1 and rc == lw.EXIT_OK
+
+
+def test_an_old_runtime_without_read_only_state_is_a_loud_not_measured_never_a_traceback(
+    store, schemas, tmp_path, monkeypatch, capsys
+):
+    cfg = lw.Config(env(tmp_path))
+    for t in ("dns_activity", "raw_archive"):
+        write_last_run(tmp_path, t)
+        put_files(store, t)
+    real = lw.StateStore
+
+    class Old:
+        def __init__(self, path, **kw):
+            if "read_only" in kw:
+                raise TypeError("__init__() got an unexpected keyword argument 'read_only'")
+            self._s = real(path, **kw)
+
+    monkeypatch.setattr(lw, "StateStore", Old)
+    cat = FakeCatalog({t: table_doc(t) for t in ("dns_activity", "raw_archive")})
+    out = tmp_path / "w.prom"
+    rc = lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW)
+    assert rc == lw.EXIT_FAILED
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_measured{check="runtime"}'] == 0
+    assert m['hnx_lake_writer_measured{check="state"}'] == 0
+    assert (
+        m['hnx_lake_writer_measured{check="lag"}'] == 1
+    )  # backlog age and metadata still measured
+    assert "runtime too old" in capsys.readouterr().err
+    with pytest.raises(
+        lw.RuntimeTooOld
+    ):  # the plain status command refuses, loudly, with its own type
+        lw.status(
+            store,
+            schemas,
+            ["raw_archive"],
+            bucket=BUCKET,
+            prefix=PREFIX,
+            state_dir=cfg.state_dir,
+            max_pending=0,
+            max_age_s=0,
+        )

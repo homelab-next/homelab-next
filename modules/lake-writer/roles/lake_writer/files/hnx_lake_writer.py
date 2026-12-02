@@ -257,11 +257,30 @@ def rejected_keys(store, bucket, prefix, table):
     return list_keys(store, bucket, f"{prefix}{table}/{REJECTED}/")
 
 
+class RuntimeTooOld(Exception):
+    """The homelab-next runtime release predates what this script needs (a read-only StateStore)."""
+
+
+#: the state tree is group-readable by the module's group (the health unit joins it as a supplementary
+#: group, with no capability): the table directory 0750, the last-run record 0640. Nothing else is opened up.
+STATE_DIR_MODE = 0o750
+LAST_RUN_MODE = 0o640
+
+
 def last_run(state_dir, table):
     """The table's last-run record, or None; reads only: no lock sidecar, no directory, no
     quarantine (the health unit has read access to the state and nothing else)."""
     path = Path(state_dir) / table / "last-run.json"
-    return StateStore(path, read_only=True).get("last") if path.is_file() else None
+    if not path.is_file():
+        return None
+    try:
+        store = StateStore(path, read_only=True)
+    except TypeError as exc:  # an older runtime release: no read_only mode
+        raise RuntimeTooOld(
+            f"runtime too old: StateStore has no read_only mode ({_cut(str(exc), 120)}); "
+            "apply the runtime release before the module"
+        ) from exc
+    return store.get("last")
 
 
 #: the write hour the log pipeline puts in every staged key (:data:`STAGING_LAYOUT`)
@@ -499,9 +518,15 @@ class Writer:
         )
         if res["error"] is None and res["commits"]:
             self._expire(res)
-        self.dir.mkdir(parents=True, exist_ok=True)
+        self._ensure_dir()
         self.record.put("last", res)
+        # put() keeps an existing file's mode: open the record to the group the health export joins
+        os.chmod(self.dir / "last-run.json", LAST_RUN_MODE)
         return res
+
+    def _ensure_dir(self):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.dir, STATE_DIR_MODE)  # heals a 0700 dir from before the group-read layout
 
     def _flush(self, group, rows, res):
         """Commit one group; False when the lake refused it (the objects stay staged and the
@@ -521,7 +546,7 @@ class Writer:
 def run_table(lake, store, schema, **kw):
     """:meth:`Writer.run` under the table's own lock; None when another run holds it."""
     w = Writer(lake, store, schema, **kw)
-    w.dir.mkdir(parents=True, exist_ok=True)
+    w._ensure_dir()
     try:
         with file_lock(w.dir / "lock", timeout=0):
             return w.run()
@@ -562,6 +587,10 @@ def status(
         unreadable = None
         try:
             last = last_run(state_dir, t)
+        except RuntimeTooOld as exc:
+            if not tolerate_unreadable_state:
+                raise
+            last, unreadable = None, str(exc)
         except (OSError, StateError) as exc:
             if not tolerate_unreadable_state:
                 raise
@@ -896,8 +925,12 @@ def render_metrics(tables, lag, meta, now):
     L.append(f'hnx_lake_writer_measured{{check="metadata"}} {1 if meta is not None else 0}')
     # the per-table state (last run) is its own check: one unreadable table makes it 0 and only that
     # table loses its last_run_ok series; every other metric is still exported
-    state_ok = lag is not None and not any("state_unreadable" in r for r in lag.values())
+    reasons = [r["state_unreadable"] for r in (lag or {}).values() if "state_unreadable" in r]
+    state_ok = lag is not None and not reasons
     L.append(f'hnx_lake_writer_measured{{check="state"}} {1 if state_ok else 0}')
+    # the runtime release is too old to read the state read-only: its own check, its own alert text
+    runtime_ok = not any(x.startswith("runtime too old") for x in reasons)
+    L.append(f'hnx_lake_writer_measured{{check="runtime"}} {1 if runtime_ok else 0}')
     fam("hnx_lake_writer_export_timestamp_seconds", "unix time of the last export run")
     L.append(f"hnx_lake_writer_export_timestamp_seconds {int(now.timestamp())}")
     if lag is not None:
@@ -915,6 +948,10 @@ def render_metrics(tables, lag, meta, now):
             "staged objects whose key carries no write hour",
         )
         fam("hnx_lake_writer_last_run_ok", "1 when the table's last run succeeded")
+        fam(
+            "hnx_lake_writer_last_run_present",
+            "1 when the table has a last-run record, 0 when it has never run (absent when its state is unreadable)",
+        )
         fam(
             "hnx_lake_writer_state_readable",
             "0 when the table's state could not be read (its last_run_ok is then absent)",
@@ -938,6 +975,10 @@ def render_metrics(tables, lag, meta, now):
                 L.append(f"hnx_lake_writer_state_readable{{{lab}}} 0")
             else:
                 L.append(f"hnx_lake_writer_state_readable{{{lab}}} 1")
+            if "state_unreadable" not in r:
+                L.append(
+                    f"hnx_lake_writer_last_run_present{{{lab}}} {1 if last is not None else 0}"
+                )
             if last is not None:
                 L.append(f"hnx_lake_writer_last_run_ok{{{lab}}} {1 if last.get('ok') else 0}")
     if meta is not None:

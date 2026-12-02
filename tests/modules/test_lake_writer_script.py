@@ -1107,3 +1107,28 @@ def test_an_unreadable_object_in_a_group_stays_staged_and_commits_alone_next_run
     assert staged(store) == [f"{PREFIX}dns_activity/b2.jsonl"]
     res = make(spy, store, schemas, tmp_path).run()
     assert res["ok"] and spy.commits[1][0] == f"{PREFIX}dns_activity/b2.jsonl" and count(lake) == 3
+
+
+def test_a_run_opens_the_tables_state_to_the_group_and_heals_an_old_private_tree(
+    lake, store, schemas, tmp_path
+):
+    """The health unit reads the state through the module's group with no capability: after a run the
+    table dir is 0750 and last-run.json 0640 (a 0700/0600 tree from before is healed), never 'other'."""
+    import os
+
+    d = tmp_path / "state" / "dns_activity"
+    d.mkdir(parents=True)
+    os.chmod(d, 0o700)
+    for _ in range(2):  # the second run replaces an existing record: put() keeps the old mode
+        lw.run_table(
+            lake,
+            store,
+            schemas["dns_activity"],
+            namespace="soc",
+            bucket=BUCKET,
+            prefix=PREFIX,
+            state_dir=tmp_path / "state",
+        )
+        assert d.stat().st_mode & 0o777 == 0o750
+        assert (d / "last-run.json").stat().st_mode & 0o777 == 0o640
+        os.chmod(d / "last-run.json", 0o600)

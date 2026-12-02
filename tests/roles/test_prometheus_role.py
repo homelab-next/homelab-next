@@ -1572,6 +1572,8 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
         "LakeHealthExportBlind",
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
+        "LakeWriterNeverRan",
+        "LakeWriterStateNotMeasured",
     ]
     # the limit is the writer's own per-table series, so one table's bound never loosens another's
     lag = by["LakeWriterBacklogOld"]["expr"]
@@ -1579,7 +1581,11 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
     assert by["LakeWriterBacklogOld"]["labels"]["severity"] == "critical"
     assert by["LakeTableMetadataBroken"]["expr"] == "hnx_lake_table_metadata_ok == 0"
     # "could not measure" is its own alert, never a pass
-    assert "hnx_lake_writer_measured == 0" in by["LakeHealthExportBlind"]["expr"]
+    # ... and the state check has its own alert, so one unreadable table does not read "lake unanswered"
+    assert 'measured{check=~"lag|metadata"} == 0' in by["LakeHealthExportBlind"]["expr"]
+    assert 'measured{check=~"state|runtime"} == 0' in by["LakeWriterStateNotMeasured"]["expr"]
+    assert "state" in by["LakeWriterStateNotMeasured"]["annotations"]["summary"]
+    assert "last_run_present == 0" in by["LakeWriterNeverRan"]["expr"]
     assert "export_timestamp_seconds > 3600" in by["LakeHealthExportBlind"]["expr"]
     assert all("{{ $labels.instance }}" in x["annotations"]["summary"] for x in by.values())
 

@@ -155,7 +155,7 @@ def test_main_installs_the_writer_with_no_secret_in_any_world_readable_file(tmp_
     timer = (tmp_path / "units" / "hnx-writer@.timer").read_text()
     assert "OnCalendar=*-*-* *:0/10:00 UTC" in timer and "Unit=hnx-writer@%i.service" in timer
     assert "OnBootSec=" not in timer and "OnUnitActiveSec=" not in timer
-    assert oct((tmp_path / "data" / "state").stat().st_mode & 0o777) == "0o700"
+    assert oct((tmp_path / "data" / "state").stat().st_mode & 0o777) == "0o750"  # group-readable
     assert (
         "HNX_LW_MAX_OLDEST_AGE_S=21600" in env and "OVERRIDES" not in env
     )  # the 6 h default, no table override
@@ -165,11 +165,12 @@ def test_main_installs_the_writer_with_no_secret_in_any_world_readable_file(tmp_
     assert f"ReadWritePaths={tmp_path}/textfile" in health and "ReadOnlyPaths=" in health
     # root with an EMPTY bounding set has no DAC override and could not read the writer user's 0700/0600
     # state (the health unit failed every run on that); only the read override is kept, state read-only
-    assert "\nCapabilityBoundingSet=CAP_DAC_READ_SEARCH\n" in health
-    assert not any(w in health for w in ("CAP_DAC_OVERRIDE", "CAP_CHOWN", "CAP_FOWNER"))
+    # NO capability at all (the unit holds the lake credentials): the state is read by group permission
+    assert "\nCapabilityBoundingSet=\n" in health and "=CAP_" not in health
+    assert f"\nSupplementaryGroups={GROUP}\n" in health
     assert f"ReadOnlyPaths={tmp_path}/data/state\n" in health and "\nUser=" not in health
     assert "\nCapabilityBoundingSet=\n" in service  # the writer keeps none: it owns its state
-    assert oct((tmp_path / "data" / "state").stat().st_mode & 0o777) == "0o700"
+    assert oct((tmp_path / "data" / "state").stat().st_mode & 0o777) == "0o750"
     htimer = (tmp_path / "units" / "hnx-writer-health.timer").read_text()
     assert "OnCalendar=*-*-* *:0/15:00 UTC" in htimer and "OnBootSec=" not in htimer
     assert oct((tmp_path / "textfile").stat().st_mode & 0o777) == "0o755"
