@@ -436,6 +436,27 @@ def test_a_partial_record_exports_not_ok_and_partial_and_a_finished_run_ok(
     assert m['hnx_lake_writer_last_run_partial{table="dns_activity"}'] == 1
     assert m['hnx_lake_writer_last_run_ok{table="raw_archive"}'] == 1
     assert m['hnx_lake_writer_last_run_partial{table="raw_archive"}'] == 0
+    # the alert inputs: the record's age, the run budget (0: none) and the foreign-batch count
+    assert m['hnx_lake_writer_last_run_age_seconds{table="dns_activity"}'] == 0
+    assert m['hnx_lake_writer_run_budget_seconds{table="dns_activity"}'] == 0
+    assert m['hnx_lake_writer_foreign_batch_total{table="dns_activity"}'] == 0
+
+
+def test_export_carries_the_budget_the_age_and_the_foreign_batches(store, schemas, tmp_path):
+    cfg = lw.Config(env(tmp_path, HNX_LW_MAX_RUN_S="1200"))
+    d = tmp_path / "state" / "dns_activity"
+    d.mkdir(parents=True)
+    old = (NOW - timedelta(seconds=3000)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lw.StateStore(d / "last-run.json").put(
+        "last", {"ok": True, "at": old, "partial": True, "foreign_batches": 2}
+    )
+    out = tmp_path / "textfile" / "lake_writer.prom"
+    out.parent.mkdir()
+    lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=None, now=NOW)
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_last_run_age_seconds{table="dns_activity"}'] == 3000
+    assert m['hnx_lake_writer_run_budget_seconds{table="dns_activity"}'] == 1200
+    assert m['hnx_lake_writer_foreign_batch_total{table="dns_activity"}'] == 2
 
 
 def test_status_names_a_stale_partial_record_as_an_unfinished_run(store, tmp_path):

@@ -230,7 +230,6 @@ Adapters raise these (never a bare product exception); a check that expects a re
 | `CheckpointError` | `LakeError` |  |  |
 | `EndpointNotConfigured` | `LakeError` | No endpoint is configured for a capability. There is deliberately no default to fall back to. |  |
 | `BatchSourceMismatch` | `LakeError` | A batch id already committed by another source: replaying it would report that source's commit as this one's and write nothing, so the write is refused instead. |  |
-| `WriterConflict` | `LakeError` | Another writer holds the table's writer claim (a recent commit by a different writer identity): a table whose writes rely on the INSERT's own guard has exactly one writer, so the write is refused instead of risking a duplicate from two guards that cannot see each other. |  |
 
 ### JSON Schemas
 
@@ -296,7 +295,7 @@ Each is a deliberately broken fake (`hnx conform run lake-catalog --target broke
 Target-file factories for the lake capabilities on real products.
 
 - Target file: [`compose/lab-in-a-box/targets/lake-catalog.yml`](../../compose/lab-in-a-box/targets/lake-catalog.yml) (target `lab-in-a-box`)
-- Factory: `make_lake(*, namespace: str='auto', trino_catalog: str='iceberg', schemas: Any=None, ensure: bool=True, evolve_additive: bool=False, max_query_length: int | None=None, dedupe_lookup_off: Any=(), writer_id: str | None=None, writer_lease_s: int | None=None, **clients: Any) -> TrinoRestLake`
+- Factory: `make_lake(*, namespace: str='auto', trino_catalog: str='iceberg', schemas: Any=None, ensure: bool=True, evolve_additive: bool=False, max_query_length: int | None=None, dedupe_lookup_off: Any=(), host: str | None=None, **clients: Any) -> TrinoRestLake`
 - Config in the target: `{domain: example.internal, namespace: auto, trino_catalog: iceberg}`
 
 <details><summary>Full adapter notes</summary>
@@ -368,7 +367,7 @@ Depended on by: [lake-query](../systems/lake-query.md) ([[systems/lake-query|lak
    def make(**config) -> LakeClient: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.lake:make_lake` is `make_lake(*, namespace: str='auto', trino_catalog: str='iceberg', schemas: Any=None, ensure: bool=True, evolve_additive: bool=False, max_query_length: int | None=None, dedupe_lookup_off: Any=(), writer_id: str | None=None, writer_lease_s: int | None=None, **clients: Any) -> TrinoRestLake`.
+   The factory this repository ships: `homelabnext.conform.adapters.lake:make_lake` is `make_lake(*, namespace: str='auto', trino_catalog: str='iceberg', schemas: Any=None, ensure: bool=True, evolve_additive: bool=False, max_query_length: int | None=None, dedupe_lookup_off: Any=(), host: str | None=None, **clients: Any) -> TrinoRestLake`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
 

@@ -43,27 +43,32 @@ The lookups only supplied the exact `rows_skipped` figure.
    `time` is the event's own timestamp (`ocsf.event_time`: the Wazuh `timestamp`, a CEF `rt`, a sensor
    `timestamp` or `ts`). The timestamp is part of the event, so it is part of the seed: the same `uid` has the
    same `time` for every event that has a timestamp, and the syslog path stamps its receive time into the
-   event before the seed is built (`sidecar._parse`), so that is covered too. **The exception:** an event
-   with no parseable timestamp takes the receive time as `time` (`parse_time`'s fallback), which the seed
-   does not contain, so its re-delivery has the same `uid` and a new `time`. For those events a listed
-   table stores the copy twice if the re-delivery is more than one second later, where the lookup (bounded to
-   the schema's 48 h `dedupe_window_hours`) would have found it within 48 h. That is a duplicate, never a
-   loss, only for timestamp-less events re-delivered after a staged-object replay that outlived the ledger,
-   and the cost the operator accepts for a writer that keeps up (a backlog that cannot drain stores nothing).
-   `raw_archive` already accepted double storage beyond 48 h (`test_raw_archive_dedupe_window`).
-4. **The guard is not a uniqueness guarantee across writers.** Two writers' statements each evaluate `NOT
-   EXISTS` on the snapshot they read and both can append; the writer's flock is local to its state
-   directory. The module therefore makes a second writer *detectable* on a listed table: every commit
-   records `hnx.writer` (the writer id, default the host's name, and the commit time) in the table's
-   properties through the same REST commit as the batch ledger, and a write by another id within
-   `lake_writer_writer_lease_s` (3600 s) of that time is refused (`WriterConflict`, not retried, the run
-   fails, the staged objects stay). After the lease another id takes over, so a moved writer needs no
-   manual step. It is detection, not exclusion: the check and the claim are two steps (two writers
-   starting at the same moment, or inside one metadata round trip, are not caught), and a writer that does
-   not set an id (a manual tool, an older release) claims and checks nothing. A table that keeps its
-   lookup has the same exposure to concurrent writers as before this change and is not claimed.
-   `hnx-lake` maintenance (`lake_optimize`, compaction, snapshot expiry) rewrites files and inserts no rows:
-   it is not a second writer, takes no claim and is not refused by one.
+   event before the seed is built (`sidecar._parse`), so that is covered too. **The exception, accepted:**
+   an event with no parseable timestamp (also the sidecar's unparsed-event fallback) takes the receive time
+   as `time` (`parse_time`'s fallback), which the seed does not contain. Delivered again, whether by a
+   staged-object replay or by a source that re-sends the event and is remapped with a new receive time, it has the
+   same `uid` and a new `time`; if that is more than one second later the bounded guard does not see the
+   stored copy and a listed table stores it twice. `raw_archive` is a forensic archive and a duplicate
+   row of a timestamp-less event is accepted: it is bounded (one extra row per re-delivery, never a loss),
+   and measurable (`count(*) - count(DISTINCT uid)` over a window). The time bound is NOT widened to
+   catch it: the bound is what lets the engine read only the statements' own day partitions, and
+   widening it brings back the full-window read this change removes. Pinned by
+   `test_a_timestampless_event_redelivered_later_is_stored_twice_without_the_lookup`. A table that cannot
+   accept such a duplicate stays off the list. `raw_archive` already accepted double storage beyond 48 h
+   (`test_raw_archive_dedupe_window`).
+4. **One writer host per table is a requirement; the guard is not a uniqueness guarantee across
+   writers.** Two writers' statements each evaluate `NOT EXISTS` on the snapshot they read and both can
+   append. The writer's flock (in its state directory) keeps two runs on one host apart; nothing keeps two
+   hosts apart, and a lease or claim written after the INSERTs would only be detection after the fact (and
+   could refuse a legitimate replacement host), so none is built. For a listed table a second writer
+   host can store duplicates. The one detector is observational and cannot stall a run: each batch ledger
+   entry records the writer's host name and the commit time (in the REST commit that is made anyway, no
+   extra commit), and a write that finds the table's newest entry committed by another host within the last
+   hour counts it (`foreign_batches` in the run record, `hnx_lake_writer_foreign_batch_total` in the
+   health export) and logs a warning. It never refuses or raises. A replacement host or a renamed host
+   shows one such count; two hosts alternating show a steady count. `hnx-lake` maintenance
+   (`lake_optimize`, compaction, snapshot expiry) rewrites files and inserts no rows: it is not a
+   second writer.
 5. **The query cap.** `lake_writer_max_query_length` (default 0: the client's 900,000) lets a site send
    fewer, larger statements. It must stay below the query service's `query.max-length`
    (`trino_query_max_length` of the trino module, default 1,000,000), which lives on another host and
@@ -79,7 +84,8 @@ The lookups only supplied the exact `rows_skipped` figure.
    statement not run and with it run and its reply lost).
 7. **Counts.** A returned update count outside 0..rows offered, or none, is clamped to the rows offered,
    logged, and the `WriteResult` carries `counts_exact=False` (new field, default true); the writer's run
-   record carries `counts_exact`. `rows_written + rows_skipped == rows_in` holds either way (the
+   record carries `counts_exact`. After a cap-halving retry the totals of the attempts are added, capped at
+   the rows sent, and the result is inexact (a refused statement may have landed without a reply). `rows_written + rows_skipped == rows_in` holds either way (the
    backfill's sum check), and `rows_skipped` is then only the rows known skipped before the engine.
 8. **Run safety.** A run stops starting objects after `lake_writer_max_run_s` (default 1200 s, at most
    1500, under the unit's 30 minute `TimeoutStartSec`), records its progress as a partial last run every
@@ -87,10 +93,14 @@ The lookups only supplied the exact `rows_skipped` figure.
    records. `ok` is defined: a *finished* run's `ok` means no error and not every row refused; a partial
    record's `ok` means only "no error so far". The health export says so: `hnx_lake_writer_last_run_ok` is
    1 only for a finished, error-free run, and `hnx_lake_writer_last_run_partial` is 1 for a record that
-   is a run's progress.
+   is a run's progress. Two alerts read them: `LakeWriterRunFailing` (a finished failed run for 30 minutes)
+   and `LakeWriterRunKilled` (a partial record older than twice `hnx_lake_writer_run_budget_seconds`).
+   A run killed before its first progress record (or with `lake_writer_record_every` 0) leaves the previous
+   record in place; the backlog-age alert is what catches that.
 9. **The overlay lists tables; this branch sets nothing for a site.** The module default is no table, so a
    site changes nothing on upgrade. The site's overlay (`group_vars` of the guest that runs the
-   lake-writer, which must include `raw_archive` in `lake_writer_tables`) carries exactly:
+   lake-writer, which must include `raw_archive` in `lake_writer_tables`; the script refuses a table
+   outside its configured tables as the role does) carries exactly:
 
    ```yaml
    lake_writer_dedupe_lookup_off_tables:
@@ -113,9 +123,9 @@ are cut again, possibly at other boundaries. **Assume a re-sent row has the same
 bound containing r's own time (the bound is built from its rows), and the stored copy has that same time,
 so its guard finds the copy and skips r. A row not stored is appended once, because a statement's rows are
 distinct (the batch is deduped in memory) and no two statements of a replay carry the same key.
-Therefore, under the assumption and one writer, the table holds each row exactly once whatever the
+Therefore, under the assumption and one writer host, the table holds each row exactly once whatever the
 crash point and the boundaries. Without the same-time assumption (a stable key, a changed time) or with
-two writers, the proof does not hold, and the decisions above say what is detected and what is not.
+two writer hosts, the proof does not hold, and the decisions above say what is accepted and what is observed.
 
 ## Consequences
 

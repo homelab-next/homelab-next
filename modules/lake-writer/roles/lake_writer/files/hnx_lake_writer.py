@@ -76,7 +76,6 @@ from homelabnext.lake.errors import (
     RowRejected,
     SchemaMismatch,
     UnknownTable,
-    WriterConflict,
 )
 from homelabnext.lake.rows import row_from_event
 from homelabnext.lake.tables import load_schemas
@@ -421,7 +420,6 @@ class Writer:
                 BatchSourceMismatch,
                 UnknownTable,
                 CheckpointError,
-                WriterConflict,
             ):
                 raise
             except LakeError as exc:  # a commit conflict or a lake that is away: replay-safe
@@ -542,6 +540,11 @@ class Writer:
                 self._flush(group, rows, res)
         except LakeError as exc:
             res["error"] = _cut(f"{type(exc).__name__}: {exc}", 400)
+        foreign = getattr(self.lake, "foreign_batches", 0)
+        if (
+            foreign
+        ):  # another host committed this table's newest batch within the hour (observation only)
+            res["foreign_batches"] = foreign
         cut = getattr(self.lake, "query_cap_reductions", None)
         if cut:  # the engine refused a statement as too long: the cap was halved for this run
             res["query_cap_reductions"] = [list(c) for c in cut]
@@ -703,14 +706,12 @@ class Config:
         self.dedupe_lookup_off = tuple(
             t.strip() for t in e.get("HNX_LW_DEDUPE_LOOKUP_OFF_TABLES", "").split(",") if t.strip()
         )
-        self.writer_id = e.get("HNX_LW_WRITER_ID", "").strip() or socket.gethostname()
-        self.writer_lease_s = int(e.get("HNX_LW_WRITER_LEASE_S", "3600"))
+        # recorded in each batch ledger entry, so a second writer host is observed (never refused)
+        self.host = socket.gethostname()
         self.max_query_length = int(e.get("HNX_LW_MAX_QUERY_LENGTH", "0"))
         self.query_service_max_length = int(e.get("HNX_LW_QUERY_SERVICE_MAX_LENGTH", "0"))
-        if self.writer_lease_s < 1 or self.query_service_max_length < 0:
-            raise Refused(
-                "HNX_LW_WRITER_LEASE_S must be >= 1, HNX_LW_QUERY_SERVICE_MAX_LENGTH >= 0"
-            )
+        if self.query_service_max_length < 0:
+            raise Refused("HNX_LW_QUERY_SERVICE_MAX_LENGTH must be >= 0")
         if self.max_query_length > ENGINE_DEFAULT_QUERY_LENGTH and (
             self.max_query_length >= self.query_service_max_length
         ):
@@ -752,9 +753,11 @@ def open_lake(cfg, schemas, *, ensure):
     the writer's account. ``ensure`` creates the namespace and any missing table (and refuses one
     that differs); without it nothing is created or altered."""
     require_namespace(cfg.namespace)
-    unknown = [t for t in cfg.dedupe_lookup_off if t not in schemas]
-    if unknown:
-        raise Refused(f"HNX_LW_DEDUPE_LOOKUP_OFF_TABLES names no known table: {unknown}")
+    unknown = [t for t in cfg.dedupe_lookup_off if t not in cfg.tables]
+    if unknown:  # the same rule as the role: only a table this instance writes
+        raise Refused(
+            f"HNX_LW_DEDUPE_LOOKUP_OFF_TABLES names a table not in HNX_LW_TABLES: {unknown}"
+        )
     from homelabnext.conform.adapters.lake import make_lake
 
     lake = make_lake(
@@ -771,8 +774,7 @@ def open_lake(cfg, schemas, *, ensure):
         ca_file=cfg.ca_file,
         catalog_max_bytes=cfg.catalog_max_bytes,
         dedupe_lookup_off=cfg.dedupe_lookup_off,
-        writer_id=cfg.writer_id,
-        writer_lease_s=cfg.writer_lease_s,
+        host=cfg.host,
         max_query_length=cfg.max_query_length or None,
     )
     require_namespace(lake_namespace(lake))
@@ -985,7 +987,7 @@ def _label(v):
     return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
 
-def render_metrics(tables, lag, meta, now):
+def render_metrics(tables, lag, meta, now, run_budget_s=0):
     """The Prometheus text of a run. ``lag`` is :func:`status`'s ``tables`` (or None when the object
     store could not be asked) and ``meta`` :func:`metadata_report`'s (or None); a measurement that
     could not be made is ``*_measured 0`` and exports NO value for its series, so no rule reads a
@@ -1023,6 +1025,18 @@ def render_metrics(tables, lag, meta, now):
             "1 when the table's last run finished without an error; 0 for a failed run and for a partial record (a run that has not finished)",
         )
         fam(
+            "hnx_lake_writer_last_run_age_seconds",
+            "seconds since the table's last run record was written (a partial record: its latest progress)",
+        )
+        fam(
+            "hnx_lake_writer_run_budget_seconds",
+            "the run time budget (lake_writer_max_run_s; 0: none): a partial record older than twice this is a killed run",
+        )
+        fam(
+            "hnx_lake_writer_foreign_batch_total",
+            "batches the last run found newly committed by another host (one writer host per table); observation only",
+        )
+        fam(
             "hnx_lake_writer_last_run_partial",
             "1 when the table's last record is a run's progress (the run was killed or is still running), 0 for a finished run",
         )
@@ -1047,6 +1061,17 @@ def render_metrics(tables, lag, meta, now):
                     f"hnx_lake_writer_last_run_ok{{{lab}}} {1 if last.get('ok') and not partial else 0}"
                 )
                 L.append(f"hnx_lake_writer_last_run_partial{{{lab}}} {1 if partial else 0}")
+                try:
+                    at = datetime.strptime(last["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+                    L.append(
+                        f"hnx_lake_writer_last_run_age_seconds{{{lab}}} {max(0, int((now - at).total_seconds()))}"
+                    )
+                except (KeyError, ValueError, TypeError):
+                    pass  # no readable time: no age series, never an invented one
+                L.append(f"hnx_lake_writer_run_budget_seconds{{{lab}}} {int(run_budget_s)}")
+                L.append(
+                    f"hnx_lake_writer_foreign_batch_total{{{lab}}} {int(last.get('foreign_batches') or 0)}"
+                )
     if meta is not None:
         fam(
             "hnx_lake_table_metadata_ok",
@@ -1095,7 +1120,7 @@ def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None, ow
                 f"lake-writer: metadata not measured: {type(exc).__name__}: {_cut(str(exc), 200)}",
                 file=sys.stderr,
             )
-    text = render_metrics(tables, lag, meta, now)
+    text = render_metrics(tables, lag, meta, now, cfg.max_run_s)
     dest = Path(out)
     tmp = dest.with_name(dest.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")

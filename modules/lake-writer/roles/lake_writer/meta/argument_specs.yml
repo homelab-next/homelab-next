@@ -159,15 +159,6 @@ argument_specs:
           keys up. List a table only when a re-delivered row has the same time as its first copy and the
           table has one writer.
         default: []
-      lake_writer_writer_id:
-        type: str
-        description: The writer identity claimed on the tables listed above (recorded with the commit time);
-          a write by another identity within the lease is refused. Empty - this host's name.
-        default: ""
-      lake_writer_writer_lease_s:
-        type: int
-        description: Seconds a writer claim holds after the last commit; after that another writer takes over.
-        default: 3600
       lake_writer_max_query_length:
         type: int
         description: The longest query text one INSERT carries, in characters; 0 - the client's own

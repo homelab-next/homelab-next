@@ -189,8 +189,7 @@ def make_lake(
     evolve_additive: bool = False,
     max_query_length: int | None = None,
     dedupe_lookup_off: Any = (),
-    writer_id: str | None = None,
-    writer_lease_s: int | None = None,
+    host: str | None = None,
     **clients: Any,
 ) -> TrinoRestLake:
     """The lake of the registry's ``lake-query`` and ``lake-catalog`` endpoints: ``clients`` are
@@ -202,8 +201,8 @@ def make_lake(
     ``evolve_additive`` (with ``ensure``) adds the pinned optional columns an existing table lacks,
     and nothing else (a writer of its own fresh tables, never an imported one).
     ``max_query_length`` (default: the adapter's, below the engine's default ``query.max-length``),
-    ``dedupe_lookup_off`` (tables written without the key lookup), ``writer_id`` and ``writer_lease_s``
-    (the single-writer claim of those tables) are the write path's knobs (``TrinoRestLake``)."""
+    ``dedupe_lookup_off`` (tables written without the key lookup) and ``host`` (recorded in each batch
+    ledger entry, to observe a second writer) are the write path's knobs (``TrinoRestLake``)."""
     engine, catalog = make_clients(**clients)
     ns = f"hnx_conform_{run_token()}" if namespace == "auto" else namespace
     return TrinoRestLake(
@@ -215,7 +214,6 @@ def make_lake(
         ensure=ensure,
         evolve_additive=evolve_additive,
         dedupe_lookup_off=dedupe_lookup_off,
-        writer_id=writer_id,
-        **({} if writer_lease_s is None else {"writer_lease_s": writer_lease_s}),
+        host=host,
         **({} if max_query_length is None else {"max_query_length": max_query_length}),
     )

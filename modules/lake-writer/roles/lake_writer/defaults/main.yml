@@ -73,15 +73,9 @@ lake_writer_max_commit_rows: 25000
 # table looks the stored keys up before its INSERTs (an exact rows_skipped, and a stored copy is found
 # whatever its time). A table listed here relies on the INSERT's own NOT EXISTS guard, which finds a stored
 # copy only within the statement's own time range (+/- 1 s): list a table ONLY when a re-delivered row
-# always has the same time as its first copy (its key is a digest of a record that includes the time) and
-# the table has exactly one writer. A site's overlay lists tables, e.g. [raw_archive].
+# has the same time as its first copy (its key is a digest of a record that includes the time) or a
+# duplicate beyond that bound is acceptable, and the table has exactly ONE WRITER HOST (not enforced). A site's overlay lists tables, e.g. [raw_archive].
 lake_writer_dedupe_lookup_off_tables: []
-# the writer identity recorded (hnx.writer, with the commit time) on every table listed above: a write by
-# another identity within the lease below is refused, so a second writer is detected, not silently
-# tolerated. "" = this host's name.
-lake_writer_writer_id: ""
-# seconds a writer claim holds after the last commit; after it another writer id takes the table over
-lake_writer_writer_lease_s: 3600
 # the longest query text one INSERT carries, in characters (0: the client's own default, 900000, below
 # the engine's default query.max-length of 1000000). A value over 1000000 needs trino_query_max_length
 # (the trino module, another host) raised above it FIRST and named in

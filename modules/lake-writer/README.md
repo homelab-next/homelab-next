@@ -106,20 +106,20 @@ lost checkpoint, the same events under another batch name).
   count. **List a table only when (1) a re-delivered row has the same `time` as its first copy and (2) the
   table has one writer.** (1) holds for `raw_archive` events that carry a timestamp (its `uid` is a hash of
   the whole event, the timestamp included); an event with no timestamp takes the receive time, which the
-  `uid` does not include, so its late re-delivery is stored twice (ADR-0053, decision 3). (2) is detected,
-  not enforced (next bullet). Replay after a crash at any point adds no row for a listed table under (1) and
+  `uid` does not include, so its re-delivery more than a second later is stored twice: accepted for the forensic archive, bounded (one
+  row per re-delivery) and measurable (`count(*) - count(DISTINCT uid)`); the bound is not widened (ADR-0053,
+  decision 3). (2) is a requirement, only observed (next bullet). Replay after a crash at any point adds no row for a listed table under (1) and
   (2): proof in ADR-0053, tests `tests/lake/test_trino_rest.py`. A site lists `raw_archive` in its overlay:
   `lake_writer_dedupe_lookup_off_tables: [raw_archive]`.
-* **One writer per listed table** (`lake_writer_writer_id`, default the host's name;
-  `lake_writer_writer_lease_s`, default 3600). Each commit to a listed table records `hnx.writer` (id and
-  time) in the table properties; a write by another id within the lease is refused (`WriterConflict`; the
-  run fails, nothing is lost, the staged objects wait) and `hnx_lake_writer_last_run_ok` goes 0. After
-  the lease a new id takes over (a moved writer). This **detects** a second writer, it does not exclude
-  one (check and claim are two steps; a client that sets no id claims and checks nothing), and the
-  `INSERT` guard is **not a uniqueness guarantee across writers**. Table maintenance
-  (`lake_optimize`, compaction, snapshot expiry) rewrites files and inserts no rows, so it is not a second
-  writer and is neither refused nor claimed. Lab check (a manual read, no automatic check yet): a listed
-  table's `hnx.writer` catalog property should name this host and no other.
+* **One writer HOST per table.** This is a requirement, not something the module enforces: the writer's
+  flock (state dir) keeps two runs on one host apart, nothing keeps two hosts apart, and the `INSERT`
+  guard is **not a uniqueness guarantee across writers**. A second writer host can store duplicates in a
+  listed table. One cheap detector: each batch ledger entry records the writer's host name and time (in
+  the commit made anyway), and a run that finds the table's newest batch from another host within the last
+  hour counts it: `foreign_batches` in `last-run.json`, `hnx_lake_writer_foreign_batch_total{table}` in the
+  health export, a warning in the journal. Observation only: nothing is refused or delayed (a replacement
+  host shows one count). Table maintenance (`lake_optimize`, compaction, snapshot expiry) rewrites files
+  and inserts no rows, so it is not a second writer.
 * **Statements and files.** Each INSERT is one Iceberg commit and writes at least one new data file, so
   the files per object equal the INSERTs per object. At the default 900,000 characters a statement
   carries about 1.7k raw-archive rows (the per-row `CAST(? AS type)` template is about a third of its
@@ -140,7 +140,9 @@ lost checkpoint, the same events under another batch name).
   `last-run.json` (`"partial": true`, `at` = latest progress, `ok` = no error **so far**) every N
   committed objects; the final record replaces it. A finished run's `ok` = no error and not every row
   refused. The health export therefore reports `hnx_lake_writer_last_run_ok` 1 only for a finished run and
-  `hnx_lake_writer_last_run_partial` 1 for a record that is a run's progress. On SIGTERM the object in flight is finished, no new one starts,
+  `hnx_lake_writer_last_run_partial` 1 for a record that is a run's progress; the alerts `LakeWriterRunFailing`
+  (a finished failed run for 30 minutes) and `LakeWriterRunKilled` (a partial record older than twice
+  `hnx_lake_writer_run_budget_seconds`) read them. On SIGTERM the object in flight is finished, no new one starts,
   and the run is recorded (`"stopped": "sigterm"`; a time-budget stop is `"stopped": "time-budget"`).
   A run killed with SIGKILL or by the timeout still leaves its last partial record, so the
   `hnx_lake_writer_*` health export and the staleness check see progress.

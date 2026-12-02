@@ -53,14 +53,13 @@ event under one key with a new time) is NOT found by the bounded guard; with the
 That is why the lookup is off per table, never globally.
 
 The guard is not a uniqueness guarantee across writers: two writers' statements each evaluate
-``NOT EXISTS`` on the snapshot they read, and both can append.  One writer per table is assumed;
-``writer_id`` makes that detectable for the tables without the lookup: each commit records
-``hnx.writer`` (the id and the time), and a write by another id within ``writer_lease_s`` of the
-recorded time is refused (:class:`~.errors.WriterConflict`); after the lease a new id takes over
-(a moved writer).  The check and the claim are not one atomic step (a first claim by two writers
-at the same moment, or a clash within one metadata round trip, is not caught): this detects a
-second writer, it does not make one impossible.  OPTIMIZE and other maintenance rewrite files and
-insert no rows, so they are not a second writer.
+``NOT EXISTS`` on the snapshot they read, and both can append.  One writer host per table is a
+requirement (the writer's flock keeps two runs on one host apart; nothing keeps two hosts apart), and
+for a table without the lookup a second writer can store duplicates.  The one detector is purely
+observational: with ``host`` set, each batch ledger entry records the host and the commit time (in
+the commit that is made anyway), and a write that finds the table's newest entry from ANOTHER host
+within ``FOREIGN_WINDOW_S`` counts it in ``foreign_batches`` and logs it.  It never refuses or raises.
+OPTIMIZE and other maintenance rewrite files and insert no rows, so they are not a second writer.
 
 The batch ledger is bounded: each table keeps the newest ``ledger_size`` batch entries (each
 numbered by a ``seq``), and the commit that records a batch removes older ones in the same
@@ -89,7 +88,6 @@ from .errors import (
     LakeError,
     SchemaMismatch,
     UnknownTable,
-    WriterConflict,
     check_replay_source,
     claimed_source,
 )
@@ -104,9 +102,8 @@ __all__ = ["TrinoRestLake", "rest_schema_diffs"]
 
 PROP_BATCH = "hnx.batch."
 PROP_MARK = "hnx.mark."
-PROP_WRITER = "hnx.writer"
-#: the writer claim of a table without the lookup lapses after this many seconds without a commit
-WRITER_LEASE_S = 3600
+#: a newest ledger entry from another host this recent counts as a foreign batch (observation only)
+FOREIGN_WINDOW_S = 3600
 
 log = logging.getLogger(__name__)
 
@@ -215,8 +212,7 @@ class TrinoRestLake(AdapterBase):
         max_query_length: int = MAX_QUERY_LENGTH,
         ledger_size: int = LEDGER_SIZE,
         dedupe_lookup_off: Collection[str] = (),
-        writer_id: str | None = None,
-        writer_lease_s: int = WRITER_LEASE_S,
+        host: str | None = None,
         clock=time.time,
     ):
         if not _NS.fullmatch(namespace):
@@ -231,10 +227,9 @@ class TrinoRestLake(AdapterBase):
         #: lookup"), bounded to each statement's time range.  Every other table (the default:
         #: all) looks the keys up first, over the schema's whole window.
         self.dedupe_lookup_off = frozenset(dedupe_lookup_off)
-        if not isinstance(writer_lease_s, int) or writer_lease_s < 1:
-            raise LakeError(f"writer_lease_s must be a positive integer, got {writer_lease_s!r}")
-        #: the identity this process claims on a table without the lookup (None: no claim, no check)
-        self.writer_id, self.writer_lease_s, self._clock = writer_id, writer_lease_s, clock
+        #: this writer's host name, recorded in each batch ledger entry (None: nothing recorded, nothing
+        #: observed); ``foreign_batches`` counts the writes that found another host's batch just before
+        self.host, self._clock, self.foreign_batches = host, clock, 0
         #: ``(from, to)`` of each time the engine refused a statement as too long and the cap was
         #: halved for the rest of this process (the writer records it in its run record)
         self.query_cap_reductions: list[tuple[int, int]] = []
@@ -562,11 +557,12 @@ class TrinoRestLake(AdapterBase):
                 fresh.append(r)
         if not fresh:  # nothing new: no commit (same as the other adapters)
             return WriteResult(len(norm), 0, len(norm), False, None)
-        if table in self.dedupe_lookup_off:
-            self._check_writer_claim(s, meta)
+        self._observe_foreign(s, meta)
         query_id, written, exact = "", 0, True
+        before = 0
         tags = (BATCH_TAG + _digest(idempotency_key, 32),)
         while True:  # a statement the engine refuses as too long: halve the cap, cut again
+            written = 0
             try:
                 for sql, args in self._inserts(
                     s, fresh
@@ -590,18 +586,23 @@ class TrinoRestLake(AdapterBase):
             except LakeError as exc:
                 if not self._halve_cap(s, exc):
                     raise
+                # the statements of the failed attempt wrote ``written`` rows (as far as the engine
+                # said); the next attempt cuts the SAME rows again and its guard skips those.  The
+                # totals of the attempts are added, never the attempts' rows, and the result is
+                # inexact: a statement the engine refused may have landed without a reply
+                before, exact = before + written, False
+        written = min(before + written, len(fresh))
         snap_id = self._record(s, query_id, idempotency_key, source, high_water)
-        skipped = len(norm) - written
-        return WriteResult(len(norm), written, skipped, False, snap_id, exact)
+        return WriteResult(len(norm), written, len(norm) - written, False, snap_id, exact)
 
     def _halve_cap(self, s: TableSchema, exc: LakeError) -> bool:
         """Handle the engine's "query text too long" refusal: its ``query.max-length`` is below
         ``max_query_length`` (another host, another setting).  Halve the cap for the rest of this
         process and say so; False when the error is another one or the cap cannot go lower.  A
         statement is cut again from the same rows: the guard skips what earlier statements stored."""
-        if getattr(exc, "error_name", "") != _QUERY_TOO_LARGE or self.max_query_length // 2 < 1024:
+        if getattr(exc, "error_name", "") != _QUERY_TOO_LARGE or self.max_query_length <= 1024:
             return False
-        new = self.max_query_length // 2
+        new = max(1024, self.max_query_length // 2)
         log.warning(
             "%s: the engine refused a statement over its query.max-length; max_query_length "
             "%d -> %d for this process",
@@ -613,22 +614,34 @@ class TrinoRestLake(AdapterBase):
         self.max_query_length = new
         return True
 
-    def _check_writer_claim(self, s: TableSchema, meta: Mapping[str, Any]) -> None:
-        """Refuse the write when another writer committed to this table within the lease."""
-        if self.writer_id is None:
+    def _observe_foreign(self, s: TableSchema, meta: Mapping[str, Any]) -> None:
+        """Count (and log) a table whose newest batch came from another host within
+        :data:`FOREIGN_WINDOW_S`.  Observation only: it never refuses, raises or waits."""
+        if self.host is None:
             return
-        raw = (meta.get("properties") or {}).get(PROP_WRITER)
         try:
-            claim = json.loads(raw) if raw else None
-            other, at = claim["id"], float(claim["at"])
-        except (ValueError, TypeError, KeyError):
-            return  # no claim, or an unreadable one: this writer takes the table
-        if other != self.writer_id and 0 <= self._clock() - at < self.writer_lease_s:
-            raise WriterConflict(
-                f"{s.name}: writer {other!r} committed {int(self._clock() - at)} s ago (lease "
-                f"{self.writer_lease_s} s); this writer is {self.writer_id!r}. A table without the "
-                f"lookup has one writer: stop the other, or wait out the lease"
-            )
+            ledger = _ledger(meta.get("properties") or {}, exclude="")
+            if not ledger:
+                return
+            last = json.loads(meta["properties"][ledger[-1][1]])
+            other, at = last.get("host"), float(last.get("at"))
+            if (
+                other is None
+                or other == self.host
+                or not 0 <= self._clock() - at < FOREIGN_WINDOW_S
+            ):
+                return
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return
+        self.foreign_batches += 1
+        log.warning(
+            "%s: the newest batch was committed by host %r %d s ago; this writer is %r "
+            "(one writer host per table: a second writer can store duplicates)",
+            s.name,
+            other,
+            int(self._clock() - at),
+            self.host,
+        )
 
     def _inserts(self, s: TableSchema, rows: list[dict[str, Any]]) -> list[tuple[str, list[Any]]]:
         """``rows`` as guarded INSERT statements (``INSERT INTO t (cols) SELECT * FROM (VALUES
@@ -713,7 +726,17 @@ class TrinoRestLake(AdapterBase):
             seq = max((n for n, _ in ledger), default=0) + 1
             props = {
                 key: json.dumps(
-                    {"batch_id": batch_id, "snapshot_id": snap_id, "seq": seq, "source": source},
+                    {
+                        "batch_id": batch_id,
+                        "snapshot_id": snap_id,
+                        "seq": seq,
+                        "source": source,
+                        **(
+                            {}
+                            if self.host is None
+                            else {"host": self.host, "at": int(self._clock())}
+                        ),
+                    },
                     sort_keys=True,
                 )
             }
@@ -728,10 +751,6 @@ class TrinoRestLake(AdapterBase):
                         "snapshot_id": snap_id,
                     },
                     sort_keys=True,
-                )
-            if self.writer_id is not None and s.name in self.dedupe_lookup_off:
-                props[PROP_WRITER] = json.dumps(
-                    {"id": self.writer_id, "at": int(self._clock())}, sort_keys=True
                 )
             try:
                 self._rest.set_properties(
