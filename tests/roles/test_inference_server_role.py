@@ -333,6 +333,27 @@ def test_main_passes_the_allow_listed_throughput_settings_by_name(tmp_path):
     assert "-t" not in cmd and "-tb" not in cmd  # llama-server's own count unless one is set
 
 
+def test_main_renders_mtp_speculative_decoding_only_when_asked(tmp_path):
+    v = role_vars(tmp_path, extra_args={"spec_type": "draft-mtp"})
+    r = run_role(tmp_path, ROLE, "main", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cmd = compose(tmp_path)["command"]
+    assert cmd[cmd.index("--spec-type") + 1] == "draft-mtp" and "--spec-draft-n-max" not in cmd
+    v[f"{MID}_extra_args"] = {"spec_type": "draft-mtp", "spec_draft_n_max": 5}
+    assert run_role(tmp_path, ROLE, "main", v).returncode == 0
+    cmd = compose(tmp_path)["command"]
+    assert cmd[cmd.index("--spec-type") + 1] == "draft-mtp"
+    assert cmd[cmd.index("--spec-draft-n-max") + 1] == "5"
+    for extra in ({}, {"spec_type": "none"}):
+        v[f"{MID}_extra_args"] = extra
+        assert run_role(tmp_path, ROLE, "main", v).returncode == 0
+        cmd = compose(tmp_path)["command"]
+        assert "--spec-type" not in cmd and "--spec-draft-n-max" not in cmd, extra
+    for n in (1, 8):
+        v[f"{MID}_extra_args"] = {"spec_type": "draft-mtp", "spec_draft_n_max": n}
+        assert run_role(tmp_path, ROLE, "main", v).returncode == 0, n
+
+
 # the long-context settings: a quantized KV cache and YaRN, one 512k cache shared by 4 slots
 LONG = {"kv_unified": True, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
         "rope_scaling": "yarn", "rope_scale": 2, "yarn_orig_ctx": 262144}  # fmt: skip
@@ -521,6 +542,30 @@ REFUSED = {
         "backend": "cpu",
         "image": image_for("cpu"),
         "extra_args": {"split_mode": "layer"},
+    },
+    # speculative decoding: draft-mtp or none only, a draft length 1 to 8 and only with draft-mtp
+    "a speculative type that is not allow-listed": {"extra_args": {"spec_type": "ngram-simple"}},
+    "a speculative type that is a raw flag": {"extra_args": {"spec_type": "draft-mtp --foo"}},
+    "a speculative type that is a boolean": {"extra_args": {"spec_type": True}},
+    "a draft length without a speculative type": {"extra_args": {"spec_draft_n_max": 3}},
+    "a draft length with speculative type none": {
+        "extra_args": {"spec_type": "none", "spec_draft_n_max": 3}
+    },
+    "a draft length of zero": {"extra_args": {"spec_type": "draft-mtp", "spec_draft_n_max": 0}},
+    "a draft length of nine": {"extra_args": {"spec_type": "draft-mtp", "spec_draft_n_max": 9}},
+    "a draft length that is a boolean": {
+        "extra_args": {"spec_type": "draft-mtp", "spec_draft_n_max": True}
+    },
+    "a draft length as a string": {
+        "extra_args": {"spec_type": "draft-mtp", "spec_draft_n_max": "3"}
+    },
+    "a speculative type in decision mode": {
+        "mode": "decision",
+        "extra_args": {"spec_type": "draft-mtp"},
+    },
+    "a draft length in decision mode": {
+        "mode": "decision",
+        "extra_args": {"spec_type": "draft-mtp", "spec_draft_n_max": 3},
     },
 }
 

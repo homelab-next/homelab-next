@@ -82,7 +82,13 @@ llamacpp_extra_flags:
   rope_scaling: --rope-scaling
   rope_scale: --rope-scale
   yarn_orig_ctx: --yarn-orig-ctx
-llamacpp_generate_only_args: [batch_size, ubatch_size, kv_unified, cache_type_k, cache_type_v, rope_scaling, rope_scale, yarn_orig_ctx]
+  spec_type: --spec-type
+  spec_draft_n_max: --spec-draft-n-max
+llamacpp_generate_only_args: [batch_size, ubatch_size, kv_unified, cache_type_k, cache_type_v, rope_scaling, rope_scale, yarn_orig_ctx, spec_type, spec_draft_n_max]
+# Speculative decoding, by name: only the model's own multi-token-prediction layer (draft-mtp);
+# none (the default) leaves the flag out. spec_draft_n_max is 1 to 8 (the engine's default is 3).
+llamacpp_spec_types: [none, draft-mtp]
+llamacpp_spec_draft_n_max_max: 8
 # The long-context settings. The KV cache's element types: b12033 accepts f32, f16, bf16, q8_0,
 # q4_0, q4_1, iq4_nl, q5_0 and q5_1 (common/arg.cpp kv_cache_types); the role allows the three a
 # placement is sized with (f16 is the engine's default). A quantized type needs flash attention
@@ -126,7 +132,9 @@ llamacpp_command: >-
      + (['--cache-type-v', llamacpp_extra_args.cache_type_v] if llamacpp_extra_args.cache_type_v is defined else [])
      + (['--rope-scaling', llamacpp_extra_args.rope_scaling] if llamacpp_extra_args.rope_scaling is defined else [])
      + (['--rope-scale', llamacpp_extra_args.rope_scale | string] if llamacpp_extra_args.rope_scale is defined else [])
-     + (['--yarn-orig-ctx', llamacpp_extra_args.yarn_orig_ctx | string] if llamacpp_extra_args.yarn_orig_ctx is defined else []) }}
+     + (['--yarn-orig-ctx', llamacpp_extra_args.yarn_orig_ctx | string] if llamacpp_extra_args.yarn_orig_ctx is defined else [])
+     + (['--spec-type', 'draft-mtp'] if llamacpp_extra_args.spec_type | default('none') == 'draft-mtp' else [])
+     + (['--spec-draft-n-max', llamacpp_extra_args.spec_draft_n_max | string] if llamacpp_extra_args.spec_draft_n_max is defined else []) }}
 # the most -t / -tb may be (the manifest schema's most vCPUs a footprint may have)
 llamacpp_threads_max: 256
 # the CDI spec the cuda container's devices come from (the precheck compares its device majors with the live nodes)

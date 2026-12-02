@@ -120,7 +120,7 @@ address, VM id or secret value.
   and backend: without them llama-server picks its own count from the cores it sees, which in a
   container is the guest's, not the slice's quota).
   Any other key, a wrong type (a string for a number, a boolean for a count) is refused;
-  `batch_size`, `ubatch_size` and `kv_unified` are refused in decision mode (it fixes them), and
+  `batch_size`, `ubatch_size`, `kv_unified` and the speculative settings below are refused in decision mode (it fixes them), and
   `split_mode`/`tensor_split` on the cpu backend. For example, one 128k cache shared by 16 slots
   across four cards:
 
@@ -176,6 +176,26 @@ address, VM id or secret value.
   renders `-c 524288 -np 4 --kv-unified ... -fa on ... --cache-type-k q8_0 --cache-type-v q8_0
   --rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 262144`. Unset, none of these flags is
   rendered: an existing placement's command line is unchanged.
+
+- **Speculative decoding: MTP drafting.** Two more named keys of `llamacpp_extra_args`, generate
+  mode only (both are refused in decision mode, like `batch_size`): `spec_type` (`none`, the
+  default, which leaves the flag out, or `draft-mtp`, rendered `--spec-type draft-mtp`; any other
+  value is refused, the role never passes a free-form flag) and `spec_draft_n_max` (an integer 1
+  to 8, rendered `--spec-draft-n-max N`, refused unless `spec_type` is `draft-mtp`; unset,
+  llama.cpp's own default of 3 draft tokens applies). The model file must carry an MTP
+  (multi-token-prediction) layer: the model drafts its own next tokens, no second model is
+  loaded. A file without one gains nothing; llama.cpp logs `unused tensor ... nextn` when it
+  ignores such a layer, so look for that in the container log. MTP drafting is
+  backend-independent (it ran on SYCL and Vulkan). One measurement, as an example and not a
+  promise (2026-12-02, Intel Arc Pro B60, llama.cpp `server-intel-b12033`, Qwen3.8-27B Q4_K_M with
+  an MTP layer, 1 slot x 65536, f16 KV, 300-token greedy decode): SYCL without MTP 20.9 tok/s;
+  with `spec_type: draft-mtp` (default 3 draft tokens) 36.7 to 38.5 tok/s, about 48% of the
+  drafted tokens accepted; with `spec_draft_n_max: 5` and q8_0 KV 34.3 to 34.9 tok/s. The same
+  file on Vulkan: 7.6 tok/s without MTP, 9.3 to 10.3 with it.
+
+  ```yaml
+  llamacpp_extra_args: {spec_type: draft-mtp, spec_draft_n_max: 3}
+  ```
 
 - **Footprint, per placement.** The manifest's `server` footprint (8 vCPU, 16 GiB, 20 GB) is
   the module's **minimum**, and by default its slice: `hnx-llamacpp-server.slice` with
