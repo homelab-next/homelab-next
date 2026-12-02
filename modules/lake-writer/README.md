@@ -96,6 +96,36 @@ lost checkpoint, the same events under another batch name).
 * A store that cannot read one object fails that object only.
 * Timers are on the calendar (`*-*-* *:0/10:00 UTC`), never an interval (LL-041).
 
+## Throughput and per-run safety (ADR-0053)
+
+* **`lake_writer_dedupe_lookup`** (default `true`, no change on upgrade). `true`: `write_batch` first
+  looks up the stored content keys (500 per query, each reading the whole 48 h window of a hash-keyed
+  table) and sends only the rest; `rows_skipped` is exact. `false`: no lookup; the INSERTs' own
+  `NOT EXISTS` guard keeps duplicates out and the counts come from the engine's update count
+  (`rows_skipped` = rows offered minus rows written; exact when the engine reports update counts, Trino
+  does). Replay after a crash at any point (before, between or after the INSERTs, before the ledger
+  entry, a lost reply) adds no row either way: the proof is in ADR-0053, the tests are
+  `tests/lake/test_trino_rest.py` (`test_a_crash_after_statement_k_...`). **A busy table (hundreds of
+  thousands of rows a day) should set it `false`.**
+* **Statements and files.** Each INSERT is one Iceberg commit and writes at least one new data file, so
+  the files per object equal the INSERTs per object. At the default 900,000 characters a statement
+  carries about 1.7k raw-archive rows (the per-row `CAST(? AS type)` template is about a third of its
+  text); a 12k-37k row object is 8-22 INSERTs. `lake_writer_max_query_length` (0: 900,000) raises the
+  cap; set it below the query service's `query.max-length` (`trino_query_max_length` in the trino module,
+  engine default 1,000,000, which that module writes only when changed). At 8,000,000 a 37k row object is
+  about 3 statements. Compaction (the nightly settled-day one, and any hourly hot-table one) is still
+  needed; a larger limit only makes it a smaller job. Raising the limit is untested against a live engine
+  (a very large VALUES list costs the engine parse and plan time): raise it in steps and watch the
+  statement time.
+* **`lake_writer_max_run_s`** (default 1200, at most 1500; the unit's `TimeoutStartSec` is 30 min): a run
+  stops starting objects after this many seconds, commits what it read and ends cleanly; the next timer
+  run continues. **`lake_writer_record_every`** (default 10): the run is recorded as a partial
+  `last-run.json` (`"partial": true`, `at` = latest progress, `ok` = no error so far) every N committed
+  objects; the final record replaces it. On SIGTERM the object in flight is finished, no new one starts,
+  and the run is recorded (`"stopped": "sigterm"`; a time-budget stop is `"stopped": "time-budget"`).
+  A run killed with SIGKILL or by the timeout still leaves its last partial record, so the
+  `hnx_lake_writer_*` health export and the staleness check see progress.
+
 ## Snapshot retention
 
 Every commit is an Iceberg snapshot and nothing removes one, so a table's metadata grows without bound

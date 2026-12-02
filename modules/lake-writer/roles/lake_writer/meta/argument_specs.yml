@@ -151,6 +151,27 @@ argument_specs:
         description: Rows one commit carries at most; a run's staged objects are committed together, in as
           few Iceberg snapshots as this allows.
         default: 25000
+      lake_writer_dedupe_lookup:
+        type: bool
+        description: Look up the stored content keys before the INSERTs (an exact rows_skipped, one extra
+          table read per 500 rows). false - the INSERTs' own NOT EXISTS guard alone keeps a duplicate out
+          (replay-safe) and rows_skipped is the batch's rest after the engine's update count.
+        default: true
+      lake_writer_max_query_length:
+        type: int
+        description: The longest query text one INSERT carries, in characters; 0 - the client's own
+          (900000). A larger value needs the query service's query.max-length raised above it.
+        default: 0
+      lake_writer_max_run_s:
+        type: int
+        description: A run stops starting objects after this many seconds and ends cleanly (0 - no
+          budget; at most 1500, under the unit's 30 minute timeout).
+        default: 1200
+      lake_writer_record_every:
+        type: int
+        description: The run's progress is recorded every N committed objects, so a run killed by the
+          unit's timeout still leaves a record (0 - only at the end).
+        default: 10
       lake_writer_snapshot_keep:
         type: int
         description: Snapshot retention, count; snapshots beyond the newest N are expired after a successful

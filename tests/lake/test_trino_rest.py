@@ -312,9 +312,13 @@ def test_a_busy_coordinator_and_a_proxy_error_on_a_page_read_are_retried(lab):
     assert lake.query("SELECT count(*) AS n FROM authentication") == [{"n": 1}]
 
 
+def _engine(lake):
+    return lake._trino
+
+
 def _post(lake, sql, args=(), **kw):
     """One statement sent straight to the engine, past the adapter's own key lookup."""
-    return lake._trino.execute(sql, args, **kw)
+    return _engine(lake).execute(sql, args, **kw)
 
 
 def test_an_insert_run_twice_appends_its_rows_once(lab):
@@ -534,3 +538,162 @@ def test_factory_and_target_files(lab, monkeypatch):
     for cap in ("lake-query", "lake-catalog"):
         t = load_target(str(ROOT / "compose" / "lab-in-a-box" / "targets" / f"{cap}.yml"))
         assert t.binding(cap).adapter == "homelabnext.conform.adapters.lake:make_lake"
+
+
+# ---------------------------------------------------------------- the write without the lookup
+class _Crash(Exception):
+    pass
+
+
+def _crashing(lake, after, *, lost_reply=False):
+    """Make ``lake``'s engine fail once ``after`` INSERTs have landed: the next INSERT is not run
+    (a crash before it) or, with ``lost_reply``, is run and its reply lost (the coordinator took it)."""
+    real = _engine(lake).execute
+    n = {"inserts": 0}
+
+    def execute(sql, args=(), **kw):
+        if "INSERT INTO" in sql:
+            if n["inserts"] == after:
+                if lost_reply:
+                    real(sql, args, **kw)
+                raise _Crash("process died")
+            n["inserts"] += 1
+        return real(sql, args, **kw)
+
+    _engine(lake).execute = execute
+    return n
+
+
+def _count(lake):
+    return lake.query("SELECT count(*) AS n, count(DISTINCT uid) AS u FROM authentication")[0]
+
+
+def _statements(lab):
+    return [t for t in lab.statements if "INSERT INTO" in t]
+
+
+def test_without_the_lookup_a_write_makes_no_key_lookup_and_the_counts_come_from_the_engine():
+    with FakeLab(max_query_length=60_000) as lab:
+        lake = _lake(lab, max_query_length=50_000, dedupe_lookup=False)
+        rows = _example_rows(200)
+        lab.statements.clear()
+        res = lake.write_batch("authentication", rows, idempotency_key="a", source="s")
+        assert (res.rows_written, res.rows_skipped) == (200, 0)
+        assert not [t for t in lab.statements if "IN (" in t], "no key lookup was sent"
+        # 30 rows already stored, 5 repeated inside the batch: written 170-ish by the engine's count
+        res = lake.write_batch(
+            "authentication", [*rows[:30], *_example_rows(205)[200:], rows[0]], idempotency_key="b"
+        )
+        assert (res.rows_written, res.rows_skipped) == (5, 31)
+        assert _count(lake) == {"n": 205, "u": 205}
+
+
+def test_the_lookup_stays_the_default():
+    with FakeLab() as lab:
+        assert _lake(lab).dedupe_lookup is True
+        lake = _lake(lab)
+        lab.statements.clear()
+        lake.write_batch("authentication", _example_rows(5), idempotency_key="d")
+        assert [t for t in lab.statements if "IN (" in t], "the default still looks the keys up"
+
+
+@pytest.mark.parametrize("lost_reply", [False, True], ids=["died-before", "reply-lost"])
+@pytest.mark.parametrize("k", range(0, 5))
+def test_a_crash_after_statement_k_then_a_replay_leaves_every_row_once(k, lost_reply):
+    # n = 4 statements; the process dies after k landed (k = 0: before the first, k = n: after the
+    # last, before the ledger entry), with or without the next one having reached the table; the
+    # replay (no lookup, the same batch id) ends with exactly the batch, each row once, writes
+    # exactly the rows the crash left out, and records the ledger entry
+    with FakeLab(max_query_length=60_000) as lab:
+        lake = _lake(lab, max_query_length=50_000, dedupe_lookup=False)
+        rows = _example_rows(200)
+        n = len(lake._inserts(lake._schema("authentication"), rows))
+        assert n == 4, "the sizing of this test: four statements"
+        _crashing(lake, k, lost_reply=lost_reply)
+        kw = {"idempotency_key": "b", "source": "s", "high_water": "h"}
+        if k < n:
+            with pytest.raises(_Crash):
+                lake.write_batch("authentication", rows, **kw)
+        else:  # all n landed: the crash is the ledger write's (no statement is left to fail)
+            lake._record = lambda *a, **k: (_ for _ in ()).throw(_Crash("died before the ledger"))
+            with pytest.raises(_Crash):
+                lake.write_batch("authentication", rows, **kw)
+        stored = _count(lake)
+        assert stored["n"] == stored["u"] <= 200
+        assert (stored["n"] > 0) == (k > 0 or (lost_reply and k < n))
+        fresh = _lake(lab, max_query_length=50_000, dedupe_lookup=False, fresh=False)
+        res = fresh.write_batch("authentication", rows, **kw)
+        assert _count(fresh) == {"n": 200, "u": 200}
+        assert (res.rows_written, res.rows_skipped) == (200 - stored["n"], stored["n"])
+        assert res.replayed is False  # no ledger entry existed: the crash came before it
+        assert fresh.describe("authentication").committed["s"].batch_id == "b"
+        again = fresh.write_batch("authentication", rows, **kw)
+        assert again.replayed and _count(fresh)["n"] == 200
+
+
+def test_a_replay_with_different_statement_boundaries_still_adds_no_duplicate():
+    # the second run cuts the same rows at other places (another limit, a reversed order): the
+    # guard matches on the content key within each statement's time range, so nothing doubles
+    with FakeLab(max_query_length=60_000) as lab:
+        a = _lake(lab, max_query_length=50_000, dedupe_lookup=False)
+        rows = _example_rows(200)
+        _crashing(a, 3)
+        with pytest.raises(_Crash):
+            a.write_batch("authentication", rows, idempotency_key="b")
+        b = _lake(lab, max_query_length=30_000, dedupe_lookup=False, fresh=False)
+        res = b.write_batch("authentication", list(reversed(rows)), idempotency_key="b")
+        assert _count(b) == {"n": 200, "u": 200}
+        assert res.rows_written + res.rows_skipped == 200 and res.rows_skipped > 0
+
+
+def test_rows_with_spread_times_replay_without_the_lookup():
+    # the guard's own time range is per statement: rows hours apart, a crash in the middle
+    import datetime as dt
+
+    with FakeLab(max_query_length=60_000) as lab:
+        lake = _lake(lab, max_query_length=50_000, dedupe_lookup=False)
+        base = _example_rows(200)
+        t0 = dt.datetime(2026, 11, 20, tzinfo=dt.UTC)
+        rows = [{**r, "time": t0 + dt.timedelta(minutes=37 * i)} for i, r in enumerate(base)]
+        _crashing(lake, 2, lost_reply=True)
+        with pytest.raises(_Crash):
+            lake.write_batch("authentication", rows, idempotency_key="b")
+        fresh = _lake(lab, max_query_length=50_000, dedupe_lookup=False, fresh=False)
+        fresh.write_batch("authentication", rows, idempotency_key="b")
+        assert _count(fresh) == {"n": 200, "u": 200}
+
+
+def test_a_second_object_that_repeats_rows_of_the_first_adds_none_without_the_lookup():
+    with FakeLab() as lab:
+        lake = _lake(lab, dedupe_lookup=False)
+        rows = _example_rows(50)
+        lake.write_batch("authentication", rows, idempotency_key="o1")
+        res = lake.write_batch("authentication", rows[10:] + _example_rows(60)[50:], idempotency_key="o2")  # fmt: skip
+        assert (res.rows_written, res.rows_skipped) == (10, 40)
+        assert _count(lake) == {"n": 60, "u": 60}
+
+
+def test_statement_text_per_row_is_measured():
+    # the size of the rows' statement text, for the record (README "Throughput"): bytes per row and
+    # rows per 900,000-character statement for the pinned authentication row
+    with FakeLab() as lab:
+        lake = _lake(lab)
+        rows = _example_rows(2000)
+        stmts = lake._inserts(lake._schema("authentication"), rows)
+        sizes = [len(execute_immediate(q, a)) for q, a in stmts]
+        per_row = sum(sizes) / len(rows)
+        assert max(sizes) <= 900_000
+        assert 100 < per_row < 2000
+        # the repeated per-row "(CAST(? AS type), ...)" template is part of every row's text
+        one_row_template = len(literal(stmts[0][0].split("VALUES ", 1)[1].split("), (", 1)[0] + ")"))  # fmt: skip
+        assert one_row_template > 0.3 * per_row
+
+
+def test_a_larger_limit_makes_fewer_statements():
+    with FakeLab(max_query_length=8_000_000) as lab:
+        small = _lake(lab, max_query_length=900_000)
+        big = _lake(lab, max_query_length=8_000_000, fresh=False)
+        rows = _example_rows(2000)
+        s = small._schema("authentication")
+        assert len(big._inserts(s, rows)) < len(small._inserts(s, rows))
+        assert len(big._inserts(s, rows)) == 1

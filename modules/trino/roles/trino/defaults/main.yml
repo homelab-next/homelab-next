@@ -46,6 +46,9 @@ trino_shared_ref: secret:trino/internal-secret
 # container's limit leaves room for code cache, metaspace and threads.
 trino_heap: 14G
 trino_query_max_memory: 9GB
+# the longest query text the engine accepts (query.max-length); 1000000 is the engine's own default and
+# is then not written. Raise it for a client that sends large multi-row INSERTs (lake-writer).
+trino_query_max_length: 1000000
 trino_mem_limit: 20g
 # the floors the engine itself enforces on the maintenance procedures (a retention below them is
 # refused whatever a caller asks): expire_snapshots 7 days, remove_orphan_files 3 days

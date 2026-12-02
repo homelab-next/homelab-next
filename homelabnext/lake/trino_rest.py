@@ -35,6 +35,20 @@ writers of one table at the same moment could still both append a row (two appen
 conflict in the table format), which is why one writer per ``(table, source)`` is assumed.  The snapshot recorded is the one whose summary carries the last INSERT's
 ``trino_query_id``.
 
+Without the lookup (``dedupe_lookup=False``): the lookup only supplies the exact ``rows_skipped``
+and spares the engine rows it would skip anyway; correctness never rested on it, because every
+INSERT carries the guard above.  A crash after any statement k of n leaves k statements' rows
+stored; the retry rebuilds the statements from the same rows (their boundaries do not matter: the
+guard matches on the content key within the statement's own time range, which always contains the
+time of every row of that statement, and a stored copy of a row has that same time) and each row
+already stored is skipped by its statement's guard, the rest are appended once.  The counts come
+from the engine (``update_count``): ``rows_written`` is what the statements wrote and
+``rows_skipped`` is the rest of the batch (rows already stored, and repeats within the batch).
+An engine that reports no update count makes the fallback count every offered row as written.
+A key whose stored copy has a different time than the replayed row (only possible when the time
+column is not part of the key and a source re-sends a changed event under one key) is not found
+by the bounded guard; the lookup, bounded to the schema's ``dedupe_window_hours``, would find it.
+
 The batch ledger is bounded: each table keeps the newest ``ledger_size`` batch entries (each
 numbered by a ``seq``), and the commit that records a batch removes older ones in the same
 catalog update.  Iceberg rewrites every property in each metadata file, so an unbounded ledger
@@ -172,6 +186,7 @@ class TrinoRestLake(AdapterBase):
         evolve_additive: bool = False,
         max_query_length: int = MAX_QUERY_LENGTH,
         ledger_size: int = LEDGER_SIZE,
+        dedupe_lookup: bool = True,
     ):
         if not _NS.fullmatch(namespace):
             raise LakeError(f"namespace must be a lower-case identifier, got {namespace!r}")
@@ -180,6 +195,12 @@ class TrinoRestLake(AdapterBase):
                 f"max_query_length must be an integer >= 1024, got {max_query_length!r}"
             )
         self.max_query_length = max_query_length
+        #: True (default): ``write_batch`` first looks up which content keys are stored and sends
+        #: only the rest (an exact ``rows_skipped`` and fewer redundant rows on the wire).  False:
+        #: the lookup is not made and the statements' own ``NOT EXISTS`` guard alone keeps a
+        #: duplicate out (module docstring, "Without the lookup"); the written count is then the
+        #: engine's own update count, so ``rows_skipped`` is exact only when the engine reports it.
+        self.dedupe_lookup = bool(dedupe_lookup)
         if not isinstance(ledger_size, int) or ledger_size < 1:
             raise LakeError(f"ledger_size must be a positive integer, got {ledger_size!r}")
         self.ledger_size = ledger_size
@@ -487,7 +508,7 @@ class TrinoRestLake(AdapterBase):
             return WriteResult(len(norm), 0, len(norm), True, entry.get("snapshot_id"))
         fresh: list[dict[str, Any]] = []
         if norm:
-            have = self._existing_keys(s, norm)
+            have = self._existing_keys(s, norm) if self.dedupe_lookup else set()
             seen: set[tuple] = set()
             for r in norm:
                 k = content_key(s, r)

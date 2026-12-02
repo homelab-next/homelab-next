@@ -61,6 +61,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 from datetime import UTC, datetime
@@ -330,6 +331,9 @@ class Writer:
         snapshot_keep=0,
         snapshot_max_age_hours=0,
         sleep=time.sleep,
+        max_run_s=0,
+        record_every=0,
+        monotonic=time.monotonic,
         before_checkpoint=None,
         before_delete=None,
         clock=lambda: datetime.now(UTC),
@@ -347,6 +351,12 @@ class Writer:
         self.max_commit_rows = max_commit_rows
         self.snapshot_keep, self.snapshot_max_age_hours = snapshot_keep, snapshot_max_age_hours
         self._sleep, self._clock = sleep, clock
+        # per-run safety: stop starting objects after ``max_run_s`` seconds (0: no budget), record the
+        # run's progress every ``record_every`` committed objects (0: only at the end), and stop at the
+        # next object boundary once :meth:`stop` was called (SIGTERM)
+        self.max_run_s, self.record_every = max_run_s, record_every
+        self._monotonic = monotonic
+        self._stop = None
         self._before_delete = before_delete
         self.checkpoint = Checkpoint(self.dir / "checkpoint.json")
         self.ingestor = Ingestor(
@@ -357,6 +367,30 @@ class Writer:
             before_checkpoint=before_checkpoint,
         )
         self.record = StateStore(self.dir / "last-run.json")
+
+    def stop(self, reason="signal"):
+        """Ask the run to end at the next object boundary (what the service's SIGTERM does): the
+        object in flight is finished and committed, none is started, and the run is recorded."""
+        self._stop = reason
+
+    def _stop_reason(self, started):
+        if self._stop:
+            return self._stop
+        if self.max_run_s and self._monotonic() - started >= self.max_run_s:
+            return "time-budget"
+        return None
+
+    def _progress(self, res, mark):
+        """Record the run so far (every ``record_every`` committed objects) as a partial last run: a
+        run killed by the unit's timeout still leaves a record whose ``at`` is its latest progress,
+        so the health export sees the table moving. The final record of a run replaces it."""
+        if not self.record_every or res["batches"] - mark[0] < self.record_every:
+            return
+        mark[0] = res["batches"]
+        snap = dict(res, partial=True, at=self._clock().strftime("%Y-%m-%dT%H:%M:%SZ"))
+        snap["ok"] = res["error"] is None
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.record.put("last", snap)
 
     def pending(self):
         return pending_keys(self.store, self.bucket, self.prefix, self.table)
@@ -467,14 +501,20 @@ class Writer:
             "snapshots": None,
             "failed": [],
             "error": None,
+            "stopped": None,
         }
+        started, mark = self._monotonic(), [0]
         try:
             self.ingestor.start()  # a crash window: the lake is ahead of the checkpoint
             keys = self.pending()
             if self.max_batches:
                 keys = keys[: self.max_batches]
-            group, rows = [], []
+            group, rows, healthy = [], [], True
             for key in keys:
+                reason = self._stop_reason(started)
+                if reason:  # no new object is started; what was read is still committed below
+                    res["stopped"] = reason
+                    break
                 try:
                     got = self._read(key, res)
                 except Exception as exc:  # the store: this object only
@@ -485,11 +525,12 @@ class Writer:
                 rows.extend(got)
                 if len(rows) >= self.max_commit_rows:
                     if not self._flush(group, rows, res):
+                        healthy = False
                         break
                     group, rows = [], []
-            else:
-                if group:
-                    self._flush(group, rows, res)
+                    self._progress(res, mark)
+            if healthy and group:
+                self._flush(group, rows, res)
         except LakeError as exc:
             res["error"] = _cut(f"{type(exc).__name__}: {exc}", 400)
         res["pending_after"] = len(self.pending()) if res["error"] is None else None
@@ -517,9 +558,14 @@ class Writer:
             return False
 
 
+#: the writer a SIGTERM should tell to stop at its next object boundary (set by :func:`run_table`)
+_ACTIVE = []
+
+
 def run_table(lake, store, schema, **kw):
     """:meth:`Writer.run` under the table's own lock; None when another run holds it."""
     w = Writer(lake, store, schema, **kw)
+    _ACTIVE[:] = [w]
     w.dir.mkdir(parents=True, exist_ok=True)
     try:
         with file_lock(w.dir / "lock", timeout=0):
@@ -637,6 +683,21 @@ class Config:
                 "HNX_LW_MAX_COMMIT_ROWS must be >= 1, HNX_LW_CATALOG_MAX_BYTES >= 1024, "
                 "the snapshot retention settings >= 0 (0 turns a limit off)"
             )
+        # the lake client's write path: the content-key lookup before the INSERTs (true: as before), and
+        # the longest query text it sends (0: the client's own, below the engine's default max length)
+        self.dedupe_lookup = e.get("HNX_LW_DEDUPE_LOOKUP", "true") != "false"
+        self.max_query_length = int(e.get("HNX_LW_MAX_QUERY_LENGTH", "0"))
+        # per-run safety: stop starting objects after this many seconds (0: no budget); record the run
+        # every N committed objects (0: only at the end)
+        self.max_run_s = int(e.get("HNX_LW_MAX_RUN_S", "0"))
+        self.record_every = int(e.get("HNX_LW_RECORD_EVERY", "0"))
+        if min(self.max_query_length, self.max_run_s, self.record_every) < 0 or (
+            0 < self.max_query_length < 1024
+        ):
+            raise Refused(
+                "HNX_LW_MAX_QUERY_LENGTH must be 0 or >= 1024, HNX_LW_MAX_RUN_S and "
+                "HNX_LW_RECORD_EVERY >= 0 (0 turns them off)"
+            )
         self.max_oldest_age_s = int(e.get("HNX_LW_MAX_OLDEST_AGE_S", str(DEFAULT_MAX_OLDEST_AGE_S)))
         self.oldest_limits = parse_age_limits(e.get("HNX_LW_MAX_OLDEST_AGE_OVERRIDES", ""))
         if self.max_oldest_age_s < 0 or any(v < 0 for v in self.oldest_limits.values()):
@@ -673,6 +734,8 @@ def open_lake(cfg, schemas, *, ensure):
         catalog_credential=cfg.catalog_credential,
         ca_file=cfg.ca_file,
         catalog_max_bytes=cfg.catalog_max_bytes,
+        dedupe_lookup=cfg.dedupe_lookup,
+        max_query_length=cfg.max_query_length or None,
     )
     require_namespace(lake_namespace(lake))
     return lake
@@ -702,8 +765,29 @@ def cmd_commit(cfg, tables, schemas, lake=None, store=None):
     tables = [require_table(t, schemas) for t in (tables or cfg.tables)]
     lake = lake or open_lake(cfg, schemas, ensure=False)
     store = store or open_store(cfg)
+    terminated = []
+
+    def on_term(signum, frame):  # systemd's stop: finish the object in flight, record, exit
+        terminated.append(signum)
+        for w in _ACTIVE:
+            w.stop("sigterm")
+
+    try:
+        previous = signal.signal(signal.SIGTERM, on_term)
+    except ValueError:  # not the main thread (a test harness): no handler, no harm
+        previous = None
+    try:
+        return _commit_tables(cfg, tables, schemas, lake, store, terminated)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _commit_tables(cfg, tables, schemas, lake, store, terminated):
     code = EXIT_OK
     for t in tables:  # one table's failure never stops the others' turn, but fails the run (LL-008)
+        if terminated:
+            break
         res = run_table(
             lake,
             store,
@@ -717,6 +801,8 @@ def cmd_commit(cfg, tables, schemas, lake=None, store=None):
             max_commit_rows=cfg.max_commit_rows,
             snapshot_keep=cfg.snapshot_keep,
             snapshot_max_age_hours=cfg.snapshot_max_age_hours,
+            max_run_s=cfg.max_run_s,
+            record_every=cfg.record_every,
         )
         if res is None:
             _say({"table": t, "skipped": "another run holds the table's lock"})

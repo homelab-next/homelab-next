@@ -69,6 +69,22 @@ lake_writer_max_batches: 500
 # one commit carries at most this many rows: a run's staged objects are committed together (one Iceberg
 # snapshot per commit, not one per object)
 lake_writer_max_commit_rows: 25000
+# true: before its INSERTs the client looks up which content keys are stored (an exact rows_skipped,
+# but one extra read of the table per 500 rows). false: the INSERTs' own NOT EXISTS guard alone keeps a
+# duplicate out (replay-safe at every crash point, README "Throughput") and rows_skipped is the rest
+# of the batch after the engine's own update count. Default true: no behaviour change on upgrade.
+lake_writer_dedupe_lookup: true
+# the longest query text one INSERT carries, in characters (0: the client's own default, 900000, below
+# the engine's default query.max-length of 1000000). A larger value needs trino_query_max_length raised
+# above it, or the engine refuses the statement; one staged object is then a handful of INSERTs (and
+# files) instead of ~22.
+lake_writer_max_query_length: 0
+# a run stops starting objects after this many seconds (0: no budget) and ends cleanly, recorded; keep
+# it well under the unit's TimeoutStartSec (30 min). The next timer run continues.
+lake_writer_max_run_s: 1200
+# the run's progress is recorded (last-run.json, partial) every N committed objects (0: only at the
+# end), so a run the unit's timeout kills still leaves a record and health sees the table moving
+lake_writer_record_every: 10
 # snapshot retention (README, "Snapshot retention"): after a run whose commits all succeeded, snapshots
 # beyond the newest N, or older than H hours, are expired through the catalog (metadata only; main's
 # snapshot is never expired, and a table with a tag or branch is never touched). 0 turns a limit off.
