@@ -37,7 +37,10 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-CapabilityBoundingSet=
+# root with an empty bounding set has no DAC override, so it cannot read the state tree (0700/0600,
+# the writer user's); CAP_DAC_READ_SEARCH is read-only (no write/chown override) and the state is
+# ReadOnlyPaths besides
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 ReadOnlyPaths={{ lake_writer_state_dir }}

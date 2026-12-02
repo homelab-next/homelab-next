@@ -132,7 +132,7 @@ alerts, LL-608), and a catalog can point at a metadata file the object store no 
 in a unit's exit code, so a second timer, `hnx-<id>-health.timer` (every 15 minutes, a calendar), runs
 `hnx-lake-writer export-metrics` and writes `hnx_lake_writer.prom` into the host exporter's textfile directory
 (`lake_writer_textfile_dir`, empty turns it off). Read-only: one LIST per table, one catalog GET per table and a HEAD
-per file.
+per file. The unit runs as root with an otherwise empty capability set plus `CAP_DAC_READ_SEARCH` (the state is the writer user's, mode 0700/0600, and an empty set drops the DAC override that would let root read it); the state tree is `ReadOnlyPaths`, so nothing can be written but the textfile directory.
 
 | Series | Meaning |
 |---|---|
@@ -141,6 +141,7 @@ per file.
 | `hnx_lake_writer_pending_objects{table}`, `..._unparsed_objects{table}` | staged objects, and those whose key carries no write hour (their age cannot be judged: a finding when a bound is set) |
 | `hnx_lake_table_metadata_ok{table}` | 1: the catalog's current metadata file and the current snapshot's manifest list exist in the object store; 0: one is missing; absent: could not be checked |
 | `hnx_lake_writer_measured{check="lag"|"metadata"}` | 0 when the object store or the catalog did not answer: **could not measure is its own state**, the command exits 1 and the metrics service alerts `LakeHealthExportBlind` |
+| `hnx_lake_writer_measured{check="state"}`, `hnx_lake_writer_state_readable{table}` | 0 when a table's state (its last-run record) could not be read: only that table loses `hnx_lake_writer_last_run_ok`, every other series is still exported, and the command exits 1 |
 
 The metrics module's rules turn them into pages: `LakeWriterBacklogOld` (age over the table's own limit for 10 minutes),
 `LakeTableMetadataBroken` and `LakeHealthExportBlind`. `hnx-lake-writer status` judges the same bound (also in the health

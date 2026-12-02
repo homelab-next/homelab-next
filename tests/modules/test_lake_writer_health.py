@@ -412,3 +412,66 @@ def test_the_health_unit_hands_the_metrics_file_to_a_configured_owner():
     assert "--owner {{ lake_writer_textfile_owner }}" in unit
     defaults = yaml.safe_load((root / "defaults/main.yml").read_text(encoding="utf-8"))
     assert defaults["lake_writer_textfile_owner"] == "root"
+
+
+def test_one_unreadable_table_state_is_not_measured_and_the_rest_is_still_exported(
+    store, schemas, tmp_path, monkeypatch, capsys
+):
+    """The health unit once aborted every table's metric on the first PermissionError reading a
+    state file (N-30/N-31 blind for all tables): now only that table's last-run series is lost."""
+    cfg = lw.Config(env(tmp_path))
+    for t in ("dns_activity", "raw_archive"):
+        write_last_run(tmp_path, t)
+        put_files(store, t)
+    stage_at(store, "dns_activity", NOW - timedelta(hours=2))
+    real = lw.last_run
+
+    def denied(state_dir, table):
+        if table == "raw_archive":
+            raise PermissionError(13, "Permission denied", f"{state_dir}/{table}/last-run.json")
+        return real(state_dir, table)
+
+    monkeypatch.setattr(lw, "last_run", denied)
+    cat = FakeCatalog({t: table_doc(t) for t in ("dns_activity", "raw_archive")})
+    out = tmp_path / "w.prom"
+    rc = lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW)
+    assert rc == lw.EXIT_FAILED  # could not measure is loud, never a green unit
+    m = parse(out.read_text())
+    assert m['hnx_lake_writer_measured{check="state"}'] == 0
+    assert m['hnx_lake_writer_measured{check="lag"}'] == 1
+    assert m['hnx_lake_writer_state_readable{table="raw_archive"}'] == 0
+    assert m['hnx_lake_writer_state_readable{table="dns_activity"}'] == 1
+    assert 'hnx_lake_writer_last_run_ok{table="raw_archive"}' not in m
+    assert m['hnx_lake_writer_last_run_ok{table="dns_activity"}'] == 1
+    # the object-store and catalog series of every table are still there
+    assert m['hnx_lake_writer_oldest_pending_age_seconds{table="dns_activity"}'] >= 2 * 3600
+    assert m['hnx_lake_writer_pending_objects{table="raw_archive"}'] == 0
+    assert m['hnx_lake_table_metadata_ok{table="raw_archive"}'] == 1
+    assert "state not measured: raw_archive" in capsys.readouterr().err
+    # a normal run says the state check is made
+    monkeypatch.setattr(lw, "last_run", real)
+    assert lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=cat, now=NOW) == lw.EXIT_OK
+    assert parse(out.read_text())['hnx_lake_writer_measured{check="state"}'] == 1
+
+
+def test_status_still_raises_on_an_unreadable_state_unless_told_to_tolerate_it(
+    store, schemas, tmp_path, monkeypatch
+):
+    cfg = lw.Config(env(tmp_path))
+
+    def denied(state_dir, table):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(lw, "last_run", denied)
+    kw = {
+        "bucket": BUCKET,
+        "prefix": PREFIX,
+        "state_dir": cfg.state_dir,
+        "max_pending": 0,
+        "max_age_s": 0,
+    }
+    with pytest.raises(PermissionError):
+        lw.status(store, schemas, ["raw_archive"], **kw)
+    r = lw.status(store, schemas, ["raw_archive"], tolerate_unreadable_state=True, **kw)
+    assert "state_unreadable" in r["tables"]["raw_archive"]
+    assert any("state cannot be read" in p for p in r["problems"])

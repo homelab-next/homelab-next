@@ -544,17 +544,27 @@ def status(
     now=None,
     max_oldest_age_s=0,
     oldest_limits=None,
+    tolerate_unreadable_state=False,
 ):
     """``{"tables": {...}, "problems": [...]}``: per table the staged and rejected counts, the age
     of the oldest staged object and the last run; a problem for a table that never ran, whose last
     run failed or is too old, whose backlog is over ``max_pending``, or whose oldest staged object
     has waited over its limit (``max_oldest_age_s``, or the table's own in ``oldest_limits``; 0 is
-    off), or has a staged key whose age cannot be read (never a pass)."""
+    off), or has a staged key whose age cannot be read (never a pass). A table whose state cannot be
+    read (a permission error) raises, unless ``tolerate_unreadable_state``: then it carries
+    ``state_unreadable`` (the error), its other fields are still filled from the object store, and it
+    is a problem, so one unreadable table never hides the rest."""
     now = now or datetime.now(UTC)
     limits = oldest_limits or {}
     out, problems = {}, []
     for t in tables:
-        last = last_run(state_dir, t)
+        unreadable = None
+        try:
+            last = last_run(state_dir, t)
+        except OSError as exc:
+            if not tolerate_unreadable_state:
+                raise
+            last, unreadable = None, f"{type(exc).__name__}: {_cut(str(exc), 200)}"
         keys = pending_keys(lake_store, bucket, prefix, t)
         pending = len(keys)
         rejected = len(rejected_keys(lake_store, bucket, prefix, t))
@@ -568,6 +578,8 @@ def status(
             "oldest_pending_limit_s": limit,
             "last": last,
         }
+        if unreadable is not None:
+            out[t]["state_unreadable"] = unreadable
         if limit and oldest is not None and oldest > limit:
             problems.append(
                 f"{t}: the oldest staged object has waited {oldest} s (over {limit}): "
@@ -575,6 +587,9 @@ def status(
             )
         if limit and unparsed:
             problems.append(f"{t}: {unparsed} staged key(s) carry no write hour, age unknown")
+        if unreadable is not None:
+            problems.append(f"{t}: the state cannot be read ({unreadable})")
+            continue
         if last is None:
             problems.append(f"{t}: has never run")
             continue
@@ -878,6 +893,10 @@ def render_metrics(tables, lag, meta, now):
     )
     L.append(f'hnx_lake_writer_measured{{check="lag"}} {1 if lag is not None else 0}')
     L.append(f'hnx_lake_writer_measured{{check="metadata"}} {1 if meta is not None else 0}')
+    # the per-table state (last run) is its own check: one unreadable table makes it 0 and only that
+    # table loses its last_run_ok series; every other metric is still exported
+    state_ok = lag is not None and not any("state_unreadable" in r for r in lag.values())
+    L.append(f'hnx_lake_writer_measured{{check="state"}} {1 if state_ok else 0}')
     fam("hnx_lake_writer_export_timestamp_seconds", "unix time of the last export run")
     L.append(f"hnx_lake_writer_export_timestamp_seconds {int(now.timestamp())}")
     if lag is not None:
@@ -895,6 +914,10 @@ def render_metrics(tables, lag, meta, now):
             "staged objects whose key carries no write hour",
         )
         fam("hnx_lake_writer_last_run_ok", "1 when the table's last run succeeded")
+        fam(
+            "hnx_lake_writer_state_readable",
+            "0 when the table's state could not be read (its last_run_ok is then absent)",
+        )
         for t in tables:
             r = lag[t]
             lab = f'table="{_label(t)}"'
@@ -910,6 +933,10 @@ def render_metrics(tables, lag, meta, now):
                 f"hnx_lake_writer_oldest_pending_unparsed_objects{{{lab}}} {r['oldest_pending_unparsed']}"
             )
             last = r["last"]
+            if "state_unreadable" in r:
+                L.append(f"hnx_lake_writer_state_readable{{{lab}}} 0")
+            else:
+                L.append(f"hnx_lake_writer_state_readable{{{lab}}} 1")
             if last is not None:
                 L.append(f"hnx_lake_writer_last_run_ok{{{lab}}} {1 if last.get('ok') else 0}")
     if meta is not None:
@@ -946,6 +973,7 @@ def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None, ow
             now=now,
             max_oldest_age_s=cfg.max_oldest_age_s,
             oldest_limits=cfg.oldest_limits,
+            tolerate_unreadable_state=True,
         )["tables"]
     except Exception as exc:
         print(
@@ -969,7 +997,15 @@ def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None, ow
     if owner:
         shutil.chown(tmp, user=owner)
     os.replace(tmp, dest)
-    unmeasured = lag is None or meta is None or any(r["ok"] is None for r in (meta or {}).values())
+    for t, r in (lag or {}).items():
+        if "state_unreadable" in r:
+            print(f"lake-writer: state not measured: {t}: {r['state_unreadable']}", file=sys.stderr)
+    unmeasured = (
+        lag is None
+        or meta is None
+        or any(r["ok"] is None for r in (meta or {}).values())
+        or any("state_unreadable" in r for r in lag.values())
+    )
     return EXIT_FAILED if unmeasured else EXIT_OK
 
 
