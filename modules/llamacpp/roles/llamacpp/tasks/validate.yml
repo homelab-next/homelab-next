@@ -85,6 +85,10 @@
         llamacpp_flash_attn == 'on'
         or [llamacpp_extra_args.cache_type_k | default('f16'), llamacpp_extra_args.cache_type_v | default('f16')]
            | intersect(llamacpp_quantized_cache_types) | length == 0
+      # speculative decoding: the model's own MTP layer only; the draft length needs it
+      - llamacpp_extra_args.spec_type is not defined or (llamacpp_extra_args.spec_type is string and llamacpp_extra_args.spec_type in llamacpp_spec_types)
+      - llamacpp_extra_args.spec_draft_n_max is not defined or (llamacpp_extra_args.spec_draft_n_max is integer and llamacpp_extra_args.spec_draft_n_max is not boolean and llamacpp_extra_args.spec_draft_n_max >= 1 and llamacpp_extra_args.spec_draft_n_max <= llamacpp_spec_draft_n_max_max)
+      - llamacpp_extra_args.spec_draft_n_max is not defined or llamacpp_extra_args.spec_type | default('none') == 'draft-mtp'
       # YaRN: all three or none, a finite factor above 1 and at most 8, the trained context an integer 256 to 1M
       - >-
         llamacpp_extra_args.keys() | list | intersect(['rope_scaling', 'rope_scale', 'yarn_orig_ctx']) | length in [0, 3]
@@ -119,7 +123,8 @@
       (integers 1 to 256), cache_type_k and cache_type_v (f16, q8_0 or q4_0; a quantized one with flash attention on),
       rope_scaling (yarn) with rope_scale (a number above 1, at most 8) and yarn_orig_ctx (an integer 256 to 1048576), all
       three or none, the context per slot (or the shared pool) at most yarn_orig_ctx times rope_scale,
-      batch_size, ubatch_size, kv_unified and the long-context settings in generate mode only and split_mode and tensor_split on a GPU
+      spec_type (none or draft-mtp) with spec_draft_n_max (an integer 1 to 8, only with draft-mtp),
+      batch_size, ubatch_size, kv_unified, the long-context settings and the speculative settings in generate mode only and split_mode and tensor_split on a GPU
       backend only, group ids that are not 0, a power limit of 200 W at most (the operator's rule: a setting can only tighten it) and the hwmon attributes
       that carry it
   tags: [health, backup, restore, export, upgrade]
