@@ -305,7 +305,7 @@ def test_names_are_resolved_in_one_marked_block_and_a_second_run_changes_nothing
     hosts.write_text(f"{LOOPBACK} localhost\n")
     entries = [{"name": "graph", "address": LOOPBACK}]
     tmpl = tmp_path / "hosts.tmpl"  # cloud-init regenerates the hosts file from this at boot
-    tmpl.write_text("127.0.1.1 {{fqdn}} {{hostname}}\n")
+    tmpl.write_text(LOOPBACK + " {{fqdn}} {{hostname}}\n")
     v = {**pv(tmp_path, hosts=entries, hosts_file=str(hosts)), P + "cloudinit_hosts_template": str(tmpl)}  # fmt: skip
     assert run_role(tmp_path, ROLE, "main", v, env=SECRETS).returncode == 0
     text = hosts.read_text()
