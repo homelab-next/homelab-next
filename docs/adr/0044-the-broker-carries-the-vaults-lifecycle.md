@@ -20,6 +20,9 @@ summary_of: outline:sha256:f41c0d8d7bbfb8bc
   `schemas/records/`, `schemas/broker/`, `homelabnext/broker/`, `homelabnext/records/`
 - **Depends-on:** ADR-0017, ADR-0030
 - **Amends:** ADR-0010, ADR-0017, ADR-0026
+- **Amended-by:** ADR-0054
+- **Amended:** 2026-12-03 by ADR-0054 (proposed): decision 6's linked approved record is not
+  required of a request from a caller the risk gate applies to; its holds still apply.
 
 ## Context
 
