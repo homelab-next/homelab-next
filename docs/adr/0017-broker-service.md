@@ -17,7 +17,7 @@ summary_of: outline:sha256:c60df505d993e6ba
   approval binds the request digest as filed and the digest of the approver's text, the request is
   never edited, and the owner's `status` returns `approved_text` and `modified: true`. Additive:
   an `approve` without the fields is unchanged. See `docs/broker.md#approval-with-changes`.
-- **Amended:** 2026-12-03 by ADR-0054 (proposed): decision 4's "always for execute and
+- **Amended:** 2026-12-03 by ADR-0054: decision 4's "always for execute and
   privileged" gains one exception: an `execute` action marked `risk.relaxable` runs unapproved when
   an enforcing risk policy scores it `auto` or `notify`.
 

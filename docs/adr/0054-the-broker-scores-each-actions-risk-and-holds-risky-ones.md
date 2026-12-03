@@ -1,25 +1,27 @@
 ---
 summary: The broker scores each automated action on four attributes; one tunable policy decides run, run and tell, wait for a person, or operator only.
-summary_of: outline:sha256:47bf84e5444781ab
+summary_of: outline:sha256:9b7c1deaa9cb3d6f
 ---
 # ADR-0054: The broker scores each action's risk and holds the risky ones
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-03, by the operator; nothing here is built yet)
 - **Date:** 2026-12-03
-- **Related:** ADR-0030 (agents act only through the broker), ADR-0045 (per-principal
-  credentials), ADR-0052 (the hypervisor's thermal guard), [broker](../broker.md),
+- **Related:** ADR-0017 (the broker), ADR-0030 (agents act only through the broker), ADR-0045
+  (per-principal credentials), ADR-0046 (agents are not the operator), ADR-0052 (the hypervisor's thermal guard), [broker](../broker.md),
   [StackStorm](../stackstorm.md), [workflows](../workflows.md), `workflows/broker.manifest.json`,
   `schemas/broker/`, `homelabnext/broker/`
-- **Depends-on:** ADR-0017, ADR-0030
 - **Amends:** ADR-0017, ADR-0044
 
 **In plain words.** The lab's automation tool (StackStorm) will react to events by itself. Before
 anything it asks for happens, the broker gives the action a risk score from 0 to 12: can it be
 undone, how much does it touch, how sensitive is that, and who feels it. Low scores just run.
-Middle scores run and you are told afterwards. High scores wait for your Approve button on the hub.
-The worst never run automatically at all. The numbers live in one file you can loosen or tighten.
-You can pull an emergency switch that makes everything wait. A small test action runs on a schedule
-to prove the gate is really in the path, and you are paged if it is not.
+Middle scores run and you are told afterwards. High scores wait for your Approve button on the hub,
+and so does anything that scores the maximum on any one of the four. The worst never run
+automatically at all, and neither does cutting a host off the network. The numbers live in one file
+you can loosen or tighten; agents may propose a change to it, only you merge one. You can pull an
+emergency switch that makes everything wait except paging you and opening a case. A small test action
+runs on a schedule to prove the gate is really in the path, and you are paged if it is not. The first
+real responses are: open a case from an alert, page you, and restart one container.
 
 ## Context
 
@@ -59,6 +61,21 @@ What the repository has today:
 
 ## Decision
 
+### Decisions of 2026-12-03
+
+The operator was put seven questions with a proposed answer to each, and answered **"agree"** to all
+seven.
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | May an automatic response run without the approved record ADR-0044 decision 6 (2026-11-08) asks for? | Responses scoring 0-5 may skip it. 6 and above still needs approval on the hub. 9 and above is never automatic. |
+| 2 | Does one attribute at 3 wait for the operator? | Yes: any single attribute at 3 waits for the operator. |
+| 3 | What keeps running while the emergency switch is on? | Paging and case-opening still run: notify and case-open actions are exempt. |
+| 4 | Are exec handlers under their own users built now? | Yes, now, and first in the build order after the engine. |
+| 5 | Which responses come first? | Open a case from an alert, page the operator, restart one container. |
+| 6 | May isolating a host ever run by itself? | Never automatic for now. |
+| 7 | Who may change a risk score or the policy? | Agents may propose a change; only the operator merges it. |
+
 ### The model
 
 1. **Every action a gated caller may ask for declares four attributes, each 0 to 3.** They are
@@ -97,7 +114,8 @@ What the repository has today:
    1. no `risk:` on the action: **deny** (`risk-undeclared`). Unknown is the highest band;
    2. on the hard-deny list: **`operator`**;
    3. the score gives a band. A computed `operator` band is final;
-   4. a per-action override may replace the band (up or down, with a written `why`);
+   4. a per-action override may replace the band (up or down, with a written `why`), except that a
+      score of 6 or more (a computed `approve`) is never lowered;
    5. floors can only raise it: an **attribute floor**, a **target floor**, the **rate limit** and
       the **lockdown** switch;
    6. the manifest's floors can only raise it: `privileged` is never below `approve`, and so is any
@@ -125,10 +143,13 @@ What the repository has today:
 
 9. **Emergency switch.** `hnx broker gate lockdown on|off --why TEXT`, run on the broker host by a
    person, creates or removes a file in the broker's state directory. While it exists, every gated
-   action that changes anything is at least `approve`; built-in lane writes (they change no live
-   system) and actions the policy lists in `lockdown_exempt` (default none) are not raised. A state
-   that cannot be read counts as locked. Both changes are audited. No agent or automation can reach
-   the switch.
+   action that changes anything is at least `approve`, except two kinds that **still run: paging and
+   case-opening**. The policy names them in `lockdown_exempt` (default `notify.page` and
+   `case.open`; a further notify or case-open action is added to that list), and `validate` refuses
+   an `execute` or `privileged` action there. The exemption lifts only the lockdown floor: the score,
+   the other floors, the hard-deny list, the rate limit and holds still apply. Built-in lane writes
+   (they change no live system) are not raised either. A state that cannot be read counts as locked.
+   Both changes are audited. No agent or automation can reach the switch.
 
 10. **Gate shadow mode** is the policy's own `mode: shadow`, separate from the manifest's: every
     decision is scored and recorded, and the verdict stays what it is without the gate. So a new
@@ -157,6 +178,51 @@ What the repository has today:
     stop at the refusal (the canary uses it). `risk-operator-only` ends the step `denied`. The
     broker maps StackStorm's login to one profile, which the policy lists in `applies_to`.
 
+15. **Host isolation is never automatic, for now.** `host.isolate` is `privileged`, so it is never
+    below `approve`; no override, `relaxable` flag or policy edit changes that. A person approves
+    each one on the hub.
+
+16. **Agents propose changes to risk scores and policy; only the operator merges them.** This covers
+    the policy file, every manifest's `risk:` declarations, grants and `requires_approval`, the
+    policy and manifest schemas, and the engine. An agent may open the pull request; it never
+    merges it, by any route, including where it otherwise merges after review and green checks. No
+    broker action or lane writes the policy or a manifest, and the role installs both root-owned.
+
+    How it is enforced uses the repository's own mechanism, CODEOWNERS (later lines win, and every
+    line names the operator). Both repositories already own every path through `*`; these explicit
+    lines are added so the paths stay owned if `*` is dropped (ADR-0046 decision 3):
+
+    | Repository | Lines to add to `.github/CODEOWNERS` | Added with |
+    |---|---|---|
+    | this one | `/homelabnext/broker/`, `/schemas/broker/`, `/workflows/broker.manifest.json`, `/examples/broker/` | step 2 |
+    | the overlay | `/lab/broker/` (the lab manifest today, and the policy file, which goes beside it) | step 9 |
+
+    The template `examples/private-overlay/.github/CODEOWNERS` gains the overlay line too. When
+    ADR-0046's `.github/review-tiers.yml` exists, the same paths join its grants class and CODEOWNERS
+    is generated from it.
+
+    **What this does not yet do:** agents author pull requests with the operator's own GitHub token,
+    so GitHub cannot tell them apart, and in this repository the ruleset requires checks but no
+    review. Until ADR-0046's separate agent identity and required code-owner review are in place,
+    the rule is held by convention (the agents' instructions), not enforced by GitHub.
+
+### Phase 2: action contracts (deferred, not now)
+
+Nothing in this section is built, scheduled or allowed by this record. It names the direction so
+phase 1 does not close it off.
+
+- A **contract** is a response the operator approves in advance, chosen by an **indications and
+  warning matrix**: the rows are attack scenarios, the columns are indicators, each with a
+  confidence. A row's readiness is `watch`, `warning` or `hot`, and `hot` needs at least two
+  independent signals.
+- Each hot cell binds one contract: a **trigger** (tunable), an **action**, and **hard limits** (for
+  example one guest, a time box, and an automatic revert unless the operator confirms). It pages
+  the operator at once and gets a log for review afterwards.
+- A contract is an **explicit exception layered on the score**, never a bypass of the broker or its
+  audit: the request is still a named broker action, scored, recorded and subject to holds.
+- It would change decisions 9, 15 and the bands for the actions it names, so it needs its own record
+  and the operator's decision before any of it is built.
+
 ### The policy file
 
 ```yaml
@@ -182,11 +248,12 @@ hard_deny:
 rate:
   max_unapproved_per_action_per_hour: 6
   actions: {agent.job.submit: 60}
-lockdown_exempt: []
+lockdown_exempt: [notify.page, case.open]
 ```
 
 `hnx broker validate` also refuses: thresholds that do not increase, a negative weight, an override
-or deny naming an action the manifest does not declare, an override without a `why`, in `enforce`
+or deny naming an action the manifest does not declare, an override without a `why` or one that
+lowers a score of 6 or more, an `execute` or `privileged` action in `lockdown_exempt`, in `enforce`
 mode an action granted to a gated profile that declares no `risk`, and a served
 manifest that scores any attribute lower than the decision table it is checked against, or says
 `relaxable` where the table does not.
@@ -293,9 +360,11 @@ Nothing in the `approve` or `operator` band ever runs because something is broke
   the policy are owned files whose changes the operator merges.
 - Some `execute` actions now run without a person (amending ADR-0017 decision 4), but only where a
   reviewed manifest says `relaxable` and an enforcing policy scores them low.
-- ADR-0044 decision 6 is narrowed: a request from a caller the gate applies to needs no linked
-  records note. The band takes the note's place for automatic responses; holds still apply.
-- No real response action can run until exec handlers get uids of their own (step 8). Until then
+- ADR-0044 decision 6 is narrowed: under an enforcing policy, an automatic response that scores 0-5
+  and is answered `auto` or `notify` needs no approved record first. One that is held (6 or more, or
+  raised by a floor) waits for approval on the hub, which is its approval; `operator` never runs.
+  With the policy absent or in shadow the requirement stands, and holds always apply.
+- No real response action can run until exec handlers get uids of their own (step 3). Until then
   the gate protects the canaries and lane writes, and its shadow history.
 - StackStorm's blocking-gate status follows `tools/experimental.yml`; the gate's tests for it move
   into the blocking set with it (R-09).
@@ -307,40 +376,28 @@ Sizes: S is under a day, M one to three days, L more. "Operator" marks a step th
 
 | # | Pull request | Files | Tests | Size | Operator |
 |---|---|---|---|---|---|
-| 1 | This ADR | `docs/adr/` | ADR log, docs index | S | merge, answer the open questions |
+| 1 | This ADR | `docs/adr/` | ADR log, docs index | S | merge |
 | 2 | Engine and policy schema | a new `risk` module in `homelabnext/broker/`, `homelabnext/broker/__init__.py`, `schemas/broker/risk_policy*`, `schemas/broker/decision*`, examples and negatives | `tests/broker/` decision table: every row of the worked example; each floor and override; undeclared denies; computed operator cannot be overridden; shadow leaves the verdict unchanged; unreadable lockdown is locked | M | no |
-| 3 | Manifest declarations and validation | `schemas/broker/manifest*` (next free minor), `homelabnext/broker/service.py` (`validate_manifest`, decision-table check), `workflows/broker.manifest.json`, `examples/broker/`, `ansible/roles/broker/` (installs the policy file, root-owned) | each validate refusal; a served manifest less strict than the table; role check mode | M | no |
-| 4 | Service: record, enforce, notify, lockdown | `homelabnext/broker/{service,requests,approvals,cli,paging,server}.py`, `schemas/broker/audit*`, `schemas/broker/request*` | audit carries score, inputs and digest; re-judged at run; rate limit; notify with and without a notifier; lockdown; `gate status`, `report`, `replay` | M | no |
-| 5 | Hub card | `homelabnext/status/approvals.py`, `homelabnext/broker/approvals.py` | card shows score and reasons; a params `risk` claim is ignored; no edit box on a gated request; text is escaped | S | look at one card |
-| 6 | StackStorm binding | `homelabnext/workflows/{st2,st2_runtime,runner,validate}.py`, `schemas/workflows/pack*` (`on_hold`), `workflows/stackstorm/` (re-rendered), `modules/stackstorm/` (the broker login as a forced-command relay, not a socket forward), `docs/stackstorm.md` | call then submit on hold; `drop`; A03 runs any step it recorded; `st2-bound` unchanged; `make experimental` | M | no |
-| 7 | Wiring proof | canary actions and lane, a `gate-canary` pack in `workflows/packs/`, `workflows/deploy.yml`, broker metrics, alert rules, the lab-checks criterion, `docs/checklist.md`, `examples/registers/invariants.yml` | positive control: remove the policy and the criterion and alert turn red; stale canary red; canary pends nothing | M | no |
-| 8 | Exec handlers under their own uids | `ansible/roles/broker/`, `homelabnext/broker/execute.py`, `docs/broker.md` | a handler cannot read the broker's state or audit; the role's proof-only refusal replaced | L | decide, deploy |
+| 3 | Exec handlers under their own uids | `ansible/roles/broker/`, `homelabnext/broker/execute.py`, `docs/broker.md` | a handler cannot read the broker's state or audit; the role's proof-only refusal replaced | L | deploy (decided: build now) |
+| 4 | Manifest declarations and validation | `schemas/broker/manifest*` (next free minor), `homelabnext/broker/service.py` (`validate_manifest`, decision-table check), `workflows/broker.manifest.json`, `examples/broker/`, `ansible/roles/broker/` (installs the policy file, root-owned) | each validate refusal; a served manifest less strict than the table; role check mode | M | no |
+| 5 | Service: record, enforce, notify, lockdown | `homelabnext/broker/{service,requests,approvals,cli,paging,server}.py`, `schemas/broker/audit*`, `schemas/broker/request*` | audit carries score, inputs and digest; re-judged at run; rate limit; notify with and without a notifier; lockdown; `gate status`, `report`, `replay` | M | no |
+| 6 | Hub card | `homelabnext/status/approvals.py`, `homelabnext/broker/approvals.py` | card shows score and reasons; a params `risk` claim is ignored; no edit box on a gated request; text is escaped | S | look at one card |
+| 7 | StackStorm binding | `homelabnext/workflows/{st2,st2_runtime,runner,validate}.py`, `schemas/workflows/pack*` (`on_hold`), `workflows/stackstorm/` (re-rendered), `modules/stackstorm/` (the broker login as a forced-command relay, not a socket forward), `docs/stackstorm.md` | call then submit on hold; `drop`; A03 runs any step it recorded; `st2-bound` unchanged; `make experimental` | M | no |
+| 8 | Wiring proof | canary actions and lane, a `gate-canary` pack in `workflows/packs/`, `workflows/deploy.yml`, broker metrics, alert rules, the lab-checks criterion, `docs/checklist.md`, `examples/registers/invariants.yml` | positive control: remove the policy and the criterion and alert turn red; stale canary red; canary pends nothing | M | no |
 | 9 | The site: gate in shadow (overlay) | the lab manifest, policy file, grants, StackStorm's broker login and canary rule | `hnx broker validate` against the decision table; canary recorded | S | merge, deploy |
-| 10 | Response actions, one per PR, lowest risk first | a handler and its document, the pack, binding, manifest declaration | pack fixtures, handler tests, the band expected | M each | choose which |
+| 10 | Response actions, one per PR: first `case.open` (from an alert), `notify.page`, `container.restart`; later ones lowest risk first | a handler and its document, the pack, binding, manifest declaration | pack fixtures, handler tests, the band expected | M each | later ones: choose which |
 | 11 | Promote the canary rule to live (overlay), with the "wired" alert and criterion | the site binding and its `promotion` | canary scored as expected | S | merge, deploy |
 | 12 | Switch to enforce (overlay), with the "enforcing" alert and criterion | policy `mode: enforce` | `gate replay` over the shadow history; the approval drill; canary green | S | yes: reads the report, merges |
 
-Order of enforcement: steps 9, 11 and 12 do not wait for step 8 or 10, since the canaries are
-lane writes. Step 12 comes before any action of step 10 that scores above `notify` gets a real
-handler. The canary rule needs its 7-day StackStorm shadow window before step 11, and the gate then
+Step 3 comes first after the engine because it gates every real response. Order of enforcement:
+steps 9, 11 and 12 do not wait for step 3 or 10, since the canaries are lane writes.
+Step 12 comes before any action of step 10 that scores above `notify` gets a real handler. The canary rule needs its 7-day StackStorm shadow window before step 11, and the gate then
 runs at least 7 days in shadow before step 12.
 
 The gate's history holds only what reached the broker. A StackStorm rule in shadow records the
 request it would send and sends nothing, so before step 12 the history is the canaries and whatever
 rules are already live. The thresholds are first tuned on real traffic after enforcement starts,
 which is why the defaults lean towards waiting.
-
-### Open questions for the operator
-
-1. ADR-0044 decision 6 (2026-11-08) wants an approved record behind every action that changes a
-   live system. This record drops that for the gate's callers. Agreed?
-2. Is "any single attribute at 3 waits for you" right (decision 5)?
-3. Should anything keep running during lockdown, such as paging or opening a case? Default: nothing
-   but lane writes.
-4. Exec handlers under their own uids (step 8) is the gate to every real response. Build it now?
-5. Which responses do you want first?
-6. Should containing a host (`host.isolate`) ever run by itself? Here it never does.
-7. May an agent merge a change to the policy or to an action's risk numbers, or only you?
 
 ## Alternatives
 

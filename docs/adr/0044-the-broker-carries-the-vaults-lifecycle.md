@@ -21,8 +21,9 @@ summary_of: outline:sha256:f41c0d8d7bbfb8bc
 - **Depends-on:** ADR-0017, ADR-0030
 - **Amends:** ADR-0010, ADR-0017, ADR-0026
 - **Amended-by:** ADR-0054
-- **Amended:** 2026-12-03 by ADR-0054 (proposed): decision 6's linked approved record is not
-  required of a request from a caller the risk gate applies to; its holds still apply.
+- **Amended:** 2026-12-03 by ADR-0054: decision 6's linked approved record is not required of an
+  automatic response that an enforcing risk policy scores 0-5 and answers `auto` or `notify`; a held
+  one waits for approval on the hub. Its holds still apply.
 
 ## Context
 
