@@ -199,6 +199,14 @@ argument_specs:
         type: str
         description: How long GuestDown must hold.
         default: 5m
+      prometheus_alert_container_down_for: &alert_container_down_for
+        type: str
+        description: How long ContainerNotRunning must hold (a container whose restart policy keeps it up, not running).
+        default: 10m
+      prometheus_alert_container_unhealthy_for: &alert_container_unhealthy_for
+        type: str
+        description: How long ContainerUnhealthy must hold (a container failing its healthcheck).
+        default: 10m
       prometheus_alert_gpu_idle_for: &alert_gpu_idle_for
         type: str
         description: How long GpuNotComputing must hold (no process on the GPUs of a host expected to compute).
@@ -471,6 +479,8 @@ argument_specs:
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
+      prometheus_alert_container_down_for: *alert_container_down_for
+      prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -573,6 +583,8 @@ argument_specs:
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
+      prometheus_alert_container_down_for: *alert_container_down_for
+      prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -673,6 +685,8 @@ argument_specs:
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
+      prometheus_alert_container_down_for: *alert_container_down_for
+      prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -778,6 +792,8 @@ argument_specs:
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
+      prometheus_alert_container_down_for: *alert_container_down_for
+      prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets

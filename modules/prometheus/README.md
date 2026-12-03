@@ -148,11 +148,59 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `FanFailed` / `FanReadingLost` | a fan under its critical speed or at 0 RPM / a fan that had a reading in the last day has none | 2m / 5m | critical |
 | `BoardCriticalEvent` | a new critical, non-recoverable or failure entry in the board's event log (a thermal trip), with its sensor and event; clears after the window | 0 | critical |
 | `GuestDown` | a hypervisor guest set to start at boot is not running | 5m | critical |
+| `ContainerCrashLooping`, `ContainerRestartingRepeatedly`, `ContainerNotRunning`, `ContainerUnhealthy` | container restarts, state and health (see Container alerts below) | | |
 | `HardwareMetricsStale` / `HardwareCollectorDown` | the metrics file is over 5 minutes old / a collector cannot read its source | 5m / 10m | warning |
 
 All of them go through the same state-diffed forwarder as every other alert. The rules are proved
 with `promtool test rules`, each firing on its series, silent on the healthy twin, and the event
 rules clearing after their window (`tests/roles/test_prometheus_role.py`).
+
+## Container alerts
+
+Docker restarts a crashed container by itself, so a crash loop is invisible to a failed-unit alert
+and, unless the kernel killed the process, to `HostOomKill`. The `containers` collector of the core
+role `hardware_metrics` (control `hardware-metrics`: add `containers` to the guest's `collectors`;
+it runs on any guest that has Docker, and exports nothing, fails nothing and pages nothing on one
+that does not) writes, per container, to the host exporter's textfile directory:
+
+| Metric | Meaning |
+|---|---|
+| `hw_container_restarts_total` | the runtime's `RestartCount` (counter) |
+| `hw_container_running` / `_restarting` | state, 1 or 0 |
+| `hw_container_oom_killed` | 1 when the kernel's OOM killer killed the last run (a JVM `OutOfMemoryError` is not this) |
+| `hw_container_exit_code` | exit code of the last run |
+| `hw_container_healthy` | 1 healthy, 0 unhealthy; absent without a healthcheck or while it is starting |
+| `hw_container_uptime_seconds` | seconds since the last start |
+| `hw_container_should_run` | 1 when the restart policy is not `no` |
+
+Labels: `container`, and `project` / `service` when the compose labels exist. The collector asks the
+runtime for those fields only: a container's environment, command and mounts (secrets) are never
+read. Rules (group `hnx-hardware`):
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `ContainerCrashLooping` | restarts rose by 3 or more in 30 minutes (a tight loop) | 0 | critical |
+| `ContainerRestartingRepeatedly` | restarts rose by 3 or more in 3 hours (a slow loop: the 2026-12-02 Trino Metaspace loop restarted every 40 to 80 minutes and never reached 3 in 30) | 0 | warning |
+| `ContainerNotRunning` | the restart policy keeps it up (`should_run`) and it is not running | `prometheus_alert_container_down_for` (10m) | critical |
+| `ContainerUnhealthy` | its healthcheck fails | `prometheus_alert_container_unhealthy_for` (10m) | warning |
+
+`ContainerNotRunning` also fires for a container stopped on purpose with a keep-up policy: remove it
+(`docker compose down`) or set its policy to `no`. The log pipeline's own `LogPipelineCrashLooping`
+is a separate rule and is left alone. A container that is removed leaves no series and no alert.
+
+**Triage** (on the host named in the alert; all read-only):
+
+```
+docker inspect -f '{{.State.OOMKilled}} exit={{.State.ExitCode}} restarts={{.RestartCount}}' <container>
+docker logs --tail 300 <container> 2>&1 | grep -n 'OutOfMemoryError\|Killed\|Traceback\|FATAL'
+docker inspect -f '{{json .State.Health}}' <container>      # an unhealthy container's last probes
+```
+
+`OOMKilled true`: the container's memory limit is too low for the kernel (raise `mem_limit`). Exit 0
+with `OutOfMemoryError: Metaspace` in the log (what Trino did): the JVM killed itself, so the limit
+is fine and the JVM's own limit (`-XX:MaxMetaspaceSize`, heap) is what to raise. Exit 137 without
+`OOMKilled`: killed by something else (`docker kill`, the host's OOM). A dependency that is down
+shows in the log as repeated connection errors.
 
 ## SNMP polling (opt-in)
 

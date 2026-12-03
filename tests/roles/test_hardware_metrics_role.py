@@ -461,6 +461,7 @@ def test_a_setting_that_could_add_a_line_or_name_no_collector_is_refused(tmp_pat
         {"hardware_metrics_textfile_dir": "/var/lib/../etc"},
         {"hardware_metrics_interval": "*-*-* *:*:00\nExecStart=/bin/sh"},
         {"hardware_metrics_zpool_cli": "zpool; true"},
+        {"hardware_metrics_docker_cli": "docker; true"},
         {"hardware_metrics_node": "node 1"},
         {"hardware_metrics_health_max_age_seconds": 10},
         {"hardware_metrics_guest_conf_dirs": ["/etc/../tmp"]},
@@ -512,3 +513,31 @@ def test_health_fails_on_a_stale_file(tmp_path):
     os.utime(tmp_path / "textfile/hardware_metrics.prom", (old, old))
     r = run_role(tmp_path, "hardware_metrics", "health", v)
     assert r.returncode != 0 and "is the hnx-hardware-metrics.timer running" in r.stdout
+
+
+def test_the_containers_collector_is_a_known_collector_and_a_host_without_docker_is_healthy(
+    tmp_path,
+):
+    """`containers` needs no command on the host: readiness does not look for docker, config writes the
+    setting, and health passes on a host that has none (the collector reports nothing there)."""
+    v = _vars(tmp_path, hardware_metrics_collectors=["zfs", "containers"],
+              hardware_metrics_docker_cli=str(tmp_path / "no-docker"))  # fmt: skip
+    assert run_role(tmp_path, "hardware_metrics", "readiness", v).returncode == 0
+    r = run_role(tmp_path, "hardware_metrics", "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = json.loads((tmp_path / "etc/hardware-metrics.json").read_text())
+    assert cfg["collectors"] == ["zfs", "containers"] and cfg["docker_cli"] == str(
+        tmp_path / "no-docker"
+    )
+    prom = (tmp_path / "textfile/hardware_metrics.prom").read_text()
+    assert "hw_container_" not in prom and 'collector="containers"' not in prom
+    r = run_role(tmp_path, "hardware_metrics", "health", v)
+    assert r.returncode == 0, r.stdout
+
+
+def test_health_fails_when_docker_is_there_but_the_containers_collector_cannot_read_it(tmp_path):
+    v = _vars(tmp_path, hardware_metrics_collectors=["zfs", "containers"],
+              hardware_metrics_docker_cli=fake(tmp_path / "docker", "import sys\nsys.exit(1)\n"))  # fmt: skip
+    assert run_role(tmp_path, "hardware_metrics", "config", v).returncode == 0
+    r = run_role(tmp_path, "hardware_metrics", "health", v)
+    assert r.returncode != 0 and "source: containers" in r.stdout
