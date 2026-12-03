@@ -426,11 +426,8 @@ def test_a_copy_that_arrives_different_is_an_error(private):
 
 
 @pytest.mark.static
-def test_freeze_and_unfreeze_only_stop_and_start_the_container():
-    host = Host(
-        Path(tempfile.mkdtemp(dir=ROOT / "build" if (ROOT / "build").exists() else None)),
-        running=True,
-    )
+def test_freeze_and_unfreeze_only_stop_and_start_the_container(tmp_path):
+    host = Host(tmp_path, running=True)
     got = mt.freeze(ep(), _ctx=host.ctx())
     assert got == {"stopped": "forge-1", "running": False, "restart_policy_was": "always"}
     assert host.policy == "no"  # a reboot of the source's host cannot start it again
@@ -446,9 +443,8 @@ def test_freeze_and_unfreeze_only_stop_and_start_the_container():
 
 
 @pytest.mark.static
-def test_a_freeze_of_an_instance_with_no_restart_policy_changes_no_policy():
-    host = Host(Path(tempfile.mkdtemp(dir=ROOT / "build" if (ROOT / "build").exists() else None)),
-                running=True, policy="no")  # fmt: skip
+def test_a_freeze_of_an_instance_with_no_restart_policy_changes_no_policy(tmp_path):
+    host = Host(tmp_path, running=True, policy="no")
     assert mt.freeze(ep(), _ctx=host.ctx())["restart_policy_was"] == "no"
     assert not any(shlex.split(a[-1])[3:4] == ["update"] for a in host.log)
 

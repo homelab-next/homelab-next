@@ -20,6 +20,7 @@ import os
 import pwd
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -64,9 +65,11 @@ GUEST = yaml.safe_load((ROOT / "examples" / "services.yml").read_text())["hosts"
 ]
 DEFAULTS = yaml.safe_load((Path(ROLE) / "defaults" / "main.yml").read_text())
 REPO = DEFAULTS[f"{MID}_image"].split("@")[0].rsplit(":", 1)[0]
-PKI = make_pki(Path(__import__("tempfile").mkdtemp()))
+with tempfile.TemporaryDirectory() as _d:  # make_pki returns the text: the files can go
+    PKI = make_pki(Path(_d))
 # a second CA standing in for the host's public root store
-PUBLIC_ROOTS = make_pki(Path(__import__("tempfile").mkdtemp()))[2]
+with tempfile.TemporaryDirectory() as _d:
+    PUBLIC_ROOTS = make_pki(Path(_d))[2]
 SSH_TYPES = ("ed25519", "rsa", "ecdsa")
 SUFFIX = {"ed25519": "ed", "rsa": "rsa", "ecdsa": "ecdsa"}
 VALUES = {

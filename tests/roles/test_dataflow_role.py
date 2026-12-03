@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -82,7 +83,8 @@ STORE_PW = "store-pass-0123456789"
 PROPS_KEY = "k" * 24
 USER_PW = "single-user-pass-123"
 EVENTS_AUTH = "Bearer events-0123456789"
-CERT, KEY = make_pki(Path(__import__("tempfile").mkdtemp()))
+with tempfile.TemporaryDirectory() as _d:
+    CERT_PEM, KEY_PEM = (p.read_text() for p in make_pki(Path(_d)))
 
 
 def ref(name: str) -> str:
@@ -95,8 +97,8 @@ def env_of(name: str, value: str) -> dict:
 
 def secrets(**over) -> dict:
     s = {
-        "tls-cert": CERT.read_text().strip(), "tls-key": KEY.read_text().strip(),
-        "ca": CERT.read_text().strip(), "store-password": STORE_PW,
+        "tls-cert": CERT_PEM.strip(), "tls-key": KEY_PEM.strip(),
+        "ca": CERT_PEM.strip(), "store-password": STORE_PW,
         "sensitive-props-key": PROPS_KEY, "single-user-password": USER_PW,
         "s3-access-key": KEY_ID, "s3-secret-key": KEY_SECRET, "events-token": EVENTS_AUTH,
     }  # fmt: skip
@@ -228,7 +230,7 @@ def test_main_renders_the_service_with_no_secret_in_the_compose_file(first):
     # the certificate files: the key is the container group's, not the world's
     tls = tmp_path / "app" / "tls"
     assert oct((tls / "server.key").stat().st_mode & 0o777) == "0o640"
-    assert (tls / "ca.pem").read_text().strip() == CERT.read_text().strip()
+    assert (tls / "ca.pem").read_text().strip() == CERT_PEM.strip()
     again = run_role(tmp_path, ROLE, "main", vs(tmp_path), env=secrets())
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
 
@@ -899,7 +901,10 @@ def prepare(tmp: Path, c: Controller) -> None:
 
 
 def converged_controller(tmp: Path) -> Controller:
-    c = Controller(user="admin", password=USER_PW, https=(CERT, KEY))
+    cert, key = tmp / "front-cert.pem", tmp / "front-key.pem"
+    cert.write_text(CERT_PEM)
+    key.write_text(KEY_PEM)
+    c = Controller(user="admin", password=USER_PW, https=(cert, key))
     c.__enter__()
     return c
 
