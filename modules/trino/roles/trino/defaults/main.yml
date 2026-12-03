@@ -45,6 +45,14 @@ trino_shared_ref: secret:trino/internal-secret
 # bound plus the engine's headroom (30 percent of the heap by default) must fit the heap; the
 # container's limit leaves room for code cache, metaspace and threads.
 trino_heap: 14G
+# JVM metaspace cap (-XX:MaxMetaspaceSize). The engine generates classes per query, and the lake writers
+# send a constant stream of statements (commits, dedupe lookups, OPTIMIZE). The old fixed 256M filled:
+# on 2026-12-02 the lake host's engine died with `OutOfMemoryError: Metaspace` six times in five hours
+# (19:20, 20:10, 21:32, 22:38, 23:33, 00:15 UTC), each a clean exit through -XX:+ExitOnOutOfMemoryError
+# and a Docker restart. 1G is four times that. Arithmetic against trino_mem_limit (20g): heap 14G +
+# metaspace 1G + code cache 256M = 15.25G, leaving about 4.75G for threads and direct buffers.
+# validate.yml requires the limit to be at least heap + metaspace + 1.5 GB.
+trino_max_metaspace_size: 1G
 trino_query_max_memory: 9GB
 # the longest query text the engine accepts (query.max-length); 1000000 is the engine's own default and
 # is then not written. Raise it for a client that sends large multi-row INSERTs (lake-writer).

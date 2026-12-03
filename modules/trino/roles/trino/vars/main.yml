@@ -20,6 +20,7 @@ trino_user_pattern: '^[a-z][a-z0-9._-]{0,63}\Z'
 trino_duration_pattern: '^[1-9][0-9]{0,3}d\Z'
 trino_memory_pattern: '^[1-9][0-9]{0,4}(MB|GB)\Z'
 trino_heap_pattern: '^[1-9][0-9]{0,4}[MG]\Z'
+trino_metaspace_pattern: '^[1-9][0-9]{0,4}[MG]\Z'
 trino_pem_cert_pattern: '(?s)-----BEGIN CERTIFICATE-----.+-----END CERTIFICATE-----'
 trino_pem_key_pattern: '(?s)-----BEGIN (RSA |EC )?PRIVATE KEY-----.+-----END (RSA |EC )?PRIVATE KEY-----'
 # one user:bcrypt line per reader (the engine's file authenticator takes bcrypt of cost 8 or more)
@@ -29,6 +30,7 @@ trino_tag: "{{ trino_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 trino_digest: "{{ trino_image.split('@')[1] | default('') }}"
 # the memory settings in GB, for the sums validate.yml makes (MB and M and m divide by 1024)
 trino_heap_gb: "{{ (trino_heap[:-1] | int) / (1 if trino_heap.endswith('G') else 1024) }}"
+trino_metaspace_gb: "{{ (trino_max_metaspace_size[:-1] | int) / (1 if trino_max_metaspace_size.endswith('G') else 1024) }}"
 trino_query_gb: "{{ (trino_query_max_memory[:-2] | int) / (1 if trino_query_max_memory.endswith('GB') else 1024) }}"
 trino_mem_limit_gb: "{{ (trino_mem_limit[:-1] | int) / (1 if trino_mem_limit.endswith('g') else 1024) }}"
 # the shared last-run writer (role last_run) the maintenance service names

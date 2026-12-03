@@ -109,6 +109,14 @@ argument_specs:
         type: str
         description: JVM heap, like 14G.
         default: 14G
+      trino_max_metaspace_size:
+        type: str
+        description: >-
+          JVM metaspace cap (-XX:MaxMetaspaceSize), like 1G or 512M. The engine generates classes per query, and the
+          old fixed 256M filled under the lake writers' constant statements (an OutOfMemoryError: Metaspace about
+          hourly, and the JVM exits on it). The container limit must leave this room over the heap (heap plus this
+          plus 1.5 GB at most the limit).
+        default: 1G
       trino_query_max_memory:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
@@ -530,6 +538,14 @@ argument_specs:
         type: str
         description: JVM heap, like 14G.
         default: 14G
+      trino_max_metaspace_size:
+        type: str
+        description: >-
+          JVM metaspace cap (-XX:MaxMetaspaceSize), like 1G or 512M. The engine generates classes per query, and the
+          old fixed 256M filled under the lake writers' constant statements (an OutOfMemoryError: Metaspace about
+          hourly, and the JVM exits on it). The container limit must leave this room over the heap (heap plus this
+          plus 1.5 GB at most the limit).
+        default: 1G
       trino_query_max_memory:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
@@ -869,6 +885,14 @@ argument_specs:
         type: str
         description: JVM heap, like 14G.
         default: 14G
+      trino_max_metaspace_size:
+        type: str
+        description: >-
+          JVM metaspace cap (-XX:MaxMetaspaceSize), like 1G or 512M. The engine generates classes per query, and the
+          old fixed 256M filled under the lake writers' constant statements (an OutOfMemoryError: Metaspace about
+          hourly, and the JVM exits on it). The container limit must leave this room over the heap (heap plus this
+          plus 1.5 GB at most the limit).
+        default: 1G
       trino_query_max_memory:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
@@ -1208,6 +1232,14 @@ argument_specs:
         type: str
         description: JVM heap, like 14G.
         default: 14G
+      trino_max_metaspace_size:
+        type: str
+        description: >-
+          JVM metaspace cap (-XX:MaxMetaspaceSize), like 1G or 512M. The engine generates classes per query, and the
+          old fixed 256M filled under the lake writers' constant statements (an OutOfMemoryError: Metaspace about
+          hourly, and the JVM exits on it). The container limit must leave this room over the heap (heap plus this
+          plus 1.5 GB at most the limit).
+        default: 1G
       trino_query_max_memory:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
@@ -1547,6 +1579,14 @@ argument_specs:
         type: str
         description: JVM heap, like 14G.
         default: 14G
+      trino_max_metaspace_size:
+        type: str
+        description: >-
+          JVM metaspace cap (-XX:MaxMetaspaceSize), like 1G or 512M. The engine generates classes per query, and the
+          old fixed 256M filled under the lake writers' constant statements (an OutOfMemoryError: Metaspace about
+          hourly, and the JVM exits on it). The container limit must leave this room over the heap (heap plus this
+          plus 1.5 GB at most the limit).
+        default: 1G
       trino_query_max_memory:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).
@@ -1890,6 +1930,14 @@ argument_specs:
         type: str
         description: JVM heap, like 14G.
         default: 14G
+      trino_max_metaspace_size:
+        type: str
+        description: >-
+          JVM metaspace cap (-XX:MaxMetaspaceSize), like 1G or 512M. The engine generates classes per query, and the
+          old fixed 256M filled under the lake writers' constant statements (an OutOfMemoryError: Metaspace about
+          hourly, and the JVM exits on it). The container limit must leave this room over the heap (heap plus this
+          plus 1.5 GB at most the limit).
+        default: 1G
       trino_query_max_memory:
         type: str
         description: Per-query and per-node memory bound, like 9GB (at most 70 percent of the heap).

@@ -218,6 +218,14 @@ commit-conflict errors contain "commit", "conflict" or "concurrent" (the pattern
 
 ## Known limits
 
+- Metaspace: `trino_max_metaspace_size` (default `1G`, was a fixed `256M`) caps the JVM's class
+  metadata. The engine generates classes per query and the lake writers send a constant stream of
+  statements, so the fixed 256M filled: on 2026-12-02 the lake host's engine exited with
+  `OutOfMemoryError: Metaspace` six times in five hours (19:20, 20:10, 21:32, 22:38, 23:33, 00:15 UTC;
+  `-XX:+ExitOnOutOfMemoryError` makes the exit clean and Docker restarts it; restart count 10). Memory
+  arithmetic at the defaults: heap 14G + metaspace 1G + code cache 256M = 15.25G against the 20g
+  container limit (`trino_mem_limit`), about 4.75G left for threads and direct buffers. The role
+  refuses a limit below heap + metaspace + 1.5 GB.
 - One engine, one JVM: a maintenance statement on a very large table is heavy (the old lake's
   honeypot table needed a 24 GB heap for `expire_snapshots` at 10k snapshots). The defaults assume
   the first run after the old lake's data is loaded finds the tables already compacted to the
