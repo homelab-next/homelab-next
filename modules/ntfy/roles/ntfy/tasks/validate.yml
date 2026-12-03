@@ -11,13 +11,22 @@
       - ntfy_uid | int >= 1000 and ntfy_gid | int >= 1000
       - ntfy_admin_user is match(ntfy_username_pattern)
       - ntfy_publisher_user is match(ntfy_username_pattern)
-      - ntfy_admin_user != ntfy_publisher_user
+      - ntfy_subscriber_user is match(ntfy_username_pattern)
+      - >-
+        [ntfy_admin_user, ntfy_publisher_user, ntfy_subscriber_user] | unique | length == 3
       - ntfy_admin_login_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - ntfy_admin_hash_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - ntfy_publisher_key_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - ntfy_subscriber_login_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - ntfy_subscriber_hash_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - >-
-        [ntfy_admin_login_ref, ntfy_admin_hash_ref, ntfy_publisher_key_ref]
-        | unique | length == 3
+        [ntfy_admin_login_ref, ntfy_admin_hash_ref, ntfy_publisher_key_ref,
+         ntfy_subscriber_login_ref, ntfy_subscriber_hash_ref] | unique | length == 5
+      - ntfy_subscriber_topics is sequence and ntfy_subscriber_topics is not string
+      - ntfy_subscriber_topics | length > 0
+      - ntfy_subscriber_topics | reject('string') | list | length == 0
+      - ntfy_subscriber_topics | reject('match', ntfy_topic_pattern_pattern) | list | length == 0
+      - ntfy_base_url == '' or ntfy_base_url is match(ntfy_base_url_pattern)
       - ntfy_publisher_topics is sequence and ntfy_publisher_topics is not string
       - ntfy_publisher_topics | length > 0
       - ntfy_publisher_topics | reject('string') | list | length == 0
@@ -34,9 +43,10 @@
       - ntfy_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
     fail_msg: >-
       ntfy: a registry id, an image pinned by tag and digest, the guest's IPv4 address to publish
-      on (not all interfaces), a port, a container uid and gid of 1000 or more, two
-      distinct account names ntfy accepts, three distinct secret: references, one or more topic
-      patterns ([-_*A-Za-z0-9], at most 64) none inside the scratch prefix, a scratch prefix
+      on (not all interfaces), a port, a container uid and gid of 1000 or more, three
+      distinct account names ntfy accepts, five distinct secret: references, one or more
+      publisher and subscriber topic patterns ([-_*A-Za-z0-9], at most 64), no publisher pattern
+      inside the scratch prefix, a public base URL that is empty or https://<name>, a scratch prefix
       without a wildcard, absolute canonical directories, a cache duration
       like 12h and a memory limit like 256m
   tags: [health, backup, restore, export, upgrade]

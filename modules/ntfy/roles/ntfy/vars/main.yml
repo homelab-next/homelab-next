@@ -3,12 +3,14 @@
 # Deny-all for anyone not named in the access list; no sign-up, no web login, no reservations,
 # no web app, no metrics endpoint. Nothing here names an upstream, a push service, SMTP, a phone
 # provider or an attachment store, so the server opens no connection out of the guest.
+# Behind a proxy: the edge fronts the public name, so ntfy takes a client's address (its rate
+# limits) from X-Forwarded-For when there is one, and from the connection otherwise.
 ntfy_fixed_env:
   NTFY_LISTEN_HTTP: ":8080"
   NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
   NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
   NTFY_AUTH_DEFAULT_ACCESS: deny-all
-  NTFY_BEHIND_PROXY: "false"
+  NTFY_BEHIND_PROXY: "true"
   NTFY_ENABLE_SIGNUP: "false"
   NTFY_ENABLE_LOGIN: "false"
   NTFY_ENABLE_RESERVATIONS: "false"
@@ -21,6 +23,8 @@ ntfy_databases: [auth.db, cache.db]
 # it gets one that is well-formed (cost 10) but was not made from any password, and no password is
 # known to match it. It is not a credential and grants nothing.
 ntfy_publisher_unusable_hash: "$2b$10$NoPasswordMatchesThisHashNoPasswordMatchesThisHashNoP"
+# a public https origin: a DNS name, optionally a port (ntfy refuses a base-url with a path)
+ntfy_base_url_pattern: '^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]{1,5})?\Z'
 # ntfy's own rules: an account name, a topic pattern, a token (tk_ and 29 more), a bcrypt hash
 ntfy_username_pattern: '^[-_.+@a-zA-Z0-9]{1,64}\Z'
 ntfy_topic_pattern_pattern: '^[-_*A-Za-z0-9]{1,64}\Z'

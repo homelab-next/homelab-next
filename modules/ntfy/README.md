@@ -14,9 +14,9 @@ address, VM id or secret value; those live only in the private overlay.
 | Product | ntfy 2.35.0, `docker.io/binwiederhier/ntfy` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 512 MB, 4 GB |
 | Role | `ntfy` (role interface v1), a wrapper of the core `compose_app` |
-| Requires | `cap:secrets` (the credentials, read by name at deploy time) |
+| Requires | `cap:secrets` (the credentials, read by name at deploy time); a site's edge for the public name |
 | Egress | none |
-| Public route | none |
+| Public route | one, through the edge, with ntfy's own accounts (`auth: own`) |
 
 ## What the role does
 
@@ -26,7 +26,7 @@ address, VM id or secret value; those live only in the private overlay.
   (ntfy 2.35.0, which also closes an anonymous publish into a protected topic through the Matrix
   push gateway on SQLite, the database this module uses); `tools/pin_freshness.py` watches it
   (`role:ntfy/ntfy_image`).
-- **Auth is deny-all** (`NTFY_AUTH_DEFAULT_ACCESS=deny-all`). Two accounts are provisioned from the
+- **Auth is deny-all** (`NTFY_AUTH_DEFAULT_ACCESS=deny-all`). Three accounts are provisioned from the
   environment at every start (ntfy's `auth-users`, `auth-access` and `auth-tokens`; ntfy deletes a
   provisioned account, entry or token the environment no longer names, so what runs is what the
   role says):
@@ -36,16 +36,25 @@ address, VM id or secret value; those live only in the private overlay.
     lab's services' credential. Its access list: write-only on `ntfy_publisher_topics` (default
     `*`), and read-write on the scratch topics `<ntfy_scratch_prefix>*` (default `hnxconf-*`),
     where the health hook and the conformance suite read their own messages back. ntfy picks the
-    longest matching pattern, so a scratch topic is read-write and every other topic write-only.
+    longest matching pattern, so a scratch topic is read-write and every other topic write-only;
+  - the **subscriber** (`ntfy_subscriber_user`, role `user`), a person's login for the phone app,
+    given only the bcrypt hash of its password. Its access list is **read-only** on each of
+    `ntfy_subscriber_topics` and nothing else, so it publishes nowhere. The default is the topics
+    this repository's modules and roles page to: `homelabnext-alerts`,
+    `homelabnext-integrity`, `homelabnext-restarts`, `homelabnext-thermal`, `lab-checks`,
+    `lake-maintenance`, `source-census`. A site's list **replaces** the default, so it names
+    every topic its own variables point a notifier at.
 - **Nothing calls out.** No upstream (`upstream-base-url`), web push, Firebase, SMTP, phone calls,
   attachments, payments or metrics are configured; the web app is off (`NTFY_WEB_ROOT=disable`),
-  and so are sign-up, web login and topic reservations. `behind-proxy` is off: no proxy fronts it.
+  and so are sign-up, web login and topic reservations. `behind-proxy` is on (the edge fronts the
+  public name), and `NTFY_BASE_URL` is `ntfy_base_url` when the site sets it.
 - **The container** runs as `ntfy_uid:ntfy_gid` (61000, an id no account on the host has), with
   every capability dropped and `no-new-privileges`, a memory limit, bounded logs and a healthcheck
   on `/v1/health`. It listens on 8080 inside; the host publishes it on the guest's own address
   (`ntfy_bind`, default the inventory's `ansible_host`; all interfaces is refused)
   at `ntfy_port` (80, the registry row's port).
-- **Secrets** (`secret:ntfy/admin-password-hash`, `secret:ntfy/publisher-token`) reach only the
+- **Secrets** (`secret:ntfy/admin-password-hash`, `secret:ntfy/subscriber-password-hash`,
+  `secret:ntfy/publisher-token`) reach only the
   compose env_file (`secrets/ntfy.env`, 0600), through `hnx_secret` in `no_log` tasks. Both are
   checked for ntfy's form before the server sees them (a malformed one would stop it at start).
 
@@ -53,14 +62,35 @@ Data lives under the module's data root on the host, `ntfy_data_root`
 (`/var/lib/hnx-modules/ntfy`, `root:<ntfy_gid>` 0750, so the container's user can pass through
 it): `db/` (`auth.db`, `cache.db`) and `export/` (the exit copy), both the container's user's,
 0700. The compose project is `ntfy_dir` (`/opt/compose/ntfy`); its `secrets/ntfy.env` (0600)
-holds the admin's hash and the publisher's token.
+holds the two password hashes and the publisher's token.
+
+## The public name, and the phone app
+
+The registry row declares a `public_hostname` with `auth: own`: the edge serves
+`https://<name>` and proxies to the service's capability alias on port 80, with **no forward
+auth**, because the ntfy app signs in with ntfy's own user and cannot do a browser sign-in.
+Publishers inside the lab are unchanged: the same alias, port, token and plain HTTP.
+
+- **Long-lived subscribes** (the app's JSON stream or websocket) need no option on the edge:
+  Caddy flushes a response without a length (and `text/event-stream`) as it arrives, proxies a
+  websocket upgrade by itself, and the edge sets no read or write timeout. An edge reload closes
+  open streams after its grace period; the app reconnects and polls what it missed (within
+  `ntfy_cache_duration`). A proxy in front of the edge with an idle timeout shorter than ntfy's
+  45 s keepalive would cut them.
+- **Credentials in the log**: the app sends `Authorization`, and a browser-style websocket client
+  may send `?auth=` or `?authorization=`; the edge redacts all three.
+- **Reachability** is the site's: the edge renders the site, DNS (or a tunnel) makes the name
+  resolve, and the guest firewall admits the edge on port 80.
+- **On the phone** (Android): add the server `https://<name>`, the user `subscriber` and the
+  password in `secret:ntfy/subscriber-password`, then subscribe to topics from the list above and
+  use "instant delivery". iOS has no instant delivery from a server with no upstream.
 
 ## Hooks
 
 | Hook | What it checks or does |
 |---|---|
-| `readiness` (also the module's preflight) | `docker_engine` readiness (the engine is applied to the guest first), and every credential resolves in its form: the password at least 12 characters, the hash bcrypt of cost 10 or more, the token `tk_` and 29 more |
-| `health` | every container of the spec running and healthy; `GET /v1/health` is 200 and `healthy: true`; deny-all is in force: an **anonymous publish and an anonymous read are refused** (401 or 403) and the publisher's token **may not read** a topic outside the scratch prefix (403); the admin signs in with the stored password (`GET /v1/account` as `admin`, so the hash matches it); the publisher's token publishes to a fresh scratch topic and **reads the message back** (`/<topic>/json?poll=1&since=all`); and the **drift check**: `auth.db` holds no account or token the environment does not provision (read-only, as the container's user) |
+| `readiness` (also the module's preflight) | `docker_engine` readiness (the engine is applied to the guest first), and every credential resolves in its form: the admin's and subscriber's passwords at least 12 characters, their hashes bcrypt of cost 10 or more, the token `tk_` and 29 more |
+| `health` | every container of the spec running and healthy; `GET /v1/health` is 200 and `healthy: true`; deny-all is in force: an **anonymous publish and an anonymous read are refused** (401 or 403) and the publisher's token **may not read** a topic outside the scratch prefix (403); the admin signs in with the stored password (`GET /v1/account` as `admin`, so the hash matches it); the subscriber signs in the same way as a regular user, reads its first topic and is **refused publishing** to it (403); the publisher's token publishes to a fresh scratch topic and **reads the message back** (`/<topic>/json?poll=1&since=all`); and the **drift check**: `auth.db` holds no account or token the environment does not provision (read-only, as the container's user) |
 | `export` | `export/auth.db`, `export/cache.db` and `export/listing.jsonl` (key, size, sha256): each database copied with SQLite's online backup while the server runs, as the container's user (`setpriv` when the play runs as root), so no root-owned file appears beside the server's |
 | `backup` | the export, then `compose_app`'s backup manifest (the data root, export included) |
 | `restore` | one script, two passes, run as root. **Check** (nothing written): the source directory and every file opened without following a link, each owned by root or the container's user and writable by no one else; `listing.jsonl` naming only the two databases; each a single-link regular file of the listed size and sha256. **Apply** (server stopped): each file copied through the descriptor that was checked into a staging file beside the live one, the staged copy hashed again and integrity-checked, the stale `-wal`/`-shm` removed and the copy renamed into place as the container's user (0600); the server is started again whatever happened |
@@ -143,15 +173,24 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    the instance, `host` the guest's name, `version: "2.35.0"`, plus at most the lab's own
    `standing`, `backup_job` and `scope`. `hnx modules check` compares them field by field.
 4. **The secrets**, by name, in the secret store: `ntfy/admin-password` (a password),
-   `ntfy/admin-password-hash` (`ntfy user hash` of it) and `ntfy/publisher-token`
-   (`ntfy token generate`).
+   `ntfy/admin-password-hash` (`ntfy user hash` of it), `ntfy/publisher-token`
+   (`ntfy token generate`), `ntfy/subscriber-password` (a password of 12 characters or more:
+   **the login the operator types into the phone**) and `ntfy/subscriber-password-hash`
+   (`ntfy user hash` of it).
 5. **The role's variables** (the overlay's `group_vars/mod_ntfy_server.yml`, as the apply path
    passes no generated variables yet): `ntfy_logical_id: <instance>` (required, no default). The
    rendered inventory's `ansible_host` is the guest's IPv4 address, which `ntfy_bind` defaults to;
-   set `ntfy_bind` only if the inventory names the host otherwise (a hostname is refused).
-6. **Apply**: `docker_engine` on the module group (`mod_ntfy_server`), then the rendered
+   set `ntfy_bind` only if the inventory names the host otherwise (a hostname is refused). For
+   the public name: `ntfy_base_url: https://<the row's public_hostname>` and, if the site pages
+   other topics, `ntfy_subscriber_topics`.
+6. **The public route**: the row's `public_hostname` (the site's own name),
+   `grants.public_routes.ntfy: [notify]` in the selection, the guest's host in the edge's
+   `caddy_edge_hosts`, the name in `caddy_acme_domains`
+   ([module caddy](../caddy/README.md)), a firewall rule admitting the edge on port 80 and the
+   DNS record for the name.
+7. **Apply**: `docker_engine` on the module group (`mod_ntfy_server`), then the rendered
    `modules.yml` twice (the second `changed=0`), then `checks/ntfy.yml`.
-7. **Prove it once against the real server** (the CI run is against a stand-in shaped after ntfy
+8. **Prove it once against the real server** (the CI run is against a stand-in shaped after ntfy
    2.33): the conformance run below, which exercises the `hnxconf-*` read-write grant under the
    write-only `*`, beside the health hook's own round trip.
 
@@ -176,8 +215,18 @@ a source checkout").
 
 ## Known limits
 
-- **Plain HTTP inside the lab.** The token travels unencrypted on the guest's network until the
-  edge (generated Caddy, Stage 5) or a TLS listener fronts it; the hypervisor's per-VM firewall
+- **The accounts are the whole control on the public name.** The admin and publisher
+  credentials work from outside too (the edge cannot tell accounts apart); keep them long and
+  generated. ntfy's own rate limits are what slows guessing.
+- **Client addresses behind a proxy.** `behind-proxy` makes ntfy take a visitor's address from
+  `X-Forwarded-For`. The edge sets it to the address that connected to the edge, so behind a
+  further proxy or tunnel every outside client shares **one** rate-limit bucket (a stranger's
+  failed sign-ins can get the phone a 429). And a client allowed to reach port 80 directly can
+  send the header itself and choose its bucket: the guest firewall bounds who that is.
+- **The subscriber can manage its own account** (as any ntfy user): a token it mints fails the
+  health hook's drift check (below).
+- **Plain HTTP inside the lab.** The token travels unencrypted on the guest's network (from a
+  publisher inside the lab, and from the edge to this guest); the hypervisor's per-VM firewall
   (the guest file's `firewall_rules`) is the control, not a firewall inside the guest.
   The core `NtfySender` and the adapter refuse a token over `http` to a non-loopback host unless
   `allow_plaintext` is set, so each client opts in explicitly.
@@ -197,4 +246,5 @@ a source checkout").
   outbound rule for the container's traffic (Docker's FORWARD path) is a follow-up.
 - **Removal** exports first, takes the container down and deletes `secrets/ntfy.env`; the data
   root (with the export) and the rest of the compose project stay for the operator.
-- **No phone or browser push**: those need egress (an upstream or web push), which is off.
+- **No push service**: no upstream, web push or Firebase (they need egress, which is off), so
+  the phone app holds its own connection (instant delivery) and iOS has none.

@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # The compose_app inputs (shared by main and the hooks that delegate to compose_app). The access
 # list is not a secret: the publisher writes to its topics, and reads and writes the scratch
-# topics (the longer pattern wins in ntfy, so a scratch topic is read-write even under "*").
+# topics (the longer pattern wins in ntfy, so a scratch topic is read-write even under "*"); the
+# subscriber reads its topics and writes nowhere.
 - name: Build the access list
   ansible.builtin.set_fact:
     ntfy_access_list: >-
       {{ (ntfy_publisher_topics | map('regex_replace', '^(.*)$', ntfy_publisher_user ~ ':\1:wo') | list)
-         + [ntfy_publisher_user ~ ':' ~ ntfy_scratch_prefix ~ '*:rw'] }}
+         + [ntfy_publisher_user ~ ':' ~ ntfy_scratch_prefix ~ '*:rw']
+         + (ntfy_subscriber_topics | map('regex_replace', '^(.*)$', ntfy_subscriber_user ~ ':\1:ro') | list) }}
   tags: [health, backup, restore, export, upgrade]
 
 - name: Build the application spec
@@ -33,7 +35,8 @@
             user: "{{ ntfy_uid | int }}:{{ ntfy_gid | int }}"
             environment: >-
               {{ ntfy_fixed_env | combine({'NTFY_CACHE_DURATION': ntfy_cache_duration,
-                                           'NTFY_AUTH_ACCESS': ntfy_access_list | join(',')}) }}
+                                           'NTFY_AUTH_ACCESS': ntfy_access_list | join(',')},
+                                          {'NTFY_BASE_URL': ntfy_base_url} if ntfy_base_url else {}) }}
             ports: ["{{ ntfy_bind }}:{{ ntfy_port | int }}:8080"]
             volumes: ["{{ ntfy_data_root }}/db:{{ ntfy_container_db_dir }}"]
             mem_limit: "{{ ntfy_mem_limit }}"

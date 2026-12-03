@@ -24,6 +24,26 @@ ntfy_admin_login_ref: secret:ntfy/admin-password
 ntfy_admin_hash_ref: secret:ntfy/admin-password-hash
 ntfy_publisher_user: publisher
 ntfy_publisher_key_ref: secret:ntfy/publisher-token
+# The read-only subscriber: the login a person's phone app uses. It reads ntfy_subscriber_topics
+# and can publish nowhere. The server is given the hash only; the plain password
+# (ntfy_subscriber_login_ref) is the operator-held login, read by the health hook.
+ntfy_subscriber_user: subscriber
+ntfy_subscriber_login_ref: secret:ntfy/subscriber-password
+ntfy_subscriber_hash_ref: secret:ntfy/subscriber-password-hash
+# topic names or patterns the subscriber may read: by default the topics this repository's modules
+# and roles page to. A site that points a notifier elsewhere names those topics too (its list
+# replaces the whole default).
+ntfy_subscriber_topics:
+  - homelabnext-alerts
+  - homelabnext-integrity
+  - homelabnext-restarts
+  - homelabnext-thermal
+  - lab-checks
+  - lake-maintenance
+  - source-census
+# The public address the server says it has (NTFY_BASE_URL): https://<the registry row's
+# public_hostname>, no path and no trailing slash. Empty: not set. A site whose row is public sets it.
+ntfy_base_url: ""
 # topic patterns the publisher may publish to (write-only: it never reads them)
 ntfy_publisher_topics: ["*"]
 # the scratch topics (this prefix, then anything) the publisher may also read back: the health

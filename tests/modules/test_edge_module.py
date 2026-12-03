@@ -478,7 +478,16 @@ def test_the_access_log_redacts_the_header_and_query_credentials_the_public_prod
     fields = vars_["caddy_access_log_redact_fields"]
     for header in ("X-Api-Key", "Authorization", "Cookie"):
         assert f"request>headers>{header} replace REDACTED" in fields, header
-    for param in ("key", "ical_token", "id_token_hint", "secret", "password"):
+    # auth= and authorization=: ntfy takes the whole credential as a query (websocket clients)
+    for param in (
+        "key",
+        "ical_token",
+        "id_token_hint",
+        "secret",
+        "password",
+        "auth",
+        "authorization",
+    ):
         assert f"\t\treplace {param} REDACTED\n" in fields, param
     assert "ical_token" in fields.split("resp_headers>Location regexp")[1]
 

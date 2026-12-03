@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # The notify provider on ntfy (docs/modules.md; README.md beside this file): one container from a
 # pinned image, run by compose_app on a guest that already has docker_engine. Auth is deny-all:
-# an admin account, and a publisher account whose only credential is a token, allowed to publish
-# to any topic and to read back only the scratch topics the health hook and the conformance suite
-# use. No egress, no public route, no web app. Every real value (the guest, its address, the
-# secret values) is the site's: the overlay's lab/modules.yml, lab/services.yml and secret store.
+# an admin account, a read-only subscriber account for a person's phone, and a publisher account
+# whose only credential is a token, allowed to publish to any topic and to read back only the
+# scratch topics the health hook and the conformance suite use. No egress, no web app. Public
+# through the edge (registry/services.yml), with ntfy's own accounts as the authentication. Every
+# real value (the guest, its address, the secret values) is the site's: the overlay's
+# lab/modules.yml, lab/services.yml and secret store.
 manifest_version: "1.0"
 id: ntfy
 kind: provider
@@ -36,13 +38,21 @@ credentials:
     identity: token
     holder: granted
     purpose: the access token the lab's services publish with (the publisher account has no password)
+  - secret: secret:ntfy/subscriber-password
+    identity: password
+    holder: provider
+    purpose: the read-only subscriber's password, the login a person types into the phone app; the role's health hook signs in with it
+  - secret: secret:ntfy/subscriber-password-hash
+    identity: password-hash
+    holder: provider
+    purpose: the bcrypt hash of the subscriber password (ntfy user hash), the only form the server is given
 identifiers:
   - {kind: secret-name, name: ntfy, on_remove: keep}
 requires:
   capabilities:
     - cap: cap:secrets
       version: "1.0"
-      purpose: the admin password, its hash and the publisher token are read by name at deploy time
+      purpose: the admin and subscriber passwords, their hashes and the publisher token are read by name at deploy time
   hosts:
     - role: server
       kind: vm
