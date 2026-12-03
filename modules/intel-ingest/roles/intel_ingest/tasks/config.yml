@@ -45,6 +45,29 @@
     mode: "0644"
   when: intel_ingest_hosts | length > 0
 
+- name: Check the cloud-init hosts template exists (cloud-init regenerates the hosts file from it at boot)
+  ansible.builtin.stat:
+    path: "{{ intel_ingest_cloudinit_hosts_template }}"
+  register: intel_ingest_cloudinit_hosts_template_stat
+  when:
+    - intel_ingest_hosts | length > 0
+    - intel_ingest_cloudinit_hosts_template | length > 0
+
+- name: Resolve the services' names in the cloud-init hosts template too (identical block, distinct marker, so a boot does not wipe the hosts file's one)
+  ansible.builtin.blockinfile:
+    path: "{{ intel_ingest_cloudinit_hosts_template }}"
+    marker: "# {mark} intel-ingest {{ intel_ingest_logical_id }} (cloud-init)"
+    block: |
+      {% for h in intel_ingest_hosts %}
+      {{ h.address }} {{ h.name }}
+      {% endfor %}
+    create: false
+    mode: "0644"
+  when:
+    - intel_ingest_hosts | length > 0
+    - intel_ingest_cloudinit_hosts_template | length > 0
+    - intel_ingest_cloudinit_hosts_template_stat.stat.exists
+
 - name: Write the environment (no secret in it)
   ansible.builtin.template:
     src: intel-ingest.env.j2
