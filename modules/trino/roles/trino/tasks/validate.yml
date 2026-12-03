@@ -38,11 +38,14 @@
       # memory: the per-query bound and the engine's headroom (30 percent of the heap) fit the heap, and
       # the container's limit leaves two GB over the heap for code cache, metaspace and threads
       - trino_heap is match(trino_heap_pattern)
+      - trino_max_metaspace_size is match(trino_metaspace_pattern)
       - trino_query_max_memory is match(trino_memory_pattern)
       - trino_query_max_length | int >= 1000000 and trino_query_max_length | int <= 100000000
       - trino_mem_limit is match('^[1-9][0-9]{0,5}[mg]\Z')
       - trino_query_gb | float <= trino_heap_gb | float * 0.7
       - trino_mem_limit_gb | float >= trino_heap_gb | float + 2
+      # and the metaspace cap fits with the code cache (256M) and threads: heap + metaspace + 1.5 GB
+      - trino_mem_limit_gb | float >= trino_heap_gb | float + trino_metaspace_gb | float + 1.5
       # the engine's floors on the maintenance procedures, and the retention the timer asks for
       - trino_expire_min_retention is match(trino_duration_pattern)
       - trino_orphan_min_retention is match(trino_duration_pattern)

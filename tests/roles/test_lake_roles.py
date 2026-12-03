@@ -605,6 +605,8 @@ def test_trino_main_renders_the_catalog_with_the_retention_floors_and_no_secret_
     assert "sql.forced-session-time-zone=UTC" in conf
     assert "internal-communication.shared-secret=${ENV:TRINO_INTERNAL_SECRET}" in conf
     assert "access-control" not in conf  # no rules file given
+    jvm = (etc / "jvm.config").read_text()
+    assert "-XX:MaxMetaspaceSize=1G\n" in jvm and "MaxMetaspaceSize=256M" not in jvm
     text = (tmp_path / "app" / "docker-compose.yml").read_text()
     svc = yaml.safe_load(text)["services"]["trino"]
     assert svc["ports"] == [GUEST + ":8443:8443"]  # only the HTTPS listener is published
@@ -710,6 +712,11 @@ def _first_trino_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
             {},
         ),  # per-query bound over 70% of the heap
         ({"trino_mem_limit": "15g"}, {}),  # container limit under heap + 2 GB
+        ({"trino_max_metaspace_size": "lots"}, {}),
+        ({"trino_max_metaspace_size": "0"}, {}),
+        ({"trino_max_metaspace_size": "-1M"}, {}),
+        ({"trino_max_metaspace_size": "1GB"}, {}),  # a JVM size is M or G here, as for the heap
+        ({"trino_max_metaspace_size": "6G"}, {}),  # heap 14G + 6G + 1.5 GB over the 20g limit
         (
             {"trino_notify_url": PLAIN_NOTIFY_URL},
             {},
@@ -727,6 +734,32 @@ def test_trino_main_refuses_bad_inputs_and_credentials(first, over, env):
     assert r.returncode != 0, r.stdout
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
     assert MAINT_PW not in r.stdout and KEY_SECRET not in r.stdout
+
+
+def _first_trino_main_renders_the_metaspace_override(tmp_path):
+    return {
+        "role": TRINO,
+        "tasks_from": "main",
+        "extra_vars": trino_vars(tmp_path, trino_max_metaspace_size="512M"),
+        "env": TRINO_SECRETS,
+    }
+
+
+@first_run(_first_trino_main_renders_the_metaspace_override)
+def test_trino_main_renders_the_metaspace_override(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    jvm = (tmp_path / "app" / "etc" / "jvm.config").read_text()
+    assert "-XX:MaxMetaspaceSize=512M\n" in jvm and "MaxMetaspaceSize=1G" not in jvm
+
+
+def test_trino_jvm_template_has_no_hard_coded_metaspace_cap():
+    # the fixed 256M filled under the lake writers' statements and crashed the engine about hourly
+    tpl = (ROOT / "modules/trino/roles/trino/templates/jvm.config.j2").read_text()
+    assert "-XX:MaxMetaspaceSize={{ trino_max_metaspace_size }}" in tpl
+    assert "256M" not in tpl.replace("ReservedCodeCacheSize=256M", "")
+    defaults = yaml.safe_load((ROOT / "modules/trino/roles/trino/defaults/main.yml").read_text())
+    assert defaults["trino_max_metaspace_size"] == "1G"
 
 
 def _first_trino_main_refuses_an_unset_secret_naming_its_reference(tmp_path):
