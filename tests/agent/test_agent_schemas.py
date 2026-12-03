@@ -37,7 +37,15 @@ def test_expected_schema_set():
         ),
         *(
             f"broker/{n}.schema.json"
-            for n in ("request", "decision", "handler", "manifest", "approval", "audit")
+            for n in (
+                "request",
+                "decision",
+                "handler",
+                "manifest",
+                "approval",
+                "audit",
+                "risk_policy",
+            )
         ),
     }
 

@@ -7,6 +7,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# exit 1 is "ran, has findings" (the census pages them itself); 2 and 100 still fail the unit
+SuccessExitStatus=1
 User={{ source_census_user }}
 Group={{ source_census_group }}
 EnvironmentFile={{ source_census_env_file }}

@@ -32,6 +32,7 @@ smallest dump is copied to scratch and compared again.  Teardown (unmount, detac
 of the verdict: a drill that leaves scratch behind fails.  A record never carries dumped content."""
 
 import argparse
+import contextlib
 import datetime
 import glob
 import hashlib
@@ -51,6 +52,9 @@ SCHEMA = "homelabnext.restore-drill/1"
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 GUEST_ID = re.compile(r"^(?:guest:)?[a-z0-9][a-z0-9-]*\Z")
 LOOP = re.compile(r"^/dev/loop\d+\Z")
+# a loop device's partition nodes appear, and a detach completes, a moment after losetup returns
+DEVICE_WAIT_S = 15
+DEVICE_POLL_S = 0.2
 
 
 class Drill(Exception):
@@ -397,6 +401,26 @@ def partitions(loop):
     return sorted(glob.glob(loop + "p*"), key=lambda p: int(re.sub(r"\D", "", p[len(loop) :]) or 0))
 
 
+def udev_settle():
+    """Let udev finish its queue.  Best effort: the bounded poll that follows decides."""
+    with contextlib.suppress(OSError):
+        run(["udevadm", "settle", f"--timeout={int(DEVICE_WAIT_S)}"], check=False)
+
+
+def wait_for(probe):
+    """Poll probe until it answers something true or DEVICE_WAIT_S is over; return the last answer."""
+    deadline = time.monotonic() + DEVICE_WAIT_S
+    while True:
+        answer = probe()
+        if answer or time.monotonic() >= deadline:
+            return answer
+        time.sleep(DEVICE_POLL_S)
+
+
+def detached(loop):
+    return not os.path.exists(loop) or run(["losetup", loop], check=False).returncode != 0
+
+
 def drill_guest(cfg, guest, store, secrets, at=None):
     """Run one drill; return (record, services).  Raises Drill on a failed verdict after teardown."""
     at = time.time() if at is None else at
@@ -439,7 +463,10 @@ def drill_guest(cfg, guest, store, secrets, at=None):
         mnt = os.path.join(work, "mnt")
         os.mkdir(mnt)
         mounted = False
-        for part in partitions(loop) or [loop]:
+        udev_settle()
+        parts = wait_for(lambda: partitions(loop))
+        # the whole device only for an image with no partition table: none showed up in the wait
+        for part in parts or [loop]:
             if (
                 run(
                     ["mount", "-o", "ro,noload,nodev,nosuid,noexec", part, mnt], check=False
@@ -451,7 +478,10 @@ def drill_guest(cfg, guest, store, secrets, at=None):
                     break
                 run(["umount", mnt], check=False)
         if not mounted:
-            raise Drill("no partition of the restored image is a root filesystem (etc/os-release)")
+            why = "no partition of the restored image is a root filesystem (etc/os-release)"
+            if not parts:
+                why += f"; no partition node of {loop} appeared within {DEVICE_WAIT_S} s"
+            raise Drill(why)
         exports = find_exports(mnt)
         if guest.get("expect_export") and not exports:
             raise Drill(
@@ -483,8 +513,10 @@ def drill_guest(cfg, guest, store, secrets, at=None):
         shutil.rmtree(work, ignore_errors=True)
         if os.path.exists(work):
             problems.append("teardown failed: scratch space is still there")
-        if loop and os.path.exists(loop) and run(["losetup", loop], check=False).returncode == 0:
-            problems.append(f"teardown failed: {loop} is still attached")
+        if loop:
+            udev_settle()
+            if not wait_for(lambda: detached(loop)):
+                problems.append(f"teardown failed: {loop} is still attached")
     if problems:
         raise Drill("; ".join(problems))
     return {

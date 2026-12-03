@@ -41,6 +41,7 @@ source_census_settings:
     topic: "{{ source_census_notify_topic }}"
     token_file: "{{ source_census_cred_dir }}/notify-token"
     ceiling: "{{ source_census_notify_ceiling }}"
+    allow_plaintext: "{{ source_census_notify_allow_plaintext | bool }}"
   state: "{{ source_census_state_dir }}/state.json"
 # the unit's environment (no secret): the endpoints the run reaches, resolved from the registry at
 # deploy time, so the run needs neither SRV records nor a registry on the host

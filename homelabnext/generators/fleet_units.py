@@ -35,6 +35,7 @@ Spec entry (YAML list item)::
     persistent: true                # optional, default true
     randomized_delay_sec: 0         # optional
     timeout_start_sec: 3600         # optional
+    success_exit_status: [1]        # optional; exit codes (1-255) that are not a unit failure
     pages_directly: false           # optional; true adds OnFailure=hnx-page@%n.service
     replaced_by: "st2:pack.workflow"  # optional; unit is rendered DISABLED and marked retired
 """
@@ -67,6 +68,7 @@ ALLOWED = {
     "persistent",
     "randomized_delay_sec",
     "timeout_start_sec",
+    "success_exit_status",
     "pages_directly",
     "replaced_by",
     "run_as_root",
@@ -209,6 +211,13 @@ def validate(entries: Any) -> list[dict[str, Any]]:
                 not isinstance(item[k], int) or isinstance(item[k], bool) or item[k] < 0
             ):
                 raise FleetUnitsError(f"{name}: {k} must be a non-negative integer")
+        codes = item.get("success_exit_status", [])
+        if not isinstance(codes, list) or not all(
+            isinstance(c, int) and not isinstance(c, bool) and 1 <= c <= 255 for c in codes
+        ):
+            raise FleetUnitsError(
+                f"{name}: success_exit_status must be a list of exit codes from 1 to 255"
+            )
         if "replaced_by" in item and not (
             isinstance(item["replaced_by"], str) and item["replaced_by"].strip()
         ):
@@ -263,6 +272,8 @@ def _service(e: dict[str, Any]) -> str:
         lines.append("DynamicUser=yes")
     if "timeout_start_sec" in e:
         lines.append(f"TimeoutStartSec={e['timeout_start_sec']}")
+    if e.get("success_exit_status"):
+        lines.append("SuccessExitStatus=" + " ".join(str(c) for c in e["success_exit_status"]))
     skip = set(e.get("hardening_opt_out", []))
     lines += [f"{d}={v}" for d, v in HARDENING if d not in skip]
     if e.get("read_write_paths"):

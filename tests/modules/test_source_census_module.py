@@ -97,6 +97,16 @@ def test_the_paging_titles_are_the_modules_notify_pair_and_carry_no_counts():
     assert pair == {"problem": census_cli.TITLE_FLAGGED, "recovery": census_cli.TITLE_CLEAN}
 
 
+def test_findings_do_not_fail_the_unit_but_every_other_failure_does():
+    (unit,) = fleet_units.validate(UNITS)
+    assert unit["success_exit_status"] == [1]
+    service = fleet_units.render(UNITS)["hnx-source-census-run.service"]
+    template = (MODULE / "roles/source_census/templates/source-census-run.service.j2").read_text()
+    for text in (service, template):
+        lines = [x for x in text.splitlines() if x.startswith("SuccessExitStatus=")]
+        assert lines == ["SuccessExitStatus=1"]
+
+
 @pytest.mark.static
 def test_the_role_writes_what_the_unit_and_criteria_read():
     defaults = yaml.safe_load((MODULE / "roles/source_census/defaults/main.yml").read_text())

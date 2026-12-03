@@ -109,6 +109,7 @@ GOOD_ACK = {"name": "Edge", "owner": "o", "reason": "r", "expires": "2030-01-02"
         {"source_census_acknowledged": [{k: v for k, v in GOOD_ACK.items() if k != "expires"}]},
         {"source_census_notify_ceiling": "purple"},
         {"source_census_notify_topic": "has space"},
+        {"source_census_notify_allow_plaintext": "sometimes"},
         {"source_census_reader_cred": "a-value-not-a-reference"},
         {"source_census_notify_cred": "secret:Bad Name"},
         {"source_census_hnx_bin": "bin/hnx"},
@@ -162,11 +163,18 @@ def test_the_rendered_settings_load_into_the_census(tmp_path):
     assert doc["lake"]["credential_file"] == str(
         tmp_path / "etc" / "credentials" / "reader-password"
     )
+    assert doc["notify"]["allow_plaintext"] is False  # off unless the site says so
     assert doc["notify"]["ceiling"] == "red" and doc["state"] == str(
         tmp_path / "var" / "state" / "state.json"
     )
     # the command's own loader accepts the file as written
     assert census_cli._load(str(tmp_path / "etc" / "census.yml"))["lake"]["namespace"] == "soc"
+
+
+def test_the_plaintext_notify_opt_in_reaches_the_settings(tmp_path):
+    assert converge(tmp_path, source_census_notify_allow_plaintext=True).returncode == 0
+    doc = census_cli._load(str(tmp_path / "etc" / "census.yml"))
+    assert doc["notify"]["allow_plaintext"] is True
 
 
 def test_the_dark_tables_default_to_the_census_table(tmp_path):
@@ -323,6 +331,7 @@ def test_the_installed_unit_runs_the_command_with_the_endpoints_in_its_environme
     assert r.returncode == 0, r.stdout + r.stderr
     svc = (tmp_path / "units" / "hnx-source-census-run.service").read_text()
     assert f"User={USER}" in svc
+    assert "\nSuccessExitStatus=1\n" in svc  # findings are paged by the census; 2 and 100 fail
     assert "ExecStart=/opt/hnx/bin/hnx lake source-census --config " in svc  # the runtime release
     assert f"EnvironmentFile={tmp_path / 'etc' / 'census.env'}" in svc
     assert (
