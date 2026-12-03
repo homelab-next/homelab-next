@@ -1,0 +1,4 @@
+---
+group: Added
+---
+role `hardware_metrics`: a `containers` collector writes, per container on a host with Docker, the restart count, running and restarting state, OOM-killed flag, last exit code, health, uptime and whether the restart policy keeps it up (`hw_container_*`; labels are the container name and its compose project and service, never its environment, command or mounts; a host without Docker exports nothing and fails nothing). Module `prometheus`: rules `ContainerCrashLooping` (3 restarts in 30 minutes, critical), `ContainerRestartingRepeatedly` (3 in 3 hours, warning: a replay of the 2026-12-02 Trino Metaspace loop, which restarted every 40 to 80 minutes, shows the 30-minute rule alone would not have fired), `ContainerNotRunning` and `ContainerUnhealthy` (windows `prometheus_alert_container_down_for` and `prometheus_alert_container_unhealthy_for`), with a triage note in the module README.

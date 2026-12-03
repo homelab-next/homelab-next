@@ -8,6 +8,10 @@
 #   nvidia      per-GPU temperature, power, power limit, load and memory (nvidia-smi)
 #   xe          per-GPU temperature, power limit, energy, fan and engine idle time (the xe driver's sysfs)
 #   hypervisor  the node's guests: running or not, and set to start at boot or not
+#   containers  the host's containers (docker): restart count, running, restarting, OOM-killed, last exit
+#               code, health, uptime and whether the restart policy keeps them running. A host without
+#               the docker command exports nothing for it (no failure, no alert); the environment,
+#               command and mounts of a container are never read.
 # hardware_metrics_collectors (required): a non-empty list of the above
 hardware_metrics_textfile_dir: /var/lib/homelabnext-textfile
 hardware_metrics_interval: "*-*-* *:*:00 UTC"
@@ -16,6 +20,7 @@ hardware_metrics_zpool_cli: zpool
 hardware_metrics_ipmitool_cli: ipmitool
 hardware_metrics_nvidia_smi_cli: nvidia-smi
 hardware_metrics_guests_cli: pvesh
+hardware_metrics_docker_cli: docker
 hardware_metrics_guest_conf_dirs: [/etc/pve/qemu-server, /etc/pve/lxc]
 hardware_metrics_drm_dir: /sys/class/drm
 hardware_metrics_pci_dir: /sys/bus/pci/devices

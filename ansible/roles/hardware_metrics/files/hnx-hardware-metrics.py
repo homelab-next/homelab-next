@@ -3,10 +3,10 @@
 # hnx-script:
 #   id: hardware-metrics
 #   kind: job
-#   purpose: Write a host's hardware state (pool health and capacity, board sensors and event log, GPU temperature, power and load, guest run state) as node-exporter textfile metrics.
+#   purpose: Write a host's hardware state (pool health and capacity, board sensors and event log, GPU temperature, power and load, guest run state, container restarts and health) as node-exporter textfile metrics.
 #   owner: platform
 #   trigger: [timer:hardware_metrics/hnx-hardware-metrics, role:hardware_metrics]
-#   inputs: the role's JSON configuration (the collectors and the commands and paths each reads), and those commands' read-only output
+#   inputs: the role's JSON configuration (the collectors and the commands and paths each reads), and those commands' read-only output (the container collector reads the container runtime's inspect output for a fixed set of fields, never a container's environment, command or mounts)
 #   outputs: hardware_metrics.prom in the textfile directory, written atomically
 #   installs_to: /usr/local/libexec/homelabnext/hnx-hardware-metrics
 #   exit:
@@ -32,20 +32,30 @@ Families (the metrics service's hardware rules read them):
            hw_gpu_energy_joules_total, hw_gpu_utilization_percent, hw_gpu_idle_residency_seconds_total{gt},
            hw_gpu_memory_{used,total}_bytes, hw_gpu_fan_percent, hw_gpu_fan_rpm  (labels gpu, bus, driver)
   guests:  hw_guest_running{vmid,name,type}, hw_guest_onboot{vmid,name,type}
+  containers (labels container, and project/service when the container carries the compose labels):
+           hw_container_restarts_total (the runtime's restart count), hw_container_running,
+           hw_container_restarting, hw_container_oom_killed, hw_container_exit_code (of the last run),
+           hw_container_healthy (1 healthy, 0 unhealthy; absent without a healthcheck or while it is
+           starting), hw_container_uptime_seconds (since the last start), hw_container_should_run (1 when
+           the restart policy is not "no"). A host without the container tool exports nothing of these
+           and no hw_collector_up for it; the collector reads a fixed set of fields, so a container's
+           environment, command and mounts (which hold secrets) never enter this process.
 """
 
 from __future__ import annotations
 
 import argparse
+import calendar
 import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 
-COLLECTORS = ("zfs", "ipmi", "nvidia", "xe", "hypervisor")
+COLLECTORS = ("zfs", "ipmi", "nvidia", "xe", "hypervisor", "containers")
 TIMEOUT = 25
 
 
@@ -599,12 +609,82 @@ def collect_hypervisor(cfg, o):
         )
 
 
+class Skip(Exception):
+    """The collector has nothing to read on this host (not a failure, not a success: nothing is reported)."""
+
+
+# Only these fields are read from the runtime (a Go template of docker inspect): the environment,
+# the command and the mounts of a container hold secrets and are never asked for.
+CONTAINER_FORMAT = (
+    '{"Name":{{json .Name}},"RestartCount":{{json .RestartCount}},"State":{{json .State}},'
+    '"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},'
+    '"Config":{"Labels":{{json .Config.Labels}}}}'
+)
+COMPOSE_LABELS = {"project": "com.docker.compose.project", "service": "com.docker.compose.service"}
+# one inspect call per this many containers (each call is bounded by TIMEOUT)
+CONTAINER_BATCH = 50
+
+
+def parse_time(s):
+    """-> epoch seconds of an RFC 3339 instant (the runtime's nanoseconds cut to the second), or None
+    for a container that never started (year 1)."""
+    m = re.match(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)", str(s or ""))
+    if not m or m.group(1) == "0001":
+        return None
+    y, mo, d, h, mi, sec = (int(x) for x in m.groups())
+    return calendar.timegm((y, mo, d, h, mi, sec))
+
+
+def container_metrics(rows, now, o):
+    """Add the hw_container_* families for a list of inspect records (only the fields read here are
+    looked at, so a full `docker inspect` and the fixed-format one give the same output)."""
+    for r in rows:
+        name = str(r.get("Name", "")).lstrip("/")
+        if not name:
+            continue
+        st = r.get("State") or {}
+        lb = {"container": name}
+        labels = (r.get("Config") or {}).get("Labels") or {}
+        for key, src in COMPOSE_LABELS.items():
+            if labels.get(src):
+                lb[key] = labels[src]
+        policy = ((r.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name") or ""
+        o.add("hw_container_restarts_total", int(r.get("RestartCount") or 0), lb,
+              "restarts of the container by its restart policy (the runtime's RestartCount)", "counter")  # fmt: skip
+        o.add(
+            "hw_container_running", bool(st.get("Running")), lb, "1 when the container is running"
+        )
+        o.add("hw_container_restarting", bool(st.get("Restarting")), lb, "1 while the runtime is restarting the container")  # fmt: skip
+        o.add("hw_container_oom_killed", bool(st.get("OOMKilled")), lb, "1 when the kernel's OOM killer killed the container's last run")  # fmt: skip
+        o.add("hw_container_exit_code", int(st.get("ExitCode") or 0), lb, "exit code of the container's last run")  # fmt: skip
+        o.add("hw_container_should_run", policy in ("always", "unless-stopped"), lb, "1 when the restart policy is always or unless-stopped (the container is meant to keep running; on-failure and no may stop for good)")  # fmt: skip
+        health = (st.get("Health") or {}).get("Status")
+        if health in ("healthy", "unhealthy"):
+            o.add("hw_container_healthy", health == "healthy", lb, "1 healthy, 0 unhealthy (absent without a healthcheck or while it starts)")  # fmt: skip
+        started = parse_time(st.get("StartedAt"))
+        if started is not None:
+            o.add("hw_container_uptime_seconds", max(0, int(now - started)), lb, "seconds since the container's last start")  # fmt: skip
+
+
+def collect_containers(cfg, o):
+    docker = cfg.get("docker_cli", "docker")
+    if shutil.which(docker) is None:
+        raise Skip  # a host without the container runtime exports nothing
+    ids = run([docker, "ps", "--all", "--quiet", "--no-trunc"]).split()
+    rows = []
+    for i in range(0, len(ids), CONTAINER_BATCH):
+        out = run([docker, "inspect", "--format", CONTAINER_FORMAT, *ids[i : i + CONTAINER_BATCH]])
+        rows += [json.loads(line) for line in out.splitlines() if line.strip()]
+    container_metrics(rows, time.time(), o)
+
+
 FUNCS = {
     "zfs": collect_zfs,
     "ipmi": collect_ipmi,
     "nvidia": collect_nvidia,
     "xe": collect_xe,
     "hypervisor": collect_hypervisor,
+    "containers": collect_containers,
 }
 
 
@@ -616,6 +696,8 @@ def build(cfg):
         try:
             FUNCS[c](cfg, part)
             ok = 1
+        except Skip:
+            continue
         except Exception as e:
             print(f"hardware-metrics: collector {c} failed: {e}", file=sys.stderr)
             ok = 0

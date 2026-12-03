@@ -1,0 +1,73 @@
+[
+ {
+  "Name": "/query-engine-query-engine-1",
+  "RestartCount": 10,
+  "State": {
+   "Status": "running",
+   "Running": true,
+   "Restarting": false,
+   "OOMKilled": false,
+   "ExitCode": 0,
+   "StartedAt": "2026-12-03T00:15:03.181937429Z",
+   "FinishedAt": "2026-12-03T00:15:02.881187717Z",
+   "Health": {
+    "Status": "healthy",
+    "FailingStreak": 0,
+    "Log": [
+     {
+      "Start": "2026-12-03T00:25:37.30017437Z",
+      "End": "2026-12-03T00:25:37.490794705Z",
+      "ExitCode": 0,
+      "Output": ""
+     },
+     {
+      "Start": "2026-12-03T00:25:47.491841892Z",
+      "End": "2026-12-03T00:25:47.541420901Z",
+      "ExitCode": 0,
+      "Output": ""
+     },
+     {
+      "Start": "2026-12-03T00:25:57.542755667Z",
+      "End": "2026-12-03T00:25:57.59037237Z",
+      "ExitCode": 0,
+      "Output": ""
+     },
+     {
+      "Start": "2026-12-03T00:26:07.591331429Z",
+      "End": "2026-12-03T00:26:07.641702832Z",
+      "ExitCode": 0,
+      "Output": ""
+     },
+     {
+      "Start": "2026-12-03T00:26:17.642850638Z",
+      "End": "2026-12-03T00:26:17.69213646Z",
+      "ExitCode": 0,
+      "Output": ""
+     }
+    ]
+   }
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "unless-stopped",
+    "MaximumRetryCount": 0
+   },
+   "Memory": 21474836480
+  },
+  "Config": {
+   "Image": "docker.io/lakeengine/query-engine:484@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f",
+   "Labels": {
+    "com.docker.compose.config-hash": "06bc187d936b1625b83520c8d322245dbf0efd401e81a486c255c79524c0a322",
+    "com.docker.compose.container-number": "1",
+    "com.docker.compose.depends_on": "",
+    "com.docker.compose.image": "sha256:274b321a02292ade8fe3995aacfe107a72f06ebe4e7f603f87f08b9edff06316",
+    "com.docker.compose.oneoff": "False",
+    "com.docker.compose.project": "query-engine",
+    "com.docker.compose.project.config_files": "/opt/compose/query-engine/docker-compose.yml",
+    "com.docker.compose.project.working_dir": "/opt/compose/query-engine",
+    "com.docker.compose.service": "query-engine",
+    "com.docker.compose.version": "5.6.1"
+   }
+  }
+ }
+]

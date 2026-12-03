@@ -1485,6 +1485,8 @@ def test_the_snmp_exporter_reads_its_bundled_modules_the_roles_and_the_community
         {"prometheus_alert_gpu_power_cap_watts": 5},
         {"prometheus_alert_pool_used_percent": 100},
         {"prometheus_alert_gpu_idle_for": "ten minutes"},
+        {"prometheus_alert_container_down_for": "ten minutes"},
+        {"prometheus_alert_container_unhealthy_for": "5 min"},
         {
             "prometheus_snmp_enabled": True,
             "prometheus_snmp_community_ref": "secret:x/y",
@@ -1557,6 +1559,50 @@ def test_the_log_pipeline_rules_page_on_a_stalled_archive_stream_and_a_crash_loo
     )
     assert "> 300" in by["LogPipelineStatusStale"]["expr"]
     assert all("{{ $labels.instance }}" in x["annotations"]["summary"] for x in by.values())
+
+
+def test_the_container_rules_page_on_a_crash_loop_a_slow_one_a_stopped_and_an_unhealthy_container(
+    tmp_path,
+):
+    r = render(
+        tmp_path,
+        prometheus_alert_container_down_for="7m",
+        prometheus_alert_container_unhealthy_for="3m",
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    by = {
+        x["alert"]: x
+        for g in rules["groups"]
+        if g["name"] == "hnx-hardware"
+        for x in g["rules"]
+        if "alert" in x
+    }
+    loop, slow = by["ContainerCrashLooping"], by["ContainerRestartingRepeatedly"]
+    assert loop["expr"] == "increase(hw_container_restarts_total[30m]) >= 3"
+    assert (
+        loop["labels"]["severity"] == "critical" and "OOMKilled" in loop["annotations"]["summary"]
+    )
+    assert slow["expr"] == "increase(hw_container_restarts_total[3h]) >= 3"
+    assert slow["labels"]["severity"] == "warning"
+    down, sick = by["ContainerNotRunning"], by["ContainerUnhealthy"]
+    assert down["expr"].startswith("hw_container_should_run == 1 and on (instance, container)")
+    assert down["for"] == "7m" and down["labels"]["severity"] == "critical"
+    assert sick["expr"] == "hw_container_healthy == 0" and sick["for"] == "3m"
+    assert sick["labels"]["severity"] == "warning"
+    for name in (
+        "ContainerCrashLooping",
+        "ContainerRestartingRepeatedly",
+        "ContainerNotRunning",
+        "ContainerUnhealthy",
+    ):
+        s = by[name]["annotations"]["summary"]
+        assert "{{ $labels.instance }}" in s and "{{ $labels.container }}" in s
+    # the vector rule is untouched and the two are not the same alert
+    log = {
+        x["alert"] for g in rules["groups"] if g["name"] == "hnx-log-pipeline" for x in g["rules"]
+    }
+    assert "LogPipelineCrashLooping" in log
 
 
 def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a_blind_check(

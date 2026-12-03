@@ -399,6 +399,45 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} guest {{ $labels.vmid }} ({{ $labels.name }}) is not running but is set to start at boot"
 {% endraw %}
+      # Containers (README "Container alerts"): Docker restarts a crashed container silently, so neither a failed
+      # systemd unit nor the kernel's OOM kill (HostOomKill) shows it. The hardware-metrics control's `containers`
+      # collector exports the runtime's own restart count, state and health; a host without Docker exports none.
+      - alert: ContainerCrashLooping
+        expr: increase(hw_container_restarts_total[30m]) >= 3
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} container {{ $labels.container }} restarted {{ $value | printf \"%.0f\" }} times in 30 minutes: it is crash-looping; look at OOMKilled and ExitCode in docker inspect {{ $labels.container }} and read its log (docker logs --tail 200)"
+{% endraw %}
+      # A slow loop (the Trino Metaspace loop of 2026-12-02 restarted every 45 to 80 minutes) never reaches three
+      # restarts in 30 minutes: this rule catches that shape at the third restart within three hours.
+      - alert: ContainerRestartingRepeatedly
+        expr: increase(hw_container_restarts_total[3h]) >= 3
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} container {{ $labels.container }} restarted {{ $value | printf \"%.0f\" }} times in 3 hours (a slow crash loop: OutOfMemoryError, a failing dependency); look at OOMKilled and ExitCode in docker inspect {{ $labels.container }} and grep its log for OutOfMemoryError"
+{% endraw %}
+      - alert: ContainerNotRunning
+        expr: hw_container_should_run == 1 and on (instance, container) hw_container_running == 0
+        for: {{ prometheus_alert_container_down_for }}
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} container {{ $labels.container }} is not running although its restart policy keeps it up (docker ps -a, State and ExitCode in docker inspect {{ $labels.container }}, its log); stopped on purpose? remove it (docker compose down)"
+{% endraw %}
+      - alert: ContainerUnhealthy
+        expr: hw_container_healthy == 0
+        for: {{ prometheus_alert_container_unhealthy_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} container {{ $labels.container }} fails its healthcheck (State.Health in docker inspect {{ $labels.container }}, and its log)"
+{% endraw %}
       - alert: HardwareMetricsStale
         expr: time() - hw_collector_last_run_timestamp_seconds > 300
         for: 5m
