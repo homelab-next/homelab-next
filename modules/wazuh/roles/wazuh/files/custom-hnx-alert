@@ -7,7 +7,7 @@
 #   owner: platform
 #   trigger: [role:wazuh, "script:wazuh-alert-forward"]
 #   inputs: ALERT_FILE API_KEY HOOK_URL (the integration daemon's arguments)
-#   outputs: nothing of its own; the forwarder's output
+#   outputs: "nothing of its own; the forwarder's output.  Sets SSL_CERT_FILE for it: HNX_ALERT_CA_FILE (wazuh_alert_forward_ca_file) when set, else SSL_CERT_FILE, else the image's OS bundle"
 #   exit:
 #     "0": the forwarder's own exit code
 #     "2": usage error or an unreadable alert (from the forwarder)
@@ -18,4 +18,8 @@ SCRIPT_PATH_NAME="$0"
 DIR_NAME="$(cd "$(dirname "${SCRIPT_PATH_NAME}")" || exit 1; pwd -P)"
 SCRIPT_NAME="$(basename "${SCRIPT_PATH_NAME}")"
 WAZUH_PATH="$(dirname "${DIR_NAME}")"
+# The product's Python finds no certificate authority at its built-in default path, so every https
+# delivery would fail verification: name the trust store (verification itself stays on).
+[ -n "${HNX_ALERT_CA_FILE:-}" ] && SSL_CERT_FILE="${HNX_ALERT_CA_FILE}"
+export SSL_CERT_FILE="${SSL_CERT_FILE:-/etc/pki/tls/cert.pem}"
 exec "${WAZUH_PATH}/${WPYTHON_BIN}" "${WAZUH_PATH}/integrations/${SCRIPT_NAME}.py" "$@"

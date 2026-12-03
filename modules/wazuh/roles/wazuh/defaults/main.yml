@@ -93,6 +93,10 @@ wazuh_detection_ids: {}
 # no integration. Alerts at or above the level are posted as homelabnext.alert.created.
 wazuh_alert_forward_url: ""
 wazuh_alert_forward_level: 12
+# the CA bundle the integration verifies the intake's certificate against, as a path INSIDE the manager
+# container (it reaches the entry script as HNX_ALERT_CA_FILE).  Empty: the image's OS bundle,
+# /etc/pki/tls/cert.pem (public authorities); a site with a private CA names its bundle here
+wazuh_alert_forward_ca_file: ""
 wazuh_alert_source: "svc:{{ wazuh_logical_id }}"
 # the TLP label the manager's own events carry (ADR-0033 decision 5): never taken from the event
 wazuh_alert_tlp: red

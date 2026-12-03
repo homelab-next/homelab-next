@@ -327,6 +327,34 @@ def test_the_alert_integration_is_only_rendered_with_a_forwarder_and_reads_its_l
     assert "<alert_format>json</alert_format>" in block
 
 
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_sites_alert_ca_file_reaches_the_manager_and_no_file_changes_nothing(tmp_path):
+    """The role's own task, run for real: without wazuh_alert_forward_ca_file the manager's
+    environment is untouched (no container recreate); with it, only HNX_ALERT_CA_FILE is added."""
+    assert defaults()[P + "alert_forward_ca_file"] == ""
+    assert P + "alert_forward_ca_file is match" in role_text("tasks", "validate.yml")
+    task = yaml.safe_load(role_text("tasks", "app.yml"))[1]
+    spec = {"compose_app_spec": {"services": {"manager": {"environment": {"KEEP": "1"}}}}}
+    for ca, want in (
+        ("", {"KEEP": "1"}),
+        ("/ca.pem", {"KEEP": "1", "HNX_ALERT_CA_FILE": "/ca.pem"}),
+    ):
+        env = P + "app.compose_app_spec.services.manager.environment"
+        play = [{
+            "hosts": "localhost", "connection": "local", "gather_facts": False,
+            "vars": {P + "alert_forward_ca_file": ca},
+            "tasks": [
+                {"ansible.builtin.set_fact": {P + "app": spec}},
+                task,
+                {"ansible.builtin.assert": {"that": [f"{env} == {want!r}"]}},
+            ],
+        }]  # fmt: skip
+        (tmp_path / "p.yml").write_text(_dump(play))
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / "p.yml")],
+                           capture_output=True, text=True, cwd=tmp_path, timeout=120)  # fmt: skip
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_every_container_runs_with_a_dropped_capability_set_and_no_privilege():
     app = role_text("tasks", "app.yml")
     assert "privileged" not in app and "docker.sock" not in app

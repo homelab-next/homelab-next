@@ -119,3 +119,13 @@
               retries: 5
               start_period: 120s
   tags: [health, backup, restore, export, upgrade]
+
+# Only a site with its own CA changes the manager's environment: without one the compose file (and
+# so the container) is what it was.
+- name: Give the alert integration the site's CA bundle
+  ansible.builtin.set_fact:
+    wazuh_app: >-
+      {{ wazuh_app | combine({'compose_app_spec': {'services': {'manager': {'environment':
+         {'HNX_ALERT_CA_FILE': wazuh_alert_forward_ca_file}}}}}, recursive=true) }}
+  when: wazuh_alert_forward_ca_file | length > 0
+  tags: [health, backup, restore, export, upgrade]

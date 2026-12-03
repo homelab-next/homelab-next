@@ -2706,7 +2706,7 @@
       "inputs": "ALERT_FILE API_KEY HOOK_URL (the integration daemon's arguments)",
       "kind": "tool",
       "language": "shell",
-      "outputs": "nothing of its own; the forwarder's output",
+      "outputs": "nothing of its own; the forwarder's output.  Sets SSL_CERT_FILE for it: HNX_ALERT_CA_FILE (wazuh_alert_forward_ca_file) when set, else SSL_CERT_FILE, else the image's OS bundle",
       "owner": "platform",
       "path": "modules/wazuh/roles/wazuh/files/custom-hnx-alert",
       "purpose": "The integration daemon's entry point for the alert webhook; hands the alert file, api key and hook url to the product's own Python running the forwarder.",
@@ -2718,14 +2718,14 @@
     },
     {
       "exit": {
-        "0": "delivered, held for the next run, or refused as permanent (the reason on stderr)",
+        "0": "delivered, held for the next run, or refused as permanent (the reason in the log)",
         "2": "usage error or an unreadable alert"
       },
       "id": "wazuh-alert-forward",
       "inputs": "ALERT_FILE API_KEY HOOK_URL (the integration daemon's arguments); hnx-alert.json (source, tlp, detections) and hnx-alert.auth (the Authorization header value) beside the script",
       "kind": "tool",
       "language": "python",
-      "outputs": "one CloudEvents JSON POST to HOOK_URL; undelivered events in the outbox directory; a line on stderr per outcome",
+      "outputs": "one CloudEvents JSON POST to HOOK_URL; undelivered events in the outbox directory; a line per outcome (sent, held, dropped, evicted; the event id, never the payload) in logs/integrations.log and on stderr",
       "owner": "platform",
       "path": "modules/wazuh/roles/wazuh/files/custom-hnx-alert.py",
       "purpose": "Post each SIEM alert at or above the integration's level to the events forwarder as a homelabnext.alert.created event, and keep what could not be delivered for the next run.",
