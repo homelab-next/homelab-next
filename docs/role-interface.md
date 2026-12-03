@@ -325,7 +325,9 @@ by default: without `user:` a unit runs as `DynamicUser=yes`, `user: root` needs
 `RestrictSUIDSGID`, `RestrictNamespaces` and an empty `CapabilityBoundingSet`
 (`fleet_units.HARDENING`). `read_write_paths:` lists what the job may write under
 `ProtectSystem=strict`; `hardening_opt_out: [Directive, ...]` drops named directives for one
-unit, and shows up in review as exactly that.
+unit, and shows up in review as exactly that. `success_exit_status: [N, ...]` (1 to 255) renders
+`SuccessExitStatus=`: for a job whose non-zero exit means "ran, and found something" that it
+reports itself, never for an exit that means it could not run.
 
 ### Every role timer reports its runs
 

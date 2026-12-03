@@ -34,6 +34,7 @@
       - source_census_acknowledged | rejectattr('reason', 'defined') | list | length == 0
       - source_census_acknowledged | map(attribute='expires', default='') | map('string') | reject('match', '^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z') | list | length == 0
       - source_census_notify_ceiling in source_census_tlp_labels
+      - source_census_notify_allow_plaintext is boolean
       - source_census_notify_topic is match(source_census_topic_pattern)
       - source_census_reader_cred is match(source_census_ref_pattern)
       - source_census_notify_cred is match(source_census_ref_pattern)
