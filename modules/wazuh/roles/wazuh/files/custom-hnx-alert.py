@@ -170,7 +170,7 @@ def _log(event_id: str, outcome: str) -> bool:
     line = f"{stamp} custom-hnx-alert: {event_id} {outcome}"
     print(line, file=sys.stderr)
     try:
-        fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o640)
+        fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
     except OSError:
