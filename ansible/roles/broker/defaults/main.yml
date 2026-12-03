@@ -29,6 +29,16 @@ broker_remote_ssh_service: ssh
 broker_remote_sshd_cli: sshd
 broker_config_dir: /etc/hnx-broker
 broker_handlers: []
+# Every exec action of the manifest runs as a user of its own in a socket-activated unit
+# (docs/broker.md "Handlers and their users"); one entry each, or the role refuses the manifest:
+#   - action: service.status          # the manifest's action
+#     user: hnx-h-service-status      # its own account and group (created), hnx-h-...
+#     network: false                  # false: PrivateNetwork, Unix sockets only
+#     read_write_paths: []            # existing directories it may write (/var/lib, /srv, ...)
+#     supplementary_groups: []        # optional: the groups of the sockets it needs
+broker_handler_units: []
+broker_handler_units_dir: /etc/hnx-broker-handlers
+broker_handler_socket_dir: /run/hnx-broker-handlers
 broker_state_root: /var/lib/hnx-broker
 broker_data_root: /srv/agents
 broker_socket_dir: /run/hnx-broker
@@ -42,8 +52,8 @@ broker_secret_refs: {}
 broker_orchestrator_jobs_url: ""
 # The Approvals page's URL in requests' events and pages (https://<hub>/approvals); empty: none.
 broker_approvals_url: ""
-# false: the broker (and every handler it runs) has no network at all (PrivateNetwork), which
-# serve itself never needs; true for handlers that reach other hosts or for ntfy pages.
+# false: the broker has no network at all (PrivateNetwork), which serve itself never needs; true
+# for ntfy pages. A handler's network is its own unit's (broker_handler_units).
 broker_network: false
 # The outbox relay (hnx broker relay) and its bus.
 broker_relay: true

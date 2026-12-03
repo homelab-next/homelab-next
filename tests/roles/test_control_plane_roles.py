@@ -79,8 +79,8 @@ PRODUCTION_MANIFEST = ROOT / "examples/broker/manifest.production.yml"
 
 
 def _manifest(tmp_path, manifest_id, builtin_only=False):
-    """The example production manifest under another id (``-proof``: the stand-in handlers may be
-    deployed while handlers share the broker's uid), optionally with its exec actions removed."""
+    """The example production manifest under another id, optionally with its exec actions removed
+    (then with no handler units either: ``broker_handler_units: []``)."""
     doc = yaml.safe_load(PRODUCTION_MANIFEST.read_text())
     doc["manifest_id"] = manifest_id
     if builtin_only:
@@ -99,6 +99,16 @@ BROKER = {
     ],
     "broker_client_users": ["hnx-agent-triage", "hnx-hub"],
     "broker_secret_refs": {"DEMO_API_TOKEN": "secret:broker/demo-api-token"},
+    # every exec action of the manifest runs as a user of its own
+    "broker_handler_units": [
+        {
+            "action": f"service.{verb}",
+            "user": f"hnx-h-service-{verb}",
+            "network": False,
+            "read_write_paths": [],
+        }
+        for verb in ("status", "restart")
+    ],
     "broker_relay_events_endpoint": "nats://127.0.0.1:4222",  # no-raw-endpoint: allow loopback bus under test
     "broker_relay_password_ref": "secret:events/broker",
     "broker_relay_stream": "LAB",
@@ -393,8 +403,8 @@ def test_broker_refuses_bad_inputs(tmp_path):
          "broker_secret_refs": {"ORCHESTRATOR_JOBS_URL": "secret:broker/jobs-url"}},
         {"broker_relay_stream": "lab"},
         {"broker_handlers": ["/x/a.sh", "/y/a.sh"]},
-        # an exec handler outside a proof manifest, while handlers run as the broker's uid
-        {"broker_manifest": str(PRODUCTION_MANIFEST)},
+        # exec handlers with no user of their own, whatever the manifest is called
+        {"broker_handler_units": []},
         # the events bus role's account on this host: the relay's prefix must be its import's
         {"events_bus_account": "HNX", "broker_relay_api_prefix": "$JS.API"},
         {"events_bus_account": "LAB", "broker_relay_api_prefix": "JS.HNX.API"},
@@ -404,7 +414,7 @@ def test_broker_refuses_bad_inputs(tmp_path):
 
 
 def test_broker_deploys_builtin_only_manifests_under_any_id(tmp_path):
-    """The handler-uid gate refuses exec handlers only: lanes (builtin/) run in the broker.  And
+    """Only exec handlers need a unit: lanes (builtin/) run in the broker.  And
     a loopback bus is accepted in either family when the registry puts it on this host."""
     here = {**BROKER, "hnx_registry_file": _here_registry(tmp_path)}
     proof = _manifest(tmp_path, "lab-broker-proof")
@@ -413,7 +423,8 @@ def test_broker_deploys_builtin_only_manifests_under_any_id(tmp_path):
     fqdn["services"]["events"]["host"] = "localhost.example.internal"
     (tmp_path / "registry-fqdn.yml").write_text(yaml.safe_dump(fqdn))
     results = run_cases(tmp_path, "broker", "validate", here, [
-        {"broker_manifest": _manifest(tmp_path, "lab-broker", builtin_only=True)},
+        {"broker_manifest": _manifest(tmp_path, "lab-broker", builtin_only=True),
+         "broker_handler_units": []},
         {"broker_manifest": proof, "broker_orchestrator_jobs_url": "https://orch.lab.example/jobs"},
         {"broker_manifest": proof, "broker_orchestrator_jobs_url": f"http://{LOOP}/jobs"},
         {"broker_manifest": proof, "broker_relay_events_endpoint": V6_LOOP_BUS},
@@ -568,6 +579,9 @@ def test_broker_units_keep_the_socket_and_the_outbox_reachable(tmp_path):
     # whole of @privileged (@chown included) stays denied and the unit needs no extra group
     assert unit["SystemCallFilter"] == ["@system-service", "~@privileged @resources"]
     assert "--socket-group" not in unit["ExecStart"][0] and "SupplementaryGroups" not in unit
+    # the broker runs no exec handler itself, and holds no capability to change user
+    assert "--handler-sockets /run/hnx-broker-handlers" in unit["ExecStart"][0]
+    assert unit["CapabilityBoundingSet"] == [""] and unit["NoNewPrivileges"] == ["yes"]
     assert unit["ProtectProc"] == ["invisible"] and unit["ProcSubset"] == ["pid"]
     assert unit["PrivateNetwork"] == ["yes"] and unit["RestrictAddressFamilies"] == ["AF_UNIX"]
     assert "/run/hnx-broker" in unit["ReadWritePaths"][0]

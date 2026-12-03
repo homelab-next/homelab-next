@@ -16,6 +16,19 @@ argument_specs:
         elements: path
         description: "Files on the controller installed under <config_dir>/handlers/ (handler documents and the scripts they pin by digest; the manifest's handler_docs name them as handlers/<file>)."
         default: []
+      broker_handler_units: &hunits
+        type: list
+        elements: dict
+        description: "One entry per exec action of the manifest: {action, user (its own account, hnx-h-...), network (bool), read_write_paths (list, [] for none; under /var/lib, /var/log, /var/cache, /srv or /run), supplementary_groups (optional)}. Each runs in a socket-activated unit as that user with only its own program, document and secrets (docs/broker.md, 'Handlers and their users'). An exec action without an entry is refused before anything changes."
+        default: []
+      broker_handler_units_dir: &hudir
+        type: path
+        description: "The handlers' programs, documents and secrets files (root-owned; each directory readable by that handler's group alone)."
+        default: /etc/hnx-broker-handlers
+      broker_handler_socket_dir: &hsockdir
+        type: path
+        description: "The handler units' sockets under /run (root's, in the broker's group, 0660: only the broker connects)."
+        default: /run/hnx-broker-handlers
       broker_hnx_bin: &bin
         type: path
         description: "The hnx command (role hnx_runtime's <prefix>/bin/hnx)."
@@ -108,7 +121,7 @@ argument_specs:
         default: ""
       broker_network: &network
         type: bool
-        description: "Give the broker and its handlers a network (false: PrivateNetwork, the socket is its only door)."
+        description: "Give the broker a network (false: PrivateNetwork, the socket is its only door); a handler's network is its entry's in broker_handler_units."
         default: false
       broker_relay: &relay
         type: bool
@@ -197,6 +210,9 @@ argument_specs:
       broker_socket_mode: *sockmode
       broker_relay: *relay
       broker_relay_state_dir: *rstate
+      broker_group: *group
+      broker_handler_units: *hunits
+      broker_handler_socket_dir: *hsockdir
   readiness:
     short_description: Fail unless every peer user exists and, with the relay, the bus accepts connections.
     options:

@@ -184,6 +184,8 @@ NOT_REFUSALS = frozenset(
         "handler-spawn-failed",
         "handler-timeout",
         "handler-io-error",
+        "handler-unit-unavailable",
+        "handler-unit-failed",
         "lane-io-error",
     }
 )

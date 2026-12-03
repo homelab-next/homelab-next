@@ -157,25 +157,161 @@
       check it
   when: broker_relay | bool and broker_relay_events_endpoint is match('^nats://') and (events_bus_account | default('')) == ''
 
-# Handlers run as the broker's own uid today (docs/broker.md "Handlers and the broker's uid"): a
-# handler can read and write the broker's state and audit trail. Until each handler runs under a
-# uid of its own, the role deploys an exec handler only in a proof manifest (manifest_id ending
-# -proof: the stand-ins that report what they would do); any other manifest that declares one is
-# refused here, before anything on the host changes. Built-in handlers (builtin/...) run in the
-# broker itself and are not affected.
-- name: Read the manifest's id and actions (on the controller)
+# Every exec handler runs under a user of its own (docs/broker.md "Handlers and their users"): the
+# manifest may declare an exec action only when broker_handler_units declares its user and
+# hardening. Anything else is refused here, before anything on the host changes. Built-in handlers
+# (builtin/...) run in the broker itself and need no declaration.
+- name: Validate the handler units' paths
+  ansible.builtin.assert:
+    that:
+      - broker_handler_units is sequence and broker_handler_units is not string and broker_handler_units is not mapping
+      - broker_handler_units_dir is match('^/[A-Za-z0-9._/-]+\Z') and broker_handler_units_dir != broker_config_dir
+      - not (broker_handler_units_dir ~ '/').startswith(broker_config_dir ~ '/')
+      - broker_handler_socket_dir is match('^/run/[A-Za-z0-9._-]+\Z') and broker_handler_socket_dir != broker_socket_dir
+    fail_msg: >-
+      broker: broker_handler_units is a list; broker_handler_units_dir an absolute path outside
+      broker_config_dir; broker_handler_socket_dir a directory of its own under /run
+
+- name: Validate each handler unit's declaration
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.keys() | difference(['action', 'user', 'network', 'read_write_paths', 'supplementary_groups']) | length == 0
+      - item.action is defined and item.action is match('^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\Z')
+      # sun_path holds 107 bytes
+      - (broker_handler_socket_dir ~ '/' ~ item.action ~ '.sock') | length <= 100
+      # a name of the role's own: never root, the broker, the relay or an account that exists for
+      # something else
+      - item.user is defined and item.user is match('^hnx-h-[a-z0-9][a-z0-9-]{0,24}\Z')
+      - item.user not in [broker_user, broker_group, broker_relay_user, broker_relay_group, broker_clients_group, broker_remote_ssh_group]
+      - item.user not in broker_client_users + broker_remote_users
+      - item.network is defined and item.network is boolean
+      - item.read_write_paths is defined and item.read_write_paths is sequence and item.read_write_paths is not string
+      - >-
+        item.read_write_paths
+        | select('match', '^/(var/lib|var/log|var/cache|srv|run)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\Z')
+        | list | length == item.read_write_paths | length
+      - item.supplementary_groups | default([]) is sequence and item.supplementary_groups | default([]) is not string
+      - >-
+        item.supplementary_groups | default([]) | select('match', '^[a-z_][a-z0-9_-]{0,31}\Z') | list | length
+        == item.supplementary_groups | default([]) | length
+      # groups that are root in all but name, or that open the broker's own files and socket
+      - >-
+        item.supplementary_groups | default([])
+        | intersect(['root', 'sudo', 'wheel', 'adm', 'shadow', 'disk', 'kmem', 'docker', 'lxd', 'incus',
+                     'incus-admin', 'libvirt', 'systemd-journal', broker_group, broker_clients_group,
+                     broker_relay_group, broker_remote_ssh_group]) | length == 0
+      - item.supplementary_groups | default([]) | select('match', '^hnx-h-') | list | length == 0
+    fail_msg: >-
+      broker: handler unit {{ item.action | default('?') if item is mapping else '?' }}: needs `action`,
+      a `user` of its own (hnx-h-...), `network` (true or false) and `read_write_paths` (a list,
+      [] for none; under /var/lib, /var/log, /var/cache, /srv or /run); optional
+      `supplementary_groups`, none of them root in effect or the broker's own; no other key
+  loop: "{{ broker_handler_units if broker_handler_units is sequence and broker_handler_units is not string else [] }}"
+  loop_control:
+    label: "{{ item.action | default('?') if item is mapping else '?' }}"
+
+- name: Refuse two handlers under one user, or one action declared twice
+  ansible.builtin.assert:
+    that:
+      - broker_handler_units | map(attribute='user') | unique | length == broker_handler_units | length
+      - broker_handler_units | map(attribute='action') | unique | length == broker_handler_units | length
+    fail_msg: "broker: every handler unit names its own action and its own user"
+
+- name: Refuse a writable path that reaches the broker's own files
+  ansible.builtin.assert:
+    that:
+      - not ((item.0 ~ '/').startswith(item.1 ~ '/') or (item.1 ~ '/').startswith(item.0 ~ '/'))
+    fail_msg: "broker: a handler may not write {{ item.0 }}: it overlaps the broker's {{ item.1 }}"
+  loop: >-
+    {{ broker_handler_units | map(attribute='read_write_paths') | flatten
+       | product([broker_state_root, broker_data_root, broker_config_dir, broker_socket_dir,
+                  broker_handler_socket_dir, broker_handler_units_dir, broker_relay_config_dir,
+                  broker_relay_state_dir, broker_backup_dir, broker_export_dir, broker_remote_home]) }}
+
+- name: Read the manifest and its handler documents (on the controller)
   ansible.builtin.set_fact:
     broker_manifest_doc: "{{ lookup('ansible.builtin.file', broker_manifest) | from_yaml }}"
 
-- name: Refuse an exec handler outside a proof manifest while handlers share the broker's uid
+- name: Find the manifest's exec actions
+  ansible.builtin.set_fact:
+    broker_exec_actions: >-
+      {{ broker_manifest_doc.actions | default([])
+         | selectattr('handler', 'defined') | rejectattr('handler', 'match', '^builtin/')
+         | map(attribute='action') | list }}
+
+- name: Refuse an exec handler that declares no user and hardening of its own
   ansible.builtin.assert:
-    that: >-
-      (broker_manifest_doc.manifest_id | default('') | string) is match('.*-proof\Z')
-      or (broker_manifest_doc.actions | default([]) | map(attribute='handler', default='')
-          | reject('match', '^builtin/') | list | length == 0)
+    that: broker_exec_actions | difference(broker_handler_units | map(attribute='action') | list) | length == 0
     fail_msg: >-
-      broker: manifest {{ broker_manifest_doc.manifest_id | default('?') }} declares exec handlers
-      ({{ broker_manifest_doc.actions | default([]) | map(attribute='handler', default='') | reject('match', '^builtin/') | join(', ') }}),
-      which would run as {{ broker_user }} with the broker's state and audit trail. Handlers must
-      run under a uid of their own first (docs/broker.md "Handlers and the broker's uid"); only a
-      proof manifest (manifest_id ending -proof) may declare one until then.
+      broker: manifest {{ broker_manifest_doc.manifest_id | default('?') }}: exec handlers without a
+      user and hardening of their own:
+      {{ broker_exec_actions | difference(broker_handler_units | map(attribute='action') | list) | join(', ') }}.
+      Declare each in broker_handler_units (docs/broker.md "Handlers and their users"); no handler
+      runs as {{ broker_user }} or root.
+
+- name: Refuse a handler unit for an action the manifest does not run
+  ansible.builtin.assert:
+    that: broker_handler_units | map(attribute='action') | difference(broker_exec_actions) | length == 0
+    fail_msg: >-
+      broker: handler units for no exec action of the manifest:
+      {{ broker_handler_units | map(attribute='action') | difference(broker_exec_actions) | join(', ') }}
+
+# set, not appended to: a fact would otherwise outlive an earlier use of the role in this play
+- name: Start the handler plan empty
+  ansible.builtin.set_fact:
+    broker_handler_doc_map: {}
+    broker_handler_plan: []
+
+# What each unit installs and may read comes from the action's handler document (the one the
+# manifest's handler_docs names, among broker_handlers): its program, secrets and timeout.
+- name: Read the handler documents the manifest names
+  ansible.builtin.set_fact:
+    broker_handler_doc_map: >-
+      {{ broker_handler_doc_map
+         | combine({(lookup('ansible.builtin.file', item) | from_yaml).action:
+                    {'file': item | basename, 'doc': lookup('ansible.builtin.file', item) | from_yaml}}) }}
+  loop: >-
+    {{ broker_handlers | select('match', '.*\.(json|ya?ml)$') | list
+       if broker_handler_units | length > 0 else [] }}
+  when: ('handlers/' ~ (item | basename)) in broker_manifest_doc.handler_docs | default([])
+
+- name: Refuse a handler unit without its document, program or secrets
+  ansible.builtin.assert:
+    that:
+      - item.action in broker_handler_doc_map
+      - broker_handler_doc_map[item.action].doc.handler | basename in broker_handlers | map('basename') | list
+      - broker_handler_doc_map[item.action].doc.timeout_s is defined
+      - broker_handler_doc_map[item.action].doc.timeout_s | int >= 1
+      - >-
+        broker_handler_doc_map[item.action].doc.secrets | default([])
+        | difference(broker_secret_refs.keys() | list
+                     + (['ORCHESTRATOR_JOBS_URL'] if broker_orchestrator_jobs_url else [])) | length == 0
+    fail_msg: >-
+      broker: handler unit {{ item.action }}: broker_handlers must hold its handler document (named
+      in the manifest's handler_docs) and the program it names, and broker_secret_refs every secret
+      the document declares
+  loop: "{{ broker_handler_units }}"
+  loop_control:
+    label: "{{ item.action }}"
+
+# names of secrets only, never a value; quiet all the same
+- name: Name what each handler unit installs
+  no_log: true
+  ansible.builtin.set_fact:
+    broker_handler_plan: >-
+      {{ broker_handler_plan + [{
+           'action': item.action,
+           'user': item.user,
+           'network': item.network,
+           'read_write_paths': item.read_write_paths,
+           'groups': item.supplementary_groups | default([]),
+           'doc': broker_handler_doc_map[item.action].file,
+           'program': broker_handler_doc_map[item.action].doc.handler | basename,
+           'files': [broker_handler_doc_map[item.action].file,
+                     broker_handler_doc_map[item.action].doc.handler | basename],
+           'timeout_s': broker_handler_doc_map[item.action].doc.timeout_s | int,
+           'secrets': broker_handler_doc_map[item.action].doc.secrets | default([])}] }}
+  loop: "{{ broker_handler_units }}"
+  loop_control:
+    label: "{{ item.action }}"

@@ -110,12 +110,14 @@
     dest: "{{ broker_config_dir }}/secrets.env"
     content: |
       # Managed by homelabnext (role broker): the handlers' secrets, resolved from their references.
-      {% for name, ref in broker_secret_refs | dictsort %}
+      {# a handler's secrets go to its own unit's file (handler_units.yml), not to the broker #}
+      {% set handlers_own = broker_handler_plan | map(attribute='secrets') | flatten %}
+      {% for name, ref in broker_secret_refs | dictsort if name not in handlers_own %}
       {% set value = lookup('hnx_secret', ref) %}
       {% if value is search("['\\\\\n\r]") %}{{ 0 / 0 }}{% endif %}
       HNX_BROKER_SECRET_{{ name }}='{{ value }}'
       {% endfor %}
-      {% if broker_orchestrator_jobs_url %}
+      {% if broker_orchestrator_jobs_url and 'ORCHESTRATOR_JOBS_URL' not in handlers_own %}
       HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL='{{ broker_orchestrator_jobs_url }}'
       {% endif %}
     owner: root
@@ -124,6 +126,15 @@
   register: broker_handler_env
   no_log: true
   diff: false
+
+# ---- each exec handler's own user, files and socket, before the broker restarts onto them
+- name: Create the handlers' own users
+  ansible.builtin.include_tasks: handler_accounts.yml
+  when: broker_handler_units | length > 0
+
+- name: Install the handlers under their own users
+  ansible.builtin.include_tasks: handler_units.yml
+  when: broker_handler_units | length > 0
 
 # ---- the relay's bus binding
 - name: Write the relay's events target
@@ -194,6 +205,9 @@
 # manifest, which may name a handler the new one dropped.
 - name: Remove the live handlers no longer listed
   ansible.builtin.include_tasks: prune_handlers.yml
+
+- name: Remove the handler units no longer declared
+  ansible.builtin.include_tasks: prune_handler_units.yml
 
 - name: Enable and start the relay, restarting it when its unit, target or credential changed
   ansible.builtin.systemd_service:

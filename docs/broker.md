@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: named actions decided allow, deny or needs-approval, lanes, exec handlers, approvals, state, Code Mode tokens, running it and its MCP tools.'
-summary_of: outline:sha256:e7fdfbe1f1dac20a
+summary_of: outline:sha256:788050a12e2e8bfa
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -706,8 +706,8 @@ Refusals are rate limited per peer: a caller, an operator or an unknown peer wit
 a malformed request, `unknown-caller`, `not-pending`, `too-many-pending`, a failed handler, ...;
 only the broker's own faults are not counted: `internal-error`, `busy`, `audit-unavailable`,
 `audit-incomplete`, `secret-unavailable`, `handler-spawn-failed`, `handler-timeout`,
-`handler-io-error` and `lane-io-error`, so a secret-store outage or a full disk never
-rate-limits a healthy agent) within `refusal_limit.window_s` seconds (manifest 1.4;
+`handler-io-error`, `handler-unit-unavailable`, `handler-unit-failed` and `lane-io-error`, so a
+secret-store outage or a full disk never rate-limits a healthy agent) within `refusal_limit.window_s` seconds (manifest 1.4;
 default 60 per 60 s) is answered `rate-limited` for the rest of the window, without its request
 being parsed. The limit is audited **once per peer and window** (`operation: connect`,
 `reason: rate-limited`) and the number of requests it suppressed is logged when the window ends,
@@ -760,7 +760,8 @@ User=hnx-broker
 Group=hnx-broker
 ExecStart=/opt/hnx/bin/hnx broker serve --manifest /etc/hnx-broker/manifest.yml \
   --state /var/lib/hnx-broker/state --data-root /srv/agents \
-  --socket /run/hnx-broker/broker.sock --socket-mode 660
+  --socket /run/hnx-broker/broker.sock --socket-mode 660 \
+  --handler-sockets /run/hnx-broker-handlers
 EnvironmentFile=-/etc/hnx-broker/secrets.env
 # 0027, not 0077: the broker creates outbox files 0640 for the relay's group (open's mode is
 # masked by the umask), and 0600 ones are quarantined by the relay as unreadable; everything else
@@ -774,7 +775,7 @@ PrivateTmp=yes
 # other users' processes are invisible, and /proc holds processes only
 ProtectProc=invisible
 ProcSubset=pid
-# serve needs no network: the socket is its only door (its handlers then get none either)
+# serve needs no network: the socket is its only door (each handler unit has its own)
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 SystemCallFilter=@system-service
@@ -796,31 +797,63 @@ written before claims named their instance falls back to the claimant's pid and 
 without the boot id a recycled pid can at worst make such a claim read `running` when it is not,
 never let it run again (`homelabnext.broker.state`).
 
-### Handlers and the broker's uid
+### Handlers and their users
 
-**An exec handler runs as the broker's own user**, inside the broker's unit: it can read and write
-everything the broker can, the state directory and the audit trail included. The digest pin and
-the sandboxing of the unit bound *which* bytes run and what the host lets them touch, not what
-they may do to the broker's own evidence. So **before the first real handler** (one that acts,
-rather than a stand-in that reports what it would do), handlers MUST run under a uid of their own:
-a transient unit per run (`systemd-run --uid=` / `DynamicUser=yes`, with the run directory handed
-over) or a small setuid-free helper (`setpriv --reuid --regid --clear-groups`) started with that
-one capability. That change is to execution itself and is not made yet, and **per-handler uids
-remain a MUST before any real handler is deployed**.
+An exec handler that acts must never run as the broker: it could read and write the broker's
+state and rewrite its audit trail. Under the `broker` role **every exec handler runs as a system
+user of its own**, and the broker runs none itself.
 
-Until it is, the `broker` role ([Deploying with Ansible](#deploying-with-ansible)) **refuses** a
-manifest that declares an exec handler (an action whose `handler` is not `builtin/...`) unless
-its `manifest_id` ends in `-proof`: the marker of proof content whose handlers are stand-ins. The
-refusal is at validate time, on the controller, before anything on the host changes; built-in
-handlers (the lanes) run in the broker itself and are not affected. A deployment that uses the
-`-proof` marker must not carry it past its proof (the private overlay's own checks refuse a
-deploy-relevant run while its manifest still has it).
+**How a run happens.** The broker has no privilege to change user (`NoNewPrivileges`, an empty
+capability set, no sudo, no polkit rule) and gets none. For each exec action the role installs a
+systemd socket unit with `Accept=yes`,
+`/run/hnx-broker-handlers/<action>.sock` (`root`, the broker's group, `0660`: only the broker
+connects), and a service template that systemd starts once per connection **as the handler's
+user**, with the connection as its stdin and stdout. The broker runs with `--handler-sockets
+/run/hnx-broker-handlers`: it sends the params, the request's `HNX_BROKER_*` values and the
+digest it validated; the unit runs `hnx broker handler-exec`, which runs the pinned program with
+every guarantee of [Exec handlers](#exec-handlers) and returns the exit status and the redacted
+output. A missing socket is `handler-unit-unavailable` (nothing ran) and an answer that is not
+one is `handler-unit-failed` (it may have run); there is no fallback to running in the broker.
 
-This gate is a stop-gap keyed on a *name*, not on what the handlers are. Its planned follow-up is
-content-based: the role accepts an exec handler only when its digest matches one of the stand-ins
-the project ships (`examples/broker/handlers/`), or when the operator sets an explicit, reviewed
-`broker_accept_shared_uid_handlers: true`. Neither replaces per-handler uids; both only narrow
-what may run under the shared one until then.
+**What each side trusts.** The program, the document (argv, timeout, secret names) and the user
+are fixed by root-owned files, so a broker that is compromised can only run that handler with
+params of its choosing. The unit answers the broker's uid only (`SO_PEERCRED`) and refuses a
+digest other than its document's.
+
+**What a handler holds.** Its own user and group; its program and document under
+`/etc/hnx-broker-handlers/<action>/` (root-owned, readable by that group, writable by neither);
+its own secrets, in a root-only environment file that systemd reads (the broker's `secrets.env`
+no longer holds them); the `read_write_paths` and `supplementary_groups` its declaration names.
+The unit is fixed and not configurable beyond the declaration: `NoNewPrivileges`, empty
+capability sets, `ProtectSystem=strict`, `PrivateTmp`, `PrivateDevices`, `ProtectHome`,
+`ProtectProc=invisible`, `SystemCallFilter=@system-service` without `@privileged @resources`,
+`PrivateNetwork` unless declared otherwise, and `InaccessiblePaths` over the broker's state,
+data, configuration, sockets, backups and the other handlers' sockets.
+
+**The declaration** (`broker_handler_units`, one entry per exec action):
+
+```yaml
+broker_handler_units:
+  - action: service.status
+    user: hnx-h-service-status    # created by the role; must start with hnx-h-
+    network: false                # required: true or false
+    read_write_paths: []          # required: existing directories, [] for none
+    supplementary_groups: []      # optional: the groups of the sockets it needs
+```
+
+The role **refuses before anything on the host changes** a manifest with an exec action that has
+no entry (whatever the manifest is called), an entry without `network` or `read_write_paths`, two
+handlers under one user, a user that is not `hnx-h-*`, a group that is root in effect (`root`,
+`sudo`, `docker`, `disk`, ...) or one of the broker's own, and a writable path that overlaps the
+broker's files or lies outside `/var/lib`, `/var/log`, `/var/cache`, `/srv` and `/run`. Built-in
+handlers (the lanes) run in the broker and need no entry. `network: true` gives the unit the
+host's network: the role does not restrict where it connects. A handler dropped from the list
+loses its units, files and secrets after the broker restarts; its account stays, so its uid is
+never reused.
+
+**Run without the role**, `hnx broker serve` without `--handler-sockets` still runs handlers as
+its own user: that is for development, the lab-in-a-box and stand-ins that only report, never for
+a handler that acts.
 
 ### Deploying with Ansible
 
@@ -831,7 +864,7 @@ what may run under the shared one until then.
 |---|---|
 | `hnx_runtime` | homelab-next itself: a wheel pinned by sha256 and every dependency by the hashes of the same commit's `constraints/ci.txt` (`pip --require-hashes --only-binary=:all:`), one virtualenv per release under `/opt/hnx/releases/`, switched to (`/opt/hnx/current`, `/opt/hnx/bin/hnx`) only after it installed and passed `pip check` |
 | `events_bus` | the events bus ([events](events.md)): the pinned NATS server release (sha256), the streams and the operator's user in the bus account and every client in an account of its own that imports only its own calls (a reply subject is not permission-checked: [The bus ACL](#publishing-events-the-outbox-relay)), each user an allow-list and nothing else (the lab's grants), bcrypt-hashed passwords, loopback only until a TLS listener exists, the standing stream and its DLQ provisioned with limits by the operator's user |
-| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), the handler secrets and the relay's bus password resolved from their references into 0640 environment files |
+| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), each exec handler's user and units ([Handlers and their users](#handlers-and-their-users)), the handler secrets and the relay's bus password resolved from their references into 0640 environment files |
 | `status_hub` | `hnx status serve` under `hnx-hub` over the lab's registry, the private tier and the [Approvals page](#front-door-approvals), bound to one address (the edge reaches it, [status hub](status.md#the-private-tier-caddy--auth-proxy--idp-setup)) |
 
 Every secret is a `secret:<name>` reference resolved on the controller by the `hnx_secret` lookup
@@ -863,8 +896,9 @@ address alone.
   paths and digests resolve against the staged handlers), checked by the release's own `hnx
   broker validate`, and only then copied over the live `handlers/` and `manifest.yml`; a set that
   fails stops the play with the running broker's manifest and handlers untouched.
-* **Handlers share the broker's uid**, so the role refuses a non-proof manifest with an exec
-  handler ([Handlers and the broker's uid](#handlers-and-the-brokers-uid)).
+* **Every exec handler has a user of its own**, so the role refuses a manifest with an exec
+  action that `broker_handler_units` does not declare
+  ([Handlers and their users](#handlers-and-their-users)).
 * **The release names the interpreter's full version** (`sys.version`) besides its path, so a
   distribution's Python upgrade builds a new virtualenv instead of running the old one on it.
 * **`restore` is data only** in all four roles' sense of it: the units are stopped for the copy and
@@ -1663,6 +1697,7 @@ agents at the MCP tools, then remove the agents' write access to the old directo
 | Layer | What runs | Where |
 |---|---|---|
 | unit | the engine, lanes, exec handlers, the socket server (peer map, refusals, modes), the CLI, the outbox (emit order across processes and a clock stepped back; `test_broker_outbox.py`), the outbox relay (ordering, a lost PubAck, a crash before the mark, the bus down, poison and malformed files, `--skip`, the first start, pruning; `test_broker_relay.py`), the MCP tools in memory and over stdio, the hub's Approvals page against a real `hnx broker serve` | `tests/broker/`, `tests/status/test_approvals.py` (`pytest`, every pull request) |
+| handlers under their own users | the shim behind a real socket (`test_broker_isolated.py`), the role's refusals and installed units (`tests/roles/test_broker_handler_units.py`), and on a throwaway systemd host the whole role: a probe handler runs as its own user and is refused the broker's state, audit trail, secrets and sockets (`tests/roles/test_broker_handler_units_live.py`) | `tests/broker/`, `tests/roles/` (every pull request); the live one in CI's `handler-units` job |
 | scenario, local processes | `compose/lab-in-a-box/broker_e2e.py`'s scenario against a broker socket, a hub subprocess, the agent's `hnx broker mcp` behind a real MCP stdio client and `hnx broker` CLI calls, all as the test's uid (the broker maps each process to a distinct uid by the role it was started with) | `tests/compose/test_lab_broker_e2e.py` (every pull request, with the `mcp` extra) |
 | end to end, real uids | the same scenario in the lab-in-a-box: the broker (`hnx-broker`, no network, `manifest.production.yml`), the hub (`hnx-hub`, the relay) and the edge in three containers sharing the socket volume; the edge also runs the broker's outbox relay as its own user, `hnx-broker-relay`, with only the broker's `outbox/` (read-only) and its own `relay/` mounted, against the lab's NATS JetStream (`events`) | the nightly smoke's `broker` check; locally `make lab-broker` (or `make lab-smoke` for the whole lab) |
 

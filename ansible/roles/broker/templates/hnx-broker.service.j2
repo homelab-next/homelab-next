@@ -8,10 +8,9 @@
 # socket's, so it is back after a reboot) with the groups docs/broker.md names; the socket's is
 # setgid (2750), so the socket is born in {{ broker_clients_group }} and serve chowns nothing.
 #
-# HANDLERS RUN AS THIS UNIT'S USER ({{ broker_user }}), with its access to the state and the audit
-# trail: acceptable for the role's proof manifests only (manifest_id ending -proof; the role
-# refuses any other manifest that declares an exec handler). A real handler needs its own uid
-# first (docs/broker.md "Handlers and the broker's uid").
+# This unit runs no exec handler: each has its own socket under {{ broker_handler_socket_dir }} and
+# runs as its own user (--handler-sockets; docs/broker.md "Handlers and their users"). The broker
+# needs no privilege for that, so its capability set stays empty.
 [Unit]
 Description=homelab-next broker ({{ broker_logical_id }}: named actions for agents)
 After=network.target
@@ -20,7 +19,7 @@ After=network.target
 Type=simple
 User={{ broker_user }}
 Group={{ broker_group }}
-ExecStart={{ broker_hnx_bin }} broker serve --manifest {{ broker_config_dir }}/manifest.yml --state {{ broker_state_dir }} --data-root {{ broker_data_root }} --socket {{ broker_socket }} --socket-mode {{ broker_socket_mode }}
+ExecStart={{ broker_hnx_bin }} broker serve --manifest {{ broker_config_dir }}/manifest.yml --state {{ broker_state_dir }} --data-root {{ broker_data_root }} --socket {{ broker_socket }} --socket-mode {{ broker_socket_mode }} --handler-sockets {{ broker_handler_socket_dir }}
 {% if broker_runtime_release %}
 Environment=HNX_RUNTIME_RELEASE={{ broker_runtime_release }}
 {% endif %}
@@ -44,7 +43,7 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 {% if not broker_network %}
-# serve needs no network at all: the socket is its only door, and its handlers get none either
+# serve needs no network at all: the socket is its only door (each handler unit has its own)
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 {% else %}
