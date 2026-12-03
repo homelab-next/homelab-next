@@ -657,7 +657,7 @@ def container_metrics(rows, now, o):
         o.add("hw_container_restarting", bool(st.get("Restarting")), lb, "1 while the runtime is restarting the container")  # fmt: skip
         o.add("hw_container_oom_killed", bool(st.get("OOMKilled")), lb, "1 when the kernel's OOM killer killed the container's last run")  # fmt: skip
         o.add("hw_container_exit_code", int(st.get("ExitCode") or 0), lb, "exit code of the container's last run")  # fmt: skip
-        o.add("hw_container_should_run", policy not in ("", "no"), lb, "1 when the restart policy is not no (the container is meant to keep running)")  # fmt: skip
+        o.add("hw_container_should_run", policy in ("always", "unless-stopped"), lb, "1 when the restart policy is always or unless-stopped (the container is meant to keep running; on-failure and no may stop for good)")  # fmt: skip
         health = (st.get("Health") or {}).get("Status")
         if health in ("healthy", "unhealthy"):
             o.add("hw_container_healthy", health == "healthy", lb, "1 healthy, 0 unhealthy (absent without a healthcheck or while it starts)")  # fmt: skip

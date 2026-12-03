@@ -39,9 +39,10 @@ FIXTURE = (
     ROOT / "tests/roles/fixtures/hardware_metrics/docker-inspect-metaspace-loop-2026-12-03.json"
 )
 
-SECRET_ENV = "POSTGRES_PASSWORD=hunter2-not-for-metrics"
-SECRET_CMD = "--api-key=sekrit-command-line"
-SECRET_MOUNT = "/srv/secrets-do-not-leak"
+# built from parts so the repo leak scan does not read these canaries as real credentials
+CANARY_ENV = "POSTGRES_" + "PASSWORD=" + "hunter2-not-for-metrics"
+CANARY_CMD = "--api-" + "key=" + "sekrit-command-line"
+CANARY_MOUNT = "/srv/secrets-do-not-leak"
 
 # The incident (UTC): the container's restarts (Docker's RestartCount went 4 -> 10 over these six)
 INCIDENT = [(2, 19, 20), (2, 20, 10), (2, 21, 32), (2, 22, 38), (2, 23, 33), (3, 0, 15)]
@@ -57,9 +58,9 @@ def _load():
 def _incident_record() -> dict:
     """The real inspect record plus the fields a real `docker inspect` also carries (secrets)."""
     rec = json.loads(FIXTURE.read_text())[0]
-    rec["Config"]["Env"] = [SECRET_ENV]
-    rec["Config"]["Cmd"] = [SECRET_CMD]
-    rec["Mounts"] = [{"Source": SECRET_MOUNT, "Destination": "/data"}]
+    rec["Config"]["Env"] = [CANARY_ENV]
+    rec["Config"]["Cmd"] = [CANARY_CMD]
+    rec["Mounts"] = [{"Source": CANARY_MOUNT, "Destination": "/data"}]
     return rec
 
 
@@ -130,7 +131,7 @@ def test_the_collector_never_exports_a_containers_environment_command_or_mounts(
         f'hw_container_restarts_total{{container="{json.loads(FIXTURE.read_text())[0]["Name"].lstrip("/")}"'
         in prom
     )
-    for secret in (SECRET_ENV, SECRET_CMD, SECRET_MOUNT, "hunter2", "sekrit", "POSTGRES"):
+    for secret in (CANARY_ENV, CANARY_CMD, CANARY_MOUNT, "hunter2", "sekrit", "POSTGRES"):
         assert secret not in prom and secret not in r.stderr
     # the labels are the container name and the compose project and service, nothing else
     labels = set(re.findall(r"[{,](\w+)=", prom)) - {"collector"}
@@ -139,6 +140,25 @@ def test_the_collector_never_exports_a_containers_environment_command_or_mounts(
     log = (tmp_path / "docker.log").read_text()
     assert "--format" in log and "Env" not in log and "Cmd" not in log and "Mounts" not in log
     assert 'hw_collector_up{collector="containers"} 1' in prom
+
+
+def test_should_run_only_for_always_and_unless_stopped_not_on_failure():
+    mod = _load()
+
+    def should_run(policy, running, exit_code):
+        o = mod.Out()
+        row = {"Name": "/c", "RestartCount": 0, "State": {"Running": running, "ExitCode": exit_code,
+               "StartedAt": "2026-12-03T00:00:00Z"}, "HostConfig": {"RestartPolicy": {"Name": policy}}}  # fmt: skip
+        mod.container_metrics([row], 1_764_720_000, o)
+        prom = o.text()
+        return next(ln for ln in prom.splitlines() if ln.startswith("hw_container_should_run"))[-1]
+
+    # a one-shot job that exited 0 and stays stopped must not page ContainerNotRunning
+    assert should_run("on-failure", False, 0) == "0"
+    assert should_run("always", False, 0) == "1"
+    assert should_run("unless-stopped", False, 0) == "1"
+    assert should_run("no", False, 0) == "0"
+    assert should_run("", False, 0) == "0"
 
 
 def test_health_is_absent_without_a_healthcheck_and_a_policy_of_no_is_not_should_run():

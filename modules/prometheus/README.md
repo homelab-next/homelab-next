@@ -171,7 +171,7 @@ that does not) writes, per container, to the host exporter's textfile directory:
 | `hw_container_exit_code` | exit code of the last run |
 | `hw_container_healthy` | 1 healthy, 0 unhealthy; absent without a healthcheck or while it is starting |
 | `hw_container_uptime_seconds` | seconds since the last start |
-| `hw_container_should_run` | 1 when the restart policy is not `no` |
+| `hw_container_should_run` | 1 when the restart policy is `always` or `unless-stopped` (not `on-failure` or `no`: a one-shot job may exit and stay stopped) |
 
 Labels: `container`, and `project` / `service` when the compose labels exist. The collector asks the
 runtime for those fields only: a container's environment, command and mounts (secrets) are never
@@ -181,7 +181,7 @@ read. Rules (group `hnx-hardware`):
 |---|---|---|---|
 | `ContainerCrashLooping` | restarts rose by 3 or more in 30 minutes (a tight loop) | 0 | critical |
 | `ContainerRestartingRepeatedly` | restarts rose by 3 or more in 3 hours (a slow loop: the 2026-12-02 Trino Metaspace loop restarted every 40 to 80 minutes and never reached 3 in 30) | 0 | warning |
-| `ContainerNotRunning` | the restart policy keeps it up (`should_run`) and it is not running | `prometheus_alert_container_down_for` (10m) | critical |
+| `ContainerNotRunning` | the restart policy is `always` or `unless-stopped` (`should_run`) and it is not running | `prometheus_alert_container_down_for` (10m) | critical |
 | `ContainerUnhealthy` | its healthcheck fails | `prometheus_alert_container_unhealthy_for` (10m) | warning |
 
 `ContainerNotRunning` also fires for a container stopped on purpose with a keep-up policy: remove it
