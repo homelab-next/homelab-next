@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Healthy means: the container runs and is healthy, the server answers /v1/health, deny-all is in
 # force (an anonymous publish and an anonymous read are refused, and the publisher may not read a
-# topic outside the scratch prefix), the admin signs in with the stored password, the publisher's
+# topic outside the scratch prefix), the admin signs in with the stored password, the subscriber
+# signs in, reads its first topic and may not publish to it, the publisher's
 # token publishes to a scratch topic and reads the message back, and the user database holds no
 # account or token the environment does not provision (the drift check).
 # One deviation from role interface v1's "health does not mutate the service": the round trip
@@ -74,6 +75,49 @@
           - ntfy_admin_account.json.username | default('') == ntfy_admin_user
           - ntfy_admin_account.json.role | default('') == 'admin'
         fail_msg: "ntfy: the admin password does not sign in as {{ ntfy_admin_user }} (does the stored hash match it?)"
+    - name: The subscriber signs in with the stored password
+      ansible.builtin.uri:
+        url: "http://{{ ntfy_bind }}:{{ ntfy_port | int }}/v1/account"
+        url_username: "{{ ntfy_subscriber_user }}"
+        url_password: "{{ lookup('hnx_secret', ntfy_subscriber_login_ref) }}"
+        force_basic_auth: true
+        status_code: 200
+        return_content: true
+        timeout: "{{ ntfy_health_timeout | int }}"
+      register: ntfy_subscriber_account
+      changed_when: false
+      no_log: true
+    - name: The signed-in account is the subscriber, not an admin
+      ansible.builtin.assert:
+        that:
+          - ntfy_subscriber_account.json.username | default('') == ntfy_subscriber_user
+          - ntfy_subscriber_account.json.role | default('') == 'user'
+        fail_msg: "ntfy: the subscriber password does not sign in as the regular account {{ ntfy_subscriber_user }}"
+    - name: The subscriber reads its first topic
+      ansible.builtin.uri:
+        url: "http://{{ ntfy_bind }}:{{ ntfy_port | int }}/{{ ntfy_subscriber_topics[0] | replace('*', 'hnxhealth') }}/json?poll=1&since=1s"
+        url_username: "{{ ntfy_subscriber_user }}"
+        url_password: "{{ lookup('hnx_secret', ntfy_subscriber_login_ref) }}"
+        force_basic_auth: true
+        status_code: 200
+        timeout: "{{ ntfy_health_timeout | int }}"
+      changed_when: false
+      no_log: true
+    # refused: nothing is published. If it were accepted, the lowest priority wakes no phone
+    - name: The subscriber may not publish to it (read-only)
+      ansible.builtin.uri:
+        url: "http://{{ ntfy_bind }}:{{ ntfy_port | int }}/{{ ntfy_subscriber_topics[0] | replace('*', 'hnxhealth') }}"
+        method: POST
+        url_username: "{{ ntfy_subscriber_user }}"
+        url_password: "{{ lookup('hnx_secret', ntfy_subscriber_login_ref) }}"
+        force_basic_auth: true
+        headers:
+          Priority: "1"
+        body: "hnx health: the read-only subscriber could publish"
+        status_code: [403]
+        timeout: "{{ ntfy_health_timeout | int }}"
+      changed_when: false
+      no_log: true
     - name: The publisher's token publishes to the scratch topic
       ansible.builtin.uri:
         url: "http://{{ ntfy_bind }}:{{ ntfy_port | int }}/{{ ntfy_health_topic }}"

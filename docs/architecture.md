@@ -300,7 +300,7 @@ service as follows:
 | `lake-catalog` (Lakekeeper) | no authentication, known encryption key | OIDC through the IdP, encryption key from the secrets capability |
 | `lake-query` (Trino) | no authentication, plain HTTP | TLS plus OIDC or password authentication and access control (S-02) |
 | `events` (NATS) | accounts with per-user passwords and subject permissions (`config/nats/nats.conf`), plain TCP | per-client credentials (NKeys or JWT) and TLS |
-| `notify` (ntfy) | open publish and subscribe | `auth-default-access: deny-all` with per-topic users or tokens, behind the forward-auth proxy |
+| `notify` (ntfy) | open publish and subscribe | `auth-default-access: deny-all` with per-topic users or tokens; a public name uses those accounts (the phone app cannot do a browser sign-in) |
 | `inference`, `cases` | the project's fakes | the real inference server and case system behind the same aliases |
 | `metrics` (Prometheus) | no authentication, 2-hour retention, rules that always fire | the real metrics service with its own rules, behind the forward-auth proxy |
 | `uptime` (Uptime Kuma) | a known admin password, a public status page | a generated admin password, 2FA, behind the forward-auth proxy; only the monitors the hub should see on the public page |

@@ -11,13 +11,14 @@
 # Every account, its access entries and the token come from the environment at each start: ntfy
 # deletes a provisioned account, entry or token the environment no longer names. Only the env_file
 # (0600) holds the hash and the token.
-- name: Read the admin password hash and the publisher token
+- name: Read the password hashes and the publisher token
   ansible.builtin.set_fact:
     ntfy_secret_env:
       ntfy:
         NTFY_AUTH_USERS: >-
           {{ ntfy_admin_user }}:{{ lookup('hnx_secret', ntfy_admin_hash_ref) }}:admin,{{
-          ntfy_publisher_user }}:{{ ntfy_publisher_unusable_hash }}:user
+          ntfy_publisher_user }}:{{ ntfy_publisher_unusable_hash }}:user,{{
+          ntfy_subscriber_user }}:{{ lookup('hnx_secret', ntfy_subscriber_hash_ref) }}:user
         NTFY_AUTH_TOKENS: >-
           {{ ntfy_publisher_user }}:{{ lookup('hnx_secret', ntfy_publisher_key_ref) }}:{{
           ntfy_logical_id }}-publisher

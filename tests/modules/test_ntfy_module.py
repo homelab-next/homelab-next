@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import shutil
 import subprocess
 import sys
@@ -27,8 +28,10 @@ from conformance.suites import notify as notify_suite
 from homelabnext.conform.adapters._env import AdapterConfigError
 from homelabnext.conform.core import run_checks
 from homelabnext.conform.target import load_target, make_factory
+from homelabnext.generators.builtin import caddy
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
+from homelabnext.registry.model import loads
 from tests.modules.ntfy_front import DenyAllNtfy
 from tests.modules.play_vars import without_footprint
 
@@ -103,6 +106,7 @@ def overlay(tmp: Path) -> Path:
         if slot != "notify"
     }
     sel = {
+        "grants": {"public_routes": {"ntfy": ["notify"]}},
         "profile": "ntfy-pilot",
         "hosts": {"apps": {"guest": "guest:apps-1"}},
         "slots": {"notify": [{"provider": "ntfy", "instance": "notify",
@@ -144,12 +148,31 @@ def test_roles_holds_only_the_contributed_role():
     assert [c["file"] for c in manifest["contributes"]["roles"]] == ["roles/ntfy"]
 
 
-def test_the_manifest_has_no_egress_and_no_public_row():
+def test_the_manifest_has_no_egress_and_the_public_row_has_its_own_auth():
     manifest = ld.load_yaml(MODULE / "module.yml")
     assert manifest["egress"] == "none"
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["notify"]
-    assert "public_hostname" not in row and row["auth"] == "own"
+    # public through the edge for a phone's app, which cannot do a browser sign-in: never idp
+    assert row["public_hostname"].endswith(".example.internal") and row["auth"] == "own"
     assert "version" not in row  # a provider's row takes product.version
+    secrets = {c["secret"] for c in manifest["credentials"]}
+    assert {"secret:ntfy/subscriber-password", "secret:ntfy/subscriber-password-hash"} <= secrets
+
+
+def test_the_edge_renders_the_row_as_a_plain_proxy_with_no_forward_auth():
+    """auth: own: the edge asks no IdP and adds nothing that would end a long-lived subscribe
+    (Caddy flushes a response with no length at once and proxies websockets by itself)."""
+    doc = {
+        "registry_version": 1,
+        "lab": {"name": "lab", "domain": "example.internal", "owner": "platform-team"},
+        "zones": {"mgmt": {"cidr": f"{GUEST}/32"}},
+        "hosts": {"apps-1": {"address": GUEST, "zone": "mgmt", "role": "apps"}},
+        "services": {"notify": bound_row()},
+    }
+    sites = caddy(loads(_dump(doc)))["caddy/sites.caddy"]
+    block = sites.split("notify.example.internal {", 1)[1]
+    assert "hnx_forward_auth" not in sites and "flush_interval" not in block
+    assert re.search(r"\treverse_proxy http://notify\.svc\.example\.internal:80\n", block)
 
 
 def test_the_image_pin_is_the_product_version():
@@ -199,6 +222,15 @@ def test_a_registry_row_that_differs_is_named(tmp_path, capsys):
     code, out = _check(ov, capsys)
     assert code == 1
     assert "registry: services.notify.port: ntfy (instance notify) contributes 80" in out
+
+
+def test_the_public_row_needs_a_public_routes_grant(tmp_path, capsys):
+    ov = overlay(tmp_path)
+    sel = ld.load_yaml(ov / "lab" / "modules.yml")
+    del sel["grants"]
+    (ov / "lab" / "modules.yml").write_text(_dump(sel))
+    code, out = _check(ov, capsys)
+    assert code == 1 and "ntfy: service notify is public without grants.public_routes" in out, out
 
 
 def test_a_guest_without_the_base_baseline_is_refused(tmp_path, capsys):
