@@ -762,6 +762,8 @@ def test_a_loop_of_ok_status_reads_ends_rate_limited(tmp_path):
         "handler-spawn-failed",
         "handler-timeout",
         "handler-io-error",
+        "handler-unit-unavailable",
+        "handler-unit-failed",
         "lane-io-error",
     ],
 )

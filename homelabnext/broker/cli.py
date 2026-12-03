@@ -16,6 +16,10 @@ pages approval requests and lane-quota notices through ntfy (:func:`notifier_fro
 ``mcp --socket PATH`` runs the agent-facing MCP tool server (stdio) against it
 (:mod:`homelabnext.broker.mcp_tools`).
 
+``serve --handler-sockets DIR`` runs no exec handler itself: each runs in its own unit, under its
+own user, behind ``DIR/<action>.sock`` (:mod:`homelabnext.broker.isolated`); ``handler-exec`` is
+what that unit runs.
+
 ``relay --state DIR --events-target FILE --stream S --subject-prefix P`` publishes the state
 directory's outbox to the event bus, at least once and in order (:mod:`homelabnext.broker.relay`);
 ``--once`` publishes what is pending and exits (1 when something is still pending); ``--skip ID``
@@ -168,6 +172,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     srv.add_argument("--registry", help="services.yml: resolve the notify capability through it")
     srv.add_argument(
+        "--handler-sockets",
+        default=os.environ.get("HNX_BROKER_HANDLER_SOCKETS"),
+        metavar="DIR",
+        help="run every exec handler through its own unit's socket, DIR/<action>.sock, under that "
+        "unit's user; never in this process (docs/broker.md 'Handlers and their users')",
+    )
+    srv.add_argument(
         "--notify-pairs-dir",
         default=os.environ.get("HNX_NOTIFY_PAIRS_DIR"),
         metavar="DIR",
@@ -211,6 +222,12 @@ def _parser() -> argparse.ArgumentParser:
     rel.add_argument("--idle", type=float, default=1.0, help="seconds between idle passes")
     rel.add_argument("--backoff-max", type=float, default=60.0, help="longest retry wait (s)")
     rel.add_argument("--stats-file", help="write the relay's stats here (a poll-file source)")
+    hx = sub.add_parser(
+        "handler-exec", help="a handler unit's shim: answer the broker's one request on stdin"
+    )
+    hx.add_argument("--doc", required=True, help="the handler document")
+    hx.add_argument("--program", required=True, help="the pinned handler program")
+    hx.add_argument("--broker-user", required=True, help="the only user answered")
     m = sub.add_parser("mcp", help="the agent-facing MCP tool server (stdio) for a broker socket")
     m.add_argument("--socket", default=os.environ.get("HNX_BROKER_SOCKET"))
     for name in _AGENT_CMDS:
@@ -245,7 +262,7 @@ def _parser() -> argparse.ArgumentParser:
     imp.add_argument("--default-rollback", help="rollback text for proposals that have none")
     imp.add_argument("--as", dest="who", help="the importing actor (dev identity only)")
     for p in sub.choices.values():
-        if p.prog.split()[-1] not in ("validate", "serve", "mcp", "relay"):
+        if p.prog.split()[-1] not in ("validate", "serve", "mcp", "relay", "handler-exec"):
             _common(p)
     return ap
 
@@ -457,6 +474,7 @@ def _service(args) -> BrokerService:
         base_dir=Path(args.manifest).parent,
         data_root=data_root,
         approvals_url=args.approvals_url,
+        handler_sockets=getattr(args, "handler_sockets", None),
         # only the long-running server pages: a local CLI command (pending, approve, audit, ...)
         # with the topic exported beside HNX_BROKER_STATE must neither page nor fail on it
         notifier=notifier_from_args(args) if getattr(args, "cmd", None) == "serve" else None,
@@ -835,6 +853,10 @@ def main(argv: list[str] | None = None) -> int:
         return _mcp(args)
     if args.cmd == "relay":
         return _relay(args)
+    if args.cmd == "handler-exec":
+        from . import isolated
+
+        return isolated.main(args.doc, args.program, args.broker_user)
     try:
         if args.cmd == "import-proposals":
             return _import(args)

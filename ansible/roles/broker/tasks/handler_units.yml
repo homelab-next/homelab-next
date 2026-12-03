@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+# One root-owned directory and one socket-activated service per exec action (docs/broker.md
+# "Handlers and their users"), from broker_handler_plan (validate.yml), after handler_accounts.yml.
+# The programs and documents come from the staged set the release's `hnx broker validate` passed
+# (manifest.yml), never straight from the controller.
+
+# in --check an account that does not exist yet owns nothing, and an unstaged program cannot be
+# copied: say what would change and stop there
+- name: Note whether --check can look at the handlers' files
+  ansible.builtin.set_fact:
+    broker_handler_pending: >-
+      {{ ansible_check_mode and (broker_handler_groups | default({}) is changed
+         or broker_handler_users | default({}) is changed
+         or broker_staging_pending | default(false) | bool) }}
+
+- name: Report the handler units as changing (--check)
+  ansible.builtin.debug:
+    msg: "broker: --check: new handler accounts or programs; their files and units are not compared"
+  changed_when: true
+  when: broker_handler_pending | bool
+
+- name: Install the handlers' files and units
+  when: not broker_handler_pending | bool
+  block:
+    - name: Create the handler units' directory
+      ansible.builtin.file:
+        path: "{{ broker_handler_units_dir }}"
+        state: directory
+        owner: "{{ broker_config_owner }}"
+        group: "{{ broker_config_owner }}"
+        mode: "0755"
+
+    - name: Create each handler's directory (root's, read by that handler alone)
+      ansible.builtin.file:
+        path: "{{ broker_handler_units_dir }}/{{ item.action }}"
+        state: directory
+        owner: "{{ broker_config_owner }}"
+        group: "{{ item.user }}"
+        mode: "0750"
+      loop: "{{ broker_handler_plan }}"
+      loop_control:
+        label: "{{ item.action }}"
+
+    - name: Install each handler's program and document, not writable by its user
+      ansible.builtin.copy:
+        src: "{{ broker_config_dir }}/staged/handlers/{{ item.1 }}"
+        dest: "{{ broker_handler_units_dir }}/{{ item.0.action }}/{{ item.1 }}"
+        remote_src: true
+        owner: "{{ broker_config_owner }}"
+        group: "{{ item.0.user }}"
+        mode: "{{ '0750' if item.1 == item.0.program else '0640' }}"
+      loop: "{{ broker_handler_plan | subelements('files') }}"
+      loop_control:
+        label: "{{ item.0.action }}/{{ item.1 }}"
+
+    - name: Write each handler's own secrets (read by systemd as root, never by the broker)
+      ansible.builtin.copy:
+        # an action name holds no "_": this file can never be another handler's directory
+        dest: "{{ broker_handler_units_dir }}/{{ item.action }}_secrets.env"
+        content: |
+          # Managed by homelabnext (role broker): this handler's secrets, resolved from their references.
+          {% for name in item.secrets | sort %}
+          {% set value = broker_orchestrator_jobs_url if (name == 'ORCHESTRATOR_JOBS_URL' and broker_orchestrator_jobs_url)
+             else lookup('hnx_secret', broker_secret_refs[name]) %}
+          {% if value is search("['\\\\\n\r]") %}{{ 0 / 0 }}{% endif %}
+          HNX_BROKER_SECRET_{{ name }}='{{ value }}'
+          {% endfor %}
+        owner: "{{ broker_config_owner }}"
+        group: "{{ broker_config_owner }}"
+        mode: "0600"
+      loop: "{{ broker_handler_plan | selectattr('secrets') | list }}"
+      loop_control:
+        label: "{{ item.action }}"
+      no_log: true
+      diff: false
+
+    - name: Write each handler's service
+      ansible.builtin.template:
+        src: handler/service.j2
+        dest: "{{ broker_systemd_dir }}/hnx-broker-handler-{{ item.action }}@.service"
+        owner: "{{ broker_config_owner }}"
+        group: "{{ broker_config_owner }}"
+        mode: "0644"
+      loop: "{{ broker_handler_plan }}"
+      loop_control:
+        label: "{{ item.action }}"
+      register: broker_handler_services
+
+    - name: Write each handler's socket
+      ansible.builtin.template:
+        src: handler/socket.j2
+        dest: "{{ broker_systemd_dir }}/hnx-broker-handler-{{ item.action }}.socket"
+        owner: "{{ broker_config_owner }}"
+        group: "{{ broker_config_owner }}"
+        mode: "0644"
+      loop: "{{ broker_handler_plan }}"
+      loop_control:
+        label: "{{ item.action }}"
+      register: broker_handler_sockets
+
+    # a service is started per connection, so a new program, secret or unit needs no restart; a
+    # changed socket does
+    - name: Enable and start each handler's socket
+      ansible.builtin.systemd_service:
+        name: "hnx-broker-handler-{{ item.item.action }}.socket"
+        enabled: true
+        daemon_reload: "{{ broker_handler_services is changed or broker_handler_sockets is changed }}"
+        state: "{{ 'restarted' if item is changed else 'started' }}"
+      loop: "{{ broker_handler_sockets.results }}"
+      loop_control:
+        label: "{{ item.item.action }}"
+      # --check: a socket not written yet cannot be asked about
+      when: broker_start | bool and not (ansible_check_mode and item is changed)

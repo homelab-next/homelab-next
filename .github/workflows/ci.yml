@@ -351,6 +351,39 @@ jobs:
           python -m pytest -q -rs -m "not live and not experimental" "${real_tool_tests[@]}"
           sudo -E env "PATH=$PATH" "HOME=$HOME" python -m pytest -q -rs -m "not experimental" "$ROOT_TESTS"
 
+  # The broker role's handler units, for real (ADR-0054 step 8): accounts, root-owned units and a
+  # probe handler that runs as its own user under the hardened units.  Hosted only: the job
+  # changes its host, so it never runs on the self-hosted pool.
+  handler-units:
+    needs: precheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: test,ansible,core
+      # outside /home, which the handler units hide: the release a lab host has under /opt/hnx
+      - name: install the release the units run, outside /home
+        run: |
+          set -euo pipefail
+          sudo "$(command -v python)" -m venv /opt/hnx-priv
+          sudo /opt/hnx-priv/bin/pip install --disable-pip-version-check --require-hashes --no-deps -r constraints/bootstrap.txt
+          sudo /opt/hnx-priv/bin/pip install --disable-pip-version-check -c constraints/ci.txt PyYAML jsonschema referencing setuptools
+          sudo /opt/hnx-priv/bin/pip install --disable-pip-version-check --no-deps --no-build-isolation .
+      - name: the handler runs as its own user and reaches none of the broker; may not skip
+        env:
+          HNX_REQUIRE_TOOLS: systemctl,ansible-playbook
+          HNX_THROWAWAY_HOST: "1"
+          HNX_PRIVILEGED_HNX_BIN: /opt/hnx-priv/bin/hnx
+          LIVE_UNIT_TESTS: tests/roles/test_broker_handler_units_live.py
+        run: >-
+          sudo -E env "PATH=$PATH" "HOME=$HOME"
+          python -m pytest -q -rs -p no:cacheprovider "$LIVE_UNIT_TESTS"
+
   # The security-critical units (tools/coverage_floor.py UNITS, the one list): each keeps >= 80%
   # line coverage from its own tests (pytest-cov from the test extra).
   coverage:

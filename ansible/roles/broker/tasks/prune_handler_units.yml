@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# A handler no longer declared loses its socket, service, files and secrets, after the broker
+# restarted onto the new manifest. Its account stays: removing it would free a uid that files
+# elsewhere may still belong to.
+- name: Find the handler units on the host
+  ansible.builtin.find:
+    paths: "{{ broker_systemd_dir }}"
+    patterns: ["hnx-broker-handler-*.socket", "hnx-broker-handler-*@.service"]
+  register: broker_units_found
+  check_mode: false  # read-only: it runs in --check too
+
+- name: Name the handlers no longer declared
+  ansible.builtin.set_fact:
+    broker_stale_handlers: >-
+      {{ broker_units_found.files | map(attribute='path') | map('basename')
+         | map('regex_replace', '^hnx-broker-handler-', '')
+         | map('regex_replace', '(@\.service|\.socket)$', '')
+         | unique | difference(broker_handler_units | map(attribute='action') | list) | sort }}
+
+- name: Stop the sockets no longer declared
+  ansible.builtin.systemd_service:
+    name: "hnx-broker-handler-{{ item }}.socket"
+    state: stopped
+    enabled: false
+  loop: "{{ broker_stale_handlers }}"
+  when: broker_start | bool and not ansible_check_mode
+  failed_when: false  # a socket file already gone has nothing to stop
+
+- name: Remove their units, files and secrets
+  ansible.builtin.file:
+    path: "{{ item.1 | replace('@NAME@', item.0) }}"
+    state: absent
+  loop: >-
+    {{ broker_stale_handlers
+       | product([broker_systemd_dir ~ '/hnx-broker-handler-@NAME@.socket',
+                  broker_systemd_dir ~ '/hnx-broker-handler-@NAME@@.service',
+                  broker_handler_units_dir ~ '/@NAME@_secrets.env',
+                  broker_handler_units_dir ~ '/@NAME@']) }}
+  loop_control:
+    label: "{{ item.1 | replace('@NAME@', item.0) }}"
+  register: broker_units_pruned
+
+- name: Reload systemd after removing units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: broker_units_pruned is changed and broker_start | bool and not ansible_check_mode

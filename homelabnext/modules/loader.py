@@ -1085,11 +1085,12 @@ def core_table_names(
 
 
 #: an Ansible task's ``dest:`` that installs a core unit file: ``.../hnx-<name>.service``,
-#: ``.timer`` or ``.{{ item }}`` (a loop over both), or ``.../hnx-<prefix>-{{ ... }}.service``, a
-#: family with one unit per instance
+#: ``.timer`` or ``.{{ item }}`` (a loop over both), or ``.../hnx-<prefix>-{{ ... }}.service``
+#: (``.socket``, or the template ``@.service`` its connections start), a family with one unit per
+#: instance
 _DEST_UNIT = re.compile(
     r"""^[ \t-]*dest:[ \t]*["']?[^"'\n#]*/hnx-"""
-    r"""(?:(?P<family>[a-z0-9][a-z0-9-]*-)\{\{[^}\n]*\}\}\.service"""
+    r"""(?:(?P<family>[a-z0-9][a-z0-9-]*-)\{\{[^}\n]*\}\}(?:@?\.service|\.socket)"""
     r"""|(?P<name>[a-z0-9][a-z0-9-]*)\.(?:service|timer|\{\{[ \t]*item[ \t]*\}\}))["']?[ \t]*$""",
     re.M,
 )

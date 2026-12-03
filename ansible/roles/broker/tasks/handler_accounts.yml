@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# One system user and group per exec action, from broker_handler_plan (validate.yml): no login,
+# no home, and only the groups its declaration names.
+- name: Create each handler's group
+  ansible.builtin.group:
+    name: "{{ item.user }}"
+    system: true
+  loop: "{{ broker_handler_plan }}"
+  loop_control:
+    label: "{{ item.user }}"
+  register: broker_handler_groups
+
+# append: false: a group an account was given by hand is taken away again
+- name: Create each handler's account
+  ansible.builtin.user:
+    name: "{{ item.user }}"
+    group: "{{ item.user }}"
+    groups: "{{ item.groups }}"
+    append: false
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+  loop: "{{ broker_handler_plan }}"
+  loop_control:
+    label: "{{ item.user }}"
+  register: broker_handler_users

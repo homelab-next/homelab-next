@@ -1,0 +1,19 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role broker, action {{ item.action }}); local changes are overwritten.
+# Only the broker connects (root made the socket, in the broker's group): each connection is one
+# run of the handler as {{ item.user }} (docs/broker.md "Handlers and their users").
+[Unit]
+Description=homelab-next broker handler socket ({{ item.action }})
+
+[Socket]
+ListenStream={{ broker_handler_socket_dir }}/{{ item.action ~ '.sock' }}
+Accept=yes
+SocketUser=root
+SocketGroup={{ broker_group }}
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

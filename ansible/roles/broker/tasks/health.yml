@@ -23,6 +23,31 @@
         fail_msg: >-
           broker: {{ broker_socket_dir }}/broker.sock is not a socket owned by {{ broker_user }}:{{ broker_clients_group }}
           with mode {{ broker_socket_mode }} ({{ broker_health_socket.stat | default({}) | dict2items | selectattr('key', 'in', ['issock', 'pw_name', 'gr_name', 'mode']) | items2dict }})
+    - name: Ask systemd whether each handler's socket is active
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "hnx-broker-handler-{{ item.action }}.socket"]
+      changed_when: false
+      loop: "{{ broker_handler_units }}"
+      loop_control:
+        label: "{{ item.action }}"
+    - name: Look at each handler's socket
+      ansible.builtin.stat:
+        path: "{{ broker_handler_socket_dir }}/{{ item.action }}.sock"
+      register: broker_health_handler_sockets
+      loop: "{{ broker_handler_units }}"
+      loop_control:
+        label: "{{ item.action }}"
+    - name: Fail unless only the broker may connect to each handler
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists and item.stat.issock
+          - item.stat.pw_name == 'root'
+          - item.stat.gr_name == broker_group
+          - item.stat.mode == '0660'
+        fail_msg: "broker: {{ item.item.action }}: the handler's socket is not root:{{ broker_group }} 0660"
+      loop: "{{ broker_health_handler_sockets.results }}"
+      loop_control:
+        label: "{{ item.item.action }}"
     - name: Validate the installed manifest and its handlers' digests
       ansible.builtin.command:
         argv: ["{{ broker_hnx_bin }}", broker, validate, "{{ broker_config_dir }}/manifest.yml"]
