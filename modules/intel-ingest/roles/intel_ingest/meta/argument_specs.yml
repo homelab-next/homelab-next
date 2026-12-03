@@ -116,6 +116,11 @@ argument_specs:
         type: path
         description: The hosts file the block is written to.
         default: /etc/hosts
+      intel_ingest_cloudinit_hosts_template:
+        type: path
+        description: The cloud-init hosts template the same block is written to as well (cloud-init regenerates the
+          hosts file from it at boot); written only if the file exists.
+        default: /etc/cloud/templates/hosts.debian.tmpl
       intel_ingest_systemctl_cli:
         type: str
         description: The systemctl command the hooks use.

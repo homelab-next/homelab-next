@@ -58,3 +58,6 @@ intel_ingest_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 # self-signed certificate names `cortex`): the URL's host is that name and it is resolved here, on this guest only.
 intel_ingest_hosts: []
 intel_ingest_hosts_file: /etc/hosts
+# cloud-init regenerates the hosts file from this template at every boot (manage_etc_hosts: true), so the same marked
+# block is written into the template as well (only if it exists); empty the value to skip the template.
+intel_ingest_cloudinit_hosts_template: /etc/cloud/templates/hosts.debian.tmpl

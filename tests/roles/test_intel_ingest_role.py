@@ -304,11 +304,16 @@ def test_names_are_resolved_in_one_marked_block_and_a_second_run_changes_nothing
     hosts = tmp_path / "hosts"
     hosts.write_text(f"{LOOPBACK} localhost\n")
     entries = [{"name": "graph", "address": LOOPBACK}]
-    v = pv(tmp_path, hosts=entries, hosts_file=str(hosts))
+    tmpl = tmp_path / "hosts.tmpl"  # cloud-init regenerates the hosts file from this at boot
+    tmpl.write_text("127.0.1.1 {{fqdn}} {{hostname}}\n")
+    v = {**pv(tmp_path, hosts=entries, hosts_file=str(hosts)), P + "cloudinit_hosts_template": str(tmpl)}  # fmt: skip
     assert run_role(tmp_path, ROLE, "main", v, env=SECRETS).returncode == 0
     text = hosts.read_text()
     assert f"{LOOPBACK} localhost" in text and f"{LOOPBACK} graph" in text
     assert text.count("BEGIN intel-ingest ingest") == 1
+    # the same names survive a boot: the template carries them too, under its own marker
+    assert f"{LOOPBACK} graph" in tmpl.read_text()
+    assert tmpl.read_text().count("BEGIN intel-ingest ingest (cloud-init)") == 1
     again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
 
@@ -318,5 +323,6 @@ def test_a_bad_hosts_entry_is_refused(tmp_path):
     v = pv(
         tmp_path, hosts=[{"name": "bad name", "address": "x"}], hosts_file=str(tmp_path / "hosts")
     )
+    v[P + "cloudinit_hosts_template"] = ""
     assert run_role(tmp_path, ROLE, "main", v, env=SECRETS).returncode != 0
     assert not (tmp_path / "hosts").exists()
