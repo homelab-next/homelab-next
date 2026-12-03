@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import ssl
 import subprocess
-import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -328,7 +327,3 @@ def flow_definition(name="feed", *, services=(), requires_context=True, processo
     return json.dumps({"flowContents": {
         "name": name, "processors": [{}] * processors, "requiresContext": requires_context,
         "controllerServices": [dict(sv) for sv in services]}})  # fmt: skip
-
-
-def temp_pki() -> tuple[Path, Path]:
-    return make_pki(Path(tempfile.mkdtemp()))
