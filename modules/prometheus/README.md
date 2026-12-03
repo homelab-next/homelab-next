@@ -149,6 +149,7 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `BoardCriticalEvent` | a new critical, non-recoverable or failure entry in the board's event log (a thermal trip), with its sensor and event; clears after the window | 0 | critical |
 | `GuestDown` | a hypervisor guest set to start at boot is not running | 5m | critical |
 | `ContainerCrashLooping`, `ContainerRestartingRepeatedly`, `ContainerNotRunning`, `ContainerUnhealthy` | container restarts, state and health (see Container alerts below) | | |
+| `JobLastRunFailed`, `JobNotRunRecently` | a scheduled job failed, or missed its next run (see Scheduled job alerts below) | | warning |
 | `HardwareMetricsStale` / `HardwareCollectorDown` | the metrics file is over 5 minutes old / a collector cannot read its source | 5m / 10m | warning |
 
 All of them go through the same state-diffed forwarder as every other alert. The rules are proved
@@ -201,6 +202,49 @@ with `OutOfMemoryError: Metaspace` in the log (what Trino did): the JVM killed i
 is fine and the JVM's own limit (`-XX:MaxMetaspaceSize`, heap) is what to raise. Exit 137 without
 `OOMKilled`: killed by something else (`docker kill`, the host's OOM). A dependency that is down
 shows in the log as repeated connection errors.
+
+## Scheduled job alerts
+
+The `last_runs` collector of the core role `hardware_metrics` (control `hardware-metrics`: add
+`last_runs` to the guest's `collectors`) exports the records role `last_run` keeps for every role
+timer ([status](../../docs/status.md#scheduled-jobs-last-run-records-job-last-run-registry-26)), read
+from `hardware_metrics_last_run_dir`:
+
+| Metric | Meaning |
+|---|---|
+| `hw_job_last_run_timestamp_seconds` | when the last run ended; while it runs, when it started |
+| `hw_job_last_run_age_seconds` | seconds since that time, as of the collector's run |
+| `hw_job_last_run_running` | 1 while the job runs |
+| `hw_job_last_run_ok` | 1 when systemd's `SERVICE_RESULT` is `success`, else 0 (`exit-code`, `signal`, `timeout`, `unknown`, ...); **absent while it runs** (the record then holds no result) |
+| `hw_job_last_run_duration_seconds` | end minus start of a finished run |
+| `hw_job_next_run_due_timestamp_seconds` | the next elapse of the timer's calendar after the run ended, plus its randomized delay |
+| `hw_job_last_run_unreadable_total` | record files skipped by this run (corrupt, partial, not named after their job, over 64 KiB or past 256 records). Recounted every run: read its value, not `increase()` |
+
+Labels are `job` (`timer:<role>/<unit>`) and `unit`; the host is the scrape's `instance`. Because
+`job` is also Prometheus's own scrape label, the job id is queried as **`exported_job`**:
+
+```
+hw_job_last_run_ok{exported_job="timer:trino/lake-maintenance"}
+```
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `JobLastRunFailed` | the last finished run (of the past 10 minutes of samples) did not succeed | `prometheus_alert_job_failed_for` (15m) | warning |
+| `JobNotRunRecently` | the next run is past due and the metrics file is fresh | `prometheus_alert_job_overdue_for` (1h) | warning |
+
+Limits, deliberately silent rather than guessed:
+
+- **Never ran** is not seen: a job without a record has no series. No host-side list of declared
+  jobs exists (the lab check that reports "never ran" names the job in its own criterion).
+- No due time (so no `JobNotRunRecently`) when the job has no installed timer file in
+  `hardware_metrics_systemd_dir`, the timer's `OnCalendar` is not exactly the record's (changed since
+  the last run), `systemd-analyze` cannot evaluate it, or the job is running. A run that hangs for
+  ever is therefore its unit's `TimeoutStartSec` to catch.
+- A rerun that takes over 10 minutes clears `JobLastRunFailed` until it ends.
+- A job that several template instances share (lake-writer) has one record: the last instance's run.
+- The hardware-metrics job itself is always running when it reads its record: `HardwareMetricsStale`
+  covers it.
+- A retired job leaves its record behind; delete the file to clear `JobLastRunFailed`.
 
 ## SNMP polling (opt-in)
 

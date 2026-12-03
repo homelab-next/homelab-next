@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: role vars outrank inventory.
-hardware_metrics_known_collectors: [zfs, ipmi, nvidia, xe, hypervisor, containers]
+hardware_metrics_known_collectors: [zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs]
 hardware_metrics_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 hardware_metrics_cli_pattern: '^[A-Za-z0-9_./-]+\Z'
 hardware_metrics_node_pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,62}\Z'

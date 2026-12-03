@@ -1023,6 +1023,60 @@ tests:
 """
 
 
+JOB_RULE_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a job whose last run failed warns, across the gaps of its reruns; a successful one does not
+    interval: 1m
+    input_series:
+      - {series: 'hw_job_last_run_ok{instance="a", exported_job="timer:m/j", unit="j.service"}', values: '0x5 _x5 0x5 _x5 0x20'}
+      - {series: 'hw_job_last_run_ok{instance="b", exported_job="timer:m/j", unit="j.service"}', values: '1x40'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: JobLastRunFailed
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: JobLastRunFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, exported_job: "timer:m/j", unit: j.service}
+            exp_annotations: {summary: "a job timer:m/j failed on its last run (systemctl status j.service; journalctl -u j.service)"}
+  - name: a job past its due time for an hour warns; not one due later, nor one in a metrics file that stopped
+    interval: 1m
+    input_series:
+      - {series: 'hw_job_next_run_due_timestamp_seconds{instance="a", exported_job="timer:m/j", unit="j.service"}', values: '600x100'}
+      - {series: 'hw_collector_last_run_timestamp_seconds{instance="a"}', values: '0+60x100'}
+      - {series: 'hw_job_next_run_due_timestamp_seconds{instance="b", exported_job="timer:m/j", unit="j.service"}', values: '90000x100'}
+      - {series: 'hw_collector_last_run_timestamp_seconds{instance="b"}', values: '0+60x100'}
+      - {series: 'hw_job_next_run_due_timestamp_seconds{instance="c", exported_job="timer:m/j", unit="j.service"}', values: '600x100'}
+      - {series: 'hw_collector_last_run_timestamp_seconds{instance="c"}', values: '0x100'}
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: JobNotRunRecently
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: JobNotRunRecently
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, exported_job: "timer:m/j", unit: j.service}
+            exp_annotations: {summary: "a job timer:m/j has not run since it was due 1h 20m 0s ago (systemctl list-timers; systemctl status j.service)"}
+"""
+
+
+def test_the_scheduled_job_rules_fire_on_a_failed_and_an_overdue_job_only(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path).returncode == 0
+    work = tmp_path / "rules"
+    work.mkdir()
+    shutil.copy(tmp_path / "data/config/rules.yml", work / "rules.yml")
+    (work / "tests.yml").write_text(JOB_RULE_TESTS)
+    for p in (work, work / "rules.yml", work / "tests.yml"):
+        p.chmod(0o755 if p.is_dir() else 0o644)
+    r = _promtool(
+        tmp_path, "test", "rules", "/etc/prometheus/tests.yml", mounts={work: "/etc/prometheus"}
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_probedown_fires_after_five_minutes_and_clears_on_recovery(tmp_path):
     require_tool("docker")
     assert render(tmp_path, prometheus_probes_enabled=True).returncode == 0
@@ -1487,6 +1541,8 @@ def test_the_snmp_exporter_reads_its_bundled_modules_the_roles_and_the_community
         {"prometheus_alert_gpu_idle_for": "ten minutes"},
         {"prometheus_alert_container_down_for": "ten minutes"},
         {"prometheus_alert_container_unhealthy_for": "5 min"},
+        {"prometheus_alert_job_failed_for": "soon"},
+        {"prometheus_alert_job_overdue_for": "1 h"},
         {
             "prometheus_snmp_enabled": True,
             "prometheus_snmp_community_ref": "secret:x/y",

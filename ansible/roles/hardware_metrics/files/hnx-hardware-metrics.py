@@ -3,10 +3,10 @@
 # hnx-script:
 #   id: hardware-metrics
 #   kind: job
-#   purpose: Write a host's hardware state (pool health and capacity, board sensors and event log, GPU temperature, power and load, guest run state, container restarts and health) as node-exporter textfile metrics.
+#   purpose: Write a host's hardware state (pool health and capacity, board sensors and event log, GPU temperature, power and load, guest run state, container restarts and health, scheduled jobs' last runs) as node-exporter textfile metrics.
 #   owner: platform
 #   trigger: [timer:hardware_metrics/hnx-hardware-metrics, role:hardware_metrics]
-#   inputs: the role's JSON configuration (the collectors and the commands and paths each reads), and those commands' read-only output (the container collector reads the container runtime's inspect output for a fixed set of fields, never a container's environment, command or mounts)
+#   inputs: the role's JSON configuration (the collectors and the commands and paths each reads), and those commands' read-only output (the container collector reads the container runtime's inspect output for a fixed set of fields, never a container's environment, command or mounts), the scheduled jobs' last-run records and timer units
 #   outputs: hardware_metrics.prom in the textfile directory, written atomically
 #   installs_to: /usr/local/libexec/homelabnext/hnx-hardware-metrics
 #   exit:
@@ -40,22 +40,33 @@ Families (the metrics service's hardware rules read them):
            the restart policy is not "no"). A host without the container tool exports nothing of these
            and no hw_collector_up for it; the collector reads a fixed set of fields, so a container's
            environment, command and mounts (which hold secrets) never enter this process.
+  last_runs (one series per record of role last_run's directory; labels job and unit):
+           hw_job_last_run_timestamp_seconds (when the last run ended; while it runs, when it
+           started), hw_job_last_run_age_seconds, hw_job_last_run_running, hw_job_last_run_ok (1 when
+           systemd's SERVICE_RESULT is success, else 0; absent while running, the record then holds no
+           result), hw_job_last_run_duration_seconds (finished runs), hw_job_next_run_due_timestamp_seconds
+           (finished runs whose record's calendar is the installed timer's: the next elapse after the
+           end plus the randomized delay), hw_job_last_run_unreadable_total (files skipped by this run).
+           A job that never ran has no record and so no series. A host without the directory exports
+           nothing of these and no hw_collector_up for it.
 """
 
 from __future__ import annotations
 
 import argparse
 import calendar
+import datetime
 import glob
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
 
-COLLECTORS = ("zfs", "ipmi", "nvidia", "xe", "hypervisor", "containers")
+COLLECTORS = ("zfs", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs")
 TIMEOUT = 25
 
 
@@ -678,6 +689,166 @@ def collect_containers(cfg, o):
     container_metrics(rows, time.time(), o)
 
 
+# ------------------------------------------------------------------------------ last runs
+
+# role last_run's record (schemas/status/last_run.schema.json); each value that becomes a label or
+# an argument is checked against the schema's own pattern
+LAST_RUN_SCHEMA = "homelabnext.status.last-run/1"
+LAST_RUN_JOB = re.compile(r"(?:timer|fleet-unit):[A-Za-z0-9_.-]{1,64}(?:/[A-Za-z0-9_.-]{1,64})?")
+LAST_RUN_UNIT = re.compile(r"[A-Za-z0-9@_.:-]{1,247}\.service")
+LAST_RUN_CALENDAR = re.compile(r"[A-Za-z0-9*:,./~ -]{1,128}")
+LAST_RUN_RESULT = re.compile(r"[a-z][a-z-]{0,31}")
+LAST_RUN_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)")
+# cardinality and size guards: a host has a few dozen jobs, a record is a few hundred bytes
+LAST_RUN_MAX_RECORDS = 256
+LAST_RUN_MAX_BYTES = 65536
+LAST_RUN_MAX_DELAY = 31 * 86400
+
+
+def record_time(value):
+    if not isinstance(value, str) or not LAST_RUN_TIME.fullmatch(value):
+        raise ValueError("bad time")
+    return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+
+def read_record(path):
+    """-> the record of one file, or raise OSError/ValueError: a regular file only (never a link
+    or a pipe), a bounded read, the schema's fields, and the file named after its job (so two files
+    can never write the same series, which would make the exporter refuse the whole file)."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise ValueError("not a regular file")
+        raw = f.read(LAST_RUN_MAX_BYTES + 1)
+    if len(raw) > LAST_RUN_MAX_BYTES:
+        raise ValueError("too large")
+    try:
+        rec = json.loads(raw.decode("utf-8"))
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    if not isinstance(rec, dict) or rec.get("schema") != LAST_RUN_SCHEMA:
+        raise ValueError("not a last-run record")
+    for key, pattern in (
+        ("job", LAST_RUN_JOB),
+        ("unit", LAST_RUN_UNIT),
+        ("on_calendar", LAST_RUN_CALENDAR),
+    ):
+        if not isinstance(rec.get(key), str) or not pattern.fullmatch(rec[key]):
+            raise ValueError(f"bad {key}")
+    if os.path.basename(path) != rec["job"].replace(":", "%3A").replace("/", "%2F") + ".json":
+        raise ValueError("not named after its job")
+    if not isinstance(rec.get("running"), bool):
+        raise ValueError("bad running")
+    out = {k: rec[k] for k in ("job", "unit", "on_calendar", "running")}
+    out["started"] = record_time(rec.get("started_at"))
+    delay = rec.get("randomized_delay_s", 0)
+    if type(delay) is not int or not 0 <= delay <= LAST_RUN_MAX_DELAY:
+        raise ValueError("bad randomized_delay_s")
+    out["delay"] = delay
+    if not out["running"]:
+        out["finished"] = record_time(rec.get("finished_at"))
+        result = rec.get("result")
+        if not isinstance(result, str) or not LAST_RUN_RESULT.fullmatch(result):
+            raise ValueError("bad result")
+        out["ok"] = result == "success"
+    return out
+
+
+def timer_calendars(systemd_dir, unit):
+    """-> the OnCalendar values of the timer that starts ``unit`` (an instance's own timer, else
+    its template's), or None when this host has no such timer file."""
+    stem = unit.removesuffix(".service")
+    names = [stem] + ([stem.split("@", 1)[0] + "@"] if "@" in stem else [])
+    for name in names:
+        try:
+            with open(os.path.join(systemd_dir, name + ".timer"), encoding="utf-8") as f:
+                lines = [ln.strip() for ln in f]
+        except (OSError, ValueError):
+            continue
+        return [ln.split("=", 1)[1].strip() for ln in lines if ln.startswith("OnCalendar=")]
+    return None
+
+
+ELAPSE = (
+    # printed when the host's zone is not UTC; otherwise the first line itself is in UTC
+    re.compile(r"^\s*\(in UTC\): \w{3} (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC", re.M),
+    re.compile(r"^\s*Next elapse: \w{3} (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\s*$", re.M),
+)
+
+
+def next_due(cfg, rec):
+    """-> when the run after this finished one should have started at the latest, or None when it
+    cannot be known exactly: the timer is gone, its schedule is not the record's (changed since
+    the run), or systemd cannot evaluate it. systemd's own calendar parser does the arithmetic."""
+    systemd_dir = cfg.get("systemd_dir", "/etc/systemd/system")
+    if timer_calendars(systemd_dir, rec["unit"]) != [rec["on_calendar"]]:
+        return None
+    try:
+        text = run(
+            [
+                cfg.get("systemd_analyze_cli", "systemd-analyze"),
+                "calendar",
+                "--iterations=1",
+                f"--base-time=@{int(rec['finished'])}",
+                "--",
+                rec["on_calendar"],
+            ]
+        )
+    except RuntimeError as e:
+        print(f"hardware-metrics: {rec['job']}: schedule not evaluated: {e}", file=sys.stderr)
+        return None
+    for pattern in ELAPSE:
+        m = pattern.search(text)
+        if m:
+            utc = datetime.datetime.fromisoformat(m.group(1) + "+00:00")
+            return int(utc.timestamp()) + rec["delay"]
+    return None
+
+
+def collect_last_runs(cfg, o):
+    directory = cfg.get("last_run_dir", "/var/lib/homelabnext/last-run")
+    try:
+        # the writer's temporary files start with a dot; subdirectories (other hosts' records
+        # on the status hub) are not this host's
+        names = sorted(
+            n for n in os.listdir(directory) if n.endswith(".json") and not n.startswith(".")
+        )
+    except FileNotFoundError:
+        raise Skip from None  # a host without records exports nothing
+    unreadable = max(0, len(names) - LAST_RUN_MAX_RECORDS)
+    if unreadable:
+        print(
+            f"hardware-metrics: last-run: {unreadable} records over the limit of "
+            f"{LAST_RUN_MAX_RECORDS} left out",
+            file=sys.stderr,
+        )
+    now = time.time()
+    for name in names[:LAST_RUN_MAX_RECORDS]:
+        try:
+            rec = read_record(os.path.join(directory, name))
+        except (OSError, ValueError, OverflowError) as e:
+            unreadable += 1
+            # the reason only, never the file's content
+            print(
+                f"hardware-metrics: last-run: {name!r} skipped: {type(e).__name__}", file=sys.stderr
+            )
+            continue
+        lb = {"job": rec["job"], "unit": rec["unit"]}
+        at = rec["started"] if rec["running"] else rec["finished"]
+        o.add("hw_job_last_run_timestamp_seconds", int(at), lb,
+              "when the job's last run ended (while it runs: when it started)")  # fmt: skip
+        o.add("hw_job_last_run_age_seconds", max(0, int(now - at)), lb, "seconds since hw_job_last_run_timestamp_seconds")  # fmt: skip
+        o.add("hw_job_last_run_running", rec["running"], lb, "1 while the job runs")
+        if rec["running"]:
+            continue
+        o.add("hw_job_last_run_ok", rec["ok"], lb, "1 when systemd's result of the last run is success, else 0 (absent while it runs)")  # fmt: skip
+        o.add("hw_job_last_run_duration_seconds", max(0, int(rec["finished"] - rec["started"])), lb, "how long the last run took")  # fmt: skip
+        o.add("hw_job_next_run_due_timestamp_seconds", next_due(cfg, rec), lb,
+              "when the next run should have started, from the timer's own calendar and randomized delay")  # fmt: skip
+    o.add("hw_job_last_run_unreadable_total", unreadable, None,
+          "last-run record files skipped by this run (corrupt, partial, unreadable or over the limit)", "counter")  # fmt: skip
+
+
 FUNCS = {
     "zfs": collect_zfs,
     "ipmi": collect_ipmi,
@@ -685,6 +856,7 @@ FUNCS = {
     "xe": collect_xe,
     "hypervisor": collect_hypervisor,
     "containers": collect_containers,
+    "last_runs": collect_last_runs,
 }
 
 

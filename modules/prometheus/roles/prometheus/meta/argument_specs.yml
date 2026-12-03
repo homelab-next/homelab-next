@@ -207,6 +207,14 @@ argument_specs:
         type: str
         description: How long ContainerUnhealthy must hold (a container failing its healthcheck).
         default: 10m
+      prometheus_alert_job_failed_for: &alert_job_failed_for
+        type: str
+        description: How long JobLastRunFailed must hold (a scheduled job whose last run did not succeed).
+        default: 15m
+      prometheus_alert_job_overdue_for: &alert_job_overdue_for
+        type: str
+        description: How long JobNotRunRecently must hold (a job past the next run its timer's calendar promised).
+        default: 1h
       prometheus_alert_gpu_idle_for: &alert_gpu_idle_for
         type: str
         description: How long GpuNotComputing must hold (no process on the GPUs of a host expected to compute).
@@ -481,6 +489,8 @@ argument_specs:
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
+      prometheus_alert_job_failed_for: *alert_job_failed_for
+      prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -585,6 +595,8 @@ argument_specs:
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
+      prometheus_alert_job_failed_for: *alert_job_failed_for
+      prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -687,6 +699,8 @@ argument_specs:
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
+      prometheus_alert_job_failed_for: *alert_job_failed_for
+      prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -794,6 +808,8 @@ argument_specs:
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
+      prometheus_alert_job_failed_for: *alert_job_failed_for
+      prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
