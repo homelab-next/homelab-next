@@ -86,7 +86,7 @@ What the repository has today:
    | 9+ | `operator` | refused (`risk-operator-only`); a person does it by hand, outside the broker |
 
 3. **One declarative policy file decides**, owned by the site (the overlay), with its schema and
-   engine here (`schemas/broker/risk_policy`, `homelabnext/broker/risk.py`). It holds the weights,
+   engine here (`schemas/broker/risk_policy`, a new `risk` module in `homelabnext/broker/`). It holds the weights,
    the band thresholds, floors, per-action overrides, per-target floors, the hard-deny list, the
    rate limit and the gate's own `mode`. The manifest names it (`risk_policy:`); the evaluation is
    a pure function inside `homelabnext.broker.decide`, so every reader of a decision agrees.
@@ -308,12 +308,12 @@ Sizes: S is under a day, M one to three days, L more. "Operator" marks a step th
 | # | Pull request | Files | Tests | Size | Operator |
 |---|---|---|---|---|---|
 | 1 | This ADR | `docs/adr/` | ADR log, docs index | S | merge, answer the open questions |
-| 2 | Engine and policy schema | `homelabnext/broker/risk.py`, `homelabnext/broker/__init__.py`, `schemas/broker/risk_policy*`, `schemas/broker/decision*`, examples and negatives | `tests/broker/` decision table: every row of the worked example; each floor and override; undeclared denies; computed operator cannot be overridden; shadow leaves the verdict unchanged; unreadable lockdown is locked | M | no |
+| 2 | Engine and policy schema | a new `risk` module in `homelabnext/broker/`, `homelabnext/broker/__init__.py`, `schemas/broker/risk_policy*`, `schemas/broker/decision*`, examples and negatives | `tests/broker/` decision table: every row of the worked example; each floor and override; undeclared denies; computed operator cannot be overridden; shadow leaves the verdict unchanged; unreadable lockdown is locked | M | no |
 | 3 | Manifest declarations and validation | `schemas/broker/manifest*` (next free minor), `homelabnext/broker/service.py` (`validate_manifest`, decision-table check), `workflows/broker.manifest.json`, `examples/broker/`, `ansible/roles/broker/` (installs the policy file, root-owned) | each validate refusal; a served manifest less strict than the table; role check mode | M | no |
 | 4 | Service: record, enforce, notify, lockdown | `homelabnext/broker/{service,requests,approvals,cli,paging,server}.py`, `schemas/broker/audit*`, `schemas/broker/request*` | audit carries score, inputs and digest; re-judged at run; rate limit; notify with and without a notifier; lockdown; `gate status`, `report`, `replay` | M | no |
 | 5 | Hub card | `homelabnext/status/approvals.py`, `homelabnext/broker/approvals.py` | card shows score and reasons; a params `risk` claim is ignored; no edit box on a gated request; text is escaped | S | look at one card |
 | 6 | StackStorm binding | `homelabnext/workflows/{st2,st2_runtime,runner,validate}.py`, `schemas/workflows/pack*` (`on_hold`), `workflows/stackstorm/` (re-rendered), `modules/stackstorm/` (the broker login as a forced-command relay, not a socket forward), `docs/stackstorm.md` | call then submit on hold; `drop`; A03 runs any step it recorded; `st2-bound` unchanged; `make experimental` | M | no |
-| 7 | Wiring proof | canary actions and lane, `workflows/packs/gate-canary.yml`, `workflows/deploy.yml`, broker metrics, alert rules, the lab-checks criterion, `docs/checklist.md`, `examples/registers/invariants.yml` | positive control: remove the policy and the criterion and alert turn red; stale canary red; canary pends nothing | M | no |
+| 7 | Wiring proof | canary actions and lane, a `gate-canary` pack in `workflows/packs/`, `workflows/deploy.yml`, broker metrics, alert rules, the lab-checks criterion, `docs/checklist.md`, `examples/registers/invariants.yml` | positive control: remove the policy and the criterion and alert turn red; stale canary red; canary pends nothing | M | no |
 | 8 | Exec handlers under their own uids | `ansible/roles/broker/`, `homelabnext/broker/execute.py`, `docs/broker.md` | a handler cannot read the broker's state or audit; the role's proof-only refusal replaced | L | decide, deploy |
 | 9 | The site: gate in shadow (overlay) | the lab manifest, policy file, grants, StackStorm's broker login and canary rule | `hnx broker validate` against the decision table; canary recorded | S | merge, deploy |
 | 10 | Response actions, one per PR, lowest risk first | a handler and its document, the pack, binding, manifest declaration | pack fixtures, handler tests, the band expected | M each | choose which |
