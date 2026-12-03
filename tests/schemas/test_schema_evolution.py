@@ -22,6 +22,7 @@ SCHEMAS = [
 #: no frozen baseline, free to change until their ADR is accepted; joining or leaving this set is
 #: a reviewed change
 DRAFTS = {
+    "broker/risk_policy.schema.json",  # ADR-0054: the broker does not serve it yet
     "registers/cutover_row.schema.json",
     "platform/module.schema.json",
     "platform/lake_table.schema.json",

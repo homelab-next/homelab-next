@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Illustrative risk declarations for `hnx broker gate eval` and the engine's tests (ADR-0054's
+# worked example).  These are what a broker manifest will say beside each action; no broker reads
+# this file.  Each attribute is 0-3: the worst the action can do with any params it accepts.
+declarations:
+  - action: case.open                 # open a case
+    tier: write
+    requires_approval: false
+    risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 1}
+  - action: notify.page               # page the operator
+    tier: write
+    requires_approval: false
+    risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 2}
+  - action: container.restart         # restart one container
+    tier: execute
+    requires_approval: true
+    risk: {reversibility: 1, blast_radius: 0, sensitivity: 1, reach: 0, relaxable: true}
+  - action: service.restart           # restart a guest's service
+    tier: execute
+    requires_approval: true
+    risk: {reversibility: 1, blast_radius: 1, sensitivity: 1, reach: 1, relaxable: true}
+  - action: firewall.block-ip         # block an IP on the firewall
+    tier: execute
+    requires_approval: true
+    risk: {reversibility: 1, blast_radius: 2, sensitivity: 2, reach: 1}
+  - action: user.disable              # disable a user
+    tier: execute
+    requires_approval: true
+    risk: {reversibility: 1, blast_radius: 2, sensitivity: 2, reach: 1}
+  - action: host.isolate              # contain a host
+    tier: privileged
+    requires_approval: true
+    risk: {reversibility: 1, blast_radius: 1, sensitivity: 2, reach: 1}
+  - action: data.delete-records       # delete an app's data
+    tier: execute
+    requires_approval: true
+    risk: {reversibility: 3, blast_radius: 0, sensitivity: 1, reach: 0, relaxable: true}
+  - action: data.delete-protected     # delete lake tables or backups
+    tier: privileged
+    requires_approval: true
+    risk: {reversibility: 3, blast_radius: 3, sensitivity: 3, reach: 0}
+  - action: host.power-off            # power off a hypervisor
+    tier: privileged
+    requires_approval: true
+    risk: {reversibility: 2, blast_radius: 3, sensitivity: 3, reach: 1}

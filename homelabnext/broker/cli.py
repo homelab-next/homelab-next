@@ -39,6 +39,7 @@ The request commands work two ways:
     pending [--mine [--as ACTOR]]
     audit [--action A] [--caller C] [--request R] [--outcome O] [--operation P] [--tail N]
     agents
+    gate eval ACTION --policy FILE [--declarations FILE | --attributes R B S X]
     import-proposals DIR [--apply] [--action proposal.file] [--default-risk R]
                      [--default-rollback TEXT] [--as ACTOR]
 
@@ -49,6 +50,9 @@ reporting what it could not map (:mod:`homelabnext.broker.importer`).
 ``agents`` (an operator's: a peer the manifest lists in ``operators``, over ``--socket``) prints
 the agent keys the running broker serves, one per line; without a socket it reads them from the
 manifest.
+
+``gate eval`` prints what a risk policy (:mod:`homelabnext.broker.risk`, ADR-0054) says about one
+action: its tier, score and reasons.  It reads files only and asks no broker.
 
 ``--json`` prints machine-readable output.
 
@@ -244,8 +248,29 @@ def _parser() -> argparse.ArgumentParser:
     imp.add_argument("--default-risk", choices=("low", "medium", "high"))
     imp.add_argument("--default-rollback", help="rollback text for proposals that have none")
     imp.add_argument("--as", dest="who", help="the importing actor (dev identity only)")
+    gate = sub.add_parser("gate", help="the risk gate (ADR-0054; not enforced by a broker yet)")
+    ev = gate.add_subparsers(dest="gate_cmd", required=True).add_parser(
+        "eval", help="what a risk policy says about one action (reads two files, changes nothing)"
+    )
+    ev.add_argument("action")
+    ev.add_argument(
+        "--policy", required=True, help="a risk policy file (schemas/broker/risk_policy)"
+    )
+    how = ev.add_mutually_exclusive_group()
+    how.add_argument("--declarations", help="a file declaring each action's risk")
+    how.add_argument(
+        "--attributes",
+        nargs=4,
+        type=int,
+        metavar=("REVERSIBILITY", "BLAST_RADIUS", "SENSITIVITY", "REACH"),
+    )
+    ev.add_argument("--target", help="svc:NAME the action is about")
+    ev.add_argument("--recent", type=int, default=0, help="unapproved runs in the last hour")
+    ev.add_argument("--lockdown", choices=("off", "on", "unknown"), default="off")
+    ev.add_argument("--lane-write", action="store_true", help="a built-in lane write")
+    ev.add_argument("--json", action="store_true", help="machine-readable output")
     for p in sub.choices.values():
-        if p.prog.split()[-1] not in ("validate", "serve", "mcp", "relay"):
+        if p.prog.split()[-1] not in ("validate", "serve", "mcp", "relay", "gate"):
             _common(p)
     return ap
 
@@ -827,6 +852,37 @@ _OPERATOR_HINT = (
 )
 
 
+def _gate_eval(args) -> int:
+    from . import risk
+
+    try:
+        policy = risk.load_policy(Path(args.policy))
+        entry: dict[str, Any] = {"risk": None, "tier": None, "requires_approval": False}
+        if args.declarations:
+            entry = risk.load_declarations(Path(args.declarations)).get(args.action, entry)
+        elif args.attributes:
+            entry["risk"] = dict(zip(risk.ATTRIBUTES, args.attributes, strict=True))
+        decision = risk.evaluate(
+            policy,
+            args.action,
+            entry["risk"],
+            target=args.target,
+            recent_unapproved=args.recent,
+            lockdown={"off": False, "on": True, "unknown": None}[args.lockdown],
+            lane_write=args.lane_write,
+            broker_tier=entry["tier"],
+            requires_approval=entry["requires_approval"],
+        )
+    except ValueError as exc:  # PolicyError too
+        print(f"hnx broker gate: {exc}", file=sys.stderr)
+        return 2
+    score = "-" if decision.score is None else decision.score
+    note = " [shadow: nothing is held]" if decision.shadow else ""
+    head = f"{decision.action}: {decision.tier} (score {score}){note}"
+    _out(args, decision.to_dict(), "\n".join([head, *(f"  {r}" for r in decision.reasons)]))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.cmd == "validate":
@@ -835,6 +891,8 @@ def main(argv: list[str] | None = None) -> int:
         return _mcp(args)
     if args.cmd == "relay":
         return _relay(args)
+    if args.cmd == "gate":
+        return _gate_eval(args)
     try:
         if args.cmd == "import-proposals":
             return _import(args)

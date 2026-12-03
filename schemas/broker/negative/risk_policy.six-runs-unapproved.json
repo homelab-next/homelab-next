@@ -1,0 +1,79 @@
+{
+  "policy_id": "example-response",
+  "mode": "shadow",
+  "applies_to": [
+    "profile:workflow-agents"
+  ],
+  "weights": {
+    "reversibility": 1,
+    "blast_radius": 1,
+    "sensitivity": 1,
+    "reach": 1
+  },
+  "bands": {
+    "auto_max": 2,
+    "notify_max": 6,
+    "approve_max": 8
+  },
+  "attribute_floors": [
+    {
+      "attribute": "reversibility",
+      "at_least": 3,
+      "band": "approve"
+    },
+    {
+      "attribute": "blast_radius",
+      "at_least": 3,
+      "band": "approve"
+    },
+    {
+      "attribute": "sensitivity",
+      "at_least": 3,
+      "band": "approve"
+    },
+    {
+      "attribute": "reach",
+      "at_least": 3,
+      "band": "approve"
+    }
+  ],
+  "overrides": [
+    {
+      "action": "notify.page",
+      "band": "auto",
+      "why": "a page is itself the notice"
+    },
+    {
+      "action": "host.isolate",
+      "band": "approve",
+      "why": "containing a host never runs by itself"
+    }
+  ],
+  "target_floors": [
+    {
+      "target": "svc:secrets",
+      "band": "approve",
+      "why": "a restart there seals it"
+    }
+  ],
+  "hard_deny": [
+    {
+      "action": "data.delete-protected",
+      "why": "the lake and the backups"
+    },
+    {
+      "action": "host.power-off",
+      "why": "a hypervisor"
+    }
+  ],
+  "rate": {
+    "max_unapproved_per_action_per_hour": 6,
+    "actions": {
+      "agent.job.submit": 60
+    }
+  },
+  "lockdown_exempt": [
+    "notify.page",
+    "case.open"
+  ]
+}
