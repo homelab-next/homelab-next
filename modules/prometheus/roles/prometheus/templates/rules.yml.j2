@@ -438,6 +438,29 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} container {{ $labels.container }} fails its healthcheck (State.Health in docker inspect {{ $labels.container }}, and its log)"
 {% endraw %}
+      # Scheduled jobs (README "Scheduled job alerts"): the hardware-metrics control's `last_runs` collector
+      # exports every last-run record. Its `job` label arrives as `exported_job`: `job` is the scrape job's.
+      # last_over_time bridges a rerun: while a job runs its record holds no result.
+      - alert: JobLastRunFailed
+        expr: last_over_time(hw_job_last_run_ok[10m]) == 0
+        for: {{ prometheus_alert_job_failed_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} job {{ $labels.exported_job }} failed on its last run (systemctl status {{ $labels.unit }}; journalctl -u {{ $labels.unit }})"
+{% endraw %}
+      # only jobs whose next run the host could compute from the installed timer have the series; a metrics
+      # file that stopped being written is HardwareMetricsStale, not every job being late
+      - alert: JobNotRunRecently
+        expr: time() - hw_job_next_run_due_timestamp_seconds > 0 and on (instance) time() - hw_collector_last_run_timestamp_seconds < 300
+        for: {{ prometheus_alert_job_overdue_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} job {{ $labels.exported_job }} has not run since it was due {{ $value | humanizeDuration }} ago (systemctl list-timers; systemctl status {{ $labels.unit }})"
+{% endraw %}
       - alert: HardwareMetricsStale
         expr: time() - hw_collector_last_run_timestamp_seconds > 300
         for: 5m

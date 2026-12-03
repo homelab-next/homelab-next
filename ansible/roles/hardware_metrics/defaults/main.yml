@@ -12,6 +12,9 @@
 #               code, health, uptime and whether the restart policy keeps them running. A host without
 #               the docker command exports nothing for it (no failure, no alert); the environment,
 #               command and mounts of a container are never read.
+#   last_runs   every scheduled job's last-run record (role last_run, hardware_metrics_last_run_dir): when it
+#               ran, whether it succeeded, how long it took and when the next run is due. A host without
+#               the directory exports nothing for it.
 # hardware_metrics_collectors (required): a non-empty list of the above
 hardware_metrics_textfile_dir: /var/lib/homelabnext-textfile
 hardware_metrics_interval: "*-*-* *:*:00 UTC"
@@ -21,6 +24,8 @@ hardware_metrics_ipmitool_cli: ipmitool
 hardware_metrics_nvidia_smi_cli: nvidia-smi
 hardware_metrics_guests_cli: pvesh
 hardware_metrics_docker_cli: docker
+# the last_runs collector asks systemd's calendar parser when a job's next run is due
+hardware_metrics_systemd_analyze_cli: systemd-analyze
 hardware_metrics_guest_conf_dirs: [/etc/pve/qemu-server, /etc/pve/lxc]
 hardware_metrics_drm_dir: /sys/class/drm
 hardware_metrics_pci_dir: /sys/bus/pci/devices

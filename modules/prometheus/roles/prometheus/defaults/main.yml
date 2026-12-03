@@ -143,6 +143,10 @@ prometheus_alert_guest_down_for: 5m
 # a container whose restart policy keeps it up, not running (ContainerNotRunning), and failing its healthcheck (ContainerUnhealthy), for this long
 prometheus_alert_container_down_for: 10m
 prometheus_alert_container_unhealthy_for: 10m
+# a scheduled job whose last run failed (JobLastRunFailed), and one past the next run its own timer's
+# calendar promised (JobNotRunRecently), for this long
+prometheus_alert_job_failed_for: 15m
+prometheus_alert_job_overdue_for: 1h
 # a host expected to compute on its GPUs (hardware-metrics expect_gpu_processes) with no process
 # holding GPU memory for this long: the workload fell back to the CPU or died
 prometheus_alert_gpu_idle_for: 10m

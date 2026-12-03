@@ -69,6 +69,7 @@
         [prometheus_alert_cpu_temp_warning_for, prometheus_alert_cpu_temp_critical_for, prometheus_alert_gpu_power_for,
          prometheus_alert_board_event_window, prometheus_alert_guest_down_for, prometheus_alert_gpu_idle_for,
          prometheus_alert_container_down_for, prometheus_alert_container_unhealthy_for,
+         prometheus_alert_job_failed_for, prometheus_alert_job_overdue_for,
          prometheus_alert_port_down_for, prometheus_alert_llm_probe_failed_for] | reject('match', prometheus_duration_pattern) | list | length == 0
       # SNMP: plain registry host ids with known modules and a plain interface pattern, a secret reference
       - prometheus_snmp_enabled is boolean
