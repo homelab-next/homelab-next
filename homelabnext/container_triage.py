@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Deterministic Docker container crash triage.
 
 Call :func:`diagnose_container` with one ``docker inspect`` object (or its one-item

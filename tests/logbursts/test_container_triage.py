@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests for pure Docker container crash triage."""
 
 import json
@@ -5,7 +6,7 @@ from pathlib import Path
 
 from homelabnext.container_triage import diagnose_container
 
-FIXTURE = Path(__file__).parent / "fixtures" / "container-triage" / "query-engine-inspect.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "container-triage" / "query-engine-inspect.json"
 METASPACE_LOG = "Terminating due to java.lang.OutOfMemoryError: Metaspace"
 
 
