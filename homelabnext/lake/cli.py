@@ -24,7 +24,8 @@ a standing set is never sent again.  The state is saved after a successful send,
 is retried next run.  The titles are constant and carry no counts (the body does).
 
 Exit: 0 every criterion passes (a warning included), 1 one failed, 2 usage or settings,
-100 could not measure.
+100 could not measure (an undelivered page and an unexpected error included: 1 only ever means
+findings, so the daily unit counts it as a successful run).
 
 ``hnx lake mcp --config FILE [--check]``
 
@@ -43,6 +44,7 @@ import json
 import os
 import stat
 import sys
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -187,6 +189,9 @@ def _sender(notify: Mapping[str, Any], domain: str | None):
         ceiling = ceiling_arg(str(notify["ceiling"]))
     except argparse.ArgumentTypeError as exc:
         raise _Usage(f"settings: notify.ceiling: {exc}") from None
+    allow_plaintext = notify.get("allow_plaintext", False)
+    if not isinstance(allow_plaintext, bool):  # "false" is truthy: never a guess about a token
+        raise _Usage("settings: notify.allow_plaintext is true or false")
     token_file = notify["token_file"]
     _secret_from_file(token_file, "notify.token_file")  # refused now, read again at send time
     if not domain:
@@ -195,6 +200,7 @@ def _sender(notify: Mapping[str, Any], domain: str | None):
         resolver=Resolver(domain=domain),
         default_topic=notify["topic"],
         auth=lambda: "Bearer " + _secret_from_file(token_file, "notify.token_file"),
+        allow_plaintext=allow_plaintext,
     )
     return CeilingSender(inner, ceiling)
 
@@ -384,7 +390,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if isinstance(exc, SendError):
             print(f"hnx lake: the page was not delivered: {exc}", file=sys.stderr)
             return 100
-        raise
+        if ns.cmd != "source-census":
+            raise
+        # an uncaught exception would exit 1, which the census unit counts as "ran, has findings"
+        traceback.print_exc()
+        return 100
     return 2
 
 

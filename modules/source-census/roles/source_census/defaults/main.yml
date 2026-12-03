@@ -10,6 +10,8 @@ source_census_reader_cred: secret:source-census/reader-password
 source_census_notify_cred: secret:source-census/notify-token
 source_census_notify_topic: source-census
 source_census_notify_ceiling: red
+# allow the publish token to go over plain http (a LAN notify endpoint with no TLS)
+source_census_notify_allow_plaintext: false
 # the census (homelabnext.lake.census.CensusConfig)
 source_census_table: raw_archive
 source_census_source_columns: [location, decoder_name]

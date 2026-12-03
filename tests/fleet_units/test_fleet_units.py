@@ -121,6 +121,10 @@ REFUSED = {
         entry(hardening_opt_out=["ProtectEverything"]),
         "unknown directive",
     ),
+    "success status zero": (entry(success_exit_status=[0]), "from 1 to 255"),
+    "success status not a list": (entry(success_exit_status=1), "from 1 to 255"),
+    "success status boolean": (entry(success_exit_status=[True]), "from 1 to 255"),
+    "success status text": (entry(success_exit_status=["SIGKILL"]), "from 1 to 255"),
     "relative read_write_path": (entry(read_write_paths=["var/lib"]), "absolute paths"),
 }
 
@@ -183,6 +187,11 @@ def test_hardening_block_is_on_by_default_with_per_unit_opt_out():
     opted = _service(hardening_opt_out=["ProtectHome", "PrivateDevices"])
     assert "ProtectHome=" not in opted and "PrivateDevices=" not in opted
     assert "ProtectSystem=strict" in opted
+
+
+def test_success_exit_status_is_rendered_only_when_asked():
+    assert "SuccessExitStatus" not in _service()
+    assert "\nSuccessExitStatus=1 3\n" in _service(success_exit_status=[1, 3])
 
 
 def test_read_write_paths_open_protect_system_strict():
