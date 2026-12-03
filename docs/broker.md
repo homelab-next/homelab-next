@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: named actions decided allow, deny or needs-approval, lanes, exec handlers, approvals, state, Code Mode tokens, running it and its MCP tools.'
-summary_of: outline:sha256:fcc3b7194f56c73b
+summary_of: outline:sha256:e7fdfbe1f1dac20a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -560,6 +560,47 @@ extended suite `broker-tokens` (`hnx conform run broker-tokens --target broker-r
 `answers-carry-the-request`, `runner-bound-to-its-runs` and `secret-never-stored-or-echoed`,
 whose fourteen mutants are each caught by their own check alone. Unit tests:
 `tests/broker/test_broker_codemode_tokens.py`.
+
+## Risk gate (engine only)
+
+ADR-0054 (the risk gate) has the broker score each automated action before it runs. What exists today is
+the **engine and the policy file**: `homelabnext/broker/risk.py` and
+`schemas/broker/risk_policy` (a draft). No broker calls it yet: manifests declare no risk, nothing
+is held or refused because of it, and the audit trail records nothing about it.
+
+An action declares four attributes, each 0 to 3, for the worst it can do with any params:
+`reversibility`, `blast_radius`, `sensitivity` and `reach`. The score is their weighted sum.
+
+| Score (default) | Policy band | Decision tier |
+|---|---|---|
+| 0-2 | `auto` | `auto` |
+| 3-5 | `notify` | `auto_notify` |
+| 6-8 | `approve` | `needs_approval` |
+| 9 or more | `operator` | `operator_only` |
+
+- An action that declares no risk, or a declaration that does not read, is `operator_only`; so is
+  an action on the policy's `hard_deny` list.
+- A per-action `overrides` entry (with a written `why`) replaces the band. It never softens a
+  computed `operator_only`, and never lets a score of 6 or more run without approval. The schema
+  refuses a policy whose thresholds would (`notify_max` above 5, `approve_max` above 8).
+- Floors only raise: `attribute_floors` (the example holds any single attribute at 3),
+  `target_floors`, the hourly rate limit, the emergency switch (not for `lockdown_exempt` actions,
+  read-only actions or lane writes; an `execute` or `privileged` action is never exempt; a state
+  that cannot be read counts as on), and the manifest's
+  `privileged` tier and non-`relaxable` `requires_approval`.
+- A `mode: shadow` policy gives the same decision, flagged `shadow`, and blocks nothing.
+
+The caller supplies the count of recent unapproved runs and the switch's state; the evaluation
+reads no clock and no file. To try a policy against an action:
+
+```bash
+hnx broker gate eval --policy examples/broker/risk/policy.yml \
+  --declarations examples/broker/risk/declarations.yml firewall.block-ip
+```
+
+`--attributes R B S X` gives the four numbers by hand; `--target`, `--recent`, `--lockdown` and
+`--lane-write` set the run-time facts; `--json` prints the record. It exits 0 whatever the tier,
+and 2 for a policy or input it cannot use.
 
 ## Running the service
 

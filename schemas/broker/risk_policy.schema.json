@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/broker/risk_policy/1.0",
+  "x-draft": "ADR-0054 (the broker's risk gate) while its implementation steps are open: homelabnext.broker.risk reads it; no broker serves it yet, so the format may still change.",
+  "title": "Broker risk policy",
+  "description": "What the risk gate does with an action's four 0-3 attributes: the weights of the score, the band thresholds, floors, per-action overrides, the hard-deny list, the rate limit, the emergency switch's exemptions and the gate's mode. Owned by the site. The operator's decisions are ceilings here: a score of 6 or more always needs the hub approval (notify_max at most 5) and 9 or more is never run (approve_max at most 8). Also checked by homelabnext.broker.risk: thresholds increase, nothing is listed twice, and no override names a hard-denied action.",
+  "type": "object",
+  "properties": {
+    "policy_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+    },
+    "mode": {
+      "enum": ["shadow", "enforce"],
+      "description": "shadow: every action is judged and the would-be tier recorded, nothing is held."
+    },
+    "applies_to": {
+      "type": "array",
+      "items": {
+        "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/profile_id"
+      },
+      "uniqueItems": true,
+      "description": "The callers the gate applies to."
+    },
+    "weights": {
+      "type": "object",
+      "properties": {
+        "reversibility": { "$ref": "#/$defs/weight" },
+        "blast_radius": { "$ref": "#/$defs/weight" },
+        "sensitivity": { "$ref": "#/$defs/weight" },
+        "reach": { "$ref": "#/$defs/weight" }
+      },
+      "required": ["reversibility", "blast_radius", "sensitivity", "reach"],
+      "additionalProperties": false
+    },
+    "bands": {
+      "type": "object",
+      "description": "The highest score of each band; a score above approve_max is operator only.",
+      "properties": {
+        "auto_max": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "notify_max": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "approve_max": { "type": "integer", "minimum": 0, "maximum": 8 }
+      },
+      "required": ["auto_max", "notify_max", "approve_max"],
+      "additionalProperties": false
+    },
+    "attribute_floors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "attribute": { "enum": ["reversibility", "blast_radius", "sensitivity", "reach"] },
+          "at_least": { "type": "integer", "minimum": 1, "maximum": 3 },
+          "band": { "$ref": "#/$defs/floor_band" }
+        },
+        "required": ["attribute", "at_least", "band"],
+        "additionalProperties": false
+      }
+    },
+    "overrides": {
+      "type": "array",
+      "description": "Replaces an action's band before the floors. It never lowers a score of 6 or more below approve, nor a computed operator band.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action": { "$ref": "#/$defs/action" },
+          "band": { "enum": ["auto", "notify", "approve", "operator"] },
+          "why": { "$ref": "#/$defs/why" }
+        },
+        "required": ["action", "band", "why"],
+        "additionalProperties": false
+      }
+    },
+    "target_floors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/svc_id"
+          },
+          "band": { "$ref": "#/$defs/floor_band" },
+          "why": { "$ref": "#/$defs/why" }
+        },
+        "required": ["target", "band", "why"],
+        "additionalProperties": false
+      }
+    },
+    "hard_deny": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action": { "$ref": "#/$defs/action" },
+          "why": { "$ref": "#/$defs/why" }
+        },
+        "required": ["action", "why"],
+        "additionalProperties": false
+      }
+    },
+    "rate": {
+      "type": "object",
+      "description": "Past this many unapproved runs of one action in an hour, further ones need approval.",
+      "properties": {
+        "max_unapproved_per_action_per_hour": { "type": "integer", "minimum": 0 },
+        "actions": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/action" },
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "required": ["max_unapproved_per_action_per_hour", "actions"],
+      "additionalProperties": false
+    },
+    "lockdown_exempt": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/action" },
+      "uniqueItems": true,
+      "description": "Actions the emergency switch does not raise."
+    }
+  },
+  "required": [
+    "policy_id",
+    "mode",
+    "applies_to",
+    "weights",
+    "bands",
+    "attribute_floors",
+    "overrides",
+    "target_floors",
+    "hard_deny",
+    "rate",
+    "lockdown_exempt"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "action": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?!\\n)" },
+    "why": { "type": "string", "pattern": "\\S", "maxLength": 200 },
+    "weight": { "type": "integer", "minimum": 0, "maximum": 10 },
+    "floor_band": { "enum": ["notify", "approve", "operator"] }
+  }
+}
