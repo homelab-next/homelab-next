@@ -211,3 +211,16 @@ def test_the_brokers_secrets_file_leaves_out_what_a_handler_holds(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     text = (tmp_path / "secrets.env").read_text()
     assert "HNX_BROKER_SECRET_OTHER='brokers'" in text and "DEMO_API_TOKEN" not in text
+
+
+def test_the_ci_job_hands_every_variable_through_sudo_by_name():
+    """The live test skips without them, and a runner's sudo may ignore ``-E``: the job was green
+    having run nothing."""
+    job = yaml.safe_load((ROLES.parents[1] / ".github/workflows/ci.yml").read_text())["jobs"][
+        "handler-units"
+    ]
+    step = next(s for s in job["steps"] if "LIVE_UNIT_TESTS" in s.get("env", {}))
+    assert "HNX_REQUIRE_TOOLS" in step["env"] and "sudo -E" not in step["run"]
+    for name in step["env"]:
+        if name.startswith("HNX_"):
+            assert f'"{name}=${name}"' in step["run"], name
