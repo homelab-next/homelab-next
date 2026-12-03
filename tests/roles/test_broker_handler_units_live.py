@@ -51,6 +51,18 @@ def write(path):
         fh.write("x")
 
 
+def environs():
+    # every process environment this handler can read, as one blob
+    seen = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as fh:
+                seen.append(fh.read())
+        except OSError:
+            pass
+    return b"|".join(seen)
+
+
 status = dict(l.split(":", 1) for l in open("/proc/self/status") if ":" in l)
 me = os.path.abspath(__file__)
 tries = {
@@ -61,11 +73,21 @@ tries = {
     "read another handler": lambda: os.listdir("/etc/hnx-broker-handlers/demo.other"),
     "rewrite its own program": lambda: write("/etc/hnx-broker-handlers/demo.probe/probe.py"),
     "write outside its paths": lambda: write("/var/lib/hnx-probe-ro/x"),
+    "write the broker's state": lambda: write("/var/lib/hnx-broker/state/handler-was-here"),
+    "write the audit trail": lambda: write("/var/lib/hnx-broker/state/audit/handler-was-here"),
+    "write the agents' data": lambda: write("/srv/agents/handler-was-here"),
+    "write by the broker's socket": lambda: write("/run/hnx-broker/handler-was-here"),
     "ask the broker": lambda: connect("/run/hnx-broker/broker.sock"),
     "start another handler": lambda: connect("/run/hnx-broker-handlers/demo.other.sock"),
 }
 print(json.dumps({
     "uid": os.getuid(),
+    "euid": os.geteuid(),
+    "gid": os.getgid(),
+    "egid": os.getegid(),
+    "broker_secret_seen": "BROKER_ONLY" in os.environ
+    or any("BROKER_ONLY" in k for k in os.environ)
+    or b"HNX_BROKER_SECRET_BROKER_ONLY=" in environs(),
     "groups": sorted(set(os.getgroups()) | {os.getgid()}),
     "cap_eff": int(status["CapEff"], 16),
     "no_new_privs": int(status["NoNewPrivs"]),
@@ -110,7 +132,11 @@ def _host_files(src: Path) -> dict:
         "broker_handlers": handlers,
         "broker_client_users": [AGENT],
         "broker_relay": False,
-        "broker_secret_refs": {"PROBE_TOKEN": "secret:broker/probe"},
+        # BROKER_ONLY is no handler's: it stays in the broker's own environment
+        "broker_secret_refs": {
+            "PROBE_TOKEN": "secret:broker/probe",
+            "BROKER_ONLY": "secret:broker/own",
+        },
         "broker_handler_units": [
             {"action": "demo.probe", "user": "hnx-h-probe", "network": False,
              "read_write_paths": [str(WRITABLE)]},
@@ -142,7 +168,10 @@ def test_a_handler_runs_as_its_own_user_and_reaches_none_of_the_broker(tmp_path)
     WRITABLE.mkdir(exist_ok=True)
     OUTSIDE.mkdir(exist_ok=True)
     vars_ = {**_host_files(tmp_path), "broker_hnx_bin": hnx}
-    env = {"HNX_SECRET_BROKER_PROBE": "-".join(["fake", "probe", "token"])}
+    env = {
+        "HNX_SECRET_BROKER_PROBE": "-".join(["fake", "probe", "token"]),
+        "HNX_SECRET_BROKER_OWN": "-".join(["fake", "broker", "own"]),
+    }
     # the handlers' user is made by the role; its writable directory is the site's
     r = run_role(tmp_path, "broker", "main", vars_, env=env)
     assert r.returncode == 0, r.stdout + r.stderr + _journal()
@@ -152,18 +181,42 @@ def test_a_handler_runs_as_its_own_user_and_reaches_none_of_the_broker(tmp_path)
     OUTSIDE.chmod(0o1777)
 
     called = _as_agent(
-        hnx, "--socket", "/run/hnx-broker/broker.sock", "--json", "call", "demo.probe"
+        hnx, "call", "--socket", "/run/hnx-broker/broker.sock", "--json", "demo.probe"
     )
     assert called.returncode == 0, called.stdout + called.stderr + _journal()
     out = json.loads(called.stdout)
     out = out["result"]["output"]
     broker_uid = pwd.getpwnam("hnx-broker").pw_uid
     assert out["uid"] == probe_user.pw_uid and out["uid"] not in (0, broker_uid)
+    assert out["euid"] == probe_user.pw_uid
+    assert (out["gid"], out["egid"]) == (probe_user.pw_gid, probe_user.pw_gid)
     assert out["groups"] == [probe_user.pw_gid]
     assert (out["cap_eff"], out["no_new_privs"]) == (0, 1)
     assert [what for what, got in out["refused"].items() if got == "done"] == [], out["refused"]
     assert out["own_path"] == "done" and (WRITABLE / "ran").read_text() == "x"
     assert out["has_token"] is True
+    # the broker does hold its own secret in its environment, and the handler sees none of it
+    pid = subprocess.run(
+        ["systemctl", "show", "-p", "MainPID", "--value", "hnx-broker.service"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()  # fmt: skip
+    assert b"HNX_BROKER_SECRET_BROKER_ONLY=" in Path(f"/proc/{pid}/environ").read_bytes()
+    assert out["broker_secret_seen"] is False
+    # every place the handler could not write is one the broker's user can
+    for where in (
+        STATE / "state",
+        STATE / "state/audit",
+        Path("/srv/agents"),
+        Path("/run/hnx-broker"),
+    ):
+        assert not (where / "handler-was-here").exists()
+        control = where / "broker-can-write"
+        subprocess.run(
+            ["setpriv", "--reuid=hnx-broker", "--regid=hnx-broker", "--init-groups", "--",
+             "touch", str(control)],
+            check=True, cwd="/", timeout=30,
+        )  # fmt: skip
+        control.unlink()
     # what was refused is there to be read: the broker wrote its trail for this very call
     assert list((STATE / "state/audit").iterdir())
     # the broker's secrets file holds no handler secret, the handler's own file is root's alone
@@ -188,5 +241,5 @@ def test_a_handler_runs_as_its_own_user_and_reaches_none_of_the_broker(tmp_path)
 
     # with the unit gone the broker refuses; it never runs the program it holds a copy of
     subprocess.run(["systemctl", "stop", "hnx-broker-handler-demo.other.socket"], check=True)
-    refused = _as_agent(hnx, "--socket", "/run/hnx-broker/broker.sock", "call", "demo.other")
+    refused = _as_agent(hnx, "call", "--socket", "/run/hnx-broker/broker.sock", "demo.other")
     assert refused.returncode != 0 and "handler-unit-unavailable" in refused.stderr, refused.stderr

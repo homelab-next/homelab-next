@@ -380,12 +380,17 @@ jobs:
           HNX_THROWAWAY_HOST: "1"
           HNX_PRIVILEGED_HNX_BIN: /opt/hnx-priv/bin/hnx
           LIVE_UNIT_TESTS: tests/roles/test_broker_handler_units_live.py
-        # each variable by name: the runner's sudo ignores -E, and without them the test skips
-        run: >-
-          sudo env "PATH=$PATH" "HOME=$HOME"
-          "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" "HNX_THROWAWAY_HOST=$HNX_THROWAWAY_HOST"
-          "HNX_PRIVILEGED_HNX_BIN=$HNX_PRIVILEGED_HNX_BIN"
-          python -m pytest -q -rs -p no:cacheprovider "$LIVE_UNIT_TESTS"
+        # each variable by name: the runner's sudo ignores -E, and without them the test skips.
+        # The report is read back, so a skip fails this step whatever happened to the variables.
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/handler-units.xml"
+          sudo env "PATH=$PATH" "HOME=$HOME" \
+            "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" "HNX_THROWAWAY_HOST=$HNX_THROWAWAY_HOST" \
+            "HNX_PRIVILEGED_HNX_BIN=$HNX_PRIVILEGED_HNX_BIN" \
+            python -m pytest -q -rs -p no:cacheprovider --junitxml="$report" "$LIVE_UNIT_TESTS"
+          grep -q 'errors="0" failures="0" skipped="0" tests="1"' "$report" ||
+            { echo "::error::the handler unit test did not run"; exit 1; }
 
   # The security-critical units (tools/coverage_floor.py UNITS, the one list): each keeps >= 80%
   # line coverage from its own tests (pytest-cov from the test extra).

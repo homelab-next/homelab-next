@@ -224,3 +224,5 @@ def test_the_ci_job_hands_every_variable_through_sudo_by_name():
     for name in step["env"]:
         if name.startswith("HNX_"):
             assert f'"{name}=${name}"' in step["run"], name
+    # and should that ever fail again, the job reads the report: one test ran and none skipped
+    assert '--junitxml="$report"' in step["run"] and 'skipped="0" tests="1"' in step["run"]
