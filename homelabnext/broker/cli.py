@@ -44,6 +44,9 @@ The request commands work two ways:
     audit [--action A] [--caller C] [--request R] [--outcome O] [--operation P] [--tail N]
     agents
     gate eval ACTION --policy FILE [--declarations FILE | --attributes R B S X]
+    gate emergency on|off|status --file FILE [--why TEXT]
+    gate replay --audit PATH --policy FILE [--since WHEN] [--manifest FILE]
+    gate status --audit PATH [--emergency-file FILE]
     import-proposals DIR [--apply] [--action proposal.file] [--default-risk R]
                      [--default-rollback TEXT] [--as ACTOR]
 
@@ -57,6 +60,11 @@ manifest.
 
 ``gate eval`` prints what a risk policy (:mod:`homelabnext.broker.risk`, ADR-0054) says about one
 action: its tier, score and reasons.  It reads files only and asks no broker.
+
+``serve --risk-mode shadow|enforce --risk-policy FILE [--risk-emergency-file FILE]`` puts that
+policy in the decision path (:mod:`homelabnext.broker.gate`; default off).  ``gate emergency
+on|off|status --file FILE`` is the emergency switch; ``gate replay`` judges the audit trail's past
+requests under a policy and ``gate status`` counts what the gate said (both read only).
 
 ``--json`` prints machine-readable output.
 
@@ -73,12 +81,14 @@ import re
 import signal
 import sys
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from conformance.protocols.broker import BrokerError
 from homelabnext.notify.ceiling import ceiling_arg
 
+from .gate import RiskConfig
 from .service import BrokerService, ManifestError, _reasoned, load_manifest, validate_manifest
 
 _AGENT_CMDS = ("actions", "call", "submit", "status", "run", "cancel")
@@ -92,6 +102,22 @@ def _service_opts(p: argparse.ArgumentParser) -> None:
         "--approvals-url",
         default=os.environ.get("HNX_BROKER_APPROVALS_URL"),
         help="the hub's Approvals page (https://.../approvals): linked from decision.requested",
+    )
+    p.add_argument(
+        "--risk-policy",
+        default=os.environ.get("HNX_BROKER_RISK_POLICY"),
+        help="risk_policy: the risk gate's policy file (schemas/broker/risk_policy), re-read on "
+        "every request",
+    )
+    p.add_argument(
+        "--risk-mode",
+        default=os.environ.get("HNX_BROKER_RISK_MODE") or "off",
+        help="risk_mode: off (default), shadow (judge and record, change nothing) or enforce",
+    )
+    p.add_argument(
+        "--risk-emergency-file",
+        default=os.environ.get("HNX_BROKER_RISK_EMERGENCY_FILE"),
+        help="risk_emergency_file: while this file exists the emergency switch is on",
     )
 
 
@@ -271,8 +297,33 @@ def _parser() -> argparse.ArgumentParser:
     imp.add_argument("--default-risk", choices=("low", "medium", "high"))
     imp.add_argument("--default-rollback", help="rollback text for proposals that have none")
     imp.add_argument("--as", dest="who", help="the importing actor (dev identity only)")
-    gate = sub.add_parser("gate", help="the risk gate (ADR-0054; not enforced by a broker yet)")
-    ev = gate.add_subparsers(dest="gate_cmd", required=True).add_parser(
+    gate = sub.add_parser("gate", help="the risk gate (ADR-0054)")
+    gates = gate.add_subparsers(dest="gate_cmd", required=True)
+    em = gates.add_parser("emergency", help="the emergency switch: its file exists = on")
+    em.add_argument("state", choices=("on", "off", "status"))
+    em.add_argument("--file", required=True, help="the broker's risk_emergency_file")
+    em.add_argument("--why", default="", help="written into the file by on")
+    rp = gates.add_parser(
+        "replay", help="judge the audit trail's past requests under a policy (reads only)"
+    )
+    rp.add_argument(
+        "--audit",
+        required=True,
+        help="a state directory, its audit/ directory, or a file of records (JSON array or lines)",
+    )
+    rp.add_argument("--policy", required=True)
+    rp.add_argument("--since", help="only requests at or after this ISO date or time (UTC)")
+    rp.add_argument(
+        "--manifest", help="judge with this manifest's declarations instead of the recorded ones"
+    )
+    rp.add_argument("--json", action="store_true", help="machine-readable output")
+    st = gates.add_parser(
+        "status", help="counters from the audit trail: risk_decisions_total, would-differ"
+    )
+    st.add_argument("--audit", required=True, help="as for replay")
+    st.add_argument("--emergency-file", help="also say whether the emergency switch is on")
+    st.add_argument("--json", action="store_true", help="machine-readable output")
+    ev = gates.add_parser(
         "eval", help="what a risk policy says about one action (reads two files, changes nothing)"
     )
     ev.add_argument("action")
@@ -532,6 +583,11 @@ def _service(args) -> BrokerService:
         base_dir=Path(args.manifest).parent,
         data_root=data_root,
         approvals_url=args.approvals_url,
+        risk=RiskConfig(
+            policy=getattr(args, "risk_policy", None) or None,
+            mode=getattr(args, "risk_mode", None) or "off",
+            emergency_file=getattr(args, "risk_emergency_file", None) or None,
+        ),
         handler_sockets=getattr(args, "handler_sockets", None),
         # only the long-running server pages: a local CLI command (pending, approve, audit, ...)
         # with the topic exported beside HNX_BROKER_STATE must neither page nor fail on it
@@ -903,6 +959,53 @@ _OPERATOR_HINT = (
 )
 
 
+def _gate_cli(args) -> int:
+    """``hnx broker gate``: files only, no broker is asked.  2: an input that cannot be used."""
+    if args.gate_cmd == "eval":
+        return _gate_eval(args)
+    from . import gate, risk
+
+    try:
+        if args.gate_cmd == "emergency":
+            path = Path(args.file).absolute()
+            if args.state == "on":
+                changed = gate.emergency_on(path, args.why)
+                print(f"emergency switch: on ({path})" + ("" if changed else ", already"))
+            elif args.state == "off":
+                changed = gate.emergency_off(path)
+                print(f"emergency switch: off ({path})" + ("" if changed else ", already"))
+            else:
+                state = gate.emergency_state(path)
+                word = {True: "on", False: "off", None: "unreadable (counts as on)"}[state]
+                print(f"emergency switch: {word} ({path})")
+            return 0
+        records = gate.read_audit(Path(args.audit))
+        if args.gate_cmd == "status":
+            doc = gate.counters(records)
+            if args.emergency_file:
+                doc["emergency"] = gate.emergency_state(Path(args.emergency_file)) is not False
+            text = gate.counters_text(doc)
+            if "emergency" in doc:
+                text += f"\nemergency {'on' if doc['emergency'] else 'off'}"
+            _out(args, doc, text)
+            return 0
+        since = None
+        if args.since:
+            since = datetime.fromisoformat(args.since.replace("Z", "+00:00"))
+            since = since if since.tzinfo else since.replace(tzinfo=UTC)
+        manifest = None
+        if args.manifest:
+            manifest, _docs = load_manifest(args.manifest)
+        doc = gate.replay(
+            records, risk.load_policy(Path(args.policy)), since=since, manifest=manifest
+        )
+        _out(args, doc, gate.replay_text(doc))
+        return 0
+    except (ValueError, OSError, KeyError, ManifestError) as exc:
+        print(f"hnx broker gate: {exc}", file=sys.stderr)
+        return 2
+
+
 def _gate_eval(args) -> int:
     from . import risk
 
@@ -947,7 +1050,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return isolated.main(args.doc, args.program, args.broker_user)
     if args.cmd == "gate":
-        return _gate_eval(args)
+        return _gate_cli(args)
     try:
         if args.cmd == "import-proposals":
             return _import(args)

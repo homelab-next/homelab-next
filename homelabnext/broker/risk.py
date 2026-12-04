@@ -34,8 +34,8 @@ runs and the state of the emergency switch.
 
 A broker manifest declares the attributes beside each action (``risk``, manifest 1.10):
 :func:`evaluate_action` judges one of its actions, and :func:`manifest_problems` and
-:func:`risk_findings` are what ``hnx broker validate`` says about those declarations.  No broker
-enforces any of it yet.
+:func:`risk_findings` are what ``hnx broker validate`` says about those declarations.  A broker
+configured with a policy applies it in :mod:`homelabnext.broker.gate`.
 """
 
 from __future__ import annotations
@@ -87,6 +87,8 @@ TIERS = ("auto", "auto_notify", "needs_approval", "operator_only")
 _AUTO, _NOTIFY, _APPROVE, _OPERATOR = range(4)
 #: the policy file's band names, in the same order
 _BANDS = {"auto": _AUTO, "notify": _NOTIFY, "approve": _APPROVE, "operator": _OPERATOR}
+#: the version of this engine's order of judgement, recorded with every judgement it makes
+ENGINE_VERSION = "1.0"
 #: a score this high needs the operator's approval whatever an override says
 APPROVAL_SCORE = 6
 #: ``risk.class`` -> the action names that may carry it (paging and case opening, ADR-0054

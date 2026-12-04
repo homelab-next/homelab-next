@@ -112,6 +112,7 @@ class _PagingMixin:
                 self._page(actor)
             except Exception:  # one actor's failure never stops the rest
                 log.exception("approval page for %s failed", actor)
+        self.flush_notices()
         for lane_name, actor in list(self._lane_red.values()):
             lane = self._lanes.get(lane_name)
             if lane is not None:

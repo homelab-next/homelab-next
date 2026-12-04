@@ -44,6 +44,12 @@ class _ApprovalsMixin:
     """Mixed into :class:`~homelabnext.broker.service.BrokerService`; not used on its own."""
 
     # ---------------------------------------------------------------- approvals
+    @staticmethod
+    def _gate_held(record: Mapping[str, Any] | None) -> bool | None:
+        """:func:`decide`'s ``approval_required`` for a stored request: True when the risk gate
+        held what the manifest lets run, else None (the manifest's rule)."""
+        return True if record and record.get("gate_held") else None
+
     def _latest_approval(self, request_id: str) -> dict[str, Any] | None:
         approved = [a for a in self.state.approvals(request_id) if a["decision"] == "approved"]
         return approved[-1] if approved else None
@@ -66,6 +72,7 @@ class _ApprovalsMixin:
             approval,
             now=_stamp(self._now()),
             store=self.approvals,
+            approval_required=self._gate_held(self.state.get_request(request_id)),
         )
         return _APPROVAL_STATES.get(probe["reason"], "invalid")
 
@@ -244,6 +251,7 @@ class _ApprovalsMixin:
                 doc,
                 now=doc["approved_at"],
                 store=self.approvals,
+                approval_required=self._gate_held(rec),
             )["reason"]
             refused = None if refused == "approved" else refused
         else:

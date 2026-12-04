@@ -102,7 +102,8 @@ view, the audit trail, argument checks, admission and execution, and manifest lo
 :mod:`~homelabnext.broker.requests` the request lifecycle (``call``, ``submit``, ``run``,
 ``cancel``, what a caller may see); :mod:`~homelabnext.broker.approvals` the approver's verdicts
 and the pending listings; :mod:`~homelabnext.broker.paging` approval pages, lane-quota notices and
-the notifier; :mod:`~homelabnext.broker.codemode_tokens` Code Mode tokens.  What they share
+the notifier; :mod:`~homelabnext.broker.codemode_tokens` Code Mode tokens; :mod:`~homelabnext.broker.gating`
+the risk gate (ADR-0054, judged by :mod:`~homelabnext.broker.gate`).  What they share
 (refusal reasons, defaults, :data:`TRANSPORT_PEER`) is :mod:`~homelabnext.broker.common`, and every
 name of it is importable from here.
 """
@@ -143,6 +144,7 @@ from . import (
     validation,
 )
 from . import execute as _exec
+from . import gate as _gate
 from . import isolated as _isolated
 from . import lanes as _lanes
 from . import risk as _risk
@@ -301,6 +303,7 @@ from .common import (
 from .common import (
     log as log,
 )
+from .gating import _GatingMixin
 from .paging import _PagingMixin, _takes_scope
 from .relay import BROKER_SOURCE
 from .requests import _RequestsMixin
@@ -578,7 +581,9 @@ def load_manifest(path: str | os.PathLike[str]) -> tuple[dict[str, Any], list[di
 
 
 # ---------------------------------------------------------------- the service
-class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeTokensMixin):
+class BrokerService(
+    _RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeTokensMixin, _GatingMixin
+):
     """See the module doc.  One instance per process.  Any number may share ``state_dir`` for
     the exactly-once guarantees (claims, approvals); the pending quota and the open-page state
     are per process, and the lane quotas' ``flock`` is per host: deploy one broker process, on
@@ -603,7 +608,9 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
         page_timers: bool = True,
         monotonic: Callable[[], float] | None = None,
         handler_sockets: str | os.PathLike[str] | None = None,
+        risk: _gate.RiskConfig | None = None,
     ) -> None:
+        self._init_gate(risk)
         #: set: exec handlers run only in their own units (homelabnext.broker.isolated)
         self.handler_sockets = Path(handler_sockets) if handler_sockets else None
         self.state = StateDir(state_dir)
@@ -685,7 +692,10 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
             self.sweep_tokens(force=True)
         except OSError:
             log.exception("codemode tokens could not be swept at start")
+        if self.gate is not None:
+            self._start_gate()
         if notifier is not None:
+            self._register_gate_pair(notifier)
             notifier.register_pair(APPROVAL_TITLE, APPROVAL_CLEARED)
             notifier.register_pair(LANE_QUOTA_TITLE, LANE_QUOTA_CLEARED)
             try:  # what is due is derived from state: a restart loses no page
@@ -843,6 +853,7 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
         via = TRANSPORT_PEER.get()
         if via is not None:
             rec["via"] = via
+        self._attach_risk(rec)
         stamp = t.astimezone(UTC).strftime(AUDIT_STAMP)
         problems = validation.named_errors("broker/audit", rec)
         if problems:
@@ -985,7 +996,9 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
         decision = decide(self._view(), request, None, now=_stamp(now), store=self.approvals)
         audit = {"request_id": rid, "request_digest": request["digest"]}
         log_args = args if isinstance(args, Mapping) else {}
+        _gate.CURRENT.set(None)
         if decision["verdict"] == "deny":
+            self._judge(request, decision)
             self._audit(
                 caller,
                 action,
@@ -1015,6 +1028,7 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
                     f"{CALL_RATE_WINDOW_S:g} s: try again later",
                 )
         except _Refused as exc:
+            self._judge(request, decision)
             self._audit(
                 caller,
                 action,
@@ -1026,6 +1040,7 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
                 **audit,
             )
             raise _carry(_contract_error(exc), request) from None
+        decision = self._gated(request, decision, operation, log_args, spec)
         return act, request, decision
 
     def _take_call(self, actor: str) -> bool:
@@ -1283,6 +1298,7 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
             except OSError:  # an environment fault on the way (ENOSPC, EMFILE): still an outcome
                 raise _Refused("error", "handler-io-error", f"{act.name}: an I/O error") from None
         except _Refused as exc:
+            self._risk_notice(request, exc.outcome)
             self._outcome(
                 caller,
                 act,
@@ -1299,6 +1315,7 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
             summary = {
                 k: result[k] for k in ("path", "bytes", "digest", "exit_code") if k in result
             }
+        self._risk_notice(request, "ok")
         self._outcome(
             caller, act, operation, "ok", args=args, spec=act.spec, result=summary, **extra
         )
