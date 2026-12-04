@@ -7,7 +7,15 @@ from __future__ import annotations
 
 import inspect
 
-from homelabnext.broker import approvals, codemode_tokens, common, paging, requests, service
+from homelabnext.broker import (
+    approvals,
+    codemode_tokens,
+    common,
+    gating,
+    paging,
+    requests,
+    service,
+)
 
 #: method -> the module that must define it (one per boundary; a sample of each)
 OWNERS = {
@@ -27,6 +35,8 @@ OWNERS = {
     "token_call": codemode_tokens,
     "spend_token": codemode_tokens,
     "sweep_tokens": codemode_tokens,
+    "_judge": gating,
+    "flush_notices": gating,
     "_audit": service,
     "_admit": service,
     "_execute": service,

@@ -31,6 +31,7 @@ AGENT_PACK_QUARANTINED = (
 )
 BROKER_APPROVAL = ("Broker approval needed", "Broker approval settled")
 BROKER_LANE_QUOTA = ("Broker lane quota reached", "Broker lane quota cleared")
+BROKER_RISK_NOTICE = ("Broker ran a notify-risk action", "Broker risk notice cleared")
 MODEL_CALL_BUDGET = ("Model call budget exceeded", "Model call budget back within limits")
 SERVING_MISMATCH = ("Model serving config mismatch", "Model serving config matches")
 SERVING_UNREACHABLE = ("Model backend unreachable", "Model backend reachable")
@@ -49,6 +50,7 @@ CORE_PAIRS = MappingProxyType(
             AGENT_PACK_QUARANTINED,
             BROKER_APPROVAL,
             BROKER_LANE_QUOTA,
+            BROKER_RISK_NOTICE,
             MODEL_CALL_BUDGET,
             SERVING_MISMATCH,
             SERVING_UNREACHABLE,
@@ -67,6 +69,7 @@ __all__ = [
     "AGENT_PACK_QUARANTINED",
     "BROKER_APPROVAL",
     "BROKER_LANE_QUOTA",
+    "BROKER_RISK_NOTICE",
     "CORE_PAIRS",
     "MODEL_CALL_BUDGET",
     "SERVING_ERROR",

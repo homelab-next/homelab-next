@@ -22,7 +22,7 @@ from conformance.protocols.broker import (
     Denied,
     InvalidArguments,
 )
-from homelabnext.notify.core_pairs import BROKER_APPROVAL, BROKER_LANE_QUOTA
+from homelabnext.notify.core_pairs import BROKER_APPROVAL, BROKER_LANE_QUOTA, BROKER_RISK_NOTICE
 
 from .state import (
     StateError,
@@ -77,6 +77,10 @@ _APPROVAL_STATES = {
 LANE_QUOTA_TITLE, LANE_QUOTA_CLEARED = BROKER_LANE_QUOTA
 #: the least time between two lane-quota notices for one actor and lane (s)
 LANE_NOTICE_INTERVAL_S = 900.0
+#: the notice of a run the risk gate lets through and tells the operator about, and the least
+#: time between two for one action (s)
+RISK_NOTICE_TITLE, RISK_NOTICE_CLEARED = BROKER_RISK_NOTICE
+RISK_NOTICE_WINDOW_S = 900.0
 _SUMMARY_BYTES = 1024
 _SVC_RE = re.compile(r"^svc:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 #: manifest 1.7 ``codemode`` defaults: the most calls a token may carry, the seconds a token may

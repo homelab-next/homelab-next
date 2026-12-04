@@ -1,6 +1,6 @@
 ---
-summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, risk declarations, running it, MCP tools.'
-summary_of: outline:sha256:f7b8ddc127389c08
+summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
+summary_of: outline:sha256:54ceb1050de2e581
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -561,13 +561,13 @@ extended suite `broker-tokens` (`hnx conform run broker-tokens --target broker-r
 whose fourteen mutants are each caught by their own check alone. Unit tests:
 `tests/broker/test_broker_codemode_tokens.py`.
 
-## Risk gate (not enforced yet)
+## Risk gate
 
-ADR-0054 (the risk gate) has the broker score each automated action before it runs. What exists today is
-the **engine**, the **policy file** and the **declarations in the manifest**:
-`homelabnext/broker/risk.py`, `schemas/broker/risk_policy` (a draft) and an action's `risk`
-(manifest 1.10). No running broker judges a request with them yet: nothing is held, run or refused
-because of a score, and the audit trail records nothing about it.
+ADR-0054 has the broker score each automated action before it runs. The **engine**
+(`homelabnext/broker/risk.py`), the **policy file** (`schemas/broker/risk_policy`, a draft), the
+**declarations in the manifest** (`risk`, manifest 1.10) and the gate in the **live decision path**
+(`homelabnext/broker/gate.py`) exist. The gate is **off unless configured**
+([turning it on](#turning-the-gate-on)).
 
 An action declares four attributes, each 0 to 3, for the worst it can do with any params:
 `reversibility`, `blast_radius`, `sensitivity` and `reach`. The score is their weighted sum.
@@ -602,6 +602,98 @@ hnx broker gate eval --policy examples/broker/risk/policy.yml \
 `--attributes R B S X` gives the four numbers by hand; `--target`, `--recent`, `--lockdown` and
 `--lane-write` set the run-time facts; `--json` prints the record. It exits 0 whatever the tier,
 and 2 for a policy or input it cannot use.
+
+### Turning the gate on
+
+| Key (`hnx broker serve`, environment, role `broker`) | Value |
+|---|---|
+| `risk_policy`: `--risk-policy`, `HNX_BROKER_RISK_POLICY`, `broker_risk_policy` | the policy file |
+| `risk_mode`: `--risk-mode`, `HNX_BROKER_RISK_MODE`, `broker_risk_mode` | `off` (default), `shadow`, `enforce` |
+| `risk_emergency_file`: `--risk-emergency-file`, `HNX_BROKER_RISK_EMERGENCY_FILE`, `broker_risk_emergency_file` | an absolute path; while it exists the emergency switch is on |
+
+`off`: nothing is read, recorded or changed, whatever else is set. `shadow` or `enforce` without a
+policy path is refused at start, as is any other mode word. The policy file and the emergency file
+are read **on every request**: a changed policy or a thrown switch needs no restart.
+
+**shadow** judges every call, submit and run and records the judgement; the broker's decision is
+what it was without the gate, and no notice is sent.
+
+**enforce** makes the gate's verdict the broker's, **only while the policy file says
+`mode: enforce` too** (a `shadow` policy keeps an enforcing broker in shadow), and only for a
+caller in the policy's `applies_to`; other callers keep the manifest's rules. It never lifts a
+`deny` (default-deny, no grant, tier over the grant, no handler).
+
+| Gate tier | What the broker does |
+|---|---|
+| `auto` | runs |
+| `auto_notify` | runs, then sends a notice. **With no notifier configured it is held as `needs_approval`** |
+| `needs_approval` | the existing approval path ([Approvals](#approvals)): `call` is refused `approval-required` (the message names tier and score), `submit` waits, the approval is valid `approval_ttl_s` (900 s) and single use |
+| `operator_only` | refused `risk-operator-only` (the message names tier and score), at `call`, `submit` and again at `run`, whatever was approved |
+
+An `auto` or `auto_notify` tier lets a `requires_approval` action run unapproved only when its
+declaration says `relaxable: true` and the policy was read. A request the gate held stays held
+until approved, denied or cancelled, even if the policy is loosened or the gate turned off. A
+request filed as allowed that the gate would now hold is refused `approval-required` at `run`:
+submit it again.
+
+**Before going back to a broker release without the gate**, cancel or deny the requests it holds:
+an older release does not read the mark, so it would run without an approval a held request that
+the manifest itself lets run.
+
+**Rate limit.** Counted per action over the last hour: runs without an approval. The window is
+refilled from the audit trail at start.
+
+**Failure modes (enforce).**
+
+| What fails | What happens |
+|---|---|
+| the policy file is missing, unreadable or invalid | the built-in fallback judges every caller: undeclared is `operator_only`; 9 or more is `operator_only`; an `execute` or `privileged` action, a score of 6 or more or any attribute at 3 is `needs_approval`; nothing is relaxed; any other action keeps the manifest's rule. Paging keeps working under the switch for an action whose manifest says `risk.class`. In `shadow` the record says so and nothing changes |
+| the notifier is down | `auto_notify` still runs; the notice stays queued and is retried; the failed send is audited `notify-failed` |
+| the hub, sign-in or phone is down | held requests stay pending; nothing runs |
+| the emergency file cannot be looked at | the switch counts as on |
+| the gate itself raises | refused `risk-gate-error` (`shadow`: logged, nothing changes) |
+| the audit trail cannot be written | nothing runs, as before |
+
+**Notices** go through the same notifier as approval pages (`--notify-topic`), one per action per
+900 s, naming how many runs it stands for, the target, outcome, score and reasons, never a param.
+The queue is in memory: a restart loses unsent notices, not the audit records. The `broker` role
+does not configure a notifier yet, so under it every `notify`-tier action is held in `enforce`.
+
+**The emergency switch**, run on the broker host by a person:
+
+```bash
+hnx broker gate emergency on --file /etc/hnx-broker/emergency --why "drill"   # creates it, 0600
+hnx broker gate emergency status --file /etc/hnx-broker/emergency
+hnx broker gate emergency off --file /etc/hnx-broker/emergency
+```
+
+While it is on, every gated action that changes something is at least `needs_approval`, except the
+policy's `lockdown_exempt` (paging and case opening; never `execute` or `privileged`). Read-only
+actions and built-in lane writes are not raised. In `shadow` it changes nothing but is recorded.
+
+**The audit record** (`schemas/broker/audit` 1.6): the records of a `call`, `submit` or `run`
+carry `risk`: `attributes`, `weights`, `score`, `computed_tier`, `tier`, `reasons`, `floors`,
+`overrides`, `rate_limit_hit`, `recent_unapproved`, `emergency`, `mode`, `configured_mode`,
+`gated`, `enforced`, `existing` (the verdict without the gate), `gate` (the gate's), `verdict`
+(what the broker did), `would_differ`, `approval_used`, `notifier`, `notice`, `broker_tier`,
+`requires_approval`, `relaxable`, `lane_write`, `target`, `policy_sha256`, `policy_error` and
+`engine_version`. It holds no param value. The caller, action and request id are the record's own.
+
+**Tuning before enforcing** (both read only):
+
+```bash
+hnx broker gate status --audit /var/lib/hnx-broker/state     # risk_decisions_total{tier,mode},
+                                                             # risk_would_differ_total
+hnx broker gate replay --audit /var/lib/hnx-broker/state --policy new-policy.yml --since 2026-01-01
+```
+
+`replay` judges the trail's past requests under another policy: how many would run, notify, wait
+or be refused, which actions change tier against the record, and which would be held most.
+`--manifest FILE` judges with that manifest's declarations instead, which also covers history from
+before the gate recorded anything. It assumes a notifier, uses the recorded switch state and
+counts the rate limit over the replayed runs. `--audit` also takes a file of records (JSON array
+or one per line). The broker has no metrics endpoint; these counters come from the trail, so they
+cover what retention keeps.
 
 ### Risk attributes in the manifest
 
@@ -646,7 +738,7 @@ leaves running is the policy's `lockdown_exempt` (the engine does not read `clas
 | with `--decision-table`: an attribute below the table's, or `relaxable` or a `class` the table does not give | refused |
 
 `serve` refuses what `validate` refuses without `--risk-policy`: a bad `risk` block. It does not
-read a policy.
+refuse a bad policy: with the gate on, that is judged per request ([failure modes](#turning-the-gate-on)).
 
 In code, `homelabnext.broker.risk.evaluate_action(manifest, policy, action, GateContext(...))`
 returns the engine's decision record for one action of a validated manifest. The context names the
@@ -668,7 +760,7 @@ The workflow decision table, `workflows/broker.manifest.json`:
 | `agent.job.submit` | write | 1 | 0 | 1 | 0 | 2 | `auto` | `auto` | `needs_approval` | a queued job can be cancelled; what the agent then does is judged action by action |
 | `case.open` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a case can be closed; exempt class `case_open` |
 | `notify.page` | write | 1 | 0 | 0 | 2 | 3 | `auto_notify` | `auto` | `auto` | it reaches the phone; the policy overrides: a page is its own notice |
-| `notify.post` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `needs_approval` | a message, not a page: no class, so the switch holds it |
+| `notify.post` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a message to the operator: exempt class `notify`, so paging keeps working |
 | `dns.block-domains` | execute | 1 | 3 | 2 | 1 | 7 | `needs_approval` | `needs_approval` | `needs_approval` | the resolver serves the fleet |
 | `host.isolate` | privileged | 1 | 1 | 2 | 1 | 5 | `auto_notify` | `needs_approval` | `needs_approval` | never automatic: the override and the `privileged` floor |
 
@@ -680,7 +772,7 @@ system, so the switch does not raise it; `requires_approval` still holds):
 | `memory.write` | write | 1 | 0 | 0 | 0 | 1 | `auto` | `auto` | `auto` | the agent's own note |
 | `finding.write` | write | 1 | 0 | 0 | 0 | 1 | `auto` | `auto` | `auto` | the agent's own finding |
 | `proposal.file` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | lands in the inbox the operator reads |
-| `approval.test` | write | 0 | 0 | 0 | 0 | 0 | `auto` | `needs_approval` | `needs_approval` | a drill marker that changes nothing; held by `requires_approval` |
+| `approval.test` | write | 1 | 0 | 0 | 0 | 1 | `auto` | `needs_approval` | `needs_approval` | a drill marker, easily removed; held by `requires_approval` |
 | `vault.gate` | write | 1 | 0 | 1 | 2 | 4 | `auto_notify` | `needs_approval` | `needs_approval` | asks for the operator's attention and decision; held by `requires_approval` |
 
 The walkthrough's read and restart actions, `examples/broker/manifest.yml`:

@@ -25,6 +25,7 @@ from . import (
     modified_text_digest,
     modified_text_problem,
 )
+from . import gate as _gate
 from . import lanes as _lanes
 from .common import (
     CALL_RATE_EXCEEDED,
@@ -66,7 +67,11 @@ class _RequestsMixin:
                 request_id=request["request_id"],
                 request_digest=request["digest"],
             )
-            raise Denied(f"{command!r} needs approval: submit it", reason="approval-required")
+            judged = _gate.CURRENT.get()
+            why = ""
+            if judged is not None and judged[1]["enforced"]:
+                why = f" (risk gate: {judged[1]['tier']}, score {judged[1]['score']})"
+            raise Denied(f"{command!r} needs approval{why}: submit it", reason="approval-required")
         return self._run_audited(caller, act, request, args, "call")
 
     def submit(self, caller, command, args, *, target: str | None = None):
@@ -89,6 +94,8 @@ class _RequestsMixin:
             "verdict": decision["verdict"],
             "decision_reason": decision["reason"],
         }
+        if decision.get("gate_held"):  # the manifest would let it run: only this says it waits
+            record["gate_held"] = True
         with self._submit_lock:
             if len(self._pending_of(request["actor"])) >= self.pending_per_actor:
                 self._audit(
@@ -251,6 +258,7 @@ class _RequestsMixin:
         }
 
     def run(self, caller, request_id):
+        _gate.CURRENT.set(None)
         rec = self._owned(caller, request_id, "run")
         req = rec["request"]
         extra = {"request_id": request_id, "request_digest": req["digest"]}
@@ -266,13 +274,44 @@ class _RequestsMixin:
         # decide without consuming: the approval is consumed only once this run holds the
         # request's claim, so a refusal on the way (arguments, a lost claim) never burns it
         enforce = view.get("mode", "enforce") == "enforce"
-        decision = decide(
-            dict(view, mode="shadow") if enforce else view,
+        held = rec["verdict"] == "needs-approval"
+
+        def judge_again(required):
+            return decide(
+                dict(view, mode="shadow") if enforce else view,
+                req,
+                approval,
+                now=now,
+                store=self.approvals,
+                approval_required=required,
+            )
+
+        # a request the gate stored as waiting keeps waiting, whatever the gate says today
+        decision = judge_again(True if rec.get("gate_held") else None)
+        # judged again under today's policy (ADR-0054 decision 12): what is operator_only now
+        # is refused whatever was approved
+        judged = self._judge(
             req,
-            approval,
-            now=now,
-            store=self.approvals,
+            decision,
+            runs=enforce,
+            held=held,
+            approved=decision["reason"] == "approved",
         )
+        if judged is not None and judged.enforced and enforce:
+            if judged.refuse:
+                self._audit(
+                    caller,
+                    req["action"],
+                    "run",
+                    "denied",
+                    reason=judged.refuse,
+                    args=req["params"],
+                    spec=act.spec if act else None,
+                    **extra,
+                )
+                raise Denied(judged.message(req["action"]), reason=judged.refuse)
+            if not held and judged.approval_required is not None:
+                decision = judge_again(judged.approval_required)
         if not enforce:
             return self._shadow(caller, act, req, decision, "run")
         if decision["verdict"] != "allow":
