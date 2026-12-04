@@ -7,9 +7,9 @@
 #   owner: platform
 #   trigger: [role:wazuh]
 #   inputs: "ALERT_FILE API_KEY HOOK_URL (the integration daemon's arguments); hnx-alert.json (source, tlp, detections) and hnx-alert.auth (the Authorization header value) beside the script"
-#   outputs: one CloudEvents JSON POST to HOOK_URL; undelivered events in the outbox directory; a line on stderr per outcome
+#   outputs: one CloudEvents JSON POST to HOOK_URL; undelivered events in the outbox directory; a line per outcome (sent, held, dropped, evicted; the event id, never the payload) in logs/integrations.log and on stderr
 #   exit:
-#     "0": delivered, held for the next run, or refused as permanent (the reason on stderr)
+#     "0": delivered, held for the next run, or refused as permanent (the reason in the log)
 #     "2": usage error or an unreadable alert
 """The alert webhook of the wazuh module (modules/wazuh/README.md, "The alert webhook").
 
@@ -20,6 +20,7 @@ event id is ``evt-`` and the first 32 hex digits of the SHA-256 of the JSON arra
 answers *duplicate*.  The credential is read from ``hnx-alert.auth`` and goes only in the
 Authorization header; the TLP label is the SIEM source's declaration (``hnx-alert.json``), never
 the event's.  Redirects are never followed (a POST resent as a GET would read as delivered).
+TLS is always verified, against the trust store the entry script names in ``SSL_CERT_FILE``.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -40,6 +42,7 @@ SCHEMA = "https://schemas.example.internal/homelabnext/events/alert.created/1.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.environ.get("HNX_ALERT_OUTBOX", "/var/ossec/logs/hnx-alert-outbox")
 OUTBOX_MAX = 500
+LOG = os.environ.get("HNX_ALERT_LOG", "/var/ossec/logs/integrations.log")
 RETRY = {
     408,
     425,
@@ -160,8 +163,23 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def post(url: str, auth: str, event: dict, timeout: float = 10.0) -> str:
-    """'sent', 'held' (retry later) or 'dropped' (permanent), never raises on a refusal."""
+def _log(event_id: str, outcome: str) -> bool:
+    """One line per outcome, the event id only (never the payload or the credential), on stderr and
+    appended to LOG (the daemon discards stderr).  True when LOG took it."""
+    stamp = datetime.now(_UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    line = f"{stamp} custom-hnx-alert: {event_id} {outcome}"
+    print(line, file=sys.stderr)
+    try:
+        fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        return False
+    return True
+
+
+def _attempt(url: str, auth: str, event: dict, timeout: float) -> tuple[str, str]:
+    """(outcome, why): one POST, never raises on a refusal."""
     req = urllib.request.Request(
         url,
         data=json.dumps(event, sort_keys=True).encode(),
@@ -175,19 +193,43 @@ def post(url: str, auth: str, event: dict, timeout: float = 10.0) -> str:
     opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
     try:
         with opener.open(req, timeout=timeout) as resp:
-            return "sent" if resp.status in (200, 201, 202, 204) else "held"
+            if resp.status in (200, 201, 202, 204):
+                return "sent", ""
+            return "held", f"HTTP {resp.status}"
     except urllib.error.HTTPError as exc:
         if exc.code in RETRY or exc.code >= 500 or 300 <= exc.code < 400:
-            return "held"
-        return "dropped"
-    except (urllib.error.URLError, OSError, TimeoutError):
-        return "held"
+            return "held", f"HTTP {exc.code}"
+        return "dropped", f"HTTP {exc.code}"
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            return "held", "TLS certificate verification failed"
+        return "held", type(reason).__name__
+
+
+def deliver(url: str, auth: str, event: dict, timeout: float = 10.0) -> tuple[str, bool]:
+    """Post one event and log what became of it: (outcome, whether the log file took the line)."""
+    outcome, why = _attempt(url, auth, event, timeout)
+    return outcome, _log(event["id"], f"{outcome} ({why})" if why else outcome)
+
+
+def post(url: str, auth: str, event: dict, timeout: float = 10.0) -> str:
+    """'sent', 'held' (retry later) or 'dropped' (permanent)."""
+    return deliver(url, auth, event, timeout)[0]
+
+
+def _oldest_first() -> list[str]:
+    """The outbox's events by age (the file's modification time); the names are hashes."""
+    with os.scandir(OUTBOX) as entries:
+        held = [(e.stat().st_mtime_ns, e.name) for e in entries if e.name.endswith(".json")]
+    return [name for _mtime, name in sorted(held)]
 
 
 def _spool(event: dict) -> None:
     os.makedirs(OUTBOX, mode=0o750, exist_ok=True)
-    held = sorted(os.listdir(OUTBOX))
+    held = _oldest_first()
     for old in held[: max(0, len(held) - OUTBOX_MAX + 1)]:  # bounded: the oldest give way
+        _log(old.removesuffix(".json"), "evicted")
         os.unlink(os.path.join(OUTBOX, old))
     path = os.path.join(OUTBOX, event["id"] + ".json")
     _write_private(path + ".tmp", event)
@@ -207,15 +249,15 @@ def _publish(tmp: str, final: str) -> None:
 def flush(url: str, auth: str) -> None:
     if not os.path.isdir(OUTBOX):
         return
-    for name in sorted(os.listdir(OUTBOX)):
-        if not name.endswith(".json"):
-            continue
+    for name in _oldest_first():
         path = os.path.join(OUTBOX, name)
         with open(path, encoding="utf-8") as fh:
             event = json.load(fh)
-        outcome = post(url, auth, event)
+        outcome, logged = deliver(url, auth, event)
         if outcome == "held":
             return  # the forwarder is unreachable: keep order, try again next run
+        if outcome == "dropped" and not logged:
+            continue  # a refused event never leaves the outbox without a record
         os.unlink(path)
 
 
@@ -240,10 +282,9 @@ def main(argv: list[str]) -> int:
         return 2
     event = build(alert, cfg)
     flush(url, auth)
-    outcome = post(url, auth, event)
-    if outcome == "held":
+    outcome, logged = deliver(url, auth, event)
+    if outcome == "held" or (outcome == "dropped" and not logged):
         _spool(event)
-    print(f"hnx-alert: {event['id']} {outcome}", file=sys.stderr)
     return 0
 
 

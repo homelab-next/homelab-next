@@ -204,6 +204,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -441,6 +446,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -678,6 +688,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -914,6 +929,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -1150,6 +1170,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -1386,6 +1411,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -1626,6 +1656,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
