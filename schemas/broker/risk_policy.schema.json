@@ -111,6 +111,10 @@
       "required": ["max_unapproved_per_action_per_hour", "actions"],
       "additionalProperties": false
     },
+    "require_declarations": {
+      "type": "boolean",
+      "description": "True: hnx broker validate --risk-policy refuses (instead of warning about) an action that runs a handler and declares no risk. Absent: false."
+    },
     "lockdown_exempt": {
       "type": "array",
       "items": { "$ref": "#/$defs/action" },

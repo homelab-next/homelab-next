@@ -30,11 +30,17 @@ The order of judgement, in :func:`evaluate`:
 In a ``shadow`` policy the decision is the same, flagged ``shadow``, and it never blocks.
 
 :func:`evaluate` is pure: no clock, no files.  The caller supplies the count of recent unapproved
-runs and the state of the emergency switch.  No broker calls it yet.
+runs and the state of the emergency switch.
+
+A broker manifest declares the attributes beside each action (``risk``, manifest 1.10):
+:func:`evaluate_action` judges one of its actions, and :func:`manifest_problems` and
+:func:`risk_findings` are what ``hnx broker validate`` says about those declarations.  No broker
+enforces any of it yet.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -44,6 +50,7 @@ from typing import Any
 from homelabnext._yaml import load_unique
 from homelabnext.grants import TIER_RANK
 
+from .lanes import LANE_HANDLER
 from .validation import named_errors
 
 #: each attribute and what its values 0 to 3 mean
@@ -82,6 +89,16 @@ _AUTO, _NOTIFY, _APPROVE, _OPERATOR = range(4)
 _BANDS = {"auto": _AUTO, "notify": _NOTIFY, "approve": _APPROVE, "operator": _OPERATOR}
 #: a score this high needs the operator's approval whatever an override says
 APPROVAL_SCORE = 6
+#: ``risk.class`` -> the action names that may carry it (paging and case opening, ADR-0054
+#: decision 9)
+EXEMPT_CLASSES: Mapping[str, re.Pattern[str]] = MappingProxyType(
+    {
+        "notify": re.compile(r"notify(\.[a-z0-9-]+)+"),
+        "case_open": re.compile(r"case\.open(-[a-z0-9-]+)?"),
+    }
+)
+#: the broker tiers that run something with effect: never exempt from the emergency switch
+_EXECUTING_TIERS = ("execute", "privileged")
 
 
 class PolicyError(ValueError):
@@ -114,6 +131,7 @@ class Policy:
     rate_default: int
     rate_actions: Mapping[str, int]
     lockdown_exempt: frozenset[str]
+    require_declarations: bool = False
 
 
 @dataclass(frozen=True)
@@ -195,6 +213,7 @@ def parse_policy(doc: Any) -> Policy:
         rate_default=doc["rate"]["max_unapproved_per_action_per_hour"],
         rate_actions=MappingProxyType(dict(doc["rate"]["actions"])),
         lockdown_exempt=frozenset(doc["lockdown_exempt"]),
+        require_declarations=doc.get("require_declarations", False),
     )
 
 
@@ -236,7 +255,7 @@ def _declaration_problem(declared: Any) -> str | None:
         return "the action declares no risk"
     if not isinstance(declared, Mapping):
         return "the declaration is not a mapping"
-    if unknown := sorted(set(declared) - set(ATTRIBUTES) - {"relaxable"}):
+    if unknown := sorted(set(declared) - set(ATTRIBUTES) - {"relaxable", "class"}):
         return f"unknown field {unknown[0]}"
     for name in ATTRIBUTES:
         value = declared.get(name)
@@ -244,6 +263,8 @@ def _declaration_problem(declared: Any) -> str | None:
             return f"{name} must be a whole number from 0 to 3"
     if type(declared.get("relaxable", False)) is not bool:
         return "relaxable must be true or false"
+    if "class" in declared and declared["class"] not in tuple(EXEMPT_CLASSES):
+        return f"class must be one of {', '.join(EXEMPT_CLASSES)}"
     return None
 
 
@@ -261,8 +282,9 @@ def evaluate(
 ) -> RiskDecision:
     """The gate's decision for ``action``.
 
-    ``declared`` is its four attributes (and optionally ``relaxable``), or None when it declares
-    none.  ``recent_unapproved`` counts this action's unapproved runs in the last hour.
+    ``declared`` is its four attributes (and optionally ``relaxable`` and ``class``), or None
+    when it declares none.  ``class`` changes nothing here: which actions the emergency switch
+    leaves running is the policy's ``lockdown_exempt``.  ``recent_unapproved`` counts this action's unapproved runs in the last hour.
     ``lockdown`` is the emergency switch: anything but False, including None for a state that
     cannot be read, counts as on.  ``lane_write`` marks a built-in lane write, which changes no
     live system.  ``broker_tier`` and ``requires_approval`` are the manifest's own.
@@ -337,7 +359,7 @@ def evaluate(
         )
     # reversibility 0 is read only: the switch holds what changes something
     if lockdown is not False and declared["reversibility"] and not lane_write:
-        if action in policy.lockdown_exempt and broker_tier not in ("execute", "privileged"):
+        if action in policy.lockdown_exempt and broker_tier not in _EXECUTING_TIERS:
             reasons.append("lockdown: exempt, not raised")
         else:
             floors.append((_APPROVE, "lockdown is needs_approval"))
@@ -363,3 +385,143 @@ def evaluate(
         rate_limit_hit=rate_hit,
         shadow=policy.shadow,
     )
+
+
+# ---------------------------------------------------------------- the broker manifest's actions
+@dataclass(frozen=True)
+class GateContext:
+    """The run-time facts of one request.  The two the gate cannot work out have no default."""
+
+    #: this action's unapproved runs in the last hour
+    recent_unapproved: int
+    #: the emergency switch; None: its state cannot be read, which counts as on
+    lockdown: bool | None
+    #: the ``svc:`` the request is about
+    target: str | None = None
+
+
+def evaluate_action(
+    manifest: Mapping[str, Any],
+    policy: Policy | str | Path,
+    action_name: str,
+    context: GateContext,
+) -> RiskDecision:
+    """The gate's decision for ``action_name`` as ``manifest`` declares it, under ``policy`` (a
+    :class:`Policy` or the path of a policy file).
+
+    ``manifest`` is one :func:`homelabnext.broker.service.validate_manifest` accepted.  An action
+    it does not list (or lists twice) is ``operator_only`` and blocks even under a shadow policy:
+    the manifest's default deny does not depend on the gate.  A listed action without ``risk`` is
+    :func:`evaluate`'s undeclared case.  Who may ask is not judged here (:func:`~homelabnext.broker.decide`).
+    """
+    if not isinstance(policy, Policy):
+        policy = load_policy(Path(policy))
+    found = [a for a in manifest.get("actions", []) if a.get("action") == action_name]
+    if len(found) != 1:
+        why = "lists the action more than once" if found else "does not list the action"
+        return RiskDecision(
+            action=action_name,
+            score=None,
+            computed_tier=TIERS[_OPERATOR],
+            tier=TIERS[_OPERATOR],
+            reasons=(f"default-deny: the manifest {why}",),
+        )
+    entry = found[0]
+    return evaluate(
+        policy,
+        action_name,
+        entry.get("risk"),
+        recent_unapproved=context.recent_unapproved,
+        lockdown=context.lockdown,
+        target=context.target,
+        lane_write=entry.get("handler") == LANE_HANDLER and entry.get("tier") == "write",
+        broker_tier=entry.get("tier"),
+        requires_approval=entry.get("requires_approval", True) is not False,
+    )
+
+
+def manifest_problems(manifest: Mapping[str, Any]) -> list[str]:
+    """What is wrong with the ``risk`` blocks of a schema-valid manifest: a value the engine would
+    not read (the schema takes ``1.0`` for an integer), or a class on an action that is not a
+    paging or case-opening one."""
+    problems = []
+    for entry in manifest.get("actions", []):
+        if "risk" not in entry:
+            continue
+        name, declared = entry["action"], entry["risk"]
+        if why := _declaration_problem(declared):
+            problems.append(f"{name}: risk: {why}")
+            continue
+        kind = declared.get("class")
+        if kind is None:
+            continue
+        if entry["tier"] in _EXECUTING_TIERS:
+            problems.append(f"{name}: risk: class {kind} is never given to tier {entry['tier']}")
+        elif not EXEMPT_CLASSES[kind].fullmatch(name):
+            what = "a notify.* action" if kind == "notify" else "case.open or case.open-*"
+            problems.append(f"{name}: risk: class {kind} is only for {what}")
+    return problems
+
+
+def _runs_something(entry: Mapping[str, Any]) -> bool:
+    """True for an action that runs a handler program, or whose tier says it executes."""
+    return entry["handler"] != LANE_HANDLER or entry["tier"] in _EXECUTING_TIERS
+
+
+def risk_findings(
+    manifest: Mapping[str, Any], policy: Policy | None = None
+) -> tuple[list[str], list[str]]:
+    """(problems, warnings) about what a schema-valid manifest leaves undeclared, and with
+    ``policy``, about the two read together.
+
+    Warned: an action that runs something and declares no ``risk``.  With ``policy`` that warning
+    is a problem when it says ``require_declarations``, and for an action granted to a profile it
+    applies to while its mode is ``enforce``; an ``execute`` or ``privileged`` action in its
+    ``lockdown_exempt`` is a problem; an exempted action declared without a ``class`` is warned.
+    """
+    problems: list[str] = []
+    warnings: list[str] = []
+    gated: set[str] = set()
+    if policy is not None and not policy.shadow:
+        for grant in manifest.get("grants", []):
+            if grant["profile"] in policy.applies_to:
+                gated.update(grant["actions"])
+    for entry in manifest.get("actions", []):
+        name = entry["action"]
+        undeclared = "risk" not in entry
+        if undeclared and name in gated:
+            problems.append(f"{name}: declares no risk and the enforcing gate applies to a caller")
+        elif undeclared and _runs_something(entry):
+            required = policy is not None and policy.require_declarations
+            (problems if required else warnings).append(
+                f"{name}: runs something and declares no risk (the gate treats it as the highest "
+                "tier)"
+            )
+        if policy is None or name not in policy.lockdown_exempt:
+            continue
+        if entry["tier"] in _EXECUTING_TIERS:
+            problems.append(f"{name}: tier {entry['tier']} is never in lockdown_exempt")
+        elif not undeclared and "class" not in entry["risk"]:
+            warnings.append(f"{name}: in the policy's lockdown_exempt but declares no risk class")
+    return problems, warnings
+
+
+def declaration_widenings(
+    mine: Mapping[str, Any] | None, theirs: Mapping[str, Any] | None
+) -> list[str]:
+    """How a served action's ``risk`` is less strict than a decision table's (``theirs``): a lower
+    attribute, ``relaxable`` or a ``class`` the table does not give.  No served ``risk`` is the
+    strictest there is."""
+    if mine is None:
+        return []
+    table = theirs or {}
+    out = [
+        f"{name} {mine[name]} is below {table[name]}"
+        for name in ATTRIBUTES
+        if name in table and mine[name] < table[name]
+    ]
+    if mine.get("relaxable", False) and not table.get("relaxable", False):
+        out.append("relaxable")
+    if "class" in mine and mine["class"] != table.get("class"):
+        out.append(f"class {mine['class']}")
+    return out

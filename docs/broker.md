@@ -1,6 +1,6 @@
 ---
-summary: 'The broker service: named actions decided allow, deny or needs-approval, lanes, exec handlers, approvals, state, Code Mode tokens, running it and its MCP tools.'
-summary_of: outline:sha256:788050a12e2e8bfa
+summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, risk declarations, running it, MCP tools.'
+summary_of: outline:sha256:f7b8ddc127389c08
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -561,12 +561,13 @@ extended suite `broker-tokens` (`hnx conform run broker-tokens --target broker-r
 whose fourteen mutants are each caught by their own check alone. Unit tests:
 `tests/broker/test_broker_codemode_tokens.py`.
 
-## Risk gate (engine only)
+## Risk gate (not enforced yet)
 
 ADR-0054 (the risk gate) has the broker score each automated action before it runs. What exists today is
-the **engine and the policy file**: `homelabnext/broker/risk.py` and
-`schemas/broker/risk_policy` (a draft). No broker calls it yet: manifests declare no risk, nothing
-is held or refused because of it, and the audit trail records nothing about it.
+the **engine**, the **policy file** and the **declarations in the manifest**:
+`homelabnext/broker/risk.py`, `schemas/broker/risk_policy` (a draft) and an action's `risk`
+(manifest 1.10). No running broker judges a request with them yet: nothing is held, run or refused
+because of a score, and the audit trail records nothing about it.
 
 An action declares four attributes, each 0 to 3, for the worst it can do with any params:
 `reversibility`, `blast_radius`, `sensitivity` and `reach`. The score is their weighted sum.
@@ -601,6 +602,94 @@ hnx broker gate eval --policy examples/broker/risk/policy.yml \
 `--attributes R B S X` gives the four numbers by hand; `--target`, `--recent`, `--lockdown` and
 `--lane-write` set the run-time facts; `--json` prints the record. It exits 0 whatever the tier,
 and 2 for a policy or input it cannot use.
+
+### Risk attributes in the manifest
+
+Manifest 1.10 lets an action say how risky it is:
+
+```yaml
+- action: notify.page
+  tier: write
+  handler: handlers/notify-page.sh
+  requires_approval: false
+  risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 2, class: notify}
+```
+
+| Key | Values | Meaning |
+|---|---|---|
+| `reversibility` | 0-3 | read only; easily undone; undone with effort; irreversible |
+| `blast_radius` | 0-3 | one container; one guest; several guests; the fleet or a hypervisor |
+| `sensitivity` | 0-3 | logs only; app config; accounts, firewall, secrets; the lake, backups, GPU cards |
+| `reach` | 0-3 | the lab only; a service the operator uses; the operator's phone or alerts; outside the lab |
+| `relaxable` | boolean, default false | an enforcing gate may let this `requires_approval` action run when it scores low |
+| `class` | `notify` or `case_open`, optional | a paging or case-opening action |
+
+A `risk` block has all four attributes or is refused. The block itself is optional, so an older
+manifest stays valid; a broker older than manifest 1.10 cannot load one that has it, so upgrade the
+broker before the manifest. Describe the worst the action can do with any params its handler
+accepts.
+
+`class` is a statement about the action, not the exemption: which actions the emergency switch
+leaves running is the policy's `lockdown_exempt` (the engine does not read `class`).
+
+`hnx broker validate MANIFEST [--risk-policy POLICY]`:
+
+| Finding | Result |
+|---|---|
+| a value that is not a whole number from 0 to 3, a missing attribute, an unknown key or class | refused |
+| `class` on an `execute` or `privileged` action; `notify` on a name outside `notify.*`; `case_open` on a name other than `case.open` or `case.open-*` | refused |
+| an action that runs a handler program (or is `execute`/`privileged`) with no `risk` | warned on stderr (`warnings` in `--json`); the gate treats it as the highest tier |
+| the same, under a policy with `require_declarations: true` | refused |
+| an action granted to a profile the policy applies to, with no `risk`, under `mode: enforce` | refused |
+| an `execute` or `privileged` action in the policy's `lockdown_exempt` | refused |
+| an action in `lockdown_exempt` declared with `risk` but no `class` | warned |
+| with `--decision-table`: an attribute below the table's, or `relaxable` or a `class` the table does not give | refused |
+
+`serve` refuses what `validate` refuses without `--risk-policy`: a bad `risk` block. It does not
+read a policy.
+
+In code, `homelabnext.broker.risk.evaluate_action(manifest, policy, action, GateContext(...))`
+returns the engine's decision record for one action of a validated manifest. The context names the
+recent unapproved runs and the emergency switch's state (`None`, unreadable, counts as on). An
+action the manifest does not list is `operator_only` and blocks even under a shadow policy. It does
+not judge who may ask.
+
+### The repository's own actions
+
+The scores are **illustrative**. A site declares its own in its manifest and owns its own policy;
+only the operator merges a change to either. Tiers are under `examples/broker/risk/policy.yml`.
+R, B, S, X are reversibility, blast radius, sensitivity and reach. "Locked" is the tier with the
+emergency switch on.
+
+The workflow decision table, `workflows/broker.manifest.json`:
+
+| Action | Tier | R | B | S | X | Score | By score | Final | Locked | Why |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `agent.job.submit` | write | 1 | 0 | 1 | 0 | 2 | `auto` | `auto` | `needs_approval` | a queued job can be cancelled; what the agent then does is judged action by action |
+| `case.open` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a case can be closed; exempt class `case_open` |
+| `notify.page` | write | 1 | 0 | 0 | 2 | 3 | `auto_notify` | `auto` | `auto` | it reaches the phone; the policy overrides: a page is its own notice |
+| `notify.post` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `needs_approval` | a message, not a page: no class, so the switch holds it |
+| `dns.block-domains` | execute | 1 | 3 | 2 | 1 | 7 | `needs_approval` | `needs_approval` | `needs_approval` | the resolver serves the fleet |
+| `host.isolate` | privileged | 1 | 1 | 2 | 1 | 5 | `auto_notify` | `needs_approval` | `needs_approval` | never automatic: the override and the `privileged` floor |
+
+The built-in lane writes, `examples/broker/risk/manifest.lanes.yml` (a lane write changes no live
+system, so the switch does not raise it; `requires_approval` still holds):
+
+| Action | Tier | R | B | S | X | Score | By score | Final | Locked | Why |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `memory.write` | write | 1 | 0 | 0 | 0 | 1 | `auto` | `auto` | `auto` | the agent's own note |
+| `finding.write` | write | 1 | 0 | 0 | 0 | 1 | `auto` | `auto` | `auto` | the agent's own finding |
+| `proposal.file` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | lands in the inbox the operator reads |
+| `approval.test` | write | 0 | 0 | 0 | 0 | 0 | `auto` | `needs_approval` | `needs_approval` | a drill marker that changes nothing; held by `requires_approval` |
+| `vault.gate` | write | 1 | 0 | 1 | 2 | 4 | `auto_notify` | `needs_approval` | `needs_approval` | asks for the operator's attention and decision; held by `requires_approval` |
+
+The walkthrough's read and restart actions, `examples/broker/manifest.yml`:
+
+| Action | Tier | R | B | S | X | Score | By score | Final | Locked | Why |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `service.status`, `dns.lookup` | read | 0 | 0 | 0 | 0 | 0 | `auto` | `auto` | `auto` | read only |
+| `dhcp.leases`, `hypervisor.guests` | read | 0 | 0 | 1 | 0 | 1 | `auto` | `auto` | `auto` | read only, shows how the site is laid out |
+| `service.restart` | execute | 1 | 1 | 1 | 1 | 4 | `auto_notify` | `needs_approval` | `needs_approval` | not `relaxable`, so `requires_approval` holds it |
 
 ## Running the service
 

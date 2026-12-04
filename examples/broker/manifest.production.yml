@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Example production broker manifest (schemas/broker/manifest 1.6): the walkthrough's actions, with
+# Example production broker manifest (schemas/broker/manifest 1.10): the walkthrough's actions, with
 # callers authenticated on the socket instead of asserted.  Deploying it: docs/broker.md.
 #   hnx broker validate examples/broker/manifest.production.yml
 #   hnx broker serve --manifest examples/broker/manifest.production.yml \
@@ -57,12 +57,19 @@ lanes:
     per_actor: false
     max_bytes: 65536
     note_types: [proposal]
+# risk: what each action's worst case is (ADR-0054; docs/broker.md "Risk attributes in the
+# manifest"); no broker enforces it yet
 actions:
-  - {action: memory.write, tier: write, handler: builtin/lane, lane: memory, requires_approval: false}
-  - {action: finding.write, tier: write, handler: builtin/lane, lane: findings, requires_approval: false}
-  - {action: proposal.file, tier: write, handler: builtin/lane, lane: proposals, requires_approval: false}
-  - {action: service.status, tier: read, handler: handlers/service-status.sh, requires_approval: false}
-  - {action: service.restart, tier: execute, handler: handlers/service-restart.sh, requires_approval: true}
+  - {action: memory.write, tier: write, handler: builtin/lane, lane: memory, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: finding.write, tier: write, handler: builtin/lane, lane: findings, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: proposal.file, tier: write, handler: builtin/lane, lane: proposals, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 1}}
+  - {action: service.status, tier: read, handler: handlers/service-status.sh, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: service.restart, tier: execute, handler: handlers/service-restart.sh, requires_approval: true,
+     risk: {reversibility: 1, blast_radius: 1, sensitivity: 1, reach: 1}}
   # dns.lookup, dhcp.leases and hypervisor.guests (manifest.yml) are stand-ins answering fixed
   # fictional data, so a production manifest does not carry them
 grants:

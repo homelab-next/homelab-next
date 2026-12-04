@@ -5,6 +5,9 @@
 #     --declarations examples/broker/risk/declarations.yml firewall.block-ip
 policy_id: example-response
 mode: shadow                # shadow | enforce
+# true: `hnx broker validate --risk-policy` refuses, not warns, an action that runs a handler and
+# declares no risk
+require_declarations: false
 applies_to: [profile:workflow-agents]
 weights: {reversibility: 1, blast_radius: 1, sensitivity: 1, reach: 1}
 # score 0-2 auto, 3-5 auto and notify, 6-8 needs approval, 9 or more operator only
