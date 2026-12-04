@@ -45,6 +45,11 @@ Manifest 1.8 adds `operators` (`[{uid | user}]`, empty by default): the peers th
 operator's read-only `agents` (the agent keys the broker serves, for the deploy's census); no peer
 is an operator unless listed, root included, and a peer is listed once across all five roles.
 Audit 1.4 adds the operation `agents`.
+Manifest 1.10 adds an action's optional `risk` (ADR-0054): `reversibility`, `blast_radius`,
+`sensitivity` and `reach`, each 0 to 3 and all four required, plus `relaxable` and `class`
+(`notify` or `case_open`). A 1.9 manifest stays valid. A manifest that has a `risk` block cannot
+be loaded by a broker older than 1.10. No broker acts on it yet; see `docs/broker.md`, "Risk
+attributes in the manifest".
 Audit 1.3 adds the operations `token-issue`, `token-pause` and `token-spend` and `token_id` and
 `execution_id`,
 carried by every record of a call made with a token (`docs/broker.md`, "Code Mode capability

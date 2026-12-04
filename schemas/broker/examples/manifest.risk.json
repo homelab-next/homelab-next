@@ -1,0 +1,95 @@
+{
+  "actions": [
+    {
+      "action": "service.status",
+      "handler": "handlers/service-status.sh",
+      "requires_approval": false,
+      "risk": {
+        "blast_radius": 0,
+        "reach": 0,
+        "reversibility": 0,
+        "sensitivity": 0
+      },
+      "tier": "read"
+    },
+    {
+      "action": "records.annotate",
+      "handler": "handlers/records-annotate.sh",
+      "requires_approval": false,
+      "risk": {
+        "blast_radius": 0,
+        "reach": 1,
+        "reversibility": 1,
+        "sensitivity": 0
+      },
+      "tier": "write"
+    },
+    {
+      "action": "service.restart",
+      "handler": "handlers/service-restart.sh",
+      "requires_approval": true,
+      "risk": {
+        "blast_radius": 1,
+        "reach": 1,
+        "relaxable": true,
+        "reversibility": 1,
+        "sensitivity": 1
+      },
+      "tier": "execute"
+    },
+    {
+      "action": "host.reboot",
+      "handler": "handlers/host-reboot.sh",
+      "requires_approval": true,
+      "risk": {
+        "blast_radius": 1,
+        "reach": 1,
+        "reversibility": 2,
+        "sensitivity": 2
+      },
+      "tier": "privileged"
+    },
+    {
+      "action": "notify.page",
+      "handler": "handlers/notify-page.sh",
+      "requires_approval": false,
+      "risk": {
+        "blast_radius": 0,
+        "class": "notify",
+        "reach": 2,
+        "reversibility": 1,
+        "sensitivity": 0
+      },
+      "tier": "write"
+    }
+  ],
+  "approval_ttl_s": 900,
+  "approvers": [
+    {
+      "issuer": "sso",
+      "kind": "human",
+      "subject": "approver-one"
+    }
+  ],
+  "default": "deny",
+  "grants": [
+    {
+      "actions": [
+        "service.status"
+      ],
+      "max_tier": "read",
+      "profile": "profile:reader"
+    },
+    {
+      "actions": [
+        "service.status",
+        "records.annotate",
+        "service.restart"
+      ],
+      "max_tier": "execute",
+      "profile": "profile:operator"
+    }
+  ],
+  "manifest_id": "example-broker-risk",
+  "mode": "enforce"
+}

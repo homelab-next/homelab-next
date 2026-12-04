@@ -145,6 +145,7 @@ from . import (
 from . import execute as _exec
 from . import isolated as _isolated
 from . import lanes as _lanes
+from . import risk as _risk
 from .approvals import _ApprovalsMixin, check_approvals_url
 from .codemode_tokens import _CodemodeTokensMixin
 from .common import (
@@ -384,13 +385,15 @@ def validate_manifest(
     (:func:`homelabnext.broker.check_manifest_handlers`, lane actions excluded); every lane action
     names a declared lane with ``handler: builtin/lane`` at tier ``write``; lane configuration;
     no action is in the operator's ``memory.*`` namespace (:func:`memory_admin_action`) and no
-    handler names ``homelabnext.memory_admin``.
+    handler names ``homelabnext.memory_admin``; the actions' ``risk`` blocks
+    (:func:`homelabnext.broker.risk.manifest_problems`).
     """
     base = Path(base_dir)
     problems = [f"manifest: {e}" for e in schema_errors("broker", "manifest", manifest)]
     if problems:
         return [], problems
     problems += _control_problems("manifest", _manifest_names(manifest))
+    problems += _risk.manifest_problems(manifest)
     problems += [
         f"actions: {a['action']} is an operator memory tool, never a broker action (ADR-0037 "
         "decision 12: MemoryAdmin is run by an operator through hnx agent memory)"

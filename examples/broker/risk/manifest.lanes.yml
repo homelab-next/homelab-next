@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# A lane-only broker manifest (schemas/broker/manifest 1.10) with every action's risk declared:
+# the built-in lane writes a site without exec handlers runs, the approval drill and the proposal
+# gate included.  Scores are illustrative (ADR-0054; docs/broker.md "Risk attributes in the
+# manifest"): a site declares its own, and only the operator merges a change to them.
+#   hnx broker validate examples/broker/risk/manifest.lanes.yml \
+#     --risk-policy examples/broker/risk/policy.yml
+manifest_id: example-lane-broker
+default: deny
+mode: enforce
+approval_ttl_s: 900
+approvers:
+  - {issuer: sso, subject: operator-one, kind: human}
+lanes:
+  - {name: memory, kind: files, root: memory, filename_pattern: '^[a-z0-9][a-z0-9-]{0,62}\.md$', max_bytes: 65536}
+  - {name: findings, kind: files, root: findings, filename_pattern: '^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,60}\.md$', max_bytes: 262144}
+  - {name: proposals, kind: records-inbox, root: records, per_actor: false, max_bytes: 65536, note_types: [proposal]}
+  - {name: approval-tests, kind: files, root: approval-tests, filename_pattern: '^[a-z0-9][a-z0-9-]{0,62}\.md$', max_bytes: 1024}
+  - {name: vault-gate, kind: files, root: vault-gate, filename_pattern: '^vp-[0-9a-f]{16}-[0-9a-f]{8}\.md$', max_bytes: 65536}
+actions:
+  # the agent's own note: removable, nothing else reads it as an instruction to act
+  - {action: memory.write, tier: write, handler: builtin/lane, lane: memory, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: finding.write, tier: write, handler: builtin/lane, lane: findings, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  # reach 1: it lands in the records inbox the operator reads
+  - {action: proposal.file, tier: write, handler: builtin/lane, lane: proposals, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 1}}
+  # the approval drill writes only a marker and changes nothing: it scores 0, and still waits,
+  # because requires_approval without relaxable is a floor
+  - {action: approval.test, tier: write, handler: builtin/lane, lane: approval-tests, requires_approval: true,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 0, reach: 0}}
+  # a proposal waiting for a person: reach 2, it asks for the operator's attention; sensitivity 1,
+  # an approval is what a site's own bridge then acts on.  Not a notify class: it pages nobody
+  # by itself and the emergency switch never raises a lane write anyway
+  - {action: vault.gate, tier: write, handler: builtin/lane, lane: vault-gate, requires_approval: true,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 1, reach: 2}}
+grants:
+  - profile: profile:triage
+    actions: [memory.write, finding.write, proposal.file, approval.test]
+    max_tier: write
+  - profile: profile:vault
+    actions: [vault.gate]
+    max_tier: write

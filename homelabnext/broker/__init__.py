@@ -402,9 +402,12 @@ def decision_table_problems(
     served itself.  The served manifest may omit any of its actions (default deny) and add its
     own, but for each action both declare it keeps the table's tier and approval, and it grants
     a profile the table names no action the table does not grant it, nor at a higher tier.  It
-    may not admit agent approvers the table does not.  Empty: the served manifest enforces the
-    table.
+    may not admit agent approvers the table does not.  Its ``risk`` for such an action may not
+    score an attribute lower than the table's, nor add ``relaxable`` or a ``class`` the table does
+    not give (ADR-0054).  Empty: the served manifest enforces the table.
     """
+    from .risk import declaration_widenings
+
     problems: list[str] = []
     mine = {a["action"]: a for a in table.get("actions", [])}
     for a in served.get("actions", []):
@@ -415,6 +418,10 @@ def decision_table_problems(
             problems.append(f"{a['action']}: tier {a['tier']} != {table_name}'s {t['tier']}")
         if t["requires_approval"] and not a["requires_approval"]:
             problems.append(f"{a['action']}: {table_name} requires approval; this does not")
+        problems += [
+            f"{a['action']}: risk is less strict than {table_name}'s: {why}"
+            for why in declaration_widenings(a.get("risk"), t.get("risk"))
+        ]
     grants: dict[str, tuple[set[str], int]] = {}
     for g in table.get("grants", []):
         acts, rank = grants.get(g["profile"], (set(), -1))

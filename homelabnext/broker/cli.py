@@ -127,6 +127,12 @@ def _parser() -> argparse.ArgumentParser:
         "(e.g. workflows/broker.manifest.json): a tier, approval or grant it widens; repeatable",
     )
     v.add_argument(
+        "--risk-policy",
+        metavar="FILE",
+        help="also check the actions' risk declarations against this policy "
+        "(schemas/broker/risk_policy)",
+    )
+    v.add_argument(
         "--data-root",
         default=os.environ.get("HNX_BROKER_DATA_ROOT"),
         help="also show each lane directory's usage against its quota (warn at 80%%)",
@@ -330,17 +336,21 @@ def _validate(args) -> int:
     except _parse_errors() as exc:  # malformed YAML too: a usage error, never a traceback
         print(f"hnx broker validate: cannot read {path}: {exc}", file=sys.stderr)
         return 2
+    warnings: list[str] = []
     if not isinstance(manifest, dict):
         problems = [f"{path}: not a mapping"]
     else:
         _, problems = validate_manifest(manifest, path.parent)
         problems += _table_problems(manifest, args.decision_table)
+        more, warnings = _risk_problems(manifest, args.risk_policy)
+        problems += more
     rows = []
     if args.data_root and not problems:
         ledger = Path(args.state) / "lanes-ledger" if args.state else None
         rows = lane_usage(manifest, args.data_root, ledger=ledger)
     if args.json:
         doc = {"manifest": str(path), "ok": not problems, "problems": problems}
+        doc["warnings"] = warnings
         if args.data_root:
             doc["lane_usage"] = rows
         print(json.dumps(doc, indent=2))
@@ -351,7 +361,30 @@ def _validate(args) -> int:
         print(f"{path}: ok ({actions} actions, {len(manifest.get('lanes', []))} lanes)")
         for row in rows:
             print(_usage_line(row))
+    if not args.json:
+        for warning in warnings:
+            print(f"{path}: warning: {warning}", file=sys.stderr)
     return 1 if problems else 0
+
+
+def _risk_problems(manifest: dict, policy_file: str | None) -> tuple[list[str], list[str]]:
+    """:func:`homelabnext.broker.risk.risk_findings` for a schema-valid manifest; a policy that
+    does not load is a problem."""
+    from homelabnext.agent.schemas import schema_errors
+
+    from . import risk
+
+    problems: list[str] = []
+    policy = None
+    if policy_file:
+        try:
+            policy = risk.load_policy(Path(policy_file))
+        except risk.PolicyError as exc:
+            problems += [f"risk policy {policy_file}: {p}" for p in exc.problems]
+    if schema_errors("broker", "manifest", manifest):
+        return problems, []
+    more, warnings = risk.risk_findings(manifest, policy)
+    return problems + more, warnings
 
 
 def lane_usage(

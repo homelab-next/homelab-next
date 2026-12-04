@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Example broker manifest (schemas/broker/manifest 1.5): one agent profile with three write lanes,
+# Example broker manifest (schemas/broker/manifest 1.10): one agent profile with three write lanes,
 # a read-only status action, an approval-gated restart and three read-only lookups (a service's
 # name, a DHCP server's leases, a hypervisor node's guests).  Walkthrough: docs/broker.md.
 #   hnx broker validate examples/broker/manifest.yml
@@ -42,18 +42,28 @@ lanes:
     per_actor: false
     max_bytes: 65536
     note_types: [proposal]
+# risk: what each action's worst case is (ADR-0054; docs/broker.md "Risk attributes in the
+# manifest"); no broker enforces it yet
 actions:
-  - {action: memory.write, tier: write, handler: builtin/lane, lane: memory, requires_approval: false}
-  - {action: finding.write, tier: write, handler: builtin/lane, lane: findings, requires_approval: false}
-  - {action: proposal.file, tier: write, handler: builtin/lane, lane: proposals, requires_approval: false}
-  - {action: service.status, tier: read, handler: handlers/service-status.sh, requires_approval: false}
-  - {action: service.restart, tier: execute, handler: handlers/service-restart.sh, requires_approval: true}
+  - {action: memory.write, tier: write, handler: builtin/lane, lane: memory, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: finding.write, tier: write, handler: builtin/lane, lane: findings, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: proposal.file, tier: write, handler: builtin/lane, lane: proposals, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 1}}
+  - {action: service.status, tier: read, handler: handlers/service-status.sh, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: service.restart, tier: execute, handler: handlers/service-restart.sh, requires_approval: true,
+     risk: {reversibility: 1, blast_radius: 1, sensitivity: 1, reach: 1}}
   # read actions for a correlation (a name, its lease, the guest holding it): stand-in
   # handlers answering fixed fictional data, for the walkthrough and the Code Mode goldens only;
   # granted to profile:triage alone (the production example does not carry them)
-  - {action: dns.lookup, tier: read, handler: handlers/dns-lookup.sh, requires_approval: false}
-  - {action: dhcp.leases, tier: read, handler: handlers/dhcp-leases.sh, requires_approval: false}
-  - {action: hypervisor.guests, tier: read, handler: handlers/hypervisor-guests.sh, requires_approval: false}
+  - {action: dns.lookup, tier: read, handler: handlers/dns-lookup.sh, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: dhcp.leases, tier: read, handler: handlers/dhcp-leases.sh, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 1, reach: 0}}
+  - {action: hypervisor.guests, tier: read, handler: handlers/hypervisor-guests.sh, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 1, reach: 0}}
 grants:
   - profile: profile:triage
     actions: [memory.write, finding.write, proposal.file, service.status, service.restart,
