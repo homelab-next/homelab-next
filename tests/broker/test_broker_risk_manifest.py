@@ -47,13 +47,13 @@ EXPECTED = {
         "agent.job.submit": (2, "auto", "auto", HOLD),
         "case.open": (2, "auto", "auto", "auto"),
         "notify.page": (3, "auto_notify", "auto", "auto"),
-        "notify.post": (2, "auto", "auto", HOLD),
+        "notify.post": (2, "auto", "auto", "auto"),
         "dns.block-domains": (7, HOLD, HOLD, HOLD),
         "host.isolate": (5, "auto_notify", HOLD, HOLD),
     },
     LANES: {
         **_LANE_WRITES,
-        "approval.test": (0, "auto", HOLD, HOLD),
+        "approval.test": (1, "auto", HOLD, HOLD),
         "vault.gate": (4, "auto_notify", HOLD, HOLD),
     },
     EXAMPLE: {**_LANE_WRITES, **_READS, **_RESTART},
@@ -113,7 +113,7 @@ def test_a_listed_action_without_risk_is_the_highest_tier():
 
 
 def test_an_unreadable_emergency_switch_counts_as_on():
-    got = evaluate_action(read(TABLE), POLICY, "notify.post", GateContext(0, None))
+    got = evaluate_action(read(TABLE), POLICY, "agent.job.submit", GateContext(0, None))
     assert got.tier == HOLD
 
 
@@ -134,8 +134,8 @@ def test_relaxable_lets_a_low_score_run():
 
 def test_a_class_alone_exempts_nothing_from_the_emergency_switch():
     manifest = read(TABLE)
-    next(a for a in manifest["actions"] if a["action"] == "notify.post")["risk"]["class"] = "notify"
-    assert evaluate_action(manifest, POLICY, "notify.post", LOCKED).tier == HOLD
+    entry(manifest, "agent.job.submit")["risk"]["class"] = "notify"
+    assert evaluate_action(manifest, POLICY, "agent.job.submit", LOCKED).tier == HOLD
 
 
 # ---------------------------------------------------------------- validation
@@ -297,7 +297,7 @@ def test_validate_warns_on_stderr(tmp_path, capsys):
     [
         ("dns.block-domains", {"blast_radius": 2}, "blast_radius 2 is below 3"),
         ("dns.block-domains", {"relaxable": True}, "relaxable"),
-        ("notify.post", {"class": "notify"}, "class notify"),
+        ("agent.job.submit", {"class": "notify"}, "class notify"),
     ],
 )
 def test_a_served_score_below_the_tables_is_refused(action, change, needle):

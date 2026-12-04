@@ -30,7 +30,7 @@
       "tier": "write",
       "handler": "handlers/notify-post.sh",
       "requires_approval": false,
-      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 0, "reach": 1}
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 0, "reach": 1, "class": "notify"}
     },
     {
       "action": "dns.block-domains",

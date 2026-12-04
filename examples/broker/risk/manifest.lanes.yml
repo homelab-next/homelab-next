@@ -26,10 +26,10 @@ actions:
   # reach 1: it lands in the records inbox the operator reads
   - {action: proposal.file, tier: write, handler: builtin/lane, lane: proposals, requires_approval: false,
      risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 1}}
-  # the approval drill writes only a marker and changes nothing: it scores 0, and still waits,
-  # because requires_approval without relaxable is a floor
+  # the approval drill writes only a removable marker (reversibility 1): it scores 1, and still
+  # waits, because requires_approval without relaxable is a floor
   - {action: approval.test, tier: write, handler: builtin/lane, lane: approval-tests, requires_approval: true,
-     risk: {reversibility: 0, blast_radius: 0, sensitivity: 0, reach: 0}}
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
   # a proposal waiting for a person: reach 2, it asks for the operator's attention; sensitivity 1,
   # an approval is what a site's own bridge then acts on.  Not a notify class: it pages nobody
   # by itself and the emergency switch never raises a lane write anyway

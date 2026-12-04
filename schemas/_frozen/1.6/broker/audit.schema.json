@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/broker/audit/1.6",
+  "title": "Broker audit record",
+  "description": "One outcome of one broker operation, written by the broker service as its own file (homelabnext.broker.state). Every call, submit, status, run, cancel, approve and deny leaves exactly one record, whatever the outcome: ok, denied (refused by policy, ownership, approval or a lane), invalid (malformed arguments or a request in the wrong state), error (the handler failed or timed out) or shadow (decided, not run). reason is empty for ok and required otherwise. args are the request's arguments with every argument its spec marks secret replaced by <redacted> and every value over 1 KiB replaced by its size and digest; secrets passed to handlers by name never appear. 1.1 adds, additively, the operation connect (a refusal by the socket transport before an operation could be attributed: an unknown peer, an actor named in the body, an oversized or malformed request) and via (the authenticated transport peer that carried the request, uid:<n>). 1.2 adds, additively, the outcome started: the intent record a call or run writes before its action executes (the broker writes it with an empty reason). The broker refuses to execute when it cannot be written, so every action that ran has one; its ok, denied or error record completes it, and a started record with none means the outcome could not be recorded (a full disk) or the process died while the action ran. 1.3 adds, additively, Code Mode capability tokens (ADR-0031): the operations token-issue (a runner asking for a token for an in-flight codemode.execute request), token-pause (a call or submit made with a token stored its request pending and paused the token; request_id is that request) and token-spend (a token ended, by its runner with an outcome, finished or paused, in args, or by the end of its codemode.execute), and token_id and execution_id, which appear together: on the records of token-issue, token-pause and token-spend, and on every record of a call, submit or run made with a token, refusals of the token included (a secret that names no token has neither, and a refused issue names only the execution). The token's secret is never recorded. 1.4 adds, additively, the operation agents: an operator (manifest 1.8 operators) read the agent keys the broker serves; the record names no key. 1.5 adds, additively, modified_digest: on the record of an approve that carried an approver's edited text (an approval with changes), the sha256 of that text, beside request_digest (the request as filed, unchanged); the text itself is not recorded here, it is in the approval document. 1.6 adds, additively, risk: on the records of a call, submit or run by a broker whose risk gate is on (ADR-0054), what the gate judged and what the broker did. It holds the action's declared attributes and the gate's reasons, never a request param.",
+  "type": "object",
+  "properties": {
+    "audit_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+    },
+    "at": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+    },
+    "caller": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Who asked, as presented (a profile id, a caller name, or issuer:subject for an approver)."
+    },
+    "action": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "The action named; empty when an unknown request id was named."
+    },
+    "operation": {
+      "enum": [
+        "call",
+        "submit",
+        "status",
+        "run",
+        "cancel",
+        "approve",
+        "deny",
+        "notify",
+        "connect",
+        "token-issue",
+        "token-pause",
+        "token-spend",
+        "agents"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "ok",
+        "denied",
+        "invalid",
+        "error",
+        "shadow",
+        "started"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^([a-z][a-z0-9-]{0,63})?$",
+      "description": "Machine reason: a decision reason (schemas/broker/decision), not-request-owner, or a lane or handler reason (lane-path-escape, handler-digest-mismatch, ...)."
+    },
+    "decision_reason": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$",
+      "description": "On an ok submit: the decision behind it (allowed, approval-required)."
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "The request acted on, as presented (a refused id is recorded verbatim)."
+    },
+    "request_digest": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+    },
+    "approval_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+    },
+    "manifest_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+    },
+    "args": {
+      "type": "object"
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/rel_path"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "digest": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+        },
+        "exit_code": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "token_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug",
+      "description": "1.3: the Code Mode capability token the call was made with, or the one issued or spent."
+    },
+    "execution_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug",
+      "description": "1.3: the Code Mode execution that token belongs to."
+    },
+    "via": {
+      "type": "string",
+      "pattern": "^uid:[0-9]{1,10}$",
+      "description": "The authenticated socket peer that carried the request (absent for in-process and CLI calls)."
+    },
+    "modified_digest": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+    },
+    "risk": {
+      "type": "object",
+      "description": "1.6: the risk gate's judgement of this request (docs/broker.md, 'Risk gate'). existing: the verdict without the gate; gate: what the gate says; verdict: what the broker did; would_differ: gate and existing disagree.",
+      "properties": {
+        "attributes": {
+          "type": ["object", "null"],
+          "properties": {
+            "reversibility": { "type": "integer", "minimum": 0, "maximum": 3 },
+            "blast_radius": { "type": "integer", "minimum": 0, "maximum": 3 },
+            "sensitivity": { "type": "integer", "minimum": 0, "maximum": 3 },
+            "reach": { "type": "integer", "minimum": 0, "maximum": 3 }
+          },
+          "additionalProperties": false
+        },
+        "weights": { "type": "object" },
+        "score": { "type": ["integer", "null"] },
+        "computed_tier": { "$ref": "#/$defs/risk_tier" },
+        "tier": { "$ref": "#/$defs/risk_tier" },
+        "reasons": { "$ref": "#/$defs/risk_texts" },
+        "floors": { "$ref": "#/$defs/risk_texts" },
+        "overrides": { "$ref": "#/$defs/risk_texts" },
+        "rate_limit_hit": { "type": "boolean" },
+        "recent_unapproved": { "type": "integer", "minimum": 0 },
+        "emergency": { "type": "boolean" },
+        "mode": { "enum": ["shadow", "enforce"] },
+        "configured_mode": { "enum": ["shadow", "enforce"] },
+        "gated": { "type": "boolean" },
+        "enforced": { "type": "boolean" },
+        "existing": { "$ref": "#/$defs/verdict" },
+        "gate": { "$ref": "#/$defs/verdict" },
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "would_differ": { "type": "boolean" },
+        "approval_used": { "type": "boolean" },
+        "notifier": { "type": "boolean" },
+        "notice": { "type": "boolean" },
+        "broker_tier": { "enum": ["read", "write", "execute", "privileged", null] },
+        "requires_approval": { "type": "boolean" },
+        "relaxable": { "type": "boolean" },
+        "lane_write": { "type": "boolean" },
+        "target": { "type": "string", "maxLength": 128 },
+        "policy_sha256": {
+          "anyOf": [
+            { "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256" },
+            { "type": "null" }
+          ]
+        },
+        "policy_error": { "enum": ["policy-unreadable", "policy-invalid", null] },
+        "engine_version": { "type": "string", "maxLength": 16 }
+      },
+      "required": ["tier", "score", "reasons", "mode", "enforced", "existing", "gate", "verdict", "would_differ", "engine_version"],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "audit_id",
+    "at",
+    "caller",
+    "action",
+    "operation",
+    "outcome",
+    "reason",
+    "args"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "risk_tier": { "enum": ["auto", "auto_notify", "needs_approval", "operator_only"] },
+    "risk_texts": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "type": "string", "maxLength": 300 }
+    },
+    "verdict": { "enum": ["allow", "needs-approval", "deny"] }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "ok"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "const": ""
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "denied",
+              "invalid",
+              "error",
+              "shadow"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ]
+}

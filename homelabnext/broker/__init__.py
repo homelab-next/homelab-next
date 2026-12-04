@@ -203,15 +203,22 @@ def decide(
     *,
     now: str | None = None,
     store: ApprovalStore | None = None,
+    approval_required: bool | None = None,
 ) -> dict[str, Any]:
     """Decision document (``schemas/broker/decision``) for ``request`` under ``manifest``.
 
     ``now`` defaults to the UTC clock.  ``store`` records consumed approvals (see module doc).
+    ``approval_required`` replaces check 5's "when required": the risk gate's
+    (:mod:`homelabnext.broker.gate`, ADR-0054), True to hold an action the manifest lets run,
+    False to run one it declares ``relaxable``.  None: the manifest's rule.  It changes no other
+    check, so it never lifts a ``deny``.
     """
     now = now or _now_str()
     actual = request_digest(request)
     mode = manifest.get("mode", "enforce")
-    verdict, reason, approval_id = _evaluate(manifest, request, approval, actual, now)
+    verdict, reason, approval_id = _evaluate(
+        manifest, request, approval, actual, now, approval_required
+    )
     if reason == "approved":
         st = _DEFAULT_STORE if store is None else store
         fresh = st.consume(approval_id) if mode == "enforce" else not st.consumed(approval_id)
@@ -267,7 +274,7 @@ def decide_access(
     }
 
 
-def _evaluate(manifest, request, approval, actual, now):
+def _evaluate(manifest, request, approval, actual, now, approval_required=None):
     if manifest.get("default", "deny") != "deny":
         return "deny", "default-deny", None  # a manifest that is not default-deny is refused
     entry = next((a for a in manifest.get("actions", []) if a["action"] == request["action"]), None)
@@ -281,6 +288,8 @@ def _evaluate(manifest, request, approval, actual, now):
     if not entry.get("handler"):
         return "deny", "handler-missing", None
     needs = entry["requires_approval"] or entry["tier"] in ("execute", "privileged")
+    if approval_required is not None:
+        needs = approval_required
     if not needs:
         return "allow", "allowed", None
     if approval is None:

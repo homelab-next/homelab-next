@@ -38,6 +38,20 @@
       an https Approvals URL without query or credentials (or none), and an orchestrator jobs
       URL that is https (http only to a loopback address; not also named in broker_secret_refs)
 
+- name: Validate the risk gate's settings
+  ansible.builtin.assert:
+    that:
+      - broker_risk_mode in ['off', 'shadow', 'enforce']
+      - broker_risk_mode == 'off' or broker_risk_policy | length > 0
+      - broker_risk_policy == '' or broker_risk_policy is match('^[^\n\r]+\Z')
+      - >-
+        broker_risk_emergency_file == ''
+        or (broker_risk_emergency_file is match('^/(etc|var/lib|run)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\Z'))
+    fail_msg: >-
+      broker: broker_risk_mode is off, shadow or enforce (quote "off" in YAML); shadow and enforce
+      need broker_risk_policy; broker_risk_emergency_file is a plain absolute path under /etc,
+      /var/lib or /run (the unit has a private /tmp), or empty
+
 - name: Validate the remote peers
   ansible.builtin.assert:
     that:
