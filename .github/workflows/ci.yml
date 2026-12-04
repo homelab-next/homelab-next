@@ -142,7 +142,7 @@ jobs:
         with:
           python-version: ${{ matrix.python.version }}
           extras: ${{ matrix.python.extras }}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         if: matrix.python.go
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -250,7 +250,7 @@ jobs:
         with:
           python-version: "3.13"
           extras: test,ansible,nats  # the events bus role's configuration, rendered for the real server; nats-py for the broker scenario's bus checks against it
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
@@ -493,7 +493,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: ${{ matrix.module.dir }}/go.mod
           cache-dependency-path: ${{ matrix.module.dir }}/**/go.sum  # the module's and tools/'s
@@ -670,7 +670,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: orchestrator/go.mod
           cache: false  # the gateway's packages are standard library only: nothing of the module's deps is built here (the go job caches them)
@@ -714,7 +714,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: orchestrator/go.mod
           cache-dependency-path: orchestrator/go.sum
@@ -1049,7 +1049,7 @@ jobs:
           packages: ruff pip-audit
       # a Go fix proves its test with go test (no toolchain is "cannot prove", never a pass); the
       # pinned GO_VERSION, which switches to a newer toolchain a module's go.mod asks for
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         if: needs.go-modules.outputs.present == 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -1133,7 +1133,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294  # v5.0.0
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
         with:
           fail-on-severity: moderate
           # LGPL only as an unmodified dependency (CONTRIBUTING.md, ground rule 8). Copyleft is
