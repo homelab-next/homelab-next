@@ -143,6 +143,9 @@ prometheus_alert_guest_down_for: 5m
 # a container whose restart policy keeps it up, not running (ContainerNotRunning), and failing its healthcheck (ContainerUnhealthy), for this long
 prometheus_alert_container_down_for: 10m
 prometheus_alert_container_unhealthy_for: 10m
+# SiemAlertDeliveryStalled (README "SIEM alert delivery"): true in a site that has a SIEM forwarding to a
+# case store, so that no siem_alert_* series at all (the guest, its textfile or its timer gone) pages too.
+prometheus_alert_siem_delivery_expected: false
 # a scheduled job whose last run failed (JobLastRunFailed), and one past the next run its own timer's
 # calendar promised (JobNotRunRecently), for this long
 prometheus_alert_job_failed_for: 15m

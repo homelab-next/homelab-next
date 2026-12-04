@@ -1661,6 +1661,77 @@ def test_the_container_rules_page_on_a_crash_loop_a_slow_one_a_stopped_and_an_un
     assert "LogPipelineCrashLooping" in log
 
 
+SIEM_DELIVERY_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a held alert aging past 30 minutes fires after 10 more; an empty outbox never does
+    interval: 1m
+    input_series:
+      - {series: 'siem_manager_check_timestamp_seconds{instance="s"}', values: '0+60x90'}
+      - {series: 'siem_alert_outbox_oldest_age_seconds{instance="s"}', values: '0+60x90'}
+      - {series: 'siem_alert_outbox_files{instance="s"}', values: '1x90'}
+      - {series: 'siem_manager_check_timestamp_seconds{instance="q"}', values: '0+60x90'}
+      - {series: 'siem_alert_outbox_oldest_age_seconds{instance="q"}', values: '0x90'}
+      - {series: 'siem_alert_outbox_files{instance="q"}', values: '0x90'}
+    alert_rule_test:
+      - {eval_time: 39m, alertname: SiemAlertDeliveryStalled, exp_alerts: []}
+      - eval_time: 42m
+        alertname: SiemAlertDeliveryStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: s}
+            exp_annotations: {summary: "s SIEM alerts are not reaching the case store: the oldest held alert has waited 42m 0s; check the hook URL's TLS and token from inside the manager (do not purge the outbox)"}
+  - name: a SIEM whose liveness reports but exports no delivery series fires after 15 minutes
+    interval: 1m
+    input_series:
+      - {series: 'siem_manager_check_timestamp_seconds{instance="s"}', values: '0+60x40'}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: SiemAlertDeliveryStalled, exp_alerts: []}
+      - eval_time: 17m
+        alertname: SiemAlertDeliveryStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: s}
+            exp_annotations: {summary: "s SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"}
+"""
+
+NO_SIEM_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: no SIEM series at all
+    interval: 1m
+    input_series:
+      - {series: 'up{instance="x", job="node"}', values: '1x40'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SiemAlertDeliveryStalled
+        exp_alerts: EXPECTED
+"""
+
+
+def test_the_siem_delivery_rules_fire_on_a_stall_and_on_a_missing_series(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path).returncode == 0
+    r = _rules_test(tmp_path, SIEM_DELIVERY_TESTS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SUCCESS" in r.stdout
+
+
+@pytest.mark.parametrize("expected", [False, True])
+def test_a_site_that_expects_siem_delivery_is_paged_when_every_siem_series_is_gone(
+    tmp_path, expected
+):
+    require_tool("docker")
+    assert render(tmp_path, prometheus_alert_siem_delivery_expected=expected).returncode == 0
+    page = (
+        '[{exp_labels: {severity: critical}, exp_annotations: {summary: " SIEM alert delivery is '
+        "not measured (no siem_alert_outbox_files series): a stall would be silent; check "
+        "the SIEM guest's liveness timer and its textfile\"}}]"
+    )
+    r = _rules_test(tmp_path, NO_SIEM_TESTS.replace("EXPECTED", page if expected else "[]"))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a_blind_check(
     tmp_path,
 ):

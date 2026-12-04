@@ -18,4 +18,8 @@ SCRIPT_PATH_NAME="$0"
 DIR_NAME="$(cd "$(dirname "${SCRIPT_PATH_NAME}")" || exit 1; pwd -P)"
 SCRIPT_NAME="$(basename "${SCRIPT_PATH_NAME}")"
 WAZUH_PATH="$(dirname "${DIR_NAME}")"
+# The product's Python finds no certificate authority at its built-in default path, so every https
+# delivery would fail verification: name the trust store (verification itself stays on).
+[ -n "${HNX_ALERT_CA_FILE:-}" ] && SSL_CERT_FILE="${HNX_ALERT_CA_FILE}"
+export SSL_CERT_FILE="${SSL_CERT_FILE:-/etc/pki/tls/cert.pem}"
 exec "${WAZUH_PATH}/${WPYTHON_BIN}" "${WAZUH_PATH}/integrations/${SCRIPT_NAME}.py" "$@"

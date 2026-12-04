@@ -207,6 +207,10 @@ argument_specs:
         type: str
         description: How long ContainerUnhealthy must hold (a container failing its healthcheck).
         default: 10m
+      prometheus_alert_siem_delivery_expected: &alert_siem_delivery_expected
+        type: bool
+        description: "A site with a SIEM forwarding to a case store sets true: SiemAlertDeliveryStalled then also fires when there is no siem_alert_outbox_files or siem_manager_check_timestamp_seconds series at all."
+        default: false
       prometheus_alert_job_failed_for: &alert_job_failed_for
         type: str
         description: How long JobLastRunFailed must hold (a scheduled job whose last run did not succeed).
@@ -489,6 +493,7 @@ argument_specs:
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
+      prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
@@ -595,6 +600,7 @@ argument_specs:
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
+      prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
@@ -699,6 +705,7 @@ argument_specs:
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
+      prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
@@ -808,6 +815,7 @@ argument_specs:
       prometheus_alert_guest_down_for: *alert_guest_down_for
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
+      prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for

@@ -155,6 +155,27 @@ def url_problem(url: str) -> str:
     return "the hook URL is not https (or http to loopback): the bearer token never crosses a LAN in clear"
 
 
+def _mark_delivered() -> None:
+    """Touch <outbox>.delivered: the liveness timer reports its age. Never fails a delivery."""
+    try:
+        marker = OUTBOX + ".delivered"
+        os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o640))
+        os.utime(marker)
+    except OSError as exc:
+        print(f"hnx-alert: cannot mark the delivery ({type(exc).__name__})", file=sys.stderr)
+
+
+class _MarkDelivered(urllib.request.BaseHandler):
+    """Marks every answer that is a delivery, whichever caller posted it."""
+
+    def http_response(self, request, response):
+        if response.status in (200, 201, 202, 204):
+            _mark_delivered()
+        return response
+
+    https_response = http_response
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):  # a 3xx is an HTTPError for the caller to hold
         return None
@@ -172,7 +193,8 @@ def post(url: str, auth: str, event: dict, timeout: float = 10.0) -> str:
             "Authorization": auth,
         },
     )
-    opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+    no_proxy = urllib.request.ProxyHandler({})
+    opener = urllib.request.build_opener(_NoRedirect, _MarkDelivered, no_proxy)
     try:
         with opener.open(req, timeout=timeout) as resp:
             return "sent" if resp.status in (200, 201, 202, 204) else "held"

@@ -57,6 +57,31 @@ wrote is set by the role). Nothing else of the module is shared: the state, the 
 their owner. The workflow engine's lookup steps use it: mount `<data root>/results` into its action runner with that
 group (the automation module's `stackstorm_table_mounts`, docs/stackstorm.md, "Tables").
 
+## The SIEM alert delivery criterion
+
+A site whose SIEM forwards alerts to a case store declares this one (its own id, metrics URL and owner). It is
+built on module wazuh's delivery metrics, and **an unmeasured result is a fail**: the liveness writer's own
+timestamp must be fresh (a stopped writer leaves frozen ages in its textfile), and an absent series fails
+(`--empty fail`). A metrics service that does not answer exits 100, which the runner also treats as red.
+
+<!-- criterion: siem-alert-delivery -->
+```yaml
+- id: N-44
+  owner: wazuh
+  statement: No level>=12 alert waits more than 30 minutes for the case store (an unmeasured result is a fail).
+  evidence: auto
+  observable: >-
+    hnx-lab-probe prom "$METRICS_URL" 'max(time() - siem_manager_check_timestamp_seconds)' --max 300 --empty fail &&
+    hnx-lab-probe prom "$METRICS_URL" 'max(siem_alert_outbox_oldest_age_seconds)' --max 1800 --empty fail
+  expected: the delivery state was measured within 5 minutes and no held alert is older than 30 minutes
+  remediation: >-
+    do not purge the outbox (manager/logs/hnx-alert-outbox on the SIEM guest; it is the only copy the webhook will retry). From inside
+    the manager container, as the wazuh user, request the hook URL's /healthz with the product's Python: a TLS, DNS or token fault shows
+    there. Held alerts are sent by the next alert that reaches the webhook's level.
+```
+
+The level is the webhook's threshold (`wazuh_alert_forward_level`): set it to 12 or lower for the statement to hold.
+
 ## Proving it pages
 
 Add a criterion whose observable fails (for example `exit 1`), run `systemctl start hnx-<id>.service`: one page

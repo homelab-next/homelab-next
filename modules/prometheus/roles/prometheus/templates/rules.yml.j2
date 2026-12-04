@@ -191,6 +191,28 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the SIEM liveness check has not written metrics for over 5 minutes"
 {% endraw %}
+      # Alert delivery (the SIEM module's webhook to the case store): the age of the oldest HELD alert, not
+      # of the last delivery, so a quiet SIEM pages nobody. Every other part of a stalled path stays
+      # green. The second rule is the silence: a liveness writer with no delivery series (it cannot read
+      # the outbox, or it is older than the rule){% if prometheus_alert_siem_delivery_expected | bool %}, or no SIEM series at all{% endif %}.
+      - alert: SiemAlertDeliveryStalled
+        expr: siem_alert_outbox_oldest_age_seconds > 1800
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} SIEM alerts are not reaching the case store: the oldest held alert has waited {{ $value | humanizeDuration }}; check the hook URL's TLS and token from inside the manager (do not purge the outbox)"
+{% endraw %}
+      - alert: SiemAlertDeliveryStalled
+        expr: siem_manager_check_timestamp_seconds unless on (instance) siem_alert_outbox_files{{ ' or (absent(siem_alert_outbox_files) unless on () siem_manager_check_timestamp_seconds)' if prometheus_alert_siem_delivery_expected | bool else '' }}
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"
+{% endraw %}
   # Hardware (README "Hardware alerts"): the host exporter's own temperature sensors, and the families the
   # hardware-metrics control writes (pools, the board's sensors and event log, GPUs, the hypervisor's guests).
   # A host without a family exposes nothing of it, so the rule never fires there.

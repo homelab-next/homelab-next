@@ -149,12 +149,28 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `BoardCriticalEvent` | a new critical, non-recoverable or failure entry in the board's event log (a thermal trip), with its sensor and event; clears after the window | 0 | critical |
 | `GuestDown` | a hypervisor guest set to start at boot is not running | 5m | critical |
 | `ContainerCrashLooping`, `ContainerRestartingRepeatedly`, `ContainerNotRunning`, `ContainerUnhealthy` | container restarts, state and health (see Container alerts below) | | |
+| `SiemAlertDeliveryStalled` | a SIEM alert has waited over 30 minutes for the case store, or delivery is not measured (see SIEM alert delivery below) | 10m / 15m | critical |
 | `JobLastRunFailed`, `JobNotRunRecently` | a scheduled job failed, or missed its next run (see Scheduled job alerts below) | | warning |
 | `HardwareMetricsStale` / `HardwareCollectorDown` | the metrics file is over 5 minutes old / a collector cannot read its source | 5m / 10m | warning |
 
 All of them go through the same state-diffed forwarder as every other alert. The rules are proved
 with `promtool test rules`, each firing on its series, silent on the healthy twin, and the event
 rules clearing after their window (`tests/roles/test_prometheus_role.py`).
+
+## SIEM alert delivery
+
+The SIEM module's liveness timer exports how long its alert webhook's undelivered alerts have waited
+([wazuh](../wazuh/README.md#liveness-and-the-stale-stream-alert)). `SiemAlertDeliveryStalled` (group
+`hnx-siem`, critical) fires when
+
+* `siem_alert_outbox_oldest_age_seconds > 1800` for 10 minutes. The age of the oldest **held** alert, not of
+  the last delivery: a SIEM with nothing to send pages nobody;
+* for 15 minutes, a guest exports the SIEM liveness metrics and no `siem_alert_outbox_files` (the writer cannot
+  read the outbox, or is an older one): silence is red;
+* with `prometheus_alert_siem_delivery_expected: true` (set it in every site whose SIEM forwards alerts), also
+  when there is no SIEM series at all for 15 minutes.
+
+The rules do not prove that the SIEM calls the webhook at all, and a webhook that is never run holds nothing.
 
 ## Container alerts
 

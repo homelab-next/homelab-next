@@ -257,6 +257,15 @@ node exporter must serve that directory (the overlay's `node_exporter_textfile_d
 rules page on `SiemManagerDaemonsDown` (a daemon missing for 5 minutes), `SiemAlertStreamStale` (no write for 15
 minutes, 5 minutes sustained) and `SiemLivenessCheckStale` (the writer itself stopped).
 
+**Alert delivery.** The same run reads the alert webhook's outbox (`manager/logs/hnx-alert-outbox`) and writes
+`siem_alert_outbox_files` (alerts held), `siem_alert_outbox_oldest_age_seconds` (the oldest one's wait; 0 when
+none) and `siem_alert_last_delivery_age_seconds` (since the webhook last touched `hnx-alert-outbox.delivered`,
+which it does on every delivery; ten years when never; for reading, no rule pages on it). An outbox that cannot be
+read exports **none** of the three, never zeros. The monitoring module's `SiemAlertDeliveryStalled` pages on them
+([prometheus](../prometheus/README.md#siem-alert-delivery)). The webhook's entry script sets `SSL_CERT_FILE` to
+the manager image's OS bundle: the product's own Python has no trust store, so without it every https delivery
+fails and is held.
+
 ## Export and restore
 
 `export` writes `export/{manager-state.tar, index/<name>.jsonl, version.txt, listing.jsonl}` (key,
