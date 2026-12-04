@@ -46,6 +46,7 @@
       - prometheus_heartbeat_topic != prometheus_notify_topic
       - prometheus_heartbeat_every_minutes | int >= 1 and prometheus_heartbeat_every_minutes | int <= 60
       - prometheus_probes_enabled is boolean
+      - prometheus_alert_siem_delivery_expected is boolean
       - prometheus_probe_exclude is sequence and prometheus_probe_exclude is not string
       - prometheus_probe_exclude | reject('string') | list | length == 0
       - prometheus_probe_exclude | reject('match', '^[a-z0-9][a-z0-9-]*\Z') | list | length == 0
