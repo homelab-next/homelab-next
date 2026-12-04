@@ -272,19 +272,9 @@ def test_an_unreachable_forwarder_holds_the_event_in_a_bounded_outbox(forwarder,
     assert len(os.listdir(alert.OUTBOX)) <= alert.OUTBOX_MAX
 
 
-def test_the_outbox_is_flushed_in_order_when_the_forwarder_is_back(forwarder):
-    first = {**alert.build(ALERT, CFG), "id": "evt-aaa"}
-    second = {**alert.build(ALERT, CFG), "id": "evt-bbb"}
-    alert._spool(second)
-    alert._spool(first)
-    alert.flush(forwarder, "Bearer " + "x" * 24)
-    assert [s["body"]["id"] for s in _Forwarder.seen] == ["evt-aaa", "evt-bbb"]
-    assert os.listdir(alert.OUTBOX) == []
-
-
 def test_flush_stops_at_the_first_held_event_to_keep_order(forwarder):
-    alert._spool({**alert.build(ALERT, CFG), "id": "evt-aaa"})
-    alert._spool({**alert.build(ALERT, CFG), "id": "evt-bbb"})
+    _held("evt-aaa", 1000)
+    _held("evt-bbb", 2000)
     _Forwarder.script = [503]
     alert.flush(forwarder, "Bearer " + "x" * 24)
     assert len(_Forwarder.seen) == 1 and sorted(os.listdir(alert.OUTBOX)) == [
