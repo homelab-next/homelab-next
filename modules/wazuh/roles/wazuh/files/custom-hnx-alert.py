@@ -159,7 +159,7 @@ def _mark_delivered() -> None:
     """Touch <outbox>.delivered: the liveness timer reports its age. Never fails a delivery."""
     try:
         marker = OUTBOX + ".delivered"
-        os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o640))
+        os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
         os.utime(marker)
     except OSError as exc:
         print(f"hnx-alert: cannot mark the delivery ({type(exc).__name__})", file=sys.stderr)

@@ -177,6 +177,12 @@ def test_only_a_delivery_touches_the_marker_and_the_liveness_writer_reads_it(
     assert os.listdir(box) == []  # the marker is beside the outbox, never inside it
 
 
+def test_the_marker_is_created_owner_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook, "OUTBOX", str(tmp_path / "outbox"))
+    hook._mark_delivered()
+    assert (tmp_path / "outbox.delivered").stat().st_mode & 0o077 == 0
+
+
 def test_a_marker_that_cannot_be_written_never_turns_a_delivery_into_a_failure(
     tmp_path, monkeypatch, capsys
 ):
