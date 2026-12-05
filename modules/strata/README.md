@@ -16,7 +16,7 @@ machine**: the guest is the site's guest file, and the selection places the one 
 |---|---|
 | Slot | `inference` (contract `conformance/protocols/inference.py`), stateless |
 | Adapter | the shared `homelabnext.conform.adapters.inference_server:make`, feature `streaming` |
-| Product | Strata release v0.2.22 (2026-11-25), commit `b28ca95e3e6847f2d5e317994f253b66716deeaa`, product version `0.2.22` |
+| Product | Strata release v0.2.27 (2026-12-04), commit `117c554a849ee34b46be7055de552d32fb1aa2b1`, product version `0.2.27`. Adds first-class Qwen4-35B-A3B launch support beside Flash-Next (see "Qwen4-35B-A3B" below). |
 | Host role | `server`: kind `vm`, baseline `server` (the site adds `model-runtime`), footprint 8 vCPU, 16 GiB, 20 GB and one exclusive GPU resource (see "Footprint") |
 | Role | `strata` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | the weights in the model store (role `model_store`), the container engine, the card passed through with the container toolkit's CDI spec (role `nvidia_container_toolkit`), the image below |
@@ -80,6 +80,10 @@ the wrong type or range is refused before a file is written.
 | `strata_extra_args.threads` | engine's | `--set pool-workers=N` (1 to 256: the CPU threads that compute experts) |
 | `strata_extra_args.vram_reserve_mib` | engine's | `--set vram-reserve-mib=N` (0 to 65536) |
 | `strata_port` | `8001` | the published port (the registry row's); inside the container Strata listens on 8080 |
+| `strata_model_family` | unset | `--family <word>` when set (`''`, `flash-next`, `inkling-2-mini`, `hy4-flash`, `ling-3.2-air`, `qwen4-35b-a3b`); unset lets the launcher read the GGUF header |
+| `strata_effort` | unset | Qwen4-35B-A3B only: `--effort <word>` (`''`, `off`, `low`, `high`, `xhigh`); unset: the engine's default (high). Thinking is a stream of `reasoning_content` before the answer |
+| `strata_ple_file` | unset | Qwen4-35B-A3B only: `--set ple-gguf=<path>`, the PLE n-gram table GGUF beside the weights (a file in the same store entry; pinned by the pre-start check) |
+| `strata_mtp_file` | unset | Qwen4-35B-A3B only: `--set mtp=<path>`, the MTP sidecar GGUF beside the weights (same entry; pinned like a shard); K of `--spec K` beside `--mtp` is `strata_spec_depth` (Strata's own guidance is K=4 with MTP, K=2 without) |
 
 **The flags for a 64 GiB sm_80 card with every expert resident.** The IQ3_XXS pack's experts are about
 43 GiB and the rest of the model about 6 GiB; with the KV cache at `k8v4` (about 10.6 KB a token, 1.4 GB
@@ -108,6 +112,34 @@ Strata also documents opt-in kernels measured on a CMP 170HX (`STRATA_GRAPH_PRIO
 `STRATA_PF_FUSED_NT`, `STRATA_PF_BATCH`, ...; DETAILS.md, "CUDA opt-in decode switches measured on a
 CMP 170HX"). They are `STRATA_*` environment variables, not settings of this module: a measured gain
 on the real card is the reason to add each one as a named key.
+
+## Qwen4-35B-A3B
+
+Since Strata **v0.2.26** the GGUF engine runs **Qwen Qwen4-35B-A3B** (release notes, "Qwen4-35B-A3B
+is in Strata"): the 40-layer mixture-of-experts model, with the PLE n-gram embedding table beside
+the weights as a GGUF and, optionally, the MTP (multi-token-prediction) sidecar as a drafter. A
+site that serves Qwen4 on this module sets:
+
+- `strata_model_family: qwen4-35b-a3b` — `strata launch` is told the family (a Qwen4 GGUF whose
+  quant size is also offered by other families is otherwise ambiguous).
+- `strata_model_repo`, `strata_model_files`, `strata_model_store_id` — the Qwen4 pack in the model
+  store (for example Unsloth's `UD-Q4_K_XL` two-shard series, or a community `Q4_K_M` single file).
+- `strata_ple_file` — the PLE n-gram table GGUF (Unsloth's split places it in shard 2; some
+  single-file Qwen4 GGUFs embed the table and leave this unset).
+- `strata_mtp_file`, `strata_drafting: mtp`, `strata_spec_depth: 4` — the MTP sidecar GGUF and its
+  acceptance window; Strata's own guidance is `K=4` with `--spec-min-p 0.5` for MTP and `K=2`
+  without (`strata_spec_depth: 2`, `strata_drafting: off`).
+- `strata_effort: off|low|high|xhigh` — the thinking effort (the chat template's `reasoning_effort`
+  for a request that names none; a request's own level wins). The engine's default is `high`.
+- `strata_extra_args.vram_reserve_mib: 1536` — recommended on display-attached cards (release
+  notes): another app using ~1.4 GB of video memory makes the display driver page at the engine's
+  640 MB default. The 170HX is headless and the engine's default is fine; leave this unset.
+
+Everything else is unchanged: the pre-start check still pins the PLE table and the MTP sidecar by
+their sha256 (they go in `strata_also_files`), the guest is still default-deny, no capability and
+non-root, the registry row is still `auth: none`. Strata's own `strata-q4-lite` host (the
+standalone engine for the `.strata` Compact/Balanced/Ultra tiers) is **not** built or run by this
+image: the image pins the GGUF engine `strata` only, which runs the UD-* and community GGUF builds.
 
 ## The refusal-direction file
 
@@ -147,12 +179,12 @@ container start; the container mounts the entry's directory read-only.
 ## The image
 
 There is **no published image to pin**: the container runs an image the lab builds from a pinned
-release, like the gateway's. `image/Dockerfile` builds Strata **v0.2.22** for **sm_80 only**
+release, like the gateway's. `image/Dockerfile` builds Strata **v0.2.27** for **sm_80 only**
 (`-DCMAKE_CUDA_ARCHITECTURES=80-real;80-virtual`, no Hy4 or Inkling shape engine, no picture reader),
 from the upstream's own `tools/docker/Dockerfile.src` stages at that commit, on a pinned CUDA 13.0.0
 `devel` base and a pinned `ubuntu:24.04` runtime (both by the digest of their multi-architecture
 index). The first stage fetches the source from GitHub by tag and **stops unless the tag resolves to
-the pinned commit** (`b28ca95e3e6847f2d5e317994f253b66716deeaa`). The runtime stage is the lab's own:
+the pinned commit** (`117c554a849ee34b46be7055de552d32fb1aa2b1`). The runtime stage is the lab's own:
 no model download, no key made on first start, a starter (`roles/strata/files/image/entrypoint.sh`) that holds the settings to the named
 variables, a health probe (`healthcheck.py`) (`GET /health`: healthy only with the model loaded) and `USER 61001:61001`.
 The build needs the network (GitHub, the Ubuntu archive, PyPI for the upstream's pinned wheels);
@@ -166,14 +198,14 @@ docker buildx create --name hnx-strata --driver docker-container   # once: the d
 cd modules/strata
 SOURCE_DATE_EPOCH=1795609947 docker buildx build --builder hnx-strata -f image/Dockerfile \
   --provenance=false --sbom=false --build-arg SOURCE_DATE_EPOCH=1795609947 \
-  --output type=oci,dest=hnx-strata-0.2.22-b28ca95e3e68.oci.tar,name=localhost/hnx-strata:0.2.22-b28ca95e3e68,rewrite-timestamp=true,oci-mediatypes=true,compression=gzip \
+  --output type=oci,dest=hnx-strata-0.2.27-117c554a849e.oci.tar,name=localhost/hnx-strata:0.2.27-117c554a849e,rewrite-timestamp=true,oci-mediatypes=true,compression=gzip \
   .
 # the pin: the OCI manifest digest (index.json), and the archive's own sha256 (checked before every load)
-tar -xOf hnx-strata-0.2.22-b28ca95e3e68.oci.tar index.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["manifests"][0]["digest"])'
-sha256sum hnx-strata-0.2.22-b28ca95e3e68.oci.tar | tee hnx-strata-0.2.22-b28ca95e3e68.oci.tar.sha256
+tar -xOf hnx-strata-0.2.27-117c554a849e.oci.tar index.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["manifests"][0]["digest"])'
+sha256sum hnx-strata-0.2.27-117c554a849e.oci.tar | tee hnx-strata-0.2.27-117c554a849e.oci.tar.sha256
 # on a machine that has the container engine, to try it before the deploy (the guest does this itself):
-sha256sum -c hnx-strata-0.2.22-b28ca95e3e68.oci.tar.sha256 && docker load -i hnx-strata-0.2.22-b28ca95e3e68.oci.tar
-docker image inspect --format '{{.Id}}' localhost/hnx-strata:0.2.22-b28ca95e3e68   # the same manifest digest, the containerd image store
+sha256sum -c hnx-strata-0.2.27-117c554a849e.oci.tar.sha256 && docker load -i hnx-strata-0.2.27-117c554a849e.oci.tar
+docker image inspect --format '{{.Id}}' localhost/hnx-strata:0.2.27-117c554a849e   # the same manifest digest, the containerd image store
 # the image carries no layer that unpacks at load on the guest: for a registry (not used here) push with
 #   --output type=image,name=<registry>/<name>,push=true,rewrite-timestamp=true,unpack=false
 ```
@@ -185,10 +217,13 @@ holds the one image manifest and its digest is the image's), `SOURCE_DATE_EPOCH`
 takes is
 
 ```
-strata_image: localhost/hnx-strata:0.2.22-b28ca95e3e68@sha256:56b45c63485f8f70ee263c86a6f60853951fc415c64bbaa5e6aa096eb7337c04
-strata_image_archive: /var/lib/hnx-images/hnx-strata-0.2.22-b28ca95e3e68.oci.tar
-strata_image_archive_sha256: 0e36446088c63f997fa1c0861d2efd26038204a3b2427b025566bea77f707d27
+strata_image: localhost/hnx-strata:0.2.27-117c554a849e@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+strata_image_archive: /var/lib/hnx-images/hnx-strata-0.2.27-117c554a849e.oci.tar
+strata_image_archive_sha256: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 ```
+
+The digest and archive sha256 are **placeholders** (`sha256:ffff...`) until the operator rebuilds
+the image for v0.2.27 and bumps this file and `roles/strata/defaults/main.yml` to the real values.
 
 The role refuses an image of any other repository, a tag that is not `<release>-<commit12>` and a
 placeholder digest; it checks the archive's sha256 **before** `docker load` and the digest after. **The built image's digest is the pin, not the inputs:** the Dockerfile fetches by tag and checks the commit, the Terminal stage installs the upstream's hash-locked wheels and a sha256-checked CPython (`package_terminal.py`), the build tools (cmake, ninja) are installed `--require-hashes`, but the upstream's `requirements.txt` for the build venv (not shipped in any layer) is pinned by version only and the Ubuntu and CUDA apt packages are not pinned at all. **A
@@ -196,14 +231,17 @@ rebuild is not promised to give the same digest, and measured, it does not**: a 
 of the same files minutes later (the Ubuntu archive, PyPI and the compiler answer with what they hold
 and produce what they produce) changed three of the six layers (the runtime's apt layer, the Terminal and
 the engine). The pin is therefore the digest the operator built and recorded, and the saved archive, not
-a rebuild, is what is deployed. This build, made on 2026-11-26 (CUDA 13.0.0 `nvcc`, the engine package
-`0.1.69-linux-x86_64-cuda-cuda13`, 595 MB), has manifest digest
-`sha256:56b45c63485f8f70ee263c86a6f60853951fc415c64bbaa5e6aa096eb7337c04` and archive sha256
-`0e36446088c63f997fa1c0861d2efd26038204a3b2427b025566bea77f707d27`. The container could not be
-run with a card here (no GPU on the build machine): the image's checks that ran are that the engine
-package verifies, every library resolves inside the image, `strata launch --help` lists every flag
-the starter passes, the starter refuses with a clear message when no card is visible, and the
-container starts as a non-root id.
+a rebuild, is what is deployed.
+
+**hnx-pin: operator rebuild for v0.2.27.** The `strata_image` default in
+`roles/strata/defaults/main.yml` and the argument specs carry a **placeholder** digest of all `f`
+bytes so the schema and the inner-tag regex (`<release>-<commit12>`) pass. The operator rebuilds
+the image for v0.2.27 (the recipe above is reproducible in shape, not byte, so a fresh build is
+needed), records the new manifest digest and archive sha256, and bumps `strata_image` and
+`strata_image_archive_sha256` in this file, the argument specs and the hnx-pin image archive
+alongside the merge. Until that bump the placeholder digest fails the role (`sha256:ffff...` is a
+digest pattern match but is deliberately not the digest of any image), so no site can start with
+it by accident.
 
 `tools/pin_freshness.py` lists `strata_image` as a lab-built pin (`none`: compare with the project's
 releases by hand). A bump is a new tag and digest together with `product.version` in `module.yml`,
@@ -241,7 +279,7 @@ functions handle the reset at a restart) and no per-request latency.
 
 ## Health and readiness
 
-**The registry health row is up before the model is.** `/health` answers 200 from the moment Strata's API is up, with `"loaded": false` until the model is loaded, and `/v1/models` answers 200 with an empty list while it is not (checked in the v0.2.22 source). A registry health row asserts a status only, never a body, and `/v1/models/<id>` (404 until loaded) needs the id Strata derives from the pack, which is not known before a run on the card. So a monitor on the row sees "up" for the minutes the model loads; the container's own healthcheck and this role's `health` hook wait for `loaded` true.
+**The registry health row is up before the model is.** `/health` answers 200 from the moment Strata's API is up, with `"loaded": false` until the model is loaded, and `/v1/models` answers 200 with an empty list while it is not (checked in the v0.2.27 source). A registry health row asserts a status only, never a body, and `/v1/models/<id>` (404 until loaded) needs the id Strata derives from the pack, which is not known before a run on the card. So a monitor on the row sees "up" for the minutes the model loads; the container's own healthcheck and this role's `health` hook wait for `loaded` true.
 
 `readiness` (preflight, before `main`): the container engine is ready, every shard, the direction
 file and the store's listing exist as regular files, the CDI spec is written. `health`: the unit is
@@ -292,7 +330,7 @@ the image against its own build. At the first deploy, in order:
 - `lab/modules.yml`: select `strata` in the `inference` slot, `instance` = the registry row's name
   (for example `inference-moe`), `placement: {server: <site host>}`; the host's guest has the GPU (`gpu`
   in the guest file, one resource mapping) and the `model-runtime` baseline.
-- `lab/services.yml`: the row exactly as bound (host = the guest, `version: "0.2.22"`), plus at most
+- `lab/services.yml`: the row exactly as bound (host = the guest, `version: "0.2.27"`), plus at most
   `standing`, `backup_job`, `scope`.
 - Group variables for `mod_strata_server`: `strata_logical_id`, `strata_model_digest` (**required**: the
   digest of the entry's listing, `hnx models store list`), `strata_served_model_name` (the role table's

@@ -34,6 +34,13 @@
 #   HNX_STRATA_DRAFTING      off | auto | mtp
 #   HNX_STRATA_DIRECTION     refusal-direction (control vector) GGUF file in the model directory, optional;
 #                            _SCALE (default 1.0) and _LAYERS "A,B" (default 4,44)
+#   HNX_STRATA_FAMILY        the launcher's --family word, optional: '' lets the launcher read the GGUF header. One
+#                            of flash-next, inkling-2-mini, hy4-flash, ling-3.2-air, qwen4-35b-a3b.
+#   HNX_STRATA_EFFORT        Qwen4-35B-A3B only: --effort off | low | high | xhigh, optional (default: engine's)
+#   HNX_STRATA_PLE_FILE      Qwen4-35B-A3B only: PLE n-gram table GGUF beside the weights, optional (--ple-gguf)
+#   HNX_STRATA_MTP_FILE      Qwen4-35B-A3B only: MTP sidecar GGUF beside the weights, optional (--mtp). K of --spec K
+#                            beside --mtp is HNX_STRATA_SPEC (strata_spec_depth): Strata's own guidance is K=4 with
+#                            MTP, K=2 without.
 set -u
 APP=/opt/strata
 STRATA="$APP/terminal/bin/strata"
@@ -74,6 +81,23 @@ if [ -n "${HNX_STRATA_DIRECTION:-}" ]; then
   set -- "$@" --set "control-vector-scaled=$HNX_STRATA_MODEL_DIR/$HNX_STRATA_DIRECTION:${HNX_STRATA_DIRECTION_SCALE:-1.0}" \
               --set "control-vector-layer-range=${HNX_STRATA_DIRECTION_LAYERS:-4,44}" \
               --set "cvec-mode=project" --set "cvec-dir=per-layer"
+fi
+# Launcher family (tells `strata launch` which family the --model-path file is of; empty: the launcher reads the GGUF header)
+[ -n "${HNX_STRATA_FAMILY:-}" ] && set -- "$@" --family "$HNX_STRATA_FAMILY"
+# Qwen4-35B-A3B only: the thinking effort, the PLE n-gram table, the MTP sidecar and its K of --spec K
+if [ -n "${HNX_STRATA_EFFORT:-}" ]; then
+  case "$HNX_STRATA_EFFORT" in
+    off|low|high|xhigh) set -- "$@" --effort "$HNX_STRATA_EFFORT" ;;
+    *) die "HNX_STRATA_EFFORT must be off, low, high or xhigh" 2 ;;
+  esac
+fi
+if [ -n "${HNX_STRATA_PLE_FILE:-}" ]; then
+  [ -f "$HNX_STRATA_MODEL_DIR/$HNX_STRATA_PLE_FILE" ] || die "the PLE n-gram table $HNX_STRATA_MODEL_DIR/$HNX_STRATA_PLE_FILE is not there" 2
+  set -- "$@" --set "ple-gguf=$HNX_STRATA_MODEL_DIR/$HNX_STRATA_PLE_FILE"
+fi
+if [ -n "${HNX_STRATA_MTP_FILE:-}" ]; then
+  [ -f "$HNX_STRATA_MODEL_DIR/$HNX_STRATA_MTP_FILE" ] || die "the MTP sidecar $HNX_STRATA_MODEL_DIR/$HNX_STRATA_MTP_FILE is not there" 2
+  set -- "$@" --set "mtp=$HNX_STRATA_MODEL_DIR/$HNX_STRATA_MTP_FILE"
 fi
 set -- "$@" --save-preset "$PRESET"
 

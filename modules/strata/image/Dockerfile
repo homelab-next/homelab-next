@@ -14,8 +14,8 @@
 # Both base images are pinned by the digest of their multi-architecture index.
 ARG CUDA_IMAGE=nvidia/cuda:13.0.0-devel-ubuntu24.04@sha256:1e8ac7a54c184a1af8ef2167f28fa98281892a835c981ebcddb1fad04bdd452d
 ARG RUNTIME_BASE=ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
-ARG STRATA_TAG=v0.2.22
-ARG STRATA_COMMIT=b28ca95e3e6847f2d5e317994f253b66716deeaa
+ARG STRATA_TAG=v0.2.27
+ARG STRATA_COMMIT=117c554a849ee34b46be7055de552d32fb1aa2b1
 
 # ---- 1. the source: the tag must resolve to the pinned commit, or the build stops
 FROM ${CUDA_IMAGE} AS source

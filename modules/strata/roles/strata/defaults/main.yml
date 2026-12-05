@@ -7,8 +7,10 @@
 # strata_model_digest (required): the store entry's digest (hnx models store list prints it)
 
 # the image the lab builds from the pinned release (modules/strata/README.md, "The image"): a tag of this module's own
-# repository, <release>-<commit12>, and the digest of the OCI manifest the recipe produces
-strata_image: "localhost/hnx-strata:0.2.22-b28ca95e3e68@sha256:56b45c63485f8f70ee263c86a6f60853951fc415c64bbaa5e6aa096eb7337c04"
+# repository, <release>-<commit12>, and the digest of the OCI manifest the recipe produces. The digest below is a
+# PLACEHOLDER until the operator rebuilds the image for v0.2.27 and records the real one; the recipe is reproducible,
+# so the rebuild replaces this literal at the source of truth and the hnx-pin image archive is bumped alongside.
+strata_image: "localhost/hnx-strata:0.2.27-117c554a849e@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 # the `docker save` / OCI archive of that image (guest path, checked with sha256sum before the deploy), loaded when the
 # daemon lacks the digest: a model runtime's egress is default-deny, so it cannot build or pull; empty: the daemon has it
 strata_image_archive: ""
@@ -42,6 +44,26 @@ strata_model_store_id: qwen3-8-flash-next-iq3-xxs
 # the id the role table and the gateway know the model by; Strata lists the id it derives from the pack and does not
 # match the `model` field of a request against it
 strata_served_model_name: qwen3.8-flash-next
+# the model's family on the Strata launcher. Empty: the launcher reads the GGUF header and picks. Set it to force the
+# family, as Strata asks when a quant size is offered by several families. The names below are the only ones the
+# role writes a --family for; any other value is refused.
+# - '' (unset): the launcher reads the header (the Flash-Next and Inkling families are then detected from the file)
+# - 'qwen4-35b-a3b': Qwen4-35B-A3B (release v0.2.26+), the Unsloth / community GGUF or ggml-org build; takes --effort,
+#   its PLE n-gram table (strata_ple_file) and its MTP sidecar (strata_mtp_file)
+# - 'flash-next' | 'inkling-2-mini' | 'hy4-flash' | 'ling-3.2-air': recorded for parity with the launcher's choice,
+#   for sites that want the family stated rather than inferred
+strata_model_family: ''
+# Qwen4-35B-A3B only: the thinking effort (--effort). off | low | high | xhigh. Empty: the engine's default (high).
+# Harmless with any other family; the launcher refuses it there, so the role only passes it when the family is set.
+strata_effort: ''
+# Qwen4-35B-A3B only: the PLE n-gram table GGUF beside the weights (--ple-gguf). A file name inside the model store
+# entry, never a path. Empty: not passed (Qwen4 builds from the model store manifest already include the table in the
+# shards' footprint for that build). The precheck pins this file like the other shards when it is named.
+strata_ple_file: ''
+# Qwen4-35B-A3B only: the MTP (multi-token-prediction) sidecar GGUF beside the weights (--mtp). A file name inside
+# the model store entry. Empty: not passed, the engine falls back to the speculative drafter named by strata_drafting.
+# The precheck pins this file like the other shards when it is named.
+strata_mtp_file: ''
 # the most one request may hold, in tokens (the model is trained to 262,144)
 strata_context_size: 131072
 strata_parallel: 1
