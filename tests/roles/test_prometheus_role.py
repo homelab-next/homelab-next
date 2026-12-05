@@ -1765,7 +1765,10 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
     assert "never finished" in killed["annotations"]["summary"]
     # a partial-reject run reads ok=1 (one row through is enough); rows_rejected is per-run, so
     # the standing _rejected/ backlog has its own slower rule so a live producer bug still pages
-    rejected, backlog = by["LakeWriterRowsSilentlyRejected"], by["LakeWriterRejectBacklogAccumulating"]
+    rejected, backlog = (
+        by["LakeWriterRowsSilentlyRejected"],
+        by["LakeWriterRejectBacklogAccumulating"],
+    )
     assert rejected["expr"] == "hnx_lake_writer_rows_rejected > 0"
     assert rejected["for"] == "30m" and rejected["labels"]["severity"] == "warning"
     assert "_rejected/" in rejected["annotations"]["summary"]
