@@ -17,7 +17,6 @@ endpoint.  Nothing here reads real hardware or stops a real guest.
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 import threading
@@ -202,8 +201,7 @@ class Lab:
         return [r for r in rows if event is None or r["event"] == event]
 
     def titles(self):
-        """Titles with the host stripped back out ("[THERMAL <host>] x" -> "[THERMAL] x")."""
-        return [re.sub(r"^\[THERMAL [^\]]+\]", "[THERMAL]", p[0]["title"]) for p in Sink.posts]
+        return [p[0]["title"] for p in Sink.posts]
 
     def close(self):
         self.srv.shutdown()
@@ -555,8 +553,8 @@ def test_every_notify_names_its_host_in_title_and_message(lab):
     lab.cycle(3)
     assert Sink.posts, "expected a notify"
     body = Sink.posts[-1][0]
-    assert body["title"].startswith("[THERMAL pm999]")
-    assert body["message"].startswith("pm999: ")
+    assert body["title"].startswith("[THERMAL]"), f"title: {body['title']}"
+    assert body["message"].startswith("pm999: "), f"message: {body['message']}"
 
 
 def test_a_gpu_page_names_the_card_bus_serial_and_memory_temperature(lab):

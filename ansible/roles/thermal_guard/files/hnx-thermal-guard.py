@@ -247,13 +247,12 @@ class Ctx:
         n = self.cfg.get("notify", {})
         if n.get("mode", "none") != "notify":
             return
-        # Every message names its host: "gpu 80C" with no host is useless when several nodes page
-        # the same topic (operator, 2026-12-04). Config "host" overrides the short hostname.
+        # Every message names its host at the start of the body: "gpu 80C" with no host is useless
+        # when several nodes page the same topic (operator, 2026-12-04). The host goes in the BODY,
+        # not the title: the title must stay constant (no digits, no per-node words) so ntfy clients
+        # can group and so test_alert_titles_are_constant_with_the_temperature_in_the_body holds.
+        # Config "host" overrides the short hostname.
         host = self.cfg.get("host") or socket.gethostname().split(".")[0]
-        if title.startswith("[THERMAL]"):
-            title = f"[THERMAL {host}]" + title[len("[THERMAL]") :]
-        else:
-            title = f"[{host}] {title}"
         message = f"{host}: {message}"
         body = {
             "topic": n["topic"],
