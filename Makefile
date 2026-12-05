@@ -51,6 +51,15 @@ PYTEST_ARGS := -q -m "not live and not experimental and not static and not perf"
 test:
 	$(PY) -m pytest $(PYTEST_ARGS)
 
+# LL-615 (2026-11-30): run the role suite AGAIN with every mapping input alphabetized to the form
+# inventory rendering shows the role on a real apply.  A test that passes under `make test` but
+# fails here is hiding a key-order dependency in the role it exercises (the thermal_guard pm205
+# first apply, PR #771; see tests/roles/conftest.py --hnx-sort-role-inputs and SORT_MAPPINGS in
+# rolerun.py).  `make test-role-keyorder` runs it; CI's test-role-keyorder job does too.
+.PHONY: test-role-keyorder
+test-role-keyorder:
+	$(PY) -m pytest -q -p no:cacheprovider -n auto --dist loadfile -m "not live and not experimental and not static and not perf" --hnx-sort-role-inputs tests/roles
+
 # The pytest rules that only read the repository (marker `static`, written on the test: the files
 # that carry it are the selection), in one run on every CPU: the precheck's share of the suite.
 .PHONY: static-tests
