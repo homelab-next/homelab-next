@@ -217,6 +217,33 @@ jobs:
           python3 -m tests.shard_report --groups 3.13 "$RUNNER_TEMP/shards"
           [ "$TEST" = success ]
 
+  # LL-615 (2026-11-30): re-run the role suite with every mapping input sorted alphabetically,
+  # the form inventory rendering shows the role on a real apply.  A test that passes under the main
+  # test shards but fails here is hiding a key-order dependency in the role (thermal_guard pm205
+  # first apply, PR #771).  One job, not a shard: tests/roles/ alone under xdist workers; a failure
+  # here does not block `test-ok` (branch protection stays on it), but the job's red is the signal.
+  test-role-keyorder:
+    needs: precheck
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: "test,ansible"
+      # No network and nothing started: the role tests write fakes and run ansible-playbook on
+      # localhost, just as the main test shards do (ci.yml lines around 178-186)
+      - name: role tests, mapping inputs sorted alphabetically (LL-615)
+        run: >-
+          sudo -E env "PATH=$PATH" "HOME=$HOME" "USER=$(id -un)" "LOGNAME=$(id -un)" unshare --net --
+          sh -c 'ip link set lo up && u=$1 g=$2 && shift 2 &&
+          exec setpriv --no-new-privs --reuid="$u" --regid="$g" --init-groups -- "$@"'
+          sh "$(id -u)" "$(id -g)"
+          make test-role-keyorder PY=python
+
   # The linters and validators some tests call only when they are installed: actionlint and zizmor
   # (the workflows here and the private-overlay deploy templates), nats-server (the lab's events
   # config) and docker compose (the lab bind guard's resolved pass; the runner image has it).  Each
