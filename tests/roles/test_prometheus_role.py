@@ -451,15 +451,20 @@ def test_the_four_default_rules_use_the_settings(tmp_path):
         if "alert" in x
     }
     assert sorted(by) == [
-        "DiskAlmostFull", "FilesystemReadOnly", "MemoryPressure", "NoTargets", "TargetDown",
-        "UpsCheckStale", "UpsLowBattery", "UpsMonitorDown", "UpsOnBattery", "UpsUnreadable",
-        "Watchdog",
+        "DiskAlmostFull", "FilesystemReadOnly", "HostRebootRequired", "MemoryPressure", "NoTargets",
+        "TargetDown", "UpsCheckStale", "UpsLowBattery", "UpsMonitorDown", "UpsOnBattery",
+        "UpsUnreadable", "Watchdog",
     ]  # fmt: skip
     assert by["TargetDown"]["for"] == "20m" and by["TargetDown"]["expr"] == "up == 0"
     assert "> 85" in by["DiskAlmostFull"]["expr"]
     assert "< 15" in by["MemoryPressure"]["expr"]
     assert by["FilesystemReadOnly"]["expr"] == "node_filesystem_readonly == 1"
     assert "{{ $labels.instance }}" in by["MemoryPressure"]["annotations"]["summary"]
+    # LL-564: the HostRebootRequired rule has the right expression, window, severity and label
+    assert by["HostRebootRequired"]["expr"] == "host_reboot_required == 1"
+    assert by["HostRebootRequired"]["for"] == "24h"
+    assert by["HostRebootRequired"]["labels"] == {"severity": "warning"}
+    assert "{{ $labels.guest }}" in by["HostRebootRequired"]["annotations"]["summary"]
 
 
 def test_a_deliberate_read_only_mount_can_be_left_out_of_the_rule(tmp_path):
@@ -623,6 +628,21 @@ tests:
       - eval_time: 10m
         alertname: UpsUnreadable
         exp_alerts: []
+  - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
+    interval: 1m
+    input_series:
+      # 25 hours of 1 (1500 1-minute samples), past the 24h window
+      - {series: 'host_reboot_required{instance="a", guest="hnx-core-01"}', values: '1x1500'}
+      # 25 hours of 0 (never pending)
+      - {series: 'host_reboot_required{instance="b", guest="hnx-apps-01"}', values: '0x1500'}
+      # pending for 10h then cleared for the rest: no streak reaches 24h
+      - {series: 'host_reboot_required{instance="c", guest="hnx-edge-01"}', values: '1x600 0x900'}
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: HostRebootRequired
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, guest: hnx-core-01}
+            exp_annotations: {summary: "hnx-core-01 has had a reboot pending for over 24h: nothing has acted on it"}
 """
 
 
