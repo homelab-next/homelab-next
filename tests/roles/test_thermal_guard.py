@@ -557,3 +557,13 @@ def test_every_notify_names_its_host_in_title_and_message(lab):
     body = Sink.posts[-1][0]
     assert body["title"].startswith("[THERMAL pm999]")
     assert body["message"].startswith("pm999: ")
+
+
+def test_a_gpu_page_names_the_card_bus_serial_and_memory_temperature(lab):
+    """Operator 2026-12-04: "what card.. ideally" - the hottest card, not just "gpu"."""
+    lab.gpu.write_text(
+        "0, 81, 87, 00000000:A1:00.0, 1322421041338\n1, 50, 52, 00000000:41:00.0, 1322421041970\n"
+    )
+    lab.cycle(3)
+    msg = Sink.posts[-1][0]["message"]
+    assert "gpu 81C (card 0 A1:00.0 sn ...1338 mem 87C)" in msg
