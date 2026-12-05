@@ -7,7 +7,7 @@
 #   owner: platform
 #   trigger: [timer:needrestart/reboot, role:needrestart]
 #   inputs: the reboot-required file, needrestart -b (kernel and microcode state), logind's ScheduledShutdown; the previous state file
-#   outputs: the state file (owner-only), the node-exporter textfile metric (when a directory is set) and, on a change of the pending-reboot state, one alert (ntfy or local mail)
+#   outputs: the state file (owner-only), the node-exporter textfile metric (when a directory is set) and, on a change of the pending-reboot state, one alert (notify or local mail)
 #   installs_to: /usr/local/libexec/homelabnext/needrestart-reboot-check
 #   exit:
 #     "0": checked (and alerted, if the state changed)
@@ -26,8 +26,8 @@ is not "nothing pending": what was last alerted is kept (a reason found now is s
 run exits 1.  When a textfile directory is configured (needrestart_reboot_metric_dir), the script
 also writes host_reboot_required (0 or 1) and host_reboot_required_check_timestamp_seconds at every
 run, so the metrics service can fire HostRebootRequired when a host carries a pending reboot for
-24h+ (LL-564: the ntfy alert reaches whoever watches ntfy; the metric makes it loud across every
-channel that reads Prometheus)."""
+24h+ (LL-564: the notify alert reaches whoever watches that channel; the metric makes it loud
+across every channel that reads the metrics store)."""
 
 import json
 import os
