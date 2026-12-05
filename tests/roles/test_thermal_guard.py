@@ -17,6 +17,7 @@ endpoint.  Nothing here reads real hardware or stops a real guest.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -201,7 +202,8 @@ class Lab:
         return [r for r in rows if event is None or r["event"] == event]
 
     def titles(self):
-        return [p[0]["title"] for p in Sink.posts]
+        """Titles with the host stripped back out ("[THERMAL <host>] x" -> "[THERMAL] x")."""
+        return [re.sub(r"^\[THERMAL [^\]]+\]", "[THERMAL]", p[0]["title"]) for p in Sink.posts]
 
     def close(self):
         self.srv.shutdown()
@@ -400,7 +402,7 @@ def test_the_notify_token_is_sent_as_a_bearer_and_the_test_flag_sends_one_messag
         text=True,
     )
     assert r.returncode == 0
-    assert Sink.posts[-1][1] == "Bearer s3cret" and Sink.posts[-1][0]["title"] == "[THERMAL] test"
+    assert Sink.posts[-1][1] == "Bearer s3cret" and lab.titles()[-1] == "[THERMAL] test"
     assert "s3cret" not in r.stdout + r.stderr
 
 
@@ -544,3 +546,14 @@ def test_conf_dir_mode_is_not_managed_by_this_role():
     )["loop"]
     conf = next(i for i in loop if "thermal_guard_conf_dir" in i["path"])
     assert "mode" not in conf
+
+
+def test_every_notify_names_its_host_in_title_and_message(lab):
+    """Operator 2026-12-04: an alert that says "gpu 80C" without the host is useless."""
+    lab.cfg["host"] = "pm999"
+    lab.set_cpu(86)
+    lab.cycle(3)
+    assert Sink.posts, "expected a notify"
+    body = Sink.posts[-1][0]
+    assert body["title"].startswith("[THERMAL pm999]")
+    assert body["message"].startswith("pm999: ")
