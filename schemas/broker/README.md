@@ -11,7 +11,7 @@ approvals bound to the exact request. Reference evaluator: `homelabnext.broker`.
 | `decision` | `allow`, `deny` or `needs-approval` with a closed `reason` vocabulary (1.1 adds the approver, time and replay reasons; 1.2 adds `not-request-owner` with the optional `operation` and `caller`, for a read or cancel of someone else's request); shadow mode records but does not enforce |
 | `approval` | an approver identity and the `request_digest` it approved; a changed request no longer matches. Single use: the broker consumes `approval_id` |
 | `audit` | one record per outcome of the broker service (`homelabnext.broker.service`): operation, outcome (`ok`, `denied`, `invalid`, `error`, `shadow`), machine reason (empty only for `ok`), request id and digest, arguments with secret ones redacted |
-| `risk_policy` | draft (ADR-0054): the risk gate's weights, thresholds, floors, overrides, hard-deny list, rate limit, emergency-switch exemptions and mode. Read by `homelabnext.broker.risk`; no broker serves it yet. Worked example: `examples/broker/risk/` |
+| `risk_policy` | draft (ADR-0054): the risk gate's weights, thresholds, floors, overrides, hard-deny list, rate limit, emergency-switch exemptions and mode. Read by `homelabnext.broker.risk`; a broker configured with `risk_policy` applies it. Worked example: `examples/broker/risk/` |
 
 Manifest 1.2 adds `lanes` (write lanes for the built-in lane handler), an action's `lane` and
 `handler_docs`; handler 1.1 adds `argv`, `secrets` (names resolved at run time) and
@@ -45,10 +45,12 @@ Manifest 1.8 adds `operators` (`[{uid | user}]`, empty by default): the peers th
 operator's read-only `agents` (the agent keys the broker serves, for the deploy's census); no peer
 is an operator unless listed, root included, and a peer is listed once across all five roles.
 Audit 1.4 adds the operation `agents`.
+Audit 1.6 adds `risk`, the risk gate's judgement, on the records of a call, submit or run by a broker
+whose gate is on.
 Manifest 1.10 adds an action's optional `risk` (ADR-0054): `reversibility`, `blast_radius`,
 `sensitivity` and `reach`, each 0 to 3 and all four required, plus `relaxable` and `class`
 (`notify` or `case_open`). A 1.9 manifest stays valid. A manifest that has a `risk` block cannot
-be loaded by a broker older than 1.10. No broker acts on it yet; see `docs/broker.md`, "Risk
+be loaded by a broker older than 1.10. A broker acts on it only with its risk gate on; see `docs/broker.md`, "Risk
 attributes in the manifest".
 Audit 1.3 adds the operations `token-issue`, `token-pause` and `token-spend` and `token_id` and
 `execution_id`,

@@ -26,6 +26,14 @@ Environment=HNX_RUNTIME_RELEASE={{ broker_runtime_release }}
 {% if broker_approvals_url %}
 Environment=HNX_BROKER_APPROVALS_URL={{ broker_approvals_url }}
 {% endif %}
+{% if broker_risk_mode != 'off' %}
+# the risk gate (ADR-0054): the policy and the emergency switch's file are read on every request
+Environment=HNX_BROKER_RISK_MODE={{ broker_risk_mode }}
+Environment=HNX_BROKER_RISK_POLICY={{ broker_config_dir }}/risk-policy.yml
+{% if broker_risk_emergency_file %}
+Environment=HNX_BROKER_RISK_EMERGENCY_FILE={{ broker_risk_emergency_file }}
+{% endif %}
+{% endif %}
 EnvironmentFile=-{{ broker_config_dir }}/secrets.env
 Restart=on-failure
 RestartSec=5

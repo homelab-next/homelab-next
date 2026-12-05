@@ -52,6 +52,15 @@ broker_secret_refs: {}
 broker_orchestrator_jobs_url: ""
 # The Approvals page's URL in requests' events and pages (https://<hub>/approvals); empty: none.
 broker_approvals_url: ""
+# The risk gate (ADR-0054, docs/broker.md "Risk gate"). broker_risk_policy: the site's policy file
+# on the controller (schemas/broker/risk_policy; the operator merges changes to it), installed as
+# <config_dir>/risk-policy.yml and checked with the manifest. broker_risk_mode: off (nothing
+# changes), shadow (every request judged and recorded) or enforce; shadow and enforce need the
+# policy. broker_risk_emergency_file: a path on the host; while the file exists the emergency
+# switch is on (hnx broker gate emergency on|off --file PATH). Empty: none.
+broker_risk_policy: ""
+broker_risk_mode: "off"
+broker_risk_emergency_file: ""
 # false: the broker has no network at all (PrivateNetwork), which serve itself never needs; true
 # for ntfy pages. A handler's network is its own unit's (broker_handler_units).
 broker_network: false

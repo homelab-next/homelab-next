@@ -24,6 +24,20 @@ root-only secrets file and `hnx-broker-handler-<action>.socket` with a hardened 
 service. The broker keeps an empty capability set: it only connects to the socket. How it works,
 and what is refused: [Handlers and their users](../../../docs/broker.md#handlers-and-their-users).
 
+## The risk gate (ADR-0054)
+
+Off unless set; unset, the unit and the broker are as before.
+
+```yaml
+broker_risk_policy: "{{ playbook_dir }}/../lab/broker/risk-policy.yml"  # on the controller
+broker_risk_mode: shadow          # "off" (quote it) | shadow | enforce
+broker_risk_emergency_file: /etc/hnx-broker/emergency
+```
+
+The policy is checked with the manifest (`hnx broker validate --risk-policy`) and installed
+root-owned; the broker re-reads it, and looks for the emergency file, on every request. What each
+mode does: [Risk gate](../../../docs/broker.md#risk-gate).
+
 ## When a handler fails to run
 
 | The caller's reason | Look at |

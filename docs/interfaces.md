@@ -509,7 +509,7 @@ change until its ADR is accepted):
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
-| `broker/audit` | 1.5 | `schemas/broker/audit.schema.json` | stable |
+| `broker/audit` | 1.6 | `schemas/broker/audit.schema.json` | stable |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
 | `broker/manifest` | 1.10 | `schemas/broker/manifest.schema.json` | stable |
