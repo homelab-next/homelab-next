@@ -18,17 +18,17 @@ argument_specs:
       openbao_version: &version
         type: str
         description: "The pinned release (the lab-in-a-box pin; tools/tests/test_pin_consistency.py holds them equal)."
-        default: "2.7.2"
+        default: "2.7.3"
       openbao_checksums: &checksums
         type: dict
         description: "sha256 of the pinned release archive per architecture (amd64, arm64), from the release's signed checksums.txt."
         default:
-          amd64: "582b1f3c2fdc5afd443b2d57a225ef654de75adea609fdb66731fd582a9cbc96"
-          arm64: "5b97bf816fa820e5e521abec1db19c6161fcca2f666cf4a84e335089c0e83edd"
+          amd64: "131df9a21cf3dd2dff47107110b369c9974cbdaa482bcbc723b81b3403c68ecd"
+          arm64: "b505b07af4206fdf0e81b747fcb7e9e63f2c2b05e26ead973cce62d0ed07d0e0"
       openbao_checksums_release: &checksumsver
         type: str
         description: "The release openbao_checksums were taken for; refused unless it equals openbao_version (move them together)."
-        default: "2.7.2"
+        default: "2.7.3"
       openbao_release_repository: &repo
         type: str
         description: "Base https URL of the release archives (<repository>/v<version>/<archive>)."

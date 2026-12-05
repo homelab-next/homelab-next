@@ -5,18 +5,18 @@
 # unseals, or touches an unseal share or a root token (README.md, "What the role never does").
 #
 # The release lab-in-a-box pins (compose/lab-in-a-box/docker-compose.yml, service `secrets`);
-# tools/tests/test_pin_consistency.py holds the two equal. 2.7.2 was published 2026-10-26.
-openbao_version: "2.7.2"
+# tools/tests/test_pin_consistency.py holds the two equal. 2.7.3 was published 2026-11-19.
+openbao_version: "2.7.3"
 # sha256 of the release archive per CPU architecture. Taken from the release's checksums.txt after
 # checking its detached signature (checksums.txt.gpgsig) against the project's release key,
 # primary fingerprint 66D15FDD87287219C8E15478D200CD702853E6D0 (openbao-gpg-pub-20240618.asc).
 # The upgrade entry point takes the next release's pair the same way (README.md, "Upgrading").
 openbao_checksums:
-  amd64: "582b1f3c2fdc5afd443b2d57a225ef654de75adea609fdb66731fd582a9cbc96"
-  arm64: "5b97bf816fa820e5e521abec1db19c6161fcca2f666cf4a84e335089c0e83edd"
+  amd64: "131df9a21cf3dd2dff47107110b369c9974cbdaa482bcbc723b81b3403c68ecd"
+  arm64: "b505b07af4206fdf0e81b747fcb7e9e63f2c2b05e26ead973cce62d0ed07d0e0"
 # The release the checksums above were taken for. validate refuses it unequal to openbao_version,
 # so moving the version without its checksums (or the reverse) fails before anything is fetched.
-openbao_checksums_release: "2.7.2"
+openbao_checksums_release: "2.7.3"
 # Where the release archives are fetched from (<repository>/v<version>/<archive>); a mirror must
 # serve byte-identical archives, since the checksum above is checked either way.
 openbao_release_repository: "https://github.com/openbao/openbao/releases/download"
