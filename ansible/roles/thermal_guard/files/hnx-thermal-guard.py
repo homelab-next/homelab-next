@@ -47,6 +47,7 @@ import glob
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -147,7 +148,7 @@ def read_gpu(cfg, src):
         rc, out = run(
             [
                 cfg["nvidia_smi_cli"],
-                "--query-gpu=index,temperature.gpu",
+                "--query-gpu=index,temperature.gpu,temperature.memory,pci.bus_id,serial",
                 "--format=csv,noheader,nounits",
             ]
         )
@@ -155,18 +156,34 @@ def read_gpu(cfg, src):
         return "absent", None, "no GPU tool on this host"
     except RuntimeError as e:
         return "dead", None, str(e)
-    vals, per = [], {}
+    vals, per, label = [], {}, {}
     for line in out.splitlines():
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) == 2 and parts[0].isdigit():
+        if len(parts) >= 2 and parts[0].isdigit():
             v = num(parts[1])
             if valid_temp(v):
                 vals.append(v)
                 per[parts[0]] = v
+                # Which card: bus id (short form) and serial tail, plus memory (HBM) temperature,
+                # when the tool reports them; a page must say which card, not just "gpu".
+                bits = [f"card {parts[0]}"]
+                if len(parts) >= 4 and parts[3] and "N/A" not in parts[3]:
+                    bits.append(
+                        parts[3].split(":", 1)[-1] if parts[3].count(":") >= 2 else parts[3]
+                    )
+                if len(parts) >= 5 and parts[4] and "N/A" not in parts[4]:
+                    bits.append(f"sn ...{parts[4][-4:]}")
+                mem = num(parts[2]) if len(parts) >= 3 else None
+                if valid_temp(mem):
+                    bits.append(f"mem {mem:g}C")
+                label[parts[0]] = " ".join(bits)
     expected = int(src.get("expected_count", 0) or 0)
     detail = (
         "gpus " + ",".join(f"{k}={v:g}" for k, v in sorted(per.items())) if per else "no GPU listed"
     )
+    if per:
+        hot = max(per, key=per.get)
+        detail = f"hottest {label[hot]}; " + detail
     if expected and len(per) < expected:
         detail += f"; {len(per)} of {expected} expected GPUs readable"
     if rc != 0 and not vals:
@@ -230,6 +247,13 @@ class Ctx:
         n = self.cfg.get("notify", {})
         if n.get("mode", "none") != "notify":
             return
+        # Every message names its host at the start of the body: "gpu 80C" with no host is useless
+        # when several nodes page the same topic (operator, 2026-12-04). The host goes in the BODY,
+        # not the title: the title must stay constant (no digits, no per-node words) so ntfy clients
+        # can group and so test_alert_titles_are_constant_with_the_temperature_in_the_body holds.
+        # Config "host" overrides the short hostname.
+        host = self.cfg.get("host") or socket.gethostname().split(".")[0]
+        message = f"{host}: {message}"
         body = {
             "topic": n["topic"],
             "title": title,
@@ -398,7 +422,10 @@ def cycle(cfg, state_dir):
             lvl = source_level(s, value, prev)
             readings[name] = {"status": "ok", "temp": value, "level": LEVELS[lvl], "detail": detail}
             if lvl:
-                why.append(f"{name} {value:g}C")
+                hot = (
+                    detail.split("hottest ", 1)[1].split(";", 1)[0] if "hottest " in detail else ""
+                )
+                why.append(f"{name} {value:g}C ({hot})" if hot else f"{name} {value:g}C")
         elif status == "absent":
             readings[name] = {"status": "absent", "detail": detail}
             continue
