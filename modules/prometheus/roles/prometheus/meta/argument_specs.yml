@@ -370,6 +370,10 @@ argument_specs:
         type: str
         description: "How long memory must stay short."
         default: "10m"
+      prometheus_alert_reboot_required_for: &alert_reboot_required_for
+        type: str
+        description: "HostRebootRequired fires when host_reboot_required == 1 stays set for this long (LL-564; ntfy is the first line, this catches the case nobody acted on the pending reboot)."
+        default: "24h"
       prometheus_notify_id: &notify_id
         type: str
         description: "Registry logical id of the notify service the alerts are posted to."
@@ -533,6 +537,7 @@ argument_specs:
       prometheus_alert_readonly_ignore: *alert_readonly_ignore
       prometheus_alert_memory_available_percent: *alert_memory_available_percent
       prometheus_alert_memory_for: *alert_memory_for
+      prometheus_alert_reboot_required_for: *alert_reboot_required_for
       prometheus_notify_id: *notify_id
       prometheus_notify_topic: *notify_topic
       prometheus_notify_priority: *notify_priority
@@ -640,6 +645,7 @@ argument_specs:
       prometheus_alert_readonly_ignore: *alert_readonly_ignore
       prometheus_alert_memory_available_percent: *alert_memory_available_percent
       prometheus_alert_memory_for: *alert_memory_for
+      prometheus_alert_reboot_required_for: *alert_reboot_required_for
       prometheus_notify_id: *notify_id
       prometheus_notify_topic: *notify_topic
       prometheus_notify_priority: *notify_priority
@@ -745,6 +751,7 @@ argument_specs:
       prometheus_alert_readonly_ignore: *alert_readonly_ignore
       prometheus_alert_memory_available_percent: *alert_memory_available_percent
       prometheus_alert_memory_for: *alert_memory_for
+      prometheus_alert_reboot_required_for: *alert_reboot_required_for
       prometheus_notify_id: *notify_id
       prometheus_notify_topic: *notify_topic
       prometheus_notify_priority: *notify_priority
@@ -855,6 +862,7 @@ argument_specs:
       prometheus_alert_readonly_ignore: *alert_readonly_ignore
       prometheus_alert_memory_available_percent: *alert_memory_available_percent
       prometheus_alert_memory_for: *alert_memory_for
+      prometheus_alert_reboot_required_for: *alert_reboot_required_for
       prometheus_notify_id: *notify_id
       prometheus_notify_topic: *notify_topic
       prometheus_notify_priority: *notify_priority

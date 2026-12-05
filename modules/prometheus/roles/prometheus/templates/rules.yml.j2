@@ -102,6 +102,21 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the UPS check has not written metrics for over 5 minutes"
 {% endraw %}
+      # Pending reboot (control restart-required, role needrestart): the reboot-check script
+      # writes host_reboot_required (0 or 1) as a node-exporter textfile at every run (LL-564).
+      # The alert is deliberately slow: ntfy already pages on the change (once pending, once
+      # cleared); this fires only when nobody acted on it for a full day, catching the case the
+      # original incident did (OpenBao sealed for hours after a reboot the ntfy alert reached
+      # nobody who was watching).
+      - alert: HostRebootRequired
+        expr: host_reboot_required == 1
+        for: {{ prometheus_alert_reboot_required_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.guest }} has had a reboot pending for over {% endraw %}{{ prometheus_alert_reboot_required_for }}{% raw %}: nothing has acted on it"
+{% endraw %}
   # Reliability families the old lab had (README "Reliability alerts"): a failed unit, a timer job that keeps
   # failing, an OOM kill and a filesystem that will fill. They read the host exporter's systemd collector
   # (node_systemd_*), node_vmstat_oom_kill and node_filesystem_*; a host without the series never fires them.

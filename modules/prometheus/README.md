@@ -53,8 +53,12 @@ names a real host, address, VM id or secret value; those live only in the privat
   | `UpsMonitorDown` | `nut_monitor_active == 0` (no automatic shutdown on power loss) | 5m | critical |
   | `UpsUnreadable` | `nut_ups_up == 0` (driver or USB cable) | 5m | warning |
   | `UpsCheckStale` | the UPS check has written no metrics for 5 minutes | 5m | warning |
+  | `HostRebootRequired` | `host_reboot_required == 1` (role `needrestart`, control `restart-required`, LL-564) | 24h | warning |
 
   A host with no UPS exposes none of the `nut_*` families, so the five UPS rules never fire there.
+  A host that has not set `needrestart_reboot_metric_dir` exposes no `host_reboot_required` series,
+  so `HostRebootRequired` never fires there either; ntfy is the first line that pages on the state
+  change and this rule is the second line that catches the case nobody acted on it for a day.
 
   The rules are proved with the product's own `promtool test rules` against series that should
   and should not fire them (`tests/roles/test_prometheus_role.py`).

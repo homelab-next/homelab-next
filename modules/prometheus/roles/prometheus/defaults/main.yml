@@ -52,6 +52,12 @@ prometheus_alert_readonly_for: 2m
 prometheus_alert_readonly_ignore: ""
 prometheus_alert_memory_available_percent: 10
 prometheus_alert_memory_for: 10m
+# Pending reboot (role needrestart, LL-564): HostRebootRequired fires on host_reboot_required == 1
+# held for this long. 24h by default: ntfy already pages on the state change; this is the second
+# line that catches the case ntfy did not reach a watcher (a secret-store rebooted and sat sealed
+# unnoticed for ~5h). A host with reboot_metric_dir unset exposes no series, so the rule never
+# fires there.
+prometheus_alert_reboot_required_for: 24h
 # The alert forwarder: a timer asks the metrics service which alerts fire and posts to the notify
 # service (ntfy) by logical id, state-diffed (a message only when the set of firing alerts
 # changes, once more when it empties; a failed post stays owed). A metrics service that cannot be
