@@ -19,12 +19,12 @@ description: Fills the inference slot with Strata (C++/CUDA), which serves one m
 owner: operator
 author: agent:claude
 status: draft
-version: 0.1.0
+version: 0.2.0
 origin: {kind: in-tree}
 product:
   name: strata
   display: Strata
-  version: 0.2.22
+  version: 0.2.27
 licence:
   kind: open-source
   spdx: MIT

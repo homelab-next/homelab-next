@@ -70,6 +70,17 @@
             and strata_extra_args.pcie_frac >= 0 and strata_extra_args.pcie_frac <= strata_pcie_frac_max)
       - strata_extra_args.threads is not defined or (strata_extra_args.threads is integer and strata_extra_args.threads is not boolean and strata_extra_args.threads >= 1 and strata_extra_args.threads <= strata_threads_max)
       - strata_extra_args.vram_reserve_mib is not defined or (strata_extra_args.vram_reserve_mib is integer and strata_extra_args.vram_reserve_mib is not boolean and strata_extra_args.vram_reserve_mib >= 0 and strata_extra_args.vram_reserve_mib <= strata_vram_reserve_max_mib)
+      # Qwen4-35B-A3B and the other launcher families: the role writes only one of the listed --family words (empty: not written)
+      - strata_model_family is string and strata_model_family in strata_model_families
+      - strata_effort is string and strata_effort in strata_efforts
+      # --effort is Qwen4-35B-A3B only; the launcher refuses it for any other family, so the role never writes it elsewhere
+      - strata_effort | string == '' or strata_model_family == 'qwen4-35b-a3b'
+      # the PLE table and the MTP sidecar are files inside the model store entry, never a path with a directory, absolute, . or ..;
+      # written only for Qwen4-35B-A3B (the launcher ignores the flags for other families anyway, but the role is explicit)
+      - strata_ple_file | string == '' or (strata_ple_file is string and strata_ple_file is match(strata_model_file_pattern) and strata_ple_file not in strata_model_files and strata_ple_file != strata_direction_file and strata_ple_file != strata_mtp_file)
+      - strata_mtp_file | string == '' or (strata_mtp_file is string and strata_mtp_file is match(strata_model_file_pattern) and strata_mtp_file not in strata_model_files and strata_mtp_file != strata_direction_file)
+      - strata_ple_file | string == '' or strata_model_family == 'qwen4-35b-a3b'
+      - strata_mtp_file | string == '' or strata_model_family == 'qwen4-35b-a3b'
     fail_msg: >-
       strata: a registry id, the lab's own image (localhost/hnx-strata:<release>-<commit12>@sha256:<digest>), the guest's IPv4
       address to publish on (not all interfaces), an unprivileged port, a container uid and gid of 1000 or more, canonical
@@ -79,5 +90,8 @@
       model id, a context of 256 to 1048576 tokens, 1 to 16 slots, a draft depth 0 to 8, a KV mode (int8, q4_0, k8v4 or fp16),
       a drafter (off, auto or mtp), a card index below the expected GPU count (1 to 16), a power limit of 200 W at most (the
       operator's rule: a setting can only tighten it), and strata_extra_args with only kv_streaming and mmap_experts (on, off
-      or auto), pcie_frac (0 to 0.95), threads (1 to 256) and vram_reserve_mib (0 to 65536)
+      or auto), pcie_frac (0 to 0.95), threads (1 to 256) and vram_reserve_mib (0 to 65536). For Qwen4-35B-A3B (strata_model_family)
+      only: strata_effort (off, low, high, xhigh) is the thinking effort, strata_ple_file is the PLE n-gram table GGUF beside the
+      weights, strata_mtp_file is the MTP sidecar GGUF (K of --spec K beside --mtp is strata_spec_depth; Strata's own guidance is
+      K=4 with MTP, K=2 without). --effort, --ple-gguf and --mtp are refused when strata_model_family is not qwen4-35b-a3b
   tags: [health, backup, restore, export, upgrade]
