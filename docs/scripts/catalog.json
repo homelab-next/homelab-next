@@ -595,6 +595,24 @@
     },
     {
       "exit": {
+        "0": "the script ran and exited 0 (this process becomes the script, so any other status is the script's own)",
+        "64": "refused (another uv form, no HNX_CTI_APP, a script path that leaves the app tree or does not exist)"
+      },
+      "id": "cti-pipeline-uv",
+      "inputs": "argv (run python <script> [args...]); HNX_CTI_APP (the job spec's env, {app}); the job's PATH (hnx-cti-run puts the release venv's bin first)",
+      "kind": "job",
+      "language": "python",
+      "outputs": "none of its own (it becomes the script's python)",
+      "owner": "platform",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/files/hnx-cti-uv",
+      "purpose": "Stand in for the one uv form the app's old-lab wrapper scripts call (uv run python <script> [args]), running the script from the pinned release's app tree with the release's python.",
+      "status": "active",
+      "trigger": [
+        "role:cti_pipeline"
+      ]
+    },
+    {
+      "exit": {
         "0": "no reference remains",
         "1": "references remain",
         "2": "usage error"

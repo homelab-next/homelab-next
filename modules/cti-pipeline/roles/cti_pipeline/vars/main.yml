@@ -3,6 +3,9 @@
 cti_pipeline_unit_template: "hnx-{{ cti_pipeline_logical_id }}@.service"
 cti_pipeline_bin: "{{ cti_pipeline_install_dir }}/bin/hnx-cti-run"
 cti_pipeline_state_tool: "{{ cti_pipeline_install_dir }}/bin/hnx-cti-state"
+# the app's wrapper scripts call `uv run python <script>`: a job's env names this as their UV_BIN
+# (README, "Jobs"); it runs <script> from the pinned release with the release's python
+cti_pipeline_uv_shim: "{{ cti_pipeline_install_dir }}/bin/hnx-cti-uv"
 cti_pipeline_releases_dir: "{{ cti_pipeline_install_dir }}/releases"
 cti_pipeline_current: "{{ cti_pipeline_install_dir }}/current"
 cti_pipeline_release_name: "{{ cti_pipeline_artefact_sha256[:16] }}"
