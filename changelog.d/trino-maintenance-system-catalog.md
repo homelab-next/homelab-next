@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+Module `modules/trino/`: the example access rules (`files/lake-access.example.json`) now let the `maintenance` user read the `system` catalog and `CALL system.runtime.kill_query` (a `procedures` rule; nobody else gains either). With the old rules the maintenance timer could neither kill nor confirm a cancelled query (`Cannot access catalog system`, measured on the pinned Trino 484), so any statement that reached its deadline stopped the whole run as "still running". The README also records that a table is rolled back with `ALTER TABLE ... EXECUTE rollback_to_snapshot(snapshot_id => ...)` by its owner, since the file rules refuse every catalog `CALL` outside `system.builtin`. A site whose own rules file was copied from the example must add the two rules. No allowlist count rises.

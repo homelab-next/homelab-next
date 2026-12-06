@@ -1852,7 +1852,7 @@
       "installs_to": "/usr/local/libexec/homelabnext/needrestart-reboot-check",
       "kind": "job",
       "language": "python",
-      "outputs": "the state file (owner-only) and, on a change of the pending-reboot state, one alert (ntfy or local mail)",
+      "outputs": "the state file (owner-only), the node-exporter textfile metric (when a directory is set) and, on a change of the pending-reboot state, one alert (notify or local mail)",
       "owner": "platform",
       "path": "ansible/roles/needrestart/templates/reboot-check.py.j2",
       "purpose": "Alert once when a host that never reboots by itself has a reboot pending, and once when it clears.",
