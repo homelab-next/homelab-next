@@ -1,0 +1,67 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: cti-pipeline-uv
+#   kind: job
+#   purpose: Stand in for the one uv form the app's old-lab wrapper scripts call (uv run python <script> [args]), running the script from the pinned release's app tree with the release's python.
+#   owner: platform
+#   trigger: [role:cti_pipeline]
+#   inputs: argv (run python <script> [args...]); HNX_CTI_APP (the job spec's env, {app}); the job's PATH (hnx-cti-run puts the release venv's bin first)
+#   outputs: none of its own (it becomes the script's python)
+#   exit:
+#     "0": the script ran and exited 0 (this process becomes the script, so any other status is the script's own)
+#     "64": refused (another uv form, no HNX_CTI_APP, a script path that leaves the app tree or does not exist)
+"""``hnx-cti-uv``: the app's wrapper scripts call ``uv run python <script>`` (the old lab ran them
+from a checkout with uv). In a lane the app is a read-only release with its own venv and no uv, and
+the job runs in the lane root (where the app's state is). A job's env names this file as the
+wrapper's ``UV_BIN`` and ``HNX_CTI_APP={app}``; the wrapper then runs from the lane root
+(``CTI_APP_DIR={lane_root}``) and each ``uv run python <script>`` becomes
+``python <app>/<script>``, python being the release's (the first on the job's PATH).
+
+Only that form is accepted, and the script is a relative path that stays inside the app tree:
+nothing of uv's own (sync, pip, tool) is ever run.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+
+USAGE = 64
+
+
+def resolve(argv: list[str], env: dict[str, str]) -> list[str]:
+    """The argv to exec for ``uv`` arguments ``argv``; raises ValueError when refused."""
+    if len(argv) < 3 or argv[0] != "run" or argv[1] != "python":
+        raise ValueError("only 'run python <script> [args...]' is supported")
+    app = env.get("HNX_CTI_APP", "")
+    if not app or not os.path.isabs(app):
+        raise ValueError("HNX_CTI_APP (the job spec's env, {app}) is not an absolute path")
+    script = argv[2]
+    if os.path.isabs(script):
+        raise ValueError("the script is a path relative to the app tree")
+    app = os.path.normpath(app)
+    path = os.path.normpath(os.path.join(app, script))
+    if not path.startswith(app + os.sep):
+        raise ValueError("the script leaves the app tree")
+    if not os.path.isfile(path):
+        raise ValueError(f"no such script in the app tree: {script}")
+    python = shutil.which("python", path=env.get("PATH", ""))
+    if python is None:
+        raise ValueError("no python on the job's PATH")
+    return [python, path, *argv[3:]]
+
+
+def main(argv: list[str]) -> int:
+    try:
+        cmd = resolve(argv, dict(os.environ))
+    except ValueError as exc:
+        print(f"hnx-cti-uv: {exc}", file=sys.stderr)
+        return USAGE
+    os.execv(cmd[0], cmd)
+    return USAGE  # not reached
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

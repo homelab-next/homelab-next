@@ -1,0 +1,50 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role events_bus, service {{ events_bus_logical_id }}); local changes are overwritten.
+# docs/events.md "The intake": the forwarder publishers POST to. Its own user; it reads its
+# settings and secrets through its group, writes only its state, and reaches the bus on loopback.
+[Unit]
+Description=homelab-next events intake ({{ events_bus_logical_id }}: HTTP -> the event bus)
+After=network-online.target hnx-events.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ events_bus_intake_user }}
+Group={{ events_bus_intake_user }}
+Environment=HNX_ENDPOINT_EVENTS=nats://{{ events_bus_listen_address | hnx_nats_hostport(events_bus_port) }}
+EnvironmentFile={{ events_bus_intake_dir }}/intake.env
+ExecStart={{ events_bus_hnx_python }} -m homelabnext.events intake --config {{ events_bus_intake_dir }}/intake.json --events-target {{ events_bus_intake_dir }}/events-target.yml --stream {{ events_bus_intake_stream }} --subject-prefix {{ events_bus_intake_stream_row.subject_prefix | default('') }} --listen {{ events_bus_intake_bind }} --port {{ events_bus_intake_port | int }}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths={{ events_bus_intake_state_dir }}
+InaccessiblePaths=-{{ events_bus_store_dir }} -{{ events_bus_config_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

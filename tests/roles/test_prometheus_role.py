@@ -451,15 +451,20 @@ def test_the_four_default_rules_use_the_settings(tmp_path):
         if "alert" in x
     }
     assert sorted(by) == [
-        "DiskAlmostFull", "FilesystemReadOnly", "MemoryPressure", "NoTargets", "TargetDown",
-        "UpsCheckStale", "UpsLowBattery", "UpsMonitorDown", "UpsOnBattery", "UpsUnreadable",
-        "Watchdog",
+        "DiskAlmostFull", "FilesystemReadOnly", "HostRebootRequired", "MemoryPressure", "NoTargets",
+        "TargetDown", "UpsCheckStale", "UpsLowBattery", "UpsMonitorDown", "UpsOnBattery",
+        "UpsUnreadable", "Watchdog",
     ]  # fmt: skip
     assert by["TargetDown"]["for"] == "20m" and by["TargetDown"]["expr"] == "up == 0"
     assert "> 85" in by["DiskAlmostFull"]["expr"]
     assert "< 15" in by["MemoryPressure"]["expr"]
     assert by["FilesystemReadOnly"]["expr"] == "node_filesystem_readonly == 1"
     assert "{{ $labels.instance }}" in by["MemoryPressure"]["annotations"]["summary"]
+    # LL-564: the HostRebootRequired rule has the right expression, window, severity and label
+    assert by["HostRebootRequired"]["expr"] == "host_reboot_required == 1"
+    assert by["HostRebootRequired"]["for"] == "24h"
+    assert by["HostRebootRequired"]["labels"] == {"severity": "warning"}
+    assert "{{ $labels.guest }}" in by["HostRebootRequired"]["annotations"]["summary"]
 
 
 def test_a_deliberate_read_only_mount_can_be_left_out_of_the_rule(tmp_path):
@@ -623,6 +628,21 @@ tests:
       - eval_time: 10m
         alertname: UpsUnreadable
         exp_alerts: []
+  - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
+    interval: 1m
+    input_series:
+      # 25 hours of 1 (1500 1-minute samples), past the 24h window
+      - {series: 'host_reboot_required{instance="a", guest="hnx-core-01"}', values: '1x1500'}
+      # 25 hours of 0 (never pending)
+      - {series: 'host_reboot_required{instance="b", guest="hnx-apps-01"}', values: '0x1500'}
+      # pending for 10h then cleared for the rest: no streak reaches 24h
+      - {series: 'host_reboot_required{instance="c", guest="hnx-edge-01"}', values: '1x600 0x900'}
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: HostRebootRequired
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, guest: hnx-core-01}
+            exp_annotations: {summary: "hnx-core-01 has had a reboot pending for over 24h: nothing has acted on it"}
 """
 
 
@@ -819,6 +839,137 @@ def test_a_receiver_on_another_host_passes_the_placement_check(tmp_path):
 def test_a_malformed_heartbeat_setting_is_refused(tmp_path, over):
     r = render(tmp_path, **over)
     assert r.returncode != 0 and "prometheus: a registry id" in r.stdout + r.stderr
+
+
+# ----------------------------------------------------------------------------- alert routes
+
+WEBHOOK_REF = "secret:prometheus/gpu-repair-webhook-token"
+WEBHOOK_TOKEN = "wh_fakefakefakefakefakefakefake1"
+ROUTE_SECRETS = {**SECRETS, secret_env_name(WEBHOOK_REF): WEBHOOK_TOKEN}
+
+
+def _route(**over):
+    """The lab's GPU route (the README's example), with ``over`` applied (None deletes a key)."""
+    route = {
+        "name": "gpu",
+        "match": {
+            "label_regex": {"service": "^qwen4-"},
+            "alertname_in": ["GpuLost", "GpuCountDropped", "LlmDecodeCollapsed"],
+        },
+        "topic": "gpu-critical",
+        "priority": 5,
+        "webhook_url": "https://repair.example.internal/trigger",
+        "webhook_auth_ref": WEBHOOK_REF,
+    }
+    route.update(over)
+    return {k: v for k, v in route.items() if v is not None}
+
+
+def test_a_well_formed_alert_route_is_accepted(tmp_path):
+    r = run_steps(
+        tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=[_route()]), ROUTE_SECRETS
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "routes",
+    [
+        "gpu",
+        [_route(), _route()],  # two routes of one name
+        [_route(name="GPU Route")],
+        [_route(name=None)],
+        [_route(match=None)],
+        [_route(match={})],
+        [_route(match={"alertname_in": [], "label_regex": {}})],
+        [_route(match={"alertname_in": "GpuLost"})],
+        [_route(match={"alertname_in": ["Gpu Lost"]})],
+        [_route(match={"label_regex": {"bad label": "x"}})],
+        [_route(match={"label_regex": {"service": ""}})],
+        [_route(match={"alertname_in": ["GpuLost"], "severity": "critical"})],
+        [_route(topic="")],
+        [_route(topic=None)],
+        [_route(topic="has space")],
+        [_route(topic="hnx-heartbeat-metrics")],  # the heartbeat topic
+        [_route(priority=0)],
+        [_route(priority=6)],
+        [_route(priority=None)],
+        [_route(webhook_url="ftp://repair.example.internal/trigger")],
+        [_route(webhook_url="repair.example.internal/trigger")],
+        [_route(webhook_auth_ref=None)],
+        [_route(webhook_auth_ref="plain-token-value")],
+        [_route(webhook_every_minutes=0)],
+        [_route(unknown_key=1)],
+    ],
+    ids=lambda r: json.dumps(r)[:60],
+)
+def test_a_malformed_alert_route_is_refused(tmp_path, routes):
+    r = run_steps(
+        tmp_path, ["validate"], pvars(tmp_path, prometheus_alert_routes=routes), ROUTE_SECRETS
+    )
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "prometheus: alert route" in out or "prometheus_alert_routes" in out, out
+
+
+def test_an_unset_webhook_secret_is_refused_by_name(tmp_path):
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=[_route()]), SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "secret store has no value" in out and WEBHOOK_REF in out
+
+
+def test_a_route_without_a_webhook_needs_no_token(tmp_path):
+    route = _route(webhook_url=None, webhook_auth_ref=None)
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=[route]), SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_webhook_token_is_written_owner_only_and_removed_with_its_webhook(tmp_path):
+    """The alerts step applied for real (units, systemctl and the last-run writer under tmp_path):
+    the route's token goes where the forwarder reads it, 0600, and goes again when the route stops
+    having a webhook; the rendered forwarder carries the route but never the token."""
+    import grp
+
+    from rolerun import fake
+
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({"notify.svc.example.internal": [ELSEWHERE]}))
+    auth = tmp_path / "auth"
+    (tmp_path / "units").mkdir()
+
+    def apply(routes):
+        extra = pvars(
+            tmp_path,
+            prometheus_unit_dir=str(tmp_path / "units"),
+            prometheus_notify_allow_plain_http=True,
+            prometheus_notify_auth_file=str(auth / "token"),
+            prometheus_route_auth_dir=str(auth),
+            prometheus_notify_test_on_change=False,
+            prometheus_alert_script=str(tmp_path / "bin" / "prometheus-alert-notify"),
+            prometheus_last_run_writer=str(tmp_path / "bin" / "hnx-last-run"),
+            prometheus_last_run_dir=str(tmp_path / "last-run"),
+            prometheus_last_run_group=grp.getgrgid(os.getgid()).gr_name,
+            prometheus_systemctl_cli=fake(tmp_path / "systemctl", "print('enabled')"),
+            prometheus_getent_cli=fake(
+                tmp_path / "getent", GETENT.replace("NAMES", repr(str(names)))
+            ),
+            prometheus_alert_routes=routes,
+        )
+        extra["hnx_registry_file"] = str(_placement(tmp_path, "lake-core"))
+        return run_role(tmp_path, ROLE, "alerts", extra, env=ROUTE_SECRETS)
+
+    r = apply([_route()])
+    assert r.returncode == 0, r.stdout + r.stderr
+    token = auth / "prometheus-route-gpu.auth"
+    assert token.read_text() == WEBHOOK_TOKEN + "\n"
+    assert oct(token.stat().st_mode & 0o777) == "0o600"
+    script = (tmp_path / "bin" / "prometheus-alert-notify").read_text()
+    assert '"webhook_url": "https://repair.example.internal/trigger"' in script
+    assert '"webhook_every": 1800' in script and WEBHOOK_TOKEN not in script
+    compile(script, "prometheus-alert-notify", "exec")  # the rendered routes are valid Python
+    r = apply([_route(webhook_url=None, webhook_auth_ref=None)])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not token.exists() and (auth / "token").exists()
 
 
 # ----------------------------------------------------------------------------- HTTP(S) probes

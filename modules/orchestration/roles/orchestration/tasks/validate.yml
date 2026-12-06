@@ -57,6 +57,7 @@
       - orchestration_gateway_path is match('^(/[A-Za-z0-9._-]+)*\Z')
       - orchestration_gateway_key_ref is match(orchestration_ref_pattern)
       - orchestration_events_ref is match(orchestration_ref_pattern)
+      - orchestration_events_source == '' or orchestration_events_source is match('^svc:[a-z][a-z0-9-]{0,63}\Z')
       - orchestration_allow_plain_http | bool is boolean
     fail_msg: >-
       orchestration: a registry id, the controller binary (an absolute path on the control host) and

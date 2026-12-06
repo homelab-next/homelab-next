@@ -103,9 +103,12 @@ cannot write, fails health after `nifi_smoke_max_age_minutes`). `nifi_smoke_enab
 
 ## The events contract (what a flow emits)
 
-**Events are off until an HTTP forwarder exists.** This section is a contract; no emitter flow ships
-yet, and the `events` registry row is a bus that may listen only on its own host. So `nifi_events_url`
-is empty by default: readiness then reports that events are off and does **not** wait for the bus, and
+**Events are off by default.** This section is a contract; no emitter flow ships yet, and the
+`events` registry row is a bus that may listen only on its own host; the HTTP forwarder in front of
+it is the events bus role's intake (`events_bus_intake_enabled`, [docs/events.md](../../docs/events.md),
+"The intake"): its publisher entry for NiFi names a secret holding the bare token, and
+`nifi/events-token` holds `Bearer ` followed by that same token. So
+`nifi_events_url` is empty by default: readiness then reports that events are off and does **not** wait for the bus, and
 health never needs it. Set `nifi_events_url` to a forwarder's `scheme://host:port` to turn events on;
 readiness then waits for it. The query engine is always checked.
 

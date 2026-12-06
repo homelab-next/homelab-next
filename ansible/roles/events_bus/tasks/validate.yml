@@ -171,3 +171,59 @@
   loop: "{{ events_bus_forward_logins }}"
   loop_control:
     label: "{{ item.user | default('?') }}"
+
+# The events intake (docs/events.md "The intake"): its values land in a unit, a JSON file and an
+# environment file. Its bus user publishes exactly what its callers may send (each a literal
+# subject under the stream's prefix) plus the two stream lookups, nothing else; it listens on
+# plain HTTP only where the edge alone reaches it.
+- name: Validate the events intake
+  ansible.builtin.assert:
+    that:
+      - events_bus_intake_enabled is boolean
+      - events_bus_intake_user is match('^[a-z][a-z0-9-]{0,31}\Z')
+      - events_bus_intake_user not in ['root', events_bus_user, events_bus_admin_user, events_bus_monitor_user]
+      - events_bus_intake_port | int > 1023 and events_bus_intake_port | int < 65536
+      - events_bus_intake_port | int not in [events_bus_port | int, events_bus_monitor_port | int]
+      - events_bus_intake_max_ids | int >= 1 and events_bus_intake_max_ids | int <= 1000000
+      - events_bus_intake_publishers is sequence and events_bus_intake_publishers is not string
+      - (events_bus_intake_bind | hnx_edge_bind_problem(events_bus_intake_edge_link_addresses)) == ''
+    fail_msg: >-
+      events_bus: events_bus_intake_enabled a boolean, events_bus_intake_user a user name of its own
+      (not root, the bus's account, the provisioner or the monitor), a free unprivileged port,
+      max_ids 1-1000000, publishers a list, and a bind the edge alone reaches:
+      {{ events_bus_intake_bind | hnx_edge_bind_problem(events_bus_intake_edge_link_addresses) or 'ok' }}
+
+- name: Validate the intake's stream, bus user and grants
+  ansible.builtin.assert:
+    that:
+      - events_bus_intake_stream in (events_bus_streams | map(attribute='name'))
+      - events_bus_intake_publishers | length > 0
+      - events_bus_intake_user in (events_bus_users | map(attribute='user'))
+      - (events_bus_intake_bus_row.publish | default([]) | sort) == (events_bus_intake_grants | sort)
+      - events_bus_intake_publishers | map(attribute='name', default='') | unique | length == events_bus_intake_publishers | length
+      - events_bus_intake_publishers | map(attribute='token', default='') | unique | length == events_bus_intake_publishers | length
+    fail_msg: >-
+      events_bus: the intake publishes to one of events_bus_streams, has publishers with distinct
+      names and tokens, and its bus user {{ events_bus_intake_user }} is one of events_bus_users whose
+      publish list is exactly {{ events_bus_intake_grants | to_json }}
+  when: events_bus_intake_enabled | bool
+
+- name: Validate each intake publisher
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.keys() | sort == ['name', 'sources', 'token', 'types']
+      - item.name is string and item.name is match('^[a-z][a-z0-9-]{0,63}\Z')
+      - item.token is string and item.token is match('^secret:[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*\Z')
+      - item.types is sequence and item.types is not string and item.types | length > 0
+      - item.types | select('string') | select('match', '^homelabnext(\.[a-z][a-z0-9_]*){2,}\Z') | list | length == item.types | length
+      - item.sources is sequence and item.sources is not string and item.sources | length > 0
+      - item.sources | select('string') | select('match', '^[a-z][a-z0-9+.-]*:[A-Za-z0-9._~:/@+-]{1,200}\Z') | list | length == item.sources | length
+    fail_msg: >-
+      events_bus: intake publisher {{ item.name | default('?') }}: exactly name (a slug), token (a
+      secret: reference, never a value), types (homelabnext.* event types, no wildcard) and sources
+      (event sources such as svc:<name>), each list non-empty
+  loop: "{{ events_bus_intake_publishers }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+  when: events_bus_intake_enabled | bool

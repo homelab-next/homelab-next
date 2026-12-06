@@ -106,6 +106,9 @@ cti_pipeline_handoff_keep: 20
 # when it fails). No module installs it: when set, readiness checks it is there and runs; empty: the
 # site declares no use of it
 cti_pipeline_claude_cli: ""
+# distribution packages the app's jobs run (e.g. ffmpeg: the podcast's loudness normalisation);
+# installed by this role, nothing else of the host is assumed. Empty: none
+cti_pipeline_host_packages: []
 
 # --- checks -------------------------------------------------------------------------------------
 # a module the release's python must import in the health hook (the app's package); empty: skipped
