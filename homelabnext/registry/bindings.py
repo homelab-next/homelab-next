@@ -114,6 +114,14 @@ PLATFORM_SOURCES: tuple[Declared, ...] = (
         "the change that drops that source at cutover+1",
         source_only=True,
     ),
+    Declared(
+        "agent-jobs",
+        "the orchestration module's controller as deployed: it emits its job events under "
+        "svc:<orchestration_logical_id>, and the module's instance is agent-jobs, so the retry "
+        "rule pins it beside svc:orchestrator; an event source only, never a target (a "
+        "dispatch goes to svc:orchestrator)",
+        source_only=True,
+    ),
 )
 
 #: the two exceptions to "a binding names a primary" (ADR-0039 decision 3)

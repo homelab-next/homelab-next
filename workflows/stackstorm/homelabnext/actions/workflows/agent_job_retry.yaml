@@ -3,7 +3,7 @@
 ---
 version: 1.0
 description: Resubmit an agent job once, at lower priority, when it failed for an environment reason.
-  (workflow pack agent-job-retry sha256:6477bc202afe4d08d749ad8964b1cc2afda2c3abbc5957d40646d5ccbe647699)
+  (workflow pack agent-job-retry sha256:c87319aa0a6a3ce2458f31dd6ee541fa1e0f858e11dce67e1e2f5a0fbb68af1d)
 input:
 - event
 vars:
