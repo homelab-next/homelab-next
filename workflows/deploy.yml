@@ -8,7 +8,7 @@
 # no producer, so they are not pinned here (docs/workflows.md, Deploying).
 deploy_id: lab-workflows
 pins:
-  - {pack: agent-job-retry, digest: "sha256:6477bc202afe4d08d749ad8964b1cc2afda2c3abbc5957d40646d5ccbe647699"}
+  - {pack: agent-job-retry, digest: "sha256:c87319aa0a6a3ce2458f31dd6ee541fa1e0f858e11dce67e1e2f5a0fbb68af1d"}
   - {pack: proposal-validate, digest: "sha256:da650073ee0bc27b652bdbd6f45c5917c06cb4471208bc5c46f538e91367a0ce"}
   # the lab-check watchers: one lookup of table:lab.checks per schedule, a page when it is not ok (docs/stackstorm.md)
   - {pack: watch-cti-freshness, digest: "sha256:3554c2e071f204eef98612a4053db6e6cc65d5c19e83905941d3367af3aef940"}

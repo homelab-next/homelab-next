@@ -3,7 +3,7 @@
     "key": "$event.data.agent_key",
     "window_s": 600
   },
-  "digest": "sha256:6477bc202afe4d08d749ad8964b1cc2afda2c3abbc5957d40646d5ccbe647699",
+  "digest": "sha256:c87319aa0a6a3ce2458f31dd6ee541fa1e0f858e11dce67e1e2f5a0fbb68af1d",
   "mode": "shadow",
   "pack": {
     "actor": "profile:workflow-agents",
@@ -228,7 +228,8 @@
         {
           "in": [
             "svc:orchestrator",
-            "svc:llm-orchestrator"
+            "svc:llm-orchestrator",
+            "svc:agent-jobs"
           ],
           "ref": "$event.source"
         },

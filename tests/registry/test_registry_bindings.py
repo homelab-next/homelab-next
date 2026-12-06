@@ -459,7 +459,7 @@ def test_every_unplaced_entry_is_a_platform_capability_scoped_to_existing_packs(
 
 
 def test_the_declarations_are_listed_each_with_a_why():
-    assert [d.name for d in bd.PLATFORM_SOURCES] == ["broker", "llm-orchestrator"]
+    assert [d.name for d in bd.PLATFORM_SOURCES] == ["broker", "llm-orchestrator", "agent-jobs"]
     assert [d.name for d in bd.UNPLACED] == [
         "cases",
         "siem-source",
