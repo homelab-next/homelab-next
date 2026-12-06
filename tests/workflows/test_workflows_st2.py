@@ -1506,14 +1506,12 @@ def test_the_rendered_retry_rule_and_bridge_accept_the_deployed_controllers_sour
     """The deployed controller publishes agent.job.failed as svc:agent-jobs (the orchestration
     role's svc:<orchestration_logical_id>); a bridge or rule pinning only svc:orchestrator and
     svc:llm-orchestrator quarantines every one of them, and no failed job is ever retried."""
-    bridge = json.loads((ROOT / "workflows/stackstorm/bridge.json").read_text())
+    bridge = json.loads((OUT / "bridge.json").read_text())
     (failed,) = [
         s for s in bridge["subscriptions"] if s["subject"] == "homelabnext.agent.job.failed"
     ]
     assert "svc:agent-jobs" in failed["sources"]
-    rule = yaml.safe_load(
-        (ROOT / "workflows/stackstorm/homelabnext/rules/on_agent_job_retry.yaml").read_text()
-    )
+    rule = yaml.safe_load((OUT / "homelabnext/rules/on_agent_job_retry.yaml").read_text())
     assert "svc:agent-jobs" in rule["criteria"]["trigger.body.source"]["pattern"]
 
 
