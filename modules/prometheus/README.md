@@ -116,6 +116,8 @@ names a real host, address, VM id or secret value; those live only in the privat
   resolve (`prometheus_heartbeat_allow_unresolved: true` accepts that). A failing alert post skips
   that run's heartbeat on purpose (the notify path is broken, so the watch's silence is the signal); `prometheus_heartbeat_topic: ""`
   turns the heartbeat off, and with it any outside monitor.
+- **Alert routes** (`prometheus_alert_routes`, default `[]`; see "Alert routes" below): additive
+  per-route topics, priorities and an optional content-free webhook, beside the one alert topic.
 - **A boot unit** (`prometheus_boot_unit`, default true; `compose_app_boot_unit`): a oneshot
   `hnx-compose-prometheus.service` runs `docker compose up -d` after docker at every boot, so a
   container that did not come back after a power cycle is started and a failure to start it is a
@@ -124,6 +126,50 @@ names a real host, address, VM id or secret value; those live only in the privat
 - **Nothing reloads through an HTTP API.** The lifecycle API stays off (anyone who could reach the
   port could shut the server down); a changed configuration is a `SIGHUP`, sent once the service
   reports ready (a signal sent earlier kills a process that has not installed its handler).
+
+## Alert routes
+
+The lab runs no Alertmanager: the forwarder posts the whole firing set to one topic. An **alert
+route** is the role-level equivalent of an Alertmanager receiver, and it is **additive**: the
+forwarder's own post to `prometheus_notify_topic` is unchanged, and a routed alert is posted there
+too. Each route is:
+
+```yaml
+prometheus_alert_routes:
+  - name: gpu
+    match: {label_regex: {service: "^qwen4-"}, alertname_in: [GpuLost, GpuCountDropped, GpuDriverError, GpuNotComputing, GpuTemperatureCritical, LlmProbeFailed, LlmDecodeCollapsed]}
+    topic: gpu-critical
+    priority: 5
+    webhook_url: http://127.0.0.1:8097/trigger
+    webhook_auth_ref: secret:prometheus/gpu-repair-webhook-token
+```
+
+- **`name`** (required): a lowercase slug (`^[a-z][a-z0-9-]{0,31}$`). It names the route's state
+  file (`<state dir>/route-<name>.json`), its token file and the webhook's event.
+- **`match`** (required, not empty): an alert matches when its `alertname` is in **`alertname_in`**,
+  **OR** when **every** `label_regex` entry matches that label from its start (Python `re.match`;
+  a label the alert lacks is the empty string). So `label_regex` **alone matches any alertname**:
+  above, `ProbeDown`/`TargetDown` (or any other rule) is routed only when its `service` label
+  starts with `qwen4-`, and the listed `Gpu*`/`Llm*` rules are routed whatever their labels.
+  Pending alerts and the `Watchdog` are never routed.
+- **`topic`** (required, not the heartbeat topic) and **`priority`** (1-5): where and how loud. The
+  forwarder's publish token posts it, so the token must be allowed on that topic; the deploy's
+  `--test` (`prometheus_notify_test_on_change`) sends one test message to every route topic too.
+- **State-diffed per route**: a message goes to the route's topic only when the SET the route
+  matches changes, with a **stable title** (`<name> alerts firing on <lab>`; LL-208: no count in a
+  title, the body ends `firing now: N, new: N, resolved: N`) at the route's priority, and once
+  `<name> alerts cleared on <lab>` at priority 3 when it empties. A failed post stays owed (the
+  unit exits 2) and is retried on the next run; each route keeps its own state file.
+- **`webhook_url`** (optional, http or https) with **`webhook_auth_ref`** (required with it, a
+  `secret:` reference) and `webhook_every_minutes` (default 30): while the route's set is not
+  empty, the forwarder POSTs the webhook at most every `webhook_every_minutes`, with
+  `Authorization: Bearer <token>` and the **fixed body `{"event":"<name>"}`**. **No alert text
+  ever reaches the webhook**: it is meant to start an automated agent (the lab's GPU repair run),
+  and a label or a summary is text whoever can write a metric chooses, so the receiver learns only
+  that the route fires and reads the state itself. No redirect is followed, no proxy is used, and
+  a failed call is retried on the next run (exit 2). The token is written owner-only to
+  `/etc/homelabnext/prometheus-route-<name>.auth` (0600) from the store, and removed when the route
+  loses its webhook. The deploy's `--test` never calls a webhook.
 
 ## Hardware alerts
 
@@ -405,6 +451,7 @@ check refuses a row that gains a public route on its own.
 |---|---|---|
 | `secret:prometheus/notify-token` | a publish token for the notify service (write-only is enough) | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-notify.auth` |
 | the secrets a registry row's `metrics.auth.secret` names | scrape credentials | the role at deploy; written under `<data root>/scrape-credentials/` |
+| each alert route's `webhook_auth_ref` (optional) | the route's webhook bearer token | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-route-<name>.auth` |
 
 A missing entry is refused **by name before anything is written** (readiness, and `main` again): the
 message names every `secret:` reference the store has no value for. The notify token may be the
@@ -441,7 +488,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    <instance>`, `prometheus_registry: <absolute path of lab/services.yml on the controller>`,
    `prometheus_node_exporter_port: 9100`, `prometheus_network_subnet: <a CIDR of the site's own>` (and the guest's rule for it, above), and the `hnx` command (`prometheus_hnx_cli`, default
    `[hnx]`), optionally `prometheus_node_exporter_exclude`, `prometheus_retention_time`,
-   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), and `prometheus_notify_allow_plain_http: true`
+   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), and `prometheus_notify_allow_plain_http: true`
    while the notify service has no TLS (LAN only; the role says so in the run).
    **The dead-man's other half is in the notify module's variables** (`group_vars/mod_ntfy_server.yml`):
    `ntfy_deadman_beats: [{name: metrics, topic: <the same as prometheus_heartbeat_topic>,
