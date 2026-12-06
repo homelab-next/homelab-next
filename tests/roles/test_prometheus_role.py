@@ -838,7 +838,7 @@ def _route(**over):
         },
         "topic": "gpu-critical",
         "priority": 5,
-        "webhook_url": "http://localhost:8097/trigger",
+        "webhook_url": "https://repair.example.internal/trigger",
         "webhook_auth_ref": WEBHOOK_REF,
     }
     route.update(over)
@@ -874,8 +874,8 @@ def test_a_well_formed_alert_route_is_accepted(tmp_path):
         [_route(priority=0)],
         [_route(priority=6)],
         [_route(priority=None)],
-        [_route(webhook_url="ftp://localhost/trigger")],
-        [_route(webhook_url="localhost:8097/trigger")],
+        [_route(webhook_url="ftp://repair.example.internal/trigger")],
+        [_route(webhook_url="repair.example.internal/trigger")],
         [_route(webhook_auth_ref=None)],
         [_route(webhook_auth_ref="plain-token-value")],
         [_route(webhook_every_minutes=0)],
@@ -944,7 +944,7 @@ def test_the_webhook_token_is_written_owner_only_and_removed_with_its_webhook(tm
     assert token.read_text() == WEBHOOK_TOKEN + "\n"
     assert oct(token.stat().st_mode & 0o777) == "0o600"
     script = (tmp_path / "bin" / "prometheus-alert-notify").read_text()
-    assert '"webhook_url": "http://localhost:8097/trigger"' in script
+    assert '"webhook_url": "https://repair.example.internal/trigger"' in script
     assert '"webhook_every": 1800' in script and WEBHOOK_TOKEN not in script
     compile(script, "prometheus-alert-notify", "exec")  # the rendered routes are valid Python
     r = apply([_route(webhook_url=None, webhook_auth_ref=None)])

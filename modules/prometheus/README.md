@@ -140,7 +140,7 @@ prometheus_alert_routes:
     match: {label_regex: {service: "^qwen4-"}, alertname_in: [GpuLost, GpuCountDropped, GpuDriverError, GpuNotComputing, GpuTemperatureCritical, LlmProbeFailed, LlmDecodeCollapsed]}
     topic: gpu-critical
     priority: 5
-    webhook_url: http://127.0.0.1:8097/trigger
+    webhook_url: http://localhost/trigger  # the lab: a reverse tunnel on the guest's loopback
     webhook_auth_ref: secret:prometheus/gpu-repair-webhook-token
 ```
 
