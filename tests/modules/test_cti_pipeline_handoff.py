@@ -518,3 +518,17 @@ def test_an_existing_handoff_dir_with_another_mode_fails_loudly_and_is_not_rechm
     with pytest.raises(run.HandoffError):
         _hand(body)
     assert oct((dest / "site").stat().st_mode & 0o7777) == "0o700"
+
+
+def test_a_kind_dir_that_inherited_setgid_from_the_lane_dir_is_reused_not_refused(tmp_path):
+    """The lane's handoff directory is 2750 (dirs.yml): a kind directory made under it inherits
+    S_ISGID from the kernel. The next handoff must reuse it, not fail (podcast, 2026-12-06)."""
+    _p, body, root, dest = _with_handoff(tmp_path)
+    os.chmod(dest, 0o2750)
+    _item(root, "podcast", "e1", {"metadata.json": "{}"})
+    assert _hand(body)["copied"] == 1
+    assert (dest / "podcast").stat().st_mode & 0o2000  # what the kernel gives it under a 2750 parent
+    _item(root, "podcast", "e2", {"metadata.json": "{}"})
+    counts = _hand(body)
+    assert counts["copied"] == 1 and counts["unchanged"] == 1
+    assert (dest / "podcast" / "e2" / "metadata.json").exists()
