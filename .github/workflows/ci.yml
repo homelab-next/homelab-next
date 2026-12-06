@@ -222,15 +222,18 @@ jobs:
   # test shards but fails here is hiding a key-order dependency in the role (thermal_guard pm205
   # first apply, PR #771).  tests/roles/ alone under xdist workers, in 8 shards: the suite is about
   # 25000 s of test time (2026-12-05), ~100 min on one 4-CPU runner, so a single job always hit its
-  # 30-minute timeout and was cancelled before reporting anything.  A failure here does not block
-  # `test-ok` (branch protection stays on it), but the job's red is the signal.
+  # 30-minute timeout and was cancelled before reporting anything.  Hosted, like the test shards:
+  # the pool is one host, so its shards only queued behind each other (8 pool shards measured
+  # 27-29 min each on 2026-12-06, run 47667787512, and pushed the pool's own required jobs, e.g.
+  # external-tools' tests/compose, over their budgets).  A failure here does not block `test-ok`
+  # (branch protection stays on it), but the job's red is the signal.
   test-role-keyorder:
     needs: precheck
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
