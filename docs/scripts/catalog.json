@@ -599,7 +599,7 @@
         "64": "refused (another uv form, no HNX_CTI_APP, a script path that leaves the app tree or does not exist)"
       },
       "id": "cti-pipeline-uv",
-      "inputs": "argv (run python <script> [args...]); HNX_CTI_APP (the job spec's env, {app}); the job's PATH (hnx-cti-run puts the release venv's bin first)",
+      "inputs": "argv (run python <script> [args...]); HNX_CTI_APP (the release's app tree, which hnx-cti-run sets for every step); the job's PATH (hnx-cti-run puts the release venv's bin first)",
       "kind": "job",
       "language": "python",
       "outputs": "none of its own (it becomes the script's python)",

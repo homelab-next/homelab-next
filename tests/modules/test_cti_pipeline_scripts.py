@@ -177,7 +177,7 @@ def _spec(tmp_path: Path, lane: str = "real", **over) -> tuple[Path, dict]:
     probe = tmp_path / "probe.py"
     probe.write_text(
         "import json, os, sys\n"
-        "out = {k: os.environ.get(k) for k in ['FEED_USER', 'APP_MODE', 'LAKE_SCHEMA', 'PUBLISH_MODE', 'HNX_RUN_ID']}\n"
+        "out = {k: os.environ.get(k) for k in ['FEED_USER', 'APP_MODE', 'LAKE_SCHEMA', 'PUBLISH_MODE', 'HNX_RUN_ID', 'HNX_CTI_APP']}\n"
         "out['argv'] = sys.argv[1:]\nout['cwd'] = os.getcwd()\n"
         "open(os.environ['PROBE_OUT'], 'a').write(json.dumps(out) + '\\n')\n"
         "sys.exit(int(sys.argv[1]) if sys.argv[1:2] and sys.argv[1].isdigit() else 0)\n"
@@ -256,6 +256,8 @@ def test_the_steps_run_in_the_lane_root_with_the_credentials_in_their_environmen
     assert {r["cwd"] for r in rows} == {body["lane_root"]}
     assert rows[0]["FEED_USER"] == "alice" and rows[0]["APP_MODE"] == "x"
     assert rows[0]["HNX_RUN_ID"] == "run-1"
+    # the release's app tree for hnx-cti-uv: the same path {app} fills to, set by the wrapper itself
+    assert rows[0]["HNX_CTI_APP"] == rows[1]["argv"][1] and os.path.isabs(rows[0]["HNX_CTI_APP"])
     assert rows[0]["LAKE_SCHEMA"] == "intel" and rows[0]["PUBLISH_MODE"] == "stage"
     assert "alice" not in capsys.readouterr().out  # never in the log
     rec = json.loads(Path(body["runs_dir"], "fresh.json").read_text())
@@ -899,7 +901,7 @@ def test_the_steps_get_pythonsafepath_and_no_spec_or_credential_can_unset_it(tmp
     _run_file(body)
     assert _main(spec, "fresh-real", _creds(tmp_path), monkeypatch) == 0
     assert (tmp_path / "env.out").read_text() == "1"
-    for name in ("PYTHONSAFEPATH", "PYTHONPATH", "PYTHONHOME"):
+    for name in ("PYTHONSAFEPATH", "PYTHONPATH", "PYTHONHOME", "HNX_CTI_APP"):
         bad, _ = _spec(tmp_path / name, env={name: "x"})
         with pytest.raises(run.Refused, match="reserved"):
             run.load_spec(str(bad), os.getuid(), "fresh-real")
