@@ -833,6 +833,33 @@ def test_the_shipped_example_rules_let_only_the_maintenance_user_change_the_lake
     assert {"owner": False} in rules["schemas"]
 
 
+def _first_match(rules, user, **fields):
+    """The engine's file rules are first-match, every field a full-match regex defaulting to .*."""
+    for rule in rules:
+        keys = {"user": user, **fields}
+        if all(re.fullmatch(rule.get(k, ".*"), v) for k, v in keys.items()):
+            return rule
+    return None
+
+
+@pytest.mark.static
+def test_the_example_rules_let_the_maintenance_user_confirm_and_kill_its_own_cancelled_query():
+    # The maintenance script cancels a query at its deadline, then CONFIRMS it gone by reading
+    # system.runtime.queries (else it stops the whole run as "still running"). Measured on the
+    # pinned engine (Trino 484) with rules denying the system catalog: the read and the kill_query
+    # CALL are both "Cannot access catalog system", so every cancel ended the run. Without a
+    # "procedures" section only system.builtin procedures run, so kill_query needs its own rule.
+    rules = json.loads((Path(TRINO) / "files" / "lake-access.example.json").read_text())
+    maint = _first_match(rules["catalogs"], "maintenance", catalog="system")
+    assert maint and maint["allow"] == "read-only"
+    reader = _first_match(rules["catalogs"], "some-reader", catalog="system")
+    assert reader and reader["allow"] == "none"  # no one else reads the system catalog
+    kill = {"catalog": "system", "schema": "runtime", "procedure": "kill_query"}
+    proc = _first_match(rules["procedures"], "maintenance", **kill)
+    assert proc and proc["privileges"] == ["EXECUTE"]
+    assert _first_match(rules["procedures"], "some-reader", **kill) is None
+
+
 def _first_trino_renders_a_read_only_reader_catalog_only_when_asked(tmp_path):
     cat = tmp_path / "app" / "etc" / "catalog"
     return {
