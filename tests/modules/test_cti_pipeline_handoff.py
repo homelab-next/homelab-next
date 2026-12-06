@@ -527,7 +527,8 @@ def test_a_kind_dir_that_inherited_setgid_from_the_lane_dir_is_reused_not_refuse
     os.chmod(dest, 0o2750)
     _item(root, "podcast", "e1", {"metadata.json": "{}"})
     assert _hand(body)["copied"] == 1
-    assert (dest / "podcast").stat().st_mode & 0o2000  # what the kernel gives it under a 2750 parent
+    # what the kernel gives it under a 2750 parent
+    assert (dest / "podcast").stat().st_mode & 0o2000
     _item(root, "podcast", "e2", {"metadata.json": "{}"})
     counts = _hand(body)
     assert counts["copied"] == 1 and counts["unchanged"] == 1
