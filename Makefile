@@ -570,7 +570,7 @@ fix-check:
 # older than 14 days, when the plain cutoff covers it anyway).  None is open; the last two
 # (filelock and setuptools, 2026-10-24) lapsed on 2026-11-07 once the cutoff covered them.
 CONSTRAINTS_CUTOFF ?= $(shell date -u -d '14 days ago' +%Y-%m-%d 2>/dev/null)
-CONSTRAINTS_FRESH ?=
+CONSTRAINTS_FRESH ?= filelock=2026-11-23
 constraints:
 	$(if $(CONSTRAINTS_CUTOFF),,$(error CONSTRAINTS_CUTOFF is empty: GNU date -d is required (macOS: use gdate), or pass CONSTRAINTS_CUTOFF=YYYY-MM-DD))
 	uv pip compile pyproject.toml constraints/ci-tools.in --extra dev --extra test --extra lake \
