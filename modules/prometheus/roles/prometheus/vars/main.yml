@@ -34,6 +34,15 @@ prometheus_cpu_temp_chips: "k10temp|coretemp|zenpower"
 # where the forwarder and its token are installed (the service's ExecStart names the script)
 prometheus_alert_script: /usr/local/libexec/homelabnext/prometheus-alert-notify
 prometheus_notify_auth_file: /etc/homelabnext/prometheus-notify.auth
+# where each alert route's webhook token is installed (prometheus-route-<name>.auth, owner-only)
+prometheus_route_auth_dir: /etc/homelabnext
+# the keys an alert route may carry, and the keys of its match (validate.yml refuses any other)
+prometheus_route_keys: [name, match, topic, priority, webhook_url, webhook_auth_ref, webhook_every_minutes]
+prometheus_route_match_keys: [alertname_in, label_regex]
+# the webhook token references of the routes that have a webhook (credentials.yml checks each)
+prometheus_route_auth_refs: >-
+  {{ prometheus_alert_routes | selectattr('webhook_url', 'defined') | rejectattr('webhook_url', 'equalto', '')
+     | map(attribute='webhook_auth_ref') | list }}
 # the shared last-run writer (role last_run) the forwarder's unit names, and the record directory
 prometheus_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 # The seconds between the forwarder's runs, derived from its schedule (validate.yml allows two)
