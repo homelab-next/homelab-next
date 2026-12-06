@@ -6,7 +6,7 @@
 #   purpose: Stand in for the one uv form the app's old-lab wrapper scripts call (uv run python <script> [args]), running the script from the pinned release's app tree with the release's python.
 #   owner: platform
 #   trigger: [role:cti_pipeline]
-#   inputs: argv (run python <script> [args...]); HNX_CTI_APP (the job spec's env, {app}); the job's PATH (hnx-cti-run puts the release venv's bin first)
+#   inputs: argv (run python <script> [args...]); HNX_CTI_APP (the release's app tree, which hnx-cti-run sets for every step); the job's PATH (hnx-cti-run puts the release venv's bin first)
 #   outputs: none of its own (it becomes the script's python)
 #   exit:
 #     "0": the script ran and exited 0 (this process becomes the script, so any other status is the script's own)
@@ -14,7 +14,7 @@
 """``hnx-cti-uv``: the app's wrapper scripts call ``uv run python <script>`` (the old lab ran them
 from a checkout with uv). In a lane the app is a read-only release with its own venv and no uv, and
 the job runs in the lane root (where the app's state is). A job's env names this file as the
-wrapper's ``UV_BIN`` and ``HNX_CTI_APP={app}``; the wrapper then runs from the lane root
+wrapper's ``UV_BIN`` (the job wrapper sets ``HNX_CTI_APP`` to the release's app tree); the wrapper then runs from the lane root
 (``CTI_APP_DIR={lane_root}``) and each ``uv run python <script>`` becomes
 ``python <app>/<script>``, python being the release's (the first on the job's PATH).
 
@@ -37,7 +37,7 @@ def resolve(argv: list[str], env: dict[str, str]) -> list[str]:
         raise ValueError("only 'run python <script> [args...]' is supported")
     app = env.get("HNX_CTI_APP", "")
     if not app or not os.path.isabs(app):
-        raise ValueError("HNX_CTI_APP (the job spec's env, {app}) is not an absolute path")
+        raise ValueError("HNX_CTI_APP (the release's app tree, set by the job wrapper) is not an absolute path")
     script = argv[2]
     if os.path.isabs(script):
         raise ValueError("the script is a path relative to the app tree")

@@ -106,14 +106,16 @@ The app's old-lab wrapper scripts (`scripts/run_scheduled_episode.sh`, the podca
 `CTI_APP_DIR` (default `/opt/cti-agent`, which no lane has) and run `"$UV_BIN" run python <script>`
 (there is no uv in a lane). The role installs a stand-in beside the wrapper,
 `<install dir>/bin/hnx-cti-uv`: it takes only `run python <script> [args]` and runs `<script>`
-from the pinned release's app tree with the release's python. A job that runs such a script names
-all three in its env, so the script works in the lane root, where `podcast/` is the lane's:
+from the pinned release's app tree with the release's python, which it finds in `HNX_CTI_APP`:
+`hnx-cti-run` sets that to the release's app tree for every step (a reserved name: a job's env may
+not set it, as no `HNX_*` name). A job that runs such a script names the other two in its env, so
+the script works in the lane root, where `podcast/` is the lane's:
 
 ```yaml
   podcast-weekly:
     steps:
       - ["{app}/scripts/run_scheduled_episode.sh", "weekly"]
-    env: {CTI_APP_DIR: "{lane_root}", UV_BIN: /opt/hnx/cti/bin/hnx-cti-uv, HNX_CTI_APP: "{app}",
+    env: {CTI_APP_DIR: "{lane_root}", UV_BIN: /opt/hnx/cti/bin/hnx-cti-uv,
           CTI_LOG_DIR: "{lane_root}/podcast"}
 ```
 

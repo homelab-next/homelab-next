@@ -59,7 +59,7 @@ cti_pipeline_schema_pattern: '^[a-z][a-z0-9_]{0,62}\Z'
 # names the environment never sets: the wrapper's own, and those the systemd unit owns
 # (and where python imports from: the wrapper pins PYTHONSAFEPATH=1, so -m never imports from the
 # lane root it runs in)
-cti_pipeline_reserved_env: [PATH, HOME, XDG_CACHE_HOME, LANG, CREDENTIALS_DIRECTORY, HNX_RUN_ID, HNX_LANE, HNX_JOB,
+cti_pipeline_reserved_env: [PATH, HOME, XDG_CACHE_HOME, LANG, CREDENTIALS_DIRECTORY, HNX_RUN_ID, HNX_LANE, HNX_JOB, HNX_CTI_APP,
                             PYTHONSAFEPATH, PYTHONPATH, PYTHONHOME, PYTHONUSERBASE, PYTHONSTARTUP, PYTHONINSPECT,
                             PYTHONPLATLIBDIR]
 # never one of the app's packages (cti_pipeline_shadow_modules): besides the interpreter's own
