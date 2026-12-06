@@ -677,3 +677,42 @@ def test_a_table_dir_the_reader_cannot_traverse_is_unreadable_never_ran(
     assert 'hnx_lake_writer_last_run_present{table="raw_archive"}' not in m  # not "never ran"
     assert m['hnx_lake_writer_measured{check="state"}'] == 0
     assert m['hnx_lake_writer_last_run_present{table="dns_activity"}'] == 1
+
+
+def test_rows_rejected_and_rejected_objects_are_exported_so_a_partial_reject_run_is_not_silent(
+    store, schemas, tmp_path
+):
+    """A partial-reject run is ``ok=True`` (one row through is enough): without these metrics,
+    rows dead-lettered to ``<table>/_rejected/`` never raise an alert.  Reproduces the kanban
+    'Lake writer REJECTS batches = lost data' finding (1,623 process_activity null-name rows,
+    775 raw_archive unknown-column rows): both must surface as per-table series so a Prometheus
+    rule can page on either the last-run reject count or the standing _rejected/ backlog.
+    """
+    cfg = lw.Config(env(tmp_path, HNX_LW_TABLES="process_activity,raw_archive"))
+    at = NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+    # a run that wrote something AND dropped 1,623 nulls: ok stayed 1, nothing else told us
+    d = tmp_path / "state" / "process_activity"
+    d.mkdir(parents=True)
+    lw.StateStore(d / "last-run.json").put(
+        "last", {"ok": True, "at": at, "rows_written": 50, "rows_rejected": 1623}
+    )
+    # a table with no reject this run but 2 standing _rejected/ objects in the staging bucket
+    d = tmp_path / "state" / "raw_archive"
+    d.mkdir(parents=True)
+    lw.StateStore(d / "last-run.json").put(
+        "last", {"ok": True, "at": at, "rows_written": 10, "rows_rejected": 0}
+    )
+    store.put(BUCKET, f"{PREFIX}raw_archive/_rejected/a.jsonl", b"{}\n")
+    store.put(BUCKET, f"{PREFIX}raw_archive/_rejected/b.jsonl", b"{}\n")
+    out = tmp_path / "w.prom"
+    lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=None, now=NOW)
+    m = parse(out.read_text())
+    # last-run rows_rejected is exported per table
+    assert m['hnx_lake_writer_rows_rejected{table="process_activity"}'] == 1623
+    assert m['hnx_lake_writer_rows_rejected{table="raw_archive"}'] == 0
+    # the staging-bucket _rejected/ backlog is exported too (standing, across runs)
+    assert m['hnx_lake_writer_rejected_objects{table="raw_archive"}'] == 2
+    assert m['hnx_lake_writer_rejected_objects{table="process_activity"}'] == 0
+    # the run reads ``ok`` even though 1,623 rows were silently dead-lettered: this is exactly
+    # the gap the two new series close (LL-186: a check that is not scheduled is not a control)
+    assert m['hnx_lake_writer_last_run_ok{table="process_activity"}'] == 1

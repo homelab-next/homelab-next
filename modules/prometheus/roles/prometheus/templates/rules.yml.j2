@@ -742,6 +742,28 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the last writer run never finished (its partial record is older than twice the run budget): killed by the unit timeout or a crash (journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
 {% endraw %}
+      # a PARTIAL-reject run reads ok=1 (one row through is enough); the dead-lettered rows piled up under
+      # <table>/_rejected/ in the staging bucket silently (1,623 process_activity null-name, 775 raw_archive
+      # unknown-column rows: data that never reached the lake). last-run rows_rejected alone is per-run, so a
+      # standing _rejected/ backlog is its own alert (same policy, slower trigger).
+      - alert: LakeWriterRowsSilentlyRejected
+        expr: hnx_lake_writer_rows_rejected > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: {{ $value }} row(s) refused in the last run (dead-lettered to <table>/_rejected/ in the staging bucket, not written to the lake): inspect a reject object for the reason, then fix the producer or widen the schema (hnx-lake-writer status; mc ls <staging>/<prefix><table>/_rejected/)"
+{% endraw %}
+      - alert: LakeWriterRejectBacklogAccumulating
+        expr: hnx_lake_writer_rejected_objects > 0
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: {{ $value }} object(s) in <table>/_rejected/ over 6h: a producer keeps emitting rows this schema refuses; drain the backlog once the cause is fixed"
+{% endraw %}
       # the check itself: could not be made (the object store or the catalog did not answer), or the export stopped running
       - alert: LakeHealthExportBlind
         expr: hnx_lake_writer_measured{check=~"lag|metadata"} == 0 or time() - hnx_lake_writer_export_timestamp_seconds > 3600
