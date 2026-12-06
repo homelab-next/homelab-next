@@ -231,6 +231,10 @@ argument_specs:
         type: str
         description: 'The events forwarder''s URL (https, a host name); empty: events off.'
         default: ''
+      orchestration_events_source:
+        type: str
+        description: 'The source the controller writes on its events (svc:<slug>); empty: svc:<orchestration_logical_id>. Consumers pin the controller''s svc:orchestrator (StackStorm A02, the status hub), so a controller registered under another id sets it.'
+        default: ''
       orchestration_events_ref:
         type: str
         description: 'secret: reference of the forwarder''s bearer token (used when the forwarder is set).'

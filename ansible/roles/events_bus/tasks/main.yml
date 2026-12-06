@@ -171,6 +171,10 @@
   ansible.builtin.include_tasks: push_consumers.yml
   when: events_bus_start | bool
 
+- name: Run the events intake (the HTTP forwarder publishers POST to)
+  ansible.builtin.include_tasks: intake.yml
+  when: events_bus_intake_enabled | bool
+
 - name: Install the forward logins (a client on another host reaches the loopback bus through SSH)
   ansible.builtin.include_tasks: forward_logins.yml
   when: events_bus_forward_logins | length > 0

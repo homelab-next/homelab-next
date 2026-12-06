@@ -92,7 +92,7 @@ api_auth:
 {% if orchestration_events_forwarder_url != '' %}
 events:
   forwarder_url: {{ orchestration_events_forwarder_url | to_json }}
-  source: {{ ('svc:' ~ orchestration_logical_id) | to_json }}
+  source: {{ (orchestration_events_source or ('svc:' ~ orchestration_logical_id)) | to_json }}
   token_file: {{ orchestration_events_credential_path | to_json }}
   gateway_tag_prefix: {{ orchestration_gateway_tag_prefix | to_json }}
 {% if orchestration_events_queue_size | int > 0 %}
@@ -100,7 +100,7 @@ events:
 {% endif %}
 {% else %}
 events:
-  source: {{ ('svc:' ~ orchestration_logical_id) | to_json }}
+  source: {{ (orchestration_events_source or ('svc:' ~ orchestration_logical_id)) | to_json }}
   gateway_tag_prefix: {{ orchestration_gateway_tag_prefix | to_json }}
 {% endif %}
 scope: {{ orchestration_scope | to_json }}
