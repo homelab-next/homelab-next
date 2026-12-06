@@ -136,8 +136,9 @@ orchestration_extra_callers: []
 
 # --- telemetry -------------------------------------------------------------------------------------
 # GET /metrics (bearer, metrics scope) is the registry row's metrics block. The job events
-# (agent.job.finished, agent.job.failed) go to a forwarder over HTTP, through the controller's
-# durable outbox; empty: events are off, and the telemetry page sees nothing.
+# (agent.job.started, agent.job.finished, agent.job.failed: the intake's caller must be allowed all
+# three) go to a forwarder over HTTP, through the controller's durable, in-order outbox; empty:
+# events are off, and the telemetry page sees nothing.
 orchestration_events_forwarder_url: ""
 orchestration_events_ref: secret:orchestration/events-token
 # The events' source (CloudEvents `source`); empty: svc:<orchestration_logical_id>. Set it when the

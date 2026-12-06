@@ -757,10 +757,12 @@ def test_events_bus_config_grants_each_user_its_allow_lists_only(tmp_path):
 #: types under the stream's prefix and the two stream lookups
 INTAKE_USER = {"user": "hnx-events-intake", "password_ref": "secret:events/intake",
                "publish": ["lab.homelabnext.agent.job.failed", "lab.homelabnext.agent.job.finished",
+                           "lab.homelabnext.agent.job.started",
                            "$JS.API.STREAM.INFO.LAB", "$JS.API.STREAM.INFO.LAB_DLQ"],
                "subscribe": ["_INBOX.hnx-events-intake.>"]}  # fmt: skip
 INTAKE_PUB = {"name": "agent-jobs", "token": "secret:orchestration/events-token",
-              "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished"],
+              "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished",
+                        "homelabnext.agent.job.started"],
               "sources": ["svc:orchestrator"]}  # fmt: skip
 INTAKE = {**EVENTS, "events_bus_users": [*BUS_USERS, INTAKE_USER],
           "events_bus_intake_enabled": True, "events_bus_intake_stream": "LAB",
@@ -785,12 +787,19 @@ def test_events_bus_intake_refuses_more_reach_than_its_callers_need(tmp_path):
     )
     narrower = dict(INTAKE_USER, publish=INTAKE_USER["publish"][1:])
     wildcard = dict(
-        INTAKE_USER, publish=["lab.homelabnext.agent.job.>", *INTAKE_USER["publish"][2:]]
+        INTAKE_USER, publish=["lab.homelabnext.agent.job.>", *INTAKE_USER["publish"][3:]]
+    )
+    # the controller's caller allowed part of its set, its bus user matching (the first live
+    # deploy): the controller's first agent.job.started is refused and holds its outbox
+    partial_pub = dict(INTAKE_PUB, types=INTAKE_PUB["types"][:2])
+    partial_user = dict(
+        INTAKE_USER, publish=[x for x in INTAKE_USER["publish"] if not x.endswith(".started")]
     )
     _refusals(tmp_path, "events_bus", INTAKE, [
         {"events_bus_users": [*BUS_USERS, wider]},  # a type no caller may send
         {"events_bus_users": [*BUS_USERS, narrower]},  # a caller's type it cannot publish
         {"events_bus_users": [*BUS_USERS, wildcard]},
+        {"events_bus_users": [*BUS_USERS, partial_user], "events_bus_intake_publishers": [partial_pub]},
         {"events_bus_users": BUS_USERS},  # no bus user for the intake
         {"events_bus_intake_stream": "OTHER"},
         {"events_bus_intake_publishers": []},
@@ -803,6 +812,20 @@ def test_events_bus_intake_refuses_more_reach_than_its_callers_need(tmp_path):
         {"events_bus_intake_port": 4222},
         {"events_bus_intake_user": "hnx-events"},
     ])  # fmt: skip
+
+
+def test_events_bus_intake_refuses_a_caller_allowed_part_of_the_controllers_set(tmp_path):
+    """The first live deploy's shape: the caller and its bus user agree, but neither has
+    agent.job.started, which the controller sends first: refused at validation."""
+    pub = dict(INTAKE_PUB, types=["homelabnext.agent.job.failed", "homelabnext.agent.job.finished"])
+    user = dict(
+        INTAKE_USER, publish=[x for x in INTAKE_USER["publish"] if not x.endswith(".started")]
+    )
+    results = run_cases(tmp_path, "events_bus", "validate", INTAKE, [
+        {"events_bus_users": [*BUS_USERS, user], "events_bus_intake_publishers": [pub]},
+        {},  # the same caller and bus user with started: accepted
+    ])  # fmt: skip
+    assert [failed for failed, _ in results] == [True, False], results
 
 
 def test_events_bus_intake_unit_and_binding(tmp_path):

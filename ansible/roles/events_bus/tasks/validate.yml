@@ -219,10 +219,14 @@
       - item.types | select('string') | select('match', '^homelabnext(\.[a-z][a-z0-9_]*){2,}\Z') | list | length == item.types | length
       - item.sources is sequence and item.sources is not string and item.sources | length > 0
       - item.sources | select('string') | select('match', '^[a-z][a-z0-9+.-]*:[A-Za-z0-9._~:/@+-]{1,200}\Z') | list | length == item.sources | length
+      # a producer's types come as a set from one in-order outbox: a caller allowed part of it is
+      # refused the rest (403), and the producer holds that event and every one behind it
+      - item.types | hnx_bus_type_set_problems | length == 0
     fail_msg: >-
       events_bus: intake publisher {{ item.name | default('?') }}: exactly name (a slug), token (a
-      secret: reference, never a value), types (homelabnext.* event types, no wildcard) and sources
-      (event sources such as svc:<name>), each list non-empty
+      secret: reference, never a value), types (homelabnext.* event types, no wildcard, and none or
+      all of a producer's set: {{ (item.types | default([]) | hnx_bus_type_set_problems) | join('; ') or 'ok' }})
+      and sources (event sources such as svc:<name>), each list non-empty
   loop: "{{ events_bus_intake_publishers }}"
   loop_control:
     label: "{{ item.name | default('?') }}"
