@@ -6,6 +6,8 @@
                      ``--auth secret:<name>`` sends the secret's value as ``Authorization``.
 ``flush``            resend the pending events of a ``--state`` file through ``--forwarder``.
 ``requeue``          make the rejected events of a ``--state`` file pending again (then ``flush``).
+``intake``           serve the events forwarder: POSTed events, checked per caller token, onto
+                     the bus (:mod:`homelabnext.events.intake`, role ``events_bus``).
 ``enrich-coverage``  the share of events in a JSON-lines file carrying asset owner and
                      criticality (T-04); ``--registry``/``--guests`` enrich them first.
                      Exit 0 at or above ``--min``, 1 below, 100 when there is nothing to measure.
@@ -190,7 +192,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--registry")
     c.add_argument("--guests")
     c.add_argument("--min", type=float, default=DEFAULT_THRESHOLD)
+    from . import intake
+
+    intake.add_parser(sub)
     a = ap.parse_args(argv)
+    if a.cmd == "intake":
+        return intake.main(a)
     if a.cmd == "deploy-changed":
         if a.forwarder and not a.state:
             ap.error("--forwarder needs --state")

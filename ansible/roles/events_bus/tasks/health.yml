@@ -137,4 +137,21 @@
       vars:
         events_bus_forward_config: "{{ events_bus_sshd_main_config }}"
       when: events_bus_forward_present | length > 0
+    # read-only: the intake answers, and the last publish reached the bus (unknown: none yet)
+    - name: Ask the events intake for its health
+      ansible.builtin.uri:
+        url: "http://{{ events_bus_intake_bind | hnx_nats_hostport(events_bus_intake_port) }}/healthz"
+        status_code: 200
+        timeout: 5
+      register: events_bus_intake_health
+      changed_when: false
+      when: events_bus_intake_enabled | bool
+    - name: Fail when the intake's last publish did not reach the bus
+      ansible.builtin.assert:
+        that: events_bus_intake_health.json.bus in ['ok', 'unknown']
+        fail_msg: >-
+          events_bus: the intake's last publish failed (bus {{ events_bus_intake_health.json.bus }}):
+          its callers are being answered 503 and retry; check hnx-events.service and the intake's
+          bus user ({{ events_bus_intake_user }}) in journalctl -u hnx-events-intake
+      when: events_bus_intake_enabled | bool
   tags: [health]

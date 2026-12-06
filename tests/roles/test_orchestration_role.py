@@ -368,6 +368,8 @@ BAD = [
     ("workstation_path", {"orchestration_runner_argv": ["/mnt" + "/c/Users/x/agent.exe"]}),
     ("wsl_in_argv", {"orchestration_runner_argv": ["/usr/bin/wsl", "agent"]}),
     ("plain_http_forwarder", {"orchestration_events_forwarder_url": "http://events.example.internal/in"}),
+    ("events_source_not_a_service", {"orchestration_events_source": "orchestrator"}),
+    ("events_source_with_a_newline", {"orchestration_events_source": "svc:orchestrator\nx: y"}),
     ("address_forwarder", {"orchestration_events_forwarder_url": "https://" + ".".join(["198", "51", "100", "9"]) + "/in"}),
     ("caller_scope", {"orchestration_extra_callers": [{"name": "x", "secret": "secret:orchestration/x", "scopes": ["root"]}]}),
     ("caller_reuses_ref", {"orchestration_extra_callers": [{"name": "x", "secret": "secret:orchestration/jobs-token", "scopes": ["jobs"]}]}),
@@ -455,6 +457,19 @@ def test_the_unit_and_the_configuration_carry_no_secret_value_and_no_environment
     assert not [ln for ln in unit.splitlines() if ln.startswith(("Environment", "PassEnvironment"))]
     assert token not in unit
     assert token not in (tmp_path / "etc" / "orchestration" / "controller.yaml").read_text()
+
+
+def test_the_events_source_is_the_one_consumers_pin_when_the_site_sets_it(tmp_path, binary):
+    """A controller registered under another id (the lab's agent-jobs) writes the source StackStorm's
+    A02 and the status hub pin (svc:orchestrator) once orchestration_events_source names it."""
+    r, _ = main(
+        tmp_path, binary, extra_env={"HNX_SECRET_ORCHESTRATION_EVENTS_TOKEN": "E" * 40},
+        orchestration_events_forwarder_url="https://events.example.internal/v1/events",
+        orchestration_events_source="svc:orchestrator", orchestration_logical_id="agent-jobs",
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert cfg["events"]["source"] == "svc:orchestrator"
 
 
 def test_the_events_forwarder_token_is_in_a_root_only_file_and_never_in_the_configuration(
