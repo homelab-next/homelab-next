@@ -270,7 +270,7 @@ services:
   # ==========================================================================================
   secrets:
     <<: [*restart, *hardened]
-    image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
+    image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     # the image's own default since 2.2: the root token is not written to ~/.vault-token
     command: ["server", "-dev", "-dev-no-store-token"]
     environment:

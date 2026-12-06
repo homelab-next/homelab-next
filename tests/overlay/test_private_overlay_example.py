@@ -77,7 +77,7 @@ POOL_SHARD_JOB = "test"
 POOL_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 #: the ci.yml jobs that run on the pool: none of them carries a suite time budget set on hosted runners' speed
 POOL_JOBS = frozenset({
-    "external-tools", "gateway-conformance", "go-modules", "lab-gateway", "lab-paths", "leak-scan", "orchestration-conformance",
+    "external-tools", "test-role-keyorder", "gateway-conformance", "go-modules", "lab-gateway", "lab-paths", "leak-scan", "orchestration-conformance",
     "packaging", "pip-audit", "precheck", "real-tools", "regression-tests", "secret-scan",
 })  # fmt: skip
 HOOK = SKELETON / "runner" / "job-started.sh"
