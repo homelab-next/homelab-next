@@ -239,6 +239,15 @@ def _fake_controller(work: Path) -> subprocess.Popen:
     return proc
 
 
+def _gone_or_zombie(pid):
+    """True once `pid` has exited: no /proc entry, or a zombie awaiting its parent's wait()."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] == "Z"
+
+
 def test_a_restart_kills_the_controller_before_its_sessions(tmp_path, monkeypatch):
     """A session killed while its controller still runs is a failure that controller records
     (and retries), not a crash it reconciles: the controller goes first, and is waited for."""
@@ -265,7 +274,10 @@ def test_a_restart_kills_the_controller_before_its_sessions(tmp_path, monkeypatc
         monkeypatch.setattr(harness, "_kill", kill)
         harness.stop(work)
         assert order == [controller.pid, session.pid], order
-        assert not Path(f"/proc/{controller.pid}").exists(), "the controller was not waited for"
+        # The fake controller is THIS process's child, so once the harness has killed and
+        # waited for it, it can linger as a zombie until we reap it: /proc/<pid> then still
+        # exists with state Z. Exited-but-unreaped is "waited for"; only a live one is not.
+        assert _gone_or_zombie(controller.pid), "the controller was not waited for"
         assert session.wait(timeout=30) == -signal.SIGKILL
         assert stale.poll() is None, "a pid that was no longer the run's session was killed"
         assert not list((work / "pids").glob("*.pid"))
