@@ -8,6 +8,7 @@
         "homelabnext.on_agent_job_retry"
       ],
       "sources": [
+        "svc:agent-jobs",
         "svc:llm-orchestrator",
         "svc:orchestrator"
       ],

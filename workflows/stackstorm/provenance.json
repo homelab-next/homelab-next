@@ -2,7 +2,7 @@
   "binding": "sha256:ab9565377324af28aaf3455f5810c612e56bd6aaee3fbec390f55e37b4012ea8",
   "packs": {
     "agent-job-retry": {
-      "digest": "sha256:6477bc202afe4d08d749ad8964b1cc2afda2c3abbc5957d40646d5ccbe647699",
+      "digest": "sha256:c87319aa0a6a3ce2458f31dd6ee541fa1e0f858e11dce67e1e2f5a0fbb68af1d",
       "mode": "shadow"
     },
     "approved-run": {

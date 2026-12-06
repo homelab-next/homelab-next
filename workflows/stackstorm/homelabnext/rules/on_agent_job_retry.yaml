@@ -19,6 +19,7 @@ criteria:
     pattern:
     - svc:orchestrator
     - svc:llm-orchestrator
+    - svc:agent-jobs
   trigger.body.data.reason:
     type: inside
     pattern:

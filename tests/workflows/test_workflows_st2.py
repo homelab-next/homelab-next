@@ -26,7 +26,7 @@ from conformance.fakes.event_bus import FakeEventBus
 from conformance.protocols.broker import Denied
 from homelabnext.broker.service import BrokerService
 from homelabnext.events.envelope import event_problems
-from homelabnext.orchestration.model import CONTROLLER_SOURCES
+from homelabnext.orchestration.model import CONTROLLER_EVENT_SOURCES, CONTROLLER_SOURCES
 from homelabnext.workflows import (
     cli,
     load_doc,
@@ -674,7 +674,9 @@ def test_every_event_triggered_pack_pins_its_producer():
     assert a01["criteria"]["trigger.body.source"] == {"type": "equals", "pattern": "svc:broker"}
     assert a02["criteria"]["trigger.body.source"] == {
         "type": "inside",
-        "pattern": list(CONTROLLER_SOURCES),  # both, for the overlap (ADR-0026 decision 16)
+        "pattern": list(
+            CONTROLLER_EVENT_SOURCES
+        ),  # all of them: the overlap (ADR-0026 decision 16) and the deployed source
     }
     ev = pack("proposal-validate")["fixtures"][0]["event"]
     assert st2_matches(a01, ev)
@@ -1472,10 +1474,20 @@ def test_dispatch_sends_only_what_the_controller_takes():
     assert _bound_problems(a01_reason) == {a01}  # reason only with retry_of_run_id
 
 
-def test_a_job_retry_pins_both_of_the_controllers_sources_for_the_overlap():
+def test_a_job_retry_pins_every_one_of_the_controllers_sources():
     """ADR-0026 decision 16: the retry rule accepts svc:orchestrator and svc:llm-orchestrator for
-    the one-release overlap; pinning only one of them, or a third, is a bound problem."""
-    assert CONTROLLER_SOURCES == ("svc:orchestrator", "svc:llm-orchestrator")
+    the one-release overlap, and svc:agent-jobs, the source the orchestration module's controller
+    emits under as deployed (svc:<orchestration_logical_id>); pinning fewer of them, or another
+    producer, is a bound problem."""
+    assert CONTROLLER_SOURCES == (
+        "svc:orchestrator",
+        "svc:llm-orchestrator",
+    )  # the telemetry default
+    assert CONTROLLER_EVENT_SOURCES == (
+        "svc:orchestrator",
+        "svc:llm-orchestrator",
+        "svc:agent-jobs",
+    )
 
     def packs_of(ids):
         def mutate(p):
@@ -1483,10 +1495,24 @@ def test_a_job_retry_pins_both_of_the_controllers_sources_for_the_overlap():
 
         return {name for _, name in _bound_problems(mutate)}
 
-    assert packs_of(["svc:llm-orchestrator", "svc:orchestrator"]) == set()
+    assert packs_of(["svc:agent-jobs", "svc:llm-orchestrator", "svc:orchestrator"]) == set()
+    assert packs_of(["svc:llm-orchestrator", "svc:orchestrator"]) == {"agent-job-retry"}
     assert packs_of(["svc:orchestrator"]) == {"agent-job-retry"}
-    assert packs_of(["svc:llm-orchestrator"]) == {"agent-job-retry"}
-    assert packs_of([*CONTROLLER_SOURCES, "svc:status-hub"]) == {"agent-job-retry"}
+    assert packs_of(["svc:agent-jobs"]) == {"agent-job-retry"}
+    assert packs_of([*CONTROLLER_EVENT_SOURCES, "svc:status-hub"]) == {"agent-job-retry"}
+
+
+def test_the_rendered_retry_rule_and_bridge_accept_the_deployed_controllers_source():
+    """The deployed controller publishes agent.job.failed as svc:agent-jobs (the orchestration
+    role's svc:<orchestration_logical_id>); a bridge or rule pinning only svc:orchestrator and
+    svc:llm-orchestrator quarantines every one of them, and no failed job is ever retried."""
+    bridge = json.loads((OUT / "bridge.json").read_text())
+    (failed,) = [
+        s for s in bridge["subscriptions"] if s["subject"] == "homelabnext.agent.job.failed"
+    ]
+    assert "svc:agent-jobs" in failed["sources"]
+    rule = yaml.safe_load((OUT / "homelabnext/rules/on_agent_job_retry.yaml").read_text())
+    assert "svc:agent-jobs" in rule["criteria"]["trigger.body.source"]["pattern"]
 
 
 def test_an_arbitrary_two_producer_source_list_is_refused():
@@ -1509,15 +1535,26 @@ def test_an_arbitrary_two_producer_source_list_is_refused():
     ("where", "want"),
     [
         ([{"ref": "$event.source", "equals": "svc:a"}], ["svc:a"]),
-        ([{"ref": "$event.source", "in": list(CONTROLLER_SOURCES)}], list(CONTROLLER_SOURCES)),
         (
-            [{"ref": "$event.source", "in": list(reversed(CONTROLLER_SOURCES))}],
-            list(reversed(CONTROLLER_SOURCES)),
+            [{"ref": "$event.source", "in": list(CONTROLLER_EVENT_SOURCES)}],
+            list(CONTROLLER_EVENT_SOURCES),
+        ),
+        (
+            [{"ref": "$event.source", "in": list(reversed(CONTROLLER_EVENT_SOURCES))}],
+            list(reversed(CONTROLLER_EVENT_SOURCES)),
         ),
         # two producers that are not one declared overlap set pin nothing
         ([{"ref": "$event.source", "in": ["svc:a", "svc:b"]}], []),
-        ([{"ref": "$event.source", "in": [CONTROLLER_SOURCES[0]]}], []),
-        ([{"ref": "$event.source", "in": [*CONTROLLER_SOURCES, CONTROLLER_SOURCES[0]]}], []),
+        ([{"ref": "$event.source", "in": [CONTROLLER_EVENT_SOURCES[0]]}], []),
+        (
+            [
+                {
+                    "ref": "$event.source",
+                    "in": [*CONTROLLER_EVENT_SOURCES, CONTROLLER_EVENT_SOURCES[0]],
+                }
+            ],
+            [],
+        ),
         ([{"ref": "$event.source", "in": []}], []),
         ([{"ref": "$event.source", "in": ["svc:a", ""]}], []),
         ([{"ref": "$event.source", "in": "svc:a"}], []),
@@ -1534,7 +1571,7 @@ def test_a_trigger_pins_its_producers_by_equals_or_an_overlap_list(where, want):
     ("source", "pinned"),
     [
         ({"type": "equals", "pattern": "svc:a"}, True),
-        ({"type": "inside", "pattern": list(CONTROLLER_SOURCES)}, True),
+        ({"type": "inside", "pattern": list(CONTROLLER_EVENT_SOURCES)}, True),
         ({"type": "inside", "pattern": ["svc:a", "svc:b"]}, False),
         ({"type": "inside", "pattern": []}, False),
         ({"type": "inside", "pattern": ["svc:a", ""]}, False),

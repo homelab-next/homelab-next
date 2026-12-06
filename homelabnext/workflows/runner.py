@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 
 from homelabnext import broker
 from homelabnext.agent.digest import digest_of
-from homelabnext.orchestration.model import CONTROLLER_SOURCES
+from homelabnext.orchestration.model import CONTROLLER_EVENT_SOURCES
 
 MODEL_KINDS = ("decide", "prompt")
 #: a scheduler's firing: its producer is the schedule (``$event.data.schedule``), not a service
@@ -41,8 +41,10 @@ RISKY_TIERS = ("execute", "privileged")
 
 #: the producer-id sets a trigger may pin with ``$event.source in:``: each is one producer's old and
 #: new id during a rename's overlap, declared here, never inferred from a pack.  The controller's
-#: (ADR-0026 decision 16) goes at cutover+1 with ``svc:llm-orchestrator``.
-OVERLAP_SOURCES: tuple[frozenset[str], ...] = (frozenset(CONTROLLER_SOURCES),)
+#: (ADR-0026 decision 16) goes at cutover+1 with ``svc:llm-orchestrator``; it also carries the
+#: orchestration module's deployed source (``svc:agent-jobs``, the role's
+#: ``svc:<orchestration_logical_id>``).
+OVERLAP_SOURCES: tuple[frozenset[str], ...] = (frozenset(CONTROLLER_EVENT_SOURCES),)
 
 
 def is_overlap(ids: Any) -> bool:

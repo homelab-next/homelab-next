@@ -51,6 +51,15 @@ CONTROLLER_OLD_SOURCE = "svc:llm-orchestrator"
 #: service fills the orchestration slot is site configuration (``TelemetryStore(sources=...)``,
 #: ``hnx orchestration --source``); this is only the default
 CONTROLLER_SOURCES = (CONTROLLER_SOURCE, CONTROLLER_OLD_SOURCE)
+#: the orchestration module's controller as a site deploys it: the role emits under
+#: ``svc:<orchestration_logical_id>`` (modules/orchestration, controller.yaml.j2), and the module's
+#: instance is registered as ``agent-jobs``.  A reaction to the controller's events that pins only
+#: :data:`CONTROLLER_SOURCES` drops every event the deployed controller publishes (the bridge
+#: quarantines it as wrong-source), so no failed job is ever retried
+CONTROLLER_MODULE_SOURCE = "svc:agent-jobs"
+#: the producers a reaction to the controller's job events pins (the retry rule and its bridge
+#: subscription): the default sources and the module's deployed one
+CONTROLLER_EVENT_SOURCES = (*CONTROLLER_SOURCES, CONTROLLER_MODULE_SOURCE)
 ROLLUP_SCHEMA = "homelabnext.orchestration.rollup/1"
 OUTCOMES = ("completed", "failed", "cancelled", "timeout")
 LANES = ("real", "shadow")
@@ -222,6 +231,8 @@ def rollup(
 
 
 __all__ = [
+    "CONTROLLER_EVENT_SOURCES",
+    "CONTROLLER_MODULE_SOURCE",
     "CONTROLLER_OLD_SOURCE",
     "CONTROLLER_SOURCE",
     "CONTROLLER_SOURCES",
