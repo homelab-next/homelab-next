@@ -29,3 +29,14 @@ events_bus_forward_present: >-
   {{ events_bus_forward_logins | rejectattr('state', 'defined') | list
      + events_bus_forward_logins | selectattr('state', 'defined') | selectattr('state', 'eq', 'present') | list }}
 events_bus_forward_absent: "{{ events_bus_forward_logins | selectattr('state', 'defined') | selectattr('state', 'eq', 'absent') | list }}"
+# The events intake's fixed places: its settings, its bus binding and secrets (root-owned, its group
+# reads them), and the state of the ids it published.
+events_bus_intake_dir: /etc/hnx-events-intake
+events_bus_intake_state_dir: /var/lib/hnx-events-intake
+# The stream the intake publishes to, and the publish grants its bus user must hold: exactly these.
+events_bus_intake_stream_row: "{{ events_bus_streams | selectattr('name', 'eq', events_bus_intake_stream) | first | default({}) }}"
+events_bus_intake_grants: >-
+  {{ (events_bus_intake_publishers | map(attribute='types', default=[]) | flatten | unique | sort
+      | map('regex_replace', '^', (events_bus_intake_stream_row.subject_prefix | default('?')) ~ '.') | list)
+     + ['$JS.API.STREAM.INFO.' ~ events_bus_intake_stream, '$JS.API.STREAM.INFO.' ~ events_bus_intake_stream ~ '_DLQ'] }}
+events_bus_intake_bus_row: "{{ events_bus_users | selectattr('user', 'eq', events_bus_intake_user) | first | default({}) }}"

@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+# The events intake (docs/events.md "The intake"): its own account, its settings, its bus binding,
+# its secrets (the bus password and every caller's token, each by reference), its unit.
+- name: Create the intake's group
+  ansible.builtin.group:
+    name: "{{ events_bus_intake_user }}"
+    system: true
+
+- name: Create the intake's account
+  ansible.builtin.user:
+    name: "{{ events_bus_intake_user }}"
+    group: "{{ events_bus_intake_user }}"
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+- name: Create the intake's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ events_bus_intake_user }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ events_bus_intake_dir }}", owner: root, mode: "0750"}
+    - {path: "{{ events_bus_intake_state_dir }}", owner: "{{ events_bus_intake_user }}", mode: "0700"}
+
+- name: Write the intake's settings (its callers by secret reference, never a value)
+  ansible.builtin.copy:
+    dest: "{{ events_bus_intake_dir }}/intake.json"
+    content: >-
+      {{ {'publishers': events_bus_intake_publishers,
+          'state': events_bus_intake_state_dir ~ '/published.json',
+          'max_ids': events_bus_intake_max_ids | int} | to_nice_json }}
+    owner: root
+    group: "{{ events_bus_intake_user }}"
+    mode: "0640"
+  register: events_bus_intake_config
+
+- name: Write the intake's binding of the bus
+  ansible.builtin.template:
+    src: intake-target.yml.j2
+    dest: "{{ events_bus_intake_dir }}/events-target.yml"
+    owner: root
+    group: "{{ events_bus_intake_user }}"
+    mode: "0640"
+  register: events_bus_intake_target
+
+# one line per secret, refused (a division by zero, nothing printed) when a value could break out
+# of its quotes or its line
+- name: Write the intake's secrets (the bus password and each caller's token)
+  ansible.builtin.copy:
+    dest: "{{ events_bus_intake_dir }}/intake.env"
+    content: |
+      # Managed by homelabnext (role events_bus): the intake's secrets, from their references.
+      {% for ref in [events_bus_intake_bus_row.password_ref] + (events_bus_intake_publishers | map(attribute='token') | list) %}
+      {% set value = lookup('hnx_secret', ref) %}
+      {% if value is search("['\\\\\n\r]") or value == '' %}{{ 0 / 0 }}{% endif %}
+      HNX_SECRET_{{ ref | regex_replace('^secret:', '') | regex_replace('[^A-Za-z0-9]', '_') | upper }}='{{ value }}'
+      {% endfor %}
+    owner: root
+    group: "{{ events_bus_intake_user }}"
+    mode: "0640"
+  register: events_bus_intake_env
+  no_log: true
+  diff: false
+
+- name: Write the intake's unit
+  ansible.builtin.template:
+    src: hnx-events-intake.service.j2
+    dest: "{{ events_bus_systemd_dir }}/hnx-events-intake.service"
+    owner: root
+    group: root
+    mode: "0644"
+  register: events_bus_intake_unit
+
+- name: Enable and start the intake, restarting it when its unit, settings, binding or secrets changed
+  ansible.builtin.systemd_service:
+    name: hnx-events-intake.service
+    enabled: true
+    daemon_reload: "{{ events_bus_intake_unit is changed }}"
+    state: >-
+      {{ 'restarted' if (events_bus_intake_unit is changed or events_bus_intake_config is changed
+         or events_bus_intake_target is changed or events_bus_intake_env is changed) else 'started' }}
+  when: events_bus_start | bool
+
+- name: Wait for the intake to answer its health endpoint
+  ansible.builtin.uri:
+    url: "http://{{ events_bus_intake_bind | hnx_nats_hostport(events_bus_intake_port) }}/healthz"
+    status_code: 200
+  register: events_bus_intake_up
+  until: events_bus_intake_up.status == 200
+  retries: 20
+  delay: 1
+  changed_when: false
+  when: events_bus_start | bool

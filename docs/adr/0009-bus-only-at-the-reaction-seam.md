@@ -8,7 +8,8 @@ summary_of: outline:sha256:16a943a11ecd382a
 - **Date:** 2026-10-15
 - **Related:** ADR-0001, ADR-0003, ADR-0005, ADR-0017, ADR-0033
 - **Amended:** 2026-11-01: the three event classes and the two sanctioned publish paths (the
-  broker's outbox relay was built against the `EventBus` protocol, not a forwarder)
+  broker's outbox relay was built against the `EventBus` protocol, not a forwarder); 2026-12-06:
+  the forwarder itself (`hnx events intake`), the bus side of the first path
 
 ## Context
 
@@ -35,7 +36,10 @@ time the reaction layer (alert in, workflow out) benefits from decoupling.
    - **through a forwarder** (the default for every producer): it POSTs the envelope to a
      forwarder (`Publisher` in `homelabnext/events/publisher.py`, `HttpForwarder` in
      `homelabnext/events/forwarder.py`) and never
-     speaks the bus protocol;
+     speaks the bus protocol. The forwarder is the events intake (`hnx events intake`,
+     `homelabnext/events/intake.py`, run by the events bus role next to the bus): it checks each
+     caller's token, holds it to the event types and sources issued to it, validates the event
+     and publishes it under its id through an `EventBus` client as the one bus user it runs as;
    - **through a transactional outbox relay**: a component that must never wait on the bus
      writes its events to an outbox, and a separate relay publishes them through an `EventBus`
      client. The one such relay is the broker's (`hnx broker relay`,

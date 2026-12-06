@@ -753,6 +753,80 @@ def test_events_bus_config_grants_each_user_its_allow_lists_only(tmp_path):
     assert unit["User"] == ["hnx-events"] and unit["ReadWritePaths"] == ["/var/lib/hnx-events"]
 
 
+#: the events intake (docs/events.md "The intake"): its bus user publishes exactly its callers'
+#: types under the stream's prefix and the two stream lookups
+INTAKE_USER = {"user": "hnx-events-intake", "password_ref": "secret:events/intake",
+               "publish": ["lab.homelabnext.agent.job.failed", "lab.homelabnext.agent.job.finished",
+                           "$JS.API.STREAM.INFO.LAB", "$JS.API.STREAM.INFO.LAB_DLQ"],
+               "subscribe": ["_INBOX.hnx-events-intake.>"]}  # fmt: skip
+INTAKE_PUB = {"name": "agent-jobs", "token": "secret:orchestration/events-token",
+              "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished"],
+              "sources": ["svc:orchestrator"]}  # fmt: skip
+INTAKE = {**EVENTS, "events_bus_users": [*BUS_USERS, INTAKE_USER],
+          "events_bus_intake_enabled": True, "events_bus_intake_stream": "LAB",
+          "events_bus_intake_publishers": [INTAKE_PUB]}  # fmt: skip
+#: the guest's edge link address (a documentation address), where the intake may bind for the edge
+INTAKE_LINK = str(ipaddress.IPv4Address(HUB_ADDR) + 2)
+
+
+def test_events_bus_intake_accepts_its_exact_grants_and_an_edge_link_bind(tmp_path):
+    results = run_cases(tmp_path, "events_bus", "validate", INTAKE, [
+        {},
+        {"events_bus_intake_bind": INTAKE_LINK, "events_bus_intake_edge_link_addresses": [INTAKE_LINK]},
+        # off: nothing about the intake is required
+        {"events_bus_intake_enabled": False, "events_bus_users": BUS_USERS},
+    ])  # fmt: skip
+    assert results == [(False, "")] * 3, results
+
+
+def test_events_bus_intake_refuses_more_reach_than_its_callers_need(tmp_path):
+    wider = dict(
+        INTAKE_USER, publish=[*INTAKE_USER["publish"], "lab.homelabnext.decision.returned"]
+    )
+    narrower = dict(INTAKE_USER, publish=INTAKE_USER["publish"][1:])
+    wildcard = dict(
+        INTAKE_USER, publish=["lab.homelabnext.agent.job.>", *INTAKE_USER["publish"][2:]]
+    )
+    _refusals(tmp_path, "events_bus", INTAKE, [
+        {"events_bus_users": [*BUS_USERS, wider]},  # a type no caller may send
+        {"events_bus_users": [*BUS_USERS, narrower]},  # a caller's type it cannot publish
+        {"events_bus_users": [*BUS_USERS, wildcard]},
+        {"events_bus_users": BUS_USERS},  # no bus user for the intake
+        {"events_bus_intake_stream": "OTHER"},
+        {"events_bus_intake_publishers": []},
+        {"events_bus_intake_publishers": [dict(INTAKE_PUB, token="c" * 40)]},  # a value, not a ref
+        {"events_bus_intake_publishers": [dict(INTAKE_PUB, types=["homelabnext.agent.job.*"])]},
+        {"events_bus_intake_publishers": [dict(INTAKE_PUB, sources=[])]},
+        {"events_bus_intake_publishers": [dict(INTAKE_PUB, extra=1)]},
+        {"events_bus_intake_publishers": [INTAKE_PUB, dict(INTAKE_PUB, name="other")]},  # one token twice
+        {"events_bus_intake_bind": INTAKE_LINK},  # a LAN address not named as an edge link
+        {"events_bus_intake_port": 4222},
+        {"events_bus_intake_user": "hnx-events"},
+    ])  # fmt: skip
+
+
+def test_events_bus_intake_unit_and_binding(tmp_path):
+    users = _rendered_users([*BUS_USERS, INTAKE_USER])
+    files = _render(tmp_path, "events_bus", {**INTAKE, "events_bus_rendered_users": users,
+                                             "inventory_hostname": "bus-01.example.internal"})  # fmt: skip
+    unit = _directives(files["hnx-events-intake.service"])
+    assert unit["User"] == ["hnx-events-intake"] and unit["Group"] == ["hnx-events-intake"]
+    assert unit["ReadWritePaths"] == ["/var/lib/hnx-events-intake"]
+    assert unit["EnvironmentFile"] == ["/etc/hnx-events-intake/intake.env"]
+    assert unit["Environment"] == [f"HNX_ENDPOINT_EVENTS=nats://{LOOP}:4222"]
+    argv = unit["ExecStart"][0].split()
+    assert argv[:4] == ["/opt/hnx/current/bin/python", "-m", "homelabnext.events", "intake"]
+    flags = argv[4:]
+    opts = {flags[i]: flags[i + 1] for i in range(0, len(flags), 2)}
+    assert opts == {"--config": "/etc/hnx-events-intake/intake.json",
+                    "--events-target": "/etc/hnx-events-intake/events-target.yml",
+                    "--stream": "LAB", "--subject-prefix": "lab", "--listen": LOOP,
+                    "--port": "8470"}  # fmt: skip
+    target = yaml.safe_load(files["intake-target.yml"])["capabilities"]["events"]["config"]
+    assert target == {"user": "hnx-events-intake", "password_secret": "secret:events/intake",
+                      "client_name": "hnx-events-intake", "api_prefix": "JS.HNX.API"}  # fmt: skip
+
+
 def test_events_bus_listens_on_ipv6_loopback_in_brackets(tmp_path):
     files = _render(tmp_path, "events_bus", {**EVENTS, "events_bus_listen_address": "::1",
                                              "events_bus_rendered_users": _rendered_users(BUS_USERS),
