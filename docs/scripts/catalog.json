@@ -595,6 +595,24 @@
     },
     {
       "exit": {
+        "0": "the script ran and exited 0 (this process becomes the script, so any other status is the script's own)",
+        "64": "refused (another uv form, no HNX_CTI_APP, a script path that leaves the app tree or does not exist)"
+      },
+      "id": "cti-pipeline-uv",
+      "inputs": "argv (run python <script> [args...]); HNX_CTI_APP (the job spec's env, {app}); the job's PATH (hnx-cti-run puts the release venv's bin first)",
+      "kind": "job",
+      "language": "python",
+      "outputs": "none of its own (it becomes the script's python)",
+      "owner": "platform",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/files/hnx-cti-uv",
+      "purpose": "Stand in for the one uv form the app's old-lab wrapper scripts call (uv run python <script> [args]), running the script from the pinned release's app tree with the release's python.",
+      "status": "active",
+      "trigger": [
+        "role:cti_pipeline"
+      ]
+    },
+    {
+      "exit": {
         "0": "no reference remains",
         "1": "references remain",
         "2": "usage error"
@@ -1834,7 +1852,7 @@
       "installs_to": "/usr/local/libexec/homelabnext/needrestart-reboot-check",
       "kind": "job",
       "language": "python",
-      "outputs": "the state file (owner-only) and, on a change of the pending-reboot state, one alert (ntfy or local mail)",
+      "outputs": "the state file (owner-only), the node-exporter textfile metric (when a directory is set) and, on a change of the pending-reboot state, one alert (notify or local mail)",
       "owner": "platform",
       "path": "ansible/roles/needrestart/templates/reboot-check.py.j2",
       "purpose": "Alert once when a host that never reboots by itself has a reboot pending, and once when it clears.",
@@ -2155,14 +2173,14 @@
       "exit": {
         "0": "checked (and alerted, if the firing set changed)",
         "1": "the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver)",
-        "2": "the alert or the heartbeat could not be sent; it stays owed to the next run"
+        "2": "the alert, a route's alert or webhook call, or the heartbeat could not be sent; it stays owed to the next run"
       },
       "id": "prometheus-alert-notify",
-      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state file; --test (post one channel-test message); --self-test-storm (render a 60-alert storm, post nothing)",
+      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; --test (post one channel-test message to the alert topic and to each route's topic); --self-test-storm (render a 60-alert storm, post nothing)",
       "installs_to": "/usr/local/libexec/homelabnext/prometheus-alert-notify",
       "kind": "job",
       "language": "python",
-      "outputs": "the state file and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes)",
+      "outputs": "the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes)",
       "owner": "platform",
       "path": "modules/prometheus/roles/prometheus/templates/alert-notify.py.j2",
       "purpose": "Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.",

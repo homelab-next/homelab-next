@@ -22,6 +22,7 @@
       - needrestart_alert_reboot | bool is boolean
       - needrestart_reboot_schedule is match('^[A-Za-z0-9*:,./~ -]+ UTC\Z')
       - needrestart_reboot_required_file is match('^/[A-Za-z0-9._/-]+\Z')
+      - needrestart_reboot_metric_dir == '' or needrestart_reboot_metric_dir is match('^/[A-Za-z0-9._/-]+\Z')
     fail_msg: >-
       needrestart: alert_reboot is a boolean, reboot_schedule an OnCalendar schedule ending in
-      UTC, and reboot_required_file an absolute path
+      UTC, reboot_required_file an absolute path, and reboot_metric_dir an absolute path or empty

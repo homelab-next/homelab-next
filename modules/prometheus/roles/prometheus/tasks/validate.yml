@@ -30,7 +30,7 @@
       - prometheus_node_exporter_exclude | reject('string') | list | length == 0
       - prometheus_node_exporter_exclude | reject('match', '^[a-z0-9][a-z0-9-]*\Z') | list | length == 0
       - >-
-        [prometheus_alert_target_down_for, prometheus_alert_disk_for, prometheus_alert_readonly_for, prometheus_alert_memory_for] | reject('match', prometheus_duration_pattern) | list | length == 0
+        [prometheus_alert_target_down_for, prometheus_alert_disk_for, prometheus_alert_readonly_for, prometheus_alert_memory_for, prometheus_alert_reboot_required_for] | reject('match', prometheus_duration_pattern) | list | length == 0
       - prometheus_alert_disk_used_percent | int >= 1 and prometheus_alert_disk_used_percent | int <= 99
       - prometheus_alert_memory_available_percent | int >= 1 and prometheus_alert_memory_available_percent | int <= 99
       - prometheus_notify_id is match('^[a-z0-9][a-z0-9-]*\Z')
@@ -123,6 +123,50 @@
       plain registry host ids, each with known modules and a plain interface pattern, and a community secret reference
       when SNMP is on, an image pinned by digest; LLM probe roles of plain names only beside the blackbox exporter, with a
       gateway registry id, a key reference, an interval in minutes and a timeout of 15 s or more inside it
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+# Alert routes (README, "Alert routes"): the list's shape, then each route's. A route's name becomes
+# a file name and the webhook's event, so it is a plain slug; a webhook is http(s) and always carries
+# a token reference (an unauthenticated trigger of an automated agent is refused).
+- name: Validate the alert routes list
+  ansible.builtin.assert:
+    that:
+      - prometheus_alert_routes is sequence and prometheus_alert_routes is not string
+      - prometheus_alert_routes | reject('mapping') | list | length == 0
+      - prometheus_alert_routes | map(attribute='name', default='') | unique | list | length == prometheus_alert_routes | length
+    fail_msg: "prometheus: prometheus_alert_routes is a list of mappings with distinct names"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate each alert route
+  ansible.builtin.assert:
+    that:
+      - item.keys() | difference(prometheus_route_keys) | length == 0
+      - item.name | default('') is string and item.name | default('') is match('^[a-z][a-z0-9-]{0,31}\Z')
+      - item.match | default(none) is mapping
+      - item.match.keys() | difference(prometheus_route_match_keys) | length == 0
+      - (item.match.alertname_in | default([]) | length) + (item.match.label_regex | default({}) | length) > 0
+      - item.match.alertname_in | default([]) is sequence and item.match.alertname_in | default([]) is not string
+      - item.match.alertname_in | default([]) | reject('string') | list | length == 0
+      - item.match.alertname_in | default([]) | reject('match', '^[A-Za-z_:][A-Za-z0-9_:]{0,127}\Z') | list | length == 0
+      - item.match.label_regex | default({}) is mapping
+      - item.match.label_regex | default({}) | list | reject('match', '^[A-Za-z_][A-Za-z0-9_]{0,127}\Z') | list | length == 0
+      - item.match.label_regex | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - item.match.label_regex | default({}) | dict2items | map(attribute='value') | reject('match', '^[^\x00-\x1f]{1,200}\Z') | list | length == 0
+      - item.topic | default('') is string and item.topic | default('') is match('^[A-Za-z0-9_-]{1,64}\Z')
+      - item.topic != prometheus_heartbeat_topic
+      - item.priority | default(0) | string is match('^[1-5]\Z')
+      - item.webhook_url | default('') is string
+      - item.webhook_url | default('') == '' or item.webhook_url is match('^https?://[^\s/?#]+(/[^\s]*)?\Z')
+      - item.webhook_url | default('') == '' or (item.webhook_auth_ref | default('') is string and item.webhook_auth_ref | default('') is match(prometheus_ref_pattern))
+      - item.webhook_every_minutes | default(30) | string is match('^[1-9][0-9]{0,3}\Z')
+    fail_msg: >-
+      prometheus: alert route {{ item.name | default('?') }}: only the keys {{ prometheus_route_keys | join(', ') }};
+      a lowercase slug name; a match of alertname_in (alert names) and/or label_regex ({label: regex}), not empty;
+      a non-empty topic that is not the heartbeat topic; a priority 1-5; and a webhook_url, when set, of http(s)
+      with a secret:<name> webhook_auth_ref and webhook_every_minutes of 1-9999
+  loop: "{{ prometheus_alert_routes }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
   tags: [health, backup, restore, export, upgrade, readiness]
 
 # The pinned compose network is judged in ONE place, compose_app's network_subnet.yml (RFC 1918,

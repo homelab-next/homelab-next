@@ -243,6 +243,11 @@ argument_specs:
         type: int
         description: "Handed-off items the lane no longer stages: the newest this many are kept per kind (and nothing younger than an hour is removed); what the lane still stages is never pruned."
         default: 20
+      cti_pipeline_host_packages:
+        type: list
+        elements: str
+        description: "Distribution packages the app's jobs run (e.g. ffmpeg for the podcast), installed by this role. Empty: none."
+        default: []
       cti_pipeline_claude_cli:
         type: str
         description: "Absolute path of the claude CLI the app's fallback calls (outside /home and /root). No module installs it: when set, readiness checks it runs; empty: not declared."

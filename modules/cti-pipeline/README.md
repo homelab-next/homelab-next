@@ -102,6 +102,23 @@ step of both lanes (`-m <pkg>` and a script never put the working directory on t
 and neither the env nor a credential may set it or `PYTHONPATH`, `PYTHONHOME`, `PYTHONUSERBASE`,
 `PYTHONSTARTUP`, `PYTHONINSPECT` or `PYTHONPLATLIBDIR`; the app imports from the release's venv only.
 
+The app's old-lab wrapper scripts (`scripts/run_scheduled_episode.sh`, the podcast) `cd` into
+`CTI_APP_DIR` (default `/opt/cti-agent`, which no lane has) and run `"$UV_BIN" run python <script>`
+(there is no uv in a lane). The role installs a stand-in beside the wrapper,
+`<install dir>/bin/hnx-cti-uv`: it takes only `run python <script> [args]` and runs `<script>`
+from the pinned release's app tree with the release's python. A job that runs such a script names
+all three in its env, so the script works in the lane root, where `podcast/` is the lane's:
+
+```yaml
+  podcast-weekly:
+    steps:
+      - ["{app}/scripts/run_scheduled_episode.sh", "weekly"]
+    env: {CTI_APP_DIR: "{lane_root}", UV_BIN: /opt/hnx/cti/bin/hnx-cti-uv, HNX_CTI_APP: "{app}",
+          CTI_LOG_DIR: "{lane_root}/podcast"}
+```
+
+The podcast also runs `ffmpeg`: list it in `cti_pipeline_host_packages` (the role installs them).
+
 Each job and lane is one unit instance, `hnx-<id>@<job>-<lane>.service`: the template unit
 (`templates/job.service.j2`) plus a drop-in per declared instance
 (`hnx-<id>@<job>-<lane>.service.d/50-hnx-lane.conf`) naming the lane's user, the one directory it
@@ -317,6 +334,7 @@ What the module needs on the guest and no module provides, with the check that f
 | the app artefact, a venv from `cti_pipeline_python` | this role (the artefact pin) | readiness: the pin, `import venv, ensurepip, sqlite3` |
 | the dispatcher's user and run-file group | the orchestration role | readiness: `getent` |
 | the `claude` CLI (the app's in-job fallback, D1: local model first) | **no module**: the site installs it | readiness, when `cti_pipeline_claude_cli` names a path: it must exist and `--version` must exit 0; the message says how to supply it. The path must be outside `/home` and `/root` (the units use `ProtectHome=yes`). Empty: the site does not declare the fallback |
+| distribution packages a job runs (`ffmpeg` for the podcast) | this role, from `cti_pipeline_host_packages` | the job fails with the app's own message when one is missing (the podcast: `ffmpeg normalization failed`) |
 | node, npm, wrangler | not needed here | the Pages deploy is the publishing module's, and only in `live` |
 | the `hnx` runtime release | not needed here | the publishing module's (its readiness checks it) |
 

@@ -61,3 +61,13 @@ needrestart_shutdown_cli: shutdown
 # the script's error (LL-567: a control deployed green whose channel could never deliver). Skipped
 # in --check and with notify none.
 needrestart_notify_test_on_change: true
+# Where the pending-reboot check writes a node-exporter textfile metric at every run (LL-564: ntfy
+# is the first line; a metric that stays set for 24h+ makes a reboot nobody acted on loud across
+# the fleet, under the alerting the operator already reads). Empty (default): no metric is written.
+# A directory: the metric file host_reboot_required.prom is written atomically there, with
+# host_reboot_required{guest="<name>"} set to 1 when any reader reports a pending reboot and 0
+# when all readers say nothing is pending, plus host_reboot_required_check_timestamp_seconds. Set
+# to the same directory node_exporter_textfile_dir names on the host, and ensure that directory
+# exists and is readable by the exporter's user (NOT under /var/lib/homelabnext, which is 0750 root
+# and the exporter's user could not traverse — see nut_ups for the pattern).
+needrestart_reboot_metric_dir: ""
