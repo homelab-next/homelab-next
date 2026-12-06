@@ -64,7 +64,7 @@ class Notify:
 class Host:
     """The stubs and files the script reads, and how to run it."""
 
-    def __init__(self, tmp_path, url, mode="notify"):
+    def __init__(self, tmp_path, url, mode="notify", metric_dir=None):
         self.t = tmp_path
         self.reboot_file = tmp_path / "reboot-required"
         self.nr_out = tmp_path / "nr.out"
@@ -73,6 +73,18 @@ class Host:
         self.bus_rc = tmp_path / "bus.rc"
         self.show_out = tmp_path / "show.out"
         self.mail = tmp_path / "mail.log"
+        # None = write metrics into a textfile dir under tmp_path (the default); ""
+        # = no textfile dir, the behaviour on a host where reboot_metric_dir is not set.
+        if metric_dir is None:
+            self.metric_dir = tmp_path / "textfile"
+            self.metric_dir.mkdir(exist_ok=True)
+            self.metric = self.metric_dir / "host_reboot_required.prom"
+        elif metric_dir == "":
+            self.metric_dir = ""
+            self.metric = None
+        else:
+            self.metric_dir = Path(metric_dir)
+            self.metric = self.metric_dir / "host_reboot_required.prom"
         self.nr_out.write_text(BATCH)
         self.bus_out.write_text(NO_SHUTDOWN)
         self.show_out.write_text("")
@@ -103,6 +115,7 @@ class Host:
             "needrestart_notify_auth_ref": "secret:notify-token",
             "needrestart_sendmail_cli": str(sendmail),
             "needrestart_mail_to": "root",
+            "needrestart_reboot_metric_dir": str(self.metric_dir) if self.metric_dir else "",
         }
         self.script = tmp_path / "reboot-check.py"
         self.script.write_text(env.from_string(TEMPLATE.read_text()).render(values))
@@ -306,3 +319,93 @@ def test_a_token_that_is_not_printable_is_refused_without_quoting_it(host, notif
     host.reboot_file.write_text("")
     r = host.run()
     assert r.returncode == 2 and notify.seen == [] and "bad" not in r.stderr
+
+
+# ------------------------------------------------- textfile metric (LL-564 preventive control b)
+# host_reboot_required is a gauge the metrics service scrapes; it stays present always (0 or 1) so
+# HostRebootRequired can fire on `== 1` held for 24h without an absent() special case.
+
+
+def _metric_value(path, name="host_reboot_required"):
+    """Parse one gauge value from the .prom file; ignores # HELP and # TYPE lines."""
+    for line in path.read_text().splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        head, _, value = line.rpartition(" ")
+        key = head.split("{", 1)[0]
+        if key == name:
+            return value.strip()
+    raise AssertionError(f"{name} not in {path.read_text()!r}")
+
+
+def _metric_labels(path, name="host_reboot_required"):
+    for line in path.read_text().splitlines():
+        if line.startswith("#") or not line.strip() or not line.startswith(name + "{"):
+            continue
+        inside = line.split("{", 1)[1].split("}", 1)[0]
+        return dict(p.split("=", 1) for p in inside.split(","))
+    raise AssertionError(f"{name}{{...}} not in {path.read_text()!r}")
+
+
+def test_metric_writes_0_when_nothing_is_pending(host):
+    assert host.run().returncode == 0
+    assert _metric_value(host.metric) == "0"
+    assert host.metric.stat().st_mode & 0o777 == 0o644  # the exporter's user reads it
+
+
+def test_metric_writes_1_when_the_reboot_required_file_is_set(host):
+    host.reboot_file.write_text("*** System restart required ***\n")
+    assert host.run().returncode == 0
+    assert _metric_value(host.metric) == "1"
+    # the check timestamp is a plausible unix time (10 digits, after 2001)
+    ts = _metric_value(host.metric, "host_reboot_required_check_timestamp_seconds")
+    assert ts.isdigit() and int(ts) > 1_000_000_000
+
+
+def test_metric_writes_1_when_a_reboot_is_scheduled_through_logind(host):
+    host.bus_out.write_text('(st) "reboot" 1731558600000000\n')
+    assert host.run().returncode == 0
+    assert _metric_value(host.metric) == "1"
+
+
+def test_metric_is_labelled_with_the_guest(host):
+    host.reboot_file.write_text("")
+    host.run()
+    labels = _metric_labels(host.metric)
+    assert set(labels) == {"guest"} and labels["guest"].strip('"') == os.uname().nodename
+
+
+def test_metric_flips_back_to_0_when_the_reboot_clears(host):
+    host.reboot_file.write_text("")
+    assert host.run().returncode == 0 and _metric_value(host.metric) == "1"
+    host.reboot_file.unlink()
+    assert host.run().returncode == 0 and _metric_value(host.metric) == "0"
+
+
+def test_metric_keeps_1_while_a_reader_fails_so_a_stale_reader_cannot_flap(host, notify):
+    """A failed reader must not drop the metric from 1 to 0 (same reason the ntfy alert does not
+    clear on an unread reader: the previous state is kept forward)."""
+    host.reboot_file.write_text("")
+    assert host.run().returncode == 0 and _metric_value(host.metric) == "1"
+    host.reboot_file.unlink()
+    host.nr_rc.write_text("2")  # needrestart now fails
+    assert host.run().returncode == 1 and _metric_value(host.metric) == "1"
+
+
+def test_metric_is_not_written_when_the_dir_is_empty(tmp_path, notify):
+    """A host that has not set reboot_metric_dir writes no textfile: the behaviour before LL-564
+    and the default for roles where the metrics service does not scrape the host yet."""
+    h = Host(tmp_path, notify.url, metric_dir="")
+    h.reboot_file.write_text("")
+    assert h.run().returncode == 0
+    assert h.metric is None
+    assert not list(tmp_path.glob("**/host_reboot_required.prom"))
+
+
+def test_metric_write_error_is_not_a_run_failure(tmp_path, notify):
+    """The alert is the first line; a metric that could not be written is logged, not raised."""
+    h = Host(tmp_path, notify.url, metric_dir=str(tmp_path / "does-not-exist"))
+    h.reboot_file.write_text("")
+    r = h.run()
+    assert r.returncode == 0 and len(notify.seen) == 1  # the alert still landed
+    assert "reboot-required metric not written" in r.stderr

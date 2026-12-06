@@ -7,7 +7,7 @@
 #   owner: platform
 #   trigger: [timer:needrestart/reboot, role:needrestart]
 #   inputs: the reboot-required file, needrestart -b (kernel and microcode state), logind's ScheduledShutdown; the previous state file
-#   outputs: the state file (owner-only) and, on a change of the pending-reboot state, one alert (ntfy or local mail)
+#   outputs: the state file (owner-only), the node-exporter textfile metric (when a directory is set) and, on a change of the pending-reboot state, one alert (notify or local mail)
 #   installs_to: /usr/local/libexec/homelabnext/needrestart-reboot-check
 #   exit:
 #     "0": checked (and alerted, if the state changed)
@@ -23,7 +23,11 @@ ScheduledShutdown (a reboot a patch run scheduled with `shutdown -r`).  The reas
 state: an alert goes out only when they differ from the set last alerted (so the same state is never
 posted twice), "cleared" once when they empty, and a failed alert is retried.  A reader that fails
 is not "nothing pending": what was last alerted is kept (a reason found now is still added) and the
-run exits 1."""
+run exits 1.  When a textfile directory is configured (needrestart_reboot_metric_dir), the script
+also writes host_reboot_required (0 or 1) and host_reboot_required_check_timestamp_seconds at every
+run, so the metrics service can fire HostRebootRequired when a host carries a pending reboot for
+24h+ (LL-564: the notify alert reaches whoever watches that channel; the metric makes it loud
+across every channel that reads the metrics store)."""
 
 import json
 import os
@@ -46,7 +50,9 @@ PRIORITY = {{ needrestart_notify_priority | int }}
 TOKEN_FILE = {{ (needrestart_notify_auth_file if needrestart_notify_auth_ref else '') | to_json }}
 SENDMAIL = {{ needrestart_sendmail_cli | to_json }}
 MAIL_TO = {{ needrestart_mail_to | to_json }}
+METRIC_DIR = {{ needrestart_reboot_metric_dir | to_json }}
 STATE = os.path.join(STATE_DIR, "reboot-state.json")
+METRIC = os.path.join(METRIC_DIR, "host_reboot_required.prom") if METRIC_DIR else ""
 
 # logind types that restart the host (a poweroff or halt scheduled on purpose is not a reboot)
 REBOOT_TYPES = ("reboot", "kexec", "soft-reboot", "")
@@ -262,6 +268,34 @@ def run_test():
     return 0
 
 
+def write_metric(host, pending):
+    """Write the node-exporter textfile metric.  The gauge stays present always (0 or 1) so the
+    metrics service can evaluate HostRebootRequired continuously (for: 24h) without an absent()
+    special case; the file is written atomically so a scrape never reads a half-written line.  An
+    error writing the metric is not a run failure (the alert path is the first line): it is
+    printed and the run carries on."""
+    if not METRIC:
+        return
+    lines = [
+        "# HELP host_reboot_required 1 when the host has a reboot pending (reboot-required file, a kernel or microcode update, or a reboot logind holds)",
+        "# TYPE host_reboot_required gauge",
+        'host_reboot_required{guest="' + host + '"} ' + str(int(bool(pending))),
+        "# HELP host_reboot_required_check_timestamp_seconds unix time of the last pending-reboot check",
+        "# TYPE host_reboot_required_check_timestamp_seconds gauge",
+        'host_reboot_required_check_timestamp_seconds{guest="' + host + '"} ' + str(int(time.time())),
+        "",
+    ]
+    try:
+        tmp = METRIC + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines))
+        os.chmod(tmp, 0o644)  # the exporter's user reads it
+        os.replace(tmp, METRIC)
+    except OSError as exc:
+        print(f"reboot-required metric not written: {describe(exc)}", file=sys.stderr)
+
+
 def main():
     if "--test" in sys.argv[1:]:
         return run_test()
@@ -305,6 +339,10 @@ def main():
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, STATE)
+    # The textfile metric mirrors what the alert path decided (the reasons found, not what was
+    # last alerted): a reader that failed carries the LAST ALERTED state forward there too, so a
+    # stale reader cannot flap the metric from 1 back to 0.
+    write_metric(host, reasons)
     return rc
 
 

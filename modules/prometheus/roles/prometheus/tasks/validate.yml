@@ -30,7 +30,7 @@
       - prometheus_node_exporter_exclude | reject('string') | list | length == 0
       - prometheus_node_exporter_exclude | reject('match', '^[a-z0-9][a-z0-9-]*\Z') | list | length == 0
       - >-
-        [prometheus_alert_target_down_for, prometheus_alert_disk_for, prometheus_alert_readonly_for, prometheus_alert_memory_for] | reject('match', prometheus_duration_pattern) | list | length == 0
+        [prometheus_alert_target_down_for, prometheus_alert_disk_for, prometheus_alert_readonly_for, prometheus_alert_memory_for, prometheus_alert_reboot_required_for] | reject('match', prometheus_duration_pattern) | list | length == 0
       - prometheus_alert_disk_used_percent | int >= 1 and prometheus_alert_disk_used_percent | int <= 99
       - prometheus_alert_memory_available_percent | int >= 1 and prometheus_alert_memory_available_percent | int <= 99
       - prometheus_notify_id is match('^[a-z0-9][a-z0-9-]*\Z')
