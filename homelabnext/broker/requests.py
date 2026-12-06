@@ -22,6 +22,8 @@ from . import (
     approver_kind,
     decide,
     decide_access,
+    modified_text_digest,
+    modified_text_problem,
 )
 from . import lanes as _lanes
 from .common import (
@@ -178,7 +180,14 @@ class _RequestsMixin:
                 )
         action = rec["request"]["action"] if rec else ""
         self._audit(
-            caller, action, operation, "denied", reason=NOT_OWNER, request_id=str(request_id)[:128]
+            caller,
+            action,
+            operation,
+            "denied",
+            reason=NOT_OWNER,
+            # the caller's text: a lone surrogate cannot be encoded into the audit record, and a
+            # refusal must always be recordable
+            request_id=str(request_id).encode("utf-8", "backslashreplace").decode("ascii")[:128],
         )
         raise Denied(f"no request {request_id!r} for {caller!r}", reason=NOT_OWNER)
 
@@ -194,7 +203,10 @@ class _RequestsMixin:
         """The owner's full view: request, state, approvals and result (``hnx broker status``).
         Each approval carries ``approver_kind``: ``human``, ``agent`` or None (no longer an
         allowlisted approver), judged now against the manifest -- the authoritative answer to
-        "did a person approve this", where an event's ``tier_used`` is only advisory."""
+        "did a person approve this", where an event's ``tier_used`` is only advisory.  ``modified`` is
+        true when the latest approval carries the approver's changes: ``approved_text``,
+        ``modified_param``, ``modified_digest`` and ``approval_id`` say what to apply where, and
+        ``original_digest`` is the request as filed (the approval binds both)."""
         st = self.status(caller, request_id)
         rec = self.state.get_request(request_id)
         view = self._view()
@@ -202,12 +214,40 @@ class _RequestsMixin:
             {**a, "approver_kind": approver_kind(view, a.get("approver") or {})}
             for a in self.state.approvals(request_id)
         ]
-        return {
+        out = {
             "request": rec["request"],
             "state": st.state,
             "verdict": rec["verdict"],
             "approvals": approvals,
             "result": self.state.get_result(request_id),
+            "modified": False,
+            "original_digest": rec["request"]["digest"],
+        }
+        out.update(self._approved_text(request_id))
+        return out
+
+    def _approved_text(self, request_id) -> dict[str, Any]:
+        """What the latest approval says to apply: ``modified: true`` with ``approved_text`` (the
+        approver's text), ``modified_param`` (the param it replaces), ``modified_digest`` and the
+        ``approval_id``, only when its text still matches its digest; an approval whose text no
+        longer does says ``modified_invalid: true`` and gives no text.  An approval as filed
+        says nothing."""
+        appr = self._latest_approval(request_id)
+        if appr is None or "modified_text" not in appr:
+            return {}
+        text = appr["modified_text"]
+        if (
+            not isinstance(text, str)
+            or modified_text_problem(text)
+            or appr.get("modified_digest") != modified_text_digest(text)
+        ):
+            return {"modified_invalid": True, "approval_id": appr.get("approval_id")}
+        return {
+            "modified": True,
+            "approved_text": text,
+            "modified_param": appr["modified_param"],
+            "modified_digest": appr["modified_digest"],
+            "approval_id": appr["approval_id"],
         }
 
     def run(self, caller, request_id):

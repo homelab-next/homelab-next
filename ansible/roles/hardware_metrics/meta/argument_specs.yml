@@ -7,7 +7,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe and hypervisor (required).
+        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers and last_runs (required).
       hardware_metrics_textfile_dir: &id001
         type: path
         description: The node exporter's textfile directory the metrics file is written to (control metrics-agent's textfile_dir).
@@ -32,6 +32,14 @@ argument_specs:
         type: str
         description: The hypervisor's API tool the hypervisor collector reads (a get of the guest list only).
         default: pvesh
+      hardware_metrics_docker_cli: &id022
+        type: str
+        description: The container tool the containers collector reads (ps and a fixed-field inspect only; a host without it exports nothing for the collector).
+        default: docker
+      hardware_metrics_systemd_analyze_cli: &id023
+        type: str
+        description: The calendar tool the last_runs collector asks when a job's next run is due (a calendar evaluation only).
+        default: systemd-analyze
       hardware_metrics_guest_conf_dirs: &id007
         type: list
         description: Where the hypervisor keeps the guests' configuration files (read for the start-at-boot flag).
@@ -103,13 +111,15 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe and hypervisor (required).
+        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers and last_runs (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
+      hardware_metrics_docker_cli: *id022
+      hardware_metrics_systemd_analyze_cli: *id023
       hardware_metrics_guest_conf_dirs: *id007
       hardware_metrics_drm_dir: *id008
       hardware_metrics_node: *id009
@@ -132,13 +142,15 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe and hypervisor (required).
+        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers and last_runs (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
+      hardware_metrics_docker_cli: *id022
+      hardware_metrics_systemd_analyze_cli: *id023
       hardware_metrics_guest_conf_dirs: *id007
       hardware_metrics_drm_dir: *id008
       hardware_metrics_node: *id009
@@ -161,13 +173,15 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe and hypervisor (required).
+        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers and last_runs (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
+      hardware_metrics_docker_cli: *id022
+      hardware_metrics_systemd_analyze_cli: *id023
       hardware_metrics_guest_conf_dirs: *id007
       hardware_metrics_drm_dir: *id008
       hardware_metrics_node: *id009

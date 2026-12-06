@@ -566,9 +566,15 @@ def test_a_missing_table_is_an_error_not_an_empty_table(tmp_path):
 
 
 # ---------------------------------------------------------------- the daemon, over real sockets
-def _serve(tmp_path):
+@pytest.fixture
+def run_dir():
+    # not under tmp_path: a unix socket's path is limited
+    with tempfile.TemporaryDirectory(prefix="hnxv") as d:
+        yield Path(d)
+
+
+def _serve(tmp_path, run_dir):
     _write_tables(tmp_path)
-    run_dir = Path(tempfile.mkdtemp(prefix="hnxv"))  # a short path: a unix socket's is limited
     listen, forward, status = (
         str(run_dir / "in.sock"),
         str(run_dir / "out.sock"),
@@ -578,13 +584,13 @@ def _serve(tmp_path):
     th = threading.Thread(
         target=sidecar.serve, args=(tmp_path, listen, forward, status, 0.2, stop), daemon=True
     )
-    return run_dir, listen, forward, status, th, stop
+    return listen, forward, status, th, stop
 
 
 def test_the_daemon_labels_what_it_is_sent_and_hands_every_row_on_even_when_vector_is_late(
-    tmp_path,
+    tmp_path, run_dir
 ):
-    _, listen, forward, status, th, stop = _serve(tmp_path)
+    listen, forward, status, th, stop = _serve(tmp_path, run_dir)
     th.start()
     try:
         deadline = time.monotonic() + 10
@@ -625,10 +631,10 @@ def test_the_daemon_labels_what_it_is_sent_and_hands_every_row_on_even_when_vect
         assert not th.is_alive()
 
 
-def test_the_status_stays_fresh_while_a_stream_never_pauses(tmp_path):
+def test_the_status_stays_fresh_while_a_stream_never_pauses(tmp_path, run_dir):
     """A backlog arrives without a pause long enough for the socket timeout: the status is still
     written every interval while the rows flow."""
-    _, listen, forward, status, th, stop = _serve(tmp_path)
+    listen, forward, status, th, stop = _serve(tmp_path, run_dir)
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(forward)
     srv.listen(1)

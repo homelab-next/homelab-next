@@ -100,6 +100,10 @@ argument_specs:
         description: The notify channel's TLP ceiling (clear, green, amber, amber+strict or red); a page above it is withheld.
         default: red
         choices: [clear, green, amber, amber+strict, red]
+      source_census_notify_allow_plaintext:
+        type: bool
+        description: Allow the publish token to go over plain http (a LAN endpoint with no TLS).
+        default: false
       source_census_table:
         type: str
         description: The raw-archive table the census groups.

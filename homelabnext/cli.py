@@ -48,6 +48,12 @@ def _invariants(argv: list[str]) -> int:
     return main(argv)
 
 
+def _lab(argv: list[str]) -> int:
+    from homelabnext.lab.gate import main
+
+    return main(argv, via_group=True)
+
+
 def _ids(argv: list[str]) -> int:
     from homelabnext.registers.idcli import main
 
@@ -135,6 +141,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _registers,
     ),
     "invariants": ("run the standing invariants (invariants run)", _invariants),
+    "lab": (
+        "the lab's on-demand checks: gate (the post-deploy health gate: the register plus runtime "
+        "freshness; exits non-zero on any red or unmeasured check)",
+        _lab,
+    ),
     "strategy": (
         "strategy to task: check|links|measure|rollup|rfis|decide|index (docs/strategy.md)",
         lambda a: importlib.import_module("homelabnext.strategy.cli").main(a),
@@ -181,7 +192,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "first-match verdict for one flow)",
         _site,
     ),
-    "guests": ("validate/render/plan the guest (compute) model; baselines coverage", _guests),
+    "guests": (
+        "validate/render/plan the guest (compute) model; baselines coverage; backup-members "
+        "(the sorted vmid list for one backup policy on one node, for the reconciler)",
+        _guests,
+    ),
     "schema-check": ("check schemas, examples, negatives and frozen baselines", _schema_check),
     "secrets": (
         "the credentials a lab names: plan (list them) | seed (create the missing ones in OpenBao)",
@@ -196,7 +211,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.conform.cli").main(a),
     ),
     "decommission": (
-        "per-guest teardown audit: check|plan NAME (read-only, all planes)",
+        "per-guest teardown audit: check|plan NAME, snapshot (live state export) (read-only, all planes)",
         lambda a: importlib.import_module("homelabnext.decommission.cli").main(a),
     ),
     "cutover": (
@@ -235,7 +250,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.scripts.cli").main(a),
     ),
     "events": (
-        "event seam: deploy-changed (what-changed event, F-15)|flush|requeue|enrich-coverage (T-04)",
+        "event seam: deploy-changed (what-changed event, F-15)|flush|requeue|enrich-coverage (T-04)|intake (controller job events to the bus)",
         lambda a: importlib.import_module("homelabnext.events.cli").main(a),
     ),
     "status": (
@@ -256,8 +271,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.mcp.cli").main(a),
     ),
     "broker": (
-        "the broker: validate|serve|relay|mcp|actions|call|submit|status|run|cancel|approve|deny|"
-        "pending|audit|agents|import-proposals",
+        "the broker: validate|serve|relay|handler-exec|mcp|actions|call|submit|status|run|cancel|"
+        "approve|deny|pending|audit|agents|gate eval|import-proposals",
         lambda a: importlib.import_module("homelabnext.broker.cli").main(a),
     ),
     "codemode": (

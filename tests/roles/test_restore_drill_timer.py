@@ -46,15 +46,26 @@ a = sys.argv[1:]
 flag = BASE + "/attached"
 open(BASE + "/loop.log", "a").write(" ".join(a) + "\n")
 if a[0] == "--find":
-    open(flag, "w").write("x"); print(BASE + "/loopdev")
+    open(flag, "w").write("x"); open(BASE + "/loopdev", "w").close()
+    if not os.path.exists(BASE + "/no-partition-nodes"): open(BASE + "/loopdevp1", "w").close()
+    print(BASE + "/loopdev")
 elif a[0] == "--detach":
-    if os.path.exists(flag): os.unlink(flag)
+    # "detach-lag" holds how many more status queries still see the device (a lazy detach)
+    if os.path.exists(flag) and not os.path.exists(BASE + "/detach-lag"): os.unlink(flag)
 else:
+    lag = BASE + "/detach-lag"
+    if os.path.exists(lag):
+        left = int(open(lag).read())
+        if left: open(lag, "w").write(str(left - 1))
+        else: os.unlink(flag); os.unlink(lag)
     sys.exit(0 if os.path.exists(flag) else 1)
 """
 MOUNT = r"""
-import shutil, sys
+import os, shutil, sys
 a = sys.argv[1:]
+open(BASE + "/mount.log", "a").write(a[-2] + "\n")
+if os.path.exists(BASE + "/partitioned") and a[-2] == BASE + "/loopdev":
+    sys.exit(32)  # a partitioned disk has no filesystem on the whole device
 shutil.copytree(BASE + "/guestfs", a[-1], dirs_exist_ok=True)
 """
 
@@ -105,6 +116,10 @@ def lab(tmp_path, monkeypatch):
     for name, body in (("backup-client", CLIENT), ("losetup", LOSETUP), ("mount", MOUNT)):
         fake(bindir / name, body.replace("BASE", repr(str(tmp_path))))
     fake(bindir / "umount", "")
+    fake(
+        bindir / "udevadm",
+        f"import sys\nopen({str(tmp_path / 'udevadm.log')!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+    )
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     (tmp_path / "guestfs/etc").mkdir(parents=True)
     (tmp_path / "guestfs/etc/os-release").write_text("ID=debian\n")
@@ -272,6 +287,70 @@ def test_an_unknown_guest_or_no_command_is_a_usage_error(lab):
     assert drill(lab)[0] == 2
 
 
+# ------------------------------------------------------------------ udev races around the loop device
+def racing(lab, monkeypatch, *, appear_after=None, wait_s=5.0):
+    """Drill guest app-b on a partitioned image whose p1 node is missing at attach time and turns up
+    at the ``appear_after``-th listing (None: never)."""
+    (lab / "no-partition-nodes").touch()
+    (lab / "partitioned").touch()
+    mod = load()
+    mod.DEVICE_WAIT_S, mod.DEVICE_POLL_S = wait_s, 0.01
+    listings = []
+    real = mod.partitions
+
+    def late(loop):
+        listings.append(loop)
+        if len(listings) == appear_after:
+            Path(loop + "p1").touch()
+        return real(loop)
+
+    monkeypatch.setattr(mod, "partitions", late)
+    rc = mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-b", "app-b"])
+    return rc, listings
+
+
+def test_partition_nodes_that_appear_late_are_waited_for(lab, monkeypatch, capsys):
+    rc, listings = racing(lab, monkeypatch, appear_after=4)
+    assert rc == 0, capsys.readouterr().out
+    assert len(listings) == 4
+    # only the partition was mounted, never the whole device
+    assert (lab / "mount.log").read_text().split() == [str(lab / "loopdevp1")]
+    assert "settle --timeout=" in (lab / "udevadm.log").read_text()
+
+
+def test_partition_nodes_that_never_appear_fail_the_drill_and_say_so(lab, monkeypatch, capsys):
+    rc, _ = racing(lab, monkeypatch, wait_s=0.05)
+    failure = json.loads(capsys.readouterr().out)["failure"]
+    assert rc == 1 and "etc/os-release" in failure and "no partition node" in failure
+    assert "teardown failed" not in failure and not (lab / "attached").exists()
+
+
+def test_an_image_without_a_partition_table_is_still_mounted_whole(lab, monkeypatch):
+    (lab / "no-partition-nodes").touch()
+    mod = load()
+    mod.DEVICE_WAIT_S, mod.DEVICE_POLL_S = 0.05, 0.01
+    assert mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-b", "x"]) == 0
+    assert (lab / "mount.log").read_text().split() == [str(lab / "loopdev")]
+
+
+def test_a_detach_that_completes_late_is_not_a_teardown_failure(lab, capsys):
+    (lab / "detach-lag").write_text("3")
+    rc, _ = drill(lab, "guest:app-b", "app-b")
+    assert rc == 0, capsys.readouterr().out
+    assert not (lab / "attached").exists()
+    assert (lab / "loop.log").read_text().count(f"{lab / 'loopdev'}\n") >= 4
+
+
+def test_a_device_that_never_detaches_fails_the_drill_without_hanging(lab, capsys):
+    (lab / "detach-lag").write_text("1000000")
+    mod = load()
+    mod.DEVICE_WAIT_S, mod.DEVICE_POLL_S = 0.3, 0.01
+    rc = mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-b", "app-b"])
+    failure = json.loads(capsys.readouterr().out)["failure"]
+    assert rc == 1 and "is still attached" in failure
+    assert records(lab)["guests"]["guest:app-b"]["last_failure"]
+
+
 # ------------------------------------------------------------------ the role's timer task
 GUESTS = [
     {"id": "guest:app-a", "name": "app-a"},
@@ -373,3 +452,79 @@ def test_the_deploy_time_run_keeps_what_the_timer_recorded(tmp_path):
         and doc["runs"] == 4
         and doc["notified"] == {"guest:app-a": "ok"}
     )
+
+
+# ------------------------------------------------------------------ hostile files inside the image (F19)
+CFG = {"max_export_age_h": 48}
+
+
+def _check(mod, root, rel="var/backups/compose/db-app/export/db/manifest.json"):
+    return mod.check_export(rel, CFG, str(root / "scratch"), NOW, str(root / "img"))
+
+
+def _img(tmp_path):
+    (tmp_path / "scratch").mkdir()
+    img = tmp_path / "img"
+    img.mkdir()
+    make_export(img, app="db-app")
+    return img, img / "var/backups/compose/db-app/export/db"
+
+
+def test_a_fifo_as_manifest_is_refused_not_blocked_on(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    (base / "manifest.json").unlink()
+    os.mkfifo(base / "manifest.json")
+    with pytest.raises(mod.Drill, match="regular file"):
+        _check(mod, tmp_path)
+
+
+def test_a_fifo_as_listing_is_refused_not_blocked_on(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    (base / "listing.sha256").unlink()
+    os.mkfifo(base / "listing.sha256")
+    with pytest.raises(mod.Drill, match="regular file"):
+        _check(mod, tmp_path)
+
+
+def test_a_symlinked_manifest_or_listed_file_is_refused(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    outside = tmp_path / "host-file"
+    outside.write_text("{}")
+    (base / "manifest.json").unlink()
+    (base / "manifest.json").symlink_to(outside)
+    with pytest.raises(mod.Drill):
+        _check(mod, tmp_path)
+
+
+def test_a_symlinked_directory_in_the_path_is_not_walked(tmp_path):
+    mod = load()
+    img, _ = _img(tmp_path)
+    host = tmp_path / "host-tree"
+    (host / "x" / "db").mkdir(parents=True)
+    (host / "x" / "db" / "manifest.json").write_text("{}")
+    (img / "var/lib/hnx-modules").mkdir(parents=True)
+    (img / "var/lib/hnx-modules/evil").symlink_to(host)
+    (img / "var/backups/loop").symlink_to(img / "var/backups")
+    found = mod.find_exports(str(img))
+    assert found == ["var/backups/compose/db-app/export/db/manifest.json"]
+
+
+def test_an_oversized_manifest_is_refused(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    (base / "manifest.json").write_bytes(b" " * (mod.TEXT_CAP + 10))
+    with pytest.raises(mod.Drill, match="larger than"):
+        _check(mod, tmp_path)
+
+
+def test_the_good_export_still_verifies_through_the_nofollow_path(tmp_path):
+    mod = load()
+    _img(tmp_path)
+    assert _check(mod, tmp_path)["fingerprint_match"] is True
+
+
+def test_the_image_is_mounted_without_device_nodes_or_setuid():
+    assert '"ro,noload,nodev,nosuid,noexec"' in SCRIPT.read_text()

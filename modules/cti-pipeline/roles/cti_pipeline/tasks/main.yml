@@ -9,6 +9,12 @@
 - name: Create the accounts and the directories
   ansible.builtin.include_tasks: dirs.yml
 
+- name: Install the distribution packages the app's jobs run
+  ansible.builtin.apt:
+    name: "{{ cti_pipeline_host_packages }}"
+    state: present
+  when: cti_pipeline_host_packages | length > 0
+
 - name: Install the pinned artefact as the current release
   ansible.builtin.include_tasks: artefact.yml
 

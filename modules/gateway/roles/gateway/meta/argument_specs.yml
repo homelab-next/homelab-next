@@ -104,6 +104,20 @@ argument_specs:
         type: str
         description: "Container memory limit."
         default: 512m
+      gateway_mem_limit_bytes:
+        type: str
+        description: "gateway_mem_limit in bytes (derived; do not set)."
+      gateway_max_body_bytes_inflight:
+        type: int
+        description: "Bytes all request bodies in flight may hold, a body counted 3 times over (-max-body-bytes-inflight). With the reply budget it must fit in half of gateway_mem_limit."
+        default: 134217728
+      gateway_max_reply_bytes_inflight:
+        type: int
+        description: "Bytes all non-streamed replies being read may hold (-max-reply-bytes-inflight)."
+        default: 134217728
+      gateway_go_mem_limit:
+        type: str
+        description: "GOMEMLIMIT in bytes: the Go runtime's soft memory limit (default 80% of gateway_mem_limit)."
       gateway_usage_max_mb: &usagemax
         type: int
         description: "MiB: health fails when usage.jsonl is larger (the gateway does not rotate it)."

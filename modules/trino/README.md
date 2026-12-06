@@ -34,7 +34,13 @@ a real host, address, VM id or secret value.
   alter tables). `files/lake-access.example.json` is the shape to start from: the `maintenance`
   user owns the lake's schemas and tables (it creates and drops them; the file rules do not
   check a table procedure at all, see below) and every other user is `SELECT` only on the `iceberg` catalog, with
-  no access to `system`. Add a rule for each writer user (INSERT, DELETE; UPDATE if it needs it)
+  no access to `system`. The maintenance user alone also reads the `system` catalog and may `CALL
+  system.runtime.kill_query` (a `procedures` rule): the timer's cancel path needs both (next section but
+  one). Without a `procedures` section the engine runs only `system.builtin` procedures, so a catalog
+  procedure such as `CALL iceberg.system.rollback_to_snapshot` is refused for everyone; roll a table back
+  with the table procedure instead (`ALTER TABLE <t> EXECUTE rollback_to_snapshot(snapshot_id => <id>)`,
+  which the table's owner may run: measured on the live lake 2026-12-06, a throwaway `soc` table owned by
+  the writer user rolled back while the `CALL` form was `Access Denied`). Add a rule for each writer user (INSERT, DELETE; UPDATE if it needs it)
   before it writes. Checked against the real engine: a reader is refused INSERT and DROP and the
   `system` catalog. The file rules do **not** cover table procedures: see the next section.
 - **The `iceberg` catalog** (the name is fixed: the lake's writers say `iceberg.<schema>.<table>`)
@@ -94,7 +100,10 @@ deleted history. The script now refuses each of those shapes:
 - **Cancel, never abandon.** A statement past its deadline, or a stop (SIGTERM, `systemctl stop`), is
   cancelled on the engine: `DELETE` of the query's `nextUri`, then `CALL system.runtime.kill_query`, then
   the script polls `system.runtime.queries` (up to `trino_cancel_confirm_timeout`, default 45 s) until the
-  query is no longer live. **If it is still live the whole run stops**: no further table is touched, the
+  query is no longer live. The maintenance user must be allowed to read the `system` catalog and to run
+  `system.runtime.kill_query` (the example rules grant both): rules that deny it make every cancel
+  unconfirmable, so any statement that reaches its deadline stops the whole run as if it had hung
+  (measured on Trino 484, 2026-12-06). **If it is still live the whole run stops**: no further table is touched, the
   run is degraded, `run:aborted` is alerted once and the exit status is 1.
   **Unproven:** that a cancel also stops Iceberg's post-commit file cleanup (the retry loop over missing
   manifest lists that hung the first run) has only been exercised against a fake engine. Treat the first
@@ -120,8 +129,16 @@ deleted history. The script now refuses each of those shapes:
   unknown key, a duration under the engine's floor or a `retain_last` outside 1..1000.
 - **No unattended arming on a restored lake.** The role cannot see how the lake got here, so arming is an
   explicit act: the timer is enabled and started only when `trino_maintenance_enabled` **and**
-  `trino_maintenance_acknowledged_restore` are both true (default false). Otherwise the script and units
-  are installed and the timer is **stopped and disabled**, and `health` checks that it is not running.
+  (`trino_maintenance_acknowledged_restore` is true **OR** `trino_maintenance_schemas` is a flat literal
+  list and every entry is in `trino_maintenance_safe_schemas`). Otherwise the script and units are
+  installed and the timer is **stopped and disabled**, and `health` checks that it is not running.
+  `trino_maintenance_safe_schemas` (default `[]`) is the operator's opt-in list of fresh schemas known
+  safe without the whole-lake ack; an empty list keeps the pre-existing single-gate behaviour (the ack
+  is required). A mixed lake whose fresh namespace is safe can be armed on it alone by narrowing
+  `trino_maintenance_schemas` to that namespace and listing it in `trino_maintenance_safe_schemas`, while
+  the restored namespaces stay gated until their reconciliation is acknowledged. An allow-list that
+  contains a wildcard (`*`, `?`), a `schema.table` form, or any schema absent from the safe set **keeps
+  the ack gate** in place, because the role cannot prove at render time which tables will be touched.
   **The timer does not catch up a missed run** (`trino_maintenance_catch_up: false`, i.e. `Persistent=false`),
   so arming never starts a run by itself: the first run is the next `OnCalendar` time. With `true`, a
   run missed while the host was off fires the moment the timer is started. To attend the first run:
@@ -141,6 +158,62 @@ when the set empties, and nothing while it is unchanged. Exit status: 0 all step
 alert path. The script, the units and the owner-only env file holding the maintenance password and
 the notify token are the role's; `contributes.scheduler_jobs` names the timer.
 
+### Compaction (opt-in, inside the maintenance run)
+
+The SOC lake writers commit small groups often, so each `day(time)` partition of the `soc.*` tables
+collects many small data files, which slows queries and the writers' own scans. With
+`trino_compaction_enabled: true` the run also merges them, for each table named in
+`trino_compaction_tables` (literal `schema.table` names, which must also be selected by the maintenance
+allow/skip lists). The order per table is **preflight, `expire_snapshots`, `optimize`, `remove_orphan_files`**:
+compaction runs only when that table's `expire_snapshots` succeeded in the same run (otherwise the step
+is recorded as skipped), and the existing rule that orphan removal never follows a failed expire is
+unchanged. A failed compaction query has ended by the time orphan removal starts; one that has to be
+cancelled is cancelled and confirmed gone like the others, and a query still live stops the whole run.
+
+For `soc.raw_archive` with the defaults, one statement per settled UTC day, newest first:
+
+```sql
+ALTER TABLE iceberg."soc"."raw_archive" EXECUTE optimize(file_size_threshold => '128MB')
+WHERE "time" >= TIMESTAMP '<day> 00:00:00 UTC' AND "time" < TIMESTAMP '<day+1> 00:00:00 UTC'
+```
+
+- **Only settled days.** A day is eligible only when it is older than today minus
+  `trino_compaction_settle_days` (minimum 1): with the default 1, **neither today's nor yesterday's
+  partition is ever named**. The range is a whole UTC day, aligned to the `day(time)` partition.
+  The check is repeated where the statement is built, so a clock or configuration fault cannot name an
+  unsettled day.
+- **Bounded.** At most `trino_compaction_max_partitions` days per table per run (default 7), within
+  `trino_compaction_lookback_days` (14); a day compacted successfully is left alone for
+  `trino_compaction_recompact_days` (7, kept in the state file), so a run moves down the window rather
+  than re-asking the same days; and the run starts no new compaction statement after
+  `trino_compaction_budget` seconds (1800; a statement gets the smaller of `trino_compaction_timeout`
+  and what is left). A partition with one file and no deletes is left alone by the engine itself.
+- **Commit conflicts.** A conflict with a concurrent writer's commit is logged and recorded, compaction
+  of that table stops for the run (no further days, no retry), and the next scheduled run tries again;
+  it does not alert and does not fail the run. Three runs in a row ending in a conflict on one table are
+  treated as a failure (`<table>:compact`, alerted state-diffed) because that is not contention. Any other
+  compaction error fails the step `<table>:compact` the same way.
+- **Recorded.** The state file has a `compaction` section (per table: days compacted, the conflict, the
+  failure; totals; whether the budget ran out) next to `failed` and `skipped`; the summary line adds the
+  counts; the `health` hook's "no failing step" check covers `:compact` failures.
+- **Off by default** (`trino_compaction_enabled: false`), unlike the maintenance timer itself: it is the
+  first step of the run that **rewrites data files** (the others drop metadata or unreferenced files), the
+  lake is not disposable, and engine behaviour with a `day()`-aligned range in the `optimize` WHERE is not
+  proven in this repository (below). It also runs only when the timer is armed. A compacted day holds its
+  data twice until a later `expire_snapshots` drops the snapshot that still references the old small files
+  (`trino_expire_retention`, 7d by default), so expect that day's storage to double for about a week.
+- **A timestamp without zone**, or another column name, is `trino_compaction_time_tz: false` /
+  `trino_compaction_time_column`; per-table values go in `trino_compaction_overrides`.
+
+Verified against the engine's documentation: `optimize(file_size_threshold => ...)` (default 100MB)
+merges files below the threshold, per selected partition, only where a partition has more than one file or
+a file with deletes; a WHERE on the partition columns selects partitions. **Assumed, not verified (no
+engine was touched):** that a range on `time` aligned to whole days is accepted as partition-aligned for a
+`day(time)` partition (the documentation shows only identity-style partition columns), that the engine's
+commit-conflict errors contain "commit", "conflict" or "concurrent" (the pattern the script uses), and that
+`time` is `timestamp with time zone`. If the engine rejects the WHERE, the step fails once with its message
+(`<table>:compact`) and nothing is rewritten; attend the first run (`--dry-run` prints the statements).
+
 ## Hooks
 
 | Hook | What it checks or does |
@@ -154,6 +227,14 @@ the notify token are the role's; `contributes.scheduler_jobs` names the timer.
 
 ## Known limits
 
+- Metaspace: `trino_max_metaspace_size` (default `1G`, was a fixed `256M`) caps the JVM's class
+  metadata. The engine generates classes per query and the lake writers send a constant stream of
+  statements, so the fixed 256M filled: on 2026-12-02 the lake host's engine exited with
+  `OutOfMemoryError: Metaspace` six times in five hours (19:20, 20:10, 21:32, 22:38, 23:33, 00:15 UTC;
+  `-XX:+ExitOnOutOfMemoryError` makes the exit clean and Docker restarts it; restart count 10). Memory
+  arithmetic at the defaults: heap 14G + metaspace 1G + code cache 256M = 15.25G against the 20g
+  container limit (`trino_mem_limit`), about 4.75G left for threads and direct buffers. The role
+  refuses a limit below heap + metaspace + 1.5 GB.
 - One engine, one JVM: a maintenance statement on a very large table is heavy (the old lake's
   honeypot table needed a 24 GB heap for `expire_snapshots` at 10k snapshots). The defaults assume
   the first run after the old lake's data is loaded finds the tables already compacted to the

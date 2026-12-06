@@ -66,9 +66,18 @@ def test_unreachable_plane_is_skip_never_clean(files):
     snap = {"hypervisor": {"unreachable": "ssh timed out"}, "siem": {"unreachable": "503"}}
     rep = run(RETIRED, Adapters.from_snapshot(snap, MemTree(files)))
     got = by_plane(rep)
-    for n in ("hv-config", "hv-firewall", "hv-volumes", "hv-backup", "hv-ha", "siem-roster"):
+    for n in (
+        "hv-config",
+        "hv-firewall",
+        "hv-volumes",
+        "hv-backup",
+        "hv-ha",
+        "hv-mapping",
+        "hv-snippets",
+        "siem-roster",
+    ):
         assert got[n].status is Status.SKIP and "unreachable" in got[n].detail
-    for n in ("monitoring", "secret-names", "dns", "proxy", "dhcp"):
+    for n in ("monitoring", "secret-names", "dns", "edr-roster", "proxy", "dhcp"):
         assert got[n].status is Status.SKIP and "no adapter" in got[n].detail
 
 

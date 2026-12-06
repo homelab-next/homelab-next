@@ -14,18 +14,46 @@ broker_clients_group: hnx-broker-clients
 # System users that are peers of the socket (each agent's user, the status hub's relay user):
 # created here when missing and put in broker_clients_group. The manifest maps them.
 broker_client_users: []
+# Peers that reach the socket from another host over SSH: [{user, from: [addresses], pubkey: "<one
+# ssh-ed25519 or ecdsa public key line>"}]. Each gets an account like the others (own group, in
+# broker_clients_group) but with a home under broker_remote_home and the login shell /bin/sh (a
+# forced command runs through the login shell; nologin refuses it), and a key that can run ONE
+# thing, a stdio relay to the socket, with every forwarding off. The manifest still maps the user.
+broker_remote_peers: []
+broker_remote_home: /var/lib/hnx-broker-remote
+broker_remote_ssh_group: hnx-ssh
+broker_remote_sshd_dropin: /etc/ssh/sshd_config.d/50-hnx-broker-remote.conf
+broker_remote_socat: /usr/bin/socat
+broker_remote_socat_package: socat
+broker_remote_ssh_service: ssh
+broker_remote_sshd_cli: sshd
 broker_config_dir: /etc/hnx-broker
 broker_handlers: []
+# Every exec action of the manifest runs as a user of its own in a socket-activated unit
+# (docs/broker.md "Handlers and their users"); one entry each, or the role refuses the manifest:
+#   - action: service.status          # the manifest's action
+#     user: hnx-h-service-status      # its own account and group (created), hnx-h-...
+#     network: false                  # false: PrivateNetwork, Unix sockets only
+#     read_write_paths: []            # existing directories it may write (/var/lib, /srv, ...)
+#     supplementary_groups: []        # optional: the groups of the sockets it needs
+broker_handler_units: []
+broker_handler_units_dir: /etc/hnx-broker-handlers
+broker_handler_socket_dir: /run/hnx-broker-handlers
 broker_state_root: /var/lib/hnx-broker
 broker_data_root: /srv/agents
 broker_socket_dir: /run/hnx-broker
 broker_socket_mode: "660"
 # Handler secrets: {NAME: secret:<name>}, delivered as HNX_BROKER_SECRET_<NAME>.
 broker_secret_refs: {}
+# The orchestrator controller's POST /jobs URL for the agent.job.submit handler, delivered as
+# HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL (not a secret itself: a site names the controller's
+# edge URL here instead of holding it as a reference). https, or http only to loopback; empty:
+# unchanged (the handler's URL then comes from broker_secret_refs, if the site declares one).
+broker_orchestrator_jobs_url: ""
 # The Approvals page's URL in requests' events and pages (https://<hub>/approvals); empty: none.
 broker_approvals_url: ""
-# false: the broker (and every handler it runs) has no network at all (PrivateNetwork), which
-# serve itself never needs; true for handlers that reach other hosts or for ntfy pages.
+# false: the broker has no network at all (PrivateNetwork), which serve itself never needs; true
+# for ntfy pages. A handler's network is its own unit's (broker_handler_units).
 broker_network: false
 # The outbox relay (hnx broker relay) and its bus.
 broker_relay: true

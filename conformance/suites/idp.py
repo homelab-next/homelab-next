@@ -9,6 +9,7 @@ import string
 
 from conformance.fakes.identity import (
     AlgNoneIdentityProvider,
+    AlgNoneWhenScopedIdentityProvider,
     CaseInsensitiveScopeIdentityProvider,
     CharacterScopesIdentityProvider,
     DecodedSignatureIdentityProvider,
@@ -165,7 +166,8 @@ def _(p):
                 f"{header}.{payload}",
                 f"{header}.{payload}.{parts[-1]}",
             ):
-                raises(lambda f=forged: p.verify(f), f"alg={alg!r} token", InvalidToken)
+                # whether or not a scope is required: a scoped route is the one that matters
+                _forged(p, forged, f"alg={alg!r} token")
 
 
 @SUITE.check("garbage-is-invalid-not-a-crash", "empty and nonsense strings raise InvalidToken only")
@@ -278,6 +280,11 @@ MUTANTS = {
         AlgNoneIdentityProvider,
         "alg-none-rejected",
         "the token header is trusted, so alg=none disables the signature check",
+    ),
+    "alg-none-accepted-when-scoped": Mutant(
+        AlgNoneWhenScopedIdentityProvider,
+        "alg-none-rejected",
+        "the token header is trusted only when a scope is required (a scope fast-path)",
     ),
     "empty-signature-accepted": Mutant(
         DecodedSignatureIdentityProvider,

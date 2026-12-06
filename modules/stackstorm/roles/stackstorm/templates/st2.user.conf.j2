@@ -24,7 +24,7 @@ connection_timeout = 3000
 packs_base_paths = {{ stackstorm_c_packs }}
 
 [coordination]
-url = redis://{{ stackstorm_c_services.cache.host }}:{{ stackstorm_c_services.cache.port }}
+url = redis://:{{ stackstorm_redis_pw }}@{{ stackstorm_c_services.cache.host }}:{{ stackstorm_c_services.cache.port }}
 
 [rbac]
 enable = True

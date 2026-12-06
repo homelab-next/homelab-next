@@ -294,3 +294,30 @@ def test_the_golden_image_puts_pinned_pythons_in_the_tool_cache():
         str(x) for t in tasks for x in t.get("ansible.builtin.assert", {}).get("that", [])
     )
     assert "ci_runner_toolcache_pythons" in that
+
+
+@pytest.mark.static
+def test_the_golden_image_installs_the_job_started_hook_root_owned_and_names_it_in_the_runner_env():
+    """A fork's pull request can add a workflow naming the pool's labels, so only a hook the job's
+    own files cannot change keeps its jobs off the pool: installed root-owned from the role's
+    script, and named in a root-owned runner environment file the runner user cannot rewrite."""
+    import jinja2
+
+    text = (ROLE / "templates" / "build-user-data.j2").read_text()
+    script = (ROLE / "files" / "hnx_ci_job_started.sh").read_text()
+    env = jinja2.Environment(
+        undefined=jinja2.ChainableUndefined,
+        autoescape=jinja2.select_autoescape(default=False, default_for_string=False),
+    )
+    env.globals["lookup"] = lambda kind, name: (ROLE / "files" / name).read_text()
+    ctx = {"ci_runner_extra_packages": [], "ci_runner_go_url": "", "ci_runner_pipx_packages": [],
+           "ci_runner_toolcache_pythons": [], "ci_runner_base_image_sha256": "0" * 64}  # fmt: skip
+    doc = yaml.safe_load(env.from_string(text).render(**ctx))
+    files = {f["path"]: f for f in doc["write_files"]}
+    hook = files["/usr/local/libexec/hnx-ci/job-started"]
+    assert hook["content"] == script and hook["owner"] == "root:root"
+    assert hook["permissions"] == "0755"
+    build = files["/usr/local/sbin/hnx-ci-build"]["content"]
+    assert "ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/hnx-ci/job-started" in build
+    assert "chown root:root /home/runner/actions-runner/.env" in build
+    assert "chown runner:runner /home/runner/actions-runner/.env" not in build

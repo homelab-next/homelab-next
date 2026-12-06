@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# A worked risk policy (schemas/broker/risk_policy, ADR-0054; docs/broker.md "Risk gate").
+# Illustrative values: a site owns its own copy, and only the operator merges changes to it.
+#   hnx broker gate eval --policy examples/broker/risk/policy.yml \
+#     --declarations examples/broker/risk/declarations.yml firewall.block-ip
+policy_id: example-response
+mode: shadow                # shadow | enforce
+# true: `hnx broker validate --risk-policy` refuses, not warns, an action that runs a handler and
+# declares no risk
+require_declarations: false
+applies_to: [profile:workflow-agents]
+weights: {reversibility: 1, blast_radius: 1, sensitivity: 1, reach: 1}
+# score 0-2 auto, 3-5 auto and notify, 6-8 needs approval, 9 or more operator only
+bands: {auto_max: 2, notify_max: 5, approve_max: 8}
+# any single attribute at 3 waits for the operator
+attribute_floors:
+  - {attribute: reversibility, at_least: 3, band: approve}
+  - {attribute: blast_radius, at_least: 3, band: approve}
+  - {attribute: sensitivity, at_least: 3, band: approve}
+  - {attribute: reach, at_least: 3, band: approve}
+overrides:
+  - {action: notify.page, band: auto, why: "a page is itself the notice"}
+  - {action: host.isolate, band: approve, why: "containing a host never runs by itself"}
+target_floors:
+  - {target: svc:secrets, band: approve, why: "a restart there seals it"}
+hard_deny:
+  - {action: data.delete-protected, why: "the lake and the backups"}
+  - {action: host.power-off, why: "a hypervisor"}
+rate:
+  max_unapproved_per_action_per_hour: 6
+  actions: {agent.job.submit: 60}
+# paging and case opening still run while the emergency switch is on
+lockdown_exempt: [notify.page, case.open]

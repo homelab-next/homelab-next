@@ -52,6 +52,12 @@ prometheus_alert_readonly_for: 2m
 prometheus_alert_readonly_ignore: ""
 prometheus_alert_memory_available_percent: 10
 prometheus_alert_memory_for: 10m
+# Pending reboot (role needrestart, LL-564): HostRebootRequired fires on host_reboot_required == 1
+# held for this long. 24h by default: ntfy already pages on the state change; this is the second
+# line that catches the case ntfy did not reach a watcher (a secret-store rebooted and sat sealed
+# unnoticed for ~5h). A host with reboot_metric_dir unset exposes no series, so the rule never
+# fires there.
+prometheus_alert_reboot_required_for: 24h
 # The alert forwarder: a timer asks the metrics service which alerts fire and posts to the notify
 # service (ntfy) by logical id, state-diffed (a message only when the set of firing alerts
 # changes, once more when it empties; a failed post stays owed). A metrics service that cannot be
@@ -74,6 +80,15 @@ prometheus_heartbeat_every_minutes: 5
 # Accept a heartbeat receiver whose name does not resolve on this guest (the placement guard then
 # cannot show it is on another host; it still compares the registry placement). Off: refused.
 prometheus_heartbeat_allow_unresolved: false
+# Alert routes, additive to the forwarder above (README, "Alert routes"): the role-level equivalent
+# of an Alertmanager receiver. Each route is {name: <slug>, match: {alertname_in: [..],
+# label_regex: {<label>: <regex>}}, topic: <ntfy topic>, priority: 1-5, webhook_url: <http(s) url,
+# optional>, webhook_auth_ref: <secret ref, with a webhook>, webhook_every_minutes: <default 30>}.
+# An alert matches when its alertname is in alertname_in OR every label_regex matches (label_regex
+# alone matches any alertname). Each route posts its own state-diffed set to its topic (stable
+# title, counts in the body) and, while that set is not empty, POSTs the webhook a fixed body
+# {"event":"<name>"} with the bearer token: no alert text ever reaches the webhook.
+prometheus_alert_routes: []
 # The forwarder's timer (OnCalendar, ending in UTC): every minute, or every 30 seconds. The seconds
 # between its runs (prometheus_alert_interval_seconds, vars/main.yml) are derived from it, so the
 # unreachable counter can never disagree with the timer.
@@ -140,6 +155,16 @@ prometheus_alert_gpu_power_for: 5m
 prometheus_alert_pool_used_percent: 85
 prometheus_alert_board_event_window: 30m
 prometheus_alert_guest_down_for: 5m
+# a container whose restart policy keeps it up, not running (ContainerNotRunning), and failing its healthcheck (ContainerUnhealthy), for this long
+prometheus_alert_container_down_for: 10m
+prometheus_alert_container_unhealthy_for: 10m
+# SiemAlertDeliveryStalled (README "SIEM alert delivery"): true in a site that has a SIEM forwarding to a
+# case store, so that no siem_alert_* series at all (the guest, its textfile or its timer gone) pages too.
+prometheus_alert_siem_delivery_expected: false
+# a scheduled job whose last run failed (JobLastRunFailed), and one past the next run its own timer's
+# calendar promised (JobNotRunRecently), for this long
+prometheus_alert_job_failed_for: 15m
+prometheus_alert_job_overdue_for: 1h
 # a host expected to compute on its GPUs (hardware-metrics expect_gpu_processes) with no process
 # holding GPU memory for this long: the workload fell back to the CPU or died
 prometheus_alert_gpu_idle_for: 10m

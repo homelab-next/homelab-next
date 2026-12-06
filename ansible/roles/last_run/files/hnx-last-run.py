@@ -18,6 +18,7 @@
 #     - timer:intel_ingest/intel-ingest
 #     - timer:lab_checks/lab-checks
 #     - timer:lake_writer/lake-writer
+#     - timer:lake_writer/lake-writer-health
 #     - timer:lynis/scan
 #     - timer:media_automation/cleanup-downloads
 #     - timer:media_automation/rename-cleanup
@@ -35,6 +36,7 @@
 #     - timer:status_hub/hnx-hub-collect
 #     - timer:status_hub/hnx-hub-login-token
 #     - timer:status_hub/hnx-hub-pull
+#     - timer:thermal_guard/hnx-thermal-guard
 #     - timer:trino/lake-maintenance
 #     - timer:trivy/scan
 #     - timer:vector/hnx-vector-liveness

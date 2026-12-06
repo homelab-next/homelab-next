@@ -65,7 +65,7 @@ Rules (``<path>: <rule>: <detail>``, exit 1 on any):
                  :data:`MAX_RESUBMITS`, and the dispatch carries ``retry_of_run_id`` from
                  ``$event.data.run_id`` (so the next failure counts one more resubmit) and the
                  same run id as its idempotency key; its trigger pins ``$event.source`` to
-                 :data:`ORCHESTRATOR_SOURCES` (both) and skips a run already retried
+                 :data:`ORCHESTRATOR_SOURCES` (all) and skips a run already retried
                  (``auto_retry_scheduled`` or ``retried_by_run_id`` present).  Every dispatch
                  step sends only what the controller takes: no ``input`` or ``resubmits``, no
                  ``task_description`` on a resubmit, ``reason`` only with ``retry_of_run_id``.
@@ -93,7 +93,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext.agent.digest import digest_of
-from homelabnext.orchestration.model import CONTROLLER_SOURCE, CONTROLLER_SOURCES
+from homelabnext.orchestration.model import CONTROLLER_EVENT_SOURCES, CONTROLLER_SOURCE
 
 from .pack import WorkflowError, git_files, load_doc, schema_errors
 from .runner import MODEL_KINDS, is_overlap, is_risky
@@ -115,11 +115,13 @@ DEFAULT_BINDING = Path("workflows") / "stackstorm.yml"
 DEFAULT_OUT = Path("workflows") / "stackstorm"
 JOB_FAILED_EVENT = "homelabnext.agent.job.failed"
 #: the orchestration controller's event sources, the only producers a pack reacting to
-#: ``agent.job.failed`` may pin, and it pins both: its default ``events.source`` and, for the
-#: one-release overlap, the private controller's (ADR-0026 decision 16).  The telemetry's own
-#: constants (``homelabnext.orchestration.CONTROLLER_SOURCES``), so the two cannot drift apart
+#: ``agent.job.failed`` may pin, and it pins all of them: its default ``events.source``, the
+#: orchestration module's deployed one (``svc:agent-jobs``) and, for the one-release overlap, the
+#: private controller's (ADR-0026 decision 16).  The telemetry's own
+#: constants (``homelabnext.orchestration.model.CONTROLLER_EVENT_SOURCES``), so the two cannot
+#: drift apart
 ORCHESTRATOR_SOURCE = CONTROLLER_SOURCE
-ORCHESTRATOR_SOURCES = CONTROLLER_SOURCES
+ORCHESTRATOR_SOURCES = CONTROLLER_EVENT_SOURCES
 DISPATCH_ACTIONS = ("agent.job.submit",)
 #: params ``agent.job.submit`` never carries: the controller refuses ``input`` (400) and ignores
 #: ``resubmits`` (it counts a run's lineage itself)

@@ -1,6 +1,6 @@
 ---
-summary: 'The event seam: what goes on the bus, the envelope, validation, the idempotent publisher, forwarder contract, consumers, contract tests, deploy events.'
-summary_of: outline:sha256:5032ecc0072ea895
+summary: 'The event seam: what goes on the bus, the envelope, validation, the idempotent publisher, the forwarder contract and intake, consumers, contract tests.'
+summary_of: outline:sha256:33de456ede7e72a8
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Events: envelope, validation and the idempotent publisher
@@ -104,6 +104,31 @@ reported.
 they hold the only stored copy of the event); `requeue` itself sends and prunes nothing, so it takes
 no `--retain-hours`. Pending records are never pruned, so a forwarder
 that stays misconfigured grows the state file by one record per deploy until it is fixed.
+
+## The intake: the forwarder that publishes (`hnx events intake`)
+
+`homelabnext.events.intake` is the forwarder every publisher above POSTs to: the bus side of the
+first path of ADR-0009. The events bus role runs it next to the bus (`events_bus_intake_enabled`,
+unit `hnx-events-intake`), so the loopback bus needs no TLS listener and the intake's own bus user
+is the only identity that publishes what it accepts.
+
+* **Each caller holds a token of its own**, and the token names what it may publish:
+  `publishers: [{name, token: secret:<name>, types: [...], sources: [...]}]`. The caller sends
+  `Authorization: Bearer <token>` (the orchestration controller's `events-token` is the bare token;
+  an `HttpForwarder` secret holds the whole header value). An unknown token is `401`; an event whose
+  `type` or `source` is not in its caller's lists is `403`, so a token issued to the controller can
+  raise `agent.job.failed` and nothing else can (the bus ACL's SEC6 rule, held at the intake).
+* **The event is validated** (`decode_event`: the envelope and the per-type schema; `400`), then
+  published under its type (the stream's subject prefix in front) with its id as the message id.
+  `202` new, `200 {"duplicate": true}` for a repeat with the same body, `409` for the same id with
+  a different body (the intake keeps the newest ids' body digests; the bus alone cannot tell),
+  `413` over 256 KiB, `415` another content type, `503` when the bus did not store it (nothing is
+  recorded: the sender retries the same id, and the bus answers a repeat as a duplicate).
+* `GET /healthz` needs no token: `{"status": "ok", "bus": "ok"|"down"|"unknown"}`, the last
+  publish's outcome.
+* It serves plain HTTP: it binds loopback or an edge link address (`hnx_edge_bind_problem`), and a
+  caller on another host reaches it through the edge's TLS (the controller refuses a token over
+  plain http to anything but loopback).
 
 ## Testing
 

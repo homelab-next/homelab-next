@@ -72,13 +72,19 @@ DIRECTION = "refusal-direction.gguf"
 CTX = 4096
 
 
-def store(tmp_path: Path, direction: bool = False, files: list[str] | None = None) -> str:
-    """The model store with one entry (its shards, the direction file when asked, and the listing),
-    as model_store writes it; returns the entry's digest."""
+def store(
+    tmp_path: Path,
+    direction: bool = False,
+    files: list[str] | None = None,
+    also: list[str] | None = None,
+) -> str:
+    """The model store with one entry (its shards, the direction file when asked, any other named
+    files like a Qwen4 PLE table or MTP sidecar, and the listing), as model_store writes it;
+    returns the entry's digest."""
     root = tmp_path / "store"
     mdir = root / "gguf" / REPO
     mdir.mkdir(parents=True, exist_ok=True)
-    names = list(files or FILES) + ([DIRECTION] if direction else [])
+    names = list(files or FILES) + ([DIRECTION] if direction else []) + list(also or [])
     lines = ""
     for n in sorted(names):
         content = f"bytes of {n}".encode()
@@ -884,14 +890,14 @@ def _release(tag: str, digest: str = "ab" * 32, repo: str | None = None) -> str:
 def test_upgrade_records_a_newer_release_of_the_labs_build_and_refuses_the_rest(tmp_path):
     v = role_vars(tmp_path)
     (tmp_path / "app").mkdir()  # the project directory main created
-    v[f"{MID}_target_image"] = _release("0.2.23-0123456789ab")
+    v[f"{MID}_target_image"] = _release("0.2.28-0123456789ab")
     r = run_role(tmp_path, ROLE, "upgrade", v)
     assert r.returncode == 0, r.stdout + r.stderr
-    for target in (_release("0.2.22-0123456789ab"),  # not newer
-                   _release("0.2.21-0123456789ab"),  # older
+    for target in (_release("0.2.27-0123456789ab"),  # not newer
+                   _release("0.2.26-0123456789ab"),  # older
                    _release("0.1.99-0123456789ab"),  # an older minor
-                   _release("latest"), _release("0.2.23"),  # no commit in the tag
-                   f"docker.io/other/{MID}:0.2.23-0123456789ab@sha256:" + "ab" * 32,
+                   _release("latest"), _release("0.2.28"),  # no commit in the tag
+                   f"docker.io/other/{MID}:0.2.28-0123456789ab@sha256:" + "ab" * 32,
                    IMAGE.split("@")[0] + "-x"):  # fmt: skip
         v[f"{MID}_target_image"] = target
         assert run_role(tmp_path, ROLE, "upgrade", v).returncode != 0, target
@@ -939,3 +945,120 @@ def test_health_fails_when_the_container_log_says_the_engine_ran_out_of_pinned_m
     with engine() as srv:
         r = _run_health(tmp_path, srv, env, load_timeout=1, load_poll_s=1)
     assert r.returncode != 0 and "pinned-memory-exhausted" in r.stdout
+
+
+# ----------------------------------------------------------------------------- Qwen4-35B-A3B
+
+# a name that is not a shard of the default FILES, so ple/mtp/direction are distinguishable
+PLE = "qwen4-ple.gguf"
+MTP = "qwen4-mtp.gguf"
+
+
+def test_main_passes_the_qwen4_family_effort_ple_and_mtp_files(tmp_path):
+    """Qwen4-35B-A3B: strata_model_family becomes --family, strata_effort becomes --effort, and the
+    PLE n-gram table and MTP sidecar (file names in the same store entry) pass as HNX_STRATA_*
+    variables the starter turns into --set ple-gguf= and --set mtp= beside the first shard. The
+    pre-start check pins the PLE table and the MTP sidecar like a shard. Flash-Next is unchanged
+    (the opposite assertion is the next test)."""
+    store(tmp_path, also=[PLE, MTP])  # the Qwen4 sidecar files in the same entry
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "main",
+        role_vars(
+            tmp_path,
+            model_family="qwen4-35b-a3b",
+            effort="high",
+            ple_file=PLE,
+            mtp_file=MTP,
+            drafting="mtp",
+            spec_depth=4,
+        ),
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = compose(tmp_path)["environment"]
+    assert env[ENV + "FAMILY"] == "qwen4-35b-a3b"
+    assert env[ENV + "EFFORT"] == "high"
+    assert env[ENV + "PLE_FILE"] == PLE
+    assert env[ENV + "MTP_FILE"] == MTP
+    assert env[ENV + "DRAFTING"] == "mtp" and env[ENV + "SPEC"] == "4"
+    # the unit's pre-start check pins the PLE table and the MTP sidecar like a shard
+    unit = next((tmp_path / "units").glob("*.service")).read_text()
+    assert f"--also-file {PLE}" in unit and f"--also-file {MTP}" in unit
+    assert f"--also-file {FILES[1]}" in unit  # the other default shard still pinned
+
+
+def test_main_leaves_no_qwen4_environment_variable_set_on_the_flash_next_default(tmp_path):
+    """Without strata_model_family the launcher reads the GGUF header and picks (the Flash-Next
+    default here): no --family, no --effort, no PLE or MTP flag reaches the engine."""
+    r = run_role(tmp_path, ROLE, "main", role_vars(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = compose(tmp_path)["environment"]
+    for suffix in ("FAMILY", "EFFORT", "PLE_FILE", "MTP_FILE"):
+        assert ENV + suffix not in env, suffix
+    # the unit still has the default byte pins, nothing more
+    unit = next((tmp_path / "units").glob("*.service")).read_text()
+    assert f"--also-file {FILES[1]}" in unit
+    # exactly one --also-file: no PLE, no MTP, no direction-file byte pin on the default
+    assert unit.count("--also-file ") == 1
+
+
+def test_main_takes_qwen4_minus_mtp_with_a_single_shard_file(tmp_path):
+    """A single-file Qwen4 GGUF (not split) with the PLE table left embedded: no PLE sidecar, no
+    MTP, just --family and --effort. This is the shape of our local ggml-org Qwen4-35B-A3B-Q4_K_M."""
+    only = tmp_path
+    store(only, files=["Qwen4-35B-A3B-Q4_K_M.gguf"])
+    r = run_role(
+        only,
+        ROLE,
+        "main",
+        role_vars(
+            only,
+            model_files=["Qwen4-35B-A3B-Q4_K_M.gguf"],
+            model_family="qwen4-35b-a3b",
+            effort="low",
+            drafting="off",
+        ),
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = compose(only)["environment"]
+    assert env[ENV + "MODEL_FILE"] == "Qwen4-35B-A3B-Q4_K_M.gguf"
+    assert env[ENV + "FAMILY"] == "qwen4-35b-a3b"
+    assert env[ENV + "EFFORT"] == "low"
+    for suffix in ("PLE_FILE", "MTP_FILE"):
+        assert ENV + suffix not in env, suffix
+
+
+QWEN4_REFUSED = {
+    # Qwen4 settings outside the Qwen4 family
+    "an effort without a Qwen4 family": {"effort": "high"},
+    "a PLE file without a Qwen4 family": {"ple_file": PLE},
+    "an MTP file without a Qwen4 family": {"mtp_file": MTP},
+    # a family that is not one of the launcher's
+    "a family that is no word of the list": {"model_family": "deepseek-v3"},
+    "a family that is a number": {"model_family": 7},
+    # bad values
+    "an effort that is no word": {"model_family": "qwen4-35b-a3b", "effort": "medium"},
+    "a PLE file in a directory": {"model_family": "qwen4-35b-a3b", "ple_file": "sub/ple.gguf"},
+    "a PLE file that is a shard": {"model_family": "qwen4-35b-a3b", "ple_file": FILES[0]},
+    "a PLE file not a GGUF": {"model_family": "qwen4-35b-a3b", "ple_file": "weights.bin"},
+    "an MTP file equal to the PLE file": {
+        "model_family": "qwen4-35b-a3b",
+        "ple_file": PLE,
+        "mtp_file": PLE,
+    },
+    "a direction file that is also the PLE file": {
+        "model_family": "qwen4-35b-a3b",
+        "direction_file": DIRECTION,
+        "ple_file": DIRECTION,
+    },
+}
+
+
+@pytest.mark.parametrize("case", sorted(QWEN4_REFUSED))
+def test_main_refuses_misconfigured_qwen4_settings(tmp_path, case):
+    kw = dict(QWEN4_REFUSED[case])
+    r = run_role(tmp_path, ROLE, "main", role_vars(tmp_path, **kw))
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+    assert not list((tmp_path / "units").glob("*.service"))

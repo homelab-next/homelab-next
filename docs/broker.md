@@ -1,6 +1,6 @@
 ---
-summary: 'The broker service: named actions decided allow, deny or needs-approval, lanes, exec handlers, approvals, state, Code Mode tokens, running it and its MCP tools.'
-summary_of: outline:sha256:71e701a0a3652dd3
+summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, risk declarations, running it, MCP tools.'
+summary_of: outline:sha256:f7b8ddc127389c08
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -241,6 +241,9 @@ set. The served manifest may leave out any action (default deny) and add its own
    and whitespace to `-`) only where that refuses more: an approver whose folded subject is the
    requesting profile's name is self-approval, and one whose folded subject names a granted
    profile is an agent.
+   An approver may also **approve with changes** ([below](#approval-with-changes)): the approval
+   then carries the approver's edited text, bound by its own digest beside the request's, and the
+   request as filed is never altered.
 3. The owner runs it. The broker re-decides with the approval, takes the request's claim, and
    only then consumes the approval (an exclusive-create marker, so single use across processes and
    restarts) and runs once: a run refused on the way (arguments that no longer validate, a lost
@@ -258,6 +261,52 @@ A request's digest binds its action, actor, target and params. An argument an in
 marks `secret` enters the request (and the digest, which is persisted, audited and sent with
 `decision.requested`) as `hmac-sha256:<hex>`, keyed with the state directory's `digest.key`, so
 the digest still changes with the value but cannot be used to guess a short secret offline.
+
+### Approval with changes
+
+A request can be **approved as filed**, **approved with changes**, or **denied**. An approval with
+changes is an `approve` that also carries the approver's edited text for one text param of the
+request (the hub's *Edit before approving* box sends the proposal body). It is additive: an
+`approve` with none of the fields below is exactly what it was.
+
+| field (on `approve` only) | meaning |
+|---|---|
+| `modified_text` | the approver's text: non-empty, valid UTF-8, at most 65536 **bytes** (`schemas/broker/approval` `modified_text.maxLength`, one source), no control character but newline and tab (a carriage return is refused: send `\n`) |
+| `modified_param` | the request param whose text it replaces: it must be a key of the request's `params` holding a string (`modified-param-invalid` otherwise) |
+| `modified_digest` | optional on the wire: `sha256:<hex>` of the UTF-8 bytes of `modified_text`. When sent it must equal the text's own (`modified-digest-mismatch`), so a text altered in transit is refused; the broker computes it when absent |
+
+`modified_text` and `modified_param` go together; a `deny` that carries them is refused
+(`modified-text-invalid`). A refusal is `InvalidArguments` with one of the reasons above (or
+`modified-text-invalid` for a text that is empty, too big, not UTF-8 or holds a control
+character), is audited `invalid`, files nothing and never echoes the text; the request stays
+pending. The approver rules (allowlist, no self-approval, no agent approver) and single use apply
+exactly as for any approval.
+
+**What an approval binds.** The approval document keeps `request_digest`, the digest of the request
+**as filed**, which never changes (the request record is not edited: the original text stays in
+`params`), and adds `modified_text`, `modified_digest` (`sha256` of its UTF-8 bytes) and
+`modified_param` (all three or none: `schemas/broker/approval` 1.1). `decide` checks both: a stored
+approval whose `modified_text` no longer hashes to its `modified_digest` is void
+(`approval-digest-mismatch`), as one whose `request_digest` no longer matches is. The audit record
+of the `approve` (`schemas/broker/audit` 1.5) carries `request_digest` (the original) and
+`modified_digest`; the text itself is in the approval document, not the audit chain, so the chain
+holds the original digest and the digest of the change without a second copy of a possibly large
+text.
+
+**What the caller sees.** `status` (the owner's `detail`) adds, always, `modified` (bool) and
+`original_digest` (the request's digest as filed). With an approval with changes it also returns
+`modified: true`, `approved_text` (the approver's text), `modified_param`, `modified_digest` and
+`approval_id`. If the stored text no longer matches its digest it returns `modified: false`,
+`modified_invalid: true` and no text. A consumer that applies an approval applies `approved_text`
+**where `modified_param` says**, and records `modified_digest` beside `original_digest`. For a vault
+proposal the param is the note's `content`: the hub sends only the body after the bridge's header
+block, so the consumer keeps the header block of the original, replaces the body with
+`approved_text`, and writes its own banner saying who changed it and both digests.
+
+The broker does **not** run a handler with the edited text: an action's handler still receives the
+request's `params` as filed, so approval with changes is for an action whose consumer reads
+`approved_text` itself (the vault bridge). The hub offers *Edit before approving* only on a card
+whose proposal has text.
 
 ## State
 
@@ -512,6 +561,136 @@ extended suite `broker-tokens` (`hnx conform run broker-tokens --target broker-r
 whose fourteen mutants are each caught by their own check alone. Unit tests:
 `tests/broker/test_broker_codemode_tokens.py`.
 
+## Risk gate (not enforced yet)
+
+ADR-0054 (the risk gate) has the broker score each automated action before it runs. What exists today is
+the **engine**, the **policy file** and the **declarations in the manifest**:
+`homelabnext/broker/risk.py`, `schemas/broker/risk_policy` (a draft) and an action's `risk`
+(manifest 1.10). No running broker judges a request with them yet: nothing is held, run or refused
+because of a score, and the audit trail records nothing about it.
+
+An action declares four attributes, each 0 to 3, for the worst it can do with any params:
+`reversibility`, `blast_radius`, `sensitivity` and `reach`. The score is their weighted sum.
+
+| Score (default) | Policy band | Decision tier |
+|---|---|---|
+| 0-2 | `auto` | `auto` |
+| 3-5 | `notify` | `auto_notify` |
+| 6-8 | `approve` | `needs_approval` |
+| 9 or more | `operator` | `operator_only` |
+
+- An action that declares no risk, or a declaration that does not read, is `operator_only`; so is
+  an action on the policy's `hard_deny` list.
+- A per-action `overrides` entry (with a written `why`) replaces the band. It never softens a
+  computed `operator_only`, and never lets a score of 6 or more run without approval. The schema
+  refuses a policy whose thresholds would (`notify_max` above 5, `approve_max` above 8).
+- Floors only raise: `attribute_floors` (the example holds any single attribute at 3),
+  `target_floors`, the hourly rate limit, the emergency switch (not for `lockdown_exempt` actions,
+  read-only actions or lane writes; an `execute` or `privileged` action is never exempt; a state
+  that cannot be read counts as on), and the manifest's
+  `privileged` tier and non-`relaxable` `requires_approval`.
+- A `mode: shadow` policy gives the same decision, flagged `shadow`, and blocks nothing.
+
+The caller supplies the count of recent unapproved runs and the switch's state; the evaluation
+reads no clock and no file. To try a policy against an action:
+
+```bash
+hnx broker gate eval --policy examples/broker/risk/policy.yml \
+  --declarations examples/broker/risk/declarations.yml firewall.block-ip
+```
+
+`--attributes R B S X` gives the four numbers by hand; `--target`, `--recent`, `--lockdown` and
+`--lane-write` set the run-time facts; `--json` prints the record. It exits 0 whatever the tier,
+and 2 for a policy or input it cannot use.
+
+### Risk attributes in the manifest
+
+Manifest 1.10 lets an action say how risky it is:
+
+```yaml
+- action: notify.page
+  tier: write
+  handler: handlers/notify-page.sh
+  requires_approval: false
+  risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 2, class: notify}
+```
+
+| Key | Values | Meaning |
+|---|---|---|
+| `reversibility` | 0-3 | read only; easily undone; undone with effort; irreversible |
+| `blast_radius` | 0-3 | one container; one guest; several guests; the fleet or a hypervisor |
+| `sensitivity` | 0-3 | logs only; app config; accounts, firewall, secrets; the lake, backups, GPU cards |
+| `reach` | 0-3 | the lab only; a service the operator uses; the operator's phone or alerts; outside the lab |
+| `relaxable` | boolean, default false | an enforcing gate may let this `requires_approval` action run when it scores low |
+| `class` | `notify` or `case_open`, optional | a paging or case-opening action |
+
+A `risk` block has all four attributes or is refused. The block itself is optional, so an older
+manifest stays valid; a broker older than manifest 1.10 cannot load one that has it, so upgrade the
+broker before the manifest. Describe the worst the action can do with any params its handler
+accepts.
+
+`class` is a statement about the action, not the exemption: which actions the emergency switch
+leaves running is the policy's `lockdown_exempt` (the engine does not read `class`).
+
+`hnx broker validate MANIFEST [--risk-policy POLICY]`:
+
+| Finding | Result |
+|---|---|
+| a value that is not a whole number from 0 to 3, a missing attribute, an unknown key or class | refused |
+| `class` on an `execute` or `privileged` action; `notify` on a name outside `notify.*`; `case_open` on a name other than `case.open` or `case.open-*` | refused |
+| an action that runs a handler program (or is `execute`/`privileged`) with no `risk` | warned on stderr (`warnings` in `--json`); the gate treats it as the highest tier |
+| the same, under a policy with `require_declarations: true` | refused |
+| an action granted to a profile the policy applies to, with no `risk`, under `mode: enforce` | refused |
+| an `execute` or `privileged` action in the policy's `lockdown_exempt` | refused |
+| an action in `lockdown_exempt` declared with `risk` but no `class` | warned |
+| with `--decision-table`: an attribute below the table's, or `relaxable` or a `class` the table does not give | refused |
+
+`serve` refuses what `validate` refuses without `--risk-policy`: a bad `risk` block. It does not
+read a policy.
+
+In code, `homelabnext.broker.risk.evaluate_action(manifest, policy, action, GateContext(...))`
+returns the engine's decision record for one action of a validated manifest. The context names the
+recent unapproved runs and the emergency switch's state (`None`, unreadable, counts as on). An
+action the manifest does not list is `operator_only` and blocks even under a shadow policy. It does
+not judge who may ask.
+
+### The repository's own actions
+
+The scores are **illustrative**. A site declares its own in its manifest and owns its own policy;
+only the operator merges a change to either. Tiers are under `examples/broker/risk/policy.yml`.
+R, B, S, X are reversibility, blast radius, sensitivity and reach. "Locked" is the tier with the
+emergency switch on.
+
+The workflow decision table, `workflows/broker.manifest.json`:
+
+| Action | Tier | R | B | S | X | Score | By score | Final | Locked | Why |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `agent.job.submit` | write | 1 | 0 | 1 | 0 | 2 | `auto` | `auto` | `needs_approval` | a queued job can be cancelled; what the agent then does is judged action by action |
+| `case.open` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a case can be closed; exempt class `case_open` |
+| `notify.page` | write | 1 | 0 | 0 | 2 | 3 | `auto_notify` | `auto` | `auto` | it reaches the phone; the policy overrides: a page is its own notice |
+| `notify.post` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `needs_approval` | a message, not a page: no class, so the switch holds it |
+| `dns.block-domains` | execute | 1 | 3 | 2 | 1 | 7 | `needs_approval` | `needs_approval` | `needs_approval` | the resolver serves the fleet |
+| `host.isolate` | privileged | 1 | 1 | 2 | 1 | 5 | `auto_notify` | `needs_approval` | `needs_approval` | never automatic: the override and the `privileged` floor |
+
+The built-in lane writes, `examples/broker/risk/manifest.lanes.yml` (a lane write changes no live
+system, so the switch does not raise it; `requires_approval` still holds):
+
+| Action | Tier | R | B | S | X | Score | By score | Final | Locked | Why |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `memory.write` | write | 1 | 0 | 0 | 0 | 1 | `auto` | `auto` | `auto` | the agent's own note |
+| `finding.write` | write | 1 | 0 | 0 | 0 | 1 | `auto` | `auto` | `auto` | the agent's own finding |
+| `proposal.file` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | lands in the inbox the operator reads |
+| `approval.test` | write | 0 | 0 | 0 | 0 | 0 | `auto` | `needs_approval` | `needs_approval` | a drill marker that changes nothing; held by `requires_approval` |
+| `vault.gate` | write | 1 | 0 | 1 | 2 | 4 | `auto_notify` | `needs_approval` | `needs_approval` | asks for the operator's attention and decision; held by `requires_approval` |
+
+The walkthrough's read and restart actions, `examples/broker/manifest.yml`:
+
+| Action | Tier | R | B | S | X | Score | By score | Final | Locked | Why |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `service.status`, `dns.lookup` | read | 0 | 0 | 0 | 0 | 0 | `auto` | `auto` | `auto` | read only |
+| `dhcp.leases`, `hypervisor.guests` | read | 0 | 0 | 1 | 0 | 1 | `auto` | `auto` | `auto` | read only, shows how the site is laid out |
+| `service.restart` | execute | 1 | 1 | 1 | 1 | 4 | `auto_notify` | `needs_approval` | `needs_approval` | not `relaxable`, so `requires_approval` holds it |
+
 ## Running the service
 
 `hnx broker serve` runs the broker on a Unix-domain socket. Who is calling is the **peer's uid**,
@@ -616,8 +795,8 @@ Refusals are rate limited per peer: a caller, an operator or an unknown peer wit
 a malformed request, `unknown-caller`, `not-pending`, `too-many-pending`, a failed handler, ...;
 only the broker's own faults are not counted: `internal-error`, `busy`, `audit-unavailable`,
 `audit-incomplete`, `secret-unavailable`, `handler-spawn-failed`, `handler-timeout`,
-`handler-io-error` and `lane-io-error`, so a secret-store outage or a full disk never
-rate-limits a healthy agent) within `refusal_limit.window_s` seconds (manifest 1.4;
+`handler-io-error`, `handler-unit-unavailable`, `handler-unit-failed` and `lane-io-error`, so a
+secret-store outage or a full disk never rate-limits a healthy agent) within `refusal_limit.window_s` seconds (manifest 1.4;
 default 60 per 60 s) is answered `rate-limited` for the rest of the window, without its request
 being parsed. The limit is audited **once per peer and window** (`operation: connect`,
 `reason: rate-limited`) and the number of requests it suppressed is logged when the window ends,
@@ -670,7 +849,8 @@ User=hnx-broker
 Group=hnx-broker
 ExecStart=/opt/hnx/bin/hnx broker serve --manifest /etc/hnx-broker/manifest.yml \
   --state /var/lib/hnx-broker/state --data-root /srv/agents \
-  --socket /run/hnx-broker/broker.sock --socket-mode 660
+  --socket /run/hnx-broker/broker.sock --socket-mode 660 \
+  --handler-sockets /run/hnx-broker-handlers
 EnvironmentFile=-/etc/hnx-broker/secrets.env
 # 0027, not 0077: the broker creates outbox files 0640 for the relay's group (open's mode is
 # masked by the umask), and 0600 ones are quarantined by the relay as unreadable; everything else
@@ -684,7 +864,7 @@ PrivateTmp=yes
 # other users' processes are invisible, and /proc holds processes only
 ProtectProc=invisible
 ProcSubset=pid
-# serve needs no network: the socket is its only door (its handlers then get none either)
+# serve needs no network: the socket is its only door (each handler unit has its own)
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 SystemCallFilter=@system-service
@@ -706,31 +886,63 @@ written before claims named their instance falls back to the claimant's pid and 
 without the boot id a recycled pid can at worst make such a claim read `running` when it is not,
 never let it run again (`homelabnext.broker.state`).
 
-### Handlers and the broker's uid
+### Handlers and their users
 
-**An exec handler runs as the broker's own user**, inside the broker's unit: it can read and write
-everything the broker can, the state directory and the audit trail included. The digest pin and
-the sandboxing of the unit bound *which* bytes run and what the host lets them touch, not what
-they may do to the broker's own evidence. So **before the first real handler** (one that acts,
-rather than a stand-in that reports what it would do), handlers MUST run under a uid of their own:
-a transient unit per run (`systemd-run --uid=` / `DynamicUser=yes`, with the run directory handed
-over) or a small setuid-free helper (`setpriv --reuid --regid --clear-groups`) started with that
-one capability. That change is to execution itself and is not made yet, and **per-handler uids
-remain a MUST before any real handler is deployed**.
+An exec handler that acts must never run as the broker: it could read and write the broker's
+state and rewrite its audit trail. Under the `broker` role **every exec handler runs as a system
+user of its own**, and the broker runs none itself.
 
-Until it is, the `broker` role ([Deploying with Ansible](#deploying-with-ansible)) **refuses** a
-manifest that declares an exec handler (an action whose `handler` is not `builtin/...`) unless
-its `manifest_id` ends in `-proof`: the marker of proof content whose handlers are stand-ins. The
-refusal is at validate time, on the controller, before anything on the host changes; built-in
-handlers (the lanes) run in the broker itself and are not affected. A deployment that uses the
-`-proof` marker must not carry it past its proof (the private overlay's own checks refuse a
-deploy-relevant run while its manifest still has it).
+**How a run happens.** The broker has no privilege to change user (`NoNewPrivileges`, an empty
+capability set, no sudo, no polkit rule) and gets none. For each exec action the role installs a
+systemd socket unit with `Accept=yes`,
+`/run/hnx-broker-handlers/<action>.sock` (`root`, the broker's group, `0660`: only the broker
+connects), and a service template that systemd starts once per connection **as the handler's
+user**, with the connection as its stdin and stdout. The broker runs with `--handler-sockets
+/run/hnx-broker-handlers`: it sends the params, the request's `HNX_BROKER_*` values and the
+digest it validated; the unit runs `hnx broker handler-exec`, which runs the pinned program with
+every guarantee of [Exec handlers](#exec-handlers) and returns the exit status and the redacted
+output. A missing socket is `handler-unit-unavailable` (nothing ran) and an answer that is not
+one is `handler-unit-failed` (it may have run); there is no fallback to running in the broker.
 
-This gate is a stop-gap keyed on a *name*, not on what the handlers are. Its planned follow-up is
-content-based: the role accepts an exec handler only when its digest matches one of the stand-ins
-the project ships (`examples/broker/handlers/`), or when the operator sets an explicit, reviewed
-`broker_accept_shared_uid_handlers: true`. Neither replaces per-handler uids; both only narrow
-what may run under the shared one until then.
+**What each side trusts.** The program, the document (argv, timeout, secret names) and the user
+are fixed by root-owned files, so a broker that is compromised can only run that handler with
+params of its choosing. The unit answers the broker's uid only (`SO_PEERCRED`) and refuses a
+digest other than its document's.
+
+**What a handler holds.** Its own user and group; its program and document under
+`/etc/hnx-broker-handlers/<action>/` (root-owned, readable by that group, writable by neither);
+its own secrets, in a root-only environment file that systemd reads (the broker's `secrets.env`
+no longer holds them); the `read_write_paths` and `supplementary_groups` its declaration names.
+The unit is fixed and not configurable beyond the declaration: `NoNewPrivileges`, empty
+capability sets, `ProtectSystem=strict`, `PrivateTmp`, `PrivateDevices`, `ProtectHome`,
+`ProtectProc=invisible`, `SystemCallFilter=@system-service` without `@privileged @resources`,
+`PrivateNetwork` unless declared otherwise, and `InaccessiblePaths` over the broker's state,
+data, configuration, sockets, backups and the other handlers' sockets.
+
+**The declaration** (`broker_handler_units`, one entry per exec action):
+
+```yaml
+broker_handler_units:
+  - action: service.status
+    user: hnx-h-service-status    # created by the role; must start with hnx-h-
+    network: false                # required: true or false
+    read_write_paths: []          # required: existing directories, [] for none
+    supplementary_groups: []      # optional: the groups of the sockets it needs
+```
+
+The role **refuses before anything on the host changes** a manifest with an exec action that has
+no entry (whatever the manifest is called), an entry without `network` or `read_write_paths`, two
+handlers under one user, a user that is not `hnx-h-*`, a group that is root in effect (`root`,
+`sudo`, `docker`, `disk`, ...) or one of the broker's own, and a writable path that overlaps the
+broker's files or lies outside `/var/lib`, `/var/log`, `/var/cache`, `/srv` and `/run`. Built-in
+handlers (the lanes) run in the broker and need no entry. `network: true` gives the unit the
+host's network: the role does not restrict where it connects. A handler dropped from the list
+loses its units, files and secrets after the broker restarts; its account stays, so its uid is
+never reused.
+
+**Run without the role**, `hnx broker serve` without `--handler-sockets` still runs handlers as
+its own user: that is for development, the lab-in-a-box and stand-ins that only report, never for
+a handler that acts.
 
 ### Deploying with Ansible
 
@@ -741,7 +953,7 @@ what may run under the shared one until then.
 |---|---|
 | `hnx_runtime` | homelab-next itself: a wheel pinned by sha256 and every dependency by the hashes of the same commit's `constraints/ci.txt` (`pip --require-hashes --only-binary=:all:`), one virtualenv per release under `/opt/hnx/releases/`, switched to (`/opt/hnx/current`, `/opt/hnx/bin/hnx`) only after it installed and passed `pip check` |
 | `events_bus` | the events bus ([events](events.md)): the pinned NATS server release (sha256), the streams and the operator's user in the bus account and every client in an account of its own that imports only its own calls (a reply subject is not permission-checked: [The bus ACL](#publishing-events-the-outbox-relay)), each user an allow-list and nothing else (the lab's grants), bcrypt-hashed passwords, loopback only until a TLS listener exists, the standing stream and its DLQ provisioned with limits by the operator's user |
-| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), the handler secrets and the relay's bus password resolved from their references into 0640 environment files |
+| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), each exec handler's user and units ([Handlers and their users](#handlers-and-their-users)), the handler secrets and the relay's bus password resolved from their references into 0640 environment files |
 | `status_hub` | `hnx status serve` under `hnx-hub` over the lab's registry, the private tier and the [Approvals page](#front-door-approvals), bound to one address (the edge reaches it, [status hub](status.md#the-private-tier-caddy--auth-proxy--idp-setup)) |
 
 Every secret is a `secret:<name>` reference resolved on the controller by the `hnx_secret` lookup
@@ -773,8 +985,9 @@ address alone.
   paths and digests resolve against the staged handlers), checked by the release's own `hnx
   broker validate`, and only then copied over the live `handlers/` and `manifest.yml`; a set that
   fails stops the play with the running broker's manifest and handlers untouched.
-* **Handlers share the broker's uid**, so the role refuses a non-proof manifest with an exec
-  handler ([Handlers and the broker's uid](#handlers-and-the-brokers-uid)).
+* **Every exec handler has a user of its own**, so the role refuses a manifest with an exec
+  action that `broker_handler_units` does not declare
+  ([Handlers and their users](#handlers-and-their-users)).
 * **The release names the interpreter's full version** (`sys.version`) besides its path, so a
   distribution's Python upgrade builds a new virtualenv instead of running the old one on it.
 * **`restore` is data only** in all four roles' sense of it: the units are stopped for the copy and
@@ -1332,7 +1545,7 @@ it authenticates a person, then speaks to the socket with `BrokerClient`
 | op | fields | result |
 |---|---|---|
 | `pending` | - | `{"requests": [{request_id, action, actor, target, params, created, digest, approved, approval_state}]}` |
-| `approve` | `request_id`, `approver: {issuer, subject}`, `note` (optional, at most 500 chars, the approval schema's `note.maxLength`) | the approval document (`schemas/broker/approval`) |
+| `approve` | `request_id`, `approver: {issuer, subject}`, `note` (optional, at most 500 chars, the approval schema's `note.maxLength`); optional, together: `modified_text`, `modified_param`, and `modified_digest` ([approval with changes](#approval-with-changes)) | the approval document (`schemas/broker/approval`) |
 | `deny` | as `approve` | the denial document |
 | `audit` | optional filters `action`, `caller`, `outcome`, `operation`, `request_id`; `tail` (default 50, 0-500) | `{"records": [...]}` (`schemas/broker/audit`) |
 
@@ -1414,23 +1627,57 @@ short:
   username) is a recommended follow-up: the hub does not receive it today;
 - the form carries the request id **and the digest shown**; the hub refuses (`409`) when the
   broker's current digest differs, so a person approves exactly what they read, and the broker
-  binds the approval to that digest again;
+  binds the approval to that digest again; an *Approve with changes* form also carries the edited
+  text, which the hub sends with its sha256 and the broker binds as well
+  ([approval with changes](#approval-with-changes));
 - `POST` only, same-origin `Origin`/`Referer`, an HMAC token bound to the request, the digest and
   the approver; a re-submit is answered "already" and files nothing; every attempt is logged.
 
 ### Remote agents
 
-There is no network listener. An agent on another host reaches the broker through an
-SSH-forwarded socket, logging in as its own user on the broker host:
+There is no network listener. An agent on another host reaches the broker over SSH, logging in as
+its own user on the broker host. The login's one job is a **stdio relay** to the socket:
 
 ```sh
-ssh -N -L /run/user/1000/hnx-broker.sock:/run/hnx-broker/broker.sock hnx-agent-triage@broker-host
-hnx broker mcp --socket /run/user/1000/hnx-broker.sock
+ssh hnx-agent-vault@broker-host        # runs only: /usr/bin/socat STDIO UNIX-CONNECT:/run/hnx-broker/broker.sock
 ```
 
-The peer the broker sees is the forwarding `sshd` process, which runs as the logged-in user, so the
-mapping is the same as for a local agent. Restrict that user's SSH key to the forward
-(`restrict,port-forwarding,permitopen="<broker socket>",command="/bin/false"` in `authorized_keys`: without `permitopen` the key can forward to any socket its account can open).
+The client end bridges that stdin/stdout to a local Unix socket (or speaks the broker's protocol
+over it directly). The peer the broker sees is the `socat` process, which runs as the logged-in
+user, so the mapping (`callers:` in the manifest) is the same as for a local agent.
+
+An `ssh -L <local socket>:<broker socket>` forward is **not** used: `sshd` denies every local
+forward, socket paths included, unless `AllowTcpForwarding` permits local TCP forwards, and
+`PermitOpen` cannot name a path, so the only way to allow it also allows forwarding to any TCP
+port the account can reach. The relay needs no forwarding at all.
+
+The `broker` role builds this from `broker_remote_peers`:
+
+```yaml
+broker_remote_peers:
+  - user: hnx-agent-vault
+    from: [peer-host-address/32]            # the peer's addresses (a host or a /24 at the widest); never any address
+    pubkey: "ssh-ed25519 AAAA... bridge@workstation"   # one public key line, no options
+```
+
+For each peer it creates the account like any other peer (its own group, in
+`broker_clients_group`, in `broker_remote_ssh_group` so `AllowGroups` admits it) but with a home
+under `broker_remote_home` (root-owned, as is its `.ssh`, so the login cannot rewrite its key) and
+the shell `/bin/sh`: a forced command runs through the login shell, which `nologin` refuses. Its
+`authorized_keys` line is `restrict,from="<from>",command="/usr/bin/socat STDIO UNIX-CONNECT:<socket>" <pubkey>`,
+and a `Match User` block in `broker_remote_sshd_dropin` sets `DisableForwarding yes`,
+`PermitListen none`, `PermitTTY no`, `PermitTunnel no`, `PermitUserRC no` and the same
+`ForceCommand`. The drop-in is checked with `sshd -t` before it replaces the live file and again
+as part of the whole configuration, and `sshd` is **reloaded**, never restarted. The role refuses a
+peer whose user is root, the broker's or the relay's, whose `pubkey` is not exactly one
+`ssh-ed25519`/`ecdsa` line, or whose `from` is empty, wider than a /24 (IPv4) or /64 (IPv6), or
+open. Other peers (`broker_client_users`) keep `nologin` and no home.
+
+**Adopting a hand-made login.** The `user` module changes an account only where it differs, and
+`usermod -d` refuses while the account has a process (an open session), so set
+`broker_remote_home` to the parent of the existing home (`/var/lib/hnx-vault-forward` for
+`/var/lib/hnx-vault-forward/<user>`) and `broker_remote_sshd_dropin` to the existing drop-in: the
+first run then changes no account and rewrites only the file's comment header.
 
 ## Walkthrough
 
@@ -1539,6 +1786,7 @@ agents at the MCP tools, then remove the agents' write access to the old directo
 | Layer | What runs | Where |
 |---|---|---|
 | unit | the engine, lanes, exec handlers, the socket server (peer map, refusals, modes), the CLI, the outbox (emit order across processes and a clock stepped back; `test_broker_outbox.py`), the outbox relay (ordering, a lost PubAck, a crash before the mark, the bus down, poison and malformed files, `--skip`, the first start, pruning; `test_broker_relay.py`), the MCP tools in memory and over stdio, the hub's Approvals page against a real `hnx broker serve` | `tests/broker/`, `tests/status/test_approvals.py` (`pytest`, every pull request) |
+| handlers under their own users | the shim behind a real socket (`test_broker_isolated.py`), the role's refusals and installed units (`tests/roles/test_broker_handler_units.py`), and on a throwaway systemd host the whole role: a probe handler runs as its own user and is refused the broker's state, audit trail, secrets and sockets (`tests/roles/test_broker_handler_units_live.py`) | `tests/broker/`, `tests/roles/` (every pull request); the live one in CI's `handler-units` job |
 | scenario, local processes | `compose/lab-in-a-box/broker_e2e.py`'s scenario against a broker socket, a hub subprocess, the agent's `hnx broker mcp` behind a real MCP stdio client and `hnx broker` CLI calls, all as the test's uid (the broker maps each process to a distinct uid by the role it was started with) | `tests/compose/test_lab_broker_e2e.py` (every pull request, with the `mcp` extra) |
 | end to end, real uids | the same scenario in the lab-in-a-box: the broker (`hnx-broker`, no network, `manifest.production.yml`), the hub (`hnx-hub`, the relay) and the edge in three containers sharing the socket volume; the edge also runs the broker's outbox relay as its own user, `hnx-broker-relay`, with only the broker's `outbox/` (read-only) and its own `relay/` mounted, against the lab's NATS JetStream (`events`) | the nightly smoke's `broker` check; locally `make lab-broker` (or `make lab-smoke` for the whole lab) |
 

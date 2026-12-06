@@ -57,6 +57,31 @@ wrote is set by the role). Nothing else of the module is shared: the state, the 
 their owner. The workflow engine's lookup steps use it: mount `<data root>/results` into its action runner with that
 group (the automation module's `stackstorm_table_mounts`, docs/stackstorm.md, "Tables").
 
+## The SIEM alert delivery criterion
+
+A site whose SIEM forwards alerts to a case store declares this one (its own id, metrics URL and owner). It is
+built on module wazuh's delivery metrics, and **an unmeasured result is a fail**: the liveness writer's own
+timestamp must be fresh (a stopped writer leaves frozen ages in its textfile), and an absent series fails
+(`--empty fail`). A metrics service that does not answer exits 100, which the runner also treats as red.
+
+<!-- criterion: siem-alert-delivery -->
+```yaml
+- id: N-44
+  owner: wazuh
+  statement: No level>=12 alert waits more than 30 minutes for the case store (an unmeasured result is a fail).
+  evidence: auto
+  observable: >-
+    hnx-lab-probe prom "$METRICS_URL" 'max(time() - siem_manager_check_timestamp_seconds)' --max 300 --empty fail &&
+    hnx-lab-probe prom "$METRICS_URL" 'max(siem_alert_outbox_oldest_age_seconds)' --max 1800 --empty fail
+  expected: the delivery state was measured within 5 minutes and no held alert is older than 30 minutes
+  remediation: >-
+    do not purge the outbox (manager/logs/hnx-alert-outbox on the SIEM guest; it is the only copy the webhook will retry). From inside
+    the manager container, as the wazuh user, request the hook URL's /healthz with the product's Python: a TLS, DNS or token fault shows
+    there. Held alerts are sent by the next alert that reaches the webhook's level.
+```
+
+The level is the webhook's threshold (`wazuh_alert_forward_level`): set it to 12 or lower for the statement to hold.
+
 ## Proving it pages
 
 Add a criterion whose observable fails (for example `exit 1`), run `systemctl start hnx-<id>.service`: one page
@@ -72,6 +97,39 @@ address): the role adds a locked account (`hnx-lab-results`, in the group sshd a
 (0640, the account's group, by rename) beside the account's keys; the results and the paging state stay root's. The hub
 pulls it with `status_hub_pulls` (`docs/status.md` "Pulled status files") into its `invariants` `poll-file` source. Health
 then also checks the copy is recent.
+
+## The post-deploy health gate (`hnx lab gate`)
+
+`hnx lab gate REGISTER` is the deploy script's last call: it runs the site's register once, now, and exits **0** when
+every check holds, **1** when one is red and **100** when nothing is red but one could not be measured (an unreachable
+host, a metrics service that did not answer: never a pass). A red prints the criterion's own `remediation`. It adds the
+one check a register cannot make from the runner guest, because it needs the pin and SSH to every module host:
+**runtime freshness** (LL-605), each host's installed wheel hashed against the pin's `hnx_runtime_wheel_sha256`.
+
+```
+hnx lab gate lab/registers/invariants.yml --ssh <runner guest> \
+  --runtime-pin ansible/inventory/production/group_vars/hnx_control_plane.yml \
+  --runtime-inventory <rendered inventory>/hosts.yml --runtime-group-vars group_vars
+```
+
+`--ssh HOST` runs each observable on the runner guest as `sudo -n` (where the probes, and the firewall's openings to the
+model servers and the lake, are). `--runtime-inventory` plus `--runtime-group-vars` derive the hosts: those in a `modhost_*`
+group whose group variables set `hnx_runtime_wheel_sha256`. `--only N-30,N-31` narrows it. It pages nobody: the hourly
+timer pages a newly red criterion once, and the deploy script reports the gate's exit.
+
+The register criteria the gate was built for use the probes this module ships. The shapes (the site writes the real ones):
+
+| Check | Observable |
+|---|---|
+| failed units | `hnx-lab-probe prom $M 'count(node_systemd_unit_state)' --min 1 --empty cant && hnx-lab-probe prom $M 'count(node_systemd_unit_state{state="failed"} == 1)' --eq 0 --empty zero` (the first half: the series exists, so an exporter that stopped is not "no failed units") |
+| lake writer lag | `hnx-lab-probe prom $M 'min(hnx_lake_writer_measured{check="lag"})' --eq 1 --empty cant && hnx-lab-probe prom $M 'count(hnx_lake_writer_oldest_pending_age_seconds > hnx_lake_writer_oldest_pending_limit_seconds)' --eq 0 --empty zero` |
+| lake metadata integrity | `hnx-lab-probe prom $M 'min(hnx_lake_writer_measured{check="metadata"})' --eq 1 --empty cant && hnx-lab-probe prom $M 'count(hnx_lake_table_metadata_ok == 0)' --eq 0 --empty zero` |
+| alert path | `hnx-lab-probe lastpost <prometheus state dir>/send-status.json 1200 && /usr/local/libexec/homelabnext/prometheus-alert-notify --self-test-storm` |
+| model servers | `hnx-lab-probe http http://<card0>/health && ... http://<card1>/health && ... http://<front>/health` |
+
+`hnx-lab-probe lastpost FILE MAX_AGE_S` reads the alert forwarder's record of its last post (`{time, ok, error}`): ok, and
+younger than the bound. The forwarder posts a heartbeat every few minutes while it works, so a stale record is a path that
+stopped posting. `prom ... --empty cant` makes a series that should exist, and does not, exit 100 (could not measure).
 
 ## Hooks
 

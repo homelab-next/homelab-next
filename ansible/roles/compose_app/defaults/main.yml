@@ -5,6 +5,12 @@ compose_app_data_dir: "{{ compose_app_dir }}/data"
 compose_app_export_dir: "/var/backups/compose/{{ compose_app_name }}/export"
 compose_app_owner: root
 compose_app_group: root
+# The account that owns what ROOT executes or reads as a unit: the shared script directory, the dump
+# script, its manifest and the export units. Never compose_app_owner (CWE-732: an application owner
+# that could replace a script root runs is a root escalation); only a test running unprivileged
+# sets these.
+compose_app_root_owner: root
+compose_app_root_group: root
 compose_app_restart_policy: unless-stopped
 compose_app_log_max_size: 10m
 compose_app_log_max_file: 3

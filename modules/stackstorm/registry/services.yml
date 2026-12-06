@@ -2,13 +2,16 @@
 # The registry row (platform/service) this provider contributes, keyed by the slot and renamed to the
 # instance the site selects; version is product.version (never repeated here), host is the module's
 # host role. The lab registry (lab/services.yml) must carry it exactly as bound (hnx modules check,
-# docs/modules/registry-rows.md). Internal only: no public_hostname and no public route, so the edge
-# renders no site for it; the front (the web UI and the /api/ path the status hub and the bridge
+# docs/modules/registry-rows.md). Internal only: no public_hostname and no public route here, so the edge
+# renders no site for it from this row (the front binds loopback, plain HTTP, and role validation refuses a
+# LAN address; the SITE's own row adds the edge route: a public_hostname, grants.public_routes, auth: own, the
+# status hub polls with an API key which a forward auth would refuse); the front (the web UI and the /api/ path the status hub and the bridge
 # read) is reached on the guest's address by the zones the site's firewall admits. auth: own - its
-# own sign-in and API keys; the edge puts nothing in front of it. The status source is the hub's
+# own sign-in and API keys; the edge adds the TLS only. The status source is the hub's
 # existing StackStorm reader: failed and timed-out executions in the last hour, and what is running; and the
 # shadow evidence per rule (builtin automation-shadow, schema 2.14) a promotion to live is decided on.
 # `upstreams: [notify]` is deliberately absent: the pack reaches the broker, never a service.
+# public_hostname is an example (the site's value replaces it, as for the media module); the edge route exists only when the site grants it (grants.public_routes), otherwise the row stays internal.
 services:
   automation:
     capability: automation
@@ -20,6 +23,7 @@ services:
     owner: operator
     tls: none
     auth: own
+    public_hostname: automation.example.internal
     tags: [ops, automation]
     status_sources:
       - id: stackstorm-executions
@@ -38,4 +42,4 @@ services:
         auth: {secret: "secret:stackstorm/status-token", header: St2-Api-Key}
         mapping: {builtin: automation-shadow, window_s: 604800, limit: 100}
         what: Shadow evidence per rule over 7 days (would-act records, quiet evaluations, failures, first and latest).
-    description: StackStorm 3.9 running the rendered workflow pack in shadow mode (rules disabled until a person enables one); the web UI and the /api/ path are on this port, internal only.
+    description: StackStorm 3.9 running the rendered workflow pack in shadow mode (rules disabled until a person enables one); the web UI and the /api/ path are on this port; internal unless the site routes it.

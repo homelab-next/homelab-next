@@ -66,5 +66,25 @@ events_bus_forward_sshd_dropin: /etc/ssh/sshd_config.d/50-hnx-events-forward.con
 events_bus_sshd_main_config: /etc/ssh/sshd_config
 events_bus_sshd_cli: sshd
 events_bus_ssh_service: ssh
+# The events intake (docs/events.md "The intake"): the HTTP forwarder publishers POST to, run here
+# next to the loopback bus (hnx-events-intake.service, `hnx events intake` from
+# events_bus_hnx_python). Off by default. It signs in to the bus as events_bus_intake_user, which
+# must be one of events_bus_users holding exactly the publish grants the role computes:
+# <the stream's subject prefix>.<type> for every type a publisher may send, and STREAM.INFO of the
+# stream and its _DLQ (it creates nothing). The same name is its unix account.
+events_bus_intake_enabled: false
+events_bus_intake_user: hnx-events-intake
+# the standing stream it publishes to (one of events_bus_streams' names)
+events_bus_intake_stream: ""
+# It serves plain HTTP: loopback, or an address named in events_bus_intake_edge_link_addresses (an
+# interface only the edge reaches; the edge serves the TLS: hnx_edge_bind_problem).
+events_bus_intake_bind: "{{ events_bus_listen_address }}"
+events_bus_intake_edge_link_addresses: []
+events_bus_intake_port: 8470
+# The callers: [{name, token (secret:<name>, the bare bearer token), types: [event types],
+# sources: [event sources]}]. A caller's token publishes only its own types from its own sources.
+events_bus_intake_publishers: []
+# How many published ids keep their body digest (a changed body under a held id is a 409).
+events_bus_intake_max_ids: 5000
 events_bus_systemd_dir: /etc/systemd/system
 events_bus_start: true

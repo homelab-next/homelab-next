@@ -6,7 +6,8 @@
 # front door); the other web interfaces are the stack's own and are reached by their ports on the
 # same guest. Only the request app is public: public_hostname is declared here with an example value (the site's value replaces it, as
 # for the media module) and a site that wants the route grants it (grants.public_routes); without the grant the row is internal. Every other
-# web interface stays internal. Every interface has its own login, and the edge adds no forward-auth (auth: own).
+# web interface stays internal. auth: idp (A-F40): a fresh Seerr starts with its first-run setup open (whoever signs in first
+# becomes its administrator), so the edge puts the forward auth in front of it and lets in only the groups of `roles`.
 services:
   media-automation:
     capability: media-automation
@@ -17,7 +18,8 @@ services:
     health: {kind: http, path: /api/v1/status, expect_status: 200}
     owner: operator
     tls: none
-    auth: own
+    auth: idp
     public_hostname: seerr.example.internal
+    roles: {user: [lab-users], admin: [lab-admins]}
     tags: [media]
     description: The request app of the media automation stack (library managers, download clients behind the VPN client, transcode); every web interface is internal with its own login.

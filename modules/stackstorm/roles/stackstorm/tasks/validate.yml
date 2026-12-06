@@ -13,9 +13,8 @@
         [stackstorm_mongo_image, stackstorm_rabbitmq_image, stackstorm_redis_image,
          stackstorm_python_provisioner_image] | reject('match', stackstorm_pinned_pattern) | list | length == 0
       - stackstorm_python_version is match('^3\.11\.[0-9]{1,2}\Z')
-      # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
-      - stackstorm_bind is match('^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z')
-      - stackstorm_bind != '0.0.0.0'
+      # loopback, or an address named in the edge link addresses: never a plain LAN address
+      - stackstorm_bind | hnx_edge_bind_problem(stackstorm_edge_link_addresses) == ''
       - stackstorm_port | int >= 1 and stackstorm_port | int <= 65535
       - >-
         [stackstorm_dir, stackstorm_data_root, stackstorm_bridge_state_dir, stackstorm_broker_socket_dir]
@@ -35,13 +34,13 @@
       - stackstorm_allow_live_rules | bool is boolean
       - >-
         [stackstorm_admin_login_ref, stackstorm_mongo_root_login_ref, stackstorm_mongo_login_ref,
-         stackstorm_rabbitmq_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,
+         stackstorm_rabbitmq_login_ref, stackstorm_redis_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,
          stackstorm_webhook_key_ref, stackstorm_status_key_ref] | reject('match', stackstorm_ref_pattern) | list | length == 0
-      # eight distinct references: two secrets in one place would be one leak
+      # nine distinct references: two secrets in one place would be one leak
       - >-
         [stackstorm_admin_login_ref, stackstorm_mongo_root_login_ref, stackstorm_mongo_login_ref,
-         stackstorm_rabbitmq_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,
-         stackstorm_webhook_key_ref, stackstorm_status_key_ref] | unique | list | length == 8
+         stackstorm_rabbitmq_login_ref, stackstorm_redis_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,
+         stackstorm_webhook_key_ref, stackstorm_status_key_ref] | unique | list | length == 9
       - >-
         [stackstorm_admin_user, stackstorm_webhook_user, stackstorm_status_user]
         | reject('match', '^[a-z][a-z0-9_-]{1,31}\Z') | list | length == 0
@@ -63,7 +62,7 @@
     fail_msg: >-
       stackstorm: a registry id, st2 images pinned by tag with a digest each, MongoDB, RabbitMQ,
       Redis and the interpreter provisioner pinned by tag and digest, the guest's IPv4 address
-      (not all interfaces), two different ports, absolute canonical directories, container user
+      (loopback or an edge link address, never a plain LAN address), two different ports, absolute canonical directories, container user
       ids of 100 or more, a memory limit per service like 512m, a MongoDB cache in GB, rule names
       (lowercase and underscores), eight different secret:<name> references and three different
       user names

@@ -146,7 +146,7 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     etc, var = tmp_path / "etc" / "orchestration", tmp_path / "var" / "orchestration"
     cfg = yaml.safe_load((etc / "controller.yaml").read_text())
     assert cfg["db_path"] == str(var / "controller.db")
-    assert cfg["http_addr"] == f"{GUEST}:8088"
+    assert cfg["http_addr"] == "127.0.0" + ".1:8088"  # loopback: the edge serves the TLS
     assert cfg["api_auth"] == {"enabled": True, "tokens_file": str(etc / "api-tokens.yaml")}
     assert cfg["runner"]["kind"] == "exec" and cfg["runner"]["env_allowlist"] == []
     assert cfg["runner"]["exec"]["argv"][0] == "/bin/sh"
@@ -337,6 +337,7 @@ def test_a_profile_the_site_dropped_is_removed_and_the_health_profile_follows_th
 BAD = [
     ("bind_name", {"orchestration_bind": "orchestrator.example.internal"}),
     ("bind_all", {"orchestration_bind": "0.0.0.0"}),
+    ("bind_lan", {"orchestration_bind": GUEST}),  # plain HTTP on a LAN address (F51)
     ("port", {"orchestration_port": 70000}),
     ("concurrency", {"orchestration_concurrency": 0}),
     ("root_user", {"orchestration_user": "root"}),
@@ -367,6 +368,8 @@ BAD = [
     ("workstation_path", {"orchestration_runner_argv": ["/mnt" + "/c/Users/x/agent.exe"]}),
     ("wsl_in_argv", {"orchestration_runner_argv": ["/usr/bin/wsl", "agent"]}),
     ("plain_http_forwarder", {"orchestration_events_forwarder_url": "http://events.example.internal/in"}),
+    ("events_source_not_a_service", {"orchestration_events_source": "orchestrator"}),
+    ("events_source_with_a_newline", {"orchestration_events_source": "svc:orchestrator\nx: y"}),
     ("address_forwarder", {"orchestration_events_forwarder_url": "https://" + ".".join(["198", "51", "100", "9"]) + "/in"}),
     ("caller_scope", {"orchestration_extra_callers": [{"name": "x", "secret": "secret:orchestration/x", "scopes": ["root"]}]}),
     ("caller_reuses_ref", {"orchestration_extra_callers": [{"name": "x", "secret": "secret:orchestration/jobs-token", "scopes": ["jobs"]}]}),
@@ -454,6 +457,19 @@ def test_the_unit_and_the_configuration_carry_no_secret_value_and_no_environment
     assert not [ln for ln in unit.splitlines() if ln.startswith(("Environment", "PassEnvironment"))]
     assert token not in unit
     assert token not in (tmp_path / "etc" / "orchestration" / "controller.yaml").read_text()
+
+
+def test_the_events_source_is_the_one_consumers_pin_when_the_site_sets_it(tmp_path, binary):
+    """A controller registered under another id (the lab's agent-jobs) writes the source StackStorm's
+    A02 and the status hub pin (svc:orchestrator) once orchestration_events_source names it."""
+    r, _ = main(
+        tmp_path, binary, extra_env={"HNX_SECRET_ORCHESTRATION_EVENTS_TOKEN": "E" * 40},
+        orchestration_events_forwarder_url="https://events.example.internal/v1/events",
+        orchestration_events_source="svc:orchestrator", orchestration_logical_id="agent-jobs",
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert cfg["events"]["source"] == "svc:orchestrator"
 
 
 def test_the_events_forwarder_token_is_in_a_root_only_file_and_never_in_the_configuration(
@@ -993,6 +1009,22 @@ def test_an_export_of_a_database_that_is_not_a_controller_store_or_is_missing_is
     make_store(var / "controller.db", controller=False)
     r = run_role(tmp_path, ROLE, "export", v, env=SECRETS)
     assert r.returncode != 0 and "not a controller database" in r.stdout + r.stderr
+    assert not (var / "export" / "listing.jsonl").exists()
+
+
+def test_an_export_of_a_damaged_store_is_refused_with_sqlites_own_finding(tmp_path, binary):
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0
+    var = tmp_path / "var" / "orchestration"
+    make_store(var / "controller.db", jobs=250)
+    db = var / "controller.db"
+    raw = bytearray(db.read_bytes())
+    page = int.from_bytes(raw[16:18], "big")
+    raw[page * 2 + 8 : page * 2 + 8 + 200] = b"\xff" * 200  # inside the table's leaf page
+    db.write_bytes(raw)
+    r = run_role(tmp_path, ROLE, "export", v, env=SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "integrity_check failed on the copy: " in out, out
     assert not (var / "export" / "listing.jsonl").exists()
 
 

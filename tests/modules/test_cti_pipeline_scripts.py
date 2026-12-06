@@ -177,7 +177,7 @@ def _spec(tmp_path: Path, lane: str = "real", **over) -> tuple[Path, dict]:
     probe = tmp_path / "probe.py"
     probe.write_text(
         "import json, os, sys\n"
-        "out = {k: os.environ.get(k) for k in ['FEED_USER', 'APP_MODE', 'LAKE_SCHEMA', 'PUBLISH_MODE', 'HNX_RUN_ID']}\n"
+        "out = {k: os.environ.get(k) for k in ['FEED_USER', 'APP_MODE', 'LAKE_SCHEMA', 'PUBLISH_MODE', 'HNX_RUN_ID', 'HNX_CTI_APP']}\n"
         "out['argv'] = sys.argv[1:]\nout['cwd'] = os.getcwd()\n"
         "open(os.environ['PROBE_OUT'], 'a').write(json.dumps(out) + '\\n')\n"
         "sys.exit(int(sys.argv[1]) if sys.argv[1:2] and sys.argv[1].isdigit() else 0)\n"
@@ -256,6 +256,8 @@ def test_the_steps_run_in_the_lane_root_with_the_credentials_in_their_environmen
     assert {r["cwd"] for r in rows} == {body["lane_root"]}
     assert rows[0]["FEED_USER"] == "alice" and rows[0]["APP_MODE"] == "x"
     assert rows[0]["HNX_RUN_ID"] == "run-1"
+    # the release's app tree for hnx-cti-uv: the same path {app} fills to, set by the wrapper itself
+    assert rows[0]["HNX_CTI_APP"] == rows[1]["argv"][1] and os.path.isabs(rows[0]["HNX_CTI_APP"])
     assert rows[0]["LAKE_SCHEMA"] == "intel" and rows[0]["PUBLISH_MODE"] == "stage"
     assert "alice" not in capsys.readouterr().out  # never in the log
     rec = json.loads(Path(body["runs_dir"], "fresh.json").read_text())
@@ -899,7 +901,7 @@ def test_the_steps_get_pythonsafepath_and_no_spec_or_credential_can_unset_it(tmp
     _run_file(body)
     assert _main(spec, "fresh-real", _creds(tmp_path), monkeypatch) == 0
     assert (tmp_path / "env.out").read_text() == "1"
-    for name in ("PYTHONSAFEPATH", "PYTHONPATH", "PYTHONHOME"):
+    for name in ("PYTHONSAFEPATH", "PYTHONPATH", "PYTHONHOME", "HNX_CTI_APP"):
         bad, _ = _spec(tmp_path / name, env={name: "x"})
         with pytest.raises(run.Refused, match="reserved"):
             run.load_spec(str(bad), os.getuid(), "fresh-real")
@@ -996,3 +998,76 @@ def test_the_running_record_carries_the_previous_finished_run(tmp_path):
     assert run.last_finished(str(runs), "j") == prior  # a second start keeps it
     (runs / "j.json").write_text(json.dumps({"state": "running"}))
     assert run.last_finished(str(runs), "j") is None
+
+
+# ----------------------------------------------------------------------------- the uv stand-in
+
+uv = _load("hnx_cti_uv", FILES / "hnx-cti-uv")
+
+
+def _uv_rig(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    app = tmp_path / "release" / "app"
+    (app / "scripts").mkdir(parents=True)
+    (app / "generate_episode.py").write_text("import sys, os; print(os.getcwd(), sys.argv[1:])\n")
+    venv_bin = tmp_path / "release" / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    (venv_bin / "python").symlink_to(sys.executable)
+    return app, {"HNX_CTI_APP": str(app), "PATH": f"{venv_bin}:/usr/bin:/bin"}
+
+
+def test_uv_run_python_runs_the_apps_script_with_the_releases_python(tmp_path):
+    app, env = _uv_rig(tmp_path)
+    cmd = uv.resolve(["run", "python", "generate_episode.py", "--period", "weekly"], env)
+    assert cmd == [
+        str(tmp_path / "release" / "venv" / "bin" / "python"),
+        str(app / "generate_episode.py"),
+        "--period",
+        "weekly",
+    ]
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    out = subprocess.run(
+        [
+            sys.executable,
+            str(FILES / "hnx-cti-uv"),
+            "run",
+            "python",
+            "generate_episode.py",
+            "--period",
+            "weekly",
+        ],
+        cwd=lane,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    # the script runs from the app tree, in the caller's working directory (the lane root)
+    assert out.stdout.strip() == f"{lane} ['--period', 'weekly']"
+
+
+@pytest.mark.parametrize(
+    ("argv", "over", "why"),
+    [
+        (["sync"], {}, "only 'run python"),
+        (["run", "pip", "install", "x"], {}, "only 'run python"),
+        (["run", "python"], {}, "only 'run python"),
+        (["run", "python", "generate_episode.py"], {"HNX_CTI_APP": ""}, "HNX_CTI_APP"),
+        (["run", "python", "generate_episode.py"], {"HNX_CTI_APP": "rel/app"}, "HNX_CTI_APP"),
+        (["run", "python", "/usr/bin/env"], {}, "relative"),
+        (["run", "python", "../venv/bin/python"], {}, "leaves the app tree"),
+        (["run", "python", "missing.py"], {}, "no such script"),
+        (["run", "python", "generate_episode.py"], {"PATH": "/nonexistent"}, "no python"),
+    ],
+)
+def test_uv_refuses_every_other_form_and_any_script_outside_the_app_tree(tmp_path, argv, over, why):
+    _app, env = _uv_rig(tmp_path)
+    with pytest.raises(ValueError, match=why):
+        uv.resolve(argv, {**env, **over})
+
+
+def test_uv_refusal_exits_64_with_the_reason(tmp_path, capsys, monkeypatch):
+    _app, env = _uv_rig(tmp_path)
+    monkeypatch.setattr(os, "environ", env)
+    assert uv.main(["sync"]) == 64
+    assert "hnx-cti-uv: only 'run python" in capsys.readouterr().err

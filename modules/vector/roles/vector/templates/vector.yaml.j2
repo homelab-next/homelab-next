@@ -92,6 +92,11 @@ transforms:
     inputs: [syslog_udp, syslog_tls]
     source: |
       .message = replace(string!(.message), r'[\r\n]+\z', "")
+  raw_syslog_allowed:
+    type: filter
+    inputs: [raw_syslog]
+    condition: |
+      ip_cidr_contains!({{ vector_allowed_cidrs | to_json }}, string!(.host))
   unwrap:
     type: remap
     inputs: [from_sidecar]
@@ -116,7 +121,7 @@ sinks:
     type: socket
     mode: {{ vector_siem_syslog_protocol }}
     address: {{ vector_siem_syslog_host }}:{{ vector_siem_syslog_port | int }}
-    inputs: [raw_syslog]
+    inputs: [raw_syslog_allowed]
     encoding: {codec: text}
 {% if vector_siem_syslog_protocol == 'tcp' %}
     framing: {method: newline_delimited}

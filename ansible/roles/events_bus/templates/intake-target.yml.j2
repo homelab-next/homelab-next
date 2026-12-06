@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role events_bus); local changes are overwritten.
+# The events intake's binding of the events capability (docs/events.md "The intake"): its bus
+# user, its password by reference (HNX_SECRET_<NAME> from intake.env), never a value. The
+# endpoint is HNX_ENDPOINT_EVENTS, this host's loopback bus.
+name: {{ (events_bus_logical_id ~ '-intake') | to_json }}
+capabilities:
+  events:
+    adapter: homelabnext.conform.adapters.nats_jetstream:make
+    config:
+      user: {{ events_bus_intake_user | to_json }}
+      password_secret: {{ events_bus_intake_bus_row.password_ref | default('') | to_json }}
+      client_name: {{ events_bus_intake_user | to_json }}
+      api_prefix: {{ events_bus_api_prefix | to_json }}

@@ -143,7 +143,9 @@ from . import (
     validation,
 )
 from . import execute as _exec
+from . import isolated as _isolated
 from . import lanes as _lanes
+from . import risk as _risk
 from .approvals import _ApprovalsMixin, check_approvals_url
 from .codemode_tokens import _CodemodeTokensMixin
 from .common import (
@@ -383,13 +385,15 @@ def validate_manifest(
     (:func:`homelabnext.broker.check_manifest_handlers`, lane actions excluded); every lane action
     names a declared lane with ``handler: builtin/lane`` at tier ``write``; lane configuration;
     no action is in the operator's ``memory.*`` namespace (:func:`memory_admin_action`) and no
-    handler names ``homelabnext.memory_admin``.
+    handler names ``homelabnext.memory_admin``; the actions' ``risk`` blocks
+    (:func:`homelabnext.broker.risk.manifest_problems`).
     """
     base = Path(base_dir)
     problems = [f"manifest: {e}" for e in schema_errors("broker", "manifest", manifest)]
     if problems:
         return [], problems
     problems += _control_problems("manifest", _manifest_names(manifest))
+    problems += _risk.manifest_problems(manifest)
     problems += [
         f"actions: {a['action']} is an operator memory tool, never a broker action (ADR-0037 "
         "decision 12: MemoryAdmin is run by an operator through hnx agent memory)"
@@ -598,7 +602,10 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
         approvals_url: str | None = None,
         page_timers: bool = True,
         monotonic: Callable[[], float] | None = None,
+        handler_sockets: str | os.PathLike[str] | None = None,
     ) -> None:
+        #: set: exec handlers run only in their own units (homelabnext.broker.isolated)
+        self.handler_sockets = Path(handler_sockets) if handler_sockets else None
         self.state = StateDir(state_dir)
         self.approvals_url = check_approvals_url(approvals_url)
         self.approvals = FileApprovalStore(self.state.root / "consumed")
@@ -1187,19 +1194,32 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
         }
         if request.get("target"):
             env["HNX_BROKER_TARGET"] = request["target"]
+        max_output = doc.get("max_output_bytes", _exec.DEFAULT_MAX_OUTPUT)
         try:
-            res = _exec.run_handler(
-                path,
-                doc["handler_digest"],
-                params=args,
-                run_dir=rd,
-                timeout_s=doc["timeout_s"],
-                argv=doc.get("argv", ()),
-                env=env,
-                secrets=doc.get("secrets", ()),
-                resolve_secret=self.resolve_secret,
-                max_output=doc.get("max_output_bytes", _exec.DEFAULT_MAX_OUTPUT),
-            )
+            if self.handler_sockets is not None:
+                # the unit holds the program, argv and secrets; never run here instead
+                res = _isolated.run_isolated(
+                    _isolated.socket_path(self.handler_sockets, act.name),
+                    digest=doc["handler_digest"],
+                    params=args,
+                    env=env,
+                    run_dir=rd,
+                    timeout_s=doc["timeout_s"],
+                    max_output=max_output,
+                )
+            else:
+                res = _exec.run_handler(
+                    path,
+                    doc["handler_digest"],
+                    params=args,
+                    run_dir=rd,
+                    timeout_s=doc["timeout_s"],
+                    argv=doc.get("argv", ()),
+                    env=env,
+                    secrets=doc.get("secrets", ()),
+                    resolve_secret=self.resolve_secret,
+                    max_output=max_output,
+                )
         except _exec.ExecError as exc:
             raise _Refused(exc.outcome, exc.reason, f"{act.name}: {exc}") from None
         if res.timed_out:

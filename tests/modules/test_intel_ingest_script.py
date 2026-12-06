@@ -430,3 +430,34 @@ def test_a_self_signed_certificate_is_trusted_only_as_that_exact_certificate(mon
     finally:
         stop.set()
         srv.close()
+
+
+def test_a_value_that_cannot_be_a_node_is_skipped_not_batched():
+    """F50: a NUL byte, an inet:url with no scheme or an inet:email with no @ made the whole chained
+    batch fail, and the walk never reached its checkpoint again."""
+    assert mod.attribute_to_storm_line("domain", "a\x00b.example") is None
+    assert mod.attribute_to_storm_line("url", "not a url") is None
+    assert mod.attribute_to_storm_line("email-src", "nobody") is None
+    assert mod.attribute_to_storm_line("url", "https://x.example/p").startswith("[inet:url=")
+    assert mod.attribute_to_storm_line("email-src", "a@x.example").startswith("[inet:email=")
+
+
+def test_a_value_the_store_refuses_fails_only_itself_and_the_page_still_checkpoints(monkeypatch):
+    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
+    monkeypatch.setattr(mod, "BATCH_SIZE", 10)
+    misp = FakeMisp({"domain": [(i, f"d{i}.example.com") for i in range(1, 6)]}, page_size=5)
+
+    class Picky(FakeCortex):
+        def ingest(self, cortex_url, user, password, query):
+            if "d3.example.com" in query:
+                raise RuntimeError("Cortex storm ingest failed: BadTypeValu")
+            super().ingest(cortex_url, user, password, query)
+
+    cortex, saved = Picky(), {}
+    _n, complete = mod.walk_type(
+        "https://misp", "k", "domain", "https://cortex", "u", "p", {},
+        fetch_page_fn=misp.fetch_page, cortex_ingest_fn=cortex.ingest,
+        save_state_fn=_in_memory_saver(saved),
+    )  # fmt: skip
+    assert complete is True and saved["domain"]["watermark_id"] == 5
+    assert sorted(cortex.all_values()) == sorted(f"d{i}.example.com" for i in (1, 2, 4, 5))

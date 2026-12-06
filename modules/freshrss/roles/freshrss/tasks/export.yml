@@ -30,13 +30,28 @@
       ansible.builtin.file:
         path: "{{ freshrss_data_root }}/export/.new"
         state: absent
-    - name: Create the build directory
+    # export/ is the application's (its container mounts it read-write) and this runs as root, so
+    # root never creates or writes anything THERE: the build directory is made in the data root
+    # (root's) and renamed in, and when the application is done with it it is renamed back out
+    # before root writes the manifest and the listing (CWE-59/CWE-367). A rename replaces what the
+    # container left at the name and never follows a link.
+    - name: Clear a stage an earlier run left (the data root's own paths)
       ansible.builtin.file:
-        path: "{{ freshrss_data_root }}/export/.new"
+        path: "{{ freshrss_data_root }}/{{ item }}"
+        state: absent
+      loop: [.stage-new, .stage-built]
+    - name: Create the build directory in the stage
+      ansible.builtin.file:
+        path: "{{ freshrss_data_root }}/.stage-new"
         state: directory
+        follow: false
         owner: "{{ freshrss_app_uid | int }}"
         group: "{{ freshrss_app_gid | int }}"
         mode: "0700"
+    - name: Put it where the application writes (one rename)
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ freshrss_data_root }}/.stage-new", "{{ freshrss_data_root }}/export/.new"]
+      changed_when: true
     - name: Reset what was collected
       ansible.builtin.set_fact:
         freshrss_export_accounts: []
@@ -49,9 +64,22 @@
         loop_var: freshrss_acct
         index_var: freshrss_i
         label: "account {{ freshrss_i }}"
+    - name: Take the build directory back out of the application's reach (one rename)
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ freshrss_data_root }}/export/.new", "{{ freshrss_data_root }}/.stage-built"]
+      changed_when: true
+    - name: What came back is a plain directory
+      ansible.builtin.stat:
+        path: "{{ freshrss_data_root }}/.stage-built"
+        follow: false
+      register: freshrss_export_built
+    - name: Refuse a build directory that was swapped for something else
+      ansible.builtin.assert:
+        that: freshrss_export_built.stat.exists and freshrss_export_built.stat.isdir and not freshrss_export_built.stat.islnk
+        fail_msg: "freshrss: the build directory was replaced while the export ran; nothing was put in place"
     - name: Write the manifest
       ansible.builtin.copy:
-        dest: "{{ freshrss_data_root }}/export/.new/manifest.json"
+        dest: "{{ freshrss_data_root }}/.stage-built/manifest.json"
         content: "{{ {'format': 'freshrss-export-1', 'accounts': freshrss_export_accounts} | to_nice_json(sort_keys=true) }}\n"
         owner: "{{ freshrss_app_uid | int }}"
         group: "{{ freshrss_app_gid | int }}"
@@ -59,14 +87,14 @@
       no_log: true
     - name: Read the manifest (size, sha256)
       ansible.builtin.stat:
-        path: "{{ freshrss_data_root }}/export/.new/manifest.json"
+        path: "{{ freshrss_data_root }}/.stage-built/manifest.json"
         checksum_algorithm: sha256
       register: freshrss_export_manifest
     - name: Write the listing
       vars:
         newline: "\n"
       ansible.builtin.copy:
-        dest: "{{ freshrss_data_root }}/export/.new/listing.jsonl"
+        dest: "{{ freshrss_data_root }}/.stage-built/listing.jsonl"
         content: >-
           {{ ((freshrss_export_files + [{'key': 'manifest.json', 'size': freshrss_export_manifest.stat.size, 'sha256': freshrss_export_manifest.stat.checksum}])
               | map('to_json', sort_keys=True) | join(newline)) ~ newline }}
@@ -90,7 +118,7 @@
       when: freshrss_export_old.stat.exists
     - name: Put the new copy in place
       ansible.builtin.command:
-        argv: [mv, -T, "{{ freshrss_data_root }}/export/.new", "{{ freshrss_data_root }}/export/latest"]
+        argv: [mv, -T, "{{ freshrss_data_root }}/.stage-built", "{{ freshrss_data_root }}/export/latest"]
       changed_when: true
     - name: Remove the previous copy (a fixed path inside the data root's export directory)
       ansible.builtin.file:

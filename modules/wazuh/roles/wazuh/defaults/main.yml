@@ -56,6 +56,11 @@ wazuh_alert_auth_ref: secret:wazuh/alert-forwarder-auth
 # extra names and addresses the indexer's certificate carries beside its own (the guest's address:
 # a consumer of the hot-index row verifies the certificate for the address it connects to)
 wazuh_indexer_cert_names: ["{{ wazuh_bind }}"]
+# the names and addresses the enrolment service's certificate carries: what an agent connects to
+# (the manager's registry host), so the agent can verify the manager it enrols with against the
+# stack's CA (certs/root-ca.pem, published to the agents as secret:siem/enrollment-ca). Add the
+# manager's DNS name here when agents enrol by name.
+wazuh_enrollment_cert_names: ["{{ wazuh_bind }}"]
 # a pinned compose network (so the syslog allowed-source below stays valid across recreates); empty:
 # docker picks one
 wazuh_network_subnet: ""
@@ -88,6 +93,10 @@ wazuh_detection_ids: {}
 # no integration. Alerts at or above the level are posted as homelabnext.alert.created.
 wazuh_alert_forward_url: ""
 wazuh_alert_forward_level: 12
+# the CA bundle the integration verifies the intake's certificate against, as a path INSIDE the manager
+# container (it reaches the entry script as HNX_ALERT_CA_FILE).  Empty: the image's OS bundle,
+# /etc/pki/tls/cert.pem (public authorities); a site with a private CA names its bundle here
+wazuh_alert_forward_ca_file: ""
 wazuh_alert_source: "svc:{{ wazuh_logical_id }}"
 # the TLP label the manager's own events carry (ADR-0033 decision 5): never taken from the event
 wazuh_alert_tlp: red

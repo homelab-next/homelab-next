@@ -38,10 +38,13 @@ stackstorm_python_provisioner_image: "ghcr.io/astral-sh/uv:0.8.22-bookworm-slim@
 stackstorm_python_version: "3.11.13"
 #
 # --- where it listens --------------------------------------------------------------------------
-# published on the guest's own address (never all interfaces); the guest firewall admits the
-# readers (the status hub, the operator's tooling). The role's own checks and the event bridge reach
-# it on that same address, from the guest itself (the traffic never leaves it).
-stackstorm_bind: "{{ ansible_host }}"
+# plain HTTP (the sign-in and the API keys cross it), so loopback: the edge, which serves the TLS and
+# gates the web UI, forwards to it. The role's own checks and the event bridge reach it on that same
+# address, from the guest itself (the traffic never leaves it).
+stackstorm_bind: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+# Addresses of this guest, besides loopback, that the edge reaches this plain-HTTP listener on (an overlay
+# address): empty by default; a plain LAN address is refused (hnx_edge_bind_problem)
+stackstorm_edge_link_addresses: []
 stackstorm_port: 9101
 stackstorm_dir: /opt/compose/stackstorm
 stackstorm_owner: root
@@ -112,6 +115,8 @@ stackstorm_admin_login_ref: secret:stackstorm/admin-password
 stackstorm_mongo_root_login_ref: secret:stackstorm/mongo-root-password
 stackstorm_mongo_login_ref: secret:stackstorm/mongo-password
 stackstorm_rabbitmq_login_ref: secret:stackstorm/rabbitmq-password
+# the coordination cache's password (Redis requirepass; seeded create-only by `hnx secrets seed`)
+stackstorm_redis_login_ref: secret:stackstorm/redis-password
 # the datastore's encryption key: the JSON `st2-generate-symmetric-crypto-key` writes
 stackstorm_datastore_key_ref: secret:stackstorm/datastore-key
 # keys the pack's runtime names its datastore entries with (homelabnext.kv_key, >= 32 characters)

@@ -605,6 +605,8 @@ def test_trino_main_renders_the_catalog_with_the_retention_floors_and_no_secret_
     assert "sql.forced-session-time-zone=UTC" in conf
     assert "internal-communication.shared-secret=${ENV:TRINO_INTERNAL_SECRET}" in conf
     assert "access-control" not in conf  # no rules file given
+    jvm = (etc / "jvm.config").read_text()
+    assert "-XX:MaxMetaspaceSize=1G\n" in jvm and "MaxMetaspaceSize=256M" not in jvm
     text = (tmp_path / "app" / "docker-compose.yml").read_text()
     svc = yaml.safe_load(text)["services"]["trino"]
     assert svc["ports"] == [GUEST + ":8443:8443"]  # only the HTTPS listener is published
@@ -710,6 +712,11 @@ def _first_trino_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
             {},
         ),  # per-query bound over 70% of the heap
         ({"trino_mem_limit": "15g"}, {}),  # container limit under heap + 2 GB
+        ({"trino_max_metaspace_size": "lots"}, {}),
+        ({"trino_max_metaspace_size": "0"}, {}),
+        ({"trino_max_metaspace_size": "-1M"}, {}),
+        ({"trino_max_metaspace_size": "1GB"}, {}),  # a JVM size is M or G here, as for the heap
+        ({"trino_max_metaspace_size": "6G"}, {}),  # heap 14G + 6G + 1.5 GB over the 20g limit
         (
             {"trino_notify_url": PLAIN_NOTIFY_URL},
             {},
@@ -727,6 +734,32 @@ def test_trino_main_refuses_bad_inputs_and_credentials(first, over, env):
     assert r.returncode != 0, r.stdout
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
     assert MAINT_PW not in r.stdout and KEY_SECRET not in r.stdout
+
+
+def _first_trino_main_renders_the_metaspace_override(tmp_path):
+    return {
+        "role": TRINO,
+        "tasks_from": "main",
+        "extra_vars": trino_vars(tmp_path, trino_max_metaspace_size="512M"),
+        "env": TRINO_SECRETS,
+    }
+
+
+@first_run(_first_trino_main_renders_the_metaspace_override)
+def test_trino_main_renders_the_metaspace_override(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    jvm = (tmp_path / "app" / "etc" / "jvm.config").read_text()
+    assert "-XX:MaxMetaspaceSize=512M\n" in jvm and "MaxMetaspaceSize=1G" not in jvm
+
+
+def test_trino_jvm_template_has_no_hard_coded_metaspace_cap():
+    # the fixed 256M filled under the lake writers' statements and crashed the engine about hourly
+    tpl = (ROOT / "modules/trino/roles/trino/templates/jvm.config.j2").read_text()
+    assert "-XX:MaxMetaspaceSize={{ trino_max_metaspace_size }}" in tpl
+    assert "256M" not in tpl.replace("ReservedCodeCacheSize=256M", "")
+    defaults = yaml.safe_load((ROOT / "modules/trino/roles/trino/defaults/main.yml").read_text())
+    assert defaults["trino_max_metaspace_size"] == "1G"
 
 
 def _first_trino_main_refuses_an_unset_secret_naming_its_reference(tmp_path):
@@ -798,6 +831,33 @@ def test_the_shipped_example_rules_let_only_the_maintenance_user_change_the_lake
     assert tables[-1] == {"privileges": ["SELECT"]}  # everyone else reads only
     assert {"catalog": "iceberg", "allow": "read-only"} in rules["catalogs"]
     assert {"owner": False} in rules["schemas"]
+
+
+def _first_match(rules, user, **fields):
+    """The engine's file rules are first-match, every field a full-match regex defaulting to .*."""
+    for rule in rules:
+        keys = {"user": user, **fields}
+        if all(re.fullmatch(rule.get(k, ".*"), v) for k, v in keys.items()):
+            return rule
+    return None
+
+
+@pytest.mark.static
+def test_the_example_rules_let_the_maintenance_user_confirm_and_kill_its_own_cancelled_query():
+    # The maintenance script cancels a query at its deadline, then CONFIRMS it gone by reading
+    # system.runtime.queries (else it stops the whole run as "still running"). Measured on the
+    # pinned engine (Trino 484) with rules denying the system catalog: the read and the kill_query
+    # CALL are both "Cannot access catalog system", so every cancel ended the run. Without a
+    # "procedures" section only system.builtin procedures run, so kill_query needs its own rule.
+    rules = json.loads((Path(TRINO) / "files" / "lake-access.example.json").read_text())
+    maint = _first_match(rules["catalogs"], "maintenance", catalog="system")
+    assert maint and maint["allow"] == "read-only"
+    reader = _first_match(rules["catalogs"], "some-reader", catalog="system")
+    assert reader and reader["allow"] == "none"  # no one else reads the system catalog
+    kill = {"catalog": "system", "schema": "runtime", "procedure": "kill_query"}
+    proc = _first_match(rules["procedures"], "maintenance", **kill)
+    assert proc and proc["privileges"] == ["EXECUTE"]
+    assert _first_match(rules["procedures"], "some-reader", **kill) is None
 
 
 def _first_trino_renders_a_read_only_reader_catalog_only_when_asked(tmp_path):
@@ -1295,6 +1355,10 @@ def _first_trino_refuses_unsafe_maintenance_lists_and_overrides(tmp_path, over):
         {"trino_maintenance_overrides": {"cti": "30d"}},
         {"trino_maintenance_overrides": ["cti"]},
         {"trino_preflight_timeout": 1},
+        {"trino_maintenance_safe_schemas": "soc"},  # a string, not a list
+        {"trino_maintenance_safe_schemas": ["SOC"]},  # upper case (engine names are lower case)
+        {"trino_maintenance_safe_schemas": ["soc.raw_archive"]},  # a schema.table (a glob only)
+        {"trino_maintenance_safe_schemas": ["bad schema"]},
     ],
 )
 @first_run(_first_trino_refuses_unsafe_maintenance_lists_and_overrides)
@@ -1364,6 +1428,105 @@ def test_trino_disarms_an_installed_timer_when_it_loses_its_acknowledgement(firs
     log = (tmp_path / "systemctl.log").read_text()
     assert "disable --now hnx-lake-maintenance.timer" in log
     assert "stop hnx-lake-maintenance.service" in log
+    assert not (tmp_path / "timer-enabled").exists()
+
+
+def _first_trino_arms_without_ack_when_allow_list_is_entirely_safe_schemas(tmp_path):
+    log = tmp_path / "systemctl.log"
+    # a mixed lake: cti and honeypot came from a restore, soc is fresh. an allow-list of the fresh
+    # schema and a safe-schemas list that names it arms without the operator ack, because no
+    # touched table came from the restore.
+    v = trino_vars(
+        tmp_path,
+        trino_maintenance_acknowledged_restore=False,
+        trino_maintenance_safe_schemas=["soc"],
+        trino_maintenance_schemas=["soc"],
+    )
+    return {
+        "role": TRINO,
+        "tasks_from": "main",
+        "extra_vars": v,
+        "env": TRINO_SECRETS,
+        "setup": {"log": log, "v": v},
+    }
+
+
+@first_run(_first_trino_arms_without_ack_when_allow_list_is_entirely_safe_schemas)
+def test_trino_arms_without_ack_when_allow_list_is_entirely_safe_schemas(first):
+    r, tmp_path = first
+    log = first.setup["log"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    # armed: the enable line is in the systemctl log, the marker was written
+    assert "enable --now hnx-lake-maintenance.timer" in log.read_text()
+    assert (tmp_path / "timer-enabled").exists()
+
+
+def _first_trino_keeps_ack_gate_when_allow_list_has_a_wildcard(tmp_path):
+    # the safe list declared, but the allow-list has a wildcard: the role cannot prove at render
+    # time that no restored table is touched, so the ack is still required.
+    v = trino_vars(
+        tmp_path,
+        trino_maintenance_acknowledged_restore=False,
+        trino_maintenance_safe_schemas=["soc"],
+        trino_maintenance_schemas=["*"],
+    )
+    return {
+        "role": TRINO,
+        "tasks_from": "main",
+        "extra_vars": v,
+        "env": TRINO_SECRETS,
+        "setup": {"v": v},
+    }
+
+
+@first_run(_first_trino_keeps_ack_gate_when_allow_list_has_a_wildcard)
+def test_trino_keeps_ack_gate_when_allow_list_has_a_wildcard(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    # not armed: the unit is installed but never enabled
+    assert (tmp_path / "units" / "hnx-lake-maintenance.timer").exists()
+    assert not (tmp_path / "timer-enabled").exists()
+    log = tmp_path / "systemctl.log"
+    assert not log.exists() or not any(
+        ln.startswith("enable") for ln in log.read_text().splitlines()
+    )
+
+
+def _first_trino_keeps_ack_gate_when_an_allowed_schema_is_not_safe(tmp_path):
+    # literal allow-list where ONE entry is not in the safe-schemas set: the ack is still required
+    # because that schema may have come from a restore the operator has not cleared.
+    v = trino_vars(
+        tmp_path,
+        trino_maintenance_acknowledged_restore=False,
+        trino_maintenance_safe_schemas=["soc"],
+        trino_maintenance_schemas=["soc", "cti"],
+    )
+    return {"role": TRINO, "tasks_from": "main", "extra_vars": v, "env": TRINO_SECRETS}
+
+
+@first_run(_first_trino_keeps_ack_gate_when_an_allowed_schema_is_not_safe)
+def test_trino_keeps_ack_gate_when_an_allowed_schema_is_not_safe(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (tmp_path / "timer-enabled").exists()
+
+
+def _first_trino_keeps_ack_gate_on_a_dotted_allow_entry(tmp_path):
+    # `safe_schemas` names only schemas; a `schema.table` glob in the allow-list keeps the gate
+    # even when its schema half is in the safe set, because the table half is not pre-cleared.
+    v = trino_vars(
+        tmp_path,
+        trino_maintenance_acknowledged_restore=False,
+        trino_maintenance_safe_schemas=["soc"],
+        trino_maintenance_schemas=["soc.raw_archive"],
+    )
+    return {"role": TRINO, "tasks_from": "main", "extra_vars": v, "env": TRINO_SECRETS}
+
+
+@first_run(_first_trino_keeps_ack_gate_on_a_dotted_allow_entry)
+def test_trino_keeps_ack_gate_on_a_dotted_allow_entry(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
     assert not (tmp_path / "timer-enabled").exists()
 
 

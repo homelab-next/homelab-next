@@ -53,8 +53,12 @@ names a real host, address, VM id or secret value; those live only in the privat
   | `UpsMonitorDown` | `nut_monitor_active == 0` (no automatic shutdown on power loss) | 5m | critical |
   | `UpsUnreadable` | `nut_ups_up == 0` (driver or USB cable) | 5m | warning |
   | `UpsCheckStale` | the UPS check has written no metrics for 5 minutes | 5m | warning |
+  | `HostRebootRequired` | `host_reboot_required == 1` (role `needrestart`, control `restart-required`, LL-564) | 24h | warning |
 
   A host with no UPS exposes none of the `nut_*` families, so the five UPS rules never fire there.
+  A host that has not set `needrestart_reboot_metric_dir` exposes no `host_reboot_required` series,
+  so `HostRebootRequired` never fires there either; ntfy is the first line that pages on the state
+  change and this rule is the second line that catches the case nobody acted on it for a day.
 
   The rules are proved with the product's own `promtool test rules` against series that should
   and should not fire them (`tests/roles/test_prometheus_role.py`).
@@ -116,6 +120,8 @@ names a real host, address, VM id or secret value; those live only in the privat
   resolve (`prometheus_heartbeat_allow_unresolved: true` accepts that). A failing alert post skips
   that run's heartbeat on purpose (the notify path is broken, so the watch's silence is the signal); `prometheus_heartbeat_topic: ""`
   turns the heartbeat off, and with it any outside monitor.
+- **Alert routes** (`prometheus_alert_routes`, default `[]`; see "Alert routes" below): additive
+  per-route topics, priorities and an optional content-free webhook, beside the one alert topic.
 - **A boot unit** (`prometheus_boot_unit`, default true; `compose_app_boot_unit`): a oneshot
   `hnx-compose-prometheus.service` runs `docker compose up -d` after docker at every boot, so a
   container that did not come back after a power cycle is started and a failure to start it is a
@@ -124,6 +130,50 @@ names a real host, address, VM id or secret value; those live only in the privat
 - **Nothing reloads through an HTTP API.** The lifecycle API stays off (anyone who could reach the
   port could shut the server down); a changed configuration is a `SIGHUP`, sent once the service
   reports ready (a signal sent earlier kills a process that has not installed its handler).
+
+## Alert routes
+
+The lab runs no Alertmanager: the forwarder posts the whole firing set to one topic. An **alert
+route** is the role-level equivalent of an Alertmanager receiver, and it is **additive**: the
+forwarder's own post to `prometheus_notify_topic` is unchanged, and a routed alert is posted there
+too. Each route is:
+
+```yaml
+prometheus_alert_routes:
+  - name: gpu
+    match: {label_regex: {service: "^qwen4-"}, alertname_in: [GpuLost, GpuCountDropped, GpuDriverError, GpuNotComputing, GpuTemperatureCritical, LlmProbeFailed, LlmDecodeCollapsed]}
+    topic: gpu-critical
+    priority: 5
+    webhook_url: http://localhost/trigger  # the lab: a reverse tunnel on the guest's loopback
+    webhook_auth_ref: secret:prometheus/gpu-repair-webhook-token
+```
+
+- **`name`** (required): a lowercase slug (`^[a-z][a-z0-9-]{0,31}$`). It names the route's state
+  file (`<state dir>/route-<name>.json`), its token file and the webhook's event.
+- **`match`** (required, not empty): an alert matches when its `alertname` is in **`alertname_in`**,
+  **OR** when **every** `label_regex` entry matches that label from its start (Python `re.match`;
+  a label the alert lacks is the empty string). So `label_regex` **alone matches any alertname**:
+  above, `ProbeDown`/`TargetDown` (or any other rule) is routed only when its `service` label
+  starts with `qwen4-`, and the listed `Gpu*`/`Llm*` rules are routed whatever their labels.
+  Pending alerts and the `Watchdog` are never routed.
+- **`topic`** (required, not the heartbeat topic) and **`priority`** (1-5): where and how loud. The
+  forwarder's publish token posts it, so the token must be allowed on that topic; the deploy's
+  `--test` (`prometheus_notify_test_on_change`) sends one test message to every route topic too.
+- **State-diffed per route**: a message goes to the route's topic only when the SET the route
+  matches changes, with a **stable title** (`<name> alerts firing on <lab>`; LL-208: no count in a
+  title, the body ends `firing now: N, new: N, resolved: N`) at the route's priority, and once
+  `<name> alerts cleared on <lab>` at priority 3 when it empties. A failed post stays owed (the
+  unit exits 2) and is retried on the next run; each route keeps its own state file.
+- **`webhook_url`** (optional, http or https) with **`webhook_auth_ref`** (required with it, a
+  `secret:` reference) and `webhook_every_minutes` (default 30): while the route's set is not
+  empty, the forwarder POSTs the webhook at most every `webhook_every_minutes`, with
+  `Authorization: Bearer <token>` and the **fixed body `{"event":"<name>"}`**. **No alert text
+  ever reaches the webhook**: it is meant to start an automated agent (the lab's GPU repair run),
+  and a label or a summary is text whoever can write a metric chooses, so the receiver learns only
+  that the route fires and reads the state itself. No redirect is followed, no proxy is used, and
+  a failed call is retried on the next run (exit 2). The token is written owner-only to
+  `/etc/homelabnext/prometheus-route-<name>.auth` (0600) from the store, and removed when the route
+  loses its webhook. The deploy's `--test` never calls a webhook.
 
 ## Hardware alerts
 
@@ -148,11 +198,119 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `FanFailed` / `FanReadingLost` | a fan under its critical speed or at 0 RPM / a fan that had a reading in the last day has none | 2m / 5m | critical |
 | `BoardCriticalEvent` | a new critical, non-recoverable or failure entry in the board's event log (a thermal trip), with its sensor and event; clears after the window | 0 | critical |
 | `GuestDown` | a hypervisor guest set to start at boot is not running | 5m | critical |
+| `ContainerCrashLooping`, `ContainerRestartingRepeatedly`, `ContainerNotRunning`, `ContainerUnhealthy` | container restarts, state and health (see Container alerts below) | | |
+| `SiemAlertDeliveryStalled` | a SIEM alert has waited over 30 minutes for the case store, or delivery is not measured (see SIEM alert delivery below) | 10m / 15m | critical |
+| `JobLastRunFailed`, `JobNotRunRecently` | a scheduled job failed, or missed its next run (see Scheduled job alerts below) | | warning |
 | `HardwareMetricsStale` / `HardwareCollectorDown` | the metrics file is over 5 minutes old / a collector cannot read its source | 5m / 10m | warning |
 
 All of them go through the same state-diffed forwarder as every other alert. The rules are proved
 with `promtool test rules`, each firing on its series, silent on the healthy twin, and the event
 rules clearing after their window (`tests/roles/test_prometheus_role.py`).
+
+## SIEM alert delivery
+
+The SIEM module's liveness timer exports how long its alert webhook's undelivered alerts have waited
+([wazuh](../wazuh/README.md#liveness-and-the-stale-stream-alert)). `SiemAlertDeliveryStalled` (group
+`hnx-siem`, critical) fires when
+
+* `siem_alert_outbox_oldest_age_seconds > 1800` for 10 minutes. The age of the oldest **held** alert, not of
+  the last delivery: a SIEM with nothing to send pages nobody;
+* for 15 minutes, a guest exports the SIEM liveness metrics and no `siem_alert_outbox_files` (the writer cannot
+  read the outbox, or is an older one): silence is red;
+* with `prometheus_alert_siem_delivery_expected: true` (set it in every site whose SIEM forwards alerts), also
+  when there is no SIEM series at all for 15 minutes.
+
+The rules do not prove that the SIEM calls the webhook at all, and a webhook that is never run holds nothing.
+
+## Container alerts
+
+Docker restarts a crashed container by itself, so a crash loop is invisible to a failed-unit alert
+and, unless the kernel killed the process, to `HostOomKill`. The `containers` collector of the core
+role `hardware_metrics` (control `hardware-metrics`: add `containers` to the guest's `collectors`;
+it runs on any guest that has Docker, and exports nothing, fails nothing and pages nothing on one
+that does not) writes, per container, to the host exporter's textfile directory:
+
+| Metric | Meaning |
+|---|---|
+| `hw_container_restarts_total` | the runtime's `RestartCount` (counter) |
+| `hw_container_running` / `_restarting` | state, 1 or 0 |
+| `hw_container_oom_killed` | 1 when the kernel's OOM killer killed the last run (a JVM `OutOfMemoryError` is not this) |
+| `hw_container_exit_code` | exit code of the last run |
+| `hw_container_healthy` | 1 healthy, 0 unhealthy; absent without a healthcheck or while it is starting |
+| `hw_container_uptime_seconds` | seconds since the last start |
+| `hw_container_should_run` | 1 when the restart policy is `always` or `unless-stopped` (not `on-failure` or `no`: a one-shot job may exit and stay stopped) |
+
+Labels: `container`, and `project` / `service` when the compose labels exist. The collector asks the
+runtime for those fields only: a container's environment, command and mounts (secrets) are never
+read. Rules (group `hnx-hardware`):
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `ContainerCrashLooping` | restarts rose by 3 or more in 30 minutes (a tight loop) | 0 | critical |
+| `ContainerRestartingRepeatedly` | restarts rose by 3 or more in 3 hours (a slow loop: the 2026-12-02 Trino Metaspace loop restarted every 40 to 80 minutes and never reached 3 in 30) | 0 | warning |
+| `ContainerNotRunning` | the restart policy is `always` or `unless-stopped` (`should_run`) and it is not running | `prometheus_alert_container_down_for` (10m) | critical |
+| `ContainerUnhealthy` | its healthcheck fails | `prometheus_alert_container_unhealthy_for` (10m) | warning |
+
+`ContainerNotRunning` also fires for a container stopped on purpose with a keep-up policy: remove it
+(`docker compose down`) or set its policy to `no`. The log pipeline's own `LogPipelineCrashLooping`
+is a separate rule and is left alone. A container that is removed leaves no series and no alert.
+
+**Triage** (on the host named in the alert; all read-only):
+
+```
+docker inspect -f '{{.State.OOMKilled}} exit={{.State.ExitCode}} restarts={{.RestartCount}}' <container>
+docker logs --tail 300 <container> 2>&1 | grep -n 'OutOfMemoryError\|Killed\|Traceback\|FATAL'
+docker inspect -f '{{json .State.Health}}' <container>      # an unhealthy container's last probes
+```
+
+`OOMKilled true`: the container's memory limit is too low for the kernel (raise `mem_limit`). Exit 0
+with `OutOfMemoryError: Metaspace` in the log (what Trino did): the JVM killed itself, so the limit
+is fine and the JVM's own limit (`-XX:MaxMetaspaceSize`, heap) is what to raise. Exit 137 without
+`OOMKilled`: killed by something else (`docker kill`, the host's OOM). A dependency that is down
+shows in the log as repeated connection errors.
+
+## Scheduled job alerts
+
+The `last_runs` collector of the core role `hardware_metrics` (control `hardware-metrics`: add
+`last_runs` to the guest's `collectors`) exports the records role `last_run` keeps for every role
+timer ([status](../../docs/status.md#scheduled-jobs-last-run-records-job-last-run-registry-26)), read
+from `hardware_metrics_last_run_dir`:
+
+| Metric | Meaning |
+|---|---|
+| `hw_job_last_run_timestamp_seconds` | when the last run ended; while it runs, when it started |
+| `hw_job_last_run_age_seconds` | seconds since that time, as of the collector's run |
+| `hw_job_last_run_running` | 1 while the job runs |
+| `hw_job_last_run_ok` | 1 when systemd's `SERVICE_RESULT` is `success`, else 0 (`exit-code`, `signal`, `timeout`, `unknown`, ...); **absent while it runs** (the record then holds no result) |
+| `hw_job_last_run_duration_seconds` | end minus start of a finished run |
+| `hw_job_next_run_due_timestamp_seconds` | the next elapse of the timer's calendar after the run ended, plus its randomized delay |
+| `hw_job_last_run_unreadable_total` | record files skipped by this run (corrupt, partial, not named after their job, over 64 KiB or past 256 records). Recounted every run: read its value, not `increase()` |
+
+Labels are `job` (`timer:<role>/<unit>`) and `unit`; the host is the scrape's `instance`. Because
+`job` is also Prometheus's own scrape label, the job id is queried as **`exported_job`**:
+
+```
+hw_job_last_run_ok{exported_job="timer:trino/lake-maintenance"}
+```
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `JobLastRunFailed` | the last finished run (of the past 10 minutes of samples) did not succeed | `prometheus_alert_job_failed_for` (15m) | warning |
+| `JobNotRunRecently` | the next run is past due and the metrics file is fresh | `prometheus_alert_job_overdue_for` (1h) | warning |
+
+Limits, deliberately silent rather than guessed:
+
+- **Never ran** is not seen: a job without a record has no series. No host-side list of declared
+  jobs exists (the lab check that reports "never ran" names the job in its own criterion).
+- No due time (so no `JobNotRunRecently`) when the job has no installed timer file in
+  `hardware_metrics_systemd_dir`, the timer's `OnCalendar` is not exactly the record's (changed since
+  the last run), `systemd-analyze` cannot evaluate it, or the job is running. A run that hangs for
+  ever is therefore its unit's `TimeoutStartSec` to catch.
+- A rerun that takes over 10 minutes clears `JobLastRunFailed` until it ends.
+- A job that several template instances share (lake-writer) has one record: the last instance's run.
+- The hardware-metrics job itself is always running when it reads its record: `HardwareMetricsStale`
+  covers it.
+- A retired job leaves its record behind; delete the file to clear `JobLastRunFailed`.
 
 ## SNMP polling (opt-in)
 
@@ -297,6 +455,7 @@ check refuses a row that gains a public route on its own.
 |---|---|---|
 | `secret:prometheus/notify-token` | a publish token for the notify service (write-only is enough) | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-notify.auth` |
 | the secrets a registry row's `metrics.auth.secret` names | scrape credentials | the role at deploy; written under `<data root>/scrape-credentials/` |
+| each alert route's `webhook_auth_ref` (optional) | the route's webhook bearer token | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-route-<name>.auth` |
 
 A missing entry is refused **by name before anything is written** (readiness, and `main` again): the
 message names every `secret:` reference the store has no value for. The notify token may be the
@@ -333,7 +492,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    <instance>`, `prometheus_registry: <absolute path of lab/services.yml on the controller>`,
    `prometheus_node_exporter_port: 9100`, `prometheus_network_subnet: <a CIDR of the site's own>` (and the guest's rule for it, above), and the `hnx` command (`prometheus_hnx_cli`, default
    `[hnx]`), optionally `prometheus_node_exporter_exclude`, `prometheus_retention_time`,
-   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), and `prometheus_notify_allow_plain_http: true`
+   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), and `prometheus_notify_allow_plain_http: true`
    while the notify service has no TLS (LAN only; the role says so in the run).
    **The dead-man's other half is in the notify module's variables** (`group_vars/mod_ntfy_server.yml`):
    `ntfy_deadman_beats: [{name: metrics, topic: <the same as prometheus_heartbeat_topic>,

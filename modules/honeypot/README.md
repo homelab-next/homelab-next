@@ -107,6 +107,11 @@ says so in words (never a stack trace) and the data below it is complete. The un
 * `lab/modules.yml`: `features: {honeypot: {placement: {receiver: <host>}}}` and
   `grants.egress.honeypot.receiver: [internet]` (the report's enrichment; set `honeypot_enrich:
   false` and the egress need not be granted).
+* `honeypot_geo_db` (and optionally `honeypot_asn_db`): the path of a local MaxMind-format database
+  (MaxMind GeoLite2 Country/City, or the IPinfo free database) the operator downloads and refreshes
+  (a monthly timer of their own is enough). The report looks addresses up offline in it; with no
+  database the geo/ASN columns are empty and nothing is sent to a geolocation service (the proxy and
+  hosting flags needed a commercial feed and are gone). The file must be readable by the report unit's user.
 * The runtime release on the guest (role `hnx_runtime`), applied before this module.
 * group_vars: `honeypot_logical_id`, `honeypot_lake_catalog` (required: the site's name for its lake), `honeypot_bind` (the interface the pushes arrive on),
   `honeypot_port`, `honeypot_lake_query_id` (or `honeypot_lake_url`), `honeypot_lake_user`,

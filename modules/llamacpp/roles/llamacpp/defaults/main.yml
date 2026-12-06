@@ -72,7 +72,10 @@ llamacpp_gpu_indices: []
 # quantized one needs llamacpp_flash_attn: on), rope_scaling (yarn), rope_scale (the factor the
 # context grows by, above 1 and at most 8) and yarn_orig_ctx (the model's trained context), the
 # last three together or not at all, with llamacpp_context_size at most yarn_orig_ctx x rope_scale.
-# batch_size, ubatch_size, kv_unified and the long-context settings are generate mode only
+# Speculative decoding: spec_type (none, the default, or draft-mtp: the model's own multi-token-prediction
+# layer drafts, --spec-type draft-mtp) and spec_draft_n_max (1 to 8, only with draft-mtp; the engine's
+# default is 3).
+# batch_size, ubatch_size, kv_unified, the long-context and the speculative settings are generate mode only
 # (decision mode fixes them); split_mode and tensor_split need a GPU backend.
 llamacpp_extra_args: {}
 # the model store's group id (read from the model's directory when empty): the container reads the

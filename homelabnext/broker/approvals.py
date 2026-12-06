@@ -24,6 +24,8 @@ from . import (
     approver_kind,
     approver_refusal,
     decide,
+    modified_text_digest,
+    modified_text_problem,
 )
 from .common import (
     _APPROVAL_STATES,
@@ -145,15 +147,39 @@ class _ApprovalsMixin:
                 request_id, {"op": "deny", "by": "conformance", "at": _stamp(self._now())}
             )
 
-    def approve(self, request_id, approver: str, *, note: str | None = None) -> dict[str, Any]:
-        """File an approval of ``request_id`` by ``approver`` (``issuer:subject``)."""
-        return self._decide_request(request_id, approver, "approved", note)
+    def approve(
+        self,
+        request_id,
+        approver: str,
+        *,
+        note: str | None = None,
+        modified_text: str | None = None,
+        modified_param: str | None = None,
+        modified_digest: str | None = None,
+    ) -> dict[str, Any]:
+        """File an approval of ``request_id`` by ``approver`` (``issuer:subject``): as filed, or --
+        with ``modified_text`` and ``modified_param`` (the request param whose text it replaces)
+        -- with the approver's changes.  The approval binds the request digest (the request as
+        filed, which is never altered) and, with changes, ``sha256(modified_text)``: a
+        ``modified_digest`` the caller supplies must equal it (``modified-digest-mismatch``)."""
+        return self._decide_request(
+            request_id, approver, "approved", note, modified_text, modified_param, modified_digest
+        )
 
     def deny(self, request_id, approver: str, *, note: str | None = None) -> dict[str, Any]:
         """File a denial: the request becomes ``denied`` and can never run."""
         return self._decide_request(request_id, approver, "denied", note)
 
-    def _decide_request(self, request_id, approver, decision, note):
+    def _decide_request(
+        self,
+        request_id,
+        approver,
+        decision,
+        note,
+        modified_text=None,
+        modified_param=None,
+        modified_digest=None,
+    ):
         op = "approve" if decision == "approved" else "deny"
         who = approver if isinstance(approver, str) else repr(approver)
         rec = self.state.get_request(request_id) if is_id(request_id) else None
@@ -186,15 +212,27 @@ class _ApprovalsMixin:
         if note:
             doc["note"] = note
         limit = approval_note_max()
-        if not sep:
+        modified = modified_text is not None or modified_param is not None
+        mod_reason = "approval-invalid"
+        if modified and decision != "approved":
+            problems, mod_reason = ["a denial carries no modified_text"], "modified-text-invalid"
+        elif modified:
+            problems, mod_reason = self._modification(
+                req, doc, modified_text, modified_param, modified_digest
+            )
+        else:
+            problems = []
+        if problems:
+            pass
+        elif not sep:
             problems = ["approver is issuer:subject"]
         elif isinstance(note, str) and len(note) > limit:
             problems = [f"note is at most {limit} characters"]  # never echoed back
         else:
             problems = schema_errors("broker", "approval", doc)
         if problems:
-            self._audit(who, req["action"], op, "invalid", reason="approval-invalid", **extra)
-            raise _reasoned_invalid(f"approval: {problems[0]}", "approval-invalid")
+            self._audit(who, req["action"], op, "invalid", reason=mod_reason, **extra)
+            raise _reasoned_invalid(f"approval: {problems[0]}", mod_reason)
         # an approval is judged by decide() itself: the approver rules (allowlist, self, agent)
         # and whether the request could run now.  A denial by the approver rules alone, the same
         # ones, so a stranger cannot deny someone's request either; but a request whose grant,
@@ -219,7 +257,15 @@ class _ApprovalsMixin:
             self._audit(who, req["action"], op, "invalid", reason="not-awaiting-approval", **extra)
             raise _reasoned(f"request {request_id!r} is no longer pending", "not-pending")
         self.state.put_approval(doc)
-        self._audit(who, req["action"], op, "ok", approval_id=doc["approval_id"], **extra)
+        self._audit(
+            who,
+            req["action"],
+            op,
+            "ok",
+            approval_id=doc["approval_id"],
+            modified_digest=doc.get("modified_digest"),
+            **extra,
+        )
         # who decided: a person (``human``), or an approver of kind agent the manifest admits
         # (``allow_agent_approvers``): StackStorm's A03 acts on ``human`` only
         tier = "agent" if approver_kind(self._view(), doc["approver"]) == "agent" else "human"
@@ -241,6 +287,28 @@ class _ApprovalsMixin:
             left = (expires - self._now()).total_seconds()
             self._wake_at(self._mono() + max(0.0, left) + 1.0)
         return doc
+
+    def _modification(self, req, doc, text, param, digest) -> tuple[list[str], str]:
+        """Check an approval's changes and put them in ``doc``: ``(problems, reason)``.  The text
+        is bounded text (:func:`modified_text_problem`), ``param`` names a text param of the request
+        as filed, and a supplied digest equals the text's own: an approval binds both."""
+        bad = modified_text_problem(text)
+        if bad:
+            return [bad], "modified-text-invalid"
+        params = req.get("params")
+        if not (
+            isinstance(param, str)
+            and isinstance(params, Mapping)
+            and isinstance(params.get(param), str)
+        ):
+            return ["modified_param names a text param of the request"], "modified-param-invalid"
+        actual = modified_text_digest(text)
+        if digest is not None and digest != actual:
+            return [
+                "modified_digest is not the digest of modified_text"
+            ], "modified-digest-mismatch"
+        doc.update(modified_text=text, modified_digest=actual, modified_param=param)
+        return [], ""
 
     # ---------------------------------------------------------------- events and notify
     def _emit(self, event_type: str, data: Mapping[str, Any], rid: str, *, key: str) -> None:

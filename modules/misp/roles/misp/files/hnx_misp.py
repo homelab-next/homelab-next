@@ -22,6 +22,7 @@ argument vector, every pipe a pair of processes whose exit statuses are both che
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -109,12 +110,31 @@ def load(cfg: dict) -> dict:
     return {"ok": True}
 
 
+def _walk_dirs(root_fd: int, parts: list[str]) -> int:
+    """A descriptor on root/parts..., each component created if absent and opened with O_NOFOLLOW:
+    the misp-core container owns files/, so a link it left at any component is refused, not
+    followed (CWE-59).  The caller closes the descriptor."""
+    fd = os.dup(root_fd)
+    try:
+        for part in parts:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, 0o750, dir_fd=fd)
+            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def files(cfg: dict) -> dict:
     """List, check and extract the event directories of the old instance's files tarball."""
     src, dest = _abs(cfg.get("tar"), "tar"), _abs(cfg.get("dest"), "dest")
     if not stat.S_ISDIR(os.lstat(dest).st_mode):
         raise Refusal("the destination is not a directory")
     wanted = []
+    dest_fd = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     with tarfile.open(src, "r:") as tar:
         for m in tar:
             if not (m.name.startswith("files/") and m.name[6:7].isdigit()):
@@ -126,24 +146,32 @@ def files(cfg: dict) -> dict:
             wanted.append(m)
         listed = sum(1 for m in wanted if m.isreg())
         for m in wanted:
-            rel = m.name[len("files/") :].rstrip("/")
-            target = os.path.join(dest, rel)
+            parts = m.name[len("files/") :].rstrip("/").split("/")
             if m.isdir():
-                os.makedirs(target, mode=0o750, exist_ok=True)
+                os.close(_walk_dirs(dest_fd, parts))
                 continue
-            os.makedirs(os.path.dirname(target), mode=0o750, exist_ok=True)
+            parent_fd = _walk_dirs(dest_fd, parts[:-1])
             # a file already there is never replaced and a link is never followed; the modes are
             # the owner's alone (the application's entrypoint takes the directory over at its next
             # start and gives it the web server's user and its own modes)
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                fd = os.open(
+                    parts[-1],
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=parent_fd,
+                )
+            finally:
+                os.close(parent_fd)
             with os.fdopen(fd, "wb") as out:
                 src_f = tar.extractfile(m)
                 assert src_f is not None
                 while chunk := src_f.read(CHUNK):
                     out.write(chunk)
+    os.close(dest_fd)
     found = 0
     for name in os.listdir(dest):
-        if name.isdigit():
+        if name.isdigit() and not os.path.islink(os.path.join(dest, name)):
             for _root, _dirs, fs in os.walk(os.path.join(dest, name)):
                 found += len(fs)
     if found < listed:

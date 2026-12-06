@@ -102,6 +102,21 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the UPS check has not written metrics for over 5 minutes"
 {% endraw %}
+      # Pending reboot (control restart-required, role needrestart): the reboot-check script
+      # writes host_reboot_required (0 or 1) as a node-exporter textfile at every run (LL-564).
+      # The alert is deliberately slow: ntfy already pages on the change (once pending, once
+      # cleared); this fires only when nobody acted on it for a full day, catching the case the
+      # original incident did (OpenBao sealed for hours after a reboot the ntfy alert reached
+      # nobody who was watching).
+      - alert: HostRebootRequired
+        expr: host_reboot_required == 1
+        for: {{ prometheus_alert_reboot_required_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.guest }} has had a reboot pending for over {% endraw %}{{ prometheus_alert_reboot_required_for }}{% raw %}: nothing has acted on it"
+{% endraw %}
   # Reliability families the old lab had (README "Reliability alerts"): a failed unit, a timer job that keeps
   # failing, an OOM kill and a filesystem that will fill. They read the host exporter's systemd collector
   # (node_systemd_*), node_vmstat_oom_kill and node_filesystem_*; a host without the series never fires them.
@@ -190,6 +205,28 @@ groups:
         annotations:
 {% raw %}
           summary: "{{ $labels.instance }} the SIEM liveness check has not written metrics for over 5 minutes"
+{% endraw %}
+      # Alert delivery (the SIEM module's webhook to the case store): the age of the oldest HELD alert, not
+      # of the last delivery, so a quiet SIEM pages nobody. Every other part of a stalled path stays
+      # green. The second rule is the silence: a liveness writer with no delivery series (it cannot read
+      # the outbox, or it is older than the rule){% if prometheus_alert_siem_delivery_expected | bool %}, or no SIEM series at all{% endif %}.
+      - alert: SiemAlertDeliveryStalled
+        expr: siem_alert_outbox_oldest_age_seconds > 1800
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} SIEM alerts are not reaching the case store: the oldest held alert has waited {{ $value | humanizeDuration }}; check the hook URL's TLS and token from inside the manager (do not purge the outbox)"
+{% endraw %}
+      - alert: SiemAlertDeliveryStalled
+        expr: siem_manager_check_timestamp_seconds unless on (instance) siem_alert_outbox_files{{ ' or (absent(siem_alert_outbox_files) unless on () siem_manager_check_timestamp_seconds)' if prometheus_alert_siem_delivery_expected | bool else '' }}
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"
 {% endraw %}
   # Hardware (README "Hardware alerts"): the host exporter's own temperature sensors, and the families the
   # hardware-metrics control writes (pools, the board's sensors and event log, GPUs, the hypervisor's guests).
@@ -399,6 +436,68 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} guest {{ $labels.vmid }} ({{ $labels.name }}) is not running but is set to start at boot"
 {% endraw %}
+      # Containers (README "Container alerts"): Docker restarts a crashed container silently, so neither a failed
+      # systemd unit nor the kernel's OOM kill (HostOomKill) shows it. The hardware-metrics control's `containers`
+      # collector exports the runtime's own restart count, state and health; a host without Docker exports none.
+      - alert: ContainerCrashLooping
+        expr: increase(hw_container_restarts_total[30m]) >= 3
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} container {{ $labels.container }} restarted {{ $value | printf \"%.0f\" }} times in 30 minutes: it is crash-looping; look at OOMKilled and ExitCode in docker inspect {{ $labels.container }} and read its log (docker logs --tail 200)"
+{% endraw %}
+      # A slow loop (the Trino Metaspace loop of 2026-12-02 restarted every 45 to 80 minutes) never reaches three
+      # restarts in 30 minutes: this rule catches that shape at the third restart within three hours.
+      - alert: ContainerRestartingRepeatedly
+        expr: increase(hw_container_restarts_total[3h]) >= 3
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} container {{ $labels.container }} restarted {{ $value | printf \"%.0f\" }} times in 3 hours (a slow crash loop: OutOfMemoryError, a failing dependency); look at OOMKilled and ExitCode in docker inspect {{ $labels.container }} and grep its log for OutOfMemoryError"
+{% endraw %}
+      - alert: ContainerNotRunning
+        expr: hw_container_should_run == 1 and on (instance, container) hw_container_running == 0
+        for: {{ prometheus_alert_container_down_for }}
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} container {{ $labels.container }} is not running although its restart policy keeps it up (docker ps -a, State and ExitCode in docker inspect {{ $labels.container }}, its log); stopped on purpose? remove it (docker compose down)"
+{% endraw %}
+      - alert: ContainerUnhealthy
+        expr: hw_container_healthy == 0
+        for: {{ prometheus_alert_container_unhealthy_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} container {{ $labels.container }} fails its healthcheck (State.Health in docker inspect {{ $labels.container }}, and its log)"
+{% endraw %}
+      # Scheduled jobs (README "Scheduled job alerts"): the hardware-metrics control's `last_runs` collector
+      # exports every last-run record. Its `job` label arrives as `exported_job`: `job` is the scrape job's.
+      # last_over_time bridges a rerun: while a job runs its record holds no result.
+      - alert: JobLastRunFailed
+        expr: last_over_time(hw_job_last_run_ok[10m]) == 0
+        for: {{ prometheus_alert_job_failed_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} job {{ $labels.exported_job }} failed on its last run (systemctl status {{ $labels.unit }}; journalctl -u {{ $labels.unit }})"
+{% endraw %}
+      # only jobs whose next run the host could compute from the installed timer have the series; a metrics
+      # file that stopped being written is HardwareMetricsStale, not every job being late
+      - alert: JobNotRunRecently
+        expr: time() - hw_job_next_run_due_timestamp_seconds > 0 and on (instance) time() - hw_collector_last_run_timestamp_seconds < 300
+        for: {{ prometheus_alert_job_overdue_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} job {{ $labels.exported_job }} has not run since it was due {{ $value | humanizeDuration }} ago (systemctl list-timers; systemctl status {{ $labels.unit }})"
+{% endraw %}
       - alert: HardwareMetricsStale
         expr: time() - hw_collector_last_run_timestamp_seconds > 300
         for: 5m
@@ -598,6 +697,115 @@ groups:
         annotations:
 {% raw %}
           summary: "{{ $labels.instance }} the log pipeline liveness check has not written metrics for over 5 minutes"
+{% endraw %}
+  # Lake writer health (module lake-writer, textfile metrics hnx_lake_*; delivery pipeline Stage 4): a writer can be
+  # "running" every ten minutes while a table's staged batches pile up (raw_archive stalled for three days, LL-608)
+  # or while the catalog points at a file that is gone (LL-604). A host without the writer exposes none of these.
+  - name: hnx-lake-writer
+    rules:
+      # per table, against that table's own limit (exported beside the age, so the bound lives in one place: the site's)
+      - alert: LakeWriterBacklogOld
+        expr: hnx_lake_writer_oldest_pending_limit_seconds > 0 and hnx_lake_writer_oldest_pending_age_seconds > hnx_lake_writer_oldest_pending_limit_seconds
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the oldest staged batch has waited {{ $value | humanizeDuration }}, over its limit: the writer is not draining it (journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
+{% endraw %}
+      - alert: LakeTableMetadataBroken
+        expr: hnx_lake_table_metadata_ok == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the catalog's current metadata file or manifest list is missing from the object store, so reads and commits fail (LL-604: do not write to the table, restore the file or re-register at a surviving metadata file)"
+{% endraw %}
+      # a FINISHED run that failed (an error, every row refused, a refused commit), held for several runs (the timer is 10 minutes)
+      - alert: LakeWriterRunFailing
+        expr: hnx_lake_writer_last_run_ok == 0 and hnx_lake_writer_last_run_partial == 0
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the last writer runs failed for 30 minutes (journalctl -u 'hnx-lake-writer@{{ $labels.table }}'; hnx-lake-writer status)"
+{% endraw %}
+      # a run that was killed mid-way: its last record is still a partial one after twice the run budget
+      - alert: LakeWriterRunKilled
+        expr: hnx_lake_writer_last_run_partial == 1 and hnx_lake_writer_run_budget_seconds > 0 and hnx_lake_writer_last_run_age_seconds > 2 * hnx_lake_writer_run_budget_seconds
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: the last writer run never finished (its partial record is older than twice the run budget): killed by the unit timeout or a crash (journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
+{% endraw %}
+      # a PARTIAL-reject run reads ok=1 (one row through is enough); the dead-lettered rows piled up under
+      # <table>/_rejected/ in the staging bucket silently (1,623 process_activity null-name, 775 raw_archive
+      # unknown-column rows: data that never reached the lake). last-run rows_rejected alone is per-run, so a
+      # standing _rejected/ backlog is its own alert (same policy, slower trigger).
+      - alert: LakeWriterRowsSilentlyRejected
+        expr: hnx_lake_writer_rows_rejected > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: {{ $value }} row(s) refused in the last run (dead-lettered to <table>/_rejected/ in the staging bucket, not written to the lake): inspect a reject object for the reason, then fix the producer or widen the schema (hnx-lake-writer status; mc ls <staging>/<prefix><table>/_rejected/)"
+{% endraw %}
+      - alert: LakeWriterRejectBacklogAccumulating
+        expr: hnx_lake_writer_rejected_objects > 0
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: {{ $value }} object(s) in <table>/_rejected/ over 6h: a producer keeps emitting rows this schema refuses; drain the backlog once the cause is fixed"
+{% endraw %}
+      # the check itself: could not be made (the object store or the catalog did not answer), or the export stopped running
+      - alert: LakeHealthExportBlind
+        expr: hnx_lake_writer_measured{check=~"lag|metadata"} == 0 or time() - hnx_lake_writer_export_timestamp_seconds > 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the lake writer health export could not measure (or has not run for an hour): backlog age and metadata integrity are unchecked (systemctl status hnx-lake-writer-health; the object store and the catalog)"
+{% endraw %}
+      # the metrics file itself vanished: its series goes stale after 5 minutes, so the age rule above has nothing to
+      # evaluate. A host that exported within the last day and no longer does pages (a host that never ran the writer
+      # exposes nothing and never pages, unlike a bare absent()).
+      - alert: LakeHealthExportMissing
+        expr: last_over_time(hnx_lake_writer_export_timestamp_seconds[1d]) unless hnx_lake_writer_export_timestamp_seconds
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the lake writer health export's metrics file has disappeared (it exported within the last day): backlog age and metadata integrity are unchecked (systemctl status hnx-lake-writer-health.timer; ls the textfile directory)"
+{% endraw %}
+      # the per-table state (last-run records) could not be read, or the runtime release is too old to read it: the backlog age
+      # and the metadata checks still ran, so this is its own alert (a permission or a deploy-order fault, not a lake outage)
+      - alert: LakeWriterStateNotMeasured
+        expr: hnx_lake_writer_measured{check=~"state|runtime"} == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the lake writer health export could not read the writers' state ({{ $labels.check }}): last-run ok is unchecked, backlog age and metadata still are (journalctl -u hnx-lake-writer-health; state dirs must be group-readable by the module's group, and the runtime release must carry a read-only StateStore: apply the runtime release before the module)"
+{% endraw %}
+      # a table that should run every ten minutes has no last-run record: it has never run (or its state was wiped)
+      - alert: LakeWriterNeverRan
+        expr: hnx_lake_writer_last_run_present == 0
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }} has no last-run record: its writer has never run or its state was lost (systemctl status 'hnx-lake-writer@{{ $labels.table }}')"
 {% endraw %}
 {% if prometheus_llm_probes_on | bool %}
   # one-token completions through the LLM gateway (README "Inference probes"): the path a caller takes

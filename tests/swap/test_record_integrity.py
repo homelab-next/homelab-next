@@ -144,3 +144,52 @@ def test_anchor_catches_a_consistent_older_copy():
     assert R.problems(older) == []
     assert R.verify_anchor(older, anchor)
     assert R.verify_anchor(doc, {"seq": 2, "hash": "sha256:" + "0" * 64})
+
+
+# --------------------------------------- record_version 2.0: the digest also covers plan/service/adapters
+
+
+def test_new_records_are_version_2_and_verify():
+    doc = _doc("active")
+    assert doc["record_version"] == R.RECORD_VERSION == "2.0"
+    assert R.problems(doc) == []
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda d: d["plan"].update(soak_hours=0, rollback_window_hours=0),
+        lambda d: d["plan"].update(max_divergences=1000000, min_parity_rows=0),
+        lambda d: d.update(service="secrets-store"),
+        lambda d: d.update(from_adapter="nothing-contains-this"),
+        lambda d: d.update(to_adapter="some-other-adapter"),
+        lambda d: d.update(capability="cap:other"),
+        lambda d: d.update(swap_id="some-other-swap"),
+        lambda d: d.update(record_version="1.0"),  # a downgrade drops the new coverage
+    ],
+)
+def test_v2_edits_to_plan_service_and_adapters_are_reported(edit):
+    doc = _doc("active")
+    edit(doc)
+    assert any("differ from the state the last transition recorded" in p for p in R.problems(doc))
+
+
+def test_v2_edits_are_reported_on_a_keyed_chain_by_someone_without_the_key():
+    doc = _keyed_record(b"k1")
+    assert doc["record_version"] == "2.0" and R.problems(doc, key=b"k1") == []
+    doc["plan"]["soak_hours"] = 0
+    doc["service"] = "another-row"
+    assert any("differ from the state" in p for p in R.problems(doc, key=b"k1"))
+
+
+@pytest.mark.parametrize("label", ["active", "closed", "rolled-back"])
+def test_v1_records_keep_their_digest_and_verify_unchanged(label):
+    t = _doc(label, EX)
+    assert t["record_version"] == "1.0"
+    assert R.problems(t) == []
+    # the 1.0 digest is exactly the six state fields: nothing newer is folded in
+    fields = ("status", "current_step", "route", "steps", "rollback", "closure")
+    assert R.state_digest(t) == R.sha256_text(R.canonical({k: t.get(k) for k in fields}))
+    # a 1.0 record can still be appended to and stay valid (it keeps its own version's digest)
+    R.append_transition(t, at="2026-12-31T00:00:00Z", event="note", step=None, actor="op")
+    assert R.problems(t) == []

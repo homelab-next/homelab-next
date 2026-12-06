@@ -96,6 +96,57 @@ lost checkpoint, the same events under another batch name).
 * A store that cannot read one object fails that object only.
 * Timers are on the calendar (`*-*-* *:0/10:00 UTC`), never an interval (LL-041).
 
+## Throughput and per-run safety (ADR-0053)
+
+* **`lake_writer_dedupe_lookup_off_tables`** (default `[]`: every table keeps its lookup, no change on
+  upgrade). A table not listed first looks up the stored content keys (500 per query, each reading the
+  schema's whole window) and sends only the rest: `rows_skipped` is exact and a stored copy is found
+  whatever its `time`. A listed table makes no lookup; the INSERT's own `NOT EXISTS` guard, bounded to the
+  statement's own time range (+/- 1 s), keeps duplicates out and the counts come from the engine's update
+  count. **List a table only when (1) a re-delivered row has the same `time` as its first copy and (2) the
+  table has one writer.** (1) holds for `raw_archive` events that carry a timestamp (its `uid` is a hash of
+  the whole event, the timestamp included); an event with no timestamp takes the receive time, which the
+  `uid` does not include, so its re-delivery more than a second later is stored twice: accepted for the forensic archive, bounded (one
+  row per re-delivery) and measurable (`count(*) - count(DISTINCT uid)`); the bound is not widened (ADR-0053,
+  decision 3). (2) is a requirement, only observed (next bullet). Replay after a crash at any point adds no row for a listed table under (1) and
+  (2): proof in ADR-0053, tests `tests/lake/test_trino_rest.py`. A site lists `raw_archive` in its overlay:
+  `lake_writer_dedupe_lookup_off_tables: [raw_archive]`.
+* **One writer HOST per table.** This is a requirement, not something the module enforces: the writer's
+  flock (state dir) keeps two runs on one host apart, nothing keeps two hosts apart, and the `INSERT`
+  guard is **not a uniqueness guarantee across writers**. A second writer host can store duplicates in a
+  listed table. One cheap detector: each batch ledger entry records the writer's host name and time (in
+  the commit made anyway), and a run that finds the table's newest batch from another host within the last
+  hour counts it: `foreign_batches` in `last-run.json`, `hnx_lake_writer_foreign_batch_total{table}` in the
+  health export, a warning in the journal. Observation only: nothing is refused or delayed (a replacement
+  host shows one count). Table maintenance (`lake_optimize`, compaction, snapshot expiry) rewrites files
+  and inserts no rows, so it is not a second writer.
+* **Statements and files.** Each INSERT is one Iceberg commit and writes at least one new data file, so
+  the files per object equal the INSERTs per object. At the default 900,000 characters a statement
+  carries about 1.7k raw-archive rows (the per-row `CAST(? AS type)` template is about a third of its
+  text); a 12k-37k row object is 8-22 INSERTs. `lake_writer_max_query_length` (0: 900,000) raises the
+  cap; it must stay **below** the query service's `query.max-length` (`trino_query_max_length` in the trino module,
+  engine default 1,000,000, which that module writes only when changed; another host, so the two are not
+  compared at deploy time). Above 1,000,000 validation requires `lake_writer_query_service_max_length` (your
+  acknowledgement of the raised engine cap) to be larger; raise the engine first. If the engine still refuses
+  a statement as too long, the writer halves its cap for that run, cuts the same rows again and records
+  `query_cap_reductions` in the run record (never blocked forever). At 8,000,000 a 37k row object is
+  about 3 statements. Compaction (the nightly settled-day one, and any hourly hot-table one) is still
+  needed; a larger limit only makes it a smaller job. Raising the limit is untested against a live engine
+  (a very large VALUES list costs the engine parse and plan time): raise it in steps and watch the
+  statement time.
+* **`lake_writer_max_run_s`** (default 1200, at most 1500; the unit's `TimeoutStartSec` is 30 min): a run
+  stops starting objects after this many seconds, commits what it read and ends cleanly; the next timer
+  run continues. **`lake_writer_record_every`** (default 10): the run is recorded as a partial
+  `last-run.json` (`"partial": true`, `at` = latest progress, `ok` = no error **so far**) every N
+  committed objects; the final record replaces it. A finished run's `ok` = no error and not every row
+  refused. The health export therefore reports `hnx_lake_writer_last_run_ok` 1 only for a finished run and
+  `hnx_lake_writer_last_run_partial` 1 for a record that is a run's progress; the alerts `LakeWriterRunFailing`
+  (a finished failed run for 30 minutes) and `LakeWriterRunKilled` (a partial record older than twice
+  `hnx_lake_writer_run_budget_seconds`) read them. On SIGTERM the object in flight is finished, no new one starts,
+  and the run is recorded (`"stopped": "sigterm"`; a time-budget stop is `"stopped": "time-budget"`).
+  A run killed with SIGKILL or by the timeout still leaves its last partial record, so the
+  `hnx_lake_writer_*` health export and the staleness check see progress.
+
 ## Snapshot retention
 
 Every commit is an Iceberg snapshot and nothing removes one, so a table's metadata grows without bound
@@ -125,7 +176,32 @@ over it fails with the cap and the number of snapshots seen in the part read, so
 is named; trim it once with the catalog's `remove-snapshots` (or temporarily raise the cap), then the
 retention above keeps it small.
 
+## Health metrics (delivery pipeline, Stage 4)
+
+A table whose writer runs green every ten minutes can still be stalled (the staged batches pile up and nothing
+alerts, LL-608), and a catalog can point at a metadata file the object store no longer has (LL-604). Neither shows
+in a unit's exit code, so a second timer, `hnx-<id>-health.timer` (every 15 minutes, a calendar), runs
+`hnx-lake-writer export-metrics` and writes `hnx_lake_writer.prom` into the host exporter's textfile directory
+(`lake_writer_textfile_dir`, empty turns it off). Read-only: one LIST per table, one catalog GET per table and a HEAD
+per file. The unit runs as root with an EMPTY capability set (no DAC override: it holds the lake and object-store credentials and must not read arbitrary files). It reads the writer's state through ordinary group permission: the module's group is a supplementary group of the unit, `state/` and each table directory are 0750 and each `last-run.json` 0640 (the writer sets this on every run, so an existing 0700/0600 tree is healed by the next run of each table). The state tree is `ReadOnlyPaths`, and the export reads it with a read-only `StateStore` (no lock, no write), so nothing can be written but the textfile directory. A POSIX ACL was rejected: guests may lack the acl tools, and the writer's `fchmod(0600)` on each new file would reset the ACL mask and hide the entry. **Apply order: the runtime release first, then this module** (readiness checks that `StateStore` has `read_only`; an old runtime is reported as `measured{check="runtime"} 0`, never a traceback).
+
+| Series | Meaning |
+|---|---|
+| `hnx_lake_writer_oldest_pending_age_seconds{table}` | age of the oldest staged batch, from the write hour in its key (at most an hour over, never under); absent when nothing waits |
+| `hnx_lake_writer_oldest_pending_limit_seconds{table}` | that table's bound: `lake_writer_max_oldest_age_s` (default 21600, 6 h) or its entry in `lake_writer_max_oldest_age_overrides` |
+| `hnx_lake_writer_pending_objects{table}`, `..._unparsed_objects{table}` | staged objects, and those whose key carries no write hour (their age cannot be judged: a finding when a bound is set) |
+| `hnx_lake_table_metadata_ok{table}` | 1: the catalog's current metadata file and the current snapshot's manifest list exist in the object store; 0: one is missing; absent: could not be checked |
+| `hnx_lake_writer_measured{check="lag"|"metadata"}` | 0 when the object store or the catalog did not answer: **could not measure is its own state**, the command exits 1 and the metrics service alerts `LakeHealthExportBlind` |
+| `hnx_lake_writer_last_run_present{table}` | 0: the table has no last-run record (never ran); NOT "unreadable", so `measured{check="state"}` stays 1, but it is not healthy: `LakeWriterNeverRan` fires after 2 h; absent when the state is unreadable |
+| `hnx_lake_writer_measured{check="state"\|"runtime"}`, `hnx_lake_writer_state_readable{table}` | (`runtime` 0: the runtime release is too old for the read-only state read; `LakeWriterStateNotMeasured`, not `LakeHealthExportBlind`) 0 when a table's state (its last-run record) could not be read: only that table loses `hnx_lake_writer_last_run_ok`, every other series is still exported, and the command exits 1 |
+
+The metrics module's rules turn them into pages: `LakeWriterBacklogOld` (age over the table's own limit for 10 minutes),
+`LakeTableMetadataBroken` and `LakeHealthExportBlind`. `hnx-lake-writer status` judges the same bound (also in the health
+hook), and `hnx-lake-writer verify-metadata` runs the integrity check by hand (exit 1 on a broken or an unmeasured table).
+
 ## Hooks
+
+**raw_archive dedupe window (2026-11-28).** `raw_archive.v1.json` sets `x-lake.dedupe_window_hours: 48`: a write looks for a row's `uid` only among rows within 48 hours of its batch's time range (homelabnext/lake/README.md, "Content-key lookup"), instead of the whole table, so the cost of a write stays flat as the archive grows. The accepted cost: an event redelivered more than 48 hours after its first copy is stored twice (an event without a parseable time takes its receive time, which the uid does not include). The in-statement guard still prevents a duplicate within a write.
 
 | Hook | What it checks or does |
 |---|---|

@@ -1,0 +1,59 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role broker, action {{ item.action }}); local changes are overwritten.
+# One run of one handler, started by its socket unit (docs/broker.md "Handlers and their users").
+# The user holds nothing but this handler's own files and groups; the capability set is empty
+# because the shim and the handler need none: it is started as {{ item.user }} by systemd.
+[Unit]
+Description=homelab-next broker handler ({{ item.action }})
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+User={{ item.user }}
+Group={{ item.user }}
+ExecStart={{ broker_hnx_bin }} broker handler-exec --doc {{ broker_handler_units_dir }}/{{ item.action }}/{{ item.doc }} --program {{ broker_handler_units_dir }}/{{ item.action }}/{{ item.program }} --broker-user {{ broker_user }}
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+{% if item.secrets | length > 0 %}
+EnvironmentFile={{ broker_handler_units_dir }}/{{ item.action }}_secrets.env
+{% endif %}
+RuntimeMaxSec={{ item.timeout_s + 90 }}
+UMask=0077
+TasksMax=128
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+{% if item.read_write_paths | length > 0 %}
+ReadWritePaths={{ item.read_write_paths | join(' ') }}
+{% endif %}
+# the broker's state, audit trail, secrets, lanes and sockets, and the other handlers'
+InaccessiblePaths=-{{ broker_state_root }} -{{ broker_data_root }} -{{ broker_config_dir }} -{{ broker_socket_dir }} -{{ broker_relay_config_dir }} -{{ broker_relay_state_dir }} -{{ broker_handler_socket_dir }} -{{ broker_backup_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+{% if not item.network %}
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+{% else %}
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+{% endif %}
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

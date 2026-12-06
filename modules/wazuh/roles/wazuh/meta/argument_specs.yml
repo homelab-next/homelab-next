@@ -142,6 +142,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -191,12 +198,17 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -372,6 +384,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -421,12 +440,17 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -602,6 +626,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -651,12 +682,17 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -831,6 +867,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -880,12 +923,17 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -1060,6 +1108,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -1109,12 +1164,17 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -1289,6 +1349,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -1338,12 +1405,17 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'
@@ -1522,6 +1594,13 @@ argument_specs:
         description: Secret reference of the whole Authorization header value the alert integration sends
           (read only when wazuh_alert_forward_url is set).
         default: secret:wazuh/alert-forwarder-auth
+      wazuh_enrollment_cert_names:
+        type: list
+        description: Names and IPv4 addresses the enrolment service's certificate carries (what an agent connects to);
+          the stack's CA (certs/root-ca.pem) is what the agents verify it with.
+        default:
+        - '{{ wazuh_bind }}'
+        elements: str
       wazuh_indexer_cert_names:
         type: list
         description: Extra names and IPv4 addresses the indexer's certificate carries (the guest's address,
@@ -1571,12 +1650,17 @@ argument_specs:
         default: {}
       wazuh_alert_forward_url:
         type: str
-        description: 'The events forwarder''s ingest URL the alert integration posts to; empty: no integration.'
+        description: "The intake's https edge URL the alert integration posts to (never plain http off loopback); empty: no integration."
         default: ''
       wazuh_alert_forward_level:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_ca_file:
+        type: str
+        description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
+          empty: the image''s OS bundle /etc/pki/tls/cert.pem.'
+        default: ''
       wazuh_alert_source:
         type: str
         description: 'The svc: id the posted events carry as their source.'

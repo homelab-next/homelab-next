@@ -198,9 +198,8 @@ def _cell(value: Any) -> str:
 
 
 def render_md(cat: Catalog) -> str:
-    kinds: dict[str, int] = {}
-    for e in cat.entries:
-        kinds[e["kind"]] = kinds.get(e["kind"], 0) + 1
+    # No totals, dates or other whole-file aggregate: every line is a function of one script, so a
+    # three-way merge of two branches that each add or change a script is itself the current file.
     lines = [
         "---",
         generated_summary_lines(CATALOG_SUMMARY),
@@ -211,10 +210,6 @@ def render_md(cat: Catalog) -> str:
         "",
         "Every script in the tree, read from its `# hnx-script:` header. What counts as a script,",
         "the header fields and the checks that keep this page honest: [docs/scripts.md](../scripts.md).",
-        "",
-        f"{len(cat.entries)} scripts: "
-        + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
-        + ".",
         "",
         "| id | path | kind | owner | purpose | triggers | invariant | exit codes |",
         "|---|---|---|---|---|---|---|---|",

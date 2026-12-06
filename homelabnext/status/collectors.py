@@ -97,6 +97,9 @@ class CollectContext:
     activity: Any = None  # an agents ActivityStore (homelabnext.status.agents.store), optional
     #: ``secret:<name>`` -> its value, or None (``homelabnext.status.agents.config.secret_lookup``)
     secret: Callable[[str], str | None] | None = None
+    #: source ids the site lets send a credential over plain http to a non-loopback host, for a
+    #: row it cannot edit (a module-contributed one): ``hnx status collect --allow-plaintext-source``
+    plaintext_sources: frozenset[str] = frozenset()
 
 
 class Collector(Protocol):
@@ -151,6 +154,20 @@ def fetch_json(
     if query:
         url += ("&" if "?" in rel else "?") + urlencode(query)
     headers = auth_headers(spec, ctx)
+    if headers:
+        # the credential is a long-lived product token: not over plaintext to another host, unless
+        # the registry row says so (``mapping.allow_plaintext: true``), as poll-nut does
+        from homelabnext._http import check_plaintext
+
+        try:
+            check_plaintext(
+                url,
+                credentials=True,
+                allow_plaintext=bool(spec.mapping.get("allow_plaintext"))
+                or spec.id in ctx.plaintext_sources,
+            )
+        except ValueError as exc:
+            raise CollectError(f"source {spec.id}: {exc}") from None
     try:
         if headers:
             status, body = ctx.http.get(url, spec.timeout_s, headers=headers)

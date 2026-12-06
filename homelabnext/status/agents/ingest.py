@@ -60,6 +60,7 @@ from typing import Any
 from homelabnext._http import content_length, is_loopback
 
 from ..serve import LOOPBACK, LOOPBACK_NAMES, BoundedHTTPServer, host_allowed
+from ..tls import TLSSettings
 from .config import IngestSettings, Sender
 from .store import ActivityError, ActivityOwnershipError, ActivityStore
 
@@ -232,6 +233,8 @@ def make_ingest_server(
     port: int = 0,
     allow_remote: bool = False,
     allowed_hosts: Iterable[str] = (),
+    plain_http: bool = False,
+    tls: TLSSettings | None = None,
     clock: Callable[[], float] = time.time,
     publish: Callable[[list[Mapping[str, Any]]], None] | None = None,
     timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -241,7 +244,9 @@ def make_ingest_server(
     """The ingest listener.  ``port=0`` picks a free port.  Loopback unless ``allow_remote``
     (which needs ``allowed_hosts``, the names senders use).  ``timeout_s`` bounds each read of a
     request and the whole connection, ``max_connections`` the connections served at once and
-    ``max_per_client`` those of one client address (see the module doc)."""
+    ``max_per_client`` those of one client address (see the module doc).  Off loopback it serves
+    TLS with a required client certificate (``tls``: :mod:`homelabnext.status.tls`) or, by the
+    explicit ``plain_http`` opt-in, plain HTTP (the two are exclusive), as ``make_server`` does."""
     if timeout_s <= 0:
         raise ValueError("timeout_s is positive")
     extra = frozenset(h.strip().lower().rstrip(".") for h in allowed_hosts if h.strip())
@@ -250,6 +255,17 @@ def make_ingest_server(
     if not is_loopback(host) and not allow_remote:
         raise ValueError(
             f"refusing to bind {host}: the ingest is loopback-only unless allow_remote"
+        )
+    if tls is not None and plain_http:
+        raise ValueError("plain_http and tls are exclusive: choose one listener")
+    if tls is None and not is_loopback(host) and not plain_http:
+        # the sender bearer tokens and the unscreened detail tier cross this hop: off loopback it
+        # is TLS with client certificates, or the operator's explicit, named choice of plain HTTP
+        # (or a TLS proxy in front, the ingest on loopback)
+        raise ValueError(
+            f"refusing to serve plain HTTP on {host}: serve TLS with client certificates (tls), "
+            "bind loopback behind a TLS proxy, or pass plain_http (--plain-http) to accept that "
+            "tokens and detail cross the network in clear"
         )
     allowed = LOOPBACK_NAMES | extra
     limiter = RateLimiter(settings.rate_per_min, clock)
@@ -351,4 +367,5 @@ def make_ingest_server(
         max_connections=max_connections,
         max_per_client=max_per_client,
         deadline_s=timeout_s,
+        tls=tls,
     )

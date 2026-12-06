@@ -17,6 +17,18 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / "ansible"
 
+#: LL-615 (2026-11-30): make the role tests see the inventory-rendered form of their mapping
+#: inputs instead of the author's insertion order.  ``json.dumps`` preserves insertion order,
+#: so ``extra_vars`` (a Python dict the test built in some order) reached Ansible in that order
+#: and a role check that read ``mapping.keys()`` in iteration order got a different ladder in
+#: tests than on a real apply (inventory rendering sorts mapping keys alphabetically; the
+#: first real pm205 apply of thermal_guard failed on a correct ladder, PR #771).  Setting this
+#: flag (``--hnx-sort-role-inputs`` on pytest; ``HNX_SORT_ROLE_INPUTS=1`` in the environment)
+#: sort_keys the JSON extra-vars dump recursively, which is what production sees.  Any role
+#: test that fails only with the flag set is relying on its own dict insertion order and is
+#: hiding a key-order dependency in the role.
+SORT_MAPPINGS: bool = os.environ.get("HNX_SORT_ROLE_INPUTS", "") in ("1", "true", "yes", "on")
+
 
 def _invocation(tmp_path, role, tasks_from, extra_vars, env=None, verbose=False, check=False):
     """The ``ansible-playbook`` command (and its environment) that runs one hook of a role."""
@@ -29,6 +41,8 @@ def _invocation(tmp_path, role, tasks_from, extra_vars, env=None, verbose=False,
         }
     ]
     pb = tmp_path / "play.yml"
+    # yaml.safe_dump defaults to sort_keys=True: play structures and their task ``vars`` are already
+    # inventory-ordered on disk, so only the JSON extra_vars path below carries insertion order.
     pb.write_text(yaml.safe_dump(play))
     ev = tmp_path / "vars.json"
     ev.write_text(
@@ -37,7 +51,8 @@ def _invocation(tmp_path, role, tasks_from, extra_vars, env=None, verbose=False,
                 "hnx_registry_file": str(ANSIBLE / "inventory/example/registry.yml"),
                 "ansible_python_interpreter": sys.executable,
                 **extra_vars,
-            }
+            },
+            sort_keys=SORT_MAPPINGS,  # LL-615: see ``SORT_MAPPINGS`` above
         )
     )
     run_env = dict(

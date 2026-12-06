@@ -5,7 +5,7 @@
 #   kind: check
 #   purpose: Fail when a role or playbook breaks the role interface (docs/role-interface.md).
 #   owner: maintainers
-#   trigger: [code:homelabnext/scaffold/core.py, make:gates]
+#   trigger: [code:homelabnext/scaffold/core.py, make:gates, script:allowlist-ratchet]
 #   invariant: [X-05]
 #   inputs: role directories, or --playbook files with --inventory
 #   outputs: one line per finding with its rule id
@@ -339,6 +339,9 @@ def _check_prefix_and_secrets(
 
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# A trailing ``# rl009-floating: <reason>`` on the line waives the digest (never the tag) of an image that is
+# DATA the upstream republishes and prunes (a vulnerability feed), where a digest pin dies with a registry 404.
+FLOATING = re.compile(r"#\s*rl009-floating:\s*\S+")
 IMAGE_REF = re.compile(
     r"^(?:image:\s*)?['\"]?(?P<ref>[\w.\-/{}$ ]+(?::[\w.\-{}$ ]+)?)(?:@sha256:\S+)?['\"]?$"
 )
@@ -361,6 +364,13 @@ def _check_images(role: Path, findings: list[Finding]) -> None:
                     continue  # rendered from a validated spec (compose_app checks tag and digest)
                 name, _, digest = ref.partition("@")
                 last = name.rsplit("/", 1)[-1]
+                if (
+                    not digest
+                    and ":" in last
+                    and not last.endswith(":latest")
+                    and FLOATING.search(line)
+                ):
+                    continue  # a data image the role declares floating (a feed), tag required
                 if ":" not in last or last.endswith(":latest"):
                     findings.append(Finding("RL009", f"{f}:{n}", f"unpinned image '{ref}'"))
                 elif not DIGEST.fullmatch(digest):

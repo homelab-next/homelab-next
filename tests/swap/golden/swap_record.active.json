@@ -10,7 +10,7 @@
     "rollback_window_hours": 72,
     "soak_hours": 48
   },
-  "record_version": "1.0",
+  "record_version": "2.0",
   "rollback": null,
   "route": {
     "after": {
@@ -202,55 +202,55 @@
       "actor": "platform-team",
       "at": "2026-04-01T09:00:00Z",
       "event": "declared",
-      "hash": "sha256:da2b6ca7854e972e24b79bd22648044499385d131a7e4bd159abc75e86cecfca",
+      "hash": "sha256:22f049a3878ff41ccbb17a5d6ae248e8e14f068d52ab993ec39e23a88e9a8ffc",
       "note": "trino-lake -> duckdb-lake",
       "prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "seq": 1,
-      "state": "sha256:8e7982ead4f88f4bcc20bf5187234a48628ff13524a7de908125c02094ef43d7",
+      "state": "sha256:8e2414e57258a3732bb18ec74743f32abe97160014afd57c342fcb524c67bef0",
       "step": null
     },
     {
       "actor": "platform-team",
       "at": "2026-04-01T09:00:00Z",
       "event": "step-passed",
-      "hash": "sha256:884c9c8abe4ed33c29dfff3d708a6389f928ca407903c37dc01872c22bb42bc5",
+      "hash": "sha256:c5e5cefb784e5b020facde18500f0ca0acac84b4ce9542aef2dc797ae04d80f0",
       "note": "declare passed (3 gates)",
-      "prev": "sha256:da2b6ca7854e972e24b79bd22648044499385d131a7e4bd159abc75e86cecfca",
+      "prev": "sha256:22f049a3878ff41ccbb17a5d6ae248e8e14f068d52ab993ec39e23a88e9a8ffc",
       "seq": 2,
-      "state": "sha256:180711a762372b5cde6153df0ea22727bb35d018776c10b3a38d6b1c18d9e0b3",
+      "state": "sha256:5544183cbabcf6f744b71dd72db26f4856710d5a9dede07990b1a02bd860a042",
       "step": "declare"
     },
     {
       "actor": "platform-team",
       "at": "2026-04-01T09:00:00Z",
       "event": "step-passed",
-      "hash": "sha256:fad44c3932d9a570e1ec29533a15256d5f7e0162a15a25ea21218fda11bdf079",
+      "hash": "sha256:6aa3558e27003b05c165468e41adf7a6bd10837d11c26a6db83b3b4b07c43446",
       "note": "shadow-start passed (2 gates)",
-      "prev": "sha256:884c9c8abe4ed33c29dfff3d708a6389f928ca407903c37dc01872c22bb42bc5",
+      "prev": "sha256:c5e5cefb784e5b020facde18500f0ca0acac84b4ce9542aef2dc797ae04d80f0",
       "seq": 3,
-      "state": "sha256:3452708c997cebdc2615990f9f98840d8b0c6b91dd42614cef2e5444e2dcebc9",
+      "state": "sha256:db671ff59c09b67237853586b19e69dedebcb91b1ccd0f59e3d785a1038de230",
       "step": "shadow-start"
     },
     {
       "actor": "platform-team",
       "at": "2026-04-01T09:00:00Z",
       "event": "step-passed",
-      "hash": "sha256:fd05c4ac81069260d1933e22a683afce0e690249723d7571f90a5c97e656f838",
+      "hash": "sha256:362492412f8a350ed6378e3e26f1e37f13899cf11e5ee51c4ef2a88247978100",
       "note": "dual-write passed (2 gates)",
-      "prev": "sha256:fad44c3932d9a570e1ec29533a15256d5f7e0162a15a25ea21218fda11bdf079",
+      "prev": "sha256:6aa3558e27003b05c165468e41adf7a6bd10837d11c26a6db83b3b4b07c43446",
       "seq": 4,
-      "state": "sha256:e79253a0d7fe8dbd6117c0d9aac8d6db8c9094b9408169e0090442ebdbe83a3c",
+      "state": "sha256:ae930c41b406a2e9c0905a79845f242542ca450f272a61b3bf46564f7977ac0a",
       "step": "dual-write"
     },
     {
       "actor": "platform-team",
       "at": "2026-04-01T09:00:00Z",
       "event": "step-passed",
-      "hash": "sha256:926d6d13a7bf885c85bd838dd7e0390d1464750e9ff9e90892bdc5c5d79ea77a",
+      "hash": "sha256:1ec57f24f36eb1f3dc3666f0c7562bf40a83447dfe0445443a6c8f7a9bfcca8a",
       "note": "parity-compare passed (3 gates)",
-      "prev": "sha256:fd05c4ac81069260d1933e22a683afce0e690249723d7571f90a5c97e656f838",
+      "prev": "sha256:362492412f8a350ed6378e3e26f1e37f13899cf11e5ee51c4ef2a88247978100",
       "seq": 5,
-      "state": "sha256:b0d6dd17e457265185918b73c70b02234eb46cda916740fc1513cdec3bb258ca",
+      "state": "sha256:f81674d2e9999f325ce5e292c26ed15d42072a1485c346883cabeea2a8ba91fb",
       "step": "parity-compare"
     }
   ],

@@ -34,6 +34,7 @@
     path: "{{ context_data_root }}/sources"
     state: directory
     recurse: true
+    follow: false  # a link the container leaves in the tree is re-owned as a link, never chased
     owner: "{{ context_uid | int }}"
     group: "{{ context_gid | int }}"
   tags: [backup]

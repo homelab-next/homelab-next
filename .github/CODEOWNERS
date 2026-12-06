@@ -36,3 +36,9 @@
 # change to the registry, or to the code that applies it, is human-approve
 /homelabnext/status/release_transforms.yml @PeteSampras
 /homelabnext/status/release.py           @PeteSampras
+# ADR-0054 decision 16: agents may propose a change to the risk gate (the policy, the declared
+# risk numbers, grants, the schemas and the engine); only the operator merges it
+/homelabnext/broker/                 @PeteSampras
+/schemas/broker/                     @PeteSampras
+/workflows/broker.manifest.json      @PeteSampras
+/examples/broker/                    @PeteSampras

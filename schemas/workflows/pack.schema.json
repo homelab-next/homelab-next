@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/workflows/pack/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/workflows/pack/1.1",
   "title": "Workflow pack",
   "description": "One reaction workflow as code: the event type that triggers it, ordered steps (deterministic enrich steps, model steps that reference a decision spec or a prompt template, and action steps that name broker actions), and the fixtures that pin what it does. A value that is a string starting with '$' is a reference ($event.<path> or $steps.<step-id>.<path>); '$$' escapes a literal dollar. Rules JSON Schema cannot express (references resolve, deterministic steps first, fixtures round-trip, risky actions bound to approvals) are enforced by `hnx workflows validate` (homelabnext.workflows).",
   "type": "object",
@@ -406,7 +406,7 @@
         "approvals": {
           "type": "array",
           "items": {
-            "$ref": "https://schemas.example.internal/homelabnext/broker/approval/1.0"
+            "$ref": "https://schemas.example.internal/homelabnext/broker/approval/1.1"
           }
         },
         "expect": {

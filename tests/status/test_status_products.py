@@ -322,7 +322,7 @@ def test_stackstorm_window_and_state_overrides():
 
 def test_stackstorm_sends_the_api_key_from_the_secret_store_and_the_window_query():
     http = _st2_http()
-    s = spec(kind="poll-stackstorm", path="/api/v1/executions", mapping={"limit": 50},
+    s = spec(kind="poll-stackstorm", path="/api/v1/executions", mapping={"limit": 50, "allow_plaintext": True},
              auth={"secret": "secret:stackstorm/status-token", "header": "St2-Api-Key"})  # fmt: skip
     ctx = _ctx(http, secrets={"secret:stackstorm/status-token": FAKE_KEY})
     drafts = COLLECTORS["poll-stackstorm"].collect(s, ctx)
@@ -379,7 +379,7 @@ def test_nifi_collector_bearer_token_and_bulletin_path():
     http = FakeHttp(by_path=True)
     http.routes["/nifi-api/flow/status"] = (200, fixture("nifi-flow-status"))
     http.routes["/nifi-api/flow/bulletin-board"] = (200, fixture("nifi-bulletin-board"))
-    s = spec(kind="poll-nifi", path="/nifi-api/flow/status", mapping=NIFI_MAP,
+    s = spec(kind="poll-nifi", path="/nifi-api/flow/status", mapping={**NIFI_MAP, "allow_plaintext": True},
              auth={"secret": "secret:nifi/status-token"})  # fmt: skip
     ctx = _ctx(http, secrets={"secret:nifi/status-token": "fake-nifi-token"})
     assert _items(COLLECTORS["poll-nifi"].collect(s, ctx))["invalid"] == "fail"
@@ -427,7 +427,7 @@ def test_agentmetry_audit_freshness():
 def test_agentmetry_collector_sends_its_api_key_header():
     http = FakeHttp(by_path=True)
     http.routes["/api/v1/audit/status"] = (200, fixture("agentmetry-audit-status"))
-    s = spec(path="/api/v1/audit/status", mapping={"builtin": "agentmetry-audit"},
+    s = spec(path="/api/v1/audit/status", mapping={"builtin": "agentmetry-audit", "allow_plaintext": True},
              auth={"secret": "secret:agentmetry/api-token", "header": "X-API-Key"})  # fmt: skip
     ctx = _ctx(http, secrets={"secret:agentmetry/api-token": "fake-agentmetry-key"})
     assert COLLECTORS["poll-http-json"].collect(s, ctx)[0].state == "ok"
@@ -630,7 +630,7 @@ def test_automation_shadow_pages_the_step_executions_with_the_key():
 
     http = Pages()
     s = spec(kind=EXEC_KIND, path="/api/v1/executions",
-             mapping={"builtin": "automation-shadow", "limit": 3},
+             mapping={"builtin": "automation-shadow", "limit": 3, "allow_plaintext": True},
              auth=EXEC_AUTH)  # fmt: skip
     ctx = _ctx(http, secrets={EXEC_SECRET: FAKE_KEY})
     drafts = COLLECTORS[EXEC_KIND].collect(s, ctx)
@@ -658,3 +658,72 @@ def test_automation_shadow_registry_rules():
         {"id": "x", "kind": "poll-http-json", "target": {"path": "/x"}, "interval_s": 60,
          "mapping": {"builtin": "automation-shadow"}}]}}  # fmt: skip
     assert any("is for " + EXEC_KIND + " only" in p for p in status_source_problems(doc))
+
+
+def test_a_credentialed_poll_over_plain_http_to_another_host_is_refused_unless_opted_in():
+    """F15: the status collector sent the source's token to whatever scheme the row declared."""
+    auth = {"secret": "secret:svc/api-token", "header": "X-API-Key"}
+    secrets = {"secret:svc/api-token": "fake-api-key"}
+    http = FakeHttp(by_path=True)
+    http.routes["/api/v1/things"] = (200, {"things": [{"name": "a", "status": "ok"}]})
+    declared = {"items": "things", "item": "name", "state": "status"}
+    s = spec(path="/api/v1/things", mapping=declared, auth=auth)
+    with pytest.raises(CollectError, match="plaintext"):
+        COLLECTORS["poll-http-json"].collect(s, _ctx(http, secrets=secrets))
+    assert http.headers == []  # nothing was sent
+    opted = spec(path="/api/v1/things", mapping={**declared, "allow_plaintext": True}, auth=auth)
+    assert COLLECTORS["poll-http-json"].collect(opted, _ctx(http, secrets=secrets))
+
+
+# ---------------------------------------------------------------- plain http opt-in (secfix follow-up)
+def _exec_http():
+    http = FakeHttp(by_path=True)
+    http.routes["/api/v1/executions"] = (200, fixture(EXEC_KIND.split("-")[1] + "-executions"))
+    return http
+
+
+_PLAIN_AUTH = {"secret": EXEC_SECRET, "header": EXEC_HEADER}
+
+
+def test_a_builtin_or_product_mapping_may_carry_allow_plaintext(doc):
+    """A site's own row can opt a builtin or product source into plain http: the registry accepts
+    the key (it was refused as "a builtin mapping takes no selectors")."""
+    queue = {"kind": "poll-http-json", "target": {"path": "/admin/queue-summary"},
+             "mapping": {"builtin": "orchestrator-queue", "allow_plaintext": True}}  # fmt: skip
+    assert _problems(doc, "orchestrator", **queue) == []
+    shadow = {"kind": EXEC_KIND, "target": {"path": "/api/v1/executions"}, "auth": EXEC_AUTH,
+              "mapping": {"builtin": "automation-shadow", "allow_plaintext": True}}  # fmt: skip
+    assert _problems(doc, "automation", **shadow) == []
+    executions = {**shadow, "mapping": {"allow_plaintext": True}}
+    assert _problems(doc, "automation", **executions) == []
+    # still no other selector on a builtin
+    bad = {**queue, "mapping": {"builtin": "orchestrator-queue", "state": "x"}}
+    assert any("takes no selectors" in p for p in _problems(doc, "orchestrator", **bad))
+
+
+def test_the_site_opt_in_lets_a_module_contributed_source_send_its_credential_over_plain_http():
+    """The row is the module's and cannot carry the key: the hub's own opt-in names the source."""
+    http = _exec_http()
+    s = spec("automation-executions", kind=EXEC_KIND, path="/api/v1/executions", mapping={},
+             auth=_PLAIN_AUTH)  # fmt: skip
+    secrets = {EXEC_SECRET: FAKE_KEY}
+    with pytest.raises(CollectError, match="plaintext"):
+        COLLECTORS[EXEC_KIND].collect(s, _ctx(http, secrets=secrets))
+    assert http.headers == []  # refused before anything was sent
+    ctx = CollectContext(clock=lambda: T0, http=http, endpoint=endpoint, secret=secrets.get,
+                         plaintext_sources=frozenset({"automation-executions"}))  # fmt: skip
+    assert COLLECTORS[EXEC_KIND].collect(s, ctx)
+    other = spec("other", kind=EXEC_KIND, path="/api/v1/executions", mapping={}, auth=_PLAIN_AUTH)
+    with pytest.raises(CollectError, match="plaintext"):
+        COLLECTORS[EXEC_KIND].collect(other, ctx)  # the opt-in is per source id
+
+
+def test_an_https_edge_endpoint_needs_no_opt_in():
+    """The real path: the endpoint (HNX_ENDPOINT_<CAPABILITY>) is the edge's https name."""
+    http = _exec_http()
+    s = spec("automation-executions", kind=EXEC_KIND, path="/api/v1/executions", mapping={},
+             auth=_PLAIN_AUTH)  # fmt: skip
+    ctx = CollectContext(clock=lambda: T0, http=http, secret={EXEC_SECRET: FAKE_KEY}.get,
+                         endpoint=lambda svc: f"https://{svc}.edge.invalid")  # fmt: skip
+    assert COLLECTORS[EXEC_KIND].collect(s, ctx)
+    assert http.headers[0][EXEC_HEADER] == FAKE_KEY

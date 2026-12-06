@@ -11,7 +11,11 @@
 # orchestration_binary_sha256 (required): that file's sha256 (64 hex)
 # orchestration_profiles_src (required): absolute path, on the control host, of the directory of
 #   profile files (*.yaml, one agent each); profiles are the site's data, never the module's
-orchestration_bind: "{{ ansible_host }}"
+# plain HTTP (bearer tokens cross it), so loopback: the edge, which serves the TLS, forwards to it
+orchestration_bind: 127.0.0.1  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+# Addresses of this guest, besides loopback, that the edge reaches this plain-HTTP listener on (an overlay
+# address): empty by default; a plain LAN address is refused (hnx_edge_bind_problem)
+orchestration_edge_link_addresses: []
 orchestration_port: 8088
 orchestration_user: hnx-orchestrator
 orchestration_group: hnx-orchestrator
@@ -136,6 +140,11 @@ orchestration_extra_callers: []
 # durable outbox; empty: events are off, and the telemetry page sees nothing.
 orchestration_events_forwarder_url: ""
 orchestration_events_ref: secret:orchestration/events-token
+# The events' source (CloudEvents `source`); empty: svc:<orchestration_logical_id>. Set it when the
+# registry id is not the one consumers pin: StackStorm's A02 and the status hub's telemetry pin the
+# controller's svc:orchestrator (homelabnext.orchestration.CONTROLLER_SOURCES), so a controller
+# registered under another id (the lab's agent-jobs) sets svc:orchestrator here, or A02 never fires.
+orchestration_events_source: ""
 orchestration_events_queue_size: 0
 orchestration_gateway_tag_prefix: "hnx/"
 

@@ -34,11 +34,25 @@ GUEST = "192.0.2.40"  # no-raw-endpoint: allow a documentation-range guest addre
 TOKEN = "tk_fakefakefakefakefakefakefake0"
 PASSWORD = "admin-password-fake"
 HASH = "$2b$10$" + "f" * 53
+READER_PASSWORD = "-".join(["subscriber", "password", "fake"])  # built from parts: not a secret
+READER_HASH = "$2b$10$" + "r" * 53
 SECRETS = {
     "HNX_SECRET_NTFY_ADMIN_PASSWORD": PASSWORD,
     "HNX_SECRET_NTFY_ADMIN_PASSWORD_HASH": HASH,
     "HNX_SECRET_NTFY_PUBLISHER_TOKEN": TOKEN,
+    "HNX_SECRET_NTFY_SUBSCRIBER_PASSWORD": READER_PASSWORD,
+    "HNX_SECRET_NTFY_SUBSCRIBER_PASSWORD_HASH": READER_HASH,
 }
+READER = ("subscriber", READER_PASSWORD)
+READS = [
+    "homelabnext-alerts",
+    "homelabnext-integrity",
+    "homelabnext-restarts",
+    "homelabnext-thermal",
+    "lab-checks",
+    "lake-maintenance",
+    "source-census",
+]
 
 # The container's uid and gid are the test's own (CI runs unprivileged, as a uid of 1000 or more,
 # which the role requires), so the role's ownership changes need no privilege.
@@ -78,10 +92,16 @@ def test_main_renders_deny_all_with_the_credentials_only_in_the_env_file(first):
     assert svc["ports"] == [GUEST + ":80:8080"]
     env = svc["environment"]
     assert env["NTFY_AUTH_DEFAULT_ACCESS"] == "deny-all"
-    assert env["NTFY_AUTH_ACCESS"] == "publisher:*:wo,publisher:hnxconf-*:rw"
-    for off in ("ENABLE_SIGNUP", "ENABLE_LOGIN", "ENABLE_RESERVATIONS", "ENABLE_METRICS",
-                "BEHIND_PROXY"):  # fmt: skip
+    # the subscriber reads its topics and has no write grant anywhere
+    assert env["NTFY_AUTH_ACCESS"].split(",") == [
+        "publisher:*:wo",
+        "publisher:hnxconf-*:rw",
+        *(f"subscriber:{t}:ro" for t in READS),
+    ]
+    for off in ("ENABLE_SIGNUP", "ENABLE_LOGIN", "ENABLE_RESERVATIONS", "ENABLE_METRICS"):
         assert env["NTFY_" + off] == "false"
+    assert env["NTFY_BEHIND_PROXY"] == "true"  # the edge fronts the public name
+    assert "NTFY_BASE_URL" not in env  # unset until the site names its public address
     assert env["NTFY_WEB_ROOT"] == "disable"
     # nothing that calls out of the guest
     assert not any(k.startswith(("NTFY_UPSTREAM", "NTFY_SMTP", "NTFY_WEB_PUSH", "NTFY_FIREBASE",
@@ -91,7 +111,9 @@ def test_main_renders_deny_all_with_the_credentials_only_in_the_env_file(first):
     secrets = (tmp_path / "app" / "secrets" / "ntfy.env").read_text()
     assert f"NTFY_AUTH_TOKENS='publisher:{TOKEN}:notify-publisher'" in secrets
     assert f"NTFY_AUTH_USERS='admin:{HASH}:admin,publisher:$2b$10$" in secrets
-    assert PASSWORD not in secrets  # the server is given the hash only
+    assert f",subscriber:{READER_HASH}:user'" in secrets
+    assert PASSWORD not in secrets and READER_PASSWORD not in secrets  # hashes only
+    assert READER_HASH not in text and READER_HASH not in r.stdout
     assert oct((tmp_path / "app" / "secrets" / "ntfy.env").stat().st_mode & 0o777) == "0o600"
     assert oct((tmp_path / "data" / "db").stat().st_mode & 0o777) == "0o700"
     # the data root's group is the container's gid by default, so the container's user (which
@@ -141,6 +163,14 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"ntfy_data_root": "/var/lib/../etc"}, {}),
         ({"ntfy_dir": "relative/dir"}, {}),
         ({"ntfy_uid": 0}, {}),
+        ({"ntfy_subscriber_user": "publisher"}, {}),
+        ({"ntfy_subscriber_hash_ref": "secret:ntfy/admin-password-hash"}, {}),
+        ({"ntfy_subscriber_topics": []}, {}),
+        ({"ntfy_subscriber_topics": ["alerts:rw"]}, {}),  # cannot smuggle a permission in
+        ({"ntfy_base_url": "http://notify.example.internal"}, {}),
+        ({"ntfy_base_url": "https://notify.example.internal/"}, {}),
+        ({}, {"HNX_SECRET_NTFY_SUBSCRIBER_PASSWORD": "short"}),
+        ({}, {"HNX_SECRET_NTFY_SUBSCRIBER_PASSWORD_HASH": "plain-password"}),
         ({}, {"HNX_SECRET_NTFY_PUBLISHER_TOKEN": "tk_short"}),
         ({}, {"HNX_SECRET_NTFY_ADMIN_PASSWORD_HASH": "plain-password"}),
         ({}, {"HNX_SECRET_NTFY_ADMIN_PASSWORD_HASH": "$2b$04$" + "f" * 53}),  # cost under 10
@@ -152,6 +182,29 @@ def test_main_refuses_bad_inputs_and_credentials(first, over, env):
     assert r.returncode != 0, r.stdout
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
     assert TOKEN not in r.stdout
+
+
+def _first_a_site_sets_its_public_address_and_its_own_subscriber_topics(tmp_path):
+    v = ntfy_vars(
+        tmp_path,
+        ntfy_base_url="https://notify.example.internal",
+        ntfy_subscriber_topics=["alerts", "site-*"],
+    )
+    return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS}
+
+
+@first_run(_first_a_site_sets_its_public_address_and_its_own_subscriber_topics)
+def test_a_site_sets_its_public_address_and_its_own_subscriber_topics(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]["ntfy"][
+        "environment"
+    ]
+    assert env["NTFY_BASE_URL"] == "https://notify.example.internal"
+    assert env["NTFY_AUTH_ACCESS"].split(",")[2:] == [
+        "subscriber:alerts:ro",
+        "subscriber:site-*:ro",
+    ]
 
 
 def _docker(tmp_path: Path, health: str = "healthy") -> dict:
@@ -171,6 +224,7 @@ def _auth_db(root: Path, minted: int = 0, unprovisioned: tuple[str, ...] = ()) -
     c.execute("CREATE TABLE user (id TEXT, user TEXT, provisioned INT)")
     c.execute("CREATE TABLE user_token (user_id TEXT, token TEXT, provisioned INT)")
     users = [("u_e", "*", 0), ("u_a", "admin", 1), ("u_p", "publisher", 1)]
+    users += [("u_s", "subscriber", 1)]
     users += [(f"u_{n}", n, 0) for n in unprovisioned]
     c.executemany("INSERT INTO user VALUES (?, ?, ?)", users)
     tokens = [("u_p", TOKEN, 1)] + [("u_p", f"tk_minted{i}", 0) for i in range(minted)]
@@ -188,10 +242,12 @@ def _health(tmp_path, srv, **env):
 
 
 def test_health_passes_against_a_deny_all_server(tmp_path):
-    with DenyAllNtfy(token=TOKEN, admin=("admin", PASSWORD)) as srv:
+    with DenyAllNtfy(token=TOKEN, admin=("admin", PASSWORD), subscriber=READER) as srv:
         r = _health(tmp_path, srv)
         kept = list(srv.messages)
+        read = list(srv.subscriber_reads)
     assert r.returncode == 0, r.stdout + r.stderr
+    assert read == ["/homelabnext-alerts/json"] and READER_PASSWORD not in r.stdout
     (m,) = kept  # the round trip published one message, on a scratch topic
     assert m["topic"].startswith("hnxconf-health-")
     assert TOKEN not in r.stdout and PASSWORD not in r.stdout
@@ -214,7 +270,7 @@ def test_health_fails_when_the_publisher_can_read_any_topic(tmp_path):
 @pytest.mark.parametrize("drift", [{"minted": 1}, {"unprovisioned": ("intruder",)}])
 def test_health_fails_on_a_token_or_account_the_environment_does_not_provision(tmp_path, drift):
     _auth_db(tmp_path / "data", **drift)
-    with DenyAllNtfy(token=TOKEN, admin=("admin", PASSWORD)) as srv:
+    with DenyAllNtfy(token=TOKEN, admin=("admin", PASSWORD), subscriber=READER) as srv:
         r = _health(tmp_path, srv)
     assert r.returncode != 0
     assert "holds only what the environment provisions" in r.stdout
@@ -225,6 +281,20 @@ def test_health_fails_when_the_admin_cannot_sign_in(tmp_path):
     with DenyAllNtfy(token=TOKEN, admin=("admin", "another-password-fake")) as srv:
         r = _health(tmp_path, srv)
     assert r.returncode != 0 and "The admin signs in" in r.stdout
+
+
+def test_health_fails_when_the_subscriber_cannot_sign_in(tmp_path):
+    with DenyAllNtfy(token=TOKEN, admin=("admin", PASSWORD)) as srv:  # no such account
+        r = _health(tmp_path, srv)
+    assert r.returncode != 0 and "The subscriber signs in" in r.stdout
+
+
+def test_health_fails_when_the_subscriber_can_publish(tmp_path):
+    with DenyAllNtfy(token=TOKEN, admin=("admin", PASSWORD), subscriber=READER) as srv:
+        srv.subscriber_can_write = True
+        r = _health(tmp_path, srv)
+    assert r.returncode != 0 and "may not publish to it (read-only)" in r.stdout
+    assert READER_PASSWORD not in r.stdout
 
 
 def _databases(root: Path) -> None:

@@ -51,6 +51,16 @@ PYTEST_ARGS := -q -m "not live and not experimental and not static and not perf"
 test:
 	$(PY) -m pytest $(PYTEST_ARGS)
 
+# LL-615 (2026-11-30): run the role suite AGAIN with every mapping input alphabetized to the form
+# inventory rendering shows the role on a real apply.  A test that passes under `make test` but
+# fails here is hiding a key-order dependency in the role it exercises (the thermal_guard pm205
+# first apply, PR #771; see tests/roles/conftest.py --hnx-sort-role-inputs and SORT_MAPPINGS in
+# rolerun.py).  `make test-role-keyorder` runs it; CI's test-role-keyorder job does too, as 8 shards
+# (SHARD=I/N passes --shard I/N; unset runs the whole suite).
+.PHONY: test-role-keyorder
+test-role-keyorder:
+	$(PY) -m pytest -q -p no:cacheprovider -n auto --dist loadfile -m "not live and not experimental and not static and not perf" --hnx-sort-role-inputs $(if $(SHARD),--shard $(SHARD)) tests/roles
+
 # The pytest rules that only read the repository (marker `static`, written on the test: the files
 # that carry it are the selection), in one run on every CPU: the precheck's share of the suite.
 .PHONY: static-tests
@@ -561,7 +571,7 @@ fix-check:
 # older than 14 days, when the plain cutoff covers it anyway).  None is open; the last two
 # (filelock and setuptools, 2026-10-24) lapsed on 2026-11-07 once the cutoff covered them.
 CONSTRAINTS_CUTOFF ?= $(shell date -u -d '14 days ago' +%Y-%m-%d 2>/dev/null)
-CONSTRAINTS_FRESH ?=
+CONSTRAINTS_FRESH ?= filelock=2026-11-23
 constraints:
 	$(if $(CONSTRAINTS_CUTOFF),,$(error CONSTRAINTS_CUTOFF is empty: GNU date -d is required (macOS: use gdate), or pass CONSTRAINTS_CUTOFF=YYYY-MM-DD))
 	uv pip compile pyproject.toml constraints/ci-tools.in --extra dev --extra test --extra lake \

@@ -468,3 +468,49 @@ def test_refused_handshakes_are_counted_and_said(pki, capsys):
         srv.server_close()
     assert srv.tls_refused == 1
     assert "1 TLS connection(s) refused so far" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- the ingest listener (A-F28)
+def _ingest_settings():
+    from homelabnext.status.agents.config import IngestSettings, Sender
+
+    return IngestSettings(senders=(Sender("cloud", "fake-ingest-token-cloud"),))
+
+
+def test_the_ingest_off_loopback_needs_tls_or_the_explicit_opt_in(pki, tmp_path):
+    from homelabnext.status.agents import ActivityStore
+    from homelabnext.status.agents.ingest import make_ingest_server
+
+    store = ActivityStore(tmp_path / "activity.db")
+    kw = {"host": ELSEWHERE, "allow_remote": True, "allowed_hosts": [HUB_HOST]}
+    with pytest.raises(ValueError, match="plain HTTP"):
+        make_ingest_server(store, _ingest_settings(), **kw)
+    with pytest.raises(ValueError, match="exclusive"):
+        make_ingest_server(store, _ingest_settings(), tls=_settings(pki), plain_http=True)
+    # TLS is the other way past the refusal: the check does not fire (the bind itself is not ours)
+    try:
+        make_ingest_server(store, _ingest_settings(), tls=_settings(pki), **kw)
+    except ValueError as exc:  # pragma: no cover - the refusal must not be the one raised
+        pytest.fail(str(exc))
+    except OSError:
+        pass  # the documentation address is not on this host: past the policy checks is enough
+
+
+def test_the_ingest_serves_tls_and_refuses_a_peer_without_a_client_certificate(pki, tmp_path):
+    from homelabnext.status.agents import ActivityStore
+    from homelabnext.status.agents.ingest import make_ingest_server
+
+    srv = make_ingest_server(
+        ActivityStore(tmp_path / "activity.db"), _ingest_settings(), tls=_settings(pki),
+        allowed_hosts=[HUB_HOST],
+    )  # fmt: skip
+    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    port = srv.server_address[1]
+    try:
+        with pytest.raises(REFUSED):
+            _get(port, pki, None, path="/ingest/agent-activity")
+        status, _ = _get(port, pki, "edge", path="/ingest/agent-activity")
+        assert status in (401, 404, 405)  # answered over TLS: the listener is the ingest's
+    finally:
+        srv.shutdown()
+        srv.server_close()

@@ -3,6 +3,9 @@
 cti_pipeline_unit_template: "hnx-{{ cti_pipeline_logical_id }}@.service"
 cti_pipeline_bin: "{{ cti_pipeline_install_dir }}/bin/hnx-cti-run"
 cti_pipeline_state_tool: "{{ cti_pipeline_install_dir }}/bin/hnx-cti-state"
+# the app's wrapper scripts call `uv run python <script>`: a job's env names this as their UV_BIN
+# (README, "Jobs"); it runs <script> from the pinned release with the release's python
+cti_pipeline_uv_shim: "{{ cti_pipeline_install_dir }}/bin/hnx-cti-uv"
 cti_pipeline_releases_dir: "{{ cti_pipeline_install_dir }}/releases"
 cti_pipeline_current: "{{ cti_pipeline_install_dir }}/current"
 cti_pipeline_release_name: "{{ cti_pipeline_artefact_sha256[:16] }}"
@@ -56,7 +59,7 @@ cti_pipeline_schema_pattern: '^[a-z][a-z0-9_]{0,62}\Z'
 # names the environment never sets: the wrapper's own, and those the systemd unit owns
 # (and where python imports from: the wrapper pins PYTHONSAFEPATH=1, so -m never imports from the
 # lane root it runs in)
-cti_pipeline_reserved_env: [PATH, HOME, XDG_CACHE_HOME, LANG, CREDENTIALS_DIRECTORY, HNX_RUN_ID, HNX_LANE, HNX_JOB,
+cti_pipeline_reserved_env: [PATH, HOME, XDG_CACHE_HOME, LANG, CREDENTIALS_DIRECTORY, HNX_RUN_ID, HNX_LANE, HNX_JOB, HNX_CTI_APP,
                             PYTHONSAFEPATH, PYTHONPATH, PYTHONHOME, PYTHONUSERBASE, PYTHONSTARTUP, PYTHONINSPECT,
                             PYTHONPLATLIBDIR]
 # never one of the app's packages (cti_pipeline_shadow_modules): besides the interpreter's own

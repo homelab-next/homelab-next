@@ -96,6 +96,7 @@ Built-in mappers for sources this repository has:
 | `job-last-run` | a directory of last-run records (`poll-file`, below), or one record, or a list of them | one per job and host, `<job id>@<host>`: fail when the run failed, warn when the next one is overdue |
 | `table-snapshot-age` | a lake catalog's REST `LoadTableResult` for one table (`poll-http-json`; registry 2.12) | one item (`mapping.item`): the age of the newest snapshot against `warn_after_s` and `fail_after_s`; no snapshot is warn |
 | `backup-snapshot-age` | a backup server datastore's snapshot list, `GET /api2/json/admin/datastore/<store>/snapshots` (`poll-http-json`; registry 2.12) | one per backup group, `<type>/<id>`: the newest snapshot's age against the same limits; a failed verification is fail; an empty datastore is fail |
+| `drill-records` | the role `restore_drill` records file (`drills.json`; [ADR-0042](adr/0042-restores-are-tested-and-the-lab-can-cold-start.md); `poll-file`) | one per guest (`<guest id>`) and per exported application (`export:<app>`): the age of the last verified drill against two limits (warn/fail, default 30 d / 90 d). A record whose `last_failure` is newer than `last_verified`, or one that never verified and carries a failure, is fail; a record that never verified and has no failure is unknown, so an empty file does not read green |
 
 ### Scheduled jobs: last-run records (`job-last-run`, registry 2.6)
 
@@ -517,7 +518,7 @@ Each source reports the sessions it fed: an errored session is a `fail` item, a 
 counts. `hnx status collect --agents examples/status/agents.yml` runs them.
 
 **Push ingest** (`hnx status ingest --agents FILE [--bind ... --allow-remote --allowed-host
-NAME]`, default port 8098, loopback by default): `POST /ingest/agent-activity` with
+NAME] [--tls-cert F --tls-key F --client-ca F [--client-name N ...] | --plain-http]`, default port 8098, loopback by default; off loopback it refuses to serve unless it serves TLS with client certificates (as `serve` does) or `--plain-http` names the plaintext choice): `POST /ingest/agent-activity` with
 `Authorization: Bearer <token>` and a JSON body `{"summary": [...], "detail": [...]}`. Answers:
 403 foreign Host/Origin, 404 other path, 405 other method, 401 no or unknown token, 429 over the
 sender's `rate_per_min`, 411 no length, 413 over `max_body_bytes` or `max_events`, 415 not JSON,
@@ -566,8 +567,11 @@ the screener is not importable. In `~/.claude/settings.json` (or a project's
 ```
 
 The token comes from `HNX_STATUS_INGEST_TOKEN` (`--token-env` names another variable). The hook
-sends it only to an `https://` URL (plain `http://` only to a loopback address) and follows no
-redirect, so a misconfigured hub or anything on the path cannot collect it. On the
+sends it only to an `https://` URL (plain `http://` only with `--allow-loopback-http`, and then only to a
+literal loopback address: any local user can bind a loopback port the hub is not on) and follows no
+redirect, so a misconfigured hub or anything on the path cannot collect it. The detail is redacted by
+the shared screener on the client, whole field first and only then cut, before a `--post` or `--spool`;
+without the screener no detail is sent. On the
 hub's own host use `--spool build/status/agent-spool` instead of `--post`. `--surface` overrides
 the local/cloud guess (`CLAUDE_CODE_REMOTE=true` reads as cloud); `--runtime codex` reports a
 CLI with the same hook shape; `--no-detail` never sends the private tier.
@@ -1059,7 +1063,29 @@ other header needs its own strip.
 With an `approvals:` block in `agents.yml` (it needs `private:`), `hnx status serve --agents FILE`
 adds `/approvals`: the broker requests awaiting an approver (action, actor, target, params,
 created, digest, age) and the last 20 approvals and denials, with an approve/deny form on each
-request. `?request=ID` shows one request (the broker's notification links there). Its menu
+request. `?request=ID` shows one request (the broker's notification links there). The page is laid out as the
+old approvals board: an amber "Needs your approval" panel with a count, a risk-coloured edge and
+badge per request (from the request's own `risk`/`severity`), a kind badge (the note `type`, else
+the action), summary, age, agent, and expandable details with the safely rendered Markdown. The
+query string drives `risk=`, `kind=`, `agent=`, `state=pending|approved`, `sort=queue|oldest|newest|risk`,
+`open=all` and `refresh=15|30|60` (opt-in meta refresh). **Nothing needs the Back button.** A card
+opens and closes with its native `<details>`; Approve, Deny and *Approve with changes* are plain forms
+and the filter and sort chips are plain links, so the page works with scripting off, where a decision
+answers `303` back to `/approvals?flash=...` (one sentence says what happened) instead of a result
+page. The page's one small inline script (allowed by its hash in the CSP, with `connect-src
+'self'`) only makes those in place: a decision is posted with `fetch` and the card shows its new
+state (no buttons, the "Needs your approval" count down, a row in Recent decisions), and a chip
+fetches the board and swaps it with `history.replaceState`, so no history entry is added. A card
+that cannot be decided says why in words (`Approved by sso:alice 2m ago - waiting for the bridge to
+apply it.`, `Approved with changes by ...`, `Waiting for an approver. You can read this request but
+not decide it.`; `?request=ID` of a request that has left the queue says `Applied` or `Denied`),
+never a disabled row of buttons. A request is approved or denied as filed, with an optional note, or
+**approved with changes**: a card whose proposal has text carries an *Edit before approving* box (a
+`<textarea>` of the proposal body, never the bridge's header block, and a note) whose form posts
+`decision=modify` with `modified_text` and `modified_param`; the hub sends the text and its sha256
+to the broker, which binds the approval to the request digest **and** that sha256
+([broker](broker.md#approval-with-changes)). Bulk approve is not offered (the
+broker has no edit-then-approve and decides one digest at a time). Its menu
 entry is `panel: approvals` in `group: private` (views 1.4): it is listed only when `approvals:`
 is configured, only to a request through the front door in a viewer group, never on the
 static page or in the served `status.json`. A person in only an approver group sees no private
@@ -1120,16 +1146,23 @@ order: `403` the front door or the approver groups fail; `403` a foreign `Host`/
 console's DNS-rebinding guard), an `Origin` (else `Referer`) that is not `public_origin` (scheme,
 host and port; without it, not the `Host`'s host and port), or a `Sec-Fetch-Site` other than
 `same-origin`; `415` not `application/x-www-form-urlencoded`; `411` no length; `413` over
-8 KiB; `400` a field other than `request_id`, `digest`, `decision` (approve, deny), `token` and
-`note` (at most 500 characters: the approval schema's `note.maxLength`), a repeated or malformed one; `403` a CSRF token that is not the
+`MAX_FORM_BYTES` (8 KiB plus six times the 64 KiB text limit: a browser's percent-encoded newline is
+six bytes); `400` a field other than `request_id`, `digest`, `decision` (approve, deny, modify), `token`,
+`note` (at most 500 characters: the approval schema's `note.maxLength`) and, with `modify` only,
+`modified_text` (non-empty UTF-8, at most 65536 bytes, no control character but newline and tab;
+line ends become `\n`; it must differ from the proposal) and `modified_param` (which must be this
+request's own proposal text param), a repeated or malformed one; `403` a CSRF token that is not the
 HMAC (under the `csrf_key` above, else a key drawn when the hub starts) of its issue time, the
 request id, the digest shown and this approver, or older than 30 minutes; `409` the broker's current digest for the request is
 not the one in the form (**the person approves exactly what they saw**) or the request no longer
-awaits approval; `403` a broker refusal (with its reason); `502` the broker is unreachable; `200`
-done. Re-submitting a decision the same person already made answers `200` "already" and files
-nothing. Every attempt, refused or not, is a line in the access log (`view: approve | deny |
-decide`, `request`, `outcome`, `reason`), shown on `/private/access-log`. The page has no script;
-its CSP is the hub's with `form-action 'self'`, and it is served with `Referrer-Policy:
+awaits approval; `403` a broker refusal (with its reason); `502` the broker is unreachable; done:
+`200` JSON (`ok`, `outcome`, `message`, `state_html`, `recent_html`) to a request that asks for
+`Accept: application/json` (the page's script), else `303` to `/approvals?flash=WORD.REQUEST_ID`.
+Re-submitting a decision the same person already made is "already" (`outcome: already-approved |
+already-denied`) and files nothing. Every attempt, refused or not, is a line in the access log (`view: approve | deny |
+decide | modify`, `request`, `outcome`, `reason`), shown on `/private/access-log`. The page's CSP is
+the hub's with `form-action 'self'`, `script-src` its one script's hash and `connect-src 'self'`
+(no `unsafe-inline`), and it is served with `Referrer-Policy:
 same-origin` (the rest of the hub sends `no-referrer`, under which a browser posts the form with
 `Origin: null`, which is refused). "Already" means the decision still stands: a request whose
 approval expired shows its form again, and one whose approval was consumed (it ran) is no longer
@@ -1477,3 +1510,20 @@ fixtures only.
   (2026-11-06) the hub reads `X-Auth-Request-Preferred-Username` and takes the old value with a
   warning only; the next schema version should say the key is ignored and name the username
   header, so the description stops telling an overlay author to set a value that is not obeyed.
+
+**A credentialed poll over plain http: the opt-ins and the real path.**
+
+A credentialed `poll-http-json`/product source over plain http to a non-loopback host is refused
+(F15). Three ways to deal with it, best first:
+
+1. **An https endpoint.** Point the polled capability at the edge's https name: role variable
+   `status_hub_endpoints: {<capability>: https://<public hostname>:443}` (the collector's
+   `HNX_ENDPOINT_<CAPABILITY>`), with the CA that signed the edge's certificate trusted by the
+   collector: `status_hub_extra_ca_refs` (added to the generated bundle, hub TLS on) or
+   `status_hub_collector_ca_file` (a host path used as the collector's `SSL_CERT_FILE` instead, e.g.
+   the system store for a public CA).
+2. **The row's own opt-in.** `mapping.allow_plaintext: true` on a source of a row the site owns
+   (accepted on the builtins, the product kinds and declarative mappings).
+3. **The site's opt-in for a row it cannot edit** (a module-contributed source): the hub's
+   `status_hub_plaintext_sources: [<source id>, ...]`, one `hnx status collect
+   --allow-plaintext-source <id>` each; an unknown id is refused.

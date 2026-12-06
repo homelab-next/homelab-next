@@ -102,7 +102,10 @@ def overlay(tmp: Path, grant: bool = True) -> Path:
         "incumbents": incumbents,
     }  # fmt: skip
     if grant:
-        sel["grants"] = {"egress": {"context": {"server": ["internet"]}}}
+        sel["grants"] = {
+            "egress": {"context": {"server": ["internet"]}},
+            "public_routes": {"context": ["context"]},
+        }
     (lab / "modules.yml").write_text(_dump(sel))
     return tmp
 
@@ -146,7 +149,7 @@ def test_the_manifest_declares_the_slot_its_secrets_its_egress_and_no_data():
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["context"]
     assert row["auth"] == "own" and row["port"] == DEFAULTS["context_port"] == 8094
     assert row["health"]["path"] == "/ready"
-    assert "public_hostname" not in row and "version" not in row
+    assert row["public_hostname"].endswith(".example.internal") and "version" not in row
     target = ld.load_yaml(MODULE / "conformance" / "target.yml")["capabilities"]["context"]
     assert target["adapter"] == slot["adapter"] and target["features"] == slot["features"]
 
@@ -222,3 +225,17 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_sites_own_public_name_is_accepted_and_an_ungranted_route_is_refused(tmp_path, capsys):
+    ov = overlay(tmp_path)
+    reg = ld.load_yaml(ov / "lab" / "services.yml")
+    reg["services"]["context-instance"]["public_hostname"] = "site-name.example.org"
+    (ov / "lab" / "services.yml").write_text(_dump(reg))
+    code, out = _check(ov, capsys)
+    assert code == 0, out  # the site's value replaces the example, as for the media module
+    sel = ld.load_yaml(ov / "lab" / "modules.yml")
+    del sel["grants"]["public_routes"]
+    (ov / "lab" / "modules.yml").write_text(_dump(sel))
+    code, out = _check(ov, capsys)
+    assert code == 1 and "public_routes" in out, out

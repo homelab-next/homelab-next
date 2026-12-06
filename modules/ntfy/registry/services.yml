@@ -4,8 +4,11 @@
 # host is the module's host role, which the site places on a guest. The lab registry
 # (lab/services.yml) must carry it exactly as bound (hnx modules check, docs/modules/registry-rows.md):
 # the instance's name, the placed guest's name as host, the product's version, and at most the
-# lab's own standing, backup_job and scope beside it. Internal only: no public_hostname and no
-# public route; the clients authenticate with their own token (auth: own).
+# lab's own standing, backup_job and scope beside it. Public through the edge, so a phone's ntfy
+# app reaches it from anywhere: public_hostname is declared with an example value and is the SITE's
+# to fill (with grants.public_routes). auth: own - ntfy's accounts are the authentication (the app
+# cannot do a browser sign-in, so no forward auth). Publishers inside the lab keep using the
+# capability alias on port 80.
 services:
   notify:
     capability: notify
@@ -17,5 +20,6 @@ services:
     owner: operator
     tls: none
     auth: own
+    public_hostname: notify.example.internal
     tags: [notify]
-    description: ntfy, deny-all; clients publish with the publisher token. No public route, no web app, no egress.
+    description: ntfy, deny-all; publishers use the publisher token, a phone signs in with the read-only subscriber account. Public through the edge with its own accounts. No web app, no egress.

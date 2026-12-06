@@ -13,7 +13,7 @@ this module **deploys** it, it does not define it.
 | Product | StackStorm 3.9.0, the official container images (`st2api`, `st2auth`, `st2stream`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2timersengine`, `st2garbagecollector`, `st2web`), MongoDB 4.4.30, RabbitMQ 3.12.14, Redis 7.2.16 |
 | Why containers | StackStorm 3.9 packages target Ubuntu 22.04 and Rocky 9; the lab's base is Debian 13 |
 | Runs as | `compose_app`, every container in the module's role slice (`cgroup_parent`), no capability but `st2web`'s four (nginx starts as root), `no-new-privileges`, every image pinned by tag **and** digest |
-| Row | `automation` (`impl: stackstorm`), http, port 9101, `auth: own`, **no public route** |
+| Row | `automation` (`impl: stackstorm`), http, port 9101, `auth: own`, an example `public_hostname` (no route unless the site grants `grants.public_routes`) |
 | Status | the hub's existing `poll-stackstorm` reader (`status_sources` on the row; fixture `tests/status/fixtures/stackstorm-executions.json`), and `stackstorm-shadow` (built-in `automation-shadow`, schema 2.14): the shadow evidence per rule over 7 days, for promotion reviews |
 | Shadow first | every rule ships **disabled** and every pack rule is in **shadow mode** (it records the broker request it would make and sends nothing) |
 
@@ -77,7 +77,7 @@ hashes from the package index's JSON API, and regenerate `roles/stackstorm/files
    cutover) carries the `base` baseline, **docker_engine applied first**, and the `hnx_runtime` role
    when the bridge is on (`stackstorm_hnx_cli`).
 2. **Registry row** (`lab/services.yml`) exactly as bound: `host` = the guest, `version: 3.9.0`; the
-   overlay copy may add `standing`, `backup_job`, `scope` only. No `public_hostname`, no public route
+   overlay copy may add `standing`, `backup_job`, `scope` only. The example `public_hostname` is replaced by the site's; no route without the grant
    (the manifest has none; adding one is refused).
 3. **Grants**: `egress.stackstorm.server: [internet]` (the interpreter's download and the package
    index, once per version; a run of the pack reaches nothing but the broker's socket).
@@ -106,13 +106,13 @@ hashes from the package index's JSON API, and regenerate `roles/stackstorm/files
    guest's egress for the interpreter and index (the grant above); SSH from the guest to the broker
    host's port. Nothing else on the guest listens.
 
-   **Deploy gate, not advice: the restriction of 9101 must be in force before the first
-   `install.yml`.** The port is plain HTTP (`tls: none`) and `/auth/tokens` takes the admin
-   password and returns tokens in the clear, so anything that can reach 9101 can sniff or replay
-   them. The module cannot check a firewall rule; the operator confirms it (a connection to 9101
-   from a host that is not allowed is refused or times out) before deploying, and signs in to
-   StackStorm only from the guest itself or through the tailnet, never across the LAN. An `st2web`
-   TLS front is a later change; until then this is the written exception.
+   **The front is plain HTTP and is never on a LAN address.** `/auth/tokens` takes the admin password and
+   returns tokens in the clear, so `stackstorm_bind` defaults to loopback and `validate` refuses a
+   plain LAN address (`hnx_edge_bind_problem`): the edge, which serves the TLS, forwards to it, on the
+   loopback when it runs on this guest or on an address listed in `stackstorm_edge_link_addresses` (an
+   overlay address of this guest). The site's own row adds the edge route (a `public_hostname`, `grants.public_routes`,
+   `auth: own`); the status hub and the operator use `https://<public hostname>`. The module
+   still cannot check a firewall rule, so the guest admits the edge only.
 
    On the **broker host**: a **dedicated account** for the forward (`stackstorm_broker_ssh_user`),
    used for nothing else, a member of no group that can reach another socket (never `docker`, never
@@ -135,7 +135,7 @@ hashes from the package index's JSON API, and regenerate `roles/stackstorm/files
    | Secret | How to make it |
    |---|---|
    | `stackstorm/admin-password` | 16-128 of `A-Za-z0-9._~-`: `openssl rand -base64 24 \| tr '+/' '._' \| tr -d '='` |
-   | `stackstorm/mongo-root-password`, `stackstorm/mongo-password`, `stackstorm/rabbitmq-password` | 24-128 of the same set (they go into URLs and `st2.user.conf`): `openssl rand -hex 24` |
+   | `stackstorm/mongo-root-password`, `stackstorm/mongo-password`, `stackstorm/rabbitmq-password`, `stackstorm/redis-password` | 24-128 of the same set (they go into URLs and `st2.user.conf`): `openssl rand -hex 24`. The redis one is seeded create-only by `hnx secrets seed` (rule `stackstorm/redis-password`, kind hex) |
    | `stackstorm/datastore-key` | the JSON `st2-generate-symmetric-crypto-key --key-path <file>` writes (run it from any `st2api` container); store the file's content |
    | `stackstorm/kv-key` | 32-128 of the same set: `openssl rand -hex 32` (the runtime names its own state entries with it; it is also the one datastore key `stanley` may view) |
    | `stackstorm/webhook-key`, `stackstorm/status-token` | 32-128 of the same set: `openssl rand -hex 32`. **You choose these; the role registers them** (by StackStorm's hash, for `st2bridge` and `st2status`), so there is no `st2 apikey create` step |

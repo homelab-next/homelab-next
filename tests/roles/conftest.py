@@ -12,6 +12,22 @@ if str(ROOT) not in sys.path:
 from rolerun import prefetch_first_runs, workers
 
 
+def pytest_addoption(parser):
+    # LL-615: re-run the role suite with every ``extra_vars`` mapping sorted alphabetically
+    # (what inventory rendering shows the role on a real apply).  A test that fails only with
+    # the flag set is relying on its own dict insertion order and is hiding a key-order
+    # dependency in the role it exercises.  CI's ``test-role-keyorder`` job runs it.
+    parser.addoption(
+        "--hnx-sort-role-inputs",
+        action="store_true",
+        default=False,
+        help=(
+            "LL-615: feed every role test the inventory-rendered form of its mapping inputs "
+            "(sort extra_vars keys recursively); also HNX_SORT_ROLE_INPUTS=1"
+        ),
+    )
+
+
 def pytest_configure(config):
     import rolerun
 
@@ -22,6 +38,9 @@ def pytest_configure(config):
         workers()
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from None
+    # LL-615: the option sets it; the env var already did when rolerun was imported
+    if config.getoption("--hnx-sort-role-inputs"):
+        rolerun.SORT_MAPPINGS = True
 
 
 @pytest.fixture

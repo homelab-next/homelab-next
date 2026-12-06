@@ -57,7 +57,12 @@ record never reads the wall clock itself.
 What `hnx swap record FILE --verify` checks (it also re-hashes the evidence files):
 
 * Each transition carries the hash of the previous one and a `state` digest of the steps, route,
-  status, rollback and closure as they were when it was written; the hash covers both.
+  status, rollback and closure as they were when it was written; the hash covers both. From
+  `record_version` 2.0 (what `hnx swap start` writes) the digest also covers the plan (soak and
+  rollback windows, parity and divergence limits), the service row the flip rewrites, the
+  capability, both adapters (the decommission scan's name), the swap id and the creation time, so
+  editing them is reported, and on a keyed chain cannot be hidden without the key. A 1.0 record
+  keeps its old digest and verifies exactly as before.
 * The steps agree with the log: one `step-passed` transition per passed step, in order, at the
   step's `finished_at`, naming that step's evidence; a failed step has its `gate-failed`
   transition; `closed` and `rolled_back` have theirs; the last `state` matches the file. Marking a

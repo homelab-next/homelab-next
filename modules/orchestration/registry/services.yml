@@ -3,10 +3,13 @@
 # renamed to the instance the site selects; version is product.version (never repeated here), and
 # host is the module's host role, which the site places on a guest. The lab registry
 # (lab/services.yml) must carry it exactly as bound (hnx modules check, docs/modules/registry-rows.md).
-# Internal only: no public_hostname and no public route. The API is bearer-token authenticated per
+# Internal until the site grants the route (an example public_hostname is declared below). The controller binds loopback (plain HTTP;
+# role validation refuses a LAN address) and the SITE's own row adds the edge route (a public_hostname,
+# grants.public_routes, auth: own); callers use https://<public_hostname>. The API is bearer-token authenticated per
 # caller (auth: own); /metrics is scraped with the metrics caller's token (metrics.auth), and the
 # status hub polls GET /admin/queue-summary with the read caller's (a status source the site adds
 # to its copy of the row, with the site's own secret name).
+# public_hostname is an example (the site's value replaces it, as for the media module); the edge route exists only when the site grants it (grants.public_routes), otherwise the row stays internal.
 services:
   orchestration:
     capability: orchestration
@@ -21,5 +24,6 @@ services:
     owner: operator
     tls: none
     auth: own
+    public_hostname: orchestration.example.internal
     tags: [compute, agents]
-    description: The orchestration controller; agent jobs arrive through the broker's agent.job.submit. No public route.
+    description: The orchestration controller; agent jobs arrive through the broker's agent.job.submit. Internal unless the site grants the edge route.

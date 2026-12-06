@@ -77,6 +77,18 @@ func (u tokenUsage) total() int {
 // model (400), key scope (403), TLP (403), key then role limit (429), routing. Every decision
 // past the 400 step writes one usage record (ADR-0038 d6).
 func (s *Server) modelCall(w http.ResponseWriter, r *http.Request, c *caller, kind string) {
+	// the request body's memory is taken from the shared budget before it is read, and given back
+	// when the call ends: a body is held for the whole call, and 256 callers at the body cap
+	// would otherwise hold more than the container has
+	want := r.ContentLength
+	if want < 0 || want > MaxBodyBytes {
+		want = MaxBodyBytes
+	}
+	if want *= bodyMemFactor; !s.bodies.take(c.alias(), want) {
+		errBodiesOverloaded.write(w)
+		return
+	}
+	defer s.bodies.give(c.alias(), want)
 	cl, apiErr := s.parseCall(w, r, c, kind)
 	if apiErr != nil {
 		apiErr.write(w)
@@ -261,19 +273,104 @@ func (cl *call) urlPart() string {
 			found = k
 			break
 		}
-		var v any
-		if json.Unmarshal(cl.body[k], &v) != nil {
-			continue
-		}
+		raw := cl.body[k]
 		if k == "tools" || k == "functions" {
-			v = withoutToolSchemas(v)
+			// the schema exemption needs the tree, so this one is decoded (bounded)
+			found = toolsURLPart(raw)
+		} else {
+			found = streamURLPart(raw)
 		}
-		if found = findURLPart(v); found != "" {
+		if found != "" {
 			break
 		}
 	}
 	cl.urlParts = &found
 	return found
+}
+
+// maxToolsDecodeBytes bounds the tools / functions value that is decoded into a tree (every other
+// field is scanned as a stream). A larger one is treated as carrying a URL: only a local backend
+// asks, and refusing is the safe answer to a request the gateway will not fully read.
+const maxToolsDecodeBytes = 1 << 20
+
+// maxScanDepth bounds the nesting streamURLPart follows; a deeper value is treated as carrying a URL.
+const maxScanDepth = 256
+
+// toolsURLPart is the URL scan of a tools / functions value. A value that does not decode, or is
+// too large to, fails closed (a URL is assumed), never open.
+func toolsURLPart(raw json.RawMessage) string {
+	if len(raw) > maxToolsDecodeBytes {
+		return "(undecodable)"
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return "(undecodable)"
+	}
+	return findURLPart(withoutToolSchemas(v))
+}
+
+// streamURLPart scans one top-level value token by token, without building a tree: it returns the
+// first key named url or *_url, or part type image_url, audio_url or video_url, at any depth. A
+// value that does not read as JSON, or nests deeper than maxScanDepth, fails closed.
+func streamURLPart(raw json.RawMessage) string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil {
+		return "(undecodable)"
+	}
+	found, err := scanTokens(dec, tok, 0)
+	if err != nil {
+		return "(undecodable)"
+	}
+	return found
+}
+
+func scanTokens(dec *json.Decoder, tok json.Token, depth int) (string, error) {
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return "", nil
+	}
+	if depth >= maxScanDepth {
+		return "(too deep)", nil
+	}
+	if d == '[' {
+		for dec.More() {
+			t, err := dec.Token()
+			if err != nil {
+				return "", err
+			}
+			if f, err := scanTokens(dec, t, depth+1); f != "" || err != nil {
+				return f, err
+			}
+		}
+		_, err := dec.Token()
+		return "", err
+	}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return "", err
+		}
+		k, _ := kt.(string)
+		if k == "url" || strings.HasSuffix(k, "_url") {
+			return k, nil
+		}
+		t, err := dec.Token()
+		if err != nil {
+			return "", err
+		}
+		if s, isStr := t.(string); isStr && k == "type" && urlPartTypes[s] {
+			return s, nil
+		}
+		if f, err := scanTokens(dec, t, depth+1); f != "" || err != nil {
+			return f, err
+		}
+	}
+	_, err := dec.Token()
+	return "", err
 }
 
 // withoutToolSchemas returns the tools / functions list with each tool's JSON Schema

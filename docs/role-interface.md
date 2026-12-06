@@ -58,7 +58,7 @@ A hook that cannot be implemented yet still exists and says so explicitly
   `dpkg_selections` module, and a role variable named `*_package`/`*_packages` (a list of specs,
   or of mappings whose `name` is one). Any other value there (`nas.example.internal`), and a spec's
   version, is still scanned.
-* Container images are pinned by tag and `sha256` digest, never `:latest` (RL009).
+* Container images are pinned by tag and `sha256` digest, never `:latest` (RL009). The one exception is an image that is DATA its upstream republishes and prunes (a vulnerability feed): a trailing `# rl009-floating: <reason>` on its line waives the digest, never the tag.
   `compose_app` goes further: see section 6.
 * A task that uses a secret-looking variable carries `no_log: true` (RL011). No
   `shell` or `raw`, and no `command` given a templated free-form string: use `argv`
@@ -325,7 +325,9 @@ by default: without `user:` a unit runs as `DynamicUser=yes`, `user: root` needs
 `RestrictSUIDSGID`, `RestrictNamespaces` and an empty `CapabilityBoundingSet`
 (`fleet_units.HARDENING`). `read_write_paths:` lists what the job may write under
 `ProtectSystem=strict`; `hardening_opt_out: [Directive, ...]` drops named directives for one
-unit, and shows up in review as exactly that.
+unit, and shows up in review as exactly that. `success_exit_status: [N, ...]` (1 to 255) renders
+`SuccessExitStatus=`: for a job whose non-zero exit means "ran, and found something" that it
+reports itself, never for an exit that means it could not run.
 
 ### Every role timer reports its runs
 

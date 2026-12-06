@@ -5,9 +5,9 @@
 #   kind: job
 #   purpose: Commit the log pipeline's staged OCSF batches to the fresh tables of the soc lake namespace, one writer per table, commit then checkpoint, refusing any namespace but soc and any event without its pipeline TLP label.
 #   owner: platform
-#   trigger: [timer:lake_writer/lake-writer, role:lake_writer]
-#   inputs: "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python"
-#   outputs: rows committed through LakeClient.write_batch; per table a checkpoint and a last-run record under the state directory; staged objects deleted once committed; refused rows under <prefix><table>/_rejected/ in the staging bucket; one JSON line per table on stdout
+#   trigger: [timer:lake_writer/lake-writer, timer:lake_writer/lake-writer-health, role:lake_writer]
+#   inputs: "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] | verify-metadata | export-metrics --out FILE [--owner USER]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python"
+#   outputs: rows committed through LakeClient.write_batch; export-metrics writes node-exporter textfile metrics (staged backlog, oldest pending age and its limit, metadata integrity) atomically; per table a checkpoint and a last-run record under the state directory; staged objects deleted once committed; refused rows under <prefix><table>/_rejected/ in the staging bucket; one JSON line per table on stdout
 #   installs_to: /usr/local/libexec/homelabnext/hnx-lake-writer
 #   exit:
 #     "0": every table committed (or had nothing new), or the check passed
@@ -59,6 +59,10 @@ import hashlib
 import io
 import json
 import os
+import re
+import shutil
+import signal
+import socket
 import sys
 import time
 from datetime import UTC, datetime
@@ -76,7 +80,7 @@ from homelabnext.lake.errors import (
 from homelabnext.lake.rows import row_from_event
 from homelabnext.lake.tables import load_schemas
 from homelabnext.lake.validate import normalize_rows
-from homelabnext.state import StateStore
+from homelabnext.state import StateError, StateStore
 from homelabnext.state.store import StateLockBusy, file_lock
 
 #: the one namespace this writer writes
@@ -255,10 +259,81 @@ def rejected_keys(store, bucket, prefix, table):
     return list_keys(store, bucket, f"{prefix}{table}/{REJECTED}/")
 
 
+class RuntimeTooOld(Exception):
+    """The homelab-next runtime release predates what this script needs (a read-only StateStore)."""
+
+
+#: the state tree is group-readable by the module's group (the health unit joins it as a supplementary
+#: group, with no capability): the table directory 0750, the last-run record 0640. Nothing else is opened up.
+STATE_DIR_MODE = 0o750
+LAST_RUN_MODE = 0o640
+
+
 def last_run(state_dir, table):
-    """The table's last-run record, or None; reads only, and creates nothing."""
+    """The table's last-run record, or None; reads only: no lock sidecar, no directory, no
+    quarantine (the health unit has read access to the state and nothing else)."""
     path = Path(state_dir) / table / "last-run.json"
-    return StateStore(path).get("last") if path.is_file() else None
+    # no is_file() pre-check: it answers False on ANY stat error, so an EACCES on a still-0700 table
+    # directory would read as "never ran". Only a missing file is None; every other OSError propagates
+    # (the caller records the table as unreadable).
+    try:
+        store = StateStore(path, read_only=True)
+    except TypeError as exc:  # an older runtime release: no read_only mode
+        raise RuntimeTooOld(
+            f"runtime too old: StateStore has no read_only mode ({_cut(str(exc), 120)}); "
+            "apply the runtime release before the module"
+        ) from exc
+    try:
+        return store.get("last")
+    except FileNotFoundError:
+        return None
+
+
+#: the write hour the log pipeline puts in every staged key (:data:`STAGING_LAYOUT`)
+_STAGED_HOUR = re.compile(r"/dt=(\d{4})-(\d{2})-(\d{2})/hour=(\d{2})/")
+#: a table's staged backlog may wait this long before it is a finding (6 h), unless the table says otherwise
+DEFAULT_MAX_OLDEST_AGE_S = 6 * 3600
+#: the query service's own default ``query.max-length``: a larger writer cap needs the site's acknowledgement
+ENGINE_DEFAULT_QUERY_LENGTH = 1_000_000
+
+
+def staged_hour(key):
+    """The UTC hour a staged key says it was written in (the start of that hour), or None for a key
+    that does not follow :data:`STAGING_LAYOUT`."""
+    m = _STAGED_HOUR.search(key)
+    if not m:
+        return None
+    try:
+        y, mo, d, h = (int(x) for x in m.groups())
+        return datetime(y, mo, d, h, tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def oldest_pending(keys, now):
+    """``(age_s, unparsed)``: the age in seconds of the oldest staged object (from the hour in its
+    key, so up to an hour OVER its real age: it never hides a stall) or None when nothing is
+    pending, and how many pending keys carry no write hour (their age cannot be judged)."""
+    ages, unparsed = [], 0
+    for k in keys:
+        when = staged_hour(k)
+        if when is None:
+            unparsed += 1
+        else:
+            ages.append(max(0, int((now - when).total_seconds())))
+    return (max(ages) if ages else None), unparsed
+
+
+def parse_age_limits(text):
+    """``"raw_archive=3600,dns_activity=7200"`` as a dict of table -> seconds (a bad entry is a
+    refusal: a limit that silently did not apply is a limit nobody has)."""
+    out = {}
+    for part in (p.strip() for p in (text or "").split(",") if p.strip()):
+        name, sep, value = part.partition("=")
+        if not sep or not name.strip() or not value.strip().isdigit():
+            raise Refused(f"HNX_LW_MAX_OLDEST_AGE_OVERRIDES: {part!r} is not <table>=<seconds>")
+        out[name.strip()] = int(value)
+    return out
 
 
 # ----------------------------------------------------------------------------- the writer
@@ -283,6 +358,9 @@ class Writer:
         snapshot_keep=0,
         snapshot_max_age_hours=0,
         sleep=time.sleep,
+        max_run_s=0,
+        record_every=0,
+        monotonic=time.monotonic,
         before_checkpoint=None,
         before_delete=None,
         clock=lambda: datetime.now(UTC),
@@ -300,6 +378,12 @@ class Writer:
         self.max_commit_rows = max_commit_rows
         self.snapshot_keep, self.snapshot_max_age_hours = snapshot_keep, snapshot_max_age_hours
         self._sleep, self._clock = sleep, clock
+        # per-run safety: stop starting objects after ``max_run_s`` seconds (0: no budget), record the
+        # run's progress every ``record_every`` committed objects (0: only at the end), and stop at the
+        # next object boundary once :meth:`stop` was called (SIGTERM)
+        self.max_run_s, self.record_every = max_run_s, record_every
+        self._monotonic = monotonic
+        self._stop = None
         self._before_delete = before_delete
         self.checkpoint = Checkpoint(self.dir / "checkpoint.json")
         self.ingestor = Ingestor(
@@ -309,7 +393,37 @@ class Writer:
             source=self.source,
             before_checkpoint=before_checkpoint,
         )
-        self.record = StateStore(self.dir / "last-run.json")
+        # a NEW record is created group-readable from the start (no 0600 window for the health export)
+        self.record = StateStore(self.dir / "last-run.json", new_file_mode=LAST_RUN_MODE)
+
+    def stop(self, reason="signal"):
+        """Ask the run to end at the next object boundary (what the service's SIGTERM does): the
+        object in flight is finished and committed, none is started, and the run is recorded."""
+        self._stop = reason
+
+    def _stop_reason(self, started):
+        if self._stop:
+            return self._stop
+        if self.max_run_s and self._monotonic() - started >= self.max_run_s:
+            return "time-budget"
+        return None
+
+    def _progress(self, res, mark):
+        """Record the run so far (every ``record_every`` committed objects) as a partial last run: a
+        run killed by the unit's timeout still leaves a record whose ``at`` is its latest progress,
+        so the health export sees the table moving. The final record of a run replaces it.
+        ``ok`` here means *no error so far*; a partial record is never a finished run, so the health
+        export reports ``last_run_ok`` 0 and ``last_run_partial`` 1 for it."""
+        if not self.record_every or res["batches"] - mark[0] < self.record_every:
+            return
+        mark[0] = res["batches"]
+        snap = dict(res, partial=True, at=self._clock().strftime("%Y-%m-%dT%H:%M:%SZ"))
+        snap["ok"] = res["error"] is None
+        self._ensure_dir()
+        self.record.put("last", snap)
+        os.chmod(
+            self.dir / "last-run.json", LAST_RUN_MODE
+        )  # a partial record is group-readable too
 
     def pending(self):
         return pending_keys(self.store, self.bucket, self.prefix, self.table)
@@ -371,6 +485,7 @@ class Writer:
             res["rows_written"] += out.rows_written
             res["rows_skipped"] += out.rows_skipped
             res["replayed"] += 1 if out.replayed else 0
+            res["counts_exact"] = res["counts_exact"] and getattr(out, "counts_exact", True)
             res["commits"] += 1
         for key in keys:
             if self._before_delete is not None:
@@ -420,14 +535,21 @@ class Writer:
             "snapshots": None,
             "failed": [],
             "error": None,
+            "stopped": None,
+            "counts_exact": True,
         }
+        started, mark = self._monotonic(), [0]
         try:
             self.ingestor.start()  # a crash window: the lake is ahead of the checkpoint
             keys = self.pending()
             if self.max_batches:
                 keys = keys[: self.max_batches]
-            group, rows = [], []
+            group, rows, healthy = [], [], True
             for key in keys:
+                reason = self._stop_reason(started)
+                if reason:  # no new object is started; what was read is still committed below
+                    res["stopped"] = reason
+                    break
                 try:
                     got = self._read(key, res)
                 except Exception as exc:  # the store: this object only
@@ -438,22 +560,37 @@ class Writer:
                 rows.extend(got)
                 if len(rows) >= self.max_commit_rows:
                     if not self._flush(group, rows, res):
+                        healthy = False
                         break
                     group, rows = [], []
-            else:
-                if group:
-                    self._flush(group, rows, res)
+                    self._progress(res, mark)
+            if healthy and group:
+                self._flush(group, rows, res)
         except LakeError as exc:
             res["error"] = _cut(f"{type(exc).__name__}: {exc}", 400)
+        foreign = getattr(self.lake, "foreign_batches", 0)
+        if (
+            foreign
+        ):  # another host committed this table's newest batch within the hour (observation only)
+            res["foreign_batches"] = foreign
+        cut = getattr(self.lake, "query_cap_reductions", None)
+        if cut:  # the engine refused a statement as too long: the cap was halved for this run
+            res["query_cap_reductions"] = [list(c) for c in cut]
         res["pending_after"] = len(self.pending()) if res["error"] is None else None
         res["ok"] = res["error"] is None and not (
             res["rows_rejected"] and not (res["rows_written"] or res["rows_skipped"])
         )
         if res["error"] is None and res["commits"]:
             self._expire(res)
-        self.dir.mkdir(parents=True, exist_ok=True)
+        self._ensure_dir()
         self.record.put("last", res)
+        # put() keeps an existing file's mode: open the record to the group the health export joins
+        os.chmod(self.dir / "last-run.json", LAST_RUN_MODE)  # an EXISTING record keeps its old mode
         return res
+
+    def _ensure_dir(self):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.dir, STATE_DIR_MODE)  # heals a 0700 dir from before the group-read layout
 
     def _flush(self, group, rows, res):
         """Commit one group; False when the lake refused it (the objects stay staged and the
@@ -470,10 +607,15 @@ class Writer:
             return False
 
 
+#: the writer a SIGTERM should tell to stop at its next object boundary (set by :func:`run_table`)
+_ACTIVE = []
+
+
 def run_table(lake, store, schema, **kw):
     """:meth:`Writer.run` under the table's own lock; None when another run holds it."""
     w = Writer(lake, store, schema, **kw)
-    w.dir.mkdir(parents=True, exist_ok=True)
+    _ACTIVE[:] = [w]
+    w._ensure_dir()
     try:
         with file_lock(w.dir / "lock", timeout=0):
             return w.run()
@@ -485,18 +627,68 @@ def run_table(lake, store, schema, **kw):
 
 
 def status(
-    lake_store, schemas, tables, *, bucket, state_dir, max_pending, max_age_s, prefix="", now=None
+    lake_store,
+    schemas,
+    tables,
+    *,
+    bucket,
+    state_dir,
+    max_pending,
+    max_age_s,
+    prefix="",
+    now=None,
+    max_oldest_age_s=0,
+    oldest_limits=None,
+    tolerate_unreadable_state=False,
 ):
-    """``{"tables": {...}, "problems": [...]}``: per table the staged and rejected counts and the
-    last run; a problem for a table that never ran, whose last run failed or is too old, or whose
-    backlog is over ``max_pending``."""
+    """``{"tables": {...}, "problems": [...]}``: per table the staged and rejected counts, the age
+    of the oldest staged object and the last run; a problem for a table that never ran, whose last
+    run failed or is too old, whose backlog is over ``max_pending``, or whose oldest staged object
+    has waited over its limit (``max_oldest_age_s``, or the table's own in ``oldest_limits``; 0 is
+    off), or has a staged key whose age cannot be read (never a pass). A table whose state cannot be
+    read (a permission error) raises, unless ``tolerate_unreadable_state``: then it carries
+    ``state_unreadable`` (the error), its other fields are still filled from the object store, and it
+    is a problem, so one unreadable table never hides the rest."""
     now = now or datetime.now(UTC)
+    limits = oldest_limits or {}
     out, problems = {}, []
     for t in tables:
-        last = last_run(state_dir, t)
-        pending = len(pending_keys(lake_store, bucket, prefix, t))
+        unreadable = None
+        try:
+            last = last_run(state_dir, t)
+        except RuntimeTooOld as exc:
+            if not tolerate_unreadable_state:
+                raise
+            last, unreadable = None, str(exc)
+        except (OSError, StateError) as exc:
+            if not tolerate_unreadable_state:
+                raise
+            last, unreadable = None, f"{type(exc).__name__}: {_cut(str(exc), 200)}"
+        keys = pending_keys(lake_store, bucket, prefix, t)
+        pending = len(keys)
         rejected = len(rejected_keys(lake_store, bucket, prefix, t))
-        out[t] = {"pending": pending, "rejected_objects": rejected, "last": last}
+        oldest, unparsed = oldest_pending(keys, now)
+        limit = limits.get(t, max_oldest_age_s)
+        out[t] = {
+            "pending": pending,
+            "rejected_objects": rejected,
+            "oldest_pending_age_s": oldest,
+            "oldest_pending_unparsed": unparsed,
+            "oldest_pending_limit_s": limit,
+            "last": last,
+        }
+        if unreadable is not None:
+            out[t]["state_unreadable"] = unreadable
+        if limit and oldest is not None and oldest > limit:
+            problems.append(
+                f"{t}: the oldest staged object has waited {oldest} s (over {limit}): "
+                f"{pending} staged, the writer is not draining it"
+            )
+        if limit and unparsed:
+            problems.append(f"{t}: {unparsed} staged key(s) carry no write hour, age unknown")
+        if unreadable is not None:
+            problems.append(f"{t}: the state cannot be read ({unreadable})")
+            continue
         if last is None:
             problems.append(f"{t}: has never run")
             continue
@@ -508,7 +700,8 @@ def status(
             now - datetime.strptime(last["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         ).total_seconds()
         if max_age_s and age > max_age_s:
-            problems.append(f"{t}: the last run was {int(age)} s ago (over {max_age_s})")
+            note = " (a partial record: the run did not finish)" if last.get("partial") else ""
+            problems.append(f"{t}: the last run was {int(age)} s ago (over {max_age_s}){note}")
         if max_pending and pending > max_pending:
             problems.append(f"{t}: {pending} staged objects wait (over {max_pending})")
     return {"tables": out, "problems": problems}
@@ -559,6 +752,43 @@ class Config:
                 "HNX_LW_MAX_COMMIT_ROWS must be >= 1, HNX_LW_CATALOG_MAX_BYTES >= 1024, "
                 "the snapshot retention settings >= 0 (0 turns a limit off)"
             )
+        # the lake client's write path: the tables written WITHOUT the content-key lookup (default none:
+        # every table looks its keys up first; each listed table must have exactly ONE writer host, see
+        # ADR-0053) and the longest query text it sends (0: the client's own, below the engine's default
+        # max length); TRINO_QUERY_MAX_LENGTH is the site's acknowledgement of the engine's own cap
+        self.dedupe_lookup_off = tuple(
+            t.strip() for t in e.get("HNX_LW_DEDUPE_LOOKUP_OFF_TABLES", "").split(",") if t.strip()
+        )
+        # recorded in each batch ledger entry, so a second writer host is observed (never refused)
+        self.host = socket.gethostname()
+        self.max_query_length = int(e.get("HNX_LW_MAX_QUERY_LENGTH", "0"))
+        self.query_service_max_length = int(e.get("HNX_LW_QUERY_SERVICE_MAX_LENGTH", "0"))
+        if self.query_service_max_length < 0:
+            raise Refused("HNX_LW_QUERY_SERVICE_MAX_LENGTH must be >= 0")
+        if self.max_query_length > ENGINE_DEFAULT_QUERY_LENGTH and (
+            self.max_query_length >= self.query_service_max_length
+        ):
+            raise Refused(
+                f"HNX_LW_MAX_QUERY_LENGTH {self.max_query_length} is over the engine's default "
+                f"query.max-length ({ENGINE_DEFAULT_QUERY_LENGTH}) and HNX_LW_QUERY_SERVICE_MAX_LENGTH "
+                f"({self.query_service_max_length}) does not acknowledge a larger one: raise the "
+                "query service's setting first, then name it"
+            )
+        # per-run safety: stop starting objects after this many seconds (0: no budget); record the run
+        # every N committed objects (0: only at the end)
+        self.max_run_s = int(e.get("HNX_LW_MAX_RUN_S", "0"))
+        self.record_every = int(e.get("HNX_LW_RECORD_EVERY", "0"))
+        if min(self.max_query_length, self.max_run_s, self.record_every) < 0 or (
+            0 < self.max_query_length < 1024
+        ):
+            raise Refused(
+                "HNX_LW_MAX_QUERY_LENGTH must be 0 or >= 1024, HNX_LW_MAX_RUN_S and "
+                "HNX_LW_RECORD_EVERY >= 0 (0 turns them off)"
+            )
+        self.max_oldest_age_s = int(e.get("HNX_LW_MAX_OLDEST_AGE_S", str(DEFAULT_MAX_OLDEST_AGE_S)))
+        self.oldest_limits = parse_age_limits(e.get("HNX_LW_MAX_OLDEST_AGE_OVERRIDES", ""))
+        if self.max_oldest_age_s < 0 or any(v < 0 for v in self.oldest_limits.values()):
+            raise Refused("the oldest-pending age limits must be >= 0 (0 turns a limit off)")
         self.s3_region_env = e.get("HNX_LW_S3_REGION_VAR", "HNX_LW_S3_REGION")
         self.s3_access_env = e.get(
             "HNX_LW_S3_ACCESS_VAR", "_".join(["HNX", "LW", "S3", "ACCESS", "KEY"])
@@ -576,6 +806,11 @@ def open_lake(cfg, schemas, *, ensure):
     the writer's account. ``ensure`` creates the namespace and any missing table (and refuses one
     that differs); without it nothing is created or altered."""
     require_namespace(cfg.namespace)
+    unknown = [t for t in cfg.dedupe_lookup_off if t not in cfg.tables]
+    if unknown:  # the same rule as the role: only a table this instance writes
+        raise Refused(
+            f"HNX_LW_DEDUPE_LOOKUP_OFF_TABLES names a table not in HNX_LW_TABLES: {unknown}"
+        )
     from homelabnext.conform.adapters.lake import make_lake
 
     lake = make_lake(
@@ -591,6 +826,9 @@ def open_lake(cfg, schemas, *, ensure):
         catalog_credential=cfg.catalog_credential,
         ca_file=cfg.ca_file,
         catalog_max_bytes=cfg.catalog_max_bytes,
+        dedupe_lookup_off=cfg.dedupe_lookup_off,
+        host=cfg.host,
+        max_query_length=cfg.max_query_length or None,
     )
     require_namespace(lake_namespace(lake))
     return lake
@@ -620,8 +858,29 @@ def cmd_commit(cfg, tables, schemas, lake=None, store=None):
     tables = [require_table(t, schemas) for t in (tables or cfg.tables)]
     lake = lake or open_lake(cfg, schemas, ensure=False)
     store = store or open_store(cfg)
+    terminated = []
+
+    def on_term(signum, frame):  # systemd's stop: finish the object in flight, record, exit
+        terminated.append(signum)
+        for w in _ACTIVE:
+            w.stop("sigterm")
+
+    try:
+        previous = signal.signal(signal.SIGTERM, on_term)
+    except ValueError:  # not the main thread (a test harness): no handler, no harm
+        previous = None
+    try:
+        return _commit_tables(cfg, tables, schemas, lake, store, terminated)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _commit_tables(cfg, tables, schemas, lake, store, terminated):
     code = EXIT_OK
     for t in tables:  # one table's failure never stops the others' turn, but fails the run (LL-008)
+        if terminated:
+            break
         res = run_table(
             lake,
             store,
@@ -635,6 +894,8 @@ def cmd_commit(cfg, tables, schemas, lake=None, store=None):
             max_commit_rows=cfg.max_commit_rows,
             snapshot_keep=cfg.snapshot_keep,
             snapshot_max_age_hours=cfg.snapshot_max_age_hours,
+            max_run_s=cfg.max_run_s,
+            record_every=cfg.record_every,
         )
         if res is None:
             _say({"table": t, "skipped": "another run holds the table's lock"})
@@ -670,7 +931,7 @@ def cmd_schema_check(cfg, schemas, lake=None):
     return EXIT_FAILED if bad else EXIT_OK
 
 
-def cmd_status(cfg, schemas, max_pending, max_age_s, store=None):
+def cmd_status(cfg, schemas, max_pending, max_age_s, store=None, max_oldest_age_s=None):
     store = store or open_store(cfg)
     doc = status(
         store,
@@ -681,11 +942,298 @@ def cmd_status(cfg, schemas, max_pending, max_age_s, store=None):
         state_dir=cfg.state_dir,
         max_pending=max_pending,
         max_age_s=max_age_s,
+        max_oldest_age_s=cfg.max_oldest_age_s if max_oldest_age_s is None else max_oldest_age_s,
+        oldest_limits=cfg.oldest_limits,
     )
     _say(doc)
     for p in doc["problems"]:
         print(p, file=sys.stderr)
     return EXIT_FAILED if doc["problems"] else EXIT_OK
+
+
+# ----------------------------------------------------------------------------- metadata integrity
+
+
+def _object_key(uri, bucket):
+    """The key of ``s3://<bucket>/<key>`` (or s3a), or None when the URI is not in ``bucket``."""
+    m = re.match(r"s3a?://([^/]+)/(.+)\Z", uri or "")
+    return m.group(2) if m and m.group(1) == bucket else None
+
+
+def verify_table_metadata(catalog, store, namespace, table, *, warehouse_bucket=None):
+    """``(ok, detail)`` for one table: the catalog's current metadata file and the current
+    snapshot's manifest list both EXIST in the object store (LL-604: a catalog pointing at a file a
+    hard reset lost). Read-only: one catalog GET, then a HEAD per file (the metadata JSON is
+    fetched once to find the manifest list). A snapshotless table has only its metadata file. A
+    catalog or store that does not answer raises: that is "could not measure", never a result."""
+    doc = catalog.load_table_doc(namespace, table)
+    location = doc.get("metadata-location")
+    if not location:
+        return False, "the catalog names no metadata-location"
+    meta = doc.get("metadata") or {}
+    wanted = [("metadata file", location)]
+    sid = meta.get("current-snapshot-id")
+    if sid not in (None, -1):
+        snap = next((x for x in meta.get("snapshots") or [] if x.get("snapshot-id") == sid), None)
+        if snap is None or not snap.get("manifest-list"):
+            return False, f"current snapshot {sid} has no manifest list in the metadata"
+        wanted.append(("manifest list", snap["manifest-list"]))
+    for what, uri in wanted:
+        m = re.match(r"s3a?://([^/]+)/(.+)\Z", uri)
+        if not m:
+            return False, f"the {what} {uri!r} is not an object store URI"
+        bucket, key = (m.group(1), m.group(2))
+        try:
+            store.head(bucket, key)
+        except Exception as exc:
+            if type(exc).__name__ == "NoSuchKey":
+                return False, f"the {what} is missing from the object store: {uri}"
+            raise
+    return True, "metadata file and current manifest list exist"
+
+
+def open_catalog(cfg, schemas):
+    from homelabnext.conform.adapters.lake import make_clients
+
+    _engine, catalog = make_clients(
+        domain=cfg.domain,
+        warehouse=cfg.warehouse,
+        user=cfg.user,
+        credential=cfg.credential,
+        catalog_credential=cfg.catalog_credential,
+        ca_file=cfg.ca_file,
+        catalog_max_bytes=cfg.catalog_max_bytes,
+    )
+    return catalog
+
+
+def metadata_report(catalog, store, cfg, tables):
+    """``{table: {"ok": bool|None, "detail": str}}``; ``ok`` None is "could not measure"."""
+    out = {}
+    for t in tables:
+        try:
+            ok, detail = verify_table_metadata(catalog, store, cfg.namespace, t)
+        except Exception as exc:  # the lake or the store did not answer: not a verdict on the table
+            ok, detail = None, _cut(f"{type(exc).__name__}: {exc}", 300)
+        out[t] = {"ok": ok, "detail": detail}
+    return out
+
+
+def cmd_verify_metadata(cfg, schemas, catalog=None, store=None):
+    store = store or open_store(cfg)
+    catalog = catalog or open_catalog(cfg, schemas)
+    rep = metadata_report(catalog, store, cfg, [require_table(t, schemas) for t in cfg.tables])
+    _say({"namespace": cfg.namespace, "tables": rep})
+    bad = {t: r for t, r in rep.items() if r["ok"] is not True}
+    for t, r in sorted(bad.items()):
+        print(
+            f"{t}: {'could not measure' if r['ok'] is None else 'BROKEN'}: {r['detail']}",
+            file=sys.stderr,
+        )
+    return EXIT_FAILED if bad else EXIT_OK
+
+
+# ----------------------------------------------------------------------------- metrics
+
+
+def _label(v):
+    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+def render_metrics(tables, lag, meta, now, run_budget_s=0):
+    """The Prometheus text of a run. ``lag`` is :func:`status`'s ``tables`` (or None when the object
+    store could not be asked) and ``meta`` :func:`metadata_report`'s (or None); a measurement that
+    could not be made is ``*_measured 0`` and exports NO value for its series, so no rule reads a
+    stale or invented number: absence plus ``measured 0`` is "could not measure"."""
+    L = []
+
+    def fam(name, help_, kind="gauge"):
+        L.append(f"# HELP {name} {help_}")
+        L.append(f"# TYPE {name} {kind}")
+
+    fam(
+        "hnx_lake_writer_measured",
+        "1 when the check could be made this run, 0 when the object store or the lake did not answer",
+    )
+    L.append(f'hnx_lake_writer_measured{{check="lag"}} {1 if lag is not None else 0}')
+    L.append(f'hnx_lake_writer_measured{{check="metadata"}} {1 if meta is not None else 0}')
+    # the per-table state (last run) is its own check: one unreadable table makes it 0 and only that
+    # table loses its last_run_ok series; every other metric is still exported
+    reasons = [r["state_unreadable"] for r in (lag or {}).values() if "state_unreadable" in r]
+    state_ok = lag is not None and not reasons
+    L.append(f'hnx_lake_writer_measured{{check="state"}} {1 if state_ok else 0}')
+    # the runtime release is too old to read the state read-only: its own check, its own alert text
+    runtime_ok = not any(x.startswith("runtime too old") for x in reasons)
+    L.append(f'hnx_lake_writer_measured{{check="runtime"}} {1 if runtime_ok else 0}')
+    fam("hnx_lake_writer_export_timestamp_seconds", "unix time of the last export run")
+    L.append(f"hnx_lake_writer_export_timestamp_seconds {int(now.timestamp())}")
+    if lag is not None:
+        fam("hnx_lake_writer_pending_objects", "staged objects waiting for the table's writer")
+        fam(
+            "hnx_lake_writer_oldest_pending_age_seconds",
+            "age of the oldest staged object (from its write hour, at most an hour over); absent when none is waiting",
+        )
+        fam(
+            "hnx_lake_writer_oldest_pending_limit_seconds",
+            "the table's limit for the oldest pending age (0: no limit)",
+        )
+        fam(
+            "hnx_lake_writer_oldest_pending_unparsed_objects",
+            "staged objects whose key carries no write hour",
+        )
+        fam(
+            "hnx_lake_writer_last_run_ok",
+            "1 when the table's last run finished without an error; 0 for a failed run and for a partial record (a run that has not finished); absent when the table has no readable record",
+        )
+        fam(
+            "hnx_lake_writer_last_run_present",
+            "1 when the table has a last-run record, 0 when it has never run (absent when its state is unreadable)",
+        )
+        fam(
+            "hnx_lake_writer_state_readable",
+            "0 when the table's state could not be read (its last_run_ok is then absent)",
+        )
+        fam(
+            "hnx_lake_writer_last_run_age_seconds",
+            "seconds since the table's last run record was written (a partial record: its latest progress)",
+        )
+        fam(
+            "hnx_lake_writer_run_budget_seconds",
+            "the run time budget (lake_writer_max_run_s; 0: none): a partial record older than twice this is a killed run",
+        )
+        fam(
+            "hnx_lake_writer_foreign_batch_total",
+            "batches the last run found newly committed by another host (one writer host per table); observation only",
+        )
+        fam(
+            "hnx_lake_writer_last_run_partial",
+            "1 when the table's last record is a run's progress (the run was killed or is still running), 0 for a finished run",
+        )
+        # A partial-reject run is ``ok=True`` (one row through is enough): rows_rejected stayed off the
+        # dashboard, so 1,623 process_activity nulls and 775 raw_archive unknown-column rows piled up
+        # under <table>/_rejected/ without an alert (LL-186: a check that is not scheduled is not a
+        # control). The exporter now surfaces both the last run's reject count and the standing
+        # _rejected/ backlog so a Prometheus rule can page on either.
+        fam(
+            "hnx_lake_writer_rows_rejected",
+            "rows refused by the table's last run and dead-lettered to the staging bucket's <table>/_rejected/ lane; a non-zero reading is data that never reached the lake",
+        )
+        fam(
+            "hnx_lake_writer_rejected_objects",
+            "objects accumulated in the table's <table>/_rejected/ lane in the staging bucket (standing backlog of refused batches)",
+        )
+        for t in tables:
+            r = lag[t]
+            lab = f'table="{_label(t)}"'
+            L.append(f"hnx_lake_writer_pending_objects{{{lab}}} {r['pending']}")
+            L.append(f"hnx_lake_writer_rejected_objects{{{lab}}} {r['rejected_objects']}")
+            if r["oldest_pending_age_s"] is not None:
+                L.append(
+                    f"hnx_lake_writer_oldest_pending_age_seconds{{{lab}}} {r['oldest_pending_age_s']}"
+                )
+            L.append(
+                f"hnx_lake_writer_oldest_pending_limit_seconds{{{lab}}} {r['oldest_pending_limit_s']}"
+            )
+            L.append(
+                f"hnx_lake_writer_oldest_pending_unparsed_objects{{{lab}}} {r['oldest_pending_unparsed']}"
+            )
+            last = r["last"]
+            if "state_unreadable" in r:
+                L.append(f"hnx_lake_writer_state_readable{{{lab}}} 0")
+            else:
+                L.append(f"hnx_lake_writer_state_readable{{{lab}}} 1")
+            if "state_unreadable" not in r:
+                L.append(
+                    f"hnx_lake_writer_last_run_present{{{lab}}} {1 if last is not None else 0}"
+                )
+            if last is not None:
+                partial = bool(last.get("partial"))
+                L.append(
+                    f"hnx_lake_writer_last_run_ok{{{lab}}} {1 if last.get('ok') and not partial else 0}"
+                )
+                L.append(f"hnx_lake_writer_last_run_partial{{{lab}}} {1 if partial else 0}")
+                L.append(
+                    f"hnx_lake_writer_rows_rejected{{{lab}}} {int(last.get('rows_rejected') or 0)}"
+                )
+                try:
+                    at = datetime.strptime(last["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+                    L.append(
+                        f"hnx_lake_writer_last_run_age_seconds{{{lab}}} {max(0, int((now - at).total_seconds()))}"
+                    )
+                except (KeyError, ValueError, TypeError):
+                    pass  # no readable time: no age series, never an invented one
+                L.append(f"hnx_lake_writer_run_budget_seconds{{{lab}}} {int(run_budget_s)}")
+                L.append(
+                    f"hnx_lake_writer_foreign_batch_total{{{lab}}} {int(last.get('foreign_batches') or 0)}"
+                )
+    if meta is not None:
+        fam(
+            "hnx_lake_table_metadata_ok",
+            "1 when the catalog's current metadata file and current manifest list exist in the object store, 0 when one is missing; absent when it could not be checked",
+        )
+        for t in tables:
+            if meta[t]["ok"] is not None:
+                L.append(
+                    f'hnx_lake_table_metadata_ok{{table="{_label(t)}"}} {1 if meta[t]["ok"] else 0}'
+                )
+    return "\n".join(L) + "\n"
+
+
+def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None, owner=None):
+    """Write the lag and metadata-integrity metrics to ``out`` (a node-exporter textfile), by
+    rename. Exits 0 when both checks could be made (even if they found a problem: the metrics and
+    the alert carry that), 1 when one could not be (the file says so, ``measured 0``)."""
+    now = now or datetime.now(UTC)
+    tables = [require_table(t, schemas) for t in cfg.tables]
+    lag = meta = None
+    try:
+        store = store or open_store(cfg)
+        lag = status(
+            store,
+            schemas,
+            tables,
+            bucket=cfg.bucket,
+            prefix=cfg.prefix,
+            state_dir=cfg.state_dir,
+            max_pending=0,
+            max_age_s=0,
+            now=now,
+            max_oldest_age_s=cfg.max_oldest_age_s,
+            oldest_limits=cfg.oldest_limits,
+            tolerate_unreadable_state=True,
+        )["tables"]
+    except Exception as exc:
+        print(
+            f"lake-writer: lag not measured: {type(exc).__name__}: {_cut(str(exc), 200)}",
+            file=sys.stderr,
+        )
+    if store is not None and lag is not None:
+        try:
+            meta = metadata_report(catalog or open_catalog(cfg, schemas), store, cfg, tables)
+        except Exception as exc:
+            print(
+                f"lake-writer: metadata not measured: {type(exc).__name__}: {_cut(str(exc), 200)}",
+                file=sys.stderr,
+            )
+    text = render_metrics(tables, lag, meta, now, cfg.max_run_s)
+    dest = Path(out)
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    # 0600 and owned by the exporter's user (the other textfile writers' convention): never world-readable
+    os.chmod(tmp, 0o600)
+    if owner:
+        shutil.chown(tmp, user=owner)
+    os.replace(tmp, dest)
+    for t, r in (lag or {}).items():
+        if "state_unreadable" in r:
+            print(f"lake-writer: state not measured: {t}: {r['state_unreadable']}", file=sys.stderr)
+    unmeasured = (
+        lag is None
+        or meta is None
+        or any(r["ok"] is None for r in (meta or {}).values())
+        or any("state_unreadable" in r for r in lag.values())
+    )
+    return EXIT_FAILED if unmeasured else EXIT_OK
 
 
 def main(argv=None, env=None):
@@ -698,6 +1246,13 @@ def main(argv=None, env=None):
     s = sub.add_parser("status")
     s.add_argument("--max-pending", type=int, default=0)
     s.add_argument("--max-age-s", type=int, default=0)
+    s.add_argument("--max-oldest-age-s", type=int, default=None)
+    sub.add_parser("verify-metadata")
+    x = sub.add_parser("export-metrics")
+    x.add_argument("--out", required=True)
+    x.add_argument(
+        "--owner", default=None, help="the user the file is chowned to (the node exporter's)"
+    )
     args = ap.parse_args(argv)
     try:
         cfg = Config(env)
@@ -710,7 +1265,13 @@ def main(argv=None, env=None):
             return cmd_ensure(cfg, schemas)
         if args.cmd == "schema-check":
             return cmd_schema_check(cfg, schemas)
-        return cmd_status(cfg, schemas, args.max_pending, args.max_age_s)
+        if args.cmd == "verify-metadata":
+            return cmd_verify_metadata(cfg, schemas)
+        if args.cmd == "export-metrics":
+            return cmd_export_metrics(cfg, schemas, args.out, owner=args.owner)
+        return cmd_status(
+            cfg, schemas, args.max_pending, args.max_age_s, max_oldest_age_s=args.max_oldest_age_s
+        )
     except Refused as exc:
         print(f"lake-writer: refused: {exc}", file=sys.stderr)
         return EXIT_REFUSED

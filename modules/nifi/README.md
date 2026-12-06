@@ -103,9 +103,12 @@ cannot write, fails health after `nifi_smoke_max_age_minutes`). `nifi_smoke_enab
 
 ## The events contract (what a flow emits)
 
-**Events are off until an HTTP forwarder exists.** This section is a contract; no emitter flow ships
-yet, and the `events` registry row is a bus that may listen only on its own host. So `nifi_events_url`
-is empty by default: readiness then reports that events are off and does **not** wait for the bus, and
+**Events are off by default.** This section is a contract; no emitter flow ships yet, and the
+`events` registry row is a bus that may listen only on its own host; the HTTP forwarder in front of
+it is the events bus role's intake (`events_bus_intake_enabled`, [docs/events.md](../../docs/events.md),
+"The intake"): its publisher entry for NiFi names a secret holding the bare token, and
+`nifi/events-token` holds `Bearer ` followed by that same token. So
+`nifi_events_url` is empty by default: readiness then reports that events are off and does **not** wait for the bus, and
 health never needs it. Set `nifi_events_url` to a forwarder's `scheme://host:port` to turn events on;
 readiness then waits for it. The query engine is always checked.
 
@@ -162,6 +165,16 @@ matches**, and mounts the directory **read-only** at `<container home>/drivers/<
 | `export` | `flows/*.json` (every top-level group through the API, sensitive values blank), `state.tar.gz` (the stored flow, users and policies, state, flowfile, content and database repositories, and provenance when `nifi_export_provenance`) taken **with the service stopped** and started again whatever happened, and `listing.jsonl` (key, size, sha256). The seeded configuration files, which hold the container's passwords, are left out. The previous archive is kept as `state.tar.gz.prev` (one generation; the generation before it is replaced), each flow file is replaced atomically, and the listing is written last. The listing's hash detects corruption and half-written exports, not tampering: it is stored beside the archive |
 | `restore` | `nifi_restore_source` (an export directory); mode `state` checks the archive's hash against the listing and its members (no link, no path outside the state's own), extracts beside the live data, then with the service stopped moves every replaced path aside under `<data root>/before-restore` (never deleted: move it away before the next restore, which refuses to go over it) and the staged ones in; mode `flows` imports the portable definitions by name where absent, then for every named flow binds the group to the provider's parameter context, enables its controller services (waiting for ENABLED) and starts it only when `nifi_flow_run` names it true (a second run changes nothing). The sensitive-props key must be the one the export was taken under |
 | `upgrade` | refuses a target that is not pinned by tag and digest, is another repository, is older, or has the running tag at another digest (unless `nifi_allow_same_tag_rebuild`); records the bump; the playbook exports first, then converges (the configuration files are taken afresh from the new image; NiFi migrates its repositories forward on first start) |
+
+## The scheduled copy
+
+With `compose_app_export_timer` on (the lab's group variable), a nightly timer (`hnx-export-nifi`, 07:30 UTC) stops the service,
+writes a gzip tar of the whole data root (the stored flow at `conf/flow.json.gz`, users, authorizations and the state, flowfile,
+content and database repositories), and starts the service again in a `try/finally` so a failed tar still restarts it. The copy
+is written to `export/db/dataflow-state/dataflow-state.tar.gz` with a sha256 listing. The provenance repository (large, rebuilt as
+flows run), the logs and the smoke output are not state and are excluded; the seeded configuration files, which hold the
+container's passwords, are rebuilt from the image on restart and are not in the stored flow (the sensitive-props key is held in
+the secret store). The one-off `export` hook above (flow definitions through the API and the state archive) stays the exit copy.
 
 ## Overlay checklist
 

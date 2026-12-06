@@ -167,7 +167,7 @@ Check = Callable[[Mapping[str, Any]], Result]                           # the pl
 
 `hnx` sub-commands are rows in `COMMANDS` in `homelabnext/cli.py` (name, one-line help, handler that
 imports its package lazily). Current names, in that order: `registry`, `new`, `gen`, `detections`,
-`registers`, `invariants`, `strategy`, `projects`, `records`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
+`registers`, `invariants`, `lab`, `strategy`, `projects`, `records`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
 `golden`,
 `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
@@ -363,7 +363,7 @@ plan_flip(registry_doc, service, host=..., port=..., impl=..., version=...) -> F
 plan_promote(registry_doc, capability, row, switched_on, rollback_days, *, old_lab=False, why=None) -> PromotePlan ; promote_text(text, plan)
 DualWriter(primary, secondary) ; Retired(...) ; scan(roots, retired, registry=..., allow=...) -> list[Finding]
 # homelabnext.swap.record: new_record/load/save/problems/verify_evidence/dumps/head/verify_anchor (hash-chained
-#   transition log with state digests, optional HMAC key via HNX_SWAP_CHAIN_KEY; schema platform/swap_record 1.1).
+#   transition log with state digests, optional HMAC key via HNX_SWAP_CHAIN_KEY; schema platform/swap_record 1.2).
 #   homelabnext.swap.events.step_events(record, *, source=None) -> list[event] turns the transition log into homelabnext.swap.step events (schema events/swap.step 1.1).
 
 # homelabnext.parity   (core; no sub-command)
@@ -508,12 +508,13 @@ change until its ADR is accepted):
 | `agent/profile` | 1.7 | `schemas/agent/profile.schema.json` | stable |
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
-| `broker/approval` | 1.0 | `schemas/broker/approval.schema.json` | stable |
-| `broker/audit` | 1.4 | `schemas/broker/audit.schema.json` | stable |
+| `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
+| `broker/audit` | 1.5 | `schemas/broker/audit.schema.json` | stable |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
-| `broker/manifest` | 1.9 | `schemas/broker/manifest.schema.json` | stable |
+| `broker/manifest` | 1.10 | `schemas/broker/manifest.schema.json` | stable |
 | `broker/request` | 1.1 | `schemas/broker/request.schema.json` | stable |
+| `broker/risk_policy` | 1.0 | `schemas/broker/risk_policy.schema.json` | draft |
 | `codemode/execution_request` | 1.0 | `schemas/codemode/execution_request.schema.json` | draft |
 | `codemode/execution_result` | 1.0 | `schemas/codemode/execution_result.schema.json` | draft |
 | `codemode/journal_step` | 1.0 | `schemas/codemode/journal_step.schema.json` | draft |
@@ -571,7 +572,7 @@ change until its ADR is accepted):
 | `platform/service` | 2.16 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
-| `platform/swap_record` | 1.1 | `schemas/platform/swap_record.schema.json` | stable |
+| `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/note` | 1.4 | `schemas/records/note.schema.json` | stable |
 | `registers/cutover_row` | 1.0 | `schemas/registers/cutover_row.schema.json` | draft |
 | `registers/decision_spec` | 1.3 | `schemas/registers/decision_spec.json` | stable |
@@ -598,7 +599,7 @@ change until its ADR is accepted):
 | `strategy/rfi` | 2.0 | `schemas/strategy/rfi.schema.json` | stable |
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
-| `workflows/pack` | 1.0 | `schemas/workflows/pack.schema.json` | stable |
+| `workflows/pack` | 1.1 | `schemas/workflows/pack.schema.json` | stable |
 | `workflows/stackstorm` | 1.2 | `schemas/workflows/stackstorm.schema.json` | stable |
 <!-- /hnx:gen -->
 

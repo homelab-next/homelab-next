@@ -16,6 +16,10 @@ pages approval requests and lane-quota notices through ntfy (:func:`notifier_fro
 ``mcp --socket PATH`` runs the agent-facing MCP tool server (stdio) against it
 (:mod:`homelabnext.broker.mcp_tools`).
 
+``serve --handler-sockets DIR`` runs no exec handler itself: each runs in its own unit, under its
+own user, behind ``DIR/<action>.sock`` (:mod:`homelabnext.broker.isolated`); ``handler-exec`` is
+what that unit runs.
+
 ``relay --state DIR --events-target FILE --stream S --subject-prefix P`` publishes the state
 directory's outbox to the event bus, at least once and in order (:mod:`homelabnext.broker.relay`);
 ``--once`` publishes what is pending and exits (1 when something is still pending); ``--skip ID``
@@ -39,6 +43,7 @@ The request commands work two ways:
     pending [--mine [--as ACTOR]]
     audit [--action A] [--caller C] [--request R] [--outcome O] [--operation P] [--tail N]
     agents
+    gate eval ACTION --policy FILE [--declarations FILE | --attributes R B S X]
     import-proposals DIR [--apply] [--action proposal.file] [--default-risk R]
                      [--default-rollback TEXT] [--as ACTOR]
 
@@ -49,6 +54,9 @@ reporting what it could not map (:mod:`homelabnext.broker.importer`).
 ``agents`` (an operator's: a peer the manifest lists in ``operators``, over ``--socket``) prints
 the agent keys the running broker serves, one per line; without a socket it reads them from the
 manifest.
+
+``gate eval`` prints what a risk policy (:mod:`homelabnext.broker.risk`, ADR-0054) says about one
+action: its tier, score and reasons.  It reads files only and asks no broker.
 
 ``--json`` prints machine-readable output.
 
@@ -119,6 +127,12 @@ def _parser() -> argparse.ArgumentParser:
         "(e.g. workflows/broker.manifest.json): a tier, approval or grant it widens; repeatable",
     )
     v.add_argument(
+        "--risk-policy",
+        metavar="FILE",
+        help="also check the actions' risk declarations against this policy "
+        "(schemas/broker/risk_policy)",
+    )
+    v.add_argument(
         "--data-root",
         default=os.environ.get("HNX_BROKER_DATA_ROOT"),
         help="also show each lane directory's usage against its quota (warn at 80%%)",
@@ -168,6 +182,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     srv.add_argument("--registry", help="services.yml: resolve the notify capability through it")
     srv.add_argument(
+        "--handler-sockets",
+        default=os.environ.get("HNX_BROKER_HANDLER_SOCKETS"),
+        metavar="DIR",
+        help="run every exec handler through its own unit's socket, DIR/<action>.sock, under that "
+        "unit's user; never in this process (docs/broker.md 'Handlers and their users')",
+    )
+    srv.add_argument(
         "--notify-pairs-dir",
         default=os.environ.get("HNX_NOTIFY_PAIRS_DIR"),
         metavar="DIR",
@@ -211,6 +232,12 @@ def _parser() -> argparse.ArgumentParser:
     rel.add_argument("--idle", type=float, default=1.0, help="seconds between idle passes")
     rel.add_argument("--backoff-max", type=float, default=60.0, help="longest retry wait (s)")
     rel.add_argument("--stats-file", help="write the relay's stats here (a poll-file source)")
+    hx = sub.add_parser(
+        "handler-exec", help="a handler unit's shim: answer the broker's one request on stdin"
+    )
+    hx.add_argument("--doc", required=True, help="the handler document")
+    hx.add_argument("--program", required=True, help="the pinned handler program")
+    hx.add_argument("--broker-user", required=True, help="the only user answered")
     m = sub.add_parser("mcp", help="the agent-facing MCP tool server (stdio) for a broker socket")
     m.add_argument("--socket", default=os.environ.get("HNX_BROKER_SOCKET"))
     for name in _AGENT_CMDS:
@@ -244,8 +271,29 @@ def _parser() -> argparse.ArgumentParser:
     imp.add_argument("--default-risk", choices=("low", "medium", "high"))
     imp.add_argument("--default-rollback", help="rollback text for proposals that have none")
     imp.add_argument("--as", dest="who", help="the importing actor (dev identity only)")
+    gate = sub.add_parser("gate", help="the risk gate (ADR-0054; not enforced by a broker yet)")
+    ev = gate.add_subparsers(dest="gate_cmd", required=True).add_parser(
+        "eval", help="what a risk policy says about one action (reads two files, changes nothing)"
+    )
+    ev.add_argument("action")
+    ev.add_argument(
+        "--policy", required=True, help="a risk policy file (schemas/broker/risk_policy)"
+    )
+    how = ev.add_mutually_exclusive_group()
+    how.add_argument("--declarations", help="a file declaring each action's risk")
+    how.add_argument(
+        "--attributes",
+        nargs=4,
+        type=int,
+        metavar=("REVERSIBILITY", "BLAST_RADIUS", "SENSITIVITY", "REACH"),
+    )
+    ev.add_argument("--target", help="svc:NAME the action is about")
+    ev.add_argument("--recent", type=int, default=0, help="unapproved runs in the last hour")
+    ev.add_argument("--lockdown", choices=("off", "on", "unknown"), default="off")
+    ev.add_argument("--lane-write", action="store_true", help="a built-in lane write")
+    ev.add_argument("--json", action="store_true", help="machine-readable output")
     for p in sub.choices.values():
-        if p.prog.split()[-1] not in ("validate", "serve", "mcp", "relay"):
+        if p.prog.split()[-1] not in ("validate", "serve", "mcp", "relay", "handler-exec", "gate"):
             _common(p)
     return ap
 
@@ -288,17 +336,21 @@ def _validate(args) -> int:
     except _parse_errors() as exc:  # malformed YAML too: a usage error, never a traceback
         print(f"hnx broker validate: cannot read {path}: {exc}", file=sys.stderr)
         return 2
+    warnings: list[str] = []
     if not isinstance(manifest, dict):
         problems = [f"{path}: not a mapping"]
     else:
         _, problems = validate_manifest(manifest, path.parent)
         problems += _table_problems(manifest, args.decision_table)
+        more, warnings = _risk_problems(manifest, args.risk_policy)
+        problems += more
     rows = []
     if args.data_root and not problems:
         ledger = Path(args.state) / "lanes-ledger" if args.state else None
         rows = lane_usage(manifest, args.data_root, ledger=ledger)
     if args.json:
         doc = {"manifest": str(path), "ok": not problems, "problems": problems}
+        doc["warnings"] = warnings
         if args.data_root:
             doc["lane_usage"] = rows
         print(json.dumps(doc, indent=2))
@@ -309,7 +361,30 @@ def _validate(args) -> int:
         print(f"{path}: ok ({actions} actions, {len(manifest.get('lanes', []))} lanes)")
         for row in rows:
             print(_usage_line(row))
+    if not args.json:
+        for warning in warnings:
+            print(f"{path}: warning: {warning}", file=sys.stderr)
     return 1 if problems else 0
+
+
+def _risk_problems(manifest: dict, policy_file: str | None) -> tuple[list[str], list[str]]:
+    """:func:`homelabnext.broker.risk.risk_findings` for a schema-valid manifest; a policy that
+    does not load is a problem."""
+    from homelabnext.agent.schemas import schema_errors
+
+    from . import risk
+
+    problems: list[str] = []
+    policy = None
+    if policy_file:
+        try:
+            policy = risk.load_policy(Path(policy_file))
+        except risk.PolicyError as exc:
+            problems += [f"risk policy {policy_file}: {p}" for p in exc.problems]
+    if schema_errors("broker", "manifest", manifest):
+        return problems, []
+    more, warnings = risk.risk_findings(manifest, policy)
+    return problems + more, warnings
 
 
 def lane_usage(
@@ -457,6 +532,7 @@ def _service(args) -> BrokerService:
         base_dir=Path(args.manifest).parent,
         data_root=data_root,
         approvals_url=args.approvals_url,
+        handler_sockets=getattr(args, "handler_sockets", None),
         # only the long-running server pages: a local CLI command (pending, approve, audit, ...)
         # with the topic exported beside HNX_BROKER_STATE must neither page nor fail on it
         notifier=notifier_from_args(args) if getattr(args, "cmd", None) == "serve" else None,
@@ -827,6 +903,37 @@ _OPERATOR_HINT = (
 )
 
 
+def _gate_eval(args) -> int:
+    from . import risk
+
+    try:
+        policy = risk.load_policy(Path(args.policy))
+        entry: dict[str, Any] = {"risk": None, "tier": None, "requires_approval": False}
+        if args.declarations:
+            entry = risk.load_declarations(Path(args.declarations)).get(args.action, entry)
+        elif args.attributes:
+            entry["risk"] = dict(zip(risk.ATTRIBUTES, args.attributes, strict=True))
+        decision = risk.evaluate(
+            policy,
+            args.action,
+            entry["risk"],
+            target=args.target,
+            recent_unapproved=args.recent,
+            lockdown={"off": False, "on": True, "unknown": None}[args.lockdown],
+            lane_write=args.lane_write,
+            broker_tier=entry["tier"],
+            requires_approval=entry["requires_approval"],
+        )
+    except ValueError as exc:  # PolicyError too
+        print(f"hnx broker gate: {exc}", file=sys.stderr)
+        return 2
+    score = "-" if decision.score is None else decision.score
+    note = " [shadow: nothing is held]" if decision.shadow else ""
+    head = f"{decision.action}: {decision.tier} (score {score}){note}"
+    _out(args, decision.to_dict(), "\n".join([head, *(f"  {r}" for r in decision.reasons)]))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.cmd == "validate":
@@ -835,6 +942,12 @@ def main(argv: list[str] | None = None) -> int:
         return _mcp(args)
     if args.cmd == "relay":
         return _relay(args)
+    if args.cmd == "handler-exec":
+        from . import isolated
+
+        return isolated.main(args.doc, args.program, args.broker_user)
+    if args.cmd == "gate":
+        return _gate_eval(args)
     try:
         if args.cmd == "import-proposals":
             return _import(args)

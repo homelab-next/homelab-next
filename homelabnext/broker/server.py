@@ -50,7 +50,9 @@ op                        peer    fields
 ``status`` / ``run`` /    caller  ``request_id``
 ``cancel``
 ``pending-for-me``        caller  -
-``approve`` / ``deny``    relay   ``request_id``, ``approver: {issuer, subject}``, ``note``
+``approve`` / ``deny``    relay   ``request_id``, ``approver: {issuer, subject}``, ``note``;
+                                  ``approve`` also ``modified_text``,
+                                  ``modified_param``, ``modified_digest``
 ``pending``               relay   -
 ``agents``                operator -
 ``audit``                 relay   ``action``, ``caller``, ``outcome``, ``operation``,
@@ -156,6 +158,9 @@ PROTOCOL_VERSION = 1
 DEFAULT_MAX_REQUEST_BYTES = 1 << 20
 DEFAULT_TIMEOUT_S = 10.0
 DEFAULT_MAX_CONNECTIONS = 32
+#: connections one non-relay peer uid may hold at once: with 32 slots, four uids are needed to
+#: fill the pool, so one agent that opens connections and sends nothing cannot deny the rest
+DEFAULT_MAX_PER_UID = 8
 DEFAULT_RELAY_CONNECTIONS = 4
 #: the socket's listen backlog
 LISTEN_BACKLOG = 128
@@ -179,6 +184,8 @@ NOT_REFUSALS = frozenset(
         "handler-spawn-failed",
         "handler-timeout",
         "handler-io-error",
+        "handler-unit-unavailable",
+        "handler-unit-failed",
         "lane-io-error",
     }
 )
@@ -194,7 +201,9 @@ CALLER_OPS: dict[str, frozenset[str]] = {
 }
 #: what an approval relay may ask
 RELAY_OPS: dict[str, frozenset[str]] = {
-    "approve": frozenset({"request_id", "approver", "note"}),
+    "approve": frozenset(
+        {"request_id", "approver", "note", "modified_text", "modified_param", "modified_digest"}
+    ),
     "deny": frozenset({"request_id", "approver", "note"}),
     "pending": frozenset(),
     "audit": frozenset({"action", "caller", "outcome", "operation", "request_id", "tail"}),
@@ -776,8 +785,13 @@ def _relay_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any
     limit = approval_note_max()
     if note is not None and not (isinstance(note, str) and len(note) <= limit):
         raise _BadField(f"note is a string of at most {limit} characters")
-    fn = svc.approve if op == "approve" else svc.deny
-    return fn(rid, f"{issuer}:{subject}", note=note)
+    if op == "deny":
+        return svc.deny(rid, f"{issuer}:{subject}", note=note)
+    mod = {k: body.get(k) for k in ("modified_text", "modified_param", "modified_digest")}
+    for k, v in mod.items():  # type only here; the service judges the text, param and digest
+        if v is not None and not isinstance(v, str):
+            raise _BadField(f"{k} is a string")
+    return svc.approve(rid, f"{issuer}:{subject}", note=note, **mod)
 
 
 # ---------------------------------------------------------------- the socket server
@@ -897,6 +911,8 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def __init__(self, broker: BrokerServer) -> None:
         self.broker = broker  # before the base binds: server_bind reads the mode and group
+        self._uid_lock = threading.Lock()
+        self._uid_held: dict[int, int] = {}
         super().__init__(str(broker.path), _Handler)
 
     def server_bind(self) -> None:
@@ -910,22 +926,44 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             os.chown(self.server_address, -1, b.gid)
         os.chmod(self.server_address, b.mode)
 
-    def _pool(self, request) -> threading.BoundedSemaphore:
-        """The connection slots this peer draws from: the relays' own, or everyone else's."""
+    def _pool(self, request) -> tuple[threading.BoundedSemaphore, int | None]:
+        """(the connection slots this peer draws from: the relays' own, or everyone else's; the
+        uid whose per-uid cap applies, None for a relay or a peer whose credentials are gone)."""
         try:
             _pid, uid, _gid = self.broker.credentials(request)
         except OSError:
-            return self.broker.slots
+            return self.broker.slots, None
         who = self.broker.peers.lookup(uid)
-        return (
-            self.broker.relay_slots
-            if who is not None and who.role == "relay"
-            else self.broker.slots
-        )
+        if who is not None and who.role == "relay":
+            return self.broker.relay_slots, None
+        return self.broker.slots, uid
+
+    def _take_uid(self, uid: int | None) -> bool:
+        cap = self.broker.max_per_uid
+        if uid is None or cap is None:
+            return True
+        with self._uid_lock:
+            if self._uid_held.get(uid, 0) >= cap:
+                return False
+            self._uid_held[uid] = self._uid_held.get(uid, 0) + 1
+            return True
+
+    def _drop_uid(self, uid: int | None) -> None:
+        if uid is None or self.broker.max_per_uid is None:
+            return
+        with self._uid_lock:
+            left = self._uid_held.get(uid, 0) - 1
+            if left > 0:
+                self._uid_held[uid] = left
+            else:
+                self._uid_held.pop(uid, None)
 
     def process_request(self, request, client_address) -> None:
-        pool = self._pool(request)
-        if not pool.acquire(blocking=False):
+        pool, uid = self._pool(request)
+        taken_uid = self._take_uid(uid)
+        if not taken_uid or not pool.acquire(blocking=False):
+            if taken_uid:
+                self._drop_uid(uid)
             # answered on the accepting thread, so nothing here may block: a non-blocking
             # drain of what already arrived keeps the close from resetting the connection
             with contextlib.suppress(OSError):
@@ -937,14 +975,15 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             self.shutdown_request(request)
             return
         # the handler ignores the address (a Unix peer has none); it carries the slot's pool
-        super().process_request(request, (client_address, pool))
+        super().process_request(request, (client_address, pool, uid))
 
     def process_request_thread(self, request, client_address) -> None:
-        address, pool = client_address
+        address, pool, uid = client_address
         try:
             super().process_request_thread(request, address)
         finally:
             pool.release()
+            self._drop_uid(uid)
 
 
 class BrokerServer:
@@ -968,6 +1007,7 @@ class BrokerServer:
         max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
+        max_per_uid: int | None = DEFAULT_MAX_PER_UID,
         relay_connections: int = DEFAULT_RELAY_CONNECTIONS,
         peers: PeerMap | None = None,
         limiter: RefusalLimiter | None = None,
@@ -995,6 +1035,9 @@ class BrokerServer:
         )
         self.max_request_bytes = max_request_bytes
         self.timeout_s = timeout_s
+        if max_per_uid is not None and max_per_uid < 1:
+            raise ValueError("max_per_uid is positive (or None for no per-uid cap)")
+        self.max_per_uid = max_per_uid
         self.slots = threading.BoundedSemaphore(max_connections)
         self.relay_slots = threading.BoundedSemaphore(relay_connections)
         self.peers = peers if peers is not None else PeerMap(service.manifest)

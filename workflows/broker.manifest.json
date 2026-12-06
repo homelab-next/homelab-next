@@ -8,37 +8,43 @@
       "action": "agent.job.submit",
       "tier": "write",
       "handler": "handlers/agent-job-submit.sh",
-      "requires_approval": false
+      "requires_approval": false,
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 1, "reach": 0}
     },
     {
       "action": "case.open",
       "tier": "write",
       "handler": "handlers/case-open.sh",
-      "requires_approval": false
+      "requires_approval": false,
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 0, "reach": 1, "class": "case_open"}
     },
     {
       "action": "notify.page",
       "tier": "write",
       "handler": "handlers/notify-page.sh",
-      "requires_approval": false
+      "requires_approval": false,
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 0, "reach": 2, "class": "notify"}
     },
     {
       "action": "notify.post",
       "tier": "write",
       "handler": "handlers/notify-post.sh",
-      "requires_approval": false
+      "requires_approval": false,
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 0, "reach": 1}
     },
     {
       "action": "dns.block-domains",
       "tier": "execute",
       "handler": "handlers/dns-block-domains.sh",
-      "requires_approval": true
+      "requires_approval": true,
+      "risk": {"reversibility": 1, "blast_radius": 3, "sensitivity": 2, "reach": 1}
     },
     {
       "action": "host.isolate",
       "tier": "privileged",
       "handler": "handlers/host-isolate.sh",
-      "requires_approval": true
+      "requires_approval": true,
+      "risk": {"reversibility": 1, "blast_radius": 1, "sensitivity": 2, "reach": 1}
     }
   ],
   "handler_docs": [

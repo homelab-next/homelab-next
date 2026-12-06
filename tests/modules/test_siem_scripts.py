@@ -235,6 +235,7 @@ def forwarder(tmp_path, monkeypatch):
     srv = http.server.HTTPServer((LOOPBACK, 0), _Forwarder)
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     monkeypatch.setattr(alert, "OUTBOX", str(tmp_path / "outbox"))
+    monkeypatch.setattr(alert, "LOG", str(tmp_path / "integrations.log"))
     yield f"http://{LOOPBACK}:{srv.server_address[1]}/ingest"
     srv.shutdown()
 
@@ -271,25 +272,88 @@ def test_an_unreachable_forwarder_holds_the_event_in_a_bounded_outbox(forwarder,
     assert len(os.listdir(alert.OUTBOX)) <= alert.OUTBOX_MAX
 
 
-def test_the_outbox_is_flushed_in_order_when_the_forwarder_is_back(forwarder):
-    first = {**alert.build(ALERT, CFG), "id": "evt-aaa"}
-    second = {**alert.build(ALERT, CFG), "id": "evt-bbb"}
-    alert._spool(second)
-    alert._spool(first)
-    alert.flush(forwarder, "Bearer " + "x" * 24)
-    assert [s["body"]["id"] for s in _Forwarder.seen] == ["evt-aaa", "evt-bbb"]
-    assert os.listdir(alert.OUTBOX) == []
-
-
 def test_flush_stops_at_the_first_held_event_to_keep_order(forwarder):
-    alert._spool({**alert.build(ALERT, CFG), "id": "evt-aaa"})
-    alert._spool({**alert.build(ALERT, CFG), "id": "evt-bbb"})
+    _held("evt-aaa", 1000)
+    _held("evt-bbb", 2000)
     _Forwarder.script = [503]
     alert.flush(forwarder, "Bearer " + "x" * 24)
     assert len(_Forwarder.seen) == 1 and sorted(os.listdir(alert.OUTBOX)) == [
         "evt-aaa.json",
         "evt-bbb.json",
     ]
+
+
+def _held(event_id: str, mtime: float) -> None:
+    """An event in the outbox with a chosen age (the file's modification time)."""
+    alert._spool({**alert.build(ALERT, CFG), "id": event_id})
+    os.utime(os.path.join(alert.OUTBOX, event_id + ".json"), (mtime, mtime))
+
+
+def _log_lines() -> list[str]:
+    return Path(alert.LOG).read_text().splitlines()
+
+
+def test_a_full_outbox_gives_way_by_age_not_by_name(forwarder, monkeypatch):
+    monkeypatch.setattr(alert, "OUTBOX_MAX", 3)
+    _held("evt-zzz", 1000)  # the oldest, last by name
+    _held("evt-mmm", 2000)
+    _held("evt-aaa", 3000)  # first by name, newest
+    alert._spool({**alert.build(ALERT, CFG), "id": "evt-new"})
+    assert sorted(os.listdir(alert.OUTBOX)) == ["evt-aaa.json", "evt-mmm.json", "evt-new.json"]
+    assert any(line.endswith("evt-zzz evicted") for line in _log_lines())
+
+
+def test_the_outbox_is_flushed_oldest_first_whatever_the_names(forwarder):
+    _held("evt-bbb", 3000)
+    _held("evt-ccc", 1000)
+    _held("evt-aaa", 2000)
+    alert.flush(forwarder, "Bearer " + "x" * 24)
+    assert [s["body"]["id"] for s in _Forwarder.seen] == ["evt-ccc", "evt-aaa", "evt-bbb"]
+    assert os.listdir(alert.OUTBOX) == []
+
+
+@pytest.mark.parametrize("code,expected", [(202, "sent"), (503, "held (HTTP 503)"),
+                                           (400, "dropped (HTTP 400)"), (409, "dropped (HTTP 409)")])  # fmt: skip
+def test_every_outcome_is_logged_with_the_event_id_and_nothing_else(forwarder, code, expected):
+    event = alert.build(ALERT, CFG)
+    _Forwarder.script = [code]
+    _post(forwarder, event)
+    (line,) = _log_lines()
+    assert line.endswith(f"{event['id']} {expected}")
+    assert (
+        "Bearer" not in line and "x" * 24 not in line and ALERT["rule"]["description"] not in line
+    )
+
+
+def test_a_refused_held_event_is_logged_before_it_leaves_the_outbox(forwarder):
+    _held("evt-aaa", 1000)
+    _Forwarder.script = [409]
+    alert.flush(forwarder, "Bearer " + "x" * 24)
+    assert os.listdir(alert.OUTBOX) == []
+    assert any(line.endswith("evt-aaa dropped (HTTP 409)") for line in _log_lines())
+
+
+def test_a_refused_held_event_stays_when_the_log_cannot_be_written(
+    forwarder, monkeypatch, tmp_path
+):
+    _held("evt-aaa", 1000)
+    _held("evt-bbb", 2000)
+    monkeypatch.setattr(alert, "LOG", str(tmp_path / "no-such-dir" / "integrations.log"))
+    _Forwarder.script = [400]
+    alert.flush(forwarder, "Bearer " + "x" * 24)
+    assert os.listdir(alert.OUTBOX) == ["evt-aaa.json"]  # kept; the next one still goes
+    assert [s["body"]["id"] for s in _Forwarder.seen] == ["evt-aaa", "evt-bbb"]
+
+
+def test_a_refused_new_event_is_kept_when_no_log_takes_it(forwarder, tmp_path, monkeypatch):
+    (tmp_path / "hnx-alert.json").write_text(json.dumps(CFG))
+    (tmp_path / "hnx-alert.auth").write_text("Bearer " + "x" * 24 + "\n")
+    (tmp_path / "a.json").write_text(json.dumps(ALERT))
+    monkeypatch.setattr(alert, "HERE", str(tmp_path))
+    monkeypatch.setattr(alert, "LOG", str(tmp_path / "no-such-dir" / "integrations.log"))
+    _Forwarder.script = [400]
+    assert alert.main(["x", str(tmp_path / "a.json"), "k", forwarder]) == 0
+    assert len(os.listdir(alert.OUTBOX)) == 1
 
 
 def test_main_reads_the_alert_file_and_the_settings_beside_the_script(
@@ -303,6 +367,24 @@ def test_main_reads_the_alert_file_and_the_settings_beside_the_script(
     assert _Forwarder.seen[0]["body"]["data"]["alert_id"] == "1700000000.654321"
     assert alert.main(["x"]) == 2
     assert alert.main(["x", str(tmp_path / "missing.json"), "k", forwarder]) == 2
+
+
+def test_a_hook_url_that_would_send_the_token_over_a_lan_in_clear_is_refused(
+    forwarder, tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "hnx-alert.json").write_text(json.dumps(CFG))
+    (tmp_path / "hnx-alert.auth").write_text("Bearer " + "x" * 24 + "\n")
+    (tmp_path / "a.json").write_text(json.dumps(ALERT))
+    monkeypatch.setattr(alert, "HERE", str(tmp_path))
+    for url in (
+        "http://intake.example.internal/v1/alerts",
+        "ftp://x/y",
+        "https:///nohost",
+    ):
+        assert alert.main(["x", str(tmp_path / "a.json"), "k", url]) == 2, url
+    assert "never crosses a LAN in clear" in capsys.readouterr().err
+    assert _Forwarder.seen == []  # nothing was sent
+    assert alert.url_problem("https://intake.example.internal/v1/alerts") == ""
 
 
 # ----------------------------------------------------------------------------- index export and restore

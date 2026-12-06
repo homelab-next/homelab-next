@@ -187,6 +187,9 @@ def make_lake(
     schemas: Any = None,
     ensure: bool = True,
     evolve_additive: bool = False,
+    max_query_length: int | None = None,
+    dedupe_lookup_off: Any = (),
+    host: str | None = None,
     **clients: Any,
 ) -> TrinoRestLake:
     """The lake of the registry's ``lake-query`` and ``lake-catalog`` endpoints: ``clients`` are
@@ -196,7 +199,10 @@ def make_lake(
     ``ensure`` says whether building it creates the namespace and any missing table (default: it
     does; ``False`` creates and alters nothing, so a reader or a checker never makes a table).
     ``evolve_additive`` (with ``ensure``) adds the pinned optional columns an existing table lacks,
-    and nothing else (a writer of its own fresh tables, never an imported one)."""
+    and nothing else (a writer of its own fresh tables, never an imported one).
+    ``max_query_length`` (default: the adapter's, below the engine's default ``query.max-length``),
+    ``dedupe_lookup_off`` (tables written without the key lookup) and ``host`` (recorded in each batch
+    ledger entry, to observe a second writer) are the write path's knobs (``TrinoRestLake``)."""
     engine, catalog = make_clients(**clients)
     ns = f"hnx_conform_{run_token()}" if namespace == "auto" else namespace
     return TrinoRestLake(
@@ -207,4 +213,7 @@ def make_lake(
         schemas=schemas,
         ensure=ensure,
         evolve_additive=evolve_additive,
+        dedupe_lookup_off=dedupe_lookup_off,
+        host=host,
+        **({} if max_query_length is None else {"max_query_length": max_query_length}),
     )

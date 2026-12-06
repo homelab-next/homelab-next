@@ -2,7 +2,7 @@
 """The orchestration provider module, ``modules/orchestration`` (README.md beside the manifest).
 
 * The public tree loads clean, and the module's ``roles/`` holds only its one contributed role.
-* The manifest declares no egress and the row no public route; the row's metrics credential, the
+* The manifest declares no egress and the row an example public name (no route without the grant); the row's metrics credential, the
   credentials the manifest lists and the role's default references are one set; the row's port is
   the role's default.
 * A fictional overlay that places it on a guest (every other required core slot an incumbent)
@@ -115,6 +115,7 @@ def overlay(tmp: Path) -> Path:
         "slots": {"orchestration": [{"provider": "orchestration", "instance": "agent-jobs",
                                      "placement": {"server": "agents"}}]},
         "incumbents": incumbents,
+        "grants": {"public_routes": {"orchestration": ["orchestration"]}},
     }  # fmt: skip
     (lab / "modules.yml").write_text(_dump(sel))
     return tmp
@@ -155,7 +156,7 @@ def test_the_manifest_has_no_egress_and_the_row_no_public_route():
     manifest = ld.load_yaml(MODULE / "module.yml")
     assert manifest["egress"] == "none"
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["orchestration"]
-    assert "public_hostname" not in row and row["auth"] == "own"
+    assert row["public_hostname"].endswith(".example.internal") and row["auth"] == "own"
     assert "version" not in row  # a provider's row takes product.version
     assert row["health"] == {"kind": "http", "path": "/healthz", "expect_status": 200}
 
@@ -224,13 +225,18 @@ def test_a_registry_row_that_differs_is_named(tmp_path, capsys):
     assert "registry: services.agent-jobs.port" in out and "contributes 8088" in out
 
 
-def test_a_row_that_gains_a_public_route_is_refused(tmp_path, capsys):
+def test_a_sites_own_public_name_is_accepted_and_an_ungranted_route_is_refused(tmp_path, capsys):
     ov = overlay(tmp_path)
     reg = ld.load_yaml(ov / "lab" / "services.yml")
-    reg["services"]["agent-jobs"]["public_hostname"] = "agents.example.org"
+    reg["services"]["agent-jobs"]["public_hostname"] = "site-name.example.org"
     (ov / "lab" / "services.yml").write_text(_dump(reg))
     code, out = _check(ov, capsys)
-    assert code == 1 and "public_hostname" in out, out
+    assert code == 0, out  # the site's value replaces the example, as for the media module
+    sel = ld.load_yaml(ov / "lab" / "modules.yml")
+    del sel["grants"]["public_routes"]
+    (ov / "lab" / "modules.yml").write_text(_dump(sel))
+    code, out = _check(ov, capsys)
+    assert code == 1 and "public_routes" in out, out
 
 
 def test_a_guest_without_the_base_baseline_is_refused(tmp_path, capsys):

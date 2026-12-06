@@ -108,9 +108,17 @@ def test_a_role_installs_units_and_families_through_dest(tmp_path):
         "- ansible.builtin.template:\n"
         '    dest: "{{ gamma_unit_dir }}/hnx-gamma-{{ item.name }}.service"\n',
     )
+    write_role(
+        roles,
+        "epsilon",
+        "- ansible.builtin.template:\n"
+        '    dest: "{{ epsilon_unit_dir }}/hnx-epsilon-{{ item.name }}@.service"\n'
+        "- ansible.builtin.template:\n"
+        '    dest: "{{ epsilon_unit_dir }}/hnx-zeta-{{ item.name }}.socket"\n',
+    )
     core = core_from(roles)
     assert {"alpha", "beta"} <= core.units
-    assert core.unit_families == {"gamma-"}
+    assert core.unit_families == {"gamma-", "epsilon-", "zeta-"}
     assert core.is_unit("gamma-one") and not core.is_unit("gamma-")
     assert not core.is_unit("delta")
 

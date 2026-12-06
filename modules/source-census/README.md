@@ -62,6 +62,24 @@ all sources flowing`; the pair is the module's `notify_pairs`); the counts are i
 carries source names, which are lab data, so it goes through the channel's declared TLP ceiling
 (`notify_ceiling`, red by default); below red it arrives as the fixed withheld notice.
 
+A notify endpoint with no TLS (plain `http` on a trusted LAN) is refused by default, because the
+publish token would go in clear text. The site opts in with
+`source_census_notify_allow_plaintext: true` (the settings' `notify.allow_plaintext`); without it
+the page is not delivered and the run exits 100. Set `source_census_notify_topic` to a topic
+somebody watches (the default is `source-census`).
+
+### Exit status and the unit
+
+| Exit | Meaning | Unit |
+|---|---|---|
+| 0 | every criterion passes (a warning included) | success |
+| 1 | findings | success (`SuccessExitStatus=1`): the census page is the alert, not a second failed-unit alert |
+| 2 | usage or settings | failed |
+| 100 | could not measure, the page was not delivered, or an unexpected error | failed |
+
+A standing set is paged once and the unit stays green after that, so read it with the criteria.
+Check that a page really arrives on the watched topic when deploying.
+
 ## The burst clusterer and the manager-errors criterion input
 
 `hnx logbursts` (`homelabnext/logbursts.py`) clusters error lines in time into bursts (a gap over 10

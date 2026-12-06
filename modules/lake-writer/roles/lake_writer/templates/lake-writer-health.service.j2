@@ -1,0 +1,55 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ lake_writer_marker }}, instance {{ lake_writer_logical_id }}); local changes are overwritten.
+# The health export: reads the staged backlog and the catalog's metadata pointers (read-only: a LIST, a
+# GET and HEADs) and writes node-exporter textfile metrics. It exits 1 when a check could not be made, so
+# a lake or object store that did not answer is a failed unit, never a green one.
+[Unit]
+Description=lake-writer {{ lake_writer_logical_id }}: health metrics (backlog age, metadata integrity)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile={{ lake_writer_env_file }}
+EnvironmentFile={{ lake_writer_login_env_file }}
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ lake_writer_last_run_dir }} --group {{ lake_writer_last_run_group }} --job timer:lake_writer/lake-writer-health --unit %n --calendar "{{ lake_writer_health_oncalendar }}" --delay 0
+ExecStart=/usr/local/libexec/homelabnext/hnx-lake-writer export-metrics --out {{ lake_writer_textfile_dir }}/hnx_lake_writer.prom --owner {{ lake_writer_textfile_owner }}
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ lake_writer_last_run_dir }} --group {{ lake_writer_last_run_group }} --job timer:lake_writer/lake-writer-health --unit %n --calendar "{{ lake_writer_health_oncalendar }}" --delay 0
+TimeoutStartSec=5min
+Nice=10
+{% if hnx_module_slice | default('') %}
+Slice={{ hnx_module_slice }}
+{% endif %}
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# root with an empty bounding set has no DAC override (and gets none: that would read any file on the
+# host while this unit holds the lake and object-store credentials). It reads the writer's state
+# through plain group permission instead: the module's group as a supplementary group, the state
+# tree group-readable (0750 dirs, 0640 last-run records) and ReadOnlyPaths besides.
+SupplementaryGroups={{ lake_writer_group }}
+# The export hands its metrics file to the node exporter's user (--owner above: shutil.chown on the temp file), which root can do only
+# with CAP_CHOWN: an EMPTY bounding set made every export fail with `PermissionError: [Errno 1] Operation not permitted` on the .tmp file
+# (2026-12-02, hnx-siem-01: the run exited 1 after reading everything, so no health series was ever published). CAP_CHOWN alone: it
+# reaches no file the unit may not already write (ProtectSystem=strict, ReadWritePaths is the textfile directory only) and gives no read
+# override, so the credentials this unit holds stay as unreadable to a hijacked process as before.
+CapabilityBoundingSet=CAP_CHOWN
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+ReadOnlyPaths={{ lake_writer_state_dir }}
+ReadWritePaths={{ lake_writer_textfile_dir }}
+MemoryMax=512M

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Ready means: the settings hold, the guest tool is on this host when a stage stops guests or
+# enforcement is on, and every source marked required has its command (a gpu or bmc source that
+# is not required may be absent: the guard treats that as nothing to watch).
+- block:
+    - name: Validate the settings
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look up the commands that must exist
+      ansible.builtin.command:
+        argv: [sh, -c, 'command -v "$1"', sh, "{{ item }}"]
+      loop: >-
+        {{ ([thermal_guard_qm_cli] if (thermal_guard_shed_guests | length > 0 or thermal_guard_halt_guests | length > 0) else [])
+           + ([thermal_guard_nvidia_smi_cli] if thermal_guard_sources | selectattr('kind', 'equalto', 'gpu') | selectattr('required', 'defined') | selectattr('required') | list | length > 0 else [])
+           + ([thermal_guard_ipmitool_cli] if thermal_guard_sources | selectattr('kind', 'equalto', 'bmc') | selectattr('required', 'defined') | selectattr('required') | list | length > 0 else [])
+           + ([thermal_guard_shutdown_cli] if thermal_guard_halt_host | bool else []) }}
+      register: thermal_guard_found
+      changed_when: false
+      failed_when: false
+      check_mode: false
+    - name: Refuse a host that lacks a command the guard needs
+      ansible.builtin.assert:
+        that: thermal_guard_missing | length == 0
+        fail_msg: "thermal_guard: this host has no {{ thermal_guard_missing | join(', ') }}, which the chosen sources and stages need"
+      vars:
+        thermal_guard_missing: "{{ thermal_guard_found.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+  tags: [readiness]

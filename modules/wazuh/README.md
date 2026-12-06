@@ -31,6 +31,16 @@ agent is created. Re-enrolment after the manager lost its keys is a deadlock the
 (LL-113): the module's restore brings the keys back (`manager-state.tar`), so restore before
 re-enrolling anyone. Agents of this release (4.14.9) and older may connect; a newer agent may not.
 
+**The agent verifies the manager.** The enrolment service presents a certificate the role issues once
+(create-only, under `certs/enrollment.pem`) from the stack's private CA, carrying the names in
+`wazuh_enrollment_cert_names` (the guest's address by default; add the manager's DNS name when agents
+enrol by name; a change reissues it and restarts the manager). The siem-agent control and `agent_rehome`
+enrol with `WAZUH_REGISTRATION_CA` / `agent-auth -v`, so the shared password is sent only to a manager
+whose certificate chains to the CA. The CA is **public** (`certs/root-ca.pem` of the data root); it
+reaches the agents as the secret `secret:siem/enrollment-ca` (the control's
+`wazuh_agent_enrollment_ca_ref`): store it once, e.g. `bao kv put secret/siem/enrollment-ca value=@root-ca.pem`.
+An agent already enrolled keeps its key (the CA matters at enrolment and re-home).
+
 **Secrets (by name; values are the site's, in OpenBao).** `secret:wazuh/enrollment-password`
 (consumers: every agent), `secret:wazuh/indexer-admin-password`, `secret:wazuh/dashboard-password`,
 `secret:wazuh/api-password`, and, only with the alert integration on,
@@ -63,16 +73,28 @@ one else to this port.
 ### The alert webhook
 
 **Target: the alert-intake module** (`POST /v1/alerts` on its port, 8480 by default; its README is the
-other half of this contract). Set `wazuh_alert_forward_url` to `http://<intake host>:8480/v1/alerts`
-(the overlay's value). The intake authenticates the caller with `Authorization: Bearer <webhook
+other half of this contract). Set `wazuh_alert_forward_url` to the intake's **edge URL**,
+`https://<intake public hostname>/v1/alerts` (the overlay's value; the role refuses a plain `http://` URL,
+and the integration refuses to send the token to one that is not loopback). The intake itself binds loopback
+behind the edge, which serves the TLS. The intake authenticates the caller with `Authorization: Bearer <webhook
 token>`: this module's `secret:wazuh/alert-forwarder-auth` must hold exactly `Bearer ` followed by the
 value of the intake's webhook-token secret (the overlay seeds both from one value). The intake pins the
 `source` per sender: `wazuh_alert_source` (default `svc:<instance id>`, `svc:siem`) must equal the
-intake's `alert_intake_allowed_source`, or every post is answered 403 (permanent: the integration drops
-it and logs it). Answers: 202 handled (the intake dedups on detection plus entities and is idempotent
-per event id); 400/403/409 permanent; 401 or 5xx (502: the case store or notifier failed) are held in the
+intake's `alert_intake_allowed_source`, or every post is answered 403 (held and retried until the
+configuration is fixed; the integration logs it). Answers: 202 handled (the intake dedups on detection plus entities and is idempotent
+per event id); 400/409 permanent; 401, 403 or 5xx (502: the case store or notifier failed) are held in the
 outbox and the same event id is retried.
 
+
+**TLS trust.** The certificate is always verified. The manager's own Python has no usable default
+trust store, so the entry script `custom-hnx-alert` sets `SSL_CERT_FILE`: to `HNX_ALERT_CA_FILE` when
+that is set; else to an `SSL_CERT_FILE` already in its environment; else to the image's OS bundle,
+`/etc/pki/tls/cert.pem` (the public authorities). A site whose edge certificate comes from a private CA
+sets `wazuh_alert_forward_ca_file` to a PEM bundle's path **inside the manager container**; the role
+passes it as `HNX_ALERT_CA_FILE` in the manager's environment (the container is recreated when it
+changes). The role does not copy the file: put it where the container sees it, for example under
+`manager/integrations/` on the guest (`/var/ossec/integrations/` inside). A wrong path fails closed:
+events are held and the log names the failure.
 
 With `wazuh_alert_forward_url` set, the manager's integration `custom-hnx-alert` posts each alert at
 or above `wazuh_alert_forward_level` (default 12) to that URL as **one CloudEvents event, type
@@ -111,8 +133,12 @@ source and destination users (user), the DNS query (domain), the file's SHA-256 
 image (process), at most 50. The event id is a pure function of the source and the alert id, so a
 redelivery is the same event and the forwarder answers *duplicate*. A response of 200, 201, 202 or 204
 is delivery; 401, 403, 404, 408, 421, 425, 429, any 5xx and a 3xx (redirects are never followed) keep
-the event in the manager's outbox (`manager/logs/hnx-alert-outbox/`, at most 500, flushed in order at
-the next alert); any other 4xx is permanent and dropped with a line in the integration log. **Only
+the event in the manager's outbox (`manager/logs/hnx-alert-outbox/`, at most 500; flushed oldest first at
+the next alert, and when full the oldest by age is evicted); any other 4xx is permanent and dropped. Every
+outcome (`sent`, `held`, `dropped`, `evicted`) is one line in `manager/logs/integrations.log` with the
+event id and, for a refusal, the HTTP status or error class, never the payload or the credential; a
+refused event does not leave the outbox unless that line was written. An evicted alert is still in the
+manager's own alert logs (`wazuh_logs_keep_days`). **Only
 this module's bus user may publish `alert.>`** (ADR-0049 decision 5): the forwarder authenticates the
 caller with the header above, and `alert-intake` also refuses an event whose `source` is not this
 instance's. The canary rule's alerts carry `det:` canary ids; the intake closes those itself and
@@ -244,6 +270,15 @@ node exporter must serve that directory (the overlay's `node_exporter_textfile_d
 `wazuh_textfile_owner` (default `root`), so set that to the user the exporter runs as. The monitoring module's
 rules page on `SiemManagerDaemonsDown` (a daemon missing for 5 minutes), `SiemAlertStreamStale` (no write for 15
 minutes, 5 minutes sustained) and `SiemLivenessCheckStale` (the writer itself stopped).
+
+**Alert delivery.** The same run reads the alert webhook's outbox (`manager/logs/hnx-alert-outbox`) and writes
+`siem_alert_outbox_files` (alerts held), `siem_alert_outbox_oldest_age_seconds` (the oldest one's wait; 0 when
+none) and `siem_alert_last_delivery_age_seconds` (since the webhook last touched `hnx-alert-outbox.delivered`,
+which it does on every delivery; ten years when never; for reading, no rule pages on it). An outbox that cannot be
+read exports **none** of the three, never zeros. The monitoring module's `SiemAlertDeliveryStalled` pages on them
+([prometheus](../prometheus/README.md#siem-alert-delivery)). The webhook's entry script sets `SSL_CERT_FILE` to
+the manager image's OS bundle: the product's own Python has no trust store, so without it every https delivery
+fails and is held.
 
 ## Export and restore
 

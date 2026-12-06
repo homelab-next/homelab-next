@@ -18,8 +18,9 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import subprocess
-import time
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -64,9 +65,11 @@ GUEST = yaml.safe_load((ROOT / "examples" / "services.yml").read_text())["hosts"
 ]
 DEFAULTS = yaml.safe_load((Path(ROLE) / "defaults" / "main.yml").read_text())
 REPO = DEFAULTS[f"{MID}_image"].split("@")[0].rsplit(":", 1)[0]
-PKI = make_pki(Path(__import__("tempfile").mkdtemp()))
+with tempfile.TemporaryDirectory() as _d:  # make_pki returns the text: the files can go
+    PKI = make_pki(Path(_d))
 # a second CA standing in for the host's public root store
-PUBLIC_ROOTS = make_pki(Path(__import__("tempfile").mkdtemp()))[2]
+with tempfile.TemporaryDirectory() as _d:
+    PUBLIC_ROOTS = make_pki(Path(_d))[2]
 SSH_TYPES = ("ed25519", "rsa", "ecdsa")
 SUFFIX = {"ed25519": "ed", "rsa": "rsa", "ecdsa": "ecdsa"}
 VALUES = {
@@ -892,11 +895,18 @@ def test_check_mode_on_a_fresh_guest_reports_changes_and_waits_for_no_service(tm
     ssh_tools(tmp_path / "bin")
     env = {**SECRETS, **docker(tmp_path, running=False)}
     v = pv(tmp_path, start=True, ready_timeout=25, bind=LOOPBACK, port=free_port())
-    t0 = time.monotonic()
     r = run_role(tmp_path, ROLE, "main", v, env=env, check=True)
-    took = time.monotonic() - t0
     assert r.returncode == 0, r.stdout + r.stderr
-    assert took < 20, took  # the wait would have used its 25 s
+    # What is proved is that the wait and the seed did not run, not how long the run took (a
+    # wall-clock bound fails on a loaded shard): their include tasks are skipped, the role says
+    # why, and nothing was exec'd into the missing container.
+    out = r.stdout
+    assert "does not wait for a service it never started" in out
+    for name in ("Wait for the service to answer", "Create the administrator on an empty database"):
+        assert re.search(rf"TASK \[[^\]]*: {re.escape(name)}[^\]]*\] \**\nskipping: ", out), (
+            name,
+            out,
+        )
     assert not any(" exec " in c for c in calls(tmp_path))
     assert (
         "changed=" in r.stdout and "changed=0" not in r.stdout

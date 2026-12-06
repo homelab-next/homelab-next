@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Publish the manager's enrolment CA (a PEM certificate from the secret store) to the guest.
+    options:
+      siem_enrollment_ca_ref:
+        type: str
+        description: Secret reference (secret:<name>) of the manager's enrolment CA, resolved by the hnx_secret lookup.
+        required: true
+      siem_enrollment_ca_file:
+        type: path
+        description: Where the CA is written on the guest.
+        default: /usr/local/share/hnx/siem-agent/enrollment-ca.pem
+  health:
+    short_description: Nothing to check.
+    options: {}
+  readiness:
+    short_description: Fail unless the CA file exists.
+    options:
+      siem_enrollment_ca_file:
+        type: path
+        description: Where the CA is written on the guest.
+        default: /usr/local/share/hnx/siem-agent/enrollment-ca.pem
+  backup:
+    short_description: Nothing to back up; the CA is in the secret store.
+    options: {}
+  restore:
+    short_description: Nothing to restore; re-run main.
+    options: {}
+  upgrade:
+    short_description: Nothing to upgrade.
+    options: {}
+  export:
+    short_description: Nothing to export; the role holds no data.
+    options: {}

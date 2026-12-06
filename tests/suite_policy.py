@@ -376,6 +376,23 @@ def require_root_setpriv() -> str:
     )
 
 
+def require_throwaway_systemd() -> str:
+    """systemctl, as root on a host that may be changed: the tests that create accounts and start
+    units.  Needs ``HNX_THROWAWAY_HOST=1`` (a CI runner), so a root shell on a real machine never
+    runs them by accident; otherwise a skip, or a failure where HNX_REQUIRE_TOOLS names
+    ``systemctl``."""
+    return require_tool(
+        "systemctl",
+        available=lambda: (
+            os.environ.get("HNX_THROWAWAY_HOST") == "1"
+            and hasattr(os, "geteuid")
+            and os.geteuid() == 0
+            and Path("/run/systemd/system").is_dir()
+        ),
+        unusable="systemctl: needs root on a throwaway systemd host (not available)",
+    )
+
+
 def _silent_skip(config: pytest.Config, rep) -> None:
     if not rep.skipped or hasattr(rep, "wasxfail"):
         return

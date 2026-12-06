@@ -6,7 +6,9 @@ token), ``/v1/health`` is open, and ``GET /v1/account`` answers the admin's basi
 The token may read back only the scratch topics (``hnxconf-``, as the module's access list
 ``publisher:*:wo,publisher:hnxconf-*:rw`` does); it publishes anywhere.  The publish and poll
 themselves are the stand-in's, unchanged, so the notify suite runs exactly
-as it does against the open stand-in.  Shared by tests/modules/test_ntfy_module.py and
+as it does against the open stand-in.  With ``subscriber`` it also answers that
+account's basic-auth sign-in (role ``user``), lets it read and refuses its publishing.  Shared by
+tests/modules/test_ntfy_module.py and
 tests/roles/test_ntfy_role.py."""
 
 from __future__ import annotations
@@ -22,7 +24,18 @@ __all__ = ["DenyAllNtfy"]
 
 
 class DenyAllNtfy(FakeNtfy):
-    def __init__(self, *, token: str, admin: tuple[str, str], **kw: Any):
+    def __init__(
+        self,
+        *,
+        token: str,
+        admin: tuple[str, str],
+        subscriber: tuple[str, str] | None = None,
+        **kw: Any,
+    ):
+        # the read-only account the module provisions: it signs in, reads, and may not publish
+        self.subscriber = subscriber
+        self.subscriber_can_write = False
+        self.subscriber_reads: list[str] = []
         self.token = token
         self.admin = admin
         self.refused = 0
@@ -47,7 +60,21 @@ class DenyAllNtfy(FakeNtfy):
                 else:
                     self._send(401, b'{"code":40101,"error":"unauthorized"}')
 
+            def _signed_in(self, who: tuple[str, str] | None) -> bool:
+                if who is None:
+                    return False
+                want = "Basic " + base64.b64encode(":".join(who).encode()).decode()
+                return hmac.compare_digest(self.headers.get("Authorization") or "", want)
+
             def do_POST(self) -> None:
+                if self._signed_in(front.subscriber):
+                    if front.subscriber_can_write:
+                        super().do_POST()
+                        return
+                    self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                    front.refused += 1
+                    self._send(403, b'{"code":40301,"error":"forbidden"}')
+                    return
                 ok = self._bearer_ok()
                 if not ok:
                     n = int(self.headers.get("Content-Length") or 0)
@@ -63,12 +90,16 @@ class DenyAllNtfy(FakeNtfy):
                     super().do_GET()
                     return
                 if path == "/v1/account":
-                    want = "Basic " + base64.b64encode(":".join(front.admin).encode()).decode()
-                    if hmac.compare_digest(self.headers.get("Authorization") or "", want):
-                        doc = {"username": front.admin[0], "role": "admin"}
-                        self._send(200, json.dumps(doc).encode())
-                    else:
-                        self._send(401, b'{"code":40101,"error":"unauthorized"}')
+                    for who, role in ((front.admin, "admin"), (front.subscriber, "user")):
+                        if self._signed_in(who):
+                            doc = {"username": who[0], "role": role}
+                            self._send(200, json.dumps(doc).encode())
+                            return
+                    self._send(401, b'{"code":40101,"error":"unauthorized"}')
+                    return
+                if self._signed_in(front.subscriber):
+                    front.subscriber_reads.append(path)
+                    super().do_GET()
                     return
                 ok = self._bearer_ok()
                 if not ok:

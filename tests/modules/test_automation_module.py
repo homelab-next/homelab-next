@@ -114,7 +114,7 @@ def overlay(tmp: Path) -> Path:
         "hosts": {"auto": {"guest": "guest:auto-1"}},
         "slots": {"automation": [{"provider": ID, "instance": "automation-1", "placement": {"server": "auto"}}]},
         "incumbents": incumbents,
-        "grants": {"egress": {ID: {"server": ["internet"]}}},
+        "grants": {"egress": {ID: {"server": ["internet"]}}, "public_routes": {ID: ["automation"]}},
     }  # fmt: skip
     (lab / "modules.yml").write_text(_dump(sel))
     return tmp
@@ -168,7 +168,7 @@ def test_the_slot_is_provisional_and_the_client_is_a_shared_one_that_names_no_pr
 
 def test_the_row_is_internal_has_its_own_sign_in_and_a_status_source_the_hub_reads():
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["automation"]
-    assert "public_hostname" not in row and "edge_tls" not in row
+    assert row["public_hostname"].endswith(".example.internal") and "edge_tls" not in row
     assert row["auth"] == "own" and row["tls"] == "none" and "version" not in row
     assert row["host"] == "server" and row["port"] == 9101
     source, shadow = row["status_sources"]
@@ -272,13 +272,18 @@ def test_a_registry_row_that_differs_is_named(tmp_path, capsys):
     assert code == 1 and "services.automation-1.port" in out and "9101" in out, out
 
 
-def test_a_row_that_gains_a_public_route_is_refused(tmp_path, capsys):
+def test_a_sites_own_public_name_is_accepted_and_an_ungranted_route_is_refused(tmp_path, capsys):
     ov = overlay(tmp_path)
     reg = ld.load_yaml(ov / "lab" / "services.yml")
-    reg["services"]["automation-1"]["public_hostname"] = "automation.example.internal"
+    reg["services"]["automation-1"]["public_hostname"] = "site-name.example.org"
     (ov / "lab" / "services.yml").write_text(_dump(reg))
     code, out = _check(ov, capsys)
-    assert code == 1 and "public_hostname" in out, out
+    assert code == 0, out  # the site's value replaces the example, as for the media module
+    sel = ld.load_yaml(ov / "lab" / "modules.yml")
+    del sel["grants"]["public_routes"]
+    (ov / "lab" / "modules.yml").write_text(_dump(sel))
+    code, out = _check(ov, capsys)
+    assert code == 1 and "public_routes" in out, out
 
 
 def test_an_ungranted_egress_is_refused(tmp_path, capsys):

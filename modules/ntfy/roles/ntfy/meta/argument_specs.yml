@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 argument_specs:
   main:
-    short_description: Run ntfy as a compose_app with deny-all auth, an admin account and a token-only publisher.
+    short_description: Run ntfy as a compose_app with deny-all auth, an admin account, a read-only subscriber and a token-only publisher.
     options:
       ntfy_logical_id: &logical
         type: str
@@ -63,6 +63,27 @@ argument_specs:
         type: str
         description: "secret:<name> of the publisher's access token (tk_ and 29 more, ntfy token generate)."
         default: secret:ntfy/publisher-token
+      ntfy_subscriber_user: &sub
+        type: str
+        description: "The read-only subscriber account's name (the phone app's login)."
+        default: subscriber
+      ntfy_subscriber_login_ref: &subpw
+        type: str
+        description: "secret:<name> of the subscriber's password: the operator-held login, which the health hook signs in with."
+        default: secret:ntfy/subscriber-password
+      ntfy_subscriber_hash_ref: &subhash
+        type: str
+        description: "secret:<name> of the subscriber password's bcrypt hash (ntfy user hash), cost 10 or more."
+        default: secret:ntfy/subscriber-password-hash
+      ntfy_subscriber_topics: &subtopics
+        type: list
+        elements: str
+        description: "Topic names or patterns the subscriber may read, never write; the health hook probes the first."
+        default: [homelabnext-alerts, homelabnext-integrity, homelabnext-restarts, homelabnext-thermal, lab-checks, lake-maintenance, source-census]
+      ntfy_base_url: &baseurl
+        type: str
+        description: "The public address (NTFY_BASE_URL), https://<the row's public_hostname> with no path; empty leaves it unset."
+        default: ""
       ntfy_publisher_topics: &topics
         type: list
         elements: str
@@ -141,6 +162,10 @@ argument_specs:
       ntfy_admin_user: *admin
       ntfy_admin_login_ref: *adminpw
       ntfy_publisher_key_ref: *pubtoken
+      ntfy_subscriber_user: *sub
+      ntfy_subscriber_login_ref: *subpw
+      ntfy_subscriber_topics: *subtopics
+      ntfy_base_url: *baseurl
       ntfy_scratch_prefix: *scratch
       ntfy_health_timeout: *htimeout
       ntfy_deadman_beats: *dm_beats
@@ -152,6 +177,8 @@ argument_specs:
       ntfy_admin_login_ref: *adminpw
       ntfy_admin_hash_ref: *adminhash
       ntfy_publisher_key_ref: *pubtoken
+      ntfy_subscriber_login_ref: *subpw
+      ntfy_subscriber_hash_ref: *subhash
   backup:
     short_description: Export both databases consistently, then name the data root for the backup.
     options: &appopts

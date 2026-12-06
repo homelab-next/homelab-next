@@ -32,6 +32,8 @@ type options struct {
 	maxInFlight, maxPerKey    int
 	maxReplyBytes             int64
 	maxReplyBytesPerKey       int64
+	maxBodyBytes              int64
+	maxBodyBytesPerKey        int64
 	allowPlaintext, checkOnly bool
 	conformance               bool
 }
@@ -61,6 +63,10 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 		"bytes all non-streamed replies being read may hold at once (over it: 503 overloaded)")
 	fs.Int64Var(&o.maxReplyBytesPerKey, "max-reply-bytes-inflight-per-key", 0,
 		"one caller key's share of -max-reply-bytes-inflight (0: a quarter of it)")
+	fs.Int64Var(&o.maxBodyBytes, "max-body-bytes-inflight", gateway.DefaultMaxBodyBytesInFlight,
+		"memory all request bodies in flight may hold at once, a body counted 3 times over (over it: 503 overloaded)")
+	fs.Int64Var(&o.maxBodyBytesPerKey, "max-body-bytes-inflight-per-key", 0,
+		"one caller key's share of -max-body-bytes-inflight (0: a quarter of it)")
 	fs.StringVar(&o.tlsCert, "tls-cert", "", "TLS certificate file (with -tls-key)")
 	fs.StringVar(&o.tlsKey, "tls-key", "", "TLS key file (with -tls-cert)")
 	fs.BoolVar(&o.allowPlaintext, "allow-plaintext", false,
@@ -109,7 +115,8 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 		Handler: gateway.New(gateway.Options{Config: cfg, Secrets: secrets, Usage: usage,
 			UpstreamTimeout: o.upstreamTimeout, ReserveTokens: o.reserveTokens,
 			WriteTimeout: o.writeTimeout, MaxInFlight: o.maxInFlight, MaxInFlightPerKey: o.maxPerKey,
-			MaxReplyBytesInFlight: o.maxReplyBytes, MaxReplyBytesInFlightPerKey: o.maxReplyBytesPerKey, LocalClient: gateway.NewUpstreamClient(nil),
+			MaxReplyBytesInFlight: o.maxReplyBytes, MaxReplyBytesInFlightPerKey: o.maxReplyBytesPerKey,
+			MaxBodyBytesInFlight: o.maxBodyBytes, MaxBodyBytesInFlightPerKey: o.maxBodyBytesPerKey, LocalClient: gateway.NewUpstreamClient(nil),
 			CloudClient: gateway.NewUpstreamClient(proxy), Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute,

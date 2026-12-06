@@ -69,6 +69,11 @@ row the guard could catch is one a concurrent writer of the same table added in 
 the one-writer assumption already excludes. A statement with a row that has no time keeps the
 unbounded guard.
 
+A table named in `TrinoRestLake`'s `dedupe_lookup_off` skips the lookup altogether (ADR-0053): it is
+replay-safe only while a re-sent row keeps its `time` (a stable key with a changed time is stored twice)
+and the table has one writer host (the guard is not a uniqueness guarantee across writers; `host`,
+recorded in each batch ledger entry, only lets a run observe another host's recent batch). Every other table keeps the lookup.
+
 `x-lake.dedupe_window_hours: N` (an integer >= 0, unset in every shipped schema) opts a table into
 a bounded lookup too: a key is looked for only among the stored rows whose time is within `N` hours
 of the batch's own range. That is **not** the same deduplication: a row whose `uid` is stored more

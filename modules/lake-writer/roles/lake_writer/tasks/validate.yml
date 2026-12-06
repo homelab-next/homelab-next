@@ -31,11 +31,24 @@
       - lake_writer_max_attempts | int >= 1 and lake_writer_max_attempts | int <= 20
       - lake_writer_max_batches | int >= 0
       - lake_writer_max_commit_rows | int >= 1
+      - lake_writer_dedupe_lookup_off_tables is sequence and lake_writer_dedupe_lookup_off_tables is not string
+      - lake_writer_dedupe_lookup_off_tables | difference(lake_writer_tables) | length == 0
+      - lake_writer_query_service_max_length | int >= 0
+      - lake_writer_max_query_length | int == 0 or (lake_writer_max_query_length | int >= 1024 and lake_writer_max_query_length | int <= 100000000)
+      - lake_writer_max_query_length | int <= 1000000 or lake_writer_max_query_length | int < lake_writer_query_service_max_length | int
+      - lake_writer_max_run_s | int >= 0 and lake_writer_max_run_s | int <= 1500
+      - lake_writer_record_every | int >= 0
       - lake_writer_snapshot_keep | int >= 0
       - lake_writer_snapshot_max_age_hours | float >= 0
       - lake_writer_catalog_max_bytes | int >= 1024
       - lake_writer_health_max_age_s | int >= 60
       - lake_writer_health_max_pending | int >= 1
+      - lake_writer_max_oldest_age_s | int >= 0
+      - lake_writer_max_oldest_age_overrides is mapping
+      - lake_writer_max_oldest_age_overrides.keys() | list | difference(lake_writer_known_tables) | length == 0
+      - lake_writer_max_oldest_age_overrides.values() | map('int', -1) | select('lt', 0) | list | length == 0
+      - lake_writer_textfile_dir == '' or lake_writer_textfile_dir is match('^(/[A-Za-z0-9._-]+){2,}\Z')
+      - lake_writer_health_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
       - >-
         [lake_writer_config_dir, lake_writer_data_root]
         | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z') | list | length == 0

@@ -10,7 +10,7 @@ request, with capacity held only by live work.
 | | |
 |---|---|
 | Slot | `orchestration` (adapter `homelabnext.conform.adapters.orchestrator:make`, features `admission`, `fault-injection`) |
-| Registry row | `orchestration` (renamed to the instance the site selects), `protocol: http`, port 8088, `health: /healthz`, `metrics: /metrics` with a bearer credential, `auth: own`, **no public route** |
+| Registry row | `orchestration` (renamed to the instance the site selects), `protocol: http`, port 8088, `health: /healthz`, `metrics: /metrics` with a bearer credential, `auth: own`, an example `public_hostname` (no route unless the site grants `grants.public_routes`) |
 | Host role | `server`: one VM (2 vCPU, 2 GiB, 20 GiB by default), baseline `base` |
 | Role | `role:orchestration`, hooks `main`, `health`, `readiness`, `backup`, `restore`, `upgrade`, `export` |
 | Runner | `exec`, the controller's one built-in kind; the default command is a smoke session that needs no model |
@@ -344,10 +344,11 @@ store needs its backup restored first.
 
 ## Known limits (stated, not hidden)
 
-* **The API is plain http on the guest's address** (`tls: none`); bearer tokens cross the LAN in
-  clear. The broker's `agent.job.submit` handler **requires https** for `ORCHESTRATOR_JOBS_URL`, so
-  a TLS front (the edge on an internal name, or a terminating proxy on this guest) must exist before
-  the broker can submit; the controller has no TLS of its own. This module does not ship one.
+* **The API is plain http and binds loopback.** `orchestration_bind` defaults to loopback and
+  `validate` refuses a plain LAN address (`hnx_edge_bind_problem`; an overlay address of this guest
+  may be listed in `orchestration_edge_link_addresses`): the caddy edge, which serves the TLS, forwards
+  to it, and callers (the broker's `ORCHESTRATOR_JOBS_URL`, the metrics scraper, the status hub) use
+  `https://<public hostname>` of the site's own row (a `public_hostname` and `grants.public_routes`). The controller has no TLS of its own.
 * **Sessions run as the controller's own user** (the exec runner; a module job unit run through
   the dispatcher is the exception: it runs as its module's user, under PID 1): they can read `controller.db`,
   other runs' directories and the runner homes (the gateway key). That is the controller's documented
@@ -407,12 +408,11 @@ authentication-off controller on loopback: it cannot be pointed at a deployed in
 authenticated and whose runner is the site's. `hnx modules check` holds the target to the slot's
 adapter.
 
-## Not yet: the TLS front for the broker
+## The TLS front for the broker (decided: the caddy edge)
 
 The broker's `agent.job.submit` handler requires an **https** `ORCHESTRATOR_JOBS_URL`; the
-controller serves plain http on 8088 and has no TLS of its own. Until a front exists the broker
-cannot submit, though everything else (health, metrics, the operator's admin calls from the guest
-network, the exported store) works. Two options, not implemented here:
+controller serves plain http on 8088 (loopback) and has no TLS of its own. The decision (2026-11-28) is
+the first option below; the second is the alternative that was not taken:
 
 * **The platform's caddy edge on an internal name** (`modules/caddy`): a route
   `orchestration.<lab domain>` to `<guest>:8088`, certificate from the lab's internal CA, the

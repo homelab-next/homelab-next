@@ -58,19 +58,28 @@ orchestration_callers: "{{ orchestration_callers_fixed + orchestration_extra_cal
 # (setpriv), so no file appears that the controller cannot open. A database that is not a controller
 # store (no jobs table) or fails integrity_check is an ERROR, never an empty export.
 orchestration_export_script: |
-  import base64, hashlib, json, os, pathlib, sqlite3, sys
+  import base64, hashlib, json, os, pathlib, sqlite3, sys, time
   src, dst = sys.argv[1], sys.argv[2]
   if not os.path.isfile(src) or os.path.islink(src):
       sys.exit("export refused: " + src + " is missing (or a link)")
   tmp_db = os.path.join(dst, ".controller.db.tmp")
-  if os.path.lexists(tmp_db):
-      os.unlink(tmp_db)
-  a = sqlite3.connect(pathlib.Path(src).as_uri() + "?mode=ro", uri=True)
-  b = sqlite3.connect(tmp_db)
-  a.backup(b)
-  a.close()
-  if b.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-      sys.exit("export refused: SQLite integrity_check failed on the copy")
+  # the controller writes while this runs: a copy that fails integrity_check is taken again (up to
+  # three times, each a fresh copy) before the export is refused, and the refusal carries SQLite's
+  # own finding, so a store that is really damaged stays an error and says what is wrong
+  for attempt in range(3):
+      if os.path.lexists(tmp_db):
+          os.unlink(tmp_db)
+      a = sqlite3.connect(pathlib.Path(src).as_uri() + "?mode=ro", uri=True, timeout=30)
+      b = sqlite3.connect(tmp_db)
+      a.backup(b)
+      a.close()
+      found = [r[0] for r in b.execute("PRAGMA integrity_check")]
+      if found == ["ok"]:
+          break
+      b.close()
+      time.sleep(0.5 * (attempt + 1))
+  else:
+      sys.exit("export refused: SQLite integrity_check failed on the copy: " + "; ".join(found[:3]))
   tables = [r[0] for r in b.execute(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
   if "jobs" not in tables:

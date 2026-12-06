@@ -16,6 +16,19 @@ argument_specs:
         elements: path
         description: "Files on the controller installed under <config_dir>/handlers/ (handler documents and the scripts they pin by digest; the manifest's handler_docs name them as handlers/<file>)."
         default: []
+      broker_handler_units: &hunits
+        type: list
+        elements: dict
+        description: "One entry per exec action of the manifest: {action, user (its own account, hnx-h-...), network (bool), read_write_paths (list, [] for none; under /var/lib, /var/log, /var/cache, /srv or /run), supplementary_groups (optional)}. Each runs in a socket-activated unit as that user with only its own program, document and secrets (docs/broker.md, 'Handlers and their users'). An exec action without an entry is refused before anything changes."
+        default: []
+      broker_handler_units_dir: &hudir
+        type: path
+        description: "The handlers' programs, documents and secrets files (root-owned; each directory readable by that handler's group alone)."
+        default: /etc/hnx-broker-handlers
+      broker_handler_socket_dir: &hsockdir
+        type: path
+        description: "The handler units' sockets under /run (root's, in the broker's group, 0660: only the broker connects)."
+        default: /run/hnx-broker-handlers
       broker_hnx_bin: &bin
         type: path
         description: "The hnx command (role hnx_runtime's <prefix>/bin/hnx)."
@@ -41,6 +54,39 @@ argument_specs:
         elements: str
         description: "System users that are peers of the socket (agents, the hub's relay user): created when missing, put in broker_clients_group. The manifest maps each one."
         default: []
+      broker_remote_peers: &remote
+        type: list
+        elements: dict
+        description: "Peers on another host that reach the socket over SSH: [{user, from: [the peer's addresses, a host or an IPv4 /24 or IPv6 /64 at the widest], pubkey: one ssh-ed25519 or ecdsa public key line}]. Each is created like a broker_client_users peer (own group, in broker_clients_group) but with a home under broker_remote_home and the shell /bin/sh, in broker_remote_ssh_group; its key is restrict,from=<from>,command=<socat to the socket>, and a sshd Match block (DisableForwarding, PermitListen none, no TTY, no tunnel, no user rc, ForceCommand the same relay) is tested with sshd -t before sshd is reloaded. The manifest still maps the user. [] (default): none, and no drop-in."
+        default: []
+      broker_remote_home: &rhome
+        type: path
+        description: "The remote peers' home root (root-owned 0755; each home and its .ssh too, so a login cannot rewrite its own key). Set it to the parent of an existing hand-made account's home to adopt it without a usermod."
+        default: /var/lib/hnx-broker-remote
+      broker_remote_ssh_group: &rsshgroup
+        type: str
+        description: "The group sshd's AllowGroups admits (role ssh_hardening's first allow group); each remote peer is added to it."
+        default: hnx-ssh
+      broker_remote_sshd_dropin: &rdropin
+        type: path
+        description: "The sshd drop-in holding the remote peers' Match blocks, a .conf under /etc/ssh/sshd_config.d."
+        default: /etc/ssh/sshd_config.d/50-hnx-broker-remote.conf
+      broker_remote_socat: &rsocat
+        type: path
+        description: "The socat binary the forced command runs."
+        default: /usr/bin/socat
+      broker_remote_socat_package: &rsocatpkg
+        type: str
+        description: "The package that provides socat."
+        default: socat
+      broker_remote_ssh_service: &rsshsvc
+        type: str
+        description: "sshd's service, reloaded (never restarted) when the drop-in changes."
+        default: ssh
+      broker_remote_sshd_cli: &rsshcli
+        type: str
+        description: "The sshd binary used for sshd -t."
+        default: sshd
       broker_config_dir: &confdir
         type: path
         description: "The manifest, the handlers and the secrets file (root-owned, readable by the broker's group)."
@@ -65,13 +111,17 @@ argument_specs:
         type: dict
         description: "Handler secrets: {NAME: secret:<name>}, resolved on the controller and delivered to the service as HNX_BROKER_SECRET_<NAME> through a 0640 environment file."
         default: {}
+      broker_orchestrator_jobs_url: &jobsurl
+        type: str
+        description: "The orchestrator controller's POST /jobs URL, delivered to the agent.job.submit handler as HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL. https://host[:port]/path, or http:// to a loopback address only. Empty: unchanged (a site may still name ORCHESTRATOR_JOBS_URL in broker_secret_refs); setting both is refused."
+        default: ""
       broker_approvals_url: &approvals
         type: str
         description: "The status hub's Approvals page (https URL, no query); requests' events and pages link to it. Empty: none."
         default: ""
       broker_network: &network
         type: bool
-        description: "Give the broker and its handlers a network (false: PrivateNetwork, the socket is its only door)."
+        description: "Give the broker a network (false: PrivateNetwork, the socket is its only door); a handler's network is its entry's in broker_handler_units."
         default: false
       broker_relay: &relay
         type: bool
@@ -160,6 +210,9 @@ argument_specs:
       broker_socket_mode: *sockmode
       broker_relay: *relay
       broker_relay_state_dir: *rstate
+      broker_group: *group
+      broker_handler_units: *hunits
+      broker_handler_socket_dir: *hsockdir
   readiness:
     short_description: Fail unless every peer user exists and, with the relay, the bus accepts connections.
     options:

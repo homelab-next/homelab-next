@@ -567,3 +567,37 @@ def test_block_list_trigger_header_parses_and_last_run_lists_one_per_line() -> N
     assert "#   trigger: [" not in src
     triggers = find_header(src)["trigger"]
     assert triggers == sorted(triggers) and len(triggers) > 10
+
+
+def test_m01_merging_two_branches_that_each_add_a_script_leaves_the_catalog_current(tmp_path):
+    """Updating a PR branch from main must not by itself stale the committed catalog.
+
+    A whole-file aggregate in the generated page (the old "N scripts: ..." line) is changed
+    identically by both sides, so a three-way merge takes it cleanly to a wrong value.
+    """
+    import subprocess
+
+    root = good_tree(tmp_path / "repo")
+    # a realistic table: the two additions land in different places, not on neighbouring rows
+    for n in range(2, 9):
+        (root / "tools" / f"s{n}.py").write_text(header(id=f"demo-s{n}"))
+
+    def vc(*a):
+        ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(["git", "-C", str(root), *ident, *a], check=True, capture_output=True)
+
+    vc("init", "-q", "-b", "main")
+    vc("add", "-A")  # the catalog reads the tracked files
+    assert main(["--root", str(root), "catalog"]) == 0
+    vc("add", "-A")
+    vc("commit", "-qm", "base")
+    for name in ("a", "zulu"):
+        vc("checkout", "-q", "-b", name, "main")
+        (root / "tools" / f"{name}.py").write_text(header(id=f"demo-{name}"))
+        vc("add", "-A")  # the catalog reads the tracked files
+        assert main(["--root", str(root), "catalog"]) == 0
+        vc("add", "-A")
+        vc("commit", "-qm", name)
+    vc("checkout", "-q", "a")
+    vc("merge", "-q", "--no-edit", "zulu")
+    assert check_current(root, build(root)) == []

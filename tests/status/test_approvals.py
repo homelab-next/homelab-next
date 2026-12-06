@@ -6,7 +6,9 @@ through a real ``hnx broker serve`` socket."""
 
 from __future__ import annotations
 
+import base64
 import dataclasses
+import hashlib
 import json
 import os
 import shutil
@@ -15,6 +17,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -25,10 +28,19 @@ from status_helpers import ROOT, T0, VIEWS
 from homelabnext.status import build_status, load_views
 from homelabnext.status.agents import AgentsConfigError, load_config
 from homelabnext.status.agents.config import ApprovalsSettings
-from homelabnext.status.approvals import MAX_NOTE, TOKEN_TTL_S, ApprovalsSite, same_origin
+from homelabnext.status.approvals import (
+    MAX_FORM_BYTES,
+    MAX_NOTE,
+    TOKEN_TTL_S,
+    ApprovalsSite,
+    same_origin,
+    script_hash,
+)
 from homelabnext.status.model import iso
 from homelabnext.status.serve import LOOPBACK, make_server
 
+#: a decision posted without the script answers 303 back to the page (no result page to click away from)
+SEE_OTHER = 303
 DIGEST = "sha256:" + "ab" * 32
 OTHER_DIGEST = "sha256:" + "cd" * 32
 RID = "req-0a1b2c3d4e5f6a7b"
@@ -151,13 +163,17 @@ def _post(
     return request(base, "/approvals/decide", method="POST", headers=h, body=body)
 
 
+def _loc(headers) -> str:
+    return headers.get("Location", "")
+
+
 def _log(tmp_path):
     path = tmp_path / "access.jsonl"
     return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
 
 # ---------------------------------------------------------------- the page
-def test_the_page_lists_pending_escaped_with_its_csp_and_no_script(served, broker):
+def test_the_page_lists_pending_escaped_with_its_csp_and_one_hashed_script(served, broker):
     broker.audit_rows.append(
         {"at": iso(T0 - 60), "operation": "deny", "outcome": "ok", "caller": "sso:operator",
          "action": HOSTILE, "request_id": "req-older"}
@@ -167,9 +183,14 @@ def test_the_page_lists_pending_escaped_with_its_csp_and_no_script(served, broke
     html = body.decode()
     assert status == 200
     csp = headers["Content-Security-Policy"]
-    assert "default-src 'none'" in csp and "form-action 'self'" in csp and "script" not in csp
-    assert "frame-ancestors 'none'" in csp
-    assert "<script" not in html and HOSTILE not in html  # escaped, never interpreted
+    assert "default-src 'none'" in csp and "form-action 'self'" in csp
+    assert "frame-ancestors 'none'" in csp and "connect-src 'self'" in csp
+    assert "unsafe" not in csp  # the one inline script is allowed by its hash, nothing else
+    assert f"script-src {script_hash()}" in csp
+    assert html.count("<script") == 1 and HOSTILE not in html  # escaped, never interpreted
+    inline = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    digest = base64.b64encode(hashlib.sha256(inline.encode()).digest()).decode()
+    assert f"'sha256-{digest}'" in csp
     assert "&lt;script&gt;" in html
     for text in (RID, "service.restart", "profile:triage", "svc:queue", DIGEST, "5m", "req-older"):
         assert text in html
@@ -182,11 +203,10 @@ def test_a_multi_line_text_param_is_shown_as_text_and_escaped(served, broker):
     base, _ = served()
     _, _, body = request(base, "/approvals", headers=APPROVER)
     html = body.decode()
-    assert (
-        "<h4>param <code>content</code></h4><pre>line one\nline &lt;b&gt;two&lt;/b&gt;\n</pre>"
-        in html
-    )
-    assert "<b>two</b>" not in html and "vp-1.md" in html  # the short param stays in the JSON
+    assert "<h4>" not in html and "params" not in html
+    assert "<p>line one<br>line &lt;b&gt;two&lt;/b&gt;</p>" in html  # rendered, escaped
+    assert "<pre>line one\nline &lt;b&gt;two&lt;/b&gt;\n</pre>" in html  # the raw toggle
+    assert "<b>two</b>" not in html  # no params table
 
 
 def test_a_viewer_sees_the_queue_without_forms(served, tmp_path):
@@ -232,7 +252,7 @@ def test_auth_matrix(served, broker, tmp_path, trusted, headers, get_status, pos
     base, site = served(trusted)
     assert request(base, "/approvals", headers=headers)[0] == get_status
     status, _, _ = _post(base, _form(site), headers)
-    assert status == post_status
+    assert status == (SEE_OTHER if post_status == 200 else post_status)
     assert bool(broker.calls) is (post_status == 200)
     assert _log(tmp_path)[-1]["outcome"] == ("ok" if post_status == 200 else "refused")
 
@@ -302,7 +322,7 @@ def test_a_configured_public_origin_is_compared_in_full(served, broker):
         status, _, body = _post(base, _form(site), origin=origin)
         assert status == 403 and "foreign Origin" in body.decode(), origin
     assert broker.calls == []
-    assert _post(base, _form(site), origin=public)[0] == 200
+    assert _post(base, _form(site), origin=public)[0] == SEE_OTHER
     assert broker.calls == [("approve", RID, "sso", "operator", None)]
 
 
@@ -338,7 +358,7 @@ def test_same_origin_compares_scheme_host_and_port(host, origin, public, ok):
 def test_a_same_origin_referer_is_enough_without_origin(served, broker):
     base, site = served()
     headers = {**APPROVER, "Referer": base + "/approvals", "Sec-Fetch-Site": "same-origin"}
-    assert _post(base, _form(site), headers, origin=None)[0] == 200
+    assert _post(base, _form(site), headers, origin=None)[0] == SEE_OTHER
     assert broker.calls == [("approve", RID, "sso", "operator", None)]
 
 
@@ -415,8 +435,22 @@ def test_a_content_length_that_is_not_ascii_digits_is_411_and_logged(
 
 
 def test_a_large_body_is_refused_unread(served, broker):
-    base, _ = served()
-    assert _post(base, b"note=" + b"x" * 9000)[0] == 413 and broker.calls == []
+    base, site = served()
+    assert _post(base, b"note=" + b"x" * 9000)[0] == 400  # the form is bigger than a note allows
+    headers = {**APPROVER, "Origin": base, "Host": urllib.parse.urlsplit(base).netloc,
+               "Content-Type": "application/x-www-form-urlencoded"}  # fmt: skip
+
+    def unread(n):
+        raise AssertionError("a body over the limit is never read")
+
+    for size, code in ((MAX_FORM_BYTES + 1, 413),):
+        h = Message()
+        for k, v in {**headers, "Content-Length": str(size)}.items():
+            h[k] = v
+        if code:
+            r = site.decide({}, LOOPBACK, h, unread)
+            assert r[0] == code, r
+    assert broker.calls == []
 
 
 # ---------------------------------------------------------------- the digest and idempotency
@@ -445,7 +479,7 @@ def test_the_note_limit_is_the_one_the_broker_stores(served, broker):
             if e.startswith("note")]  # fmt: skip
     base, site = served()
     status, _, _ = _post(base, _form(site, note="x" * MAX_NOTE), APPROVER)
-    assert status == 200 and broker.calls[-1][-1] == "x" * MAX_NOTE
+    assert status == SEE_OTHER and broker.calls[-1][-1] == "x" * MAX_NOTE
     status, _, _ = _post(base, _form(site, note="x" * (MAX_NOTE + 1)), APPROVER)
     assert status == 400 and len(broker.calls) == 1
 
@@ -456,12 +490,12 @@ def test_approve_files_the_front_door_identity_and_re_submits_are_idempotent(
     base, site = served()
     headers = {**APPROVER, "X-Auth-Request-Preferred-Username": "operator.one"}
     form = _form(site, user="operator.one", note="ok to restart")
-    status, _, body = _post(base, form, headers)
-    assert status == 200 and "approved" in body.decode()
+    status, h, _ = _post(base, form, headers)
+    assert status == SEE_OTHER and "flash=approved." in _loc(h)
     # the username unchanged: never folded to operator-one, which may be another account
     assert broker.calls == [("approve", RID, "sso", "operator.one", "ok to restart")]
-    status, _, body = _post(base, form, headers)  # the same form again
-    assert status == 200 and "already approved" in body.decode()
+    status, h, _ = _post(base, form, headers)  # the same form again
+    assert status == SEE_OTHER and "flash=already-approved." in _loc(h)
     assert len(broker.calls) == 1, "a re-submit files nothing"
     log = _log(tmp_path)
     assert [e["outcome"] for e in log] == ["ok", "unchanged"]
@@ -484,8 +518,8 @@ def test_a_non_canonical_username_is_not_folded_and_cannot_decide(served, broker
 
 def test_deny_then_resubmit_and_a_request_no_longer_pending(served, broker):
     base, site = served()
-    assert _post(base, _form(site, decision="deny"))[0] == 200
-    assert _post(base, _form(site, decision="deny"))[0] == 200  # idempotent
+    assert _post(base, _form(site, decision="deny"))[0] == SEE_OTHER
+    assert _post(base, _form(site, decision="deny"))[0] == SEE_OTHER  # idempotent
     assert [c[0] for c in broker.calls] == ["deny"]
     status, _, body = _post(base, _form(site, decision="approve"))  # denied: cannot approve
     assert status == 409 and "not awaiting approval" in body.decode()
@@ -527,7 +561,7 @@ def test_a_browser_form_post_from_the_page_carries_its_real_origin(served, broke
     _, headers, _ = request(base, "/approvals", headers=APPROVER)
     assert headers["Referrer-Policy"] in REAL_ORIGIN_POLICIES
     status, _, body = _browser_post(base, site, headers)
-    assert status == 200, body
+    assert status == SEE_OTHER, body
     assert broker.calls == [("approve", RID, "sso", "operator", None)]
     # a literal null Origin (an opaque or no-referrer document) is still refused
     assert _post(base, _form(site), origin="null")[0] == 403
@@ -545,26 +579,26 @@ def test_an_expired_approval_shows_the_form_again_and_re_approves(served, broker
     base, site = served()
     _, _, body = request(base, "/approvals", headers=APPROVER)
     assert "<form" in body.decode() and "not yet run" not in body.decode()
-    status, _, body = _post(base, _form(site))
-    assert status == 200 and "already" not in body.decode()
+    status, h, _ = _post(base, _form(site))
+    assert status == SEE_OTHER and "already" not in _loc(h)
     assert broker.calls == [("approve", RID, "sso", "operator", None)]  # filed again
 
 
 @pytest.mark.parametrize("state", ["valid", None])  # None: a broker without approval_state
 def test_a_still_valid_approval_is_already_approved(served, broker, state):
     base, site = served()
-    assert _post(base, _form(site))[0] == 200
+    assert _post(base, _form(site))[0] == SEE_OTHER
     if state:
         broker.rows[0]["approval_state"] = state
     _, _, body = request(base, "/approvals", headers=APPROVER)
     assert "<form" not in body.decode() and "approved, not yet run" in body.decode()
-    status, _, body = _post(base, _form(site))
-    assert status == 200 and "already approved" in body.decode() and len(broker.calls) == 1
+    status, h, _ = _post(base, _form(site))
+    assert status == SEE_OTHER and "flash=already-approved." in _loc(h) and len(broker.calls) == 1
 
 
 def test_a_consumed_approval_is_not_awaiting_approval(served, broker):
     base, site = served()
-    assert _post(base, _form(site))[0] == 200
+    assert _post(base, _form(site))[0] == SEE_OTHER
     broker.rows = []  # the approved request ran: no longer pending
     status, _, body = _post(base, _form(site))
     assert status == 409 and "not awaiting approval" in body.decode()
@@ -599,7 +633,7 @@ def test_each_request_builds_the_document_at_most_once(registry):
 # ---------------------------------------------------------------- the rest stays read-only
 def test_the_hub_is_read_only_everywhere_else(served):
     base, site = served()
-    assert _post(base, _form(site))[0] == 200
+    assert _post(base, _form(site))[0] == SEE_OTHER
     for path in ("/", "/approvals", "/status.json", "/approvals/decide?x=1/../"):
         h = {**APPROVER, "Origin": base, "Content-Type": "application/x-www-form-urlencoded"}
         if path.startswith("/approvals/decide"):
@@ -763,7 +797,7 @@ def test_an_approve_with_the_reference_proxys_headers_succeeds(
         status, _, page = request(base, "/approvals", headers=headers)
         assert status == 200 and "<form" in page.decode()
         status, _, body = _post(base, _form(site, user="operator.one"), headers)
-        assert status == 200, body
+        assert status == SEE_OTHER, body
         assert broker.calls == [("approve", RID, "sso", "operator.one", None)]
         assert _log(tmp_path)[-1]["user"] == "operator.one"
         # a proxy that sent no preferred_username names nobody: the user-id claim is not a fallback
@@ -805,7 +839,7 @@ def test_a_token_from_one_instance_verifies_on_another_with_the_same_key(
     # end to end: a form rendered by instance a is accepted by a restarted hub (instance b)
     clock.t = T0
     base, _ = served(settings=settings, key=None)
-    assert _post(base, _form(a))[0] == 200
+    assert _post(base, _form(a))[0] == SEE_OTHER
     assert broker.calls == [("approve", RID, "sso", "operator", None)]
 
 
@@ -849,7 +883,7 @@ def test_without_a_csrf_key_a_per_process_key_still_works_within_the_process(
     assert a.token_ok(token, RID, DIGEST, "operator")  # within one process: as before
     assert not b.token_ok(token, RID, DIGEST, "operator")  # a restart (new key) refuses it
     base, site = served(settings=cfg.approvals, key=None)
-    assert _post(base, _form(site))[0] == 200
+    assert _post(base, _form(site))[0] == SEE_OTHER
 
 
 # ---------------------------------------------------------------- the menu entry
@@ -944,13 +978,13 @@ def test_round_trip_through_a_real_broker_socket(tmp_path, clock, registry):
             assert status == 200 and rid in body.decode() and pending["digest"] in body.decode()
             form = _form(site, rid=rid, digest=pending["digest"], user="operator-one")
             status, _, body = _post(base, form, who)
-            assert status == 200, body
+            assert status == SEE_OTHER, body
             [appr] = svc.state.approvals(rid)
             assert appr["approver"] == {"issuer": "sso", "subject": "operator-one"}
             [rec] = svc.audit_documents(operation="approve", request_id=rid)
             assert rec["outcome"] == "ok" and rec["via"] == f"uid:{os.getuid()}"
-            status, _, body = _post(base, form, who)  # the re-submit: already approved
-            assert status == 200 and "already approved" in body.decode()
+            status, h, _ = _post(base, form, who)  # the re-submit: already approved
+            assert status == SEE_OTHER and "flash=already-approved." in _loc(h)
             assert len(svc.state.approvals(rid)) == 1
             status, _, body = request(base, "/approvals", headers=who)
             assert "sso:operator-one" in body.decode()  # in the recent decisions
@@ -967,3 +1001,18 @@ def test_an_approver_subject_with_a_trailing_newline_is_not_canonical(broker, tm
     site = ApprovalsSite(broker, SETTINGS, front_door(tmp_path), clock=clock)
     assert site.subject("operator") == "operator"
     assert site.subject("operator\n") is None and site.subject("operator\r\n") is None
+
+
+def test_a_caller_who_is_not_let_in_cannot_write_a_log_line_per_request(served, tmp_path):
+    """F47: every refused POST used to append and fsync an access-log line, unbounded."""
+    base, _ = served()
+    for _ in range(40):
+        status, _h, _b = _post(base, _form(_NullSite()), headers={})
+        assert status == 403
+    lines = _log(tmp_path)
+    assert 0 < len(lines) <= 10  # the limiter's per-minute cap; the rest are counted
+
+
+class _NullSite:
+    def token(self, *a):
+        return "x"

@@ -109,6 +109,21 @@ class ZoneFlow:
     ports: tuple[int, ...] = ()
 
 
+@dataclass(frozen=True)
+class HostException:
+    """One ``firewall.service_exceptions`` rule of the site model, evaluated by the network IR:
+    ``action`` traffic from zone ``src`` to ``address`` (a host) on ``protocol`` (``any`` or one of
+    tcp/udp/icmp) and ``ports`` (empty: every port).  The router evaluates these before the zone
+    rules, so a deny here overrides a zone allow for that one host.  Read by
+    :func:`homelabnext.compute.zones.exceptions_from_site` for the ``tailscale-acl`` target."""
+
+    action: str
+    src: str
+    address: str
+    protocol: str = "any"
+    ports: tuple[int, ...] = ()
+
+
 @runtime_checkable
 class ZoneLookup(Protocol):
     """What the compute model asks of a site model: a zone by id, and every zone (validation holds
@@ -313,6 +328,8 @@ class Fleet:
     baselines: Any = None
     #: the zone-to-zone flows the site model allows (empty: a zones-only site, or none read)
     flows: tuple[ZoneFlow, ...] = ()
+    #: the site's service exceptions as host rules (empty: none, or no registry to resolve them)
+    exceptions: tuple[HostException, ...] = ()
     #: the site's power facts (:func:`homelabnext.power.site_power`); None = the site has no
     #: ``power`` section, so nothing has to declare what feeds it
     power: Mapping[str, Any] | None = None

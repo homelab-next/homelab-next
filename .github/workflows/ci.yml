@@ -217,6 +217,44 @@ jobs:
           python3 -m tests.shard_report --groups 3.13 "$RUNNER_TEMP/shards"
           [ "$TEST" = success ]
 
+  # LL-615 (2026-11-30): re-run the role suite with every mapping input sorted alphabetically,
+  # the form inventory rendering shows the role on a real apply.  A test that passes under the main
+  # test shards but fails here is hiding a key-order dependency in the role (thermal_guard pm205
+  # first apply, PR #771).  tests/roles/ alone under xdist workers, in 8 shards: the suite is about
+  # 25000 s of test time (2026-12-05), ~100 min on one 4-CPU runner, so a single job always hit its
+  # 30-minute timeout and was cancelled before reporting anything.  Hosted, like the test shards:
+  # the pool is one host, so its shards only queued behind each other (8 pool shards measured
+  # 27-29 min each on 2026-12-06, run 47667787512, and pushed the pool's own required jobs, e.g.
+  # external-tools' tests/compose, over their budgets).  A failure here does not block `test-ok`
+  # (branch protection stays on it), but the job's red is the signal.
+  test-role-keyorder:
+    needs: precheck
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: "test,ansible"
+      # No network and nothing started: the role tests write fakes and run ansible-playbook on
+      # localhost, just as the main test shards do (ci.yml lines around 178-186)
+      - name: role tests, mapping inputs sorted alphabetically (LL-615)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: >-
+          sudo -E env "PATH=$PATH" "HOME=$HOME" "USER=$(id -un)" "LOGNAME=$(id -un)" unshare --net --
+          sh -c 'ip link set lo up && u=$1 g=$2 && shift 2 &&
+          exec setpriv --no-new-privs --reuid="$u" --regid="$g" --init-groups -- "$@"'
+          sh "$(id -u)" "$(id -g)"
+          make test-role-keyorder PY=python SHARD="$SHARD/8"
+
   # The linters and validators some tests call only when they are installed: actionlint and zizmor
   # (the workflows here and the private-overlay deploy templates), nats-server (the lab's events
   # config) and docker compose (the lab bind guard's resolved pass; the runner image has it).  Each
@@ -238,8 +276,8 @@ jobs:
       # a module sum (go.sum's h1:) as hex: the SHA-256 of the module's file tree
       ACTIONLINT_SUM_SHA256: "bd0e0678937ce82d101fe81351072cf0c7262bad8e2d3de499a90f32d1166276"
       # the lab image's version (compose/lab-in-a-box/docker-compose.yml): bump the two together
-      NATS_SERVER_VERSION: "v2.15.2"
-      NATS_SERVER_SUM_SHA256: "c8bb20b7692c960ca6bf1be316ad56196724e6191ab766187db5ef435e39b735"
+      NATS_SERVER_VERSION: "v2.15.3"
+      NATS_SERVER_SUM_SHA256: "2201c828be0360df6611fc2d3dc74cdfd9aebd71bcbfd141003427d1fe1686cd"
       ZIZMOR_VERSION: "1.31.1"  # docs/private-overlay.md names the version the templates pass
       ZIZMOR_SHA256: "58e878eb2dbd2c6183c105e1ac28c14f7dd1eca44a783f1fe2a69647d012c410"  # manylinux_2_28_x86_64 wheel
     steps:
@@ -350,6 +388,47 @@ jobs:
           read -ra real_tool_tests <<< "$REAL_TOOL_TESTS"
           python -m pytest -q -rs -m "not live and not experimental" "${real_tool_tests[@]}"
           sudo -E env "PATH=$PATH" "HOME=$HOME" python -m pytest -q -rs -m "not experimental" "$ROOT_TESTS"
+
+  # The broker role's handler units, for real (ADR-0054 step 8): accounts, root-owned units and a
+  # probe handler that runs as its own user under the hardened units.  Hosted only: the job
+  # changes its host, so it never runs on the self-hosted pool.
+  handler-units:
+    needs: precheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: test,ansible,core
+      # outside /home, which the handler units hide: the release a lab host has under /opt/hnx
+      - name: install the release the units run, outside /home
+        run: |
+          set -euo pipefail
+          sudo "$(command -v python)" -m venv /opt/hnx-priv
+          sudo /opt/hnx-priv/bin/pip install --disable-pip-version-check --require-hashes --no-deps -r constraints/bootstrap.txt
+          sudo /opt/hnx-priv/bin/pip install --disable-pip-version-check -c constraints/ci.txt PyYAML jsonschema referencing setuptools
+          sudo /opt/hnx-priv/bin/pip install --disable-pip-version-check --no-deps --no-build-isolation .
+      - name: the handler runs as its own user and reaches none of the broker; may not skip
+        env:
+          HNX_REQUIRE_TOOLS: systemctl,ansible-playbook
+          HNX_THROWAWAY_HOST: "1"
+          HNX_PRIVILEGED_HNX_BIN: /opt/hnx-priv/bin/hnx
+          LIVE_UNIT_TESTS: tests/roles/test_broker_handler_units_live.py
+        # each variable by name: the runner's sudo ignores -E, and without them the test skips.
+        # The report is read back, so a skip fails this step whatever happened to the variables.
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/handler-units.xml"
+          sudo env "PATH=$PATH" "HOME=$HOME" \
+            "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" "HNX_THROWAWAY_HOST=$HNX_THROWAWAY_HOST" \
+            "HNX_PRIVILEGED_HNX_BIN=$HNX_PRIVILEGED_HNX_BIN" \
+            python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "$LIVE_UNIT_TESTS"
+          grep -q 'errors="0" failures="0" skipped="0" tests="1"' "$report" ||
+            { echo "::error::the handler unit test did not run"; exit 1; }
 
   # The security-critical units (tools/coverage_floor.py UNITS, the one list): each keeps >= 80%
   # line coverage from its own tests (pytest-cov from the test extra).

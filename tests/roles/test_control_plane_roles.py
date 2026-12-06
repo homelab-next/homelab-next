@@ -79,8 +79,8 @@ PRODUCTION_MANIFEST = ROOT / "examples/broker/manifest.production.yml"
 
 
 def _manifest(tmp_path, manifest_id, builtin_only=False):
-    """The example production manifest under another id (``-proof``: the stand-in handlers may be
-    deployed while handlers share the broker's uid), optionally with its exec actions removed."""
+    """The example production manifest under another id, optionally with its exec actions removed
+    (then with no handler units either: ``broker_handler_units: []``)."""
     doc = yaml.safe_load(PRODUCTION_MANIFEST.read_text())
     doc["manifest_id"] = manifest_id
     if builtin_only:
@@ -99,6 +99,16 @@ BROKER = {
     ],
     "broker_client_users": ["hnx-agent-triage", "hnx-hub"],
     "broker_secret_refs": {"DEMO_API_TOKEN": "secret:broker/demo-api-token"},
+    # every exec action of the manifest runs as a user of its own
+    "broker_handler_units": [
+        {
+            "action": f"service.{verb}",
+            "user": f"hnx-h-service-{verb}",
+            "network": False,
+            "read_write_paths": [],
+        }
+        for verb in ("status", "restart")
+    ],
     "broker_relay_events_endpoint": "nats://127.0.0.1:4222",  # no-raw-endpoint: allow loopback bus under test
     "broker_relay_password_ref": "secret:events/broker",
     "broker_relay_stream": "LAB",
@@ -384,10 +394,17 @@ def test_broker_refuses_bad_inputs(tmp_path):
         {"broker_client_users": ["root"]},
         {"broker_secret_refs": {"TOKEN": "a-literal-value"}},
         {"broker_approvals_url": "http://status.lab.example/approvals"},
+        # the orchestrator jobs URL: https, or http to loopback only; not also a secret ref
+        {"broker_orchestrator_jobs_url": "http://orchestrator.lab.example/jobs"},
+        {"broker_orchestrator_jobs_url": "http://localhost.evil.example/jobs"},
+        {"broker_orchestrator_jobs_url": f"http://{HUB_ADDR}/jobs"},
+        {"broker_orchestrator_jobs_url": "https://orch.lab.example/jobs?x=1"},
+        {"broker_orchestrator_jobs_url": "https://orch.lab.example/jobs",
+         "broker_secret_refs": {"ORCHESTRATOR_JOBS_URL": "secret:broker/jobs-url"}},
         {"broker_relay_stream": "lab"},
         {"broker_handlers": ["/x/a.sh", "/y/a.sh"]},
-        # an exec handler outside a proof manifest, while handlers run as the broker's uid
-        {"broker_manifest": str(PRODUCTION_MANIFEST)},
+        # exec handlers with no user of their own, whatever the manifest is called
+        {"broker_handler_units": []},
         # the events bus role's account on this host: the relay's prefix must be its import's
         {"events_bus_account": "HNX", "broker_relay_api_prefix": "$JS.API"},
         {"events_bus_account": "LAB", "broker_relay_api_prefix": "JS.HNX.API"},
@@ -397,7 +414,7 @@ def test_broker_refuses_bad_inputs(tmp_path):
 
 
 def test_broker_deploys_builtin_only_manifests_under_any_id(tmp_path):
-    """The handler-uid gate refuses exec handlers only: lanes (builtin/) run in the broker.  And
+    """Only exec handlers need a unit: lanes (builtin/) run in the broker.  And
     a loopback bus is accepted in either family when the registry puts it on this host."""
     here = {**BROKER, "hnx_registry_file": _here_registry(tmp_path)}
     proof = _manifest(tmp_path, "lab-broker-proof")
@@ -406,13 +423,16 @@ def test_broker_deploys_builtin_only_manifests_under_any_id(tmp_path):
     fqdn["services"]["events"]["host"] = "localhost.example.internal"
     (tmp_path / "registry-fqdn.yml").write_text(yaml.safe_dump(fqdn))
     results = run_cases(tmp_path, "broker", "validate", here, [
-        {"broker_manifest": _manifest(tmp_path, "lab-broker", builtin_only=True)},
+        {"broker_manifest": _manifest(tmp_path, "lab-broker", builtin_only=True),
+         "broker_handler_units": []},
+        {"broker_manifest": proof, "broker_orchestrator_jobs_url": "https://orch.lab.example/jobs"},
+        {"broker_manifest": proof, "broker_orchestrator_jobs_url": f"http://{LOOP}/jobs"},
         {"broker_manifest": proof, "broker_relay_events_endpoint": V6_LOOP_BUS},
         {"broker_manifest": proof, "broker_relay_events_endpoint": TLS_BUS},
         {"broker_manifest": proof, "hnx_registry_file": str(tmp_path / "registry-fqdn.yml"),
          "events_bus_account": "HNX"},  # JS.HNX.API, the default prefix
     ])  # fmt: skip
-    assert results == [(False, "")] * 4, results
+    assert results == [(False, "")] * 6, results
 
 
 def _platform_registry(tmp_path, bus_host: str) -> str:
@@ -559,6 +579,9 @@ def test_broker_units_keep_the_socket_and_the_outbox_reachable(tmp_path):
     # whole of @privileged (@chown included) stays denied and the unit needs no extra group
     assert unit["SystemCallFilter"] == ["@system-service", "~@privileged @resources"]
     assert "--socket-group" not in unit["ExecStart"][0] and "SupplementaryGroups" not in unit
+    # the broker runs no exec handler itself, and holds no capability to change user
+    assert "--handler-sockets /run/hnx-broker-handlers" in unit["ExecStart"][0]
+    assert unit["CapabilityBoundingSet"] == [""] and unit["NoNewPrivileges"] == ["yes"]
     assert unit["ProtectProc"] == ["invisible"] and unit["ProcSubset"] == ["pid"]
     assert unit["PrivateNetwork"] == ["yes"] and unit["RestrictAddressFamilies"] == ["AF_UNIX"]
     assert "/run/hnx-broker" in unit["ReadWritePaths"][0]
@@ -728,6 +751,80 @@ def test_events_bus_config_grants_each_user_its_allow_lists_only(tmp_path):
     assert all(u["password"].startswith("$2a$") for u in got)
     unit = _directives(files["hnx-events.service"])
     assert unit["User"] == ["hnx-events"] and unit["ReadWritePaths"] == ["/var/lib/hnx-events"]
+
+
+#: the events intake (docs/events.md "The intake"): its bus user publishes exactly its callers'
+#: types under the stream's prefix and the two stream lookups
+INTAKE_USER = {"user": "hnx-events-intake", "password_ref": "secret:events/intake",
+               "publish": ["lab.homelabnext.agent.job.failed", "lab.homelabnext.agent.job.finished",
+                           "$JS.API.STREAM.INFO.LAB", "$JS.API.STREAM.INFO.LAB_DLQ"],
+               "subscribe": ["_INBOX.hnx-events-intake.>"]}  # fmt: skip
+INTAKE_PUB = {"name": "agent-jobs", "token": "secret:orchestration/events-token",
+              "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished"],
+              "sources": ["svc:orchestrator"]}  # fmt: skip
+INTAKE = {**EVENTS, "events_bus_users": [*BUS_USERS, INTAKE_USER],
+          "events_bus_intake_enabled": True, "events_bus_intake_stream": "LAB",
+          "events_bus_intake_publishers": [INTAKE_PUB]}  # fmt: skip
+#: the guest's edge link address (a documentation address), where the intake may bind for the edge
+INTAKE_LINK = str(ipaddress.IPv4Address(HUB_ADDR) + 2)
+
+
+def test_events_bus_intake_accepts_its_exact_grants_and_an_edge_link_bind(tmp_path):
+    results = run_cases(tmp_path, "events_bus", "validate", INTAKE, [
+        {},
+        {"events_bus_intake_bind": INTAKE_LINK, "events_bus_intake_edge_link_addresses": [INTAKE_LINK]},
+        # off: nothing about the intake is required
+        {"events_bus_intake_enabled": False, "events_bus_users": BUS_USERS},
+    ])  # fmt: skip
+    assert results == [(False, "")] * 3, results
+
+
+def test_events_bus_intake_refuses_more_reach_than_its_callers_need(tmp_path):
+    wider = dict(
+        INTAKE_USER, publish=[*INTAKE_USER["publish"], "lab.homelabnext.decision.returned"]
+    )
+    narrower = dict(INTAKE_USER, publish=INTAKE_USER["publish"][1:])
+    wildcard = dict(
+        INTAKE_USER, publish=["lab.homelabnext.agent.job.>", *INTAKE_USER["publish"][2:]]
+    )
+    _refusals(tmp_path, "events_bus", INTAKE, [
+        {"events_bus_users": [*BUS_USERS, wider]},  # a type no caller may send
+        {"events_bus_users": [*BUS_USERS, narrower]},  # a caller's type it cannot publish
+        {"events_bus_users": [*BUS_USERS, wildcard]},
+        {"events_bus_users": BUS_USERS},  # no bus user for the intake
+        {"events_bus_intake_stream": "OTHER"},
+        {"events_bus_intake_publishers": []},
+        {"events_bus_intake_publishers": [dict(INTAKE_PUB, token="c" * 40)]},  # a value, not a ref
+        {"events_bus_intake_publishers": [dict(INTAKE_PUB, types=["homelabnext.agent.job.*"])]},
+        {"events_bus_intake_publishers": [dict(INTAKE_PUB, sources=[])]},
+        {"events_bus_intake_publishers": [dict(INTAKE_PUB, extra=1)]},
+        {"events_bus_intake_publishers": [INTAKE_PUB, dict(INTAKE_PUB, name="other")]},  # one token twice
+        {"events_bus_intake_bind": INTAKE_LINK},  # a LAN address not named as an edge link
+        {"events_bus_intake_port": 4222},
+        {"events_bus_intake_user": "hnx-events"},
+    ])  # fmt: skip
+
+
+def test_events_bus_intake_unit_and_binding(tmp_path):
+    users = _rendered_users([*BUS_USERS, INTAKE_USER])
+    files = _render(tmp_path, "events_bus", {**INTAKE, "events_bus_rendered_users": users,
+                                             "inventory_hostname": "bus-01.example.internal"})  # fmt: skip
+    unit = _directives(files["hnx-events-intake.service"])
+    assert unit["User"] == ["hnx-events-intake"] and unit["Group"] == ["hnx-events-intake"]
+    assert unit["ReadWritePaths"] == ["/var/lib/hnx-events-intake"]
+    assert unit["EnvironmentFile"] == ["/etc/hnx-events-intake/intake.env"]
+    assert unit["Environment"] == [f"HNX_ENDPOINT_EVENTS=nats://{LOOP}:4222"]
+    argv = unit["ExecStart"][0].split()
+    assert argv[:4] == ["/opt/hnx/current/bin/python", "-m", "homelabnext.events", "intake"]
+    flags = argv[4:]
+    opts = {flags[i]: flags[i + 1] for i in range(0, len(flags), 2)}
+    assert opts == {"--config": "/etc/hnx-events-intake/intake.json",
+                    "--events-target": "/etc/hnx-events-intake/events-target.yml",
+                    "--stream": "LAB", "--subject-prefix": "lab", "--listen": LOOP,
+                    "--port": "8470"}  # fmt: skip
+    target = yaml.safe_load(files["intake-target.yml"])["capabilities"]["events"]["config"]
+    assert target == {"user": "hnx-events-intake", "password_secret": "secret:events/intake",
+                      "client_name": "hnx-events-intake", "api_prefix": "JS.HNX.API"}  # fmt: skip
 
 
 def test_events_bus_listens_on_ipv6_loopback_in_brackets(tmp_path):
@@ -919,6 +1016,15 @@ def _denied(errs) -> bool:
     return any("Permissions Violation" in e for e in errs)
 
 
+def _server_version(server) -> tuple[int, ...]:
+    """The running nats-server's version, e.g. (2, 15, 3): two behaviours the tests below pin
+    (a republish or a reply subject naming the JetStream API) were closed in 2.15.3."""
+    out = subprocess.run(
+        [str(server), "--version"], capture_output=True, text=True, check=True
+    ).stdout
+    return tuple(int(p) for p in out.split()[-1].lstrip("v").split("."))
+
+
 def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
     """The rendered configuration, run by the real nats-server (CI's external-tools job installs
     the pinned release): the provisioner alone in the bus account, every client in an account of
@@ -1063,6 +1169,7 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
         targets = ("$JS.API.STREAM.DELETE.LAB", "$JS.API.CONSUMER.DELETE.LAB.bridge-x",
                    "$JS.API.STREAM.PURGE.LAB", "lab.homelabnext.agent.job.failed",
                    "lab.homelabnext.decision.returned")  # fmt: skip
+        landed = 0  # the relay's own publishes the server accepted
         for reply in targets:
             sends = [(bridge, nxt, b'{"batch":1,"no_wait":true}'),  # a pull: the delivery or 404
                      (bridge, held[0], b"+WPI"),  # an ack's answer (in progress: still held)
@@ -1072,13 +1179,19 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
                      (relay, "lab.homelabnext.decision.returned", b"{}")]  # its PubAck  # fmt: skip
             for who, subject, body in sends:
                 for _ in range(3):
-                    assert who.publish(subject, body, reply) == [], (subject, reply)
+                    errs = who.publish(subject, body, reply)
+                    # a server before 2.15.3 takes the reply unchecked; from 2.15.3 it refuses the
+                    # publish itself ("Permissions Violation for Publish with Reply of"): either
+                    # way nothing the reply names may happen (asserted below)
+                    assert all("Publish with Reply" in e for e in errs), (subject, reply, errs)
+                    if not errs and who is relay and subject == "lab.homelabnext.decision.returned":
+                        landed += 1
         time.sleep(0.5)  # anything the server would do with them, done
         after = admin.request("$JS.API.STREAM.INFO.LAB", None)
         assert "error" not in after, after  # the stream is there
         assert after["config"]["deny_delete"] and after["config"]["deny_purge"], after
         # only the relay's own publishes landed (its PubAck went nowhere): nothing injected
-        assert after["state"]["messages"] == before + 3 * len(targets), (before, after["state"])
+        assert after["state"]["messages"] == before + landed, (before, landed, after["state"])
         info = admin.request("$JS.API.CONSUMER.INFO.LAB.bridge-x", None)
         assert "error" not in info and "deliver_subject" not in info["config"], info
         dlq = admin.request("$JS.API.STREAM.INFO.LAB_DLQ", None)
@@ -1287,17 +1400,25 @@ def test_events_bus_config_is_enforced_by_the_pinned_server(tmp_path):
             assert anyone.publish("tx.a", b"{}") == []
             time.sleep(0.3)
             gone = anyone.request("$JS.API.STREAM.INFO.LAB_DLQ", None)
-            assert gone["error"]["description"] == "stream not found", gone
+            if _server_version(server) < (2, 15, 3):
+                assert gone["error"]["description"] == "stream not found", gone
+            else:  # 2.15.3 no longer takes a republish into $JS.API as a request
+                assert "error" not in gone, gone
             # and why the clients live in accounts of their own: in the stream's account, a
             # pull whose reply is STREAM.DELETE deletes the stream, deny_delete notwithstanding
             # (here the 404 of a durable with nothing to deliver is the server's "request")
             probe = dict(DURABLE, durable="probe", deliver_policy="new")
             assert nj.provision_consumers(Raw2(anyone), stream="LAB", durables=[probe]) == ["probe"]
-            assert anyone.publish("$JS.API.CONSUMER.MSG.NEXT.LAB.probe",
-                                  b'{"batch":1,"no_wait":true}', "$JS.API.STREAM.DELETE.LAB") == []  # fmt: skip
+            errs = anyone.publish("$JS.API.CONSUMER.MSG.NEXT.LAB.probe",
+                                  b'{"batch":1,"no_wait":true}', "$JS.API.STREAM.DELETE.LAB")  # fmt: skip
             time.sleep(0.3)
             gone = anyone.request("$JS.API.STREAM.INFO.LAB", None)
-            assert gone["error"]["description"] == "stream not found", gone
+            if _server_version(server) < (2, 15, 3):
+                assert errs == [], errs
+                assert gone["error"]["description"] == "stream not found", gone
+            else:  # 2.15.3 refuses the publish: the reply subject is permission-checked
+                assert errs and all("Publish with Reply" in e for e in errs), errs
+                assert "error" not in gone, gone
         finally:
             anyone.close()
     finally:
@@ -1771,6 +1892,23 @@ def test_status_hub_collector_renders_a_calendar_timer_and_a_hardened_oneshot(tm
     ]  # the alias a product's certificate does not carry is overridden by a name it does
 
 
+def test_status_hub_collector_takes_a_site_ca_file_and_a_plaintext_opt_in(tmp_path):
+    """An edge endpoint signed by another CA: the collector's SSL_CERT_FILE is the site's file; a
+    row the site cannot edit is opted into plain http by id, one flag per source."""
+    extra = {**HUB_COLLECT, "status_hub_collector_ca_file": "/etc/ssl/certs/edge-ca.pem",
+             "status_hub_plaintext_sources": ["automation-shadow", "queue-summary"]}  # fmt: skip
+    svc = _directives(_render(tmp_path, "status_hub", extra)["hnx-hub-collect.service"])
+    assert svc["Environment"][-1] == "SSL_CERT_FILE=/etc/ssl/certs/edge-ca.pem"
+    assert "SSL_CERT_FILE=/etc/hnx-hub/tls/ca-bundle.crt" not in svc["Environment"]
+    argv = svc["ExecStart"][0].split()
+    flags = [argv[i + 1] for i, a in enumerate(argv) if a == "--allow-plaintext-source"]
+    assert flags == ["automation-shadow", "queue-summary"]
+    bare = _directives(
+        _render(tmp_path / "b", "status_hub", HUB_COLLECT)["hnx-hub-collect.service"]
+    )
+    assert "--allow-plaintext-source" not in bare["ExecStart"][0]
+
+
 def test_status_hub_serves_the_guest_pages_from_the_delivered_directory_only_when_given(tmp_path):
     """The topology, dataflow and schedule views (and their JSON) need the guest directory and the
     site model on the hub host; the unit names the delivered copies, never the controller paths."""
@@ -1817,6 +1955,9 @@ def test_status_hub_collector_inputs_are_checked(tmp_path):
         {"status_hub_endpoints": {"backup": BACKUP_URL.rsplit(":", 1)[0]}},  # no explicit port
         {"status_hub_endpoints": {"Backup Up": BACKUP_URL}},
         {"status_hub_endpoints": ["backup"]},
+        {"status_hub_collector_ca_file": "relative/ca.pem"},
+        {"status_hub_plaintext_sources": ["Not A Slug"]},
+        {"status_hub_plaintext_sources": "automation-shadow"},
         # a login's password is a file for the root helper, never also an environment value
         {"status_hub_secret_refs": [*HUB_COLLECT["status_hub_secret_refs"],
                                     "secret:flow/reader-password"]},

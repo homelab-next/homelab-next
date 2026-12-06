@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Render spec (docs/mcp-catalog.md): every Hermes home the example lab runs, rendered from the one
-# catalog, so a fallback home can never hold fewer servers than the primary.  Regenerate with
+# catalog, so a fallback home can never hold fewer servers than the primary.  One home per profile
+# and lane: Hermes reads a home's whole mcp_servers block for every session that runs in it, so a
+# home shared by the reader (collector) and the broker agent, or by the real and shadow lanes, would
+# give each the other's servers (the render refuses such a home).  Regenerate with
 #   hnx mcp catalog render --spec examples/mcp/clients/hermes.yml
 # and `--check` (make mcp-check) fails on any drift in any home.  Fictional, like every example.
 client: hermes
@@ -20,5 +23,11 @@ profiles:
       notes@shadow: {mode: read}
 owns: [hermes/*.yaml]                # a stray file there is drift
 outputs:
-  - {home: primary, path: hermes/primary.yaml}
-  - {home: fallback, path: hermes/fallback.yaml}
+  - {home: primary-broker-agent-real, path: hermes/primary-broker-agent-real.yaml, profiles: [profile.broker-agent.json], lanes: [real]}
+  - {home: primary-broker-agent-shadow, path: hermes/primary-broker-agent-shadow.yaml, profiles: [profile.broker-agent.json], lanes: [shadow]}
+  - {home: primary-collector-real, path: hermes/primary-collector-real.yaml, profiles: [profile.collector.json], lanes: [real]}
+  - {home: primary-collector-shadow, path: hermes/primary-collector-shadow.yaml, profiles: [profile.collector.json], lanes: [shadow]}
+  - {home: fallback-broker-agent-real, path: hermes/fallback-broker-agent-real.yaml, profiles: [profile.broker-agent.json], lanes: [real]}
+  - {home: fallback-broker-agent-shadow, path: hermes/fallback-broker-agent-shadow.yaml, profiles: [profile.broker-agent.json], lanes: [shadow]}
+  - {home: fallback-collector-real, path: hermes/fallback-collector-real.yaml, profiles: [profile.collector.json], lanes: [real]}
+  - {home: fallback-collector-shadow, path: hermes/fallback-collector-shadow.yaml, profiles: [profile.collector.json], lanes: [shadow]}

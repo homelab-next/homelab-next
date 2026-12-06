@@ -472,6 +472,35 @@ def generated_note(
     )
 
 
+def home_mixing_problem(
+    insts: Iterable[Instance],
+    client: str,
+    registry: Any = None,
+    ctx: servers.LaunchContext | None = None,
+) -> str | None:
+    """Why one runtime home may not hold ``insts``, or None.  A client reads the whole of its home
+    for every session that runs in it, so a home that combines profiles or lanes granted different
+    servers hands each session the others' servers (a reader the broker, a shadow lane the real
+    lane's writers): render one home per profile and lane (an output's ``profiles`` and ``lanes``)."""
+    groups: dict[tuple[str, str], list[Instance]] = {}
+    for inst in insts:
+        groups.setdefault((inst.profile, inst.lane), []).append(inst)
+    if len(groups) < 2:
+        return None
+    rendered = {k: home_servers(v, client, registry, ctx)[0] for k, v in groups.items()}
+    first_key, first = next(iter(rendered.items()))
+    for key, got in rendered.items():
+        if got != first:
+            names = sorted(set(got) ^ set(first)) or sorted(got)
+            return (
+                f"the home combines {first_key[0]}/{first_key[1]} and {key[0]}/{key[1]}, which are "
+                f"granted different servers ({', '.join(names[:6])}): every session in it would get "
+                "both sets; render one home per profile and lane (outputs[].profiles, "
+                "outputs[].lanes)"
+            )
+    return None
+
+
 def render_home(
     insts: list[Instance],
     client: str,
@@ -1000,11 +1029,18 @@ def _spec_problems(spec: Any) -> list[str]:
         if not isinstance(o, Mapping) or not o.get("path"):
             out.append(f"outputs[{i}] needs a path")
             continue
-        extra = set(o) - {"path", "home", "params"}
+        extra = set(o) - {"path", "home", "params", "profiles", "lanes"}
         if extra:
             out.append(f"outputs[{i}]: unknown key(s) {sorted(extra)}")
-        if client_name(spec.get("client")) == ORCHESTRATOR and ({"home", "params"} & set(o)):
-            out.append(f"outputs[{i}]: the orchestrator's catalog has no home or params")
+        if client_name(spec.get("client")) == ORCHESTRATOR and (
+            {"home", "params", "profiles", "lanes"} & set(o)
+        ):
+            out.append(f"outputs[{i}]: the orchestrator's catalog has no home, params or subset")
+        for key in ("profiles", "lanes"):
+            if o.get(key) is not None and not (
+                isinstance(o[key], list) and o[key] and all(isinstance(x, str) for x in o[key])
+            ):
+                out.append(f"outputs[{i}]: {key} must list at least one name")
         if o.get("home") is not None and not (
             isinstance(o["home"], str) and NAME.fullmatch(o["home"])
         ):
@@ -1141,18 +1177,33 @@ def render_spec(
                 else:
                     continue
                 raise RenderError([f"{sp}: outputs[{i}].params {_name(key)}: {why}"])
-        for out in spec["outputs"]:
+        for i, out in enumerate(spec["outputs"]):
             what = f"home {out['home']}" if out.get("home") else f"{sp.name}"
+            files = [str(e["file"]) for e, _, _ in loaded]
+            want_files = [str(x) for x in out.get("profiles") or files]
+            want_lanes = [str(x) for x in out.get("lanes") or lanes]
+            bad = [f"profile {x}" for x in want_files if x not in files]
+            bad += [f"lane {x}" for x in want_lanes if x not in lanes]
+            if bad:
+                raise RenderError([f"{sp}: outputs[{i}]: not in the spec: {', '.join(bad)}"])
             home_insts: list[Instance] = []
             for entry, prof, pf in loaded:
-                home_insts += instances(
-                    cat,
-                    prof,
-                    lanes=lanes,
-                    params=_home_params(entry.get("params") or {}, out.get("params"), prof),
-                    profile_file=str(entry.get("profile_file") or pf.resolve()),
-                    home=str(out.get("home") or ""),
-                )
+                if str(entry["file"]) not in want_files:
+                    continue
+                home_insts += [
+                    inst
+                    for inst in instances(
+                        cat,
+                        prof,
+                        lanes=lanes,
+                        params=_home_params(entry.get("params") or {}, out.get("params"), prof),
+                        profile_file=str(entry.get("profile_file") or pf.resolve()),
+                        home=str(out.get("home") or ""),
+                    )
+                    if inst.lane in want_lanes
+                ]
+            if problem := home_mixing_problem(home_insts, client, registry, ctx):
+                raise RenderError([f"{sp}: outputs[{i}] ({what}): {problem}"])
             text, skipped = render_home(home_insts, client, cat, registry, what, ctx)
             res.notes += [f"{what}: {client} cannot hold {n}" for n in skipped]
             res.outputs.append(Output(_inside(out_root, out["path"], "output"), text))

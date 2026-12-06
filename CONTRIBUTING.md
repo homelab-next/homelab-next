@@ -327,6 +327,15 @@ constraints`' `--exclude-newer`), so a bad release has time to be pulled first.
   weekly `pin-freshness` workflow keeps the result in one issue ("Pin freshness"). It never fails
   a pull request. A new pin of that kind needs its upstream in `SOURCES` in that file
   (`python3 tools/pin_freshness.py inventory --check`, also a unit test).
+- **A digest pin must still exist upstream** (liveness, the other half of freshness): a registry
+  may prune a digest that is no longer its tag's current one, and a deploy pulling it then
+  fails with a 404 (the Greenbone feed images, then the scanner image, 2026-11-29). The weekly
+  `image-pin-liveness` workflow runs `tools/image_pin_liveness.py`, which asks each registry's
+  manifest API whether every `repo:tag@sha256:...` in role defaults and vars, the compose files
+  and the Dockerfiles is still served, and lists a dead pin with the digest its tag serves now
+  (exit 1 dead, 100 a registry could not be asked); a dead pin fails the run and opens or
+  updates one issue. Fix it by moving the tag and digest together, in every file that names
+  them. Data that upstream re-publishes (feeds) floats on its channel tag instead of a digest.
 - **Security releases waiting out the cooldown**: a release that carries a security fix is still
   held for 14 days, and the bump is its own pull request once the cooldown clears.  **The one
   exception:** a toolchain or dependency release that fixes an advisory `govulncheck` or

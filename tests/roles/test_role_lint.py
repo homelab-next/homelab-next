@@ -86,12 +86,14 @@ SHIPPED = [
     "rkhunter",
     "rsyslog_forward",
     "siem_agent_watch",
+    "siem_enrollment_ca",
     "ssh_hardening",
     "sssd_ldap",
     "status_hub",
     "subnet_router",
     "suricata_enroll",
     "tailscale_node",
+    "thermal_guard",
     "trivy",
     "unattended_upgrades",
     "vllm_server",
@@ -241,6 +243,17 @@ def mutate(tmp_path, *, main_tasks="", defaults="", template=None):
 def test_rl009_requires_a_tag_and_a_digest(tmp_path, ref, bad):
     found = mutate(tmp_path, defaults=f'demo_role_image: "{ref}"\n')
     assert ("RL009" in rules(found)) is bad, found
+
+
+def test_rl009_floating_waiver_needs_a_reason_and_a_tag_and_never_covers_latest(tmp_path):
+    ok = 'demo_role_feed_image: "example/feed:community"  # rl009-floating: data, digests are pruned\n'
+    assert "RL009" not in rules(mutate(tmp_path, defaults=ok))
+    no_reason = 'demo_role_feed_image: "example/feed:community"  # rl009-floating:\n'
+    assert "RL009" in rules(mutate(tmp_path / "a", defaults=no_reason))
+    latest = 'demo_role_feed_image: "example/feed:latest"  # rl009-floating: data\n'
+    assert "RL009" in rules(mutate(tmp_path / "b", defaults=latest))
+    untagged = 'demo_role_feed_image: "example/feed"  # rl009-floating: data\n'
+    assert "RL009" in rules(mutate(tmp_path / "c", defaults=untagged))
 
 
 SECRET_TASK = """- name: Write the token

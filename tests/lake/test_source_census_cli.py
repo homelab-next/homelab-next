@@ -15,7 +15,7 @@ import yaml
 from homelabnext import cli as hnx
 from homelabnext.lake import cli as lcli
 from homelabnext.notify import FakeSender
-from homelabnext.notify.core import SendError
+from homelabnext.notify.core import Message, SendError
 
 NOW = datetime(2026, 7, 31, 22, 30, tzinfo=UTC)
 
@@ -244,6 +244,60 @@ def test_no_notify_evaluates_and_keeps_no_state(tmp_path, capsys):
 def test_paging_needs_its_settings(tmp_path):
     with pytest.raises(lcli._Usage, match=r"notify\.token_file"):
         lcli._sender({"topic": "t", "ceiling": "red"}, "lab.example.internal")
+
+
+def _live_sender(tmp_path, monkeypatch, **extra):
+    """The command's own sender over a plain-http notify endpoint, and the NtfySender inside it."""
+    import homelabnext.notify as notify_pkg
+
+    token = tmp_path / "token"
+    token.write_text("tk" * 4 + "\n")
+    token.chmod(0o600)
+    host, port = "notify.lab.example.internal", 80
+    monkeypatch.setenv("HNX_ENDPOINT_NOTIFY", f"http://{host}:{port}")
+    made = []
+    real = notify_pkg.default_sender
+
+    def spy(**kw):
+        made.append(real(**kw))
+        return made[-1]
+
+    monkeypatch.setattr(notify_pkg, "default_sender", spy)
+    notify = {"topic": "t", "ceiling": "red", "token_file": str(token), **extra}
+    lcli._sender(notify, "lab.example.internal")
+    return made[0]
+
+
+@pytest.mark.parametrize("extra", [{}, {"allow_plaintext": False}])
+def test_the_token_is_not_sent_over_plain_http_unless_the_site_says_so(
+    tmp_path, monkeypatch, extra
+):
+    sender = _live_sender(tmp_path, monkeypatch, **extra)
+    with pytest.raises(SendError, match="plaintext http"):
+        sender.build_request(Message(key="k", title="t", body="b", level="warn"))
+
+
+def test_the_plaintext_opt_in_lets_the_page_go_to_an_http_endpoint(tmp_path, monkeypatch):
+    sender = _live_sender(tmp_path, monkeypatch, allow_plaintext=True)
+    req = sender.build_request(Message(key="k", title="t", body="b", level="warn"))
+    assert req.full_url.endswith(".internal:80/t")
+    assert req.get_header("Authorization") == "Bearer " + "tk" * 4
+
+
+def test_a_plaintext_setting_that_is_not_a_boolean_is_refused(tmp_path, monkeypatch):
+    with pytest.raises(lcli._Usage, match=r"notify\.allow_plaintext"):
+        _live_sender(tmp_path, monkeypatch, allow_plaintext="false")
+
+
+def test_an_unexpected_error_is_exit_100_never_the_findings_status(tmp_path, capsys, monkeypatch):
+    """The daily unit counts exit 1 as success (findings), so a crash must not exit 1."""
+
+    def crash(*a, **k):
+        raise OSError("a crash nobody expected")
+
+    monkeypatch.setattr(lcli, "census", crash)
+    code, _, err = run(capsys, write(tmp_path, HEALTHY))
+    assert code == 100 and "a crash nobody expected" in err
 
 
 def test_the_live_engine_is_built_by_the_shared_client_factory_and_binds_values(

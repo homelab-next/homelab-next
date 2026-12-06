@@ -6,13 +6,13 @@
 #   purpose: Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.
 #   owner: platform
 #   trigger: [timer:prometheus/alerts, role:prometheus]
-#   inputs: the metrics service's /api/v1/alerts on this host; the previous state file
-#   outputs: the state file and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes)
+#   inputs: the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; --test (post one channel-test message to the alert topic and to each route's topic); --self-test-storm (render a 60-alert storm, post nothing)
+#   outputs: the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes)
 #   installs_to: /usr/local/libexec/homelabnext/prometheus-alert-notify
 #   exit:
 #     "0": checked (and alerted, if the firing set changed)
-#     "1": the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver)
-#     "2": the alert or the heartbeat could not be sent; it stays owed to the next run
+#     "1": the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver)
+#     "2": the alert, a route's alert or webhook call, or the heartbeat could not be sent; it stays owed to the next run
 """Managed by homelabnext (role prometheus); local changes are overwritten.  The metrics service
 evaluates the alert rules; this posts what fires.  State-diffed, as every alerting control here:
 a message goes out only when the SET of firing alerts differs from the set last posted (new ones
@@ -20,7 +20,16 @@ named, resolved ones named, "cleared" once when it empties), never once per run;
 stays owed and is retried.  The metrics service cannot page about itself being down, so when it
 cannot be asked for `UNREACHABLE_AFTER` runs in a row that is posted once, and so is its recovery.
 The post follows no redirect and takes no proxy from the environment, and the token never appears
-in an error."""
+in an error.
+
+Alert routes (prometheus_alert_routes) are additive, the role-level equivalent of an Alertmanager
+receiver: each route picks the firing alerts it matches (alertname in `alertname_in`, OR every
+`label_regex` matching its label from the start), keeps its own state-diffed set in a state file of
+its own, posts a STABLE title (LL-208: counts go in the body) to its own topic at its own priority
+when that set changes ("cleared", at priority 3, once when it empties), and, while the set is not
+empty, POSTs its webhook at most every `webhook_every` seconds with a FIXED body naming only the
+route. No alert text ever reaches the webhook: it starts an automated agent, and a label or a
+summary is text anyone who can write a metric chooses."""
 
 import json
 import os
@@ -41,6 +50,21 @@ HEARTBEAT_TOPIC = {{ prometheus_heartbeat_topic | to_json }}
 HEARTBEAT_EVERY = {{ (prometheus_heartbeat_every_minutes | int) * 60 }}
 UNREACHABLE_AFTER = {{ ((prometheus_unreachable_after_minutes | int * 60) // (prometheus_alert_interval_seconds | int)) | int }}
 BODY_MAX = {{ prometheus_alert_body_max_bytes | int }}  # the notify service answers HTTP 400 to a body over 4096 bytes (no attachments)
+ROUTE_AUTH_DIR = {{ prometheus_route_auth_dir | to_json }}
+# the alert routes, normalised: an absent alertname_in or label_regex matches nothing by itself
+ROUTES = [
+{% for r in prometheus_alert_routes %}
+    {
+        "name": {{ r.name | to_json }},
+        "alertname_in": {{ (r.match.alertname_in | default([])) | to_json }},
+        "label_regex": {{ (r.match.label_regex | default({})) | to_json }},
+        "topic": {{ r.topic | to_json }},
+        "priority": {{ r.priority | int }},
+        "webhook_url": {{ (r.webhook_url | default('')) | to_json }},
+        "webhook_every": {{ (r.webhook_every_minutes | default(30) | int) * 60 }},
+    },
+{% endfor %}
+]
 STATE = os.path.join(STATE_DIR, "alert-state.json")
 SEND_STATUS = os.path.join(STATE_DIR, "send-status.json")
 HEARTBEAT = os.path.join(STATE_DIR, "heartbeat.json")
@@ -64,11 +88,11 @@ OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}
 _SECRETS = []  # the token, once read: scrubbed from any error text that is printed or recorded
 
 
-def describe(exc):
+def describe(exc, where="the notify endpoint"):
     """The failure in one line and never the token: an HTTP status is named, anything else is its
     class and message, bounded and scrubbed."""
     if isinstance(exc, urllib.error.HTTPError):
-        text = f"HTTP {exc.code} from the notify endpoint"
+        text = f"HTTP {exc.code} from {where}"
     else:
         text = f"{type(exc).__name__}: {exc}"
     for secret in _SECRETS:
@@ -103,14 +127,15 @@ def record(error=None):
 
 
 def firing_alerts():
-    """({key: (severity, summary)}, watchdog_firing) for the alerts in the firing state (pending
-    is not yet).  The Watchdog is the heartbeat's proof of life, never an alert to post."""
+    """({key: (severity, summary)}, watchdog_firing, {key: labels}) for the alerts in the firing
+    state (pending is not yet).  The Watchdog is the heartbeat's proof of life, never an alert to
+    post.  The labels are what the alert routes match on (as the metrics service gave them)."""
     req = urllib.request.Request(API + "/api/v1/alerts", headers={"Accept": "application/json"})
     with OPENER.open(req, timeout=10) as resp:
         doc = json.load(resp)
     if doc.get("status") != "success":
         raise ValueError("the metrics service answered a status other than success")
-    found, watchdog = {}, False
+    found, watchdog, labelled = {}, False, {}
     for alert in doc["data"]["alerts"]:
         if alert.get("state") != "firing":
             continue
@@ -121,18 +146,25 @@ def firing_alerts():
         key = "|".join([clean(labels.get("alertname", "?"), 64)] + [f"{k}={clean(v, 64)}" for k, v in sorted(labels.items()) if k not in ("alertname", "severity")])
         summary = clean(alert.get("annotations", {}).get("summary") or key)
         found[key] = (clean(labels.get("severity", ""), 16), summary)
-    return found, watchdog
+        labelled[key] = {str(k): str(v) for k, v in labels.items()}
+    return found, watchdog, labelled
+
+
+def read_token(path):
+    """The bearer token in `path`, checked and remembered for scrubbing; never quoted in an error."""
+    with open(path, encoding="utf-8") as fh:
+        token = fh.read().strip()
+    if not token:
+        raise ValueError(f"the token file {path} is empty")
+    if not (token.isascii() and token.isprintable()):
+        # never quoted: http.client's own refusal would print the whole header value
+        raise ValueError(f"the token in {path} is not printable ASCII")
+    _SECRETS.append(token)
+    return token
 
 
 def _deliver(title, body, priority, topic=None, tags="homelabnext,prometheus"):
-    with open(TOKEN_FILE, encoding="utf-8") as fh:
-        token = fh.read().strip()
-    if not token:
-        raise ValueError(f"the token file {TOKEN_FILE} is empty")
-    if not (token.isascii() and token.isprintable()):
-        # never quoted: http.client's own refusal would print the whole header value
-        raise ValueError(f"the token in {TOKEN_FILE} is not printable ASCII")
-    _SECRETS.append(token)
+    token = read_token(TOKEN_FILE)
     headers = {"Title": title, "Priority": str(priority), "Tags": tags,
                "Content-Type": "text/plain; charset=utf-8", "Authorization": "Bearer " + token}
     req = urllib.request.Request(f"{NOTIFY_URL}/{topic or TOPIC}", data=body.encode("utf-8"), headers=headers, method="POST")
@@ -153,15 +185,53 @@ def send(title, body, priority=None, topic=None, tags="homelabnext,prometheus"):
 
 
 def run_test():
-    """`--test`: one low-priority message through exactly the path a real alert takes.  Exits 0
-    when the channel delivered, 1 with the error (never the token) when it did not."""
+    """`--test`: one low-priority message through exactly the path a real alert takes, to the alert
+    topic and to each alert route's topic (the publish token may not be allowed on one of them).
+    No webhook is called: it starts an automated agent.  Exits 0 when every topic delivered, 1
+    with the errors (never the token) when one did not."""
     text = f"metrics alert channel test from {LAB}"
-    try:
-        send(text, text, priority=1)
-    except Exception as exc:
-        print(f"channel test failed: {describe(exc)}", file=sys.stderr)
+    failed = []
+    for topic in [TOPIC] + sorted({r["topic"] for r in ROUTES} - {TOPIC}):
+        try:
+            send(text, text, priority=1, topic=topic)
+        except Exception as exc:
+            failed.append(f"{topic}: {describe(exc)}")
+    if failed:
+        print("channel test failed: " + "; ".join(failed), file=sys.stderr)
         return 1
     print(f"channel test ok: {text}")
+    return 0
+
+
+NOTIFY_BODY_LIMIT = 4096  # the notify service's hard limit (HTTP 400 over it); LL-606: an over-long storm body went unanswered for 46 minutes
+
+
+def run_self_test_storm():
+    """`--self-test-storm`: render the message of a 60-alert storm through the same `message()` a real run
+    uses, and check it fits the receiver: body under the receiver's limit AND the configured cap, title under
+    the header bound.  It posts NOTHING and touches no state or record, so a gate can run it at any time.
+    Three shapes: all new, all new with long summaries, and a storm that also resolves 60 others.  Exits 0
+    when every one fits, 1 with what did not."""
+    problems = []
+    if BODY_MAX > NOTIFY_BODY_LIMIT:
+        problems.append(f"the configured body cap {BODY_MAX} is over the receiver's limit {NOTIFY_BODY_LIMIT}")
+    short = {f"Alert{i}|instance=guest-{i}": ("critical" if i % 3 == 0 else "warning", f"guest-{i} alert {i} firing") for i in range(60)}
+    long_ = {k: (sev, (text + " " + "x" * 400)[:160]) for k, (sev, text) in short.items()}
+    gone = {f"Old{i}|instance=guest-{i}": f"guest-{i} old alert {i} with a long resolved summary " + "y" * 100 for i in range(60)}
+    cases = [("60 new", short, {}), ("60 new, long summaries", long_, {}), ("60 new and 60 resolved", long_, gone)]
+    worst = 0
+    for name, firing, alerted in cases:
+        title, body, _prio = message(firing, alerted, True)
+        size = len(body.encode("utf-8"))
+        worst = max(worst, size)
+        if size > min(BODY_MAX, NOTIFY_BODY_LIMIT):
+            problems.append(f"{name}: body {size} bytes, over {min(BODY_MAX, NOTIFY_BODY_LIMIT)}")
+        if not body.strip() or len(title) > 200:
+            problems.append(f"{name}: empty body or a title over 200 characters")
+    if problems:
+        print("storm self-test FAILED: " + "; ".join(problems), file=sys.stderr)
+        return 1
+    print(f"storm self-test ok: 3 shapes of 60 alerts, worst body {worst} bytes (cap {BODY_MAX}, receiver {NOTIFY_BODY_LIMIT})")
     return 0
 
 
@@ -260,13 +330,111 @@ def message(firing, alerted, recovered):
     return title[:200], fit(items, BODY_MAX), (CRITICAL if critical else PRIORITY)
 
 
+CLEARED_PRIORITY = 3  # a route's "cleared" message
+
+
+def route_matcher(route):
+    """A predicate over an alert's labels: its alertname is in `alertname_in`, OR every
+    `label_regex` matches its label from the start (a label the alert lacks is the empty string).
+    `label_regex` alone therefore matches any alertname.  Raises re.error on a bad pattern."""
+    names = set(route["alertname_in"])
+    patterns = [(label, re.compile(rx)) for label, rx in sorted(route["label_regex"].items())]
+
+    def matches(labels):
+        if labels.get("alertname", "") in names:
+            return True
+        return bool(patterns) and all(rx.match(labels.get(label, "")) for label, rx in patterns)
+
+    return matches
+
+
+def route_message(route, firing, alerted):
+    """A STABLE title (LL-208: a count in a title makes every change look like a new incident to
+    whatever groups by title; the counts are the body's last line), the body and the priority."""
+    new = sorted(set(firing) - set(alerted))
+    gone = sorted(set(alerted) - set(firing))
+    if firing:
+        title, priority = f"{route['name']} alerts firing on {LAB}", route["priority"]
+    else:
+        title, priority = f"{route['name']} alerts cleared on {LAB}", CLEARED_PRIORITY
+    counts = f"firing now: {len(firing)}, new: {len(new)}, resolved: {len(gone)}"
+    items = [("new", f"FIRING {firing[k]}") for k in new]
+    items += [("gone", f"RESOLVED {alerted[k]}") for k in gone]
+    items += [("still", firing[k]) for k in sorted(set(firing) & set(alerted))]
+    body = fit(items, BODY_MAX - len(counts.encode("utf-8")) - 1)
+    return title[:200], "\n".join(part for part in (body, counts) if part), priority
+
+
+def call_webhook(route):
+    """POST the route's webhook: a FIXED body naming only the route, the bearer token from its own
+    file.  Nothing of any alert is sent (the receiver starts an automated agent)."""
+    token = read_token(os.path.join(ROUTE_AUTH_DIR, f"prometheus-route-{route['name']}.auth"))
+    body = json.dumps({"event": route["name"]}, separators=(",", ":"))
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+    req = urllib.request.Request(route["webhook_url"], data=body.encode("utf-8"), headers=headers, method="POST")
+    with OPENER.open(req, timeout=10) as resp:
+        resp.read()
+        if not 200 <= resp.status < 300:
+            raise ValueError(f"the webhook answered HTTP {resp.status}")
+
+
+def run_route(route, firing, labelled, now):
+    """One route: post its topic when the set it matches changed (a failed post stays owed), and
+    call its webhook while that set is not empty, at most every `webhook_every`.  Returns 0, or 2
+    when something could not be sent (owed to the next run)."""
+    path = os.path.join(STATE_DIR, f"route-{route['name']}.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            prev = json.load(fh)
+    except (OSError, ValueError):
+        prev = {}
+    prev = prev if isinstance(prev, dict) else {}
+    alerted = prev.get("alerted") if isinstance(prev.get("alerted"), dict) else {}
+    try:
+        webhook_at = float(prev.get("webhook_at", 0))
+    except (TypeError, ValueError):
+        webhook_at = 0.0
+    try:
+        matches = route_matcher(route)
+    except re.error as exc:
+        print(f"route {route['name']}: a label_regex does not compile ({exc})", file=sys.stderr)
+        return 2
+    mine = {k: firing[k][1] for k in firing if matches(labelled.get(k, {}))}
+    rc = 0
+    if set(mine) != set(alerted):
+        title, body, priority = route_message(route, mine, alerted)
+        try:
+            send(title, body, priority, topic=route["topic"], tags=f"homelabnext,prometheus,{route['name']}")
+            alerted = mine
+        except Exception as exc:  # the route's alert stays owed
+            print(f"route {route['name']}: alert not sent: {describe(exc)}", file=sys.stderr)
+            rc = 2
+    if mine and route["webhook_url"] and now - webhook_at >= route["webhook_every"] - 10:
+        try:
+            call_webhook(route)
+            webhook_at = now
+        except Exception as exc:  # owed: tried again on the next run
+            print(f"route {route['name']}: webhook not called: {describe(exc, 'the webhook')}", file=sys.stderr)
+            rc = 2
+    write_private(path, {"alerted": alerted, "webhook_at": webhook_at})
+    return rc
+
+
+def run_routes(firing, labelled):
+    """Every alert route, each on its own state; 0, or 2 when one owes a post or a call."""
+    now = time.time()
+    return max([run_route(route, firing, labelled, now) for route in ROUTES], default=0)
+
+
 def main():
     if "--test" in sys.argv[1:]:
         return run_test()
+    if "--self-test-storm" in sys.argv[1:]:
+        return run_self_test_storm()
     alerted, misses, unreachable_posted = load_state()
     rc = 0
     try:
-        firing, watchdog = firing_alerts()
+        firing, watchdog, labelled = firing_alerts()
     except Exception as exc:
         misses += 1
         print(f"the metrics service could not be asked: {describe(exc)}", file=sys.stderr)
@@ -290,9 +458,11 @@ def main():
             print(f"alert not sent: {describe(exc)}", file=sys.stderr)
             rc = 2
     write_private(STATE, {"alerted": alerted, "misses": 0, "unreachable_posted": unreachable_posted})
+    # the routes are additive: they run whatever the main post did, and never change it
+    routes_rc = run_routes(firing, labelled)
     # a failing alert post (rc 2) skips the heartbeat on purpose: the notify path is broken, so the
     # heartbeat could not be delivered either, and the watch's silence is then the honest signal
-    return rc or heartbeat(watchdog)
+    return rc or heartbeat(watchdog) or routes_rc
 
 
 if __name__ == "__main__":

@@ -687,3 +687,32 @@ def test_the_generator_reads_every_release_up_to_the_version(tmp_path):
     assert "20260912120000_Next" in mm.load_known(out)["code"]
     with pytest.raises(mm.ImportFailed, match=r"no release tag v9\.9"):
         mm.known_migrations(repo, "9.9")
+
+
+def test_devices_fifos_and_sockets_are_skipped_not_opened(tmp_path):
+    import socket
+
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    (src / "config").mkdir(parents=True)
+    (src / "config" / "ok.xml").write_text("<a/>")
+    os.mkfifo(src / "config" / "pipe")
+    sock = socket.socket(socket.AF_UNIX)
+    try:
+        sock.bind(str(src / "config" / "s.sock"))
+        skipped: list[str] = []
+        mm._copy_tree(src, dst, skipped)  # a FIFO opened for read would block here forever
+    finally:
+        sock.close()
+    assert (dst / "config" / "ok.xml").read_text() == "<a/>"
+    assert sorted(skipped) == ["config/pipe", "config/s.sock"]
+    assert not (dst / "config" / "pipe").exists()
+
+
+def test_a_file_swapped_for_a_link_after_the_walk_is_refused(tmp_path):
+    target = tmp_path / "secret"
+    target.write_text("s")
+    link = tmp_path / "f.xml"
+    link.symlink_to(target)
+    with pytest.raises(OSError):
+        mm._copy_regular(link, tmp_path / "out")
+    assert not (tmp_path / "out").exists() or (tmp_path / "out").read_text() == ""

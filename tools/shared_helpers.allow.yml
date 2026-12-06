@@ -57,3 +57,12 @@ allow:
   - path: modules/vulnerability-scanner/roles/vulnerability_scanner/files/vs.py
     rule: state
     reason: the scan control is a standalone stdlib script installed on the scanner guest, which has no homelabnext package to import; its record is only the id of the last exported report per scan task (so a report is exported once), not checker state
+  - path: modules/caldera/roles/caldera/files/caldera_tree.py
+    rule: state
+    reason: a standalone stdlib script run on the server's guest, which has no homelabnext package to import; the listing it writes is one immutable manifest inside an export snapshot (key, size, sha256 per file) that the check and restore steps verify, not checker state
+  - path: ansible/roles/thermal_guard/files/hnx-thermal-guard.py
+    rule: notify
+    reason: the guard is a standalone stdlib script installed on a hypervisor, which has no homelabnext package to import; it publishes straight to the notify server on purpose (the node must alert when no guest is up, like the node notify target), and a failed send is recorded for the role's health
+  - path: ansible/roles/thermal_guard/files/hnx-thermal-guard.py
+    rule: state
+    reason: a standalone stdlib script on a hypervisor with no homelabnext package; its state file is the one cycle-to-cycle record of the stage ladder (streaks, level) and an atomic replace is what keeps a crash from losing it

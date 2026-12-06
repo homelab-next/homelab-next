@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ lake_writer_marker }}, instance {{ lake_writer_logical_id }}); local changes are overwritten.
+# On the calendar, never an interval (LL-041).
+[Unit]
+Description=lake-writer {{ lake_writer_logical_id }}: health metrics, on the calendar
+
+[Timer]
+OnCalendar={{ lake_writer_health_oncalendar }}
+Persistent=true
+Unit={{ lake_writer_health_service_unit }}
+
+[Install]
+WantedBy=timers.target

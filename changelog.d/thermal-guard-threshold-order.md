@@ -1,0 +1,1 @@
+The thermal guard role refused every correct threshold ladder: the check read the mapping in key order (rendered alphabetically as cool, halt, shed, warn) instead of the stage order warn, cool, shed, halt. It now follows the stage list, with a regression test.

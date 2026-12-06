@@ -71,8 +71,22 @@ def _safe_dir(p: str, what: str) -> Path:
     return path
 
 
+def _open_regular(path: Path) -> int:
+    """Open ``path`` read-only without following a link or blocking on a FIFO; refuse anything that
+    is not a regular file.  The manager container owns etc/rules, so a name there is not trusted."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as exc:
+        raise Refused(f"{path} cannot be opened as a plain file: {exc.strerror}") from exc
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise Refused(f"{path} is not a regular file")
+    return fd
+
+
 def _sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with os.fdopen(_open_regular(path), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def desired(stage: Path) -> dict[str, Path]:
@@ -93,10 +107,24 @@ def installed(etc: Path) -> dict[str, Path]:
     out: dict[str, Path] = {}
     for kind in KINDS:
         d = etc / kind
+        if d.is_symlink():
+            raise Refused(f"{d} is a symlink")
         if d.is_dir():
             for f in sorted(d.glob(f"{PREFIX}*.xml")):
-                out[f"{kind}/{f.name}"] = f
+                # only a regular file counts as installed: a link the container planted is not ours
+                if stat.S_ISREG(os.lstat(f).st_mode):
+                    out[f"{kind}/{f.name}"] = f
     return out
+
+
+def _drop_planted(etc: Path) -> None:
+    """Unlink (never follow) any ``hnx-*.xml`` name in etc/ that is not a regular file."""
+    for kind in KINDS:
+        d = etc / kind
+        if d.is_dir() and not d.is_symlink():
+            for f in d.glob(f"{PREFIX}*.xml"):
+                if not stat.S_ISREG(os.lstat(f).st_mode) and not f.is_dir():
+                    f.unlink()
 
 
 def digest_of(files: dict[str, Path]) -> str:
@@ -142,7 +170,7 @@ def _write(dest: Path, src: Path) -> None:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
     finally:
         os.umask(old)
-    with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+    with os.fdopen(fd, "wb") as out, os.fdopen(_open_regular(src), "rb") as inp:
         shutil.copyfileobj(inp, out)
     with contextlib.suppress(
         PermissionError
@@ -163,6 +191,7 @@ def sync(
     stage: Path, etc: Path, compose: str, prev: Path, force: bool, wait: int = ALIVE_WAIT
 ) -> tuple[int, dict]:
     want = desired(stage)
+    _drop_planted(etc)
     have = installed(etc)
     same = set(want) == set(have) and all(_sha(want[k]) == _sha(have[k]) for k in want)
     if same and not force:
@@ -175,7 +204,11 @@ def sync(
                 old.unlink()
             for rel, f in have.items():
                 if rel.startswith(kind + "/"):
-                    shutil.copyfile(f, prev / kind / f.name)
+                    with (
+                        os.fdopen(_open_regular(f), "rb") as inp,
+                        open(prev / kind / f.name, "wb") as out,
+                    ):
+                        shutil.copyfileobj(inp, out)
         for rel in set(have) - set(want):
             have[rel].unlink()
         for rel, src in want.items():

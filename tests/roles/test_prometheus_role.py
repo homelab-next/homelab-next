@@ -451,15 +451,20 @@ def test_the_four_default_rules_use_the_settings(tmp_path):
         if "alert" in x
     }
     assert sorted(by) == [
-        "DiskAlmostFull", "FilesystemReadOnly", "MemoryPressure", "NoTargets", "TargetDown",
-        "UpsCheckStale", "UpsLowBattery", "UpsMonitorDown", "UpsOnBattery", "UpsUnreadable",
-        "Watchdog",
+        "DiskAlmostFull", "FilesystemReadOnly", "HostRebootRequired", "MemoryPressure", "NoTargets",
+        "TargetDown", "UpsCheckStale", "UpsLowBattery", "UpsMonitorDown", "UpsOnBattery",
+        "UpsUnreadable", "Watchdog",
     ]  # fmt: skip
     assert by["TargetDown"]["for"] == "20m" and by["TargetDown"]["expr"] == "up == 0"
     assert "> 85" in by["DiskAlmostFull"]["expr"]
     assert "< 15" in by["MemoryPressure"]["expr"]
     assert by["FilesystemReadOnly"]["expr"] == "node_filesystem_readonly == 1"
     assert "{{ $labels.instance }}" in by["MemoryPressure"]["annotations"]["summary"]
+    # LL-564: the HostRebootRequired rule has the right expression, window, severity and label
+    assert by["HostRebootRequired"]["expr"] == "host_reboot_required == 1"
+    assert by["HostRebootRequired"]["for"] == "24h"
+    assert by["HostRebootRequired"]["labels"] == {"severity": "warning"}
+    assert "{{ $labels.guest }}" in by["HostRebootRequired"]["annotations"]["summary"]
 
 
 def test_a_deliberate_read_only_mount_can_be_left_out_of_the_rule(tmp_path):
@@ -623,6 +628,21 @@ tests:
       - eval_time: 10m
         alertname: UpsUnreadable
         exp_alerts: []
+  - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
+    interval: 1m
+    input_series:
+      # 25 hours of 1 (1500 1-minute samples), past the 24h window
+      - {series: 'host_reboot_required{instance="a", guest="hnx-core-01"}', values: '1x1500'}
+      # 25 hours of 0 (never pending)
+      - {series: 'host_reboot_required{instance="b", guest="hnx-apps-01"}', values: '0x1500'}
+      # pending for 10h then cleared for the rest: no streak reaches 24h
+      - {series: 'host_reboot_required{instance="c", guest="hnx-edge-01"}', values: '1x600 0x900'}
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: HostRebootRequired
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, guest: hnx-core-01}
+            exp_annotations: {summary: "hnx-core-01 has had a reboot pending for over 24h: nothing has acted on it"}
 """
 
 
@@ -819,6 +839,137 @@ def test_a_receiver_on_another_host_passes_the_placement_check(tmp_path):
 def test_a_malformed_heartbeat_setting_is_refused(tmp_path, over):
     r = render(tmp_path, **over)
     assert r.returncode != 0 and "prometheus: a registry id" in r.stdout + r.stderr
+
+
+# ----------------------------------------------------------------------------- alert routes
+
+WEBHOOK_REF = "secret:prometheus/gpu-repair-webhook-token"
+WEBHOOK_TOKEN = "wh_fakefakefakefakefakefakefake1"
+ROUTE_SECRETS = {**SECRETS, secret_env_name(WEBHOOK_REF): WEBHOOK_TOKEN}
+
+
+def _route(**over):
+    """The lab's GPU route (the README's example), with ``over`` applied (None deletes a key)."""
+    route = {
+        "name": "gpu",
+        "match": {
+            "label_regex": {"service": "^qwen4-"},
+            "alertname_in": ["GpuLost", "GpuCountDropped", "LlmDecodeCollapsed"],
+        },
+        "topic": "gpu-critical",
+        "priority": 5,
+        "webhook_url": "https://repair.example.internal/trigger",
+        "webhook_auth_ref": WEBHOOK_REF,
+    }
+    route.update(over)
+    return {k: v for k, v in route.items() if v is not None}
+
+
+def test_a_well_formed_alert_route_is_accepted(tmp_path):
+    r = run_steps(
+        tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=[_route()]), ROUTE_SECRETS
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "routes",
+    [
+        "gpu",
+        [_route(), _route()],  # two routes of one name
+        [_route(name="GPU Route")],
+        [_route(name=None)],
+        [_route(match=None)],
+        [_route(match={})],
+        [_route(match={"alertname_in": [], "label_regex": {}})],
+        [_route(match={"alertname_in": "GpuLost"})],
+        [_route(match={"alertname_in": ["Gpu Lost"]})],
+        [_route(match={"label_regex": {"bad label": "x"}})],
+        [_route(match={"label_regex": {"service": ""}})],
+        [_route(match={"alertname_in": ["GpuLost"], "severity": "critical"})],
+        [_route(topic="")],
+        [_route(topic=None)],
+        [_route(topic="has space")],
+        [_route(topic="hnx-heartbeat-metrics")],  # the heartbeat topic
+        [_route(priority=0)],
+        [_route(priority=6)],
+        [_route(priority=None)],
+        [_route(webhook_url="ftp://repair.example.internal/trigger")],
+        [_route(webhook_url="repair.example.internal/trigger")],
+        [_route(webhook_auth_ref=None)],
+        [_route(webhook_auth_ref="plain-token-value")],
+        [_route(webhook_every_minutes=0)],
+        [_route(unknown_key=1)],
+    ],
+    ids=lambda r: json.dumps(r)[:60],
+)
+def test_a_malformed_alert_route_is_refused(tmp_path, routes):
+    r = run_steps(
+        tmp_path, ["validate"], pvars(tmp_path, prometheus_alert_routes=routes), ROUTE_SECRETS
+    )
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "prometheus: alert route" in out or "prometheus_alert_routes" in out, out
+
+
+def test_an_unset_webhook_secret_is_refused_by_name(tmp_path):
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=[_route()]), SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "secret store has no value" in out and WEBHOOK_REF in out
+
+
+def test_a_route_without_a_webhook_needs_no_token(tmp_path):
+    route = _route(webhook_url=None, webhook_auth_ref=None)
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=[route]), SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_webhook_token_is_written_owner_only_and_removed_with_its_webhook(tmp_path):
+    """The alerts step applied for real (units, systemctl and the last-run writer under tmp_path):
+    the route's token goes where the forwarder reads it, 0600, and goes again when the route stops
+    having a webhook; the rendered forwarder carries the route but never the token."""
+    import grp
+
+    from rolerun import fake
+
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({"notify.svc.example.internal": [ELSEWHERE]}))
+    auth = tmp_path / "auth"
+    (tmp_path / "units").mkdir()
+
+    def apply(routes):
+        extra = pvars(
+            tmp_path,
+            prometheus_unit_dir=str(tmp_path / "units"),
+            prometheus_notify_allow_plain_http=True,
+            prometheus_notify_auth_file=str(auth / "token"),
+            prometheus_route_auth_dir=str(auth),
+            prometheus_notify_test_on_change=False,
+            prometheus_alert_script=str(tmp_path / "bin" / "prometheus-alert-notify"),
+            prometheus_last_run_writer=str(tmp_path / "bin" / "hnx-last-run"),
+            prometheus_last_run_dir=str(tmp_path / "last-run"),
+            prometheus_last_run_group=grp.getgrgid(os.getgid()).gr_name,
+            prometheus_systemctl_cli=fake(tmp_path / "systemctl", "print('enabled')"),
+            prometheus_getent_cli=fake(
+                tmp_path / "getent", GETENT.replace("NAMES", repr(str(names)))
+            ),
+            prometheus_alert_routes=routes,
+        )
+        extra["hnx_registry_file"] = str(_placement(tmp_path, "lake-core"))
+        return run_role(tmp_path, ROLE, "alerts", extra, env=ROUTE_SECRETS)
+
+    r = apply([_route()])
+    assert r.returncode == 0, r.stdout + r.stderr
+    token = auth / "prometheus-route-gpu.auth"
+    assert token.read_text() == WEBHOOK_TOKEN + "\n"
+    assert oct(token.stat().st_mode & 0o777) == "0o600"
+    script = (tmp_path / "bin" / "prometheus-alert-notify").read_text()
+    assert '"webhook_url": "https://repair.example.internal/trigger"' in script
+    assert '"webhook_every": 1800' in script and WEBHOOK_TOKEN not in script
+    compile(script, "prometheus-alert-notify", "exec")  # the rendered routes are valid Python
+    r = apply([_route(webhook_url=None, webhook_auth_ref=None)])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not token.exists() and (auth / "token").exists()
 
 
 # ----------------------------------------------------------------------------- HTTP(S) probes
@@ -1021,6 +1172,60 @@ tests:
           - exp_labels: {severity: critical, job: probe, service: a, instance: "https://a.example.internal/"}
             exp_annotations: {summary: "a is down: the probe of https://a.example.internal/ has failed"}
 """
+
+
+JOB_RULE_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a job whose last run failed warns, across the gaps of its reruns; a successful one does not
+    interval: 1m
+    input_series:
+      - {series: 'hw_job_last_run_ok{instance="a", exported_job="timer:m/j", unit="j.service"}', values: '0x5 _x5 0x5 _x5 0x20'}
+      - {series: 'hw_job_last_run_ok{instance="b", exported_job="timer:m/j", unit="j.service"}', values: '1x40'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: JobLastRunFailed
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: JobLastRunFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, exported_job: "timer:m/j", unit: j.service}
+            exp_annotations: {summary: "a job timer:m/j failed on its last run (systemctl status j.service; journalctl -u j.service)"}
+  - name: a job past its due time for an hour warns; not one due later, nor one in a metrics file that stopped
+    interval: 1m
+    input_series:
+      - {series: 'hw_job_next_run_due_timestamp_seconds{instance="a", exported_job="timer:m/j", unit="j.service"}', values: '600x100'}
+      - {series: 'hw_collector_last_run_timestamp_seconds{instance="a"}', values: '0+60x100'}
+      - {series: 'hw_job_next_run_due_timestamp_seconds{instance="b", exported_job="timer:m/j", unit="j.service"}', values: '90000x100'}
+      - {series: 'hw_collector_last_run_timestamp_seconds{instance="b"}', values: '0+60x100'}
+      - {series: 'hw_job_next_run_due_timestamp_seconds{instance="c", exported_job="timer:m/j", unit="j.service"}', values: '600x100'}
+      - {series: 'hw_collector_last_run_timestamp_seconds{instance="c"}', values: '0x100'}
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: JobNotRunRecently
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: JobNotRunRecently
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, exported_job: "timer:m/j", unit: j.service}
+            exp_annotations: {summary: "a job timer:m/j has not run since it was due 1h 20m 0s ago (systemctl list-timers; systemctl status j.service)"}
+"""
+
+
+def test_the_scheduled_job_rules_fire_on_a_failed_and_an_overdue_job_only(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path).returncode == 0
+    work = tmp_path / "rules"
+    work.mkdir()
+    shutil.copy(tmp_path / "data/config/rules.yml", work / "rules.yml")
+    (work / "tests.yml").write_text(JOB_RULE_TESTS)
+    for p in (work, work / "rules.yml", work / "tests.yml"):
+        p.chmod(0o755 if p.is_dir() else 0o644)
+    r = _promtool(
+        tmp_path, "test", "rules", "/etc/prometheus/tests.yml", mounts={work: "/etc/prometheus"}
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_probedown_fires_after_five_minutes_and_clears_on_recovery(tmp_path):
@@ -1485,6 +1690,10 @@ def test_the_snmp_exporter_reads_its_bundled_modules_the_roles_and_the_community
         {"prometheus_alert_gpu_power_cap_watts": 5},
         {"prometheus_alert_pool_used_percent": 100},
         {"prometheus_alert_gpu_idle_for": "ten minutes"},
+        {"prometheus_alert_container_down_for": "ten minutes"},
+        {"prometheus_alert_container_unhealthy_for": "5 min"},
+        {"prometheus_alert_job_failed_for": "soon"},
+        {"prometheus_alert_job_overdue_for": "1 h"},
         {
             "prometheus_snmp_enabled": True,
             "prometheus_snmp_community_ref": "secret:x/y",
@@ -1556,6 +1765,187 @@ def test_the_log_pipeline_rules_page_on_a_stalled_archive_stream_and_a_crash_loo
         and "[15m]" in by["LogPipelineCrashLooping"]["expr"]
     )
     assert "> 300" in by["LogPipelineStatusStale"]["expr"]
+    assert all("{{ $labels.instance }}" in x["annotations"]["summary"] for x in by.values())
+
+
+def test_the_container_rules_page_on_a_crash_loop_a_slow_one_a_stopped_and_an_unhealthy_container(
+    tmp_path,
+):
+    r = render(
+        tmp_path,
+        prometheus_alert_container_down_for="7m",
+        prometheus_alert_container_unhealthy_for="3m",
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    by = {
+        x["alert"]: x
+        for g in rules["groups"]
+        if g["name"] == "hnx-hardware"
+        for x in g["rules"]
+        if "alert" in x
+    }
+    loop, slow = by["ContainerCrashLooping"], by["ContainerRestartingRepeatedly"]
+    assert loop["expr"] == "increase(hw_container_restarts_total[30m]) >= 3"
+    assert (
+        loop["labels"]["severity"] == "critical" and "OOMKilled" in loop["annotations"]["summary"]
+    )
+    assert slow["expr"] == "increase(hw_container_restarts_total[3h]) >= 3"
+    assert slow["labels"]["severity"] == "warning"
+    down, sick = by["ContainerNotRunning"], by["ContainerUnhealthy"]
+    assert down["expr"].startswith("hw_container_should_run == 1 and on (instance, container)")
+    assert down["for"] == "7m" and down["labels"]["severity"] == "critical"
+    assert sick["expr"] == "hw_container_healthy == 0" and sick["for"] == "3m"
+    assert sick["labels"]["severity"] == "warning"
+    for name in (
+        "ContainerCrashLooping",
+        "ContainerRestartingRepeatedly",
+        "ContainerNotRunning",
+        "ContainerUnhealthy",
+    ):
+        s = by[name]["annotations"]["summary"]
+        assert "{{ $labels.instance }}" in s and "{{ $labels.container }}" in s
+    # the vector rule is untouched and the two are not the same alert
+    log = {
+        x["alert"] for g in rules["groups"] if g["name"] == "hnx-log-pipeline" for x in g["rules"]
+    }
+    assert "LogPipelineCrashLooping" in log
+
+
+SIEM_DELIVERY_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a held alert aging past 30 minutes fires after 10 more; an empty outbox never does
+    interval: 1m
+    input_series:
+      - {series: 'siem_manager_check_timestamp_seconds{instance="s"}', values: '0+60x90'}
+      - {series: 'siem_alert_outbox_oldest_age_seconds{instance="s"}', values: '0+60x90'}
+      - {series: 'siem_alert_outbox_files{instance="s"}', values: '1x90'}
+      - {series: 'siem_manager_check_timestamp_seconds{instance="q"}', values: '0+60x90'}
+      - {series: 'siem_alert_outbox_oldest_age_seconds{instance="q"}', values: '0x90'}
+      - {series: 'siem_alert_outbox_files{instance="q"}', values: '0x90'}
+    alert_rule_test:
+      - {eval_time: 39m, alertname: SiemAlertDeliveryStalled, exp_alerts: []}
+      - eval_time: 42m
+        alertname: SiemAlertDeliveryStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: s}
+            exp_annotations: {summary: "s SIEM alerts are not reaching the case store: the oldest held alert has waited 42m 0s; check the hook URL's TLS and token from inside the manager (do not purge the outbox)"}
+  - name: a SIEM whose liveness reports but exports no delivery series fires after 15 minutes
+    interval: 1m
+    input_series:
+      - {series: 'siem_manager_check_timestamp_seconds{instance="s"}', values: '0+60x40'}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: SiemAlertDeliveryStalled, exp_alerts: []}
+      - eval_time: 17m
+        alertname: SiemAlertDeliveryStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: s}
+            exp_annotations: {summary: "s SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"}
+"""
+
+NO_SIEM_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: no SIEM series at all
+    interval: 1m
+    input_series:
+      - {series: 'up{instance="x", job="node"}', values: '1x40'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SiemAlertDeliveryStalled
+        exp_alerts: EXPECTED
+"""
+
+
+def test_the_siem_delivery_rules_fire_on_a_stall_and_on_a_missing_series(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path).returncode == 0
+    r = _rules_test(tmp_path, SIEM_DELIVERY_TESTS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SUCCESS" in r.stdout
+
+
+@pytest.mark.parametrize("expected", [False, True])
+def test_a_site_that_expects_siem_delivery_is_paged_when_every_siem_series_is_gone(
+    tmp_path, expected
+):
+    require_tool("docker")
+    assert render(tmp_path, prometheus_alert_siem_delivery_expected=expected).returncode == 0
+    page = (
+        '[{exp_labels: {severity: critical}, exp_annotations: {summary: " SIEM alert delivery is '
+        "not measured (no siem_alert_outbox_files series): a stall would be silent; check "
+        "the SIEM guest's liveness timer and its textfile\"}}]"
+    )
+    r = _rules_test(tmp_path, NO_SIEM_TESTS.replace("EXPECTED", page if expected else "[]"))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a_blind_check(
+    tmp_path,
+):
+    r = render(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    by = {
+        x["alert"]: x for g in rules["groups"] if g["name"] == "hnx-lake-writer" for x in g["rules"]
+    }
+    assert sorted(by) == [
+        "LakeHealthExportBlind",
+        "LakeHealthExportMissing",
+        "LakeTableMetadataBroken",
+        "LakeWriterBacklogOld",
+        "LakeWriterNeverRan",
+        "LakeWriterRejectBacklogAccumulating",
+        "LakeWriterRowsSilentlyRejected",
+        "LakeWriterRunFailing",
+        "LakeWriterRunKilled",
+        "LakeWriterStateNotMeasured",
+    ]
+    # a finished failed run held for three timer runs; a killed run (a partial record past twice the budget)
+    failing, killed = by["LakeWriterRunFailing"], by["LakeWriterRunKilled"]
+    assert (
+        failing["expr"]
+        == "hnx_lake_writer_last_run_ok == 0 and hnx_lake_writer_last_run_partial == 0"
+    )
+    assert failing["for"] == "30m" and failing["labels"]["severity"] == "critical"
+    assert "hnx_lake_writer_last_run_partial == 1" in killed["expr"]
+    assert "last_run_age_seconds > 2 * hnx_lake_writer_run_budget_seconds" in killed["expr"]
+    assert "never finished" in killed["annotations"]["summary"]
+    # a partial-reject run reads ok=1 (one row through is enough); rows_rejected is per-run, so
+    # the standing _rejected/ backlog has its own slower rule so a live producer bug still pages
+    rejected, backlog = (
+        by["LakeWriterRowsSilentlyRejected"],
+        by["LakeWriterRejectBacklogAccumulating"],
+    )
+    assert rejected["expr"] == "hnx_lake_writer_rows_rejected > 0"
+    assert rejected["for"] == "30m" and rejected["labels"]["severity"] == "warning"
+    assert "_rejected/" in rejected["annotations"]["summary"]
+    assert backlog["expr"] == "hnx_lake_writer_rejected_objects > 0"
+    assert backlog["for"] == "6h" and backlog["labels"]["severity"] == "warning"
+    assert "_rejected/" in backlog["annotations"]["summary"]
+    # the limit is the writer's own per-table series, so one table's bound never loosens another's
+    lag = by["LakeWriterBacklogOld"]["expr"]
+    assert "oldest_pending_age_seconds > hnx_lake_writer_oldest_pending_limit_seconds" in lag
+    assert by["LakeWriterBacklogOld"]["labels"]["severity"] == "critical"
+    assert by["LakeTableMetadataBroken"]["expr"] == "hnx_lake_table_metadata_ok == 0"
+    # "could not measure" is its own alert, never a pass
+    # ... and the state check has its own alert, so one unreadable table does not read "lake unanswered"
+    assert 'measured{check=~"lag|metadata"} == 0' in by["LakeHealthExportBlind"]["expr"]
+    assert 'measured{check=~"state|runtime"} == 0' in by["LakeWriterStateNotMeasured"]["expr"]
+    assert "state" in by["LakeWriterStateNotMeasured"]["annotations"]["summary"]
+    assert "last_run_present == 0" in by["LakeWriterNeverRan"]["expr"]
+    # a vanished metrics file leaves no series for the age rule: its own rule, scoped to hosts that exported
+    # within a day (a bare absent() would page every host that never ran the writer)
+    miss = by["LakeHealthExportMissing"]["expr"]
+    assert miss == (
+        "last_over_time(hnx_lake_writer_export_timestamp_seconds[1d]) "
+        "unless hnx_lake_writer_export_timestamp_seconds"
+    )
+    assert "absent(" not in miss
+    assert "export_timestamp_seconds > 3600" in by["LakeHealthExportBlind"]["expr"]
     assert all("{{ $labels.instance }}" in x["annotations"]["summary"] for x in by.values())
 
 

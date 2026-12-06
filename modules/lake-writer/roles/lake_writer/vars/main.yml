@@ -24,6 +24,12 @@ lake_writer_auth_dir: "{{ lake_writer_config_dir }}/credentials"
 lake_writer_login_env_file: "{{ lake_writer_auth_dir }}/logins.env"
 lake_writer_ca_file: "{{ lake_writer_config_dir }}/lake-ca.pem"
 lake_writer_schema_dir: "{{ lake_writer_config_dir }}/schemas"
+lake_writer_health_service_unit: "hnx-{{ lake_writer_logical_id }}-health.service"
+lake_writer_health_timer_unit: "hnx-{{ lake_writer_logical_id }}-health.timer"
+# A filter chain, not a {% for %} block: a template that renders nothing from a loop is None under Ansible 2.19+,
+# and as an environment value None reaches the tool as the text "None" (the empty default broke ensure-tables).
+lake_writer_oldest_overrides_text: "{{ lake_writer_max_oldest_age_overrides | dictsort | map('first')
+  | zip(lake_writer_max_oldest_age_overrides | dictsort | map('last') | map('int')) | map('join', '=') | join(',') }}"
 lake_writer_state_dir: "{{ lake_writer_data_root }}/state"
 lake_writer_export_dir: "{{ lake_writer_data_root }}/export"
 # one template service and one template timer: an instance is a table (hnx-<id>@<table>.timer)
@@ -53,6 +59,8 @@ lake_writer_script_env:
   HNX_LW_CATALOG_CREDENTIAL: "{{ lake_writer_bearer_alias if lake_writer_catalog_bearer_ref != '' else '' }}"
   HNX_LW_LAKE_CA_FILE: "{{ lake_writer_ca_file if lake_writer_lake_ca_ref != '' else '' }}"
   HNX_LW_S3_REGION: "{{ lake_writer_s3_region }}"
+  HNX_LW_MAX_OLDEST_AGE_S: "{{ lake_writer_max_oldest_age_s | int }}"
+  HNX_LW_MAX_OLDEST_AGE_OVERRIDES: "{{ lake_writer_oldest_overrides_text }}"
   HNX_LW_S3_ALLOW_PLAINTEXT: "{{ 'true' if lake_writer_object_store_allow_plaintext | bool else 'false' }}"
   HNX_ENDPOINT_LAKE_QUERY: "{{ lake_writer_effective_lake_query_url | default('') }}"
   HNX_ENDPOINT_LAKE_CATALOG: "{{ lake_writer_effective_lake_catalog_url | default('') }}"

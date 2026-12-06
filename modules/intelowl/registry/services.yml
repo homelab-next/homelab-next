@@ -4,9 +4,11 @@
 # host role. The lab registry (lab/services.yml) must carry it exactly as bound (hnx modules check,
 # docs/modules/registry-rows.md). auth: own - the product's local accounts and API tokens. The health
 # path is the front's own liveness, which answers without a credential; the role's health hook asks
-# the application itself (analyzers, token). No public_hostname: the enrichment service is private by
-# default; the consumers reach its API over the lab's network. A site that wants a web route adds one
-# with the public_hostname and the grant, and sets intelowl_web_domain.
+# the application itself (analyzers, token). No public_hostname here: the front binds loopback (plain HTTP; role validation
+# refuses a LAN address), and the SITE's own row adds the edge route (a public_hostname, grants.public_routes,
+# auth: own: the API clients are machines carrying a token), sets intelowl_web_domain to that name, and
+# consumers use https://<public_hostname>.
+# public_hostname is an example (the site's value replaces it, as for the media module); the edge route exists only when the site grants it (grants.public_routes), otherwise the row stays internal.
 services:
   enrichment:
     capability: enrichment
@@ -18,5 +20,6 @@ services:
     owner: operator
     tls: none
     auth: own
+    public_hostname: enrichment.example.internal
     tags: [enrichment]
-    description: Observable enrichment aggregator with its own accounts and API tokens; keyless analyzers by default. No public route.
+    description: Observable enrichment aggregator with its own accounts and API tokens; keyless analyzers by default. Internal unless the site grants the edge route.

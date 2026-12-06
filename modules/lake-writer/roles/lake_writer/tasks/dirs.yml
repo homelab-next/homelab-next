@@ -41,5 +41,7 @@
     state: directory
     owner: "{{ lake_writer_user }}"
     group: "{{ lake_writer_group }}"
-    mode: "0700"
+    # group-readable: the health export joins the group (SupplementaryGroups, no capability); each
+    # table directory and its last-run record are opened the same way by the writer on its next run
+    mode: "0750"
   tags: [backup, export, restore, upgrade]

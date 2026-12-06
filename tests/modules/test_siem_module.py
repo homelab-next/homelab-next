@@ -173,7 +173,10 @@ def test_the_secrets_are_the_five_the_role_reads_and_nothing_else():
     )
     assert refs == declared
     text = "".join(p.read_text() for p in MODULE.rglob("*.yml"))
-    assert sorted(set(re.findall(r"secret:[a-z0-9/_.-]+", text))) == declared
+    # the manager's root CA (public certificate) is published by the operator for the agents' control to
+    # read; the module names it in prose but holds no credential for it, so it is not a declared secret
+    named = set(re.findall(r"secret:[a-z0-9/_.-]+", text))
+    assert sorted(n for n in named if not n.endswith("/enrollment-ca")) == declared
 
 
 @pytest.mark.static
@@ -324,6 +327,34 @@ def test_the_alert_integration_is_only_rendered_with_a_forwarder_and_reads_its_l
     assert "<alert_format>json</alert_format>" in block
 
 
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_sites_alert_ca_file_reaches_the_manager_and_no_file_changes_nothing(tmp_path):
+    """The role's own task, run for real: without wazuh_alert_forward_ca_file the manager's
+    environment is untouched (no container recreate); with it, only HNX_ALERT_CA_FILE is added."""
+    assert defaults()[P + "alert_forward_ca_file"] == ""
+    assert P + "alert_forward_ca_file is match" in role_text("tasks", "validate.yml")
+    task = yaml.safe_load(role_text("tasks", "app.yml"))[1]
+    spec = {"compose_app_spec": {"services": {"manager": {"environment": {"KEEP": "1"}}}}}
+    for ca, want in (
+        ("", {"KEEP": "1"}),
+        ("/ca.pem", {"KEEP": "1", "HNX_ALERT_CA_FILE": "/ca.pem"}),
+    ):
+        env = P + "app.compose_app_spec.services.manager.environment"
+        play = [{
+            "hosts": "localhost", "connection": "local", "gather_facts": False,
+            "vars": {P + "alert_forward_ca_file": ca},
+            "tasks": [
+                {"ansible.builtin.set_fact": {P + "app": spec}},
+                task,
+                {"ansible.builtin.assert": {"that": [f"{env} == {want!r}"]}},
+            ],
+        }]  # fmt: skip
+        (tmp_path / "p.yml").write_text(_dump(play))
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / "p.yml")],
+                           capture_output=True, text=True, cwd=tmp_path, timeout=120)  # fmt: skip
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_every_container_runs_with_a_dropped_capability_set_and_no_privilege():
     app = role_text("tasks", "app.yml")
     assert "privileged" not in app and "docker.sock" not in app
@@ -360,6 +391,13 @@ def test_validation_refuses_bad_inputs_by_name():
     ):
         assert P + key in text, key
     assert f"{P}bind != '0.0.0.0'" in text
+
+
+def test_the_alert_hook_url_must_be_https():
+    """The hook URL carries the intake's bearer token; the intake's edge serves the TLS (F8)."""
+    pattern = yaml.safe_load(role_text("vars", "main.yml"))[P + "url_pattern"]
+    assert re.match(pattern, "https://intake.example.internal/v1/alerts")
+    assert not re.match(pattern, "http://intake.example.internal/v1/alerts")
 
 
 def test_the_dashboard_has_no_demo_credential_and_reads_its_password_from_the_secret_env():

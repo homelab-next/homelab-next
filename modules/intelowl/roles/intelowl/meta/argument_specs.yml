@@ -26,8 +26,13 @@ argument_specs:
         default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
       intelowl_bind:
         type: str
-        description: The guest's own IPv4 address the front is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      intelowl_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       intelowl_port:
         type: int
         description: Host port (the registry row's port).
@@ -233,8 +238,13 @@ argument_specs:
         default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
       intelowl_bind:
         type: str
-        description: The guest's own IPv4 address the front is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      intelowl_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       intelowl_port:
         type: int
         description: Host port (the registry row's port).
@@ -441,8 +451,13 @@ argument_specs:
         default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
       intelowl_bind:
         type: str
-        description: The guest's own IPv4 address the front is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      intelowl_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       intelowl_port:
         type: int
         description: Host port (the registry row's port).
@@ -648,8 +663,13 @@ argument_specs:
         default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
       intelowl_bind:
         type: str
-        description: The guest's own IPv4 address the front is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      intelowl_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       intelowl_port:
         type: int
         description: Host port (the registry row's port).
@@ -855,8 +875,13 @@ argument_specs:
         default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
       intelowl_bind:
         type: str
-        description: The guest's own IPv4 address the front is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      intelowl_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       intelowl_port:
         type: int
         description: Host port (the registry row's port).
@@ -1063,8 +1088,13 @@ argument_specs:
         default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
       intelowl_bind:
         type: str
-        description: The guest's own IPv4 address the front is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      intelowl_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       intelowl_port:
         type: int
         description: Host port (the registry row's port).
@@ -1270,8 +1300,13 @@ argument_specs:
         default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
       intelowl_bind:
         type: str
-        description: The guest's own IPv4 address the front is published on (never all interfaces).
-        default: '{{ ansible_host }}'
+        description: 'The address the plain-HTTP listener binds: loopback by default (the edge serves the TLS); a non-loopback address must be named in the edge link addresses.'
+        default: '127.0.0.1'  # no-raw-endpoint: allow the loopback default of a plain-HTTP listener behind the edge
+      intelowl_edge_link_addresses:
+        type: list
+        elements: str
+        description: Addresses of this guest, other than loopback, the edge reaches the plain-HTTP listener on (an overlay address); a plain LAN address is refused.
+        default: []
       intelowl_port:
         type: int
         description: Host port (the registry row's port).

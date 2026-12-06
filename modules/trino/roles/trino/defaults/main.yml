@@ -45,7 +45,18 @@ trino_shared_ref: secret:trino/internal-secret
 # bound plus the engine's headroom (30 percent of the heap by default) must fit the heap; the
 # container's limit leaves room for code cache, metaspace and threads.
 trino_heap: 14G
+# JVM metaspace cap (-XX:MaxMetaspaceSize). The engine generates classes per query, and the lake writers
+# send a constant stream of statements (commits, dedupe lookups, OPTIMIZE). The old fixed 256M filled:
+# on 2026-12-02 the lake host's engine died with `OutOfMemoryError: Metaspace` six times in five hours
+# (19:20, 20:10, 21:32, 22:38, 23:33, 00:15 UTC), each a clean exit through -XX:+ExitOnOutOfMemoryError
+# and a Docker restart. 1G is four times that. Arithmetic against trino_mem_limit (20g): heap 14G +
+# metaspace 1G + code cache 256M = 15.25G, leaving about 4.75G for threads and direct buffers.
+# validate.yml requires the limit to be at least heap + metaspace + 1.5 GB.
+trino_max_metaspace_size: 1G
 trino_query_max_memory: 9GB
+# the longest query text the engine accepts (query.max-length); 1000000 is the engine's own default and
+# is then not written. Raise it for a client that sends large multi-row INSERTs (lake-writer).
+trino_query_max_length: 1000000
 trino_mem_limit: 20g
 # the floors the engine itself enforces on the maintenance procedures (a retention below them is
 # refused whatever a caller asks): expire_snapshots 7 days, remove_orphan_files 3 days
@@ -73,19 +84,61 @@ trino_validate_with_docker: true
 trino_health_timeout: 10
 # --- the maintenance timer (the lake's snapshot and orphan-file hygiene) ---
 trino_maintenance_enabled: true
-# The timer is ARMED (enabled and started) only when trino_maintenance_enabled AND this is true. The
-# first maintenance run on a lake restored or migrated from another one is the dangerous one (a
-# current-only data copy under a full-history catalog: expire/orphan statements hang or delete), and the
-# role cannot see how the lake got here, so arming is an explicit operator act: set this true only after
-# `lake_verify.py` (its all-history check, on by default) passed (or the lake was never restored), and after the allow/skip lists
-# below say what may be touched. Until then the units are installed and the timer is stopped and disabled.
+# The timer is ARMED (enabled and started) only when trino_maintenance_enabled AND
+# (trino_maintenance_acknowledged_restore OR the allow-list is confined to schemas the operator has
+# declared safe under trino_maintenance_safe_schemas). The first maintenance run on a lake restored
+# or migrated from another one is the dangerous one (a current-only data copy under a full-history
+# catalog: expire/orphan statements hang or delete; RCA plans/2026-11-17-lake-maintenance-rca.md);
+# the role cannot see how the lake got here, so arming is an explicit operator act. Set this true
+# only after `lake_verify.py` (its all-history check, on by default) passed on every restored
+# schema (or the lake was never restored), and after the allow/skip lists below say what may be
+# touched. Until then the units are installed and the timer is stopped and disabled.
 trino_maintenance_acknowledged_restore: false
+# Schemas known safe to maintain WITHOUT the whole-lake acknowledgement above: fresh namespaces
+# that were never restored, or namespaces the operator has personally cleared. Each entry is a
+# literal lower-case schema name (not a glob). Empty (the default): nothing bypasses the ack, so
+# arming requires trino_maintenance_acknowledged_restore (the pre-existing single-gate behaviour).
+# Narrow trino_maintenance_schemas to a flat list of entries in this set to arm maintenance for the
+# fresh part of a mixed lake without first reconciling the restored tables' history (see the RCA's
+# ranked fix, step 4). An allow-list containing a wildcard (`*`, `?`), or any schema (or schema's
+# dotted schema.table) not in this set, keeps the ack gate in place because the role cannot prove
+# at render time which tables the glob or an uncleared schema will reach.
+trino_maintenance_safe_schemas: []
 # which tables are touched: schema or schema.table globs (lower case only, [a-z0-9_*?]: the engine's names are lower case, and an upper-case pattern would silently match nothing); deny (skip) wins
 trino_maintenance_schemas: ["*"]
 trino_maintenance_skip: []
 # per-schema values laid over the defaults below: {schema: {expire: 90d, retain_last: 50,
 # orphan_retention: 7d, orphan: false}}; every key optional, `orphan: false` skips remove_orphan_files
 trino_maintenance_overrides: {}
+# --- compaction, inside the maintenance run (opt-in) ---
+# The lake writers commit small groups often, so a day-partition collects many small data files. With
+# trino_compaction_enabled the maintenance run merges them for each table named in trino_compaction_tables:
+# one `ALTER TABLE ... EXECUTE optimize(file_size_threshold => ...) WHERE <the time column covers one whole
+# UTC day>` per SETTLED day (older than today minus trino_compaction_settle_days, never today's
+# partition), only after that table's expire_snapshots succeeded in the same run and before its orphan
+# removal. OFF by default: it is the first step of the run that REWRITES data files (the others only drop
+# metadata and unreferenced files), the lake is not disposable, and the engine's handling of a
+# day()-aligned range in an optimize WHERE is not proven here; an operator opts tables in one at a time.
+# It runs only when the timer is armed (see trino_maintenance_acknowledged_restore above).
+trino_compaction_enabled: false
+# literal schema.table names (lower case); each must also be selected by trino_maintenance_schemas/skip
+trino_compaction_tables: []
+trino_compaction_file_size_threshold: 128MB
+# a day is eligible when it is older than today minus this many days; 1 leaves today and yesterday alone
+trino_compaction_settle_days: 1
+# how far back (days) a run looks, how many day-partitions per table per run, and how long a day that was
+# compacted is left alone before it is compacted again
+trino_compaction_lookback_days: 14
+trino_compaction_max_partitions: 7
+trino_compaction_recompact_days: 7
+# seconds after which the whole run starts no more compaction statements, and one statement's limit
+trino_compaction_budget: 1800
+trino_compaction_timeout: 900
+# the day-partitioned timestamp column, and whether it is `timestamp with time zone` (stored as UTC)
+trino_compaction_time_column: time
+trino_compaction_time_tz: true
+# per-table values laid over the defaults above, keyed schema.table; every key optional
+trino_compaction_overrides: {}
 # seconds the read-only history preflight ($snapshots, $all_manifests) may take per query
 trino_preflight_timeout: 300
 # after a cancel, seconds to wait for the engine to show the query gone (system.runtime.queries); if it is

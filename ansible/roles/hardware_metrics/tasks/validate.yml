@@ -27,6 +27,8 @@
       - hardware_metrics_ipmitool_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_nvidia_smi_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_guests_cli is match(hardware_metrics_cli_pattern)
+      - hardware_metrics_docker_cli is match(hardware_metrics_cli_pattern)
+      - hardware_metrics_systemd_analyze_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_health_max_age_seconds | int >= 60
       - hardware_metrics_install_packages is boolean
     fail_msg: >-

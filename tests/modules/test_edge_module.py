@@ -468,3 +468,65 @@ def test_the_health_probe_tells_an_mtls_upstream_that_refuses_from_one_that_does
     # requires one), answered with it, verified against the lab CA by the hub's name
     assert found["mtls"] == {"hub.example.internal": {"without": without, "with": "answered"}}
     assert set(found["upstream_tls"]) == {"sso.example.internal"}  # the IdP: TLS, no client cert
+
+
+@pytest.mark.static
+def test_the_access_log_redacts_the_header_and_query_credentials_the_public_products_take():
+    """F27: X-Api-Key (the request manager's admin key), key= and ical_token= (project feeds) and
+    id_token_hint= (the IdP's logout) were logged verbatim, to the SIEM and the lake for a year."""
+    vars_ = yaml.safe_load((MODULE / "roles" / "caddy" / "vars" / "main.yml").read_text())
+    fields = vars_["caddy_access_log_redact_fields"]
+    for header in ("X-Api-Key", "Authorization", "Cookie"):
+        assert f"request>headers>{header} replace REDACTED" in fields, header
+    # auth= and authorization=: ntfy takes the whole credential as a query (websocket clients)
+    for param in (
+        "key",
+        "ical_token",
+        "id_token_hint",
+        "secret",
+        "password",
+        "auth",
+        "authorization",
+    ):
+        assert f"\t\treplace {param} REDACTED\n" in fields, param
+    assert "ical_token" in fields.split("resp_headers>Location regexp")[1]
+
+
+def test_the_conformance_adapters_caddy_admin_api_is_a_private_unix_socket():
+    """F14: the admin API (``POST /load`` with no credential) was on a loopback TCP port, so any
+    local process could replace the running configuration and serve the operator's files."""
+    import http.server
+    import socketserver
+    import threading
+
+    from homelabnext.conform.adapters import caddy as adapter
+
+    edge = adapter.CaddyEdge("caddy")
+    got: list[tuple[str, bytes]] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    try:
+        text = edge.caddyfile()
+        admin = next(x for x in text.splitlines() if x.strip().startswith("admin "))
+        assert admin.strip() == f"admin unix//{edge._admin_socket()}|0600"
+        assert adapter._LOOPBACK not in admin  # no TCP admin listener
+        assert os.stat(edge._tmp.name).st_mode & 0o077 == 0  # the socket's directory is private
+        srv = socketserver.UnixStreamServer(edge._admin_socket(), Handler)
+        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        try:
+            edge._post_load("{ }\n")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        assert got == [("/load", b"{ }\n")]
+    finally:
+        edge.close()

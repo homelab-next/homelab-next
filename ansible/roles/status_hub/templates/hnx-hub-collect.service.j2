@@ -16,12 +16,14 @@ WorkingDirectory={{ status_hub_state_dir }}
 # writer privileged, outside this unit's User= and sandbox, as the record directory is root's)
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ status_hub_last_run_dir }} --group {{ status_hub_last_run_group }} --job timer:status_hub/hnx-hub-collect --unit %n --calendar "{{ status_hub_collect_oncalendar }}" --delay 0
 ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ status_hub_last_run_dir }} --group {{ status_hub_last_run_group }} --job timer:status_hub/hnx-hub-collect --unit %n --calendar "{{ status_hub_collect_oncalendar }}" --delay 0
-ExecStart=/opt/hnx/bin/hnx status collect --registry {{ status_hub_config_dir }}/services.yml --state {{ status_hub_state_dir }}/state.json --root {{ status_hub_root_dir }} --secrets-dir {{ status_hub_issued_dir }}{% if status_hub_notify_topic | length > 0 %} --notify-topic {{ status_hub_notify_topic }} --notify-ceiling {{ status_hub_notify_ceiling }}{% endif %}
+ExecStart=/opt/hnx/bin/hnx status collect --registry {{ status_hub_config_dir }}/services.yml --state {{ status_hub_state_dir }}/state.json --root {{ status_hub_root_dir }} --secrets-dir {{ status_hub_issued_dir }}{% for sid in status_hub_plaintext_sources | sort %} --allow-plaintext-source {{ sid }}{% endfor %}{% if status_hub_notify_topic | length > 0 %} --notify-topic {{ status_hub_notify_topic }} --notify-ceiling {{ status_hub_notify_ceiling }}{% endif %}
 
 {% for cap, url in status_hub_endpoints | dictsort %}
 Environment=HNX_ENDPOINT_{{ cap | upper | replace('-', '_') }}={{ url }}
 {% endfor %}
-{% if status_hub_ca_bundle | bool %}
+{% if status_hub_collector_ca_file | length > 0 %}
+Environment=SSL_CERT_FILE={{ status_hub_collector_ca_file }}
+{% elif status_hub_ca_bundle | bool %}
 Environment=SSL_CERT_FILE={{ status_hub_ca_bundle_path }}
 {% endif %}
 EnvironmentFile=-{{ status_hub_config_dir }}/secrets.env

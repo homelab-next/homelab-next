@@ -93,6 +93,42 @@
         mode: "0600"
       no_log: true
 
+# Each alert route with a webhook: its bearer token, owner-only, as the publish token above. A token
+# file of a route that no longer has a webhook (or no longer exists) is removed.
+- name: Write each alert route's webhook token (owner-only)
+  vars:
+    prometheus_webhook_routes: "{{ prometheus_alert_routes | selectattr('webhook_url', 'defined') | rejectattr('webhook_url', 'equalto', '') | list }}"
+  block:
+    - name: Ensure the route token directory exists
+      ansible.builtin.file:
+        path: "{{ prometheus_route_auth_dir }}"
+        state: directory
+        mode: "0700"
+      when: prometheus_webhook_routes | length > 0
+    - name: Write the route's webhook token
+      ansible.builtin.copy:
+        dest: "{{ prometheus_route_auth_dir }}/prometheus-route-{{ item.name }}.auth"
+        content: "{{ lookup('hnx_secret', item.webhook_auth_ref) | trim }}\n"
+        mode: "0600"
+      loop: "{{ prometheus_webhook_routes }}"
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+    - name: Find route token files
+      ansible.builtin.find:
+        paths: "{{ prometheus_route_auth_dir }}"
+        patterns: "prometheus-route-*.auth"
+      register: prometheus_route_auth_files
+    - name: Remove the token files of routes that no longer have a webhook
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ prometheus_route_auth_files.files | map(attribute='path') | reject('in',
+           prometheus_webhook_routes | map(attribute='name')
+           | map('regex_replace', '^', prometheus_route_auth_dir ~ '/prometheus-route-')
+           | map('regex_replace', '$', '.auth') | list) | list }}
+
 - name: Ensure the state and script directories exist
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -111,11 +147,12 @@
 - name: Test the alert channel once when it changed (--test; skipped in check mode)
   when: prometheus_notify_test_on_change | bool and not ansible_check_mode
   block:
-    - name: Fingerprint the channel (URL, topic, priority, token digest)
+    - name: Fingerprint the channel (URL, topic, priority, token digest, the routes' topics)
       ansible.builtin.set_fact:
         prometheus_channel_fp: >-
-          {{ [prometheus_notify_url, prometheus_notify_topic, prometheus_notify_priority | string,
-              lookup('hnx_secret', prometheus_notify_auth_ref) | trim | hash('sha256')]
+          {{ ([prometheus_notify_url, prometheus_notify_topic, prometheus_notify_priority | string,
+               lookup('hnx_secret', prometheus_notify_auth_ref) | trim | hash('sha256')]
+              + (prometheus_alert_routes | map(attribute='topic') | unique | sort | list))
              | join('|') | hash('sha256') }}
       no_log: true
     - name: Look for the digest of the channel last tested

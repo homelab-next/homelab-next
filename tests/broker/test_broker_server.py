@@ -762,6 +762,8 @@ def test_a_loop_of_ok_status_reads_ends_rate_limited(tmp_path):
         "handler-spawn-failed",
         "handler-timeout",
         "handler-io-error",
+        "handler-unit-unavailable",
+        "handler-unit-failed",
         "lane-io-error",
     ],
 )
@@ -973,3 +975,28 @@ def test_hnx_broker_is_classified_and_kept_from_readers():
     assert default_classes().classify("mcp", "hnx-broker") == ("exec", "read", "record-write")
     problems = reader_problems({"mcp": ["hnx-broker"], "capabilities": []})
     assert problems and "readers cannot act" in problems[0]
+
+
+def test_one_peer_cannot_hold_every_connection_slot(tmp_path):
+    """F4: a peer that opens connections and sends nothing took every shared slot, so every other
+    agent and the Code Mode runner were answered busy."""
+    svc = _service(tmp_path)
+    sock = tmp_path / "run" / "b.sock"
+    srv = BrokerServer(svc, sock, max_connections=8, max_per_uid=1, timeout_s=3)
+    with srv, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as hold:
+        hold.connect(str(srv.path))  # this uid's one connection, silent
+        deadline = time.monotonic() + 5
+        while not srv._server._uid_held and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert srv._server._uid_held, "the server never counted the holding connection"
+        assert _raw(srv.path, b'{"op": "actions"}')["error"] == "busy"  # same uid: over its cap
+    # the held connection's handler thread gives its slot back when it sees the close, on its own
+    # thread and a moment after the `with` ends: wait for it (a loaded CI shard read 7), then
+    # require that nothing leaked
+    deadline = time.monotonic() + 5
+    while srv.slots._value != 8 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert srv.slots._value == 8  # nothing leaked
+    assert BrokerServer(svc, sock).max_per_uid == 8
+    with pytest.raises(ValueError, match="max_per_uid"):
+        BrokerServer(svc, sock, max_per_uid=0)

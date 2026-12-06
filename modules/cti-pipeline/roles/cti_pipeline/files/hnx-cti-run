@@ -111,8 +111,8 @@ PINNED_ENV = {"PYTHONSAFEPATH": "1"}
 # names neither the spec's env nor a credential may set (what decides where python imports from)
 RESERVED_ENV = {
     "PATH", "HOME", "XDG_CACHE_HOME", "LANG", "CREDENTIALS_DIRECTORY", "HNX_RUN_ID", "HNX_LANE",
-    "HNX_JOB", "PYTHONSAFEPATH", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSTARTUP",
-    "PYTHONINSPECT", "PYTHONPLATLIBDIR",
+    "HNX_JOB", "HNX_CTI_APP", "PYTHONSAFEPATH", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE",
+    "PYTHONSTARTUP", "PYTHONINSPECT", "PYTHONPLATLIBDIR",
 }  # fmt: skip
 # what a package the app declares must never be: the interpreter's own modules and its installers
 NOT_APP_PACKAGES = set(sys.stdlib_module_names) | {"pip", "setuptools", "ensurepip", "wheel"}
@@ -522,6 +522,10 @@ def environment(spec: dict, run: dict, directory: str) -> dict:
         "HNX_LANE": spec["lane"],
         "HNX_JOB": spec["job"],
     }
+    if "app" in ph:
+        # the release's app tree, for hnx-cti-uv (the app's wrapper scripts' UV_BIN): set here, never
+        # by the spec, whose HNX_* names the role refuses
+        env["HNX_CTI_APP"] = ph["app"]
     if "python" in ph:
         env["PATH"] = os.path.dirname(ph["python"]) + ":" + BASE_PATH
     env.update({k: fill(v, ph) for k, v in spec["env"].items()})
@@ -586,13 +590,17 @@ def _mkdir_final(path: str, gid: int) -> None:
     bit (the unit runs under RestrictSUIDSGID=yes and nothing needs it: every entry is chgrp'd
     explicitly, never left to inherit).  The mode is given at creation, with the umask cleared for the
     call so the result is exactly 0750 whatever the unit's UMask, never widened by a chmod afterwards.
-    A directory already there is verified (mode, group), never re-moded: a mismatch is an error."""
+    A directory already there is verified (mode, group), never re-moded: a mismatch is an error.
+    The one bit not judged is S_ISGID: the lane's handoff directory is 2750 (dirs.yml), so the kernel
+    gives every directory made under it the setgid bit whatever mkdir asked for.  It only makes new
+    entries take the lane's out group, which every entry gets anyway; refusing it failed every
+    handoff after the first that created a kind directory (podcast, 2026-12-06)."""
     old = os.umask(0)
     try:
         os.mkdir(path, 0o750)
     except FileExistsError:
         st = os.lstat(path)
-        if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o750:
+        if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) & ~stat.S_ISGID != 0o750:
             raise HandoffError(
                 "a handoff directory exists with another mode or type: " + os.path.basename(path)
             ) from None

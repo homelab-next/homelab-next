@@ -1,0 +1,4 @@
+---
+group: Added
+---
+Role `needrestart`: the pending-reboot check writes a node-exporter textfile metric `host_reboot_required{guest="<name>"}` (0 or 1), plus `host_reboot_required_check_timestamp_seconds`, at every run when `needrestart_reboot_metric_dir` is set to a textfile directory. A failed reader keeps the previous value so a stale reader cannot flap 1 back to 0; a write error is logged and never fails the run. Module `prometheus`: new rule `HostRebootRequired` (`host_reboot_required == 1` for `prometheus_alert_reboot_required_for`, default 24h, warning), the second line to the ntfy alert the role already sends — LL-564: the first incident was a secret-store that rebooted and sat sealed ~5h because the single ntfy alert reached nobody who was watching, so a stuck-pending-reboot is now loud across every channel that reads Prometheus.
