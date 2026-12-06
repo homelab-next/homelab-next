@@ -34,7 +34,13 @@ a real host, address, VM id or secret value.
   alter tables). `files/lake-access.example.json` is the shape to start from: the `maintenance`
   user owns the lake's schemas and tables (it creates and drops them; the file rules do not
   check a table procedure at all, see below) and every other user is `SELECT` only on the `iceberg` catalog, with
-  no access to `system`. Add a rule for each writer user (INSERT, DELETE; UPDATE if it needs it)
+  no access to `system`. The maintenance user alone also reads the `system` catalog and may `CALL
+  system.runtime.kill_query` (a `procedures` rule): the timer's cancel path needs both (next section but
+  one). Without a `procedures` section the engine runs only `system.builtin` procedures, so a catalog
+  procedure such as `CALL iceberg.system.rollback_to_snapshot` is refused for everyone; roll a table back
+  with the table procedure instead (`ALTER TABLE <t> EXECUTE rollback_to_snapshot(snapshot_id => <id>)`,
+  which the table's owner may run: measured on the live lake 2026-12-06, a throwaway `soc` table owned by
+  the writer user rolled back while the `CALL` form was `Access Denied`). Add a rule for each writer user (INSERT, DELETE; UPDATE if it needs it)
   before it writes. Checked against the real engine: a reader is refused INSERT and DROP and the
   `system` catalog. The file rules do **not** cover table procedures: see the next section.
 - **The `iceberg` catalog** (the name is fixed: the lake's writers say `iceberg.<schema>.<table>`)
@@ -94,7 +100,10 @@ deleted history. The script now refuses each of those shapes:
 - **Cancel, never abandon.** A statement past its deadline, or a stop (SIGTERM, `systemctl stop`), is
   cancelled on the engine: `DELETE` of the query's `nextUri`, then `CALL system.runtime.kill_query`, then
   the script polls `system.runtime.queries` (up to `trino_cancel_confirm_timeout`, default 45 s) until the
-  query is no longer live. **If it is still live the whole run stops**: no further table is touched, the
+  query is no longer live. The maintenance user must be allowed to read the `system` catalog and to run
+  `system.runtime.kill_query` (the example rules grant both): rules that deny it make every cancel
+  unconfirmable, so any statement that reaches its deadline stops the whole run as if it had hung
+  (measured on Trino 484, 2026-12-06). **If it is still live the whole run stops**: no further table is touched, the
   run is degraded, `run:aborted` is alerted once and the exit status is 1.
   **Unproven:** that a cancel also stops Iceberg's post-commit file cleanup (the retry loop over missing
   manifest lists that hung the first run) has only been exercised against a fake engine. Treat the first
