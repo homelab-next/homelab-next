@@ -120,6 +120,7 @@ def render(tmp_path, key, url, mode="notify"):
         "needrestart": {
             "cli": "/bin/false", "mode": mode, "alert_kernel": False,
             "reboot_required_file": "/nonexistent", "busctl_cli": "/bin/false", "shutdown_cli": "/bin/false",
+            "reboot_metric_dir": "",
         },
         "lynis": {
             "dpkg_cli": "/bin/false", "debsums_cli": "/bin/false", "notify_mode": mode,
