@@ -1109,10 +1109,24 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0):
             "hnx_lake_writer_last_run_partial",
             "1 when the table's last record is a run's progress (the run was killed or is still running), 0 for a finished run",
         )
+        # A partial-reject run is ``ok=True`` (one row through is enough): rows_rejected stayed off the
+        # dashboard, so 1,623 process_activity nulls and 775 raw_archive unknown-column rows piled up
+        # under <table>/_rejected/ without an alert (LL-186: a check that is not scheduled is not a
+        # control). The exporter now surfaces both the last run's reject count and the standing
+        # _rejected/ backlog so a Prometheus rule can page on either.
+        fam(
+            "hnx_lake_writer_rows_rejected",
+            "rows refused by the table's last run and dead-lettered to the staging bucket's <table>/_rejected/ lane; a non-zero reading is data that never reached the lake",
+        )
+        fam(
+            "hnx_lake_writer_rejected_objects",
+            "objects accumulated in the table's <table>/_rejected/ lane in the staging bucket (standing backlog of refused batches)",
+        )
         for t in tables:
             r = lag[t]
             lab = f'table="{_label(t)}"'
             L.append(f"hnx_lake_writer_pending_objects{{{lab}}} {r['pending']}")
+            L.append(f"hnx_lake_writer_rejected_objects{{{lab}}} {r['rejected_objects']}")
             if r["oldest_pending_age_s"] is not None:
                 L.append(
                     f"hnx_lake_writer_oldest_pending_age_seconds{{{lab}}} {r['oldest_pending_age_s']}"
@@ -1138,6 +1152,9 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0):
                     f"hnx_lake_writer_last_run_ok{{{lab}}} {1 if last.get('ok') and not partial else 0}"
                 )
                 L.append(f"hnx_lake_writer_last_run_partial{{{lab}}} {1 if partial else 0}")
+                L.append(
+                    f"hnx_lake_writer_rows_rejected{{{lab}}} {int(last.get('rows_rejected') or 0)}"
+                )
                 try:
                     at = datetime.strptime(last["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
                     L.append(

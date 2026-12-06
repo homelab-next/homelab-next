@@ -1747,6 +1747,8 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
         "LakeWriterNeverRan",
+        "LakeWriterRejectBacklogAccumulating",
+        "LakeWriterRowsSilentlyRejected",
         "LakeWriterRunFailing",
         "LakeWriterRunKilled",
         "LakeWriterStateNotMeasured",
@@ -1761,6 +1763,18 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
     assert "hnx_lake_writer_last_run_partial == 1" in killed["expr"]
     assert "last_run_age_seconds > 2 * hnx_lake_writer_run_budget_seconds" in killed["expr"]
     assert "never finished" in killed["annotations"]["summary"]
+    # a partial-reject run reads ok=1 (one row through is enough); rows_rejected is per-run, so
+    # the standing _rejected/ backlog has its own slower rule so a live producer bug still pages
+    rejected, backlog = (
+        by["LakeWriterRowsSilentlyRejected"],
+        by["LakeWriterRejectBacklogAccumulating"],
+    )
+    assert rejected["expr"] == "hnx_lake_writer_rows_rejected > 0"
+    assert rejected["for"] == "30m" and rejected["labels"]["severity"] == "warning"
+    assert "_rejected/" in rejected["annotations"]["summary"]
+    assert backlog["expr"] == "hnx_lake_writer_rejected_objects > 0"
+    assert backlog["for"] == "6h" and backlog["labels"]["severity"] == "warning"
+    assert "_rejected/" in backlog["annotations"]["summary"]
     # the limit is the writer's own per-table series, so one table's bound never loosens another's
     lag = by["LakeWriterBacklogOld"]["expr"]
     assert "oldest_pending_age_seconds > hnx_lake_writer_oldest_pending_limit_seconds" in lag
