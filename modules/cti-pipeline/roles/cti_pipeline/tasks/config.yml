@@ -58,6 +58,16 @@
     group: "{{ cti_pipeline_owner_group }}"
     mode: "0755"
 
+# a job's UV_BIN for the app's wrapper scripts (README, "Jobs"): `uv run python <script>` from the
+# pinned release, with its python
+- name: Install the uv stand-in for the app's wrapper scripts beside the wrapper
+  ansible.builtin.copy:
+    src: hnx-cti-uv
+    dest: "{{ cti_pipeline_uv_shim }}"
+    owner: "{{ cti_pipeline_owner }}"
+    group: "{{ cti_pipeline_owner_group }}"
+    mode: "0755"
+
 # the state tool beside the wrapper, so a check (the site's invariants) can judge freshness with the module's own code
 - name: Install the state tool (freshness, handoff health) beside the wrapper
   ansible.builtin.copy:
