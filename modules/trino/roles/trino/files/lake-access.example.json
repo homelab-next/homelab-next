@@ -1,6 +1,7 @@
 {
   "catalogs": [
     {"user": "maintenance", "catalog": "iceberg", "allow": "all"},
+    {"user": "maintenance", "catalog": "system", "allow": "read-only"},
     {"catalog": "iceberg", "allow": "read-only"},
     {"catalog": "system", "allow": "none"}
   ],
@@ -11,5 +12,8 @@
   "tables": [
     {"user": "maintenance", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP"]},
     {"privileges": ["SELECT"]}
+  ],
+  "procedures": [
+    {"user": "maintenance", "catalog": "system", "schema": "runtime", "procedure": "kill_query", "privileges": ["EXECUTE"]}
   ]
 }
