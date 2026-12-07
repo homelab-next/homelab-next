@@ -1,6 +1,6 @@
 ---
-summary: dga-domain v1 on the public-benchmark tier - Clef and main-reasoner zero-shot vs a Qwen3-1.7B LoRA, on a held-out DGA family.
-summary_of: outline:sha256:ac55333e6de7dce0
+summary: dga-domain v1 public benchmarks - easy held-out family passed, word-list DGA and hex names failed; CMP contention measured.
+summary_of: outline:sha256:a38244d729237ad2
 ---
 # dga-domain: public-benchmark results
 
@@ -79,13 +79,81 @@ positive; no candidate missed a goz name.
 - None of this is a lab result. The lab's own long tail (CDN shards, hashes in hostnames, cloud
   labels) is the false-positive risk; the gold set from resolver names is owed before `eval`.
 
+## Harder public test (2026-12-07): the v1 adapter does not generalise
+
+A second public test of the kinds the first one lacked, built 2026-12-07:
+
+- **Word-list DGA families, none of them in train or val**: suppobox (three word lists), gozi
+  (four word lists) and nymaim2, 2,000 names each, generated over dates in 2015-2020 from the
+  algorithms published at github.com/baderj/domain_generation_algorithms (GPL-2.0, commit
+  `99092c75`). The algorithms were re-implemented in the builder script and only their word lists
+  were read, so the names are the algorithms' output and none of the GPL code is copied into the
+  benchmark. One generated name that is also in the legit pool was dropped. matsnu has no public
+  reimplementation there, and UMUDGA's licence could not be confirmed from the Mendeley page, so
+  neither is used.
+- **Hex and CDN-shaped benign names**: 3,000 synthetic hostnames, 250 for each of 12 documented
+  real naming shapes (EC2 public names, CloudFront distributions, API Gateway, ELB, S3 with account
+  ids, Akamai edge, googlevideo, Azure Front Door, App Service with hash suffix, R2 account ids,
+  Sentry ingest, safeframe hashes). They are legitimate by construction but synthetic, because no
+  public source of real ones was reachable (crt.sh timed out). They test the hex-label failure
+  mode, not real traffic.
+
+| candidate | items | dga recall (word-list) | legit recall (hex/CDN) | macro-F1 | p50 / p95 ms |
+|---|---:|---:|---:|---:|---|
+| LoRA dga-domain-v1 (llama.cpp, CPU) | 9,000 | 0.014 | 0.700 | 0.202 | n/a (CPU, 8 parallel) |
+| LoRA dga-domain-v1, the same 600-item stratified subsample | 600 | 0.020 | 0.723 | 0.283 | |
+| Clef zero-shot (systemone via gateway), 600 subsample | 600 | 0.327 | 0.990 | 0.616 | 1,275 / 1,751 |
+| Qwen4 main-reasoner zero-shot (chat via gateway), 600 subsample | 600 | 0.562 | 1.000 | 0.770 | 2,259 / 9,475 |
+
+The 600-item subsample is stratified: 100 names per DGA family (suppobox, gozi, nymaim2) and 25
+per benign shape.
+
+LoRA by source (all 9,000 names): suppobox 0/2,000 caught, nymaim2 0/2,000, gozi 81/2,000. Benign
+shapes with labels made of words or digits pass (EC2, ELB, S3, Akamai, googlevideo, Sentry:
+100 %). Hash-labelled shapes are flagged as DGA: App Service and Front Door 0 % correct, safeframe
+28 %, R2 46 %, CloudFront 82 %, API Gateway 84 %.
+
+What it means:
+
+- The v1 adapter learned "random letters, often `.ru`", not "machine-generated". It passed the first
+  benchmark because goz looks like cryptolocker. Against word-list DGA it is worse than both
+  zero-shot models, and on hash-labelled cloud names its false-positive rate (30 %) would bury a
+  resolver log.
+- The zero-shot models keep their false-positive budget on hex names (Clef 1 %, Qwen4 0 %) but miss
+  44-67 % of word-list DGA names. No candidate is fit to serve.
+- v2 needs word-list DGA families and hash-labelled benign shapes in training, and a held-out
+  family of each kind for test (for example train on suppobox and gozi, hold out nymaim2; hold
+  out two benign shapes). The lab gold set matters more than either public test.
+
+## Serving on a CMP card (2026-12-07): measured, then stopped
+
+The base and adapter ran as a second llama-server on pm204 card ...2408 (81:00.0) beside the
+Qwen4 server: `hnx-llama-classifier.service` on its own port bound to the host address, -np 4, ctx 2048, the same
+llama.cpp b12969 CUDA build, nft admitting only loopback and the gateway host (copies in the
+lab's private host notes). It used 3.9 GB of the card's free memory. Qwen4 decode, one request
+with a fixed prompt and 256 tokens, 3 runs each, no other Qwen4 traffic:
+
+| condition | Qwen4 decode tok/s | classifier calls/s | classifier p50 / p95 ms |
+|---|---:|---:|---|
+| baseline, classifier not running | 102.4 | | |
+| classifier loaded, idle | 102.6 | | |
+| one sequential classify client | 48.8 (-52 %) | 47.6 | 18 / 31 |
+| four concurrent classify clients | 50.1 (-51 %) | 65.1 | 58 / 100 |
+| after stopping the classifier | 101.5 | | |
+
+No Xid on either card. A busy classifier halves Qwen4 decode on a shared card (the GPU time-slices
+between the two processes). That breaks the 10 % budget, so the unit was stopped and disabled.
+Before trying again, measure at the real call rate (a resolver's new-domain rate is far below
+47 per second) or rate-limit the caller, and decide whether the classifier belongs on that card
+at all. A CUDA end-to-end eval was not run, because the stop rule came first. The llama.cpp path's
+answers equal transformers' on CPU (see above), and the CUDA latency is in the table.
+
 ## Next
 
 1. Lab gold set: about 300 resolver names from the lab resolver, stratified toward odd-looking
    benign names, operator-checked; then `hnx decide questions eval dga-domain` on gold.
-2. Serving: llama-server with the GGUF adapter on spare CMP memory (pm204 81:00.0), separate port
-   and unit, with the contention measurement ADR-0055 decision 10 asks for (Qwen4 decode tok/s
-   with and without classifier load). Not done in this window: the workstation llama.cpp build ran
-   on CPU (no CUDA backend loaded), and the pm204 Qwen4 services are not to be disturbed without a
-   planned slot.
-3. A harder public test: a word-list DGA family and a hex-heavy benign set.
+2. dga-domain-v2: train with word-list families and hash-labelled benign shapes, and hold out one
+   of each for test (see above). Re-run both public tests.
+3. Serving: decide placement given the contention numbers above (a rate-limited caller on the
+   shared card, or a card or host with idle compute), then repeat the contention test at the real
+   call rate.
