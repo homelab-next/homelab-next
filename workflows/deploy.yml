@@ -38,4 +38,5 @@ pins:
   - {pack: cti-schedule-podcast-semiannual, digest: "sha256:b31f417a4b24736f84368b776201f9b280730b5cb30d37486e47603f3f2e1018"}
   - {pack: cti-schedule-podcast-yearly, digest: "sha256:b0b6c6b4950bfed6272fb96bbc03b6966d94f4fe2f7c294d45b5c6c7cc69a790"}
   - {pack: cti-schedule-country-landscape, digest: "sha256:282e366bca193b51a242c5d82750514888c12b9edfd168466aef8944a6c64f31"}
+  - {pack: cti-schedule-research-library, digest: "sha256:0dd6c434df752a3f34db7939a2b685b806ed96e9c1f2c46e5d9fe171d788829e"}
   # cti-schedules:end
