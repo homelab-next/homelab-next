@@ -347,6 +347,90 @@ def _edge_access(
     return _drop_none(row)
 
 
+#: the most answers one DNS row keeps (a Zeek record lists every RR; an mDNS response can list dozens)
+DNS_MAX_ANSWERS = 64
+#: the longest answer, query and resolver name the lake's dns_activity schema stores
+DNS_NAME_MAX = 253
+
+
+def _is_monitor_dns(rec: Any) -> bool:
+    """A Zeek ``dns.log`` record: a query and a type or an answer code."""
+    return (
+        isinstance(rec, Mapping)
+        and _s(rec.get("query"), DNS_NAME_MAX) is not None
+        and ("qtype_name" in rec or "rcode" in rec)
+    )
+
+
+def _monitor_ids(rec: Mapping[str, Any]) -> tuple[Any, Any, Any, Any]:
+    """(orig_h, orig_p, resp_h, resp_p) of a Zeek record, flat (``id.orig_h``, the log's own JSON) or
+    nested (``id: {orig_h}``, the form the SIEM's JSON decoder gives)."""
+    if rec.get("id.orig_h") is None and isinstance(rec.get("id"), Mapping):
+        i = rec["id"]
+        return i.get("orig_h"), i.get("orig_p"), i.get("resp_h"), i.get("resp_p")
+    return rec.get("id.orig_h"), rec.get("id.orig_p"), rec.get("id.resp_h"), rec.get("id.resp_p")
+
+
+def monitor_dns(
+    rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime, log_source: Any
+) -> dict[str, Any] | None:
+    """One Zeek ``dns.log`` record as an OCSF DNS Activity (4003) row, or None.
+
+    The same record reaches the collector more than once (the SIEM's archive and, when a rule
+    fires on it, its alert stream; or a sensor stream), so the row's time is the record's own
+    ``ts`` and its uid is a digest of the record alone, never of the route or the wrapper: every
+    copy is one row, and the lake writer's content key keeps it once.  ``activity_id`` is 6
+    (traffic: a query and its response) when the record carries an answer code, else 1 (query,
+    no response seen); ``status_id`` is 1 for NOERROR, 2 for any other code (NXDOMAIN is
+    ``rcode_id`` 3), 0 when there was no response."""
+    q = _s(rec.get("query"), DNS_NAME_MAX)
+    if not q:
+        return None
+    orig, oport, resp, rport = _monitor_ids(rec)
+    rcode = _int(rec.get("rcode"))
+    if rcode is not None and not 0 <= rcode <= 99:
+        rcode = None
+    answers = rec.get("answers")
+    if isinstance(answers, list):
+        answers = [
+            str(a).strip()[:DNS_NAME_MAX]
+            for a in answers
+            if isinstance(a, (str, int)) and not isinstance(a, bool) and str(a).strip()
+        ][:DNS_MAX_ANSWERS] or None
+    else:
+        answers = None
+    # the seed is Zeek's record only, never the pipeline's own keys
+    own = {k: v for k, v in rec.items() if k not in ("_time", "labels")}
+    seed = "monitor-dns\0" + json.dumps(own, sort_keys=True, separators=(",", ":"), default=str)
+    ev = {"_time": parse_time(rec.get("ts"), now), "labels": event.get("labels")}
+    row = _row(
+        "dns_activity", ev, seed, now, 1 if rcode is None else 6, 1,
+        0 if rcode is None else (1 if rcode == 0 else 2), None, log_source, "network-monitor",
+    )  # fmt: skip
+    src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
+    row.update(
+        src_endpoint=src, dst_endpoint=dst, query_hostname=q,
+        query_type=_s(_first(rec.get("qtype_name"), rec.get("qtype")), 16), rcode_id=rcode,
+        answers=answers, connection_uid=_s(rec.get("uid"), 128),
+    )  # fmt: skip
+    return _drop_none(row)
+
+
+def _siem_monitor_dns(event: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The Zeek ``dns.log`` record a SIEM event carries, or None.  The sensor's agent ships Zeek's
+    JSON logs to the SIEM, so the record is the event's ``full_log`` verbatim (whichever decoder the
+    manager chose: ``zeek-dns`` keeps only a few fields in ``data``, ``json`` keeps them all as
+    strings, so the line itself is the one complete, typed copy)."""
+    line = event.get("full_log")
+    if not isinstance(line, str) or not line.startswith("{") or '"query"' not in line:
+        return None
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    return rec if _is_monitor_dns(rec) and _monitor_ids(rec)[0] is not None else None
+
+
 def siem(
     event: Mapping[str, Any], seed: str, now: datetime, ids: Mapping[str, str]
 ) -> list[tuple[str, dict[str, Any]]]:
@@ -529,6 +613,14 @@ def siem(
     access = _edge_access(event, data, seed, now, log_source, agent_name)
     if access:
         out.append(("http_activity", access))
+
+    # Zeek's dns.log reaches the lake through the SIEM (the sensor's agent ships it), not through the
+    # sensor stream; before this nothing mapped it and soc.dns_activity stayed empty.
+    mon = _siem_monitor_dns(event)
+    if mon is not None:
+        dns = monitor_dns(mon, event, now, _first(agent_name, "network-monitor"))
+        if dns:
+            out.append(("dns_activity", dns))
 
     if (
         decoder in {"web-accesslog", "json"}
@@ -719,23 +811,12 @@ def sensor(
         oport, rport = _get(event, "id", "orig_p"), _get(event, "id", "resp_p")
     else:
         oport, rport = event.get("id.orig_p"), event.get("id.resp_p")
+    if _is_monitor_dns(event):
+        row = monitor_dns(event, event, now, "network-monitor")
+        return [("dns_activity", row)] if row else []
     src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
     if not src or not dst:
         return []
-    if "query" in event and ("qtype_name" in event or "rcode" in event):
-        q = _s(event.get("query"), 253)
-        if not q:
-            return []
-        answers = event.get("answers")
-        row = _row(
-            "dns_activity", event, seed, now, 1, 1, 1, None, "network-monitor", "network-monitor"
-        )
-        row.update(
-            src_endpoint=src, query_hostname=q, query_type=_s(event.get("qtype_name"), 16),
-            rcode_id=_int(event.get("rcode")),
-            answers=[str(a)[:256] for a in answers if isinstance(a, (str, int))] if isinstance(answers, list) else None,
-        )  # fmt: skip
-        return [("dns_activity", _drop_none(row))]
     if "method" in event and ("uri" in event or "host" in event):
         row = _row(
             "http_activity", event, seed, now, 0, 1, 0, None, "network-monitor", "network-monitor"

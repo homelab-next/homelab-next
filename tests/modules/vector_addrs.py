@@ -21,3 +21,6 @@ DOC_B = DOC3 + ".8"
 NAS_PEER = DOC2 + ".250"  # the NAS the syslog route hears from
 NAS_CLIENT = DOC3 + ".77"  # a client the NAS logged a failed sign-in for
 WEB_CLIENT = DOC3 + ".50"  # a client of the edge proxy
+DNS_CLIENT = DOC2 + ".74"  # a host whose DNS query the network monitor recorded
+DNS_RESOLVER = DOC2 + ".254"  # the resolver it asked
+DNS_ANSWER = DOC3 + ".9"  # an address a resolver answered with

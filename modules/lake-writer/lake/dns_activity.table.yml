@@ -2,7 +2,7 @@
 # The platform/lake_table record of soc.dns_activity, owned by lake-writer (the sole writer; docs/log-pipeline.md).
 id: table:soc.dns_activity
 owner: lake-writer
-schema_id: https://schemas.example.internal/homelabnext/ocsf/dns_activity/1.1
+schema_id: https://schemas.example.internal/homelabnext/ocsf/dns_activity/1.2
 retention_days: 365
 tlp: red
 maintenance:

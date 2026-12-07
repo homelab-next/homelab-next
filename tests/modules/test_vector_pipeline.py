@@ -55,6 +55,9 @@ from homelabnext.logpipeline import RuntimeTable, SourceTable, enrich, table_doc
 from homelabnext.logpipeline import tlp_labels as tl
 from tests.modules.vector_addrs import (
     DEST,
+    DNS_ANSWER,
+    DNS_CLIENT,
+    DNS_RESOLVER,
     DOC_A,
     DOC_B,
     LAKE,
@@ -1084,3 +1087,94 @@ def test_execve_arguments_keep_their_order_past_a9_and_join_split_arguments():
 def test_a_record_with_no_executable_and_no_command_makes_no_process_row():
     assert _process_rows({"audit": {"execve": {"argc": "0"}}}) == []
     assert _process_rows({"win": {"eventdata": {"commandLine": "   "}}}) == []
+
+
+# ------------------------------------------------- dns_activity: the network monitor's dns.log through the SIEM
+# The sensor's agent ships the network monitor's dns.log to the SIEM, so every DNS record reaches the remap as a
+# `siem` event (route siem-archives, decoder monitor-dns or json, the record verbatim in full_log). Only
+# the sensor-stream route mapped the monitor's DNS, and nothing ships to that route, so soc.dns_activity
+# stayed empty while ~460k dns.log lines a day landed in raw_archive (2026-12-07).
+_MON_NX = {
+    "ts": 1795390803.25, "uid": "CDnsNx0009", "id.orig_h": DNS_CLIENT, "id.orig_p": 63841,
+    "id.resp_h": DNS_RESOLVER, "id.resp_p": 53, "proto": "udp", "trans_id": 33948,
+    "query": "qxkzvbnmwe.example.net", "qtype": 1, "qtype_name": "A", "rcode": 3,
+    "rcode_name": "NXDOMAIN", "RD": True, "RA": True, "rejected": False,
+}  # fmt: skip
+
+
+def _siem_dns_event(rec, decoder="monitor-dns", rule=None, tlp_label="amber"):
+    event = {
+        "timestamp": "2026-12-06T11:43:18.112+0000",
+        "agent": {"id": "018", "name": "ids-sensor"},
+        "decoder": {"name": decoder},
+        "data": {"query": rec.get("query")},
+        "full_log": json.dumps(rec, separators=(",", ":")),
+        "location": "/var/log/network-monitor/mirror/dns.log",
+        "labels": {"hnx_tlp": tlp_label},
+    }
+    if rule:
+        event["rule"] = rule
+    return event
+
+
+def _dns_rows(event, kind="siem", route="vector/siem-archives"):
+    return [r for t, r in ocsf.map_event(event, kind, route, NOW) if t == "dns_activity"]
+
+
+def _validates_in_the_lake(row):
+    schema = lake_tables.get_schema("dns_activity")
+    lake_validate.normalize_rows(schema, [lake_rows.row_from_event(row, schema)])
+
+
+def test_a_monitor_dns_record_through_the_siem_is_one_ocsf_dns_row_with_its_answer_code():
+    (row,) = _dns_rows(_siem_dns_event(_MON_NX))
+    assert (row["class_uid"], row["type_uid"], row["activity_id"]) == (4003, 400306, 6)
+    assert (row["query_hostname"], row["query_type"], row["rcode_id"], row["status_id"]) == (
+        "qxkzvbnmwe.example.net", "A", 3, 2,
+    )  # fmt: skip
+    assert row["src_endpoint"] == {"ip": DNS_CLIENT, "port": 63841}
+    assert row["dst_endpoint"] == {"ip": DNS_RESOLVER, "port": 53}
+    assert row["connection_uid"] == "CDnsNx0009"
+    assert (
+        row["time"] == "2026-11-22T23:40:03.250000Z"
+    )  # the network monitor's ts, not the manager's timestamp
+    _validates_in_the_lake(row)
+
+
+def test_every_copy_of_one_monitor_record_is_the_same_dns_row():
+    # archive (monitor-dns decoder), alert (json decoder + a rule) and the sensor stream: one uid,
+    # one time, so the lake writer's content key keeps the record once
+    a = _dns_rows(_siem_dns_event(_MON_NX))[0]
+    b = _dns_rows(
+        _siem_dns_event(_MON_NX, "json", {"id": "1002", "level": 2}), route="vector/siem-alerts"
+    )[0]
+    c = _dns_rows({**_MON_NX, "labels": {"hnx_tlp": "amber"}}, "sensor", "vector/sensor-stream")
+    assert a == b
+    # the sensor stream names no agent, so only its log_source differs
+    assert {**c[0], "metadata": a["metadata"]} == a
+
+
+def test_a_record_with_no_response_is_a_query_and_answers_are_cut_to_the_lake_limit():
+    rec = {k: v for k, v in _MON_NX.items() if k not in ("rcode", "rcode_name")}
+    rec["answers"] = ["x" * 400, True, "", DNS_ANSWER] + [DEST] * 100
+    (row,) = _dns_rows(_siem_dns_event(rec))
+    assert (row["activity_id"], row["status_id"], "rcode_id" in row) == (1, 0, False)
+    assert row["answers"][:2] == ["x" * 253, DNS_ANSWER]
+    assert len(row["answers"]) == ocsf.DNS_MAX_ANSWERS
+    _validates_in_the_lake(row)
+
+
+@pytest.mark.parametrize(
+    "full_log",
+    [
+        "not json",
+        '{"query": "x"',  # cut
+        json.dumps({"query": "a.example", "level": "info"}),  # no qtype/rcode: not dns.log
+        json.dumps({"query": "a.example", "rcode": 0}),  # no client
+        json.dumps({"ts": 1, "id.orig_h": DNS_CLIENT, "query": "", "rcode": 0}),
+    ],
+)
+def test_a_siem_event_that_is_not_a_monitor_dns_record_makes_no_dns_row(full_log):
+    event = _siem_dns_event(_MON_NX)
+    event["full_log"] = full_log
+    assert _dns_rows(event) == []

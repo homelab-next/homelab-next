@@ -14,3 +14,5 @@ query_type: string
 rcode_id: int64
 answers: list<element: string>
 tlp: string
+dst_endpoint: struct<ip: string, port: int64, hostname: string>
+connection_uid: string

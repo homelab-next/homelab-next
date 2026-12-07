@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS "lake"."ocsf"."dns_activity" (
     "query_type" VARCHAR,
     "rcode_id" BIGINT,
     "answers" ARRAY(VARCHAR),
-    "tlp" VARCHAR
+    "tlp" VARCHAR,
+    "dst_endpoint" ROW("ip" VARCHAR, "port" BIGINT, "hostname" VARCHAR),
+    "connection_uid" VARCHAR
 )
 WITH (
     format = 'PARQUET',

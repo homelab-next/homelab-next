@@ -107,7 +107,7 @@ table, the route and the event: the same event always has the same id, which is 
 | `file_activity` | 1001 | file integrity events |
 | `process_activity` | 1007 | audit and Sysmon process events |
 | `network_activity` | 4001 | router CEF records with a source and a destination; sensor flows |
-| `dns_activity` | 4003 | sensor DNS records |
+| `dns_activity` | 4003 | Zeek `dns.log` records: through the SIEM (the sensor's agent ships the log; the record is the event's `full_log`, whichever decoder the manager chose) or the sensor stream. One record is one row: its time is Zeek's `ts` and its uid a digest of the record alone, so the archive and alert copies of a record are the same row. Query, type, `rcode_id` (NXDOMAIN is 3), answers (64 at most, each cut to 253 characters), client (`src_endpoint`), resolver (`dst_endpoint`), Zeek's `uid` (`connection_uid`); `activity_id` 6 with a response, 1 without |
 | `http_activity` | 4002 | sensor HTTP records; the edge's access log (Caddy JSON via the host's SIEM agent: client, site, method, URI, status, bytes) |
 | `raw_archive` | none | every event, labelled, whole (`route`, `location`, `decoder_name`, `agent_*`, `rule_id`, `full_log`, `raw`) |
 
