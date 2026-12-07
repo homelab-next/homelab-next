@@ -2246,8 +2246,26 @@ def test_the_backend_targets_are_every_local_deployment_of_the_gateway_spec(tmp_
     data = tmp_path / "data/config"
     targets = yaml.safe_load((data / "generated/gateway_backend_targets.yml").read_text())
     got = {t["labels"]["deployment"]: (t["targets"], t["labels"]) for t in targets}
-    fast = "http://fast-classifier.svc.example.internal:8080/health"  # no-raw-endpoint: allow fake fixture backend
-    pool = "http://pool.svc.example.internal:8000/health"  # no-raw-endpoint: allow fake fixture backend
+    # the generator's own rendering of the same spec: each local deployment's base_url + /health
+    out = tmp_path / "gw-render"
+    cli = [sys.executable, "-m", "homelabnext.cli", "gen", "gateway", "render"]
+    g = subprocess.run(
+        [*cli, _gw_spec(tmp_path), str(out)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
+    )
+    assert g.returncode == 0, g.stdout + g.stderr
+    base = {
+        d["id"]: d["base_url"]
+        for r in json.loads((out / "gateway/gateway.json").read_text())["roles"].values()
+        for d in r["deployments"]
+    }
+    fast = base["fast-classifier-1"] + "/health"
+    pool = base["general-1"] + "/health"
+    assert (
+        base["embedder-1"] == base["fast-classifier-1"]
+    )  # two roles bound to one backend: two targets
     assert got == {
         "embedder-1": (
             [fast],
@@ -2381,24 +2399,24 @@ def test_the_configuration_with_gateway_backend_probes_passes_the_products_check
 
 
 _GWB_DOWN = """\
-          - exp_labels: {severity: critical, reason: unreachable, job: gateway-backend, role: mr, deployment: mr-4, instance: "http://b4.example.internal:8014/health"}  # no-raw-endpoint: allow fake probe label
+          - exp_labels: {severity: critical, reason: unreachable, job: gateway-backend, role: mr, deployment: mr-4, instance: "b4-8014.example.internal/health"}
             exp_annotations:
-              summary: "gateway backend mr-4 (role mr) is not answering http://b4.example.internal:8014/health (for 5m): the gateway is routing around it, the role is short of capacity"  # no-raw-endpoint: allow fake probe label
+              summary: "gateway backend mr-4 (role mr) is not answering b4-8014.example.internal/health (for 5m): the gateway is routing around it, the role is short of capacity"
               runbook: "modules/prometheus/README.md#gateway-backend-probes: curl the backend's health path from the gateway's guest, then the backend's own service; for planned work, drain it (a file in the drain directory)"
 """  # fmt: skip
 
 
 def _gwb_loading(dep: str, port: int) -> str:
     return f"""\
-          - exp_labels: {{severity: critical, reason: loading, job: gateway-backend, role: mr, deployment: {dep}, instance: "http://b.example.internal:{port}/health"}}  # no-raw-endpoint: allow fake probe label
+          - exp_labels: {{severity: critical, reason: loading, job: gateway-backend, role: mr, deployment: {dep}, instance: "b-{port}.example.internal/health"}}
             exp_annotations:
-              summary: "gateway backend {dep} (role mr) has been loading its model for 10m (http://b.example.internal:{port}/health): a load that long is stuck; the gateway is routing around it"  # no-raw-endpoint: allow fake probe label
+              summary: "gateway backend {dep} (role mr) has been loading its model for 10m (b-{port}.example.internal/health): a load that long is stuck; the gateway is routing around it"
               runbook: "modules/prometheus/README.md#gateway-backend-probes: read the backend's own log for the load; for planned work, drain it (a file in the drain directory)"
 """  # fmt: skip
 
 
-_P4 = 'job="gateway-backend", role="mr", deployment="mr-4", instance="http://b4.example.internal:8014/health"'  # no-raw-endpoint: allow fake probe label
-_P1 = 'job="gateway-backend", role="mr", deployment="mr-1", instance="http://b1.example.internal:8000/health"'  # no-raw-endpoint: allow fake probe label
+_P4 = 'job="gateway-backend", role="mr", deployment="mr-4", instance="b4-8014.example.internal/health"'
+_P1 = 'job="gateway-backend", role="mr", deployment="mr-1", instance="b1-8000.example.internal/health"'
 _D4 = 'job="gateway-backend-drain", deployment="mr-4", instance="mr-4"'
 
 GATEWAY_BACKEND_TESTS = (
@@ -2426,10 +2444,10 @@ DOWN      - eval_time: 14m
   - name: a model still loading (a 200 that says loading, or llama.cpp's 503) waits 10m, not 5m
     interval: 1m
     input_series:
-      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-5", instance="http://b.example.internal:8015/health"}', values: '1 0x15'}  # no-raw-endpoint: allow fake probe label
-      - {series: 'probe_http_status_code{job="gateway-backend", role="mr", deployment="mr-5", instance="http://b.example.internal:8015/health"}', values: '200x16'}  # no-raw-endpoint: allow fake probe label
-      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-6", instance="http://b.example.internal:8016/health"}', values: '1 0x15'}  # no-raw-endpoint: allow fake probe label
-      - {series: 'probe_http_status_code{job="gateway-backend", role="mr", deployment="mr-6", instance="http://b.example.internal:8016/health"}', values: '200 503x15'}  # no-raw-endpoint: allow fake probe label
+      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-5", instance="b-8015.example.internal/health"}', values: '1 0x15'}
+      - {series: 'probe_http_status_code{job="gateway-backend", role="mr", deployment="mr-5", instance="b-8015.example.internal/health"}', values: '200x16'}
+      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-6", instance="b-8016.example.internal/health"}', values: '1 0x15'}
+      - {series: 'probe_http_status_code{job="gateway-backend", role="mr", deployment="mr-6", instance="b-8016.example.internal/health"}', values: '200 503x15'}
     alert_rule_test:
       - eval_time: 8m
         alertname: GatewayBackendDown
@@ -2472,10 +2490,10 @@ DOWN  - name: a drain still in place after 24h warns
     input_series:
       - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-2", result="failed"}', values: '0+1x40'}
       - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-2", result="answered"}', values: '3x40'}
-      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-2", instance="http://b2.example.internal:8001/health"}', values: '1x40'}  # no-raw-endpoint: allow fake probe label
+      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-2", instance="b2-8001.example.internal/health"}', values: '1x40'}
       - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-3", result="failed"}', values: '0+1x40'}
       - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-3", result="answered"}', values: '3x40'}
-      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-3", instance="http://b3.example.internal:8013/health"}', values: '0x40'}  # no-raw-endpoint: allow fake probe label
+      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-3", instance="b3-8013.example.internal/health"}', values: '0x40'}
       - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-1", result="failed"}', values: '0+1x40'}
       - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-1", result="answered"}', values: '0+1x40'}
     alert_rule_test:
