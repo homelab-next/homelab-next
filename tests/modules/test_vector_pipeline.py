@@ -973,3 +973,91 @@ def test_a_nas_connection_log_login_is_an_authentication_row_and_the_rest_stays_
     assert (ok["user_name"], ok["status_id"], ok["auth_protocol"]) == ("backup", 1, "SSH")
     raw = rows_of("syslog-nas", 0, "raw_archive")[0]
     assert raw["location"] == f"syslog:{NAS_PEER}" and raw["decoder_name"] == "syslog"
+
+
+# ------------------------------------------------- process_activity: process_name is never left out
+# The lake's process_activity schema requires process_name. An auditd EXECVE record that arrives
+# without its SYSCALL half carries a0..aN and no exe; the mapper used to emit the row with no
+# process_name, and the lake writer dead-lettered every such row (~230 objects a day, 2026-11-24..12-07).
+LAKE_WRITER_SCHEMAS = (
+    Path(__file__).resolve().parents[2]
+    / "modules"
+    / "lake-writer"
+    / "roles"
+    / "lake_writer"
+    / "files"
+    / "schemas"
+)
+
+
+def _process_rows(data):
+    event = {
+        "timestamp": "2026-12-07T03:00:00.000+0000",
+        "agent": {"id": "007", "name": "suricata"},
+        "rule": {"id": "80792", "level": 3, "description": "Audit: Command"},
+        "decoder": {"name": "auditd"},
+        "data": data,
+        "labels": {"hnx_tlp": "amber"},
+    }
+    rows = ocsf.map_event(event, "siem", "agent-stream", NOW)
+    return [r for t, r in rows if t == "process_activity"]
+
+
+def _process_schema():
+    doc = json.loads((LAKE_WRITER_SCHEMAS / "process_activity.v1.json").read_text())
+    return lake_tables.schema_from_json(doc)
+
+
+@pytest.mark.parametrize(
+    ("data", "name", "cmd"),
+    [
+        # EXECVE only (no exe): the name is argv[0]'s base name
+        ({"audit": {"execve": {"argc": "2", "a0": "sh", "a1": "-c"}}}, "sh", "sh -c"),
+        (
+            {
+                "audit": {
+                    "execve": {
+                        "a0": "/usr/bin/systemctl",
+                        "a1": "--user",
+                        "a2": "unset-environment",
+                    }
+                }
+            },
+            "systemctl",
+            "/usr/bin/systemctl --user unset-environment",
+        ),
+        # exe present: its base name, as before
+        (
+            {"audit": {"exe": "/usr/bin/awk", "execve": {"a0": "awk", "a1": "-F:"}}},
+            "awk",
+            "awk -F:",
+        ),
+        # a Windows command line with a quoted image path and no image field
+        (
+            {"win": {"eventdata": {"commandLine": '"C:\\Program Files\\x\\y.exe" /q'}}},
+            "y.exe",
+            None,
+        ),
+    ],
+)
+def test_a_process_row_always_names_its_process_and_validates(data, name, cmd):
+    rows = _process_rows(data)
+    assert len(rows) == 1
+    assert rows[0]["process_name"] == name
+    if cmd is not None:
+        assert rows[0]["process_cmd_line"] == cmd
+    schema = _process_schema()
+    row = lake_rows.row_from_event(rows[0], schema)
+    lake_validate.normalize_rows(schema, [row])  # raises RowRejected if process_name were missing
+
+
+def test_execve_arguments_keep_their_order_past_a9_and_join_split_arguments():
+    execve = {f"a{i}": f"x{i}" for i in range(12)}
+    execve.update({"argc": "13", "a12_len": "6", "a12[0]": "ab", "a12[1]": "cdef"})
+    rows = _process_rows({"audit": {"execve": execve}})
+    assert rows[0]["process_cmd_line"] == " ".join([f"x{i}" for i in range(12)] + ["abcdef"])
+
+
+def test_a_record_with_no_executable_and_no_command_makes_no_process_row():
+    assert _process_rows({"audit": {"execve": {"argc": "0"}}}) == []
+    assert _process_rows({"win": {"eventdata": {"commandLine": "   "}}}) == []
