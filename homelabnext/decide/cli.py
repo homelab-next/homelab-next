@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx decide``: eval (synthetic gold set), scan (impact keywords), lint (decision specs),
-safety (the required safety specs pass their cases)."""
+safety (the required safety specs pass their cases), questions (the decision-question registry:
+check it, evaluate a question against an endpoint, or have a teacher label a set; ADR-0055)."""
 
 from __future__ import annotations
 
@@ -28,7 +29,24 @@ def main(argv: list[str]) -> int:
     li.add_argument("--root", type=Path, default=None, help="git tree to search (default: cwd)")
     sf = sub.add_parser("safety", help="the required safety specs exist and pass their cases")
     sf.add_argument("--dir", type=Path, default=None, help="spec directory (default: built-in)")
+    qs = sub.add_parser("questions", help="the decision-question registry (ADR-0055)")
+    qs.add_argument("action", choices=("check", "eval", "label"))
+    qs.add_argument("question", nargs="?", help="question id (eval, label)")
+    qs.add_argument("--dir", type=Path, default=None, help="registry directory (default: built-in)")
+    qs.add_argument("--data", type=Path, help="eval or label set (JSONL)")
+    qs.add_argument("--base-url", help="gateway (or backend) base URL, without /v1")
+    qs.add_argument("--backend", choices=("systemone", "chat"), default="systemone")
+    qs.add_argument("--model", help="model alias (default: the question's role for the backend)")
+    qs.add_argument("--key-env", default="HNX_DECIDE_KEY", help="env var holding the caller key")
+    qs.add_argument("--key-file", type=Path, help="file whose first line is the caller key")
+    qs.add_argument("--allow-plaintext", action="store_true", help="send the key over plain http")
+    qs.add_argument("--allow-silver", action="store_true", help="measure on silver labels")
+    qs.add_argument("--workers", type=int, default=1)
+    qs.add_argument("--timeout", type=float, default=30.0)
+    qs.add_argument("--out", type=Path, help="label: write the labelled set here")
     args = ap.parse_args(argv)
+    if args.cmd == "questions":
+        return _questions(args)
     if args.cmd == "safety":
         from .safety import main as safety_main
 
@@ -57,6 +75,59 @@ def _lint(paths: list[Path], root: Path | None) -> int:
         print(p)
     print(f"decide lint: {n} spec(s), {len(problems)} problem(s)")
     return 1 if problems else 0
+
+
+def _questions(args: argparse.Namespace) -> int:
+    import os
+
+    from .question_eval import evaluate, label_items, load_items, make_asker
+    from .questions import QUESTIONS_DIR, QuestionError, load_registry
+
+    try:
+        reg = load_registry(args.dir or QUESTIONS_DIR)
+    except QuestionError as exc:
+        print(f"decide questions: {exc}", file=sys.stderr)
+        return 1
+    if args.action == "check":
+        for q in reg.values():
+            print(f"{q.id}\tv{q.version}\t{q.status}\t{q.serving}\t{q.answer_type}")
+        print(f"decide questions: {len(reg)} question(s), valid")
+        return 0
+    if not args.question or args.question not in reg or not args.data or not args.base_url:
+        print(
+            "decide questions: eval/label need a known QUESTION, --data, --base-url",
+            file=sys.stderr,
+        )
+        return 2
+    if args.action == "label" and not args.out:
+        print("decide questions: label needs --out", file=sys.stderr)
+        return 2
+    key = os.environ.get(args.key_env, "").strip() or None
+    if key is None and args.key_file:
+        key = args.key_file.read_text(encoding="utf-8").splitlines()[0].strip() or None
+    q = reg[args.question]
+    ask = make_asker(
+        q,
+        args.base_url,
+        backend=args.backend,
+        model=args.model,
+        api_key=key,
+        allow_plaintext=args.allow_plaintext,
+        timeout=args.timeout,
+    )
+    items = load_items(args.data)
+    if args.action == "label":
+        source = f"{args.backend}:{args.model or ''}"
+        rows = label_items(q, items, ask, source=source, workers=args.workers)
+        with open(args.out, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        failed = sum(1 for r in rows if r["teacher"]["label"] is None)
+        print(json.dumps({"labelled": len(rows) - failed, "failed": failed, "out": str(args.out)}))
+        return 0 if not failed else 1
+    report, _ = evaluate(q, items, ask, allow_silver=args.allow_silver, workers=args.workers)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["verdict"]["passed"] else 1
 
 
 if __name__ == "__main__":

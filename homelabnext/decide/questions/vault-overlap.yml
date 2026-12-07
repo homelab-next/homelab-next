@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# Decision question (ADR-0055). The records gate's duplicate check: one candidate pair at a time,
+# after a lexical retrieval pass has surfaced the candidate. Wording is the live caller's, kept
+# verbatim: a change to `instructions` or a definition is a new `version` and a re-run of the gold set.
+id: vault-overlap
+version: 1
+status: live-unvalidated
+summary: Does a new proposal (B) ask for the same thing as an existing one (A), or something that fully includes it?
+serving: clef
+model_role: "mdl:fast-classifier"
+fallback_role: "mdl:main-reasoner"
+answer_type: choice
+instructions: "How does Proposal B relate to Proposal A?"
+labels:
+  - id: duplicate_or_subsumes
+    definition: >-
+      Proposal B asks for the same underlying fix/capability as A, or asks for something broader
+      that fully includes what A asks for, so approving/building B would make A redundant
+  - id: related_but_distinct
+    definition: >-
+      they touch the same general area/system but ask for genuinely different,
+      independently-useful fixes
+  - id: unrelated
+    definition: no meaningful overlap
+input:
+  state: object
+  description: >-
+    {"body": "PROPOSAL A TITLE: <title>\nPROPOSAL A ASK: <first 450 characters of A's body, one
+    line>\n\nPROPOSAL B TITLE: <title>\nPROPOSAL B ASK: <first 450 characters of B's body>"}.
+    A is the existing record (pending, approved, denied or completed), B the one being filed.
+  max_tokens: 768
+# open: on an error or timeout the caller files the proposal (no block). That is why a missed
+# duplicate is the headline: an error is a miss too.
+fail_direction: open
+headline: {metric: missed-duplicate-rate, positive_label: duplicate_or_subsumes}
+min_confidence: 0.6
+eval_set:
+  gold: vault-overlap/gold.jsonl
+  fixture: evals/decide-questions/vault-overlap.fixture.jsonl
+pass_bar:
+  headline_max: 0.10
+  macro_f1_min: 0.80
+  latency_p95_ms: 3000
+  min_gold_items: 60
+  max_error_rate: 0.02
+training_sources:
+  - kind: lab-real
+    name: records denied as duplicate or superseded, paired with the record their review names
+    notes: positives; silver (the operator's denial reason), gold only after the operator checks the pair
+  - kind: lab-real
+    name: approved and completed records paired with their lexical top candidates
+    notes: hard negatives; silver (both the reviewer and the operator let B through with A on file)
+  - kind: teacher
+    name: main-reasoner labels over the same pairs
+    role: "mdl:main-reasoner"
+notes: >-
+  Live since the classifier swap without a gold-set run: status stays live-unvalidated until the
+  operator-checked gold set clears the bar. A fall-through (confidence under min_confidence, or a
+  choice the caller cannot use) asks the fallback role the same question.

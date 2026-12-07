@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# Decision question (ADR-0055), draft: first-pass triage of a SIEM alert before an analyst or the
+# large model sees it. A candidate for a distilled adapter on a small base model.
+id: alert-triage
+version: 1
+status: draft
+summary: First pass over one security alert - escalate it, close it as benign, or ask for more context?
+serving: small-lora
+adapter: alert-triage-v1
+model_role: "mdl:lora-classifier"
+fallback_role: "mdl:main-reasoner"
+answer_type: choice
+instructions: "What should happen to this alert first?"
+labels:
+  - id: escalate
+    definition: >-
+      the alert plausibly shows attacker activity or a real compromise and needs an analyst or
+      the incident workflow now
+  - id: benign
+    definition: >-
+      the alert is explained by known, expected activity (a scheduled job, a scanner the lab runs,
+      an administrator's own action) and can be closed with that reason
+  - id: needs_context
+    definition: >-
+      the alert alone does not decide it; enrichment (asset owner, related events, threat-intel)
+      must be gathered before a call
+input:
+  state: object
+  description: >-
+    {"rule": "<rule id and description>", "level": <severity>, "source": "<host, sensor or
+    honeypot role>", "event": "<the normalised event, cut to the window>",
+    "recent_same_rule": <count in the last 24 h>}
+  max_tokens: 1024
+fail_direction: closed
+headline: {metric: false-approve-rate, positive_label: escalate}
+min_confidence: 0.85
+eval_set:
+  gold: alert-triage/gold.jsonl
+  fixture: evals/decide-questions/alert-triage.fixture.jsonl
+pass_bar:
+  headline_max: 0.02
+  macro_f1_min: 0.75
+  latency_p95_ms: 1500
+  min_gold_items: 300
+  max_error_rate: 0.01
+training_sources:
+  - kind: lab-real
+    name: SIEM alerts with their analyst or case dispositions, network-sensor alerts, honeypot events
+    notes: the gold set comes from here; honeypot events are hostile by construction (escalate-class positives)
+  - kind: public
+    name: LANL Unified Host and Network Dataset (2017)
+    url: https://csr.lanl.gov/data/2017/
+    licence: CC0
+    use: "yes"
+    notes: host auth/process events and netflow, no malicious labels; benign-distribution pretraining only
+  - kind: public
+    name: CTU-13 botnet captures (Stratosphere)
+    url: https://www.stratosphereips.org/datasets-ctu13/
+    licence: unknown (citation requested, no licence stated)
+    use: unknown
+    notes: labelled botnet/normal/background netflows; not used until a licence is confirmed
+  - kind: teacher
+    name: main-reasoner labels over lab alerts
+    role: "mdl:main-reasoner"

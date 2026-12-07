@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# Decision question (ADR-0055), draft: a candidate for a distilled adapter on a small base model.
+id: phishing-email
+version: 1
+status: draft
+summary: Is an inbound e-mail phishing, bulk spam, or legitimate?
+serving: small-lora
+adapter: phishing-email-v1
+model_role: "mdl:lora-classifier"
+fallback_role: "mdl:main-reasoner"
+answer_type: choice
+instructions: "What kind of message is this e-mail?"
+labels:
+  - id: phishing
+    definition: >-
+      it tries to get the recipient to give credentials, payment or data, open a malicious
+      attachment or follow a link to a lookalike site, usually by impersonating a known sender
+  - id: spam
+    definition: unsolicited bulk advertising with no credential, payment or malware lure
+  - id: benign
+    definition: a legitimate message the recipient expects or can act on safely
+input:
+  state: object
+  description: >-
+    {"from": "<display name and address>", "subject": "<subject>", "urls": ["<link targets>"],
+    "body": "<first 1500 characters of the text part>"}
+  max_tokens: 1024
+fail_direction: closed
+headline: {metric: false-approve-rate, positive_label: phishing}
+min_confidence: 0.8
+eval_set:
+  gold: phishing-email/gold.jsonl
+  fixture: evals/decide-questions/phishing-email.fixture.jsonl
+pass_bar:
+  headline_max: 0.05
+  macro_f1_min: 0.85
+  latency_p95_ms: 1500
+  min_gold_items: 150
+  max_error_rate: 0.02
+training_sources:
+  - kind: lab-real
+    name: the lab's own inbound mail and its user-reported and quarantined messages
+    notes: to be confirmed - the gold set needs a real mail stream; without one this question stays draft
+  - kind: public
+    name: 2007 TREC Public Spam Corpus (trec07p)
+    url: https://plg.uwaterloo.ca/~gvcormac/treccorpus07/about.html
+    licence: unknown (not stated; the about page no longer resolves)
+    use: unknown
+    notes: spam/ham only, no phishing label; training negatives at most, never gold
+  - kind: teacher
+    name: main-reasoner labels over the lab stream
+    role: "mdl:main-reasoner"

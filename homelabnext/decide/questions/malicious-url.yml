@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Decision question (ADR-0055), draft: a candidate for a distilled adapter on a small base model.
+id: malicious-url
+version: 1
+status: draft
+summary: Is a URL or domain seen in lab traffic malicious, suspicious, or benign?
+serving: small-lora
+adapter: malicious-url-v1
+model_role: "mdl:lora-classifier"
+fallback_role: "mdl:main-reasoner"
+answer_type: choice
+instructions: "Is this URL or domain malicious?"
+labels:
+  - id: malicious
+    definition: >-
+      it serves phishing, malware or command-and-control, or is on a reputable blocklist for one
+  - id: suspicious
+    definition: >-
+      no confirmed bad use, but it has the shape of one (fresh registration, lookalike name,
+      random-looking label, unusual port or path) and deserves a second look
+  - id: benign
+    definition: a known, legitimate destination with nothing suspicious about its form
+input:
+  state: object
+  description: >-
+    {"url": "<full URL or bare domain>", "first_seen": "<when the lab first saw it>",
+    "context": "<where it was seen: resolver query, proxy request, e-mail link>"}
+  max_tokens: 256
+fail_direction: closed
+headline: {metric: false-approve-rate, positive_label: malicious}
+min_confidence: 0.8
+eval_set:
+  gold: malicious-url/gold.jsonl
+  fixture: evals/decide-questions/malicious-url.fixture.jsonl
+pass_bar:
+  headline_max: 0.05
+  macro_f1_min: 0.80
+  latency_p95_ms: 500
+  min_gold_items: 200
+  max_error_rate: 0.02
+training_sources:
+  - kind: lab-real
+    name: resolver query log and proxy request log, joined with threat-intel matches
+    notes: the gold set comes from here (distribution shift is the main risk)
+  - kind: public
+    name: Feodo Tracker (abuse.ch) botnet C2 blocklist
+    url: https://feodotracker.abuse.ch/
+    licence: CC0 (abuse.ch terms of use, section 3.4)
+    use: "yes"
+    notes: malicious positives (C2 IPs and domains)
+  - kind: public
+    name: UCI Phishing Websites
+    url: https://archive.ics.uci.edu/ml/datasets/phishing+websites
+    licence: CC BY 4.0
+    use: "yes"
+    notes: attribution required; 30 engineered features, not raw URLs, so feature-shaped pretraining only
+  - kind: public
+    name: Malicious URLs dataset (UCSD, ICML-09)
+    url: http://www.sysnet.ucsd.edu/projects/url/
+    licence: unknown (citation requested, no licence stated)
+    use: unknown
+    notes: anonymised feature vectors; not used until a licence is confirmed
+  - kind: teacher
+    name: main-reasoner labels over lab-seen domains
+    role: "mdl:main-reasoner"
+notes: >-
+  URLhaus (abuse.ch / Spamhaus) is excluded: its terms forbid training an AI model without written
+  consent.
