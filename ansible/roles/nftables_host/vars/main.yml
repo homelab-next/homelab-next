@@ -23,3 +23,5 @@ nftables_host_refused_v6:
 # det:cloud-metadata-refused): stable, change them only with those rules.
 nftables_host_log_dropped: "hnx-egress-drop: "
 nftables_host_log_refused: "hnx-egress-refused: "
+# A new connection to a published port that no inbound rule admits (nftables_host_filter_published).
+nftables_host_log_published: "hnx-published-drop: "

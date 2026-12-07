@@ -21,6 +21,10 @@ argument_specs:
         elements: str
         description: "IPv4 CIDRs of the host's own container bridges: forwarded traffic between them stays allowed when egress is required (it never leaves the host); empty: none."
         default: []
+      nftables_host_filter_published: &published
+        type: bool
+        description: "Hold a container engine's published ports to inbound_allow: a new connection the host translated in (ct status dnat) is accepted only from a rule's source to the rule's port as the client sent it (ct original proto-dst), and dropped otherwise. The input chain never sees such a packet."
+        default: false
       nftables_host_ssh_port: &port
         type: int
         description: The SSH port of the management rule.
@@ -52,6 +56,7 @@ argument_specs:
       nftables_host_firewall: *fw
       nftables_host_require_egress: *egress
       nftables_host_forward_local: *fwdlocal
+      nftables_host_filter_published: *published
       nftables_host_ssh_port: *port
       nftables_host_table: *table
       nftables_host_config_file: *conf

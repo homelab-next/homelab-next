@@ -5,6 +5,10 @@
 {{ (fam ~ ' ' ~ side ~ ' ' ~ addr ~ ' ') if addr != 'any' else '' -}}
 {% if r.proto == 'icmp' %}{{ 'meta l4proto { icmp, ipv6-icmp }' if addr == 'any' else 'meta l4proto ipv6-icmp' if fam == 'ip6' else 'ip protocol icmp' }}{% else %}{{ r.proto }} dport {{ r.ports | replace(':', '-') }}{% endif %} accept comment "{{ r.name }}"
 {%- endmacro -%}
+{% macro published(r) -%}
+{% set fam = 'ip6' if ':' in r.source else 'ip' -%}
+ct state new ct status dnat {{ (fam ~ ' saddr ' ~ r.source ~ ' ') if r.source != 'any' else '' }}meta l4proto {{ r.proto }} ct original proto-dst {{ r.ports | replace(':', '-') }} accept comment "{{ r.name }}"
+{%- endmacro -%}
 #!/usr/sbin/nft -f
 # Managed by homelabnext (role nftables_host, controls host-firewall and egress-filter); local
 # changes are overwritten. The rules are the guest model's firewall_rules; only this table is
@@ -37,6 +41,15 @@ table inet {{ nftables_host_table }} {
 		ip daddr { {{ nftables_host_refused_v4 | join(', ') }} } drop comment "homelabnext-refused-destination"
 		ip6 daddr { {{ nftables_host_refused_v6 | join(', ') }} } limit rate 6/minute burst 6 packets log prefix "{{ nftables_host_log_refused }}" level warn
 		ip6 daddr { {{ nftables_host_refused_v6 | join(', ') }} } drop comment "homelabnext-refused-destination"
+{% if nftables_host_filter_published | bool %}
+		# a published port: a new connection the host translated in is held to the inbound rules
+		# (by the port the client sent to), as the input chain would hold it; nothing else gets in
+{% for r in nftables_host_firewall.inbound_allow | default([]) if r.proto != 'icmp' %}
+		{{ published(r) }}
+{% endfor %}
+		ct state new ct status dnat limit rate 10/minute burst 20 packets log prefix "{{ nftables_host_log_published }}" level warn
+		ct state new ct status dnat drop comment "homelabnext-published-port-refused"
+{% endif %}
 {% if nftables_host_require_egress | bool %}
 		ct state established,related accept
 		ct state invalid drop
