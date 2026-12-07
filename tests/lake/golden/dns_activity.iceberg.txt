@@ -14,3 +14,5 @@
 20: rcode_id: long
 21: answers: list<string>
 23: tlp: string
+24: dst_endpoint: struct<ip: string, port: long, hostname: string>
+28: connection_uid: string

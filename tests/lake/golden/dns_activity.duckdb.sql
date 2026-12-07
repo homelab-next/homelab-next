@@ -14,5 +14,7 @@ CREATE TABLE IF NOT EXISTS "dns_activity" (
     "query_type" VARCHAR,
     "rcode_id" BIGINT,
     "answers" VARCHAR[],
-    "tlp" VARCHAR
+    "tlp" VARCHAR,
+    "dst_endpoint" STRUCT("ip" VARCHAR, "port" BIGINT, "hostname" VARCHAR),
+    "connection_uid" VARCHAR
 );

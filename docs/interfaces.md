@@ -542,7 +542,7 @@ change until its ADR is accepted):
 | `ids/logical-id` | 1.0 | `schemas/ids/logical-id.schema.json` | stable |
 | `ocsf/authentication` | 1.1 | `schemas/ocsf/authentication.v1.json` | stable |
 | `ocsf/detection_finding` | 1.1 | `schemas/ocsf/detection_finding.v1.json` | stable |
-| `ocsf/dns_activity` | 1.1 | `schemas/ocsf/dns_activity.v1.json` | stable |
+| `ocsf/dns_activity` | 1.2 | `schemas/ocsf/dns_activity.v1.json` | stable |
 | `ocsf/network_activity` | 1.1 | `schemas/ocsf/network_activity.v1.json` | stable |
 | `ocsf/novelty_finding` | 1.0 | `schemas/ocsf/novelty_finding.v1.json` | draft |
 | `ocsf/vulnerability_finding` | 1.1 | `schemas/ocsf/vulnerability_finding.v1.json` | stable |

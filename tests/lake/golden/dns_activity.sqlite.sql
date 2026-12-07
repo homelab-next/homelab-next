@@ -14,5 +14,7 @@ CREATE TABLE IF NOT EXISTS "dns_activity" (
     "query_type" TEXT,
     "rcode_id" INTEGER,
     "answers" TEXT,
-    "tlp" TEXT
+    "tlp" TEXT,
+    "dst_endpoint" TEXT,
+    "connection_uid" TEXT
 );
