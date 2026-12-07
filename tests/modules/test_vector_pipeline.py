@@ -993,7 +993,7 @@ LAKE_WRITER_SCHEMAS = (
 def _process_rows(data):
     event = {
         "timestamp": "2026-12-07T03:00:00.000+0000",
-        "agent": {"id": "007", "name": "suricata"},
+        "agent": {"id": "007", "name": "sensor-host"},
         "rule": {"id": "80792", "level": 3, "description": "Audit: Command"},
         "decoder": {"name": "auditd"},
         "data": data,
