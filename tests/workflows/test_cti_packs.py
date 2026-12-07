@@ -35,7 +35,7 @@ OLD_TIMERS = {
 
 
 # the jobs this lab added, which replace no old timer (their old-timer field is None)
-NEW_JOBS = {"research-library"}
+NEW_JOBS = {"research-library", "threat-digest"}
 
 
 def test_every_old_timer_maps_to_exactly_one_rule():
@@ -58,6 +58,26 @@ def test_the_research_library_job_stays_out_of_the_rotation_window():
     _minute, hours = t[1].split()[:2]
     for h in map(int, hours.split(",")):
         assert not (11 <= h <= 16), t[1]
+
+
+def test_the_research_slots_split_actors_and_threat_leads():
+    # operator decision 2026-12-07: 3 actor profiles, 7 threat leads, same ten slots and times
+    slots = [t for t in cs.TIMERS if t[0].startswith("rotation-")]
+    assert len(slots) == cs.ROTATION_SLOTS == 10
+    agents = [t[2] for t in slots]
+    assert agents == ["cti-rotation"] * cs.ACTOR_ROTATION_SLOTS + ["cti-threat-research"] * (
+        10 - cs.ACTOR_ROTATION_SLOTS
+    )
+    assert cs.ACTOR_ROTATION_SLOTS == 3
+    for t in slots:  # every LDR slot stays inside the window 11:40-14:22 UTC
+        minute, hour = map(int, t[1].split()[:2])
+        assert (11, 40) <= (hour, minute) <= (14, 22), t[1]
+
+
+def test_the_threat_digest_runs_after_the_window():
+    (t,) = [t for t in cs.TIMERS if t[0] == "threat-digest"]
+    minute, hour = map(int, t[1].split()[:2])
+    assert (hour, minute) > (14, 22) and t[5] is None
 
 
 @pytest.mark.parametrize("lane", cs.LANES)
@@ -266,13 +286,13 @@ EXPECTED_RULES = [
     ("C08", "40 11 * * *", "cti-rotation"),
     ("C09", "58 11 * * *", "cti-rotation"),
     ("C10", "16 12 * * *", "cti-rotation"),
-    ("C11", "34 12 * * *", "cti-rotation"),
-    ("C12", "52 12 * * *", "cti-rotation"),
-    ("C13", "10 13 * * *", "cti-rotation"),
-    ("C14", "28 13 * * *", "cti-rotation"),
-    ("C15", "46 13 * * *", "cti-rotation"),
-    ("C16", "4 14 * * *", "cti-rotation"),
-    ("C17", "22 14 * * *", "cti-rotation"),
+    ("C11", "34 12 * * *", "cti-threat-research"),
+    ("C12", "52 12 * * *", "cti-threat-research"),
+    ("C13", "10 13 * * *", "cti-threat-research"),
+    ("C14", "28 13 * * *", "cti-threat-research"),
+    ("C15", "46 13 * * *", "cti-threat-research"),
+    ("C16", "4 14 * * *", "cti-threat-research"),
+    ("C17", "22 14 * * *", "cti-threat-research"),
     ("C18", "0 0 * * 1", "cti-podcast-weekly"),
     ("C19", "0 0 1 * *", "cti-podcast-monthly"),
     ("C20", "0 2 1 * *", "cti-podcast-quarterly"),
@@ -280,6 +300,7 @@ EXPECTED_RULES = [
     ("C22", "0 6 1 * *", "cti-podcast-yearly"),
     ("C23", "0 5 1 1,7 *", "cti-country-landscape"),
     ("C24", "45 3,9,17,21 * * *", "cti-research-library"),
+    ("C25", "30 15 * * *", "cti-threat-digest"),
 ]
 
 

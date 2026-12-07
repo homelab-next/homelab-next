@@ -67,11 +67,19 @@ LANES = ("shadow", "real")
 LANE = "real"
 
 
+#: of the ten research slots inside the rotation window (11:40-14:22 UTC), how many profile
+#: nation-state actors; the rest research commodity and agentic threats against our own stack
+#: (cti.threat_research, operator decision 2026-12-07).  Slot ids and times never change, so the
+#: old timer each slot replaces stays the same; only the job a slot runs moves.
+ACTOR_ROTATION_SLOTS = 3
+ROTATION_SLOTS = 10
+
+
 def _rotation(n: int, cron: str) -> tuple:
     return (
         f"rotation-{n:02d}",
         cron,
-        "cti-rotation",
+        "cti-rotation" if n <= ACTOR_ROTATION_SLOTS else "cti-threat-research",
         70,
         3600,
         f"cti-actor-rotation-slot-{n}.timer",
@@ -137,6 +145,9 @@ TIMERS: tuple[tuple[str, str, str, int, int, str], ...] = (
     # document library, four times a day and never inside the rotation window (11:40-14:22 UTC),
     # whose research jobs share that service
     ("research-library", "45 3,9,17,21 * * *", "cti-research-library", 70, 3600, None),
+    # new in this lab (2026-12-07): the day's threat leads that match our stack, to the pipeline's
+    # ntfy topic, after the window closes; reads the lake only (no research service)
+    ("threat-digest", "30 15 * * *", "cti-threat-digest", 70, 43200, None),
 )
 
 #: the ids of the jobs the old host never ran (their old-timer field is None)
