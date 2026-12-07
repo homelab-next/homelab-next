@@ -25,13 +25,13 @@ pins:
   - {pack: cti-schedule-rotation-01, digest: "sha256:583969a90c0e1cd8b485a03decae4decf2aead0238acca66489977fc3679af9e"}
   - {pack: cti-schedule-rotation-02, digest: "sha256:6a92fba4cd3ef36e0e88da8ef5a1d4be174dc8d2415c9c0ba679475d2ebceb64"}
   - {pack: cti-schedule-rotation-03, digest: "sha256:0883ddbb6f738d5f17bea4a6744e9c30556b418e632406cd646139a67336da76"}
-  - {pack: cti-schedule-rotation-04, digest: "sha256:f7030907032b9e839bb305321737b0a43e8025071ea332c528effd2ca83b2c1b"}
-  - {pack: cti-schedule-rotation-05, digest: "sha256:660d79b8bd971839fdbba7376e103d6d049ee17950c4c1f56d01ee8182fbe85b"}
-  - {pack: cti-schedule-rotation-06, digest: "sha256:75c63ea66d63400c421cf7423841cbe1d877710a2362c9c9694d18dabba46435"}
-  - {pack: cti-schedule-rotation-07, digest: "sha256:47ad5c03ad4571eefa5a331564ebe02648364833f9c0b82dd25b4f3c42cf162d"}
-  - {pack: cti-schedule-rotation-08, digest: "sha256:76a2581d2a83e863bb7ad48e08f92dc193d664d79f158b59593ab19c4853773a"}
-  - {pack: cti-schedule-rotation-09, digest: "sha256:a3186f99e8d3867aec9c82db606d521be44627937ee73f8f11b379bd56e80088"}
-  - {pack: cti-schedule-rotation-10, digest: "sha256:35934192f7fd865b13a7aed4e0b7138802e98235ea49d41b01a742820fd49538"}
+  - {pack: cti-schedule-rotation-04, digest: "sha256:617ce2d35f1e0b70c9da473713bafe3e241e5a8fbb948ce891d286f615b402bf"}
+  - {pack: cti-schedule-rotation-05, digest: "sha256:ad0dc2defa990058a6499298b2c168e618ce5e23d0626c454fbf725b8ffcf696"}
+  - {pack: cti-schedule-rotation-06, digest: "sha256:735fa1620e1a4c3ac15d6fe97e2c88ae95ab5dfab848f37110d1638fe42e3dc7"}
+  - {pack: cti-schedule-rotation-07, digest: "sha256:f3e7957c0263f4a46fcb1eff2f766c52bb8c1a015fefa97eb6a3e952d7002716"}
+  - {pack: cti-schedule-rotation-08, digest: "sha256:ff17d7684a11991bf2e7ff1b679c5d6e2b1c6e0176d656b14b9fdd286db63b0c"}
+  - {pack: cti-schedule-rotation-09, digest: "sha256:5d3e5cef0941cc51c11e1551f03ee5526ca2308ac59188efba593c02282a6ce2"}
+  - {pack: cti-schedule-rotation-10, digest: "sha256:3bc4acd3bf65a0b774cafe47e1f259efdffaa114074dd604eafec6683a76c6af"}
   - {pack: cti-schedule-podcast-weekly, digest: "sha256:f548dcd218a779c3246fb5661513aeeec645fd7b8f2de08189bbfd9b8c3746a9"}
   - {pack: cti-schedule-podcast-monthly, digest: "sha256:e9aee7715465ddc15490dd702bb6f86391254d74a3616c78ce64ac8108818fc3"}
   - {pack: cti-schedule-podcast-quarterly, digest: "sha256:a40231b226121be5a8df055b52bd1be51f242b58c95fab9e6066f208f5558b2e"}
@@ -39,4 +39,5 @@ pins:
   - {pack: cti-schedule-podcast-yearly, digest: "sha256:b0b6c6b4950bfed6272fb96bbc03b6966d94f4fe2f7c294d45b5c6c7cc69a790"}
   - {pack: cti-schedule-country-landscape, digest: "sha256:282e366bca193b51a242c5d82750514888c12b9edfd168466aef8944a6c64f31"}
   - {pack: cti-schedule-research-library, digest: "sha256:0dd6c434df752a3f34db7939a2b685b806ed96e9c1f2c46e5d9fe171d788829e"}
+  - {pack: cti-schedule-threat-digest, digest: "sha256:8eb74f01b962012bd27875b4b004e62a4c81b7432d581d12b3041daebb5547ca"}
   # cti-schedules:end
