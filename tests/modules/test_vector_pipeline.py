@@ -1008,6 +1008,29 @@ def _process_schema():
     return lake_tables.schema_from_json(doc)
 
 
+MODULE_PINNED = sorted(p.name.split(".")[0] for p in LAKE_WRITER_SCHEMAS.glob("*.v1.json"))
+
+
+@pytest.mark.parametrize("table", MODULE_PINNED)
+def test_the_rows_of_every_class_the_lake_writer_pins_validate_against_its_schema(table):
+    # the core-pinned classes are checked above; the lake writer pins the rest itself, and nothing
+    # validated the remap's rows against those schemas, so process_activity rows without
+    # process_name were dead-lettered for 13 days before an alert said so
+    doc = json.loads((LAKE_WRITER_SCHEMAS / f"{table}.v1.json").read_text())
+    schema = lake_tables.schema_from_json(doc)
+    exp = json.loads((GOLDEN / "expected.json").read_text())
+    seen = 0
+    for group in exp.values():
+        for event_rows in group:
+            for r in event_rows:
+                if r["table"] != table:
+                    continue
+                row = lake_rows.row_from_event(r["row"], schema)
+                lake_validate.normalize_rows(schema, [row])
+                seen += 1
+    assert seen >= 1, f"no golden row exercises {table}"
+
+
 @pytest.mark.parametrize(
     ("data", "name", "cmd"),
     [
