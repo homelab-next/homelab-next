@@ -78,7 +78,7 @@ prefers:
           its attempt; the smoke session needs none
     - cap: cap:events
       version: "1.0"
-      purpose: the job lifecycle events (agent.job.finished, agent.job.failed) leave through the controller's durable outbox to a forwarder
+      purpose: the job lifecycle events (agent.job.started, agent.job.finished, agent.job.failed) leave through the controller's durable outbox to a forwarder
       fallback:
         behaviour: events are off; jobs run, and the telemetry page and the failure retry see nothing
 provides:

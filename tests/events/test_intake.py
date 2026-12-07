@@ -43,7 +43,8 @@ def _config(tmp_path, **over):
         "state": str(tmp_path / "intake.json"),
         "publishers": [
             {"name": "agent-jobs", "token": "secret:orchestration/events-token",
-             "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished"],
+             "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished",
+                       "homelabnext.agent.job.started"],
              "sources": ["svc:orchestrator"]},
             {"name": "dataflow", "token": "secret:dataflow/events",
              "types": ["homelabnext.status.observed"], "sources": ["svc:dataflow"]},
@@ -138,6 +139,20 @@ def test_a_repeat_is_a_duplicate_and_a_changed_body_under_the_same_id_is_refused
 def test_a_missing_or_unknown_token_is_401_and_publishes_nothing(intake, token, status):
     assert _post(intake.url, EXAMPLE, token=token)[0] == status
     assert intake.bus._log == [] and intake.made == []
+
+
+def test_a_caller_allowed_part_of_the_controllers_set_is_refused_at_start(tmp_path):
+    """The first live deploy allowed agent.job.failed and .finished but not .started: the first
+    job's started was refused (403) and, held at the head of the controller's in-order outbox,
+    stopped every event behind it. Such a caller is refused before the intake starts."""
+    partial = {"name": "agent-jobs", "token": "secret:orchestration/events-token",
+               "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished"],
+               "sources": ["svc:orchestrator"]}  # fmt: skip
+    with pytest.raises(IntakeConfigError) as e:
+        _config(tmp_path, publishers=[partial])
+    assert "publishers[0].types" in str(e.value) and "homelabnext.agent.job.started" in str(e.value)
+    # a caller allowed none of the set (another producer's) is not affected
+    assert _config(tmp_path).publishers[1].types == {"homelabnext.status.observed"}
 
 
 def test_a_token_publishes_only_its_own_types_and_sources(intake):

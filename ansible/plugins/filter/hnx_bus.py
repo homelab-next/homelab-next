@@ -8,6 +8,7 @@ listen address.
     {{ durables | hnx_bus_durable_problems(users, admin_user, streams, provision) }}
     {{ jsz | hnx_bus_push_consumers }}                           {# /jsz?consumers=true: [] or one per push consumer #}
     {{ address | hnx_is_loopback }}                              {# true for the 127/8 block and ::1 only #}
+    {{ types | hnx_bus_type_set_problems }}                      {# [] or one per producer set allowed in part #}
 
 A bus user's allow-list is an upper bound the server enforces, so a role must refuse a grant that
 reaches further than one user's own work.  The server's own subjects are refused by default and
@@ -979,6 +980,37 @@ def hnx_nats_hostport(address, port) -> str:
     return f"[{a}]:{int(port)}" if ":" in a else f"{a}:{int(port)}"
 
 
+#: ``homelabnext.events.producers.TYPE_SETS``, restated so the plugin needs no package (a test holds
+#: them, and the controller's own constants, equal): each producer's event types, all sent from one
+#: in-order outbox that a refused (403) event holds.
+_TYPE_SETS = {
+    "the orchestration controller": frozenset(
+        {
+            "homelabnext.agent.job.started",
+            "homelabnext.agent.job.finished",
+            "homelabnext.agent.job.failed",
+        }
+    ),
+}
+
+
+def hnx_bus_type_set_problems(types) -> list[str]:
+    """One message per producer whose event types an intake caller is allowed only in part: the
+    producer would send a type the intake refuses (403), and its in-order outbox holds that event,
+    and every one behind it, until the configuration is fixed.  None or all of a set is fine."""
+    allowed = {str(t) for t in (types or [])}
+    out = []
+    for producer, emitted in _TYPE_SETS.items():
+        held = allowed & emitted
+        if held and held != emitted:
+            out.append(
+                f"{producer} emits {sorted(emitted)} from one in-order outbox: a caller allowed "
+                f"{sorted(held)} must also be allowed {sorted(emitted - held)}, or the first one "
+                "refused (403) holds every event behind it"
+            )
+    return out
+
+
 class FilterModule:
     def filters(self):
         return {
@@ -999,4 +1031,5 @@ class FilterModule:
             "hnx_bus_durable_drift": hnx_bus_durable_drift,
             "hnx_is_loopback": hnx_is_loopback,
             "hnx_nats_hostport": hnx_nats_hostport,
+            "hnx_bus_type_set_problems": hnx_bus_type_set_problems,
         }

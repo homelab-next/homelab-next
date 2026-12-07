@@ -118,6 +118,16 @@ is the only identity that publishes what it accepts.
   an `HttpForwarder` secret holds the whole header value). An unknown token is `401`; an event whose
   `type` or `source` is not in its caller's lists is `403`, so a token issued to the controller can
   raise `agent.job.failed` and nothing else can (the bus ACL's SEC6 rule, held at the intake).
+* **A producer's types are one set** (`homelabnext/events/producers.py`): the controller sends
+  `agent.job.started`, `.finished` and `.failed` from one in-order outbox and holds the head of the
+  line on a `403` (it blames the configuration, so the event waits for the fix rather than being
+  dropped). A caller allowed part of a set would therefore stop every event behind the first one
+  it is refused, so it is refused where it is written: the intake will not start on it and the
+  events bus role's validation fails on it (`hnx_bus_type_set_problems`), naming the missing types.
+  The bus user's publish list is held to exactly its callers' types, so it follows. A `403` stays
+  a hold, not a dead letter: what it holds (A02's `agent.job.failed` among it) is what a one-line
+  fix delivers, where a dropped event is gone; the controller logs the refusal at the first attempt
+  and every tenth, and the intake logs each one with the caller and the type.
 * **The event is validated** (`decode_event`: the envelope and the per-type schema; `400`), then
   published under its type (the stream's subject prefix in front) with its id as the message id.
   `202` new, `200 {"duplicate": true}` for a repeat with the same body, `409` for the same id with

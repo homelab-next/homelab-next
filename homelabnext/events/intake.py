@@ -60,6 +60,7 @@ from typing import Any
 
 from .consumer import decode_event
 from .envelope import EventError, body_digest, canonical_body
+from .producers import type_set_problems
 
 log = logging.getLogger("homelabnext.events.intake")
 
@@ -141,6 +142,11 @@ def parse_config(doc: Any) -> IntakeConfig:
                 sources=_strings(p["sources"], _SOURCE, f"publishers[{i}].sources"),
             )
         )
+    for i, pub in enumerate(pubs):
+        # a caller allowed part of a producer's set would hold that producer's outbox (403)
+        problems = type_set_problems(pub.types)
+        if problems:
+            raise IntakeConfigError(f"publishers[{i}].types: {'; '.join(problems)}")
     if len({p.name for p in pubs}) != len(pubs):
         raise IntakeConfigError("publisher names are distinct")
     if len({p.token for p in pubs}) != len(pubs):
