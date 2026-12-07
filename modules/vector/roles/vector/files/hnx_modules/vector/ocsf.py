@@ -166,6 +166,40 @@ def _first(*values: Any) -> Any:
     return next((v for v in values if v not in (None, "")), None)
 
 
+_EXECVE_KEY = re.compile(r"a(\d+)(?:\[(\d+)\])?")
+
+
+def _process_name(path: Any) -> str | None:
+    """The base name of an executable path (POSIX or Windows separators), or None."""
+    text = _s(path, 4096)
+    if not text:
+        return None
+    return _s(text.rsplit("/", 1)[-1].rsplit("\\", 1)[-1], 1024)
+
+
+def _argv0(cmd: str | None) -> str | None:
+    """The first word of a command line; a leading double-quoted word (a Windows path with
+    spaces) is taken whole."""
+    if not cmd:
+        return None
+    cmd = cmd.lstrip()
+    if cmd.startswith('"'):
+        end = cmd.find('"', 1)
+        return cmd[1:end] if end > 1 else None
+    return cmd.split(None, 1)[0] if cmd else None
+
+
+def _execve_args(execve: Mapping[str, Any]) -> list[str]:
+    """An auditd EXECVE record's arguments in order (a2 before a10); a long argument split as
+    aN[0], aN[1], ... is joined back; argc and the aN_len markers are left out."""
+    parts: dict[int, list[tuple[int, str]]] = {}
+    for k, v in execve.items():
+        m = _EXECVE_KEY.fullmatch(k) if isinstance(k, str) else None
+        if m and v is not None:
+            parts.setdefault(int(m.group(1)), []).append((int(m.group(2) or 0), str(v)))
+    return ["".join(v for _, v in sorted(parts[i])) for i in sorted(parts)]
+
+
 def parse_time(value: Any, fallback: datetime) -> str:
     """RFC 3339 UTC (``...Z``) of a timestamp: ISO 8601 (Wazuh's ``+0000``, Suricata's
     ``+0000``, ``Z``), epoch seconds (Zeek's ``ts``) or CEF's ``rt`` epoch milliseconds; the
@@ -462,12 +496,16 @@ def siem(
     audit = data.get("audit") if isinstance(data.get("audit"), Mapping) else None
     win = _get(data, "win", "eventdata")
     cmd = _first(
-        _get(audit, "execve", "a0")
-        and " ".join(str(v) for k, v in sorted(audit["execve"].items()) if k != "argc"),
+        _get(audit, "execve", "a0") and " ".join(_execve_args(audit["execve"])),
         _get(win, "commandLine"),
     )
     exe = _first(_get(audit, "exe"), _get(win, "image"))
-    if _s(exe) or _s(cmd):
+    # the lake requires process_name: the executable's base name, else the command line's argv[0]
+    # (an auditd EXECVE record without its SYSCALL half carries a0..aN and no exe)
+    name = _process_name(exe) or _process_name(
+        _first(_get(audit, "execve", "a0"), _argv0(_s(cmd, 4096)))
+    )
+    if name:
         row = _row(
             "process_activity",
             event,
@@ -481,7 +519,7 @@ def siem(
             "siem",
         )
         row.update(
-            process_name=_s(str(exe).rsplit("/", 1)[-1].rsplit("\\", 1)[-1]) if exe else None,
+            process_name=name,
             process_path=_s(exe, 1024), process_cmd_line=_s(cmd, 4096),
             process_pid=_int(_first(_get(audit, "pid"), _get(win, "processId"))),
             user_name=_s(_first(_get(audit, "auid"), _get(win, "user"))), host_name=_s(agent_name),
