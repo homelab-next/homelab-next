@@ -178,7 +178,9 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     assert (tmp_path / "opt" / "hnx-orchestration" / "bin" / "controller").resolve() == (
         rel / "controller"
     )
-    assert str(etc / "controller.yaml") in (tmp_path / "check.log").read_text()
+    # the check judged the copy beside the configuration, and the configuration is the same rendering
+    assert (tmp_path / "check.log").read_text().splitlines() == [str(etc / "controller.check.yaml")]
+    assert yaml.safe_load((etc / "controller.check.yaml").read_text()) == cfg
     unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
     assert (
         f"ExecStart={tmp_path}/opt/hnx-orchestration/bin/controller serve --config {etc}/controller.yaml"
@@ -502,6 +504,71 @@ def test_the_events_forwarder_token_is_in_a_root_only_file_and_never_in_the_conf
         tmp_path, binary, orchestration_events_forwarder_url="https://events.example.internal/forward"
     ), env=SECRETS)  # fmt: skip
     assert r.returncode != 0 and "orchestration/events-token" in r.stdout + r.stderr
+
+
+def test_a_first_events_deploy_passes_the_real_check_before_the_unit_holds_the_credential(
+    tmp_path, controller_binary
+):
+    """The events credential exists only inside the running unit (LoadCredential=), so the check the
+    role runs before the unit is written cannot find it: it judges a copy that does not name it, and
+    the configuration the unit runs names the credential path (the first events deploy failed here,
+    after controller.yaml had already been written)."""
+    token = "E" * 12 + "e" * 28
+    cred = Path("/run/credentials/hnx-orchestrator.service/events-token")
+    # the state of every first deploy, and of a host before the unit starts
+    assert not cred.exists()
+    r, _ = main(
+        tmp_path, controller_binary, extra_env={"HNX_SECRET_ORCHESTRATION_EVENTS_TOKEN": token},
+        ansible_host=LOOP, orchestration_bind=LOOP,
+        orchestration_events_forwarder_url="https://events.example.internal/forward",
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr  # the real `controller check` accepted the set
+    etc = tmp_path / "etc" / "orchestration"
+    cfg = yaml.safe_load((etc / "controller.yaml").read_text())
+    checked = yaml.safe_load((etc / "controller.check.yaml").read_text())
+    assert cfg["events"]["token_file"] == str(cred)
+    assert "token_file" not in checked["events"]
+    checked["events"]["token_file"] = str(cred)
+    assert checked == cfg  # the copy differs in the credential path alone
+    assert token not in (etc / "controller.check.yaml").read_text()
+    unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    check = f"ExecStartPre={tmp_path}/opt/hnx-orchestration/bin/controller check --config"
+    assert f"{check} {etc}/controller.yaml\n" in unit
+
+
+def refusing_binary(tmp: Path, marker: str) -> Path:
+    """A controller stand-in whose ``check`` refuses a configuration that contains ``marker``."""
+    return Path(
+        fake(
+            tmp / "controller-refusing",
+            "import os, sys\n"
+            "if sys.argv[1:2] == ['check'] and os.path.isfile(sys.argv[3]):\n"
+            f"    open({str(tmp / 'check.log')!r}, 'a').write(sys.argv[3] + '\\n')\n"
+            f"    sys.exit(1 if {marker!r} in open(sys.argv[3]).read() else 0)\n"
+            "sys.exit(1)\n",
+        )
+    )
+
+
+def test_a_refused_check_leaves_the_configuration_the_controller_restarts_on(tmp_path):
+    """A configuration the controller refuses is never written over the one it runs on: a restart
+    (or a reboot) after a failed apply starts the last accepted configuration, not the refused one."""
+    binary = refusing_binary(tmp_path, "queue_size: 7")
+    token_env = {"HNX_SECRET_ORCHESTRATION_EVENTS_TOKEN": "E" * 12 + "e" * 28}
+    r, v = main(tmp_path, binary, extra_env=token_env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc = tmp_path / "etc" / "orchestration"
+    before = (etc / "controller.yaml").read_bytes()
+    unit = (tmp_path / "units" / "hnx-orchestrator.service").read_bytes()
+    v.update(
+        orchestration_events_forwarder_url="https://events.example.internal/forward",
+        orchestration_events_queue_size=7,
+    )
+    r = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **token_env})
+    assert r.returncode != 0 and "The controller accepts the configuration" in r.stdout, r.stdout
+    assert (etc / "controller.yaml").read_bytes() == before
+    assert (tmp_path / "units" / "hnx-orchestrator.service").read_bytes() == unit
+    assert "queue_size: 7" in (etc / "controller.check.yaml").read_text()
 
 
 # ----------------------------------------------------------------------------- start, restart, reload

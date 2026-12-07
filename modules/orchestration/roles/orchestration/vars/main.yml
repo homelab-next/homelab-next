@@ -33,6 +33,9 @@ orchestration_release: "{{ orchestration_binary_sha256[:16] }}"
 orchestration_release_dir: "{{ orchestration_install_dir }}/releases/{{ orchestration_release }}"
 orchestration_bin: "{{ orchestration_install_dir }}/bin/controller"
 orchestration_controller_yaml: "{{ orchestration_config_dir }}/controller.yaml"
+# what `controller check` judges before controller.yaml is written (tasks/check.yml): the same
+# rendering, beside it so relative paths resolve alike, without the events credential path
+orchestration_controller_check_yaml: "{{ orchestration_config_dir }}/controller.check.yaml"
 orchestration_callers_yaml: "{{ orchestration_config_dir }}/api-tokens.yaml"
 orchestration_profiles_dir: "{{ orchestration_config_dir }}/profiles"
 orchestration_homes_dir: "{{ orchestration_config_dir }}/homes"

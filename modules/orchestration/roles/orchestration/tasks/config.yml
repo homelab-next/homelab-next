@@ -2,9 +2,9 @@
 # The configuration directory and what is rendered into it: the controller's configuration, the
 # job API's token digests, the profiles (the site's, plus the health check's one agent while the
 # runner is the smoke session), the optional MCP catalog, the events token's environment file and
-# each backend's runner home. Every file is root's and read by the service group; the check below
-# is the controller's own judgement of the whole set, run as the service user, before anything
-# restarts onto it.
+# each backend's runner home. Every file is root's and read by the service group; the check
+# (check.yml) is the controller's own judgement of the whole set, run as the service user, before
+# controller.yaml is written and before anything restarts onto it.
 # The parent (/etc/hnx) is shared with every other module's configuration: file's state=directory would
 # create a missing parent with the restrictive owner and mode below, locking the other modules' service
 # users out of it. It is root's and traversable; only this module's own directory is restricted.
@@ -57,14 +57,18 @@
   no_log: true
   diff: false
 
-- name: Write the controller's configuration
+# Not controller.yaml itself: that is written by check.yml only once the controller has accepted
+# this copy, so a refused configuration never replaces the one the running controller restarts on
+# (LL-658: the check refused the first events deploy after controller.yaml was already written).
+- name: Render the configuration the controller checks
   ansible.builtin.template:
     src: controller.yaml.j2
-    dest: "{{ orchestration_controller_yaml }}"
+    dest: "{{ orchestration_controller_check_yaml }}"
     owner: "{{ orchestration_owner }}"
     group: "{{ orchestration_group }}"
     mode: "0640"
-  register: orchestration_config_file
+  vars:
+    orchestration_controller_check_copy: true
 
 - name: Write the events token's credential file
   ansible.builtin.copy:

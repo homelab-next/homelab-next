@@ -3,6 +3,11 @@
 # profile and its grants, the runner and the pool, the token file's ownership and mode. It opens no
 # database, binds no port and reads no secret. Run as the service user (setpriv) when the play runs
 # as anyone else, so it sees the files as the unit will; the unit's ExecStartPre runs it again.
+# It judges the check copy (config.yml), and controller.yaml is written from the same template only
+# once the copy is accepted: a refused configuration leaves the running controller's in place. The
+# copy names no events credential: /run/credentials/<unit>/ exists only inside the running unit
+# (LoadCredential=), so out here it is missing on every first deploy and after every reboot until the
+# unit starts (LL-658); the unit's own ExecStartPre checks it where systemd has put it.
 - name: Read the service user's ids
   ansible.builtin.command:
     argv: [id, "{{ item }}", "{{ orchestration_user }}"]
@@ -26,9 +31,18 @@
       {{ ([] if (orchestration_run_uid.stdout | trim) == (orchestration_ids.results[0].stdout | trim) else
           ['setpriv', '--reuid=' ~ (orchestration_ids.results[0].stdout | trim),
            '--regid=' ~ (orchestration_ids.results[1].stdout | trim), '--clear-groups', '--no-new-privs'])
-         + [orchestration_bin, 'check', '--config', orchestration_controller_yaml] }}
+         + [orchestration_bin, 'check', '--config', orchestration_controller_check_yaml] }}
   register: orchestration_check
   changed_when: false
   check_mode: false
   when: not ansible_check_mode
   tags: [upgrade]
+
+- name: Write the controller's configuration (the one it accepted, with the events credential path)
+  ansible.builtin.template:
+    src: controller.yaml.j2
+    dest: "{{ orchestration_controller_yaml }}"
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_group }}"
+    mode: "0640"
+  register: orchestration_config_file
