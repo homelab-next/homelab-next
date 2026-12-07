@@ -357,6 +357,60 @@ When it fires: compare the role's bound model (the site's role table) with what 
 (`GET /v1/models` on it); `hnx_gateway_upstream_attempts_total{role=...,result="failed"}` names the failing
 deployment, and the gateway's log line `deployment failed, trying the next` gives its reason.
 
+## Gateway backend probes
+
+A role-level alert cannot see one dead backend of a role that has several: the gateway routes around it,
+and least-in-flight routing gives a dead backend little or no traffic rather than errors. On 2026-12-07 one
+of the four `main-reasoner` backends was dead for 49 minutes (its process had been killed) and nothing paged.
+So, opt-in (`prometheus_gateway_backend_probes: true`, needs `prometheus_probes_enabled`), every backend is
+also **asked directly**, from this guest, through the blackbox exporter.
+
+- **Targets are generated, never listed by hand.** At deploy the role runs the gateway role's own generator
+  (`hnx gen gateway render <prometheus_gateway_spec> <scratch> [--root <prometheus_gateway_spec_root>]`, on the
+  controller) and writes `config/generated/gateway_backend_targets.yml`: one target per **local** deployment of
+  every role, `<base_url><prometheus_gateway_backend_probe_path>` (default `/health`, which llama.cpp and Basalt
+  answer without a key), labelled `role`, `deployment` and `backend`. Cloud deployments and
+  `prometheus_gateway_backend_exclude` are not probed. A backend added to the spec is covered at the next deploy
+  of this module; until then **`GatewayBackendUnprobed`** (warning, 30m) names any deployment the running gateway
+  counts (`hnx_gateway_upstream_attempts_total` starts every configured deployment at 0) that no probe covers.
+- **`GatewayBackendDown` (critical, group `hnx-gateway-backends`)**, two rules with one name:
+  - `reason="unreachable"`: the probe failed with anything but a loading answer (refused, reset, timeout, a
+    status other than 200 or 503) for `prometheus_alert_gateway_backend_down_for` (5m);
+  - `reason="loading"`: the backend answers 503 (llama.cpp while it loads) or 200 with a body saying it is
+    loading (Basalt: `"loading": true`; a model status `"loading"`) for `prometheus_alert_gateway_backend_loading_for`
+    (10m): a load that long is stuck.
+- **`GatewayBackendFailing` (warning, group `hnx-gateway`, always rendered: it needs only the gateway's
+  counters)**: a deployment with at least `prometheus_alert_gateway_backend_failing_min` (5) failed attempts and
+  none answered over `prometheus_alert_gateway_backend_failing_window` (30m), for 10m, while its probe does not
+  already say it is down. This is the backend that answers health but not calls (a different model loaded, a
+  broken template).
+- Like every other alert these go through the state-diffed forwarder: one message when the alert starts
+  firing, and one `RESOLVED` when it clears (the recovery pair).
+
+### Draining a backend for planned work
+
+A planned stop (a bench, a model swap, a card pull) must not page. Write a file into the **drain directory**,
+`<prometheus_data_root>/config/drain/` on the metrics guest (`/var/lib/hnx-modules/prometheus/config/drain/`
+in the first lab), as root, naming the deployment ids as targets; Prometheus re-reads the directory within
+30 s, no reload:
+
+```sh
+printf -- '- targets: [main-reasoner-2]\n  labels: {reason: "pm204 card1 bench", by: "operator", until: "2026-12-08T06:00Z"}\n' \
+  | sudo tee /var/lib/hnx-modules/prometheus/config/drain/main-reasoner-2.yml
+# ... the work ...
+sudo rm /var/lib/hnx-modules/prometheus/config/drain/main-reasoner-2.yml
+```
+
+A drained deployment gets `up{job="gateway-backend-drain", deployment="main-reasoner-2"} == 1`, and
+`GatewayBackendDown` and `GatewayBackendFailing` exclude it. An alert already firing when the drain is written
+clears (the forwarder posts it as resolved); one still firing when the drain is removed pages again. A drain is
+not forgotten silently: **`GatewayBackendDrainedTooLong`** (warning) fires when one is still in place after
+`prometheus_alert_gateway_backend_drain_max` (24h). The labels in the file are free text for the reader;
+`until` is not enforced, the 24h warning is. The role creates the directory and never removes a file from it.
+
+This is the metrics side of a drain only. A GPU host's own auto-repair (for example a GPU watchdog that restarts
+a stopped model server) has its own pause mechanism, and a drain needs both.
+
 ## Reliability alerts
 
 Rendered by default (group `hnx-reliability`) from the host exporter's series; a host without a series never fires its rule. They route like every other alert: the forwarder posts the firing set to the notify topic (ntfy), critical at priority 4, so no routing setting is needed. The families the old lab had, rebuilt after 2026-11-27 (seven `wazuh-agent` units failed for 8 h and four lake writers failed every run for two days, and nothing paged):

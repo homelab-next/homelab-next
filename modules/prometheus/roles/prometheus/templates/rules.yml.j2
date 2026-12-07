@@ -549,6 +549,79 @@ groups:
 {% raw %}
           summary: "model role {{ $labels.role }} has answered no call successfully in {% endraw %}{{ prometheus_alert_gateway_role_window }} ({{ prometheus_alert_gateway_role_min_failures | int }} or more failed): every caller of it is getting errors (upstream_unavailable or hang-ups)"
           runbook: "modules/prometheus/README.md#gateway-role-alert: compare the role's bound model with the backend's /v1/models, read hnx_gateway_upstream_attempts_total for the failing deployment, then the gateway log's 'deployment failed' reason"
+      # one deployment whose every real attempt failed while the others carry the role (the role is fine, so
+      # GatewayRoleAllFailing is silent); not while its own probe already says it is down (GatewayBackendDown
+      # pages that), nor while it is drained. Catches a backend that answers health but not calls (a wrong model).
+      - alert: GatewayBackendFailing
+        expr: >-
+          sum by (role, deployment) (increase(hnx_gateway_upstream_attempts_total{result="failed"}[{{ prometheus_alert_gateway_backend_failing_window }}]))
+            >= {{ prometheus_alert_gateway_backend_failing_min | int }}
+          unless on (role, deployment) sum by (role, deployment) (increase(hnx_gateway_upstream_attempts_total{result="answered"}[{{ prometheus_alert_gateway_backend_failing_window }}])) > 0
+          unless on (role, deployment) (probe_success{job="gateway-backend"} == 0)
+          unless on (deployment) (up{job="gateway-backend-drain"} == 1)
+        for: {{ prometheus_alert_gateway_backend_failing_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "gateway backend {{ $labels.deployment }} (role {{ $labels.role }}) failed every call it was given in {% endraw %}{{ prometheus_alert_gateway_backend_failing_window }} ({{ prometheus_alert_gateway_backend_failing_min | int }} or more): the gateway routes around it, the role is short of capacity"
+          runbook: "modules/prometheus/README.md#gateway-backend-probes: read the gateway log's 'deployment failed' reason for the deployment, then compare its /v1/models with the role's bound model"
+{% if prometheus_gateway_backend_probes | bool %}
+  # every local deployment of the LLM gateway, probed directly (job gateway-backend, targets rendered from the
+  # gateway spec). Least-in-flight routing gives a dead backend no traffic rather than errors, so only a probe
+  # sees it. A 200 whose body says loading, or a 503 (llama.cpp while loading), is a model still loading and
+  # gets longer; anything else (refused, reset, timeout, another status) is down. A drained deployment
+  # (a file in the drain directory) is excluded; a drain held too long warns.
+  - name: hnx-gateway-backends
+    rules:
+      - alert: GatewayBackendDown
+        expr: >-
+          (probe_success{job="gateway-backend"} == 0)
+          unless on (role, deployment) ((probe_http_status_code{job="gateway-backend"} == 200) or (probe_http_status_code{job="gateway-backend"} == 503))
+          unless on (deployment) (up{job="gateway-backend-drain"} == 1)
+        for: {{ prometheus_alert_gateway_backend_down_for }}
+        labels:
+          severity: critical
+          reason: unreachable
+        annotations:
+{% raw %}
+          summary: "gateway backend {{ $labels.deployment }} (role {{ $labels.role }}) is not answering {{ $labels.instance }}{% endraw %} (for {{ prometheus_alert_gateway_backend_down_for }}): the gateway is routing around it, the role is short of capacity"
+          runbook: "modules/prometheus/README.md#gateway-backend-probes: curl the backend's health path from the gateway's guest, then the backend's own service; for planned work, drain it (a file in the drain directory)"
+      - alert: GatewayBackendDown
+        expr: >-
+          (probe_success{job="gateway-backend"} == 0)
+          and on (role, deployment) ((probe_http_status_code{job="gateway-backend"} == 200) or (probe_http_status_code{job="gateway-backend"} == 503))
+          unless on (deployment) (up{job="gateway-backend-drain"} == 1)
+        for: {{ prometheus_alert_gateway_backend_loading_for }}
+        labels:
+          severity: critical
+          reason: loading
+        annotations:
+{% raw %}
+          summary: "gateway backend {{ $labels.deployment }} (role {{ $labels.role }}) has been loading its model{% endraw %} for {{ prometheus_alert_gateway_backend_loading_for }}{% raw %} ({{ $labels.instance }}){% endraw %}: a load that long is stuck; the gateway is routing around it"
+          runbook: "modules/prometheus/README.md#gateway-backend-probes: read the backend's own log for the load; for planned work, drain it (a file in the drain directory)"
+      # a deployment the running gateway counts (its attempt counters start at 0 for every configured deployment)
+      # that no probe covers: the spec changed and this role was not redeployed
+      - alert: GatewayBackendUnprobed
+        expr: >-
+          group by (role, deployment) (hnx_gateway_upstream_attempts_total{deployment!~"{{ prometheus_gw_unprobed | default([]) | join('|') }}"})
+          unless on (role, deployment) group by (role, deployment) (probe_success{job="gateway-backend"})
+        for: {{ prometheus_alert_gateway_backend_unprobed_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "gateway deployment {{ $labels.deployment }} (role {{ $labels.role }}) has no backend probe: redeploy the metrics module so its target list matches the gateway's spec"
+{% endraw %}
+      - alert: GatewayBackendDrainedTooLong
+        expr: up{job="gateway-backend-drain"} == 1
+        for: {{ prometheus_alert_gateway_backend_drain_max }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "gateway backend {{ $labels.deployment }} has been drained (its alerts silenced){% endraw %} for {{ prometheus_alert_gateway_backend_drain_max }}: remove its file from the drain directory, or remove the backend from the gateway spec"
+{% endif %}
 {% if prometheus_probes_enabled | bool %}
   - name: hnx-probes
     rules:

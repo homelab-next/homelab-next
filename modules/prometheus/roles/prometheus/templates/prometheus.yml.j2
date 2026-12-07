@@ -47,6 +47,52 @@ scrape_configs:
       - target_label: __address__
         replacement: {{ prometheus_blackbox_service }}:{{ prometheus_blackbox_port }}
 {% endif %}
+{% if prometheus_gateway_backend_probes | bool %}
+
+  # every local deployment of the LLM gateway asked directly (not through the gateway), one target per
+  # deployment, rendered from the gateway spec (it overwrites the file): GatewayBackendDown
+  - job_name: gateway-backend
+    metrics_path: /probe
+    scrape_interval: {{ prometheus_gateway_backend_probe_interval }}
+    scrape_timeout: {{ prometheus_gateway_backend_probe_timeout }}
+    params:
+      module: [gateway_backend]
+    file_sd_configs:
+      - files:
+          - {{ prometheus_container_config_dir }}/{{ prometheus_generated_dir }}/{{ prometheus_gateway_backend_targets_file }}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: {{ prometheus_blackbox_service }}:{{ prometheus_blackbox_port }}
+
+  # planned drains: each file in the drain directory lists deployment ids as targets; a drained id has
+  # up{job="gateway-backend-drain", deployment=<id>} == 1 (the exporter's own /metrics stands in, every
+  # sample of it dropped), which the backend rules exclude. The directory is re-read without a reload.
+  - job_name: gateway-backend-drain
+    metrics_path: /metrics
+    scrape_interval: 60s
+    file_sd_configs:
+      - files:
+          - {{ prometheus_container_config_dir }}/{{ prometheus_gateway_drain_dir }}/*.yml
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: '[a-z0-9][a-z0-9-]{0,62}'
+        action: keep
+      - source_labels: [__address__]
+        target_label: deployment
+      - source_labels: [__address__]
+        target_label: instance
+      - target_label: __address__
+        replacement: {{ prometheus_blackbox_service }}:{{ prometheus_blackbox_port }}
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: '.+'
+        action: drop
+{% endif %}
 {% if prometheus_llm_probes_on | bool %}
 
   # one-token completions through the LLM gateway, one blackbox module per model role (its body names

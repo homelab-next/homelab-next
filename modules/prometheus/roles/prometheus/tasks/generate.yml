@@ -65,3 +65,87 @@
       prometheus: the generated scrape credentials must each be a secret: reference at a .credentials
       file under {{ prometheus_container_authfiles_dir }} with mode 0600; fix the registry rows, not this check
   tags: [health, readiness]
+
+# The gateway backend probe targets (README "Gateway backend probes"): the gateway's configuration as
+# the generator renders it from the site's gateway spec (the gateway role's own command, on the
+# controller, in a scratch directory removed whatever happens), every local deployment of every role
+# a target at its base_url + the probe path. Cloud deployments and prometheus_gateway_backend_exclude
+# are not probed, and are named to the GatewayBackendUnprobed rule so it does not report them.
+- name: Render the gateway backend probe targets from the gateway spec (on the controller)
+  when: prometheus_gateway_backend_probes | bool
+  block:
+    - name: Make a scratch directory for the gateway configuration
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: hnx-metrics-gateway-
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: prometheus_gw_scratch
+    - name: Render the gateway configuration from the spec
+      ansible.builtin.command:
+        argv: >-
+          {{ prometheus_hnx_cli + ['gen', 'gateway', 'render', prometheus_gateway_spec, prometheus_gw_scratch.path]
+             + (['--root', prometheus_gateway_spec_root] if prometheus_gateway_spec_root | length > 0 else []) }}
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+    - name: Read the rendered gateway configuration
+      ansible.builtin.set_fact:
+        prometheus_gw_config: "{{ lookup('ansible.builtin.file', prometheus_gw_scratch.path ~ '/gateway/gateway.json') | from_json }}"
+    - name: List the gateway's deployments
+      ansible.builtin.set_fact:
+        prometheus_gw_deployments_json: >-
+          {%- set ns = namespace(out=[]) -%}
+          {%- for role, r in (prometheus_gw_config.roles | default({}, true)) | dictsort -%}
+          {%-   for d in (r.deployments | default([], true)) -%}
+          {%-     set ns.out = ns.out + [{'role': role, 'deployment': d.id | default('') | string,
+                                          'backend': d.backend | default('', true) | string,
+                                          'base_url': d.base_url | default('') | string,
+                                          'local': (d.locality | default('local')) == 'local'}] -%}
+          {%-   endfor -%}
+          {%- endfor -%}
+          {{ ns.out | to_json }}
+    - name: Split the deployments into probed and not probed
+      ansible.builtin.set_fact:
+        prometheus_gw_deployments: "{{ prometheus_gw_deployments_json | from_json }}"
+        prometheus_gw_probed: >-
+          {{ prometheus_gw_deployments_json | from_json | selectattr('local')
+             | rejectattr('deployment', 'in', prometheus_gateway_backend_exclude) | list }}
+    - name: The rendered deployments are what a target list may carry
+      ansible.builtin.assert:
+        that:
+          - prometheus_gw_deployments | map(attribute='deployment') | reject('match', prometheus_gateway_deployment_pattern) | list | length == 0
+          - prometheus_gw_deployments | map(attribute='deployment') | unique | list | length == prometheus_gw_deployments | length
+          - prometheus_gw_deployments | map(attribute='role') | reject('match', prometheus_llm_role_pattern) | list | length == 0
+          - prometheus_gw_deployments | map(attribute='backend') | reject('match', '^([a-z0-9][a-z0-9-]{0,62})?\Z') | list | length == 0
+          - prometheus_gw_probed | map(attribute='base_url') | reject('match', '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?\Z') | list | length == 0
+          - prometheus_gw_probed | length > 0
+        fail_msg: >-
+          prometheus: the gateway configuration rendered from {{ prometheus_gateway_spec }} must name at least one local
+          deployment to probe, each with a distinct plain id, a plain role and backend and an http(s) base_url of a
+          host and port only
+    - name: Build the gateway backend target list
+      ansible.builtin.set_fact:
+        prometheus_gw_targets_text: |
+          # Managed by homelabnext (role prometheus); rendered from the gateway spec, overwritten at every deploy.
+          {% for d in prometheus_gw_probed %}
+          - targets: [{{ (d.base_url | regex_replace('/$', '') ~ prometheus_gateway_backend_probe_path) | to_json }}]
+            labels: {role: {{ d.role | to_json }}, deployment: {{ d.deployment | to_json }}, backend: {{ d.backend | to_json }}}
+          {% endfor %}
+        prometheus_gw_unprobed: >-
+          {{ prometheus_gw_deployments | map(attribute='deployment')
+             | difference(prometheus_gw_probed | map(attribute='deployment')) | sort }}
+  always:
+    - name: Remove the gateway scratch directory
+      ansible.builtin.file:
+        path: "{{ prometheus_gw_scratch.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      when: prometheus_gw_scratch.path is defined
+  tags: [health, readiness]

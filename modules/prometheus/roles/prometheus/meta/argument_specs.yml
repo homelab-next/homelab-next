@@ -195,6 +195,63 @@ argument_specs:
         type: str
         description: 'GatewayRoleAllFailing: how long the condition must hold before it fires.'
         default: 15m
+      prometheus_gateway_backend_probes: &gateway_backend_probes
+        type: bool
+        description: 'Probe every local deployment of the LLM gateway directly (job gateway-backend, rule GatewayBackendDown); the targets are rendered from prometheus_gateway_spec. Needs prometheus_probes_enabled.'
+        default: false
+      prometheus_gateway_spec: &gateway_spec
+        type: str
+        description: 'Absolute path, on the controller, of the site''s gateway spec (the gateway role''s gateway_spec); required with prometheus_gateway_backend_probes.'
+        default: ""
+      prometheus_gateway_spec_root: &gateway_spec_root
+        type: str
+        description: 'The site checkout the gateway spec''s role table lives in, passed to the generator as --root (the gateway role''s gateway_spec_root); empty: the generator''s default.'
+        default: ""
+      prometheus_gateway_backend_probe_path: &gateway_backend_probe_path
+        type: str
+        description: 'The path asked on each deployment''s base_url (llama.cpp and Basalt answer /health without a key).'
+        default: /health
+      prometheus_gateway_backend_probe_interval: &gateway_backend_probe_interval
+        type: str
+        description: 'How often each gateway backend is probed.'
+        default: 60s
+      prometheus_gateway_backend_probe_timeout: &gateway_backend_probe_timeout
+        type: str
+        description: 'Whole seconds a gateway backend has to answer its probe (shorter than the interval).'
+        default: 10s
+      prometheus_gateway_backend_exclude: &gateway_backend_exclude
+        type: list
+        elements: str
+        description: 'Gateway deployment ids never probed (cloud deployments are never probed).'
+        default: []
+      prometheus_alert_gateway_backend_down_for: &alert_gateway_backend_down_for
+        type: str
+        description: 'GatewayBackendDown (reason unreachable): how long a backend must fail its probe before it pages.'
+        default: 5m
+      prometheus_alert_gateway_backend_loading_for: &alert_gateway_backend_loading_for
+        type: str
+        description: 'GatewayBackendDown (reason loading): how long a backend may report a model still loading (a 503, or a body saying loading) before it pages.'
+        default: 10m
+      prometheus_alert_gateway_backend_unprobed_for: &alert_gateway_backend_unprobed_for
+        type: str
+        description: 'GatewayBackendUnprobed: how long a deployment the running gateway counts may have no probe.'
+        default: 30m
+      prometheus_alert_gateway_backend_drain_max: &alert_gateway_backend_drain_max
+        type: str
+        description: 'GatewayBackendDrainedTooLong: how long a planned drain may silence a backend before it warns.'
+        default: 24h
+      prometheus_alert_gateway_backend_failing_window: &alert_gateway_backend_failing_window
+        type: str
+        description: 'GatewayBackendFailing: the window over which a deployment has failed attempts and none answered.'
+        default: 30m
+      prometheus_alert_gateway_backend_failing_min: &alert_gateway_backend_failing_min
+        type: int
+        description: 'GatewayBackendFailing: the fewest failed attempts in the window that alert.'
+        default: 5
+      prometheus_alert_gateway_backend_failing_for: &alert_gateway_backend_failing_for
+        type: str
+        description: 'GatewayBackendFailing: how long the condition must hold before it fires.'
+        default: 10m
       prometheus_alert_gpu_power_for: &alert_gpu_power_for
         type: str
         description: How long a draw over the cap must last for GpuPowerOverCap.
@@ -546,6 +603,20 @@ argument_specs:
       prometheus_alert_gateway_role_window: *alert_gateway_role_window
       prometheus_alert_gateway_role_min_failures: *alert_gateway_role_min_failures
       prometheus_alert_gateway_role_for: *alert_gateway_role_for
+      prometheus_gateway_backend_probes: *gateway_backend_probes
+      prometheus_gateway_spec: *gateway_spec
+      prometheus_gateway_spec_root: *gateway_spec_root
+      prometheus_gateway_backend_probe_path: *gateway_backend_probe_path
+      prometheus_gateway_backend_probe_interval: *gateway_backend_probe_interval
+      prometheus_gateway_backend_probe_timeout: *gateway_backend_probe_timeout
+      prometheus_gateway_backend_exclude: *gateway_backend_exclude
+      prometheus_alert_gateway_backend_down_for: *alert_gateway_backend_down_for
+      prometheus_alert_gateway_backend_loading_for: *alert_gateway_backend_loading_for
+      prometheus_alert_gateway_backend_unprobed_for: *alert_gateway_backend_unprobed_for
+      prometheus_alert_gateway_backend_drain_max: *alert_gateway_backend_drain_max
+      prometheus_alert_gateway_backend_failing_window: *alert_gateway_backend_failing_window
+      prometheus_alert_gateway_backend_failing_min: *alert_gateway_backend_failing_min
+      prometheus_alert_gateway_backend_failing_for: *alert_gateway_backend_failing_for
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
@@ -658,6 +729,20 @@ argument_specs:
       prometheus_alert_gateway_role_window: *alert_gateway_role_window
       prometheus_alert_gateway_role_min_failures: *alert_gateway_role_min_failures
       prometheus_alert_gateway_role_for: *alert_gateway_role_for
+      prometheus_gateway_backend_probes: *gateway_backend_probes
+      prometheus_gateway_spec: *gateway_spec
+      prometheus_gateway_spec_root: *gateway_spec_root
+      prometheus_gateway_backend_probe_path: *gateway_backend_probe_path
+      prometheus_gateway_backend_probe_interval: *gateway_backend_probe_interval
+      prometheus_gateway_backend_probe_timeout: *gateway_backend_probe_timeout
+      prometheus_gateway_backend_exclude: *gateway_backend_exclude
+      prometheus_alert_gateway_backend_down_for: *alert_gateway_backend_down_for
+      prometheus_alert_gateway_backend_loading_for: *alert_gateway_backend_loading_for
+      prometheus_alert_gateway_backend_unprobed_for: *alert_gateway_backend_unprobed_for
+      prometheus_alert_gateway_backend_drain_max: *alert_gateway_backend_drain_max
+      prometheus_alert_gateway_backend_failing_window: *alert_gateway_backend_failing_window
+      prometheus_alert_gateway_backend_failing_min: *alert_gateway_backend_failing_min
+      prometheus_alert_gateway_backend_failing_for: *alert_gateway_backend_failing_for
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
@@ -768,6 +853,20 @@ argument_specs:
       prometheus_alert_gateway_role_window: *alert_gateway_role_window
       prometheus_alert_gateway_role_min_failures: *alert_gateway_role_min_failures
       prometheus_alert_gateway_role_for: *alert_gateway_role_for
+      prometheus_gateway_backend_probes: *gateway_backend_probes
+      prometheus_gateway_spec: *gateway_spec
+      prometheus_gateway_spec_root: *gateway_spec_root
+      prometheus_gateway_backend_probe_path: *gateway_backend_probe_path
+      prometheus_gateway_backend_probe_interval: *gateway_backend_probe_interval
+      prometheus_gateway_backend_probe_timeout: *gateway_backend_probe_timeout
+      prometheus_gateway_backend_exclude: *gateway_backend_exclude
+      prometheus_alert_gateway_backend_down_for: *alert_gateway_backend_down_for
+      prometheus_alert_gateway_backend_loading_for: *alert_gateway_backend_loading_for
+      prometheus_alert_gateway_backend_unprobed_for: *alert_gateway_backend_unprobed_for
+      prometheus_alert_gateway_backend_drain_max: *alert_gateway_backend_drain_max
+      prometheus_alert_gateway_backend_failing_window: *alert_gateway_backend_failing_window
+      prometheus_alert_gateway_backend_failing_min: *alert_gateway_backend_failing_min
+      prometheus_alert_gateway_backend_failing_for: *alert_gateway_backend_failing_for
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
@@ -883,6 +982,20 @@ argument_specs:
       prometheus_alert_gateway_role_window: *alert_gateway_role_window
       prometheus_alert_gateway_role_min_failures: *alert_gateway_role_min_failures
       prometheus_alert_gateway_role_for: *alert_gateway_role_for
+      prometheus_gateway_backend_probes: *gateway_backend_probes
+      prometheus_gateway_spec: *gateway_spec
+      prometheus_gateway_spec_root: *gateway_spec_root
+      prometheus_gateway_backend_probe_path: *gateway_backend_probe_path
+      prometheus_gateway_backend_probe_interval: *gateway_backend_probe_interval
+      prometheus_gateway_backend_probe_timeout: *gateway_backend_probe_timeout
+      prometheus_gateway_backend_exclude: *gateway_backend_exclude
+      prometheus_alert_gateway_backend_down_for: *alert_gateway_backend_down_for
+      prometheus_alert_gateway_backend_loading_for: *alert_gateway_backend_loading_for
+      prometheus_alert_gateway_backend_unprobed_for: *alert_gateway_backend_unprobed_for
+      prometheus_alert_gateway_backend_drain_max: *alert_gateway_backend_drain_max
+      prometheus_alert_gateway_backend_failing_window: *alert_gateway_backend_failing_window
+      prometheus_alert_gateway_backend_failing_min: *alert_gateway_backend_failing_min
+      prometheus_alert_gateway_backend_failing_for: *alert_gateway_backend_failing_for
       prometheus_alert_pool_used_percent: *alert_pool_used_percent
       prometheus_alert_board_event_window: *alert_board_event_window
       prometheus_alert_guest_down_for: *alert_guest_down_for
