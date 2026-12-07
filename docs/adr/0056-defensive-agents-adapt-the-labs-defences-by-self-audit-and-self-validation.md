@@ -1,6 +1,6 @@
 ---
 summary: Local-model agents audit the lab's own exposure and coverage against each new threat lead or alert and propose detections and fixes through the gate.
-summary_of: outline:sha256:7dea6a807f953664
+summary_of: outline:sha256:7c557b5bffc1fd1f
 ---
 # ADR-0056: Defensive agents adapt the lab's defences by self-audit and self-validation
 
@@ -285,6 +285,22 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
     (`detected`, `missed`, `fix_held`, `fix_failed`), and a `missed` reopens the case. Validation
     tests for the range itself (ARTEX-style exercises) belong here too.
 
+### Open questions for the operator
+
+1. Failover ceiling: start at `clear`, or record the provider's terms and allow `green`?
+2. Where does the `claude` CLI run, and whose login: the gateway host, or a small dedicated VM?
+3. Failover thresholds: 5 in 3 hours for ntfy and 60 minutes to page, and should sustained failover
+   also pause non-urgent research to save the Max plan?
+4. RAPTOR placement: (a) a new VM in the contained research zone planned for file analysis
+   (ADR-0052 in PR #691), sharing its network controls; (b) its own VM and VLAN on an agents or
+   GPU hypervisor; (c) wait for a hypervisor that rejoins the lab for range work. Recommended: (a).
+5. Retire the CTI pipeline's in-app CLI fallback once the gateway failover exists?
+6. Blue-drafted detections that name our products: private overlay only, or public tree when
+   generic?
+7. Velociraptor hunts: which read-only artifacts are free; are heavy collections (full filesystem
+   scans) "run and tell" or "wait"?
+8. Alert-case cap: 30 cases a day after coalescing, or another number?
+
 ## Consequences
 
 - The lab gets a standing, queryable answer to "are we exposed, would we see it, did it happen" for
@@ -309,19 +325,3 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
   what agents query; a graph store can be added later as a view.
 - **RAPTOR in a container on the agents host**: too thin a boundary for analysing untrusted code and
   packages; rejected for a VM.
-
-## Open questions for the operator
-
-1. Failover ceiling: start at `clear`, or record the provider's terms and allow `green`?
-2. Where does the `claude` CLI run, and whose login: the gateway host, or a small dedicated VM?
-3. Failover thresholds: 5 in 3 hours for ntfy and 60 minutes to page, and should sustained failover
-   also pause non-urgent research to save the Max plan?
-4. RAPTOR placement: (a) a new VM in the contained research zone planned for file analysis
-   (ADR-0052 in PR #691), sharing its network controls; (b) its own VM and VLAN on an agents or
-   GPU hypervisor; (c) wait for a hypervisor that rejoins the lab for range work. Recommended: (a).
-5. Retire the CTI pipeline's in-app CLI fallback once the gateway failover exists?
-6. Blue-drafted detections that name our products: private overlay only, or public tree when
-   generic?
-7. Velociraptor hunts: which read-only artifacts are free; are heavy collections (full filesystem
-   scans) "run and tell" or "wait"?
-8. Alert-case cap: 30 cases a day after coalescing, or another number?
