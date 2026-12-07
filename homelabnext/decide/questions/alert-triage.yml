@@ -67,7 +67,7 @@ training_sources:
     licence: CC BY 4.0
     use: "yes"
     notes: >-
-      candidate: 20 malware and 3 benign IoT captures with labelled Zeek flows (attack, C&C,
+      candidate: 20 malware and 3 benign IoT captures with labelled flow logs (attack, C&C,
       benign); attribution required (Garcia, Parmisano and Erquiaga, IoT-23, Zenodo 2020,
       doi:10.5281/zenodo.4743746)
   - kind: teacher

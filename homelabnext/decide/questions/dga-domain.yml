@@ -65,7 +65,7 @@ pass_bar:
   max_error_rate: 0.01
 training_sources:
   - kind: lab-real
-    name: resolver query log (Technitium) joined with threat-intel and sinkhole matches
+    name: resolver query log (the lab resolver) joined with threat-intel and sinkhole matches
     notes: >-
       the gold set comes from here; the lab's own long-tail hostnames (CDN shards, cloud labels,
       hashes in hostnames) are the false-positive risk the public set does not show

@@ -41,9 +41,14 @@ positives <= 2 %), macro-F1 >= 0.95, p95 <= 500 ms, errors <= 1 %, >= 1,000 item
 | Qwen4 zero-shot (`main-reasoner`, chat + JSON via gateway) | 1,000 | 1.000 (0) | 2.31 % (13/563) | 0.987 | 23.1 % (self-reported) | 771 / 4,070 | fail: FP, latency |
 | LoRA dga-domain-v1 on Qwen3-1.7B (5090, transformers) | 1,000 | 1.000 (0) | 0.00 % (0/563) | 1.000 | 0.0 % | 45 / 63 (batch 1) | **pass** |
 | LoRA dga-domain-v1 on Qwen3-1.7B (5090, transformers) | 16,821 | 1.000 (0) | 0.03 % (3/9,475) | 0.9998 | 0.0 % | 45 / 63 (batch 1) | **pass** |
-| LoRA dga-domain-v1, GGUF base f16 + adapter f16, llama-server on CPU | LLAMA_ITEMS | LLAMA_RECALL | LLAMA_FP | LLAMA_F1 | LLAMA_FT | LLAMA_LAT | LLAMA_VERDICT |
+| LoRA dga-domain-v1, GGUF base f16 + `--lora` adapter f16, llama-server on CPU, one call at a time | 16,821 | 1.000 (0) | 0.03 % (3/9,475) | 0.9998 | 0.0 % | 161 / 217 | **pass** |
 
 Val (14,052, seen families): LoRA dga recall 0.9998, legit recall 0.9995, macro-F1 0.9995.
+
+The llama.cpp path (the one a `small-lora` server would run) gives exactly the same answers as
+transformers: the same three errors, so the GGUF conversion of base and adapter is faithful. Its
+latency is CPU-only (the workstation build loaded no CUDA backend) and was measured while Basalt
+was serving again, so it is an upper bound; even so it is inside the 500 ms bar.
 
 The LoRA's three false positives on test are transliterated Russian names
 (`sekretuspehamlm.ru`, `svrdlvsk.ru`, `vkrugudruzei.ru`). Every zero-shot error is also a false
@@ -76,7 +81,7 @@ positive; no candidate missed a goz name.
 
 ## Next
 
-1. Lab gold set: about 300 resolver names from the lab (Technitium), stratified toward odd-looking
+1. Lab gold set: about 300 resolver names from the lab resolver, stratified toward odd-looking
    benign names, operator-checked; then `hnx decide questions eval dga-domain` on gold.
 2. Serving: llama-server with the GGUF adapter on spare CMP memory (pm204 81:00.0), separate port
    and unit, with the contention measurement ADR-0055 decision 10 asks for (Qwen4 decode tok/s
