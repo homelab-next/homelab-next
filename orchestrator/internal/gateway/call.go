@@ -586,6 +586,7 @@ func (s *Server) record(cl *call) {
 			}
 		}
 	}
+	s.counters.call(cl.alias, cl.status, cl.refused)
 	if s.usage == nil {
 		return
 	}

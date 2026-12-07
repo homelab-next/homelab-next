@@ -533,6 +533,22 @@ groups:
 {% raw %}
           summary: "model server {{ $labels.job }} is generating at {{ $value | printf \"%.2f\" }} tokens/s{% endraw %} (alarm under {{ prometheus_alert_llm_decode_min_tps }}): almost certainly running on the CPU after a GPU fault - every AI job is crawling; check GpuLost/GpuNotComputing and the server's CUDA start"
 {% endif %}
+  # the LLM gateway's own call counters (hnx_gateway_requests_total, scraped from its /metrics with the
+  # telemetry key): a role whose calls all fail. Its ok series starts at 0, so "no success" is a 0, not an absence.
+  - name: hnx-gateway
+    rules:
+      - alert: GatewayRoleAllFailing
+        expr: >-
+          sum by (role) (increase(hnx_gateway_requests_total{outcome=~"error|client_gone"}[{{ prometheus_alert_gateway_role_window }}]))
+            >= {{ prometheus_alert_gateway_role_min_failures | int }}
+          unless sum by (role) (increase(hnx_gateway_requests_total{outcome="ok"}[{{ prometheus_alert_gateway_role_window }}])) > 0
+        for: {{ prometheus_alert_gateway_role_for }}
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "model role {{ $labels.role }} has answered no call successfully in {% endraw %}{{ prometheus_alert_gateway_role_window }} ({{ prometheus_alert_gateway_role_min_failures | int }} or more failed): every caller of it is getting errors (upstream_unavailable or hang-ups)"
+          runbook: "modules/prometheus/README.md#gateway-role-alert: compare the role's bound model with the backend's /v1/models, read hnx_gateway_upstream_attempts_total for the failing deployment, then the gateway log's 'deployment failed' reason"
 {% if prometheus_probes_enabled | bool %}
   - name: hnx-probes
     rules:

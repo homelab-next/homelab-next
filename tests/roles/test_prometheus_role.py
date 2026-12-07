@@ -2115,3 +2115,77 @@ def test_no_certificate_rule_without_probes(tmp_path):
 )
 def test_a_malformed_reliability_setting_is_refused(tmp_path, over):
     assert render(tmp_path, **over).returncode != 0
+
+
+# GatewayRoleAllFailing exists for a model role whose every call failed (502 upstream_unavailable,
+# after a few hang-ups) for five days, in bursts of a few calls an hour, while nothing watched the
+# gateway's own outcomes. The gateway starts every role's outcome counters at 0.
+_GW_FIRING = """\
+          - exp_labels: {severity: critical, role: fast}
+            exp_annotations:
+              summary: "model role fast has answered no call successfully in 6h (5 or more failed): every caller of it is getting errors (upstream_unavailable or hang-ups)"
+              runbook: "modules/prometheus/README.md#gateway-role-alert: compare the role's bound model with the backend's /v1/models, read hnx_gateway_upstream_attempts_total for the failing deployment, then the gateway log's 'deployment failed' reason"
+"""  # fmt: skip
+
+GATEWAY_TESTS = f"""\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a role with only failures in the window fires, and clears on its first success
+    interval: 5m
+    input_series:
+      # 3 hang-ups, then 2 errors every 30 min; one success at 4h
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="fast", outcome="client_gone"}}', values: '0 3x60'}}
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="fast", outcome="error"}}', values: '0 0 0 0 0 0 2 2 2 2 2 2 4 4 4 4 4 4 6 6 6 6 6 6 8x40'}}
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="fast", outcome="ok"}}', values: '7x47 8x20'}}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: GatewayRoleAllFailing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: GatewayRoleAllFailing
+        exp_alerts:
+{_GW_FIRING}      - eval_time: 4h10m
+        alertname: GatewayRoleAllFailing
+        exp_alerts: []
+  - name: failures beside successes, refusals alone and a few failures do not fire
+    interval: 5m
+    input_series:
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="mixed", outcome="error"}}', values: '0+1x60'}}
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="mixed", outcome="ok"}}', values: '0+1x60'}}
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="denied", outcome="refused"}}', values: '0+5x60'}}
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="denied", outcome="ok"}}', values: '0x60'}}
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="few", outcome="error"}}', values: '0 1 2 3x60'}}
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="few", outcome="ok"}}', values: '0x60'}}
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: GatewayRoleAllFailing
+        exp_alerts: []
+  - name: a gateway restart (every counter back to 0) neither hides the failures nor reads as a success
+    interval: 5m
+    input_series:
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="fast", outcome="error"}}', values: '0 2 4 6 0 2 4 6 8x20'}}
+      - {{series: 'hnx_gateway_requests_total{{job="inference", role="fast", outcome="ok"}}', values: '4 4 4 4 0x24'}}
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: GatewayRoleAllFailing
+        exp_alerts:
+{_GW_FIRING}"""
+
+
+def test_the_gateway_role_rule_fires_and_clears_on_what_it_should(tmp_path):
+    _rule_unit_test(tmp_path, GATEWAY_TESTS)
+    rules = (tmp_path / "data/config/rules.yml").read_text()
+    assert "- name: hnx-gateway" in rules and "alert: GatewayRoleAllFailing" in rules
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"prometheus_alert_gateway_role_window": "six hours"},
+        {"prometheus_alert_gateway_role_for": "0m"},
+        {"prometheus_alert_gateway_role_min_failures": 0},
+    ],
+)
+def test_a_malformed_gateway_rule_setting_is_refused(tmp_path, over):
+    assert render(tmp_path, **over).returncode != 0

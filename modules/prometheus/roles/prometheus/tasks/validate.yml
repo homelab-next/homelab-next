@@ -111,6 +111,11 @@
       - prometheus_alert_fill_horizon_hours | int >= 1
       - prometheus_alert_cert_warning_days | int > prometheus_alert_cert_critical_days | int
       - prometheus_alert_cert_critical_days | int >= 1
+      # GatewayRoleAllFailing
+      - >-
+        [prometheus_alert_gateway_role_window, prometheus_alert_gateway_role_for]
+        | reject('match', prometheus_duration_pattern) | list | length == 0
+      - prometheus_alert_gateway_role_min_failures | int >= 1
     fail_msg: >-
       prometheus: a registry id, an image pinned by tag and digest, the guest's IPv4 address to
       publish on (not all interfaces), ports, a container uid and gid of 1000 or more, absolute

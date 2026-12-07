@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"bytes"
+	"net/http"
+	"sort"
+	"sync"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/metrics"
+)
+
+// The counters GET /metrics exposes. Names start hnx_gateway_ (the controller's are hnx_orchestrator_).
+const (
+	metricRequests = "hnx_gateway_requests_total"
+	metricAttempts = "hnx_gateway_upstream_attempts_total"
+)
+
+// Call outcomes (metricRequests' outcome label): every recorded call is exactly one.
+const (
+	outcomeOK         = "ok"          // a 2xx reply
+	outcomeRefused    = "refused"     // the gateway's own admission refusal: scope, TLP or a limit
+	outcomeClientGone = "client_gone" // the caller hung up before any deployment answered (499)
+	outcomeError      = "error"       // anything else: every deployment failed, or an error reply
+)
+
+var outcomes = []string{outcomeOK, outcomeRefused, outcomeClientGone, outcomeError}
+
+// Upstream attempt results (metricAttempts' result label).
+const (
+	attemptAnswered = "answered" // the deployment's reply went to the caller (whatever its status)
+	attemptFailed   = "failed"   // the attempt failed and the next deployment or fallback was tried
+)
+
+var attemptResults = []string{attemptAnswered, attemptFailed}
+
+type requestKey struct{ role, outcome string }
+
+type attemptKey struct{ role, deployment, result string }
+
+// counters are the gateway's per-role call outcomes and per-deployment attempt results since it
+// started. Every label value comes from the config (a role alias, a deployment id) or a fixed set,
+// so the series are bounded; a request naming an unknown role is a 400 and is never counted.
+// Every (role, outcome) and (role, deployment, result) of the config starts at 0, so a role that
+// has never succeeded has an ok series at 0 (not an absent one) and the first failure is an
+// increase Prometheus sees, not the series' first sample (LL-659: a role answered only 502s for
+// five days and nothing watched it).
+type counters struct {
+	mu       sync.Mutex
+	requests map[requestKey]uint64
+	attempts map[attemptKey]uint64
+}
+
+func newCounters(cfg *Config) *counters {
+	c := &counters{requests: map[requestKey]uint64{}, attempts: map[attemptKey]uint64{}}
+	if cfg == nil {
+		return c
+	}
+	for alias, role := range cfg.Roles {
+		for _, o := range outcomes {
+			c.requests[requestKey{alias, o}] = 0
+		}
+		for _, d := range role.Deployments {
+			for _, r := range attemptResults {
+				c.attempts[attemptKey{alias, d.ID, r}] = 0
+			}
+		}
+	}
+	return c
+}
+
+// outcomeOf classifies a recorded call.
+func outcomeOf(status int, refused bool) string {
+	switch {
+	case refused:
+		return outcomeRefused
+	case status >= 200 && status < 300:
+		return outcomeOK
+	case status == statusClientGone:
+		return outcomeClientGone
+	}
+	return outcomeError
+}
+
+func (c *counters) call(role string, status int, refused bool) {
+	c.mu.Lock()
+	c.requests[requestKey{role, outcomeOf(status, refused)}]++
+	c.mu.Unlock()
+}
+
+func (c *counters) attempt(role, deployment string, answered bool) {
+	r := attemptFailed
+	if answered {
+		r = attemptAnswered
+	}
+	c.mu.Lock()
+	c.attempts[attemptKey{role, deployment, r}]++
+	c.mu.Unlock()
+}
+
+// write emits both families in the Prometheus text format, series sorted, so a scrape is
+// deterministic.
+func (c *counters) write(m *metrics.Writer) {
+	c.mu.Lock()
+	reqs := make([]requestKey, 0, len(c.requests))
+	for k := range c.requests {
+		reqs = append(reqs, k)
+	}
+	atts := make([]attemptKey, 0, len(c.attempts))
+	for k := range c.attempts {
+		atts = append(atts, k)
+	}
+	sort.Slice(reqs, func(i, j int) bool {
+		if reqs[i].role != reqs[j].role {
+			return reqs[i].role < reqs[j].role
+		}
+		return reqs[i].outcome < reqs[j].outcome
+	})
+	sort.Slice(atts, func(i, j int) bool {
+		a, b := atts[i], atts[j]
+		if a.role != b.role {
+			return a.role < b.role
+		}
+		if a.deployment != b.deployment {
+			return a.deployment < b.deployment
+		}
+		return a.result < b.result
+	})
+	reqVals := make([]uint64, len(reqs))
+	for i, k := range reqs {
+		reqVals[i] = c.requests[k]
+	}
+	attVals := make([]uint64, len(atts))
+	for i, k := range atts {
+		attVals[i] = c.attempts[k]
+	}
+	c.mu.Unlock()
+
+	m.Family(metricRequests, "counter", "Model calls the gateway recorded since it started, by requested role and outcome "+
+		"(ok: 2xx; refused: scope, TLP or limit; client_gone: the caller hung up first; error: anything else).")
+	for i, k := range reqs {
+		m.Sample(metricRequests, float64(reqVals[i]), metrics.Label{Name: "role", Value: k.role},
+			metrics.Label{Name: "outcome", Value: k.outcome})
+	}
+	m.Family(metricAttempts, "counter", "Attempts on one deployment since the gateway started, by the role tried, "+
+		"the deployment and the result (answered: its reply went to the caller; failed: the next was tried).")
+	for i, k := range atts {
+		m.Sample(metricAttempts, float64(attVals[i]), metrics.Label{Name: "role", Value: k.role},
+			metrics.Label{Name: "deployment", Value: k.deployment}, metrics.Label{Name: "result", Value: k.result})
+	}
+}
+
+// metricsPage serves GET /metrics to the admin and telemetry keys (a caller key: 403). The page
+// holds counts and the config's role and deployment names only: no key, owner or tag.
+func (s *Server) metricsPage(w http.ResponseWriter, c *caller) {
+	if c.kind == callerKey {
+		errRoute.write(w)
+		return
+	}
+	var b bytes.Buffer
+	m := metrics.NewWriter(&b)
+	s.counters.write(m)
+	usage := "hnx_gateway_usage_records_dropped_total"
+	m.Family(usage, "counter", "Usage records lost since the gateway started (a full queue or a write error).")
+	var dropped uint64
+	if s.usage != nil {
+		dropped = s.usage.Dropped()
+	}
+	m.Sample(usage, float64(dropped))
+	w.Header().Set("Content-Type", metrics.ContentType)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(b.Bytes())
+}

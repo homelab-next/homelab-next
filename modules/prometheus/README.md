@@ -338,6 +338,25 @@ probe exporter mounts). A refusal, a 5xx (the gateway's `upstream_unavailable`) 
 **`LlmDecodeCollapsed` (critical, always rendered)** reads the llama.cpp servers' own metrics: tokens generated per second of generation over `prometheus_alert_llm_decode_window` (15m), below `prometheus_alert_llm_decode_min_tps` (5) for 10m while the server is generating. It exists because a model server that loses its GPU falls back to the CPU and keeps answering: on 2026-11-25 the large model ran at 0.46 tok/s (normal ~19) for 17 h, the one-token probe still passed in time, and only `GpuNotComputing` fired. This alert names the impact (tokens/s) so the page reads as "every AI job is crawling". `prometheus_alert_llm_probe_slow_seconds` for 15m is `LlmProbeSlow` (warning). This is the caller's
 own path; `GpuNotComputing` is the earlier, cheaper signal of a server that fell back to the CPU.
 
+## Gateway role alert
+
+**`GatewayRoleAllFailing` (critical, always rendered, group `hnx-gateway`)** reads the LLM gateway's own
+counters (`hnx_gateway_requests_total{role,outcome}`, scraped from its `/metrics` with the telemetry
+reader's key, the gateway row's `metrics.auth`): a model role with at least
+`prometheus_alert_gateway_role_min_failures` (5) failed calls (`error` or `client_gone`) and not one `ok`
+over `prometheus_alert_gateway_role_window` (6h), for `prometheus_alert_gateway_role_for` (15m). Refusals
+(scope, TLP, limits) are the caller's, not the role's, and never count. It exists because on 2026-12-02 a
+decision role answered every call 502 `upstream_unavailable` for five days (its backend had been repointed
+to another model and never reverted) and nothing watched the gateway's outcomes: the probes ask chat roles
+only, and the one caller failed open. Calls come in bursts of a few an hour, so the window is hours (over
+1h the rule would fire and clear all day); the cost is that a role which last succeeded within the window
+fires only once that success ages out. The gateway starts every role's outcome counters at 0, so a role that
+never succeeds reads 0, not absent; a scrape that stops is `TargetDown`.
+
+When it fires: compare the role's bound model (the site's role table) with what the backend serves
+(`GET /v1/models` on it); `hnx_gateway_upstream_attempts_total{role=...,result="failed"}` names the failing
+deployment, and the gateway's log line `deployment failed, trying the next` gives its reason.
+
 ## Reliability alerts
 
 Rendered by default (group `hnx-reliability`) from the host exporter's series; a host without a series never fires its rule. They route like every other alert: the forwarder posts the firing set to the notify topic (ntfy), critical at priority 4, so no routing setting is needed. The families the old lab had, rebuilt after 2026-11-27 (seven `wazuh-agent` units failed for 8 h and four lake writers failed every run for two days, and nothing paged):

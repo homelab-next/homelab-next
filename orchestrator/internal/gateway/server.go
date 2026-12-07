@@ -88,6 +88,7 @@ type Server struct {
 	inflight      *inFlight
 	replies       *replyBudget
 	bodies        *replyBudget
+	counters      *counters
 }
 
 // New builds a Server.
@@ -136,6 +137,7 @@ func New(o Options) *Server {
 		s.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	s.limits = NewLimiter(o.Config, s.now)
+	s.counters = newCounters(o.Config)
 	return s
 }
 
@@ -144,7 +146,7 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	switch route := r.Method + " " + r.URL.Path; route {
 	case "GET /healthz":
 		s.healthz(w)
-	case "GET /v1/models", "GET /v1/usage", "POST /v1/chat/completions", "POST /v1/embeddings", "POST /v1/systemone":
+	case "GET /v1/models", "GET /v1/usage", "GET /metrics", "POST /v1/chat/completions", "POST /v1/embeddings", "POST /v1/systemone":
 		c := s.secrets.authenticate(r)
 		if c == nil {
 			errAuth.write(w)
@@ -155,6 +157,8 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			s.models(w, c)
 		case "GET /v1/usage":
 			s.usageRange(w, r, c)
+		case "GET /metrics":
+			s.metricsPage(w, c)
 		default:
 			release, ok := s.inflight.acquire(c.alias())
 			if !ok {
