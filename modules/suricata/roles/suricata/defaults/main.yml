@@ -46,3 +46,24 @@ suricata_max_drop_ratio: 0.05
 suricata_eve_max_age_seconds: 300
 suricata_health_timeout: 20
 suricata_reload: true
+# global thresholds (threshold.config, rendered by the role; the package ships only comments). Each
+# entry is {sig_id, gen_id: 1, type: limit, track: by_src, count: 1, seconds: 60}, those defaults
+# filled in. type limit keeps a rule alerting but bounds it to `count` alerts per tracked address per
+# `seconds`; the engine's stats counters (tcp.*) still count every event. The default bounds the TCP
+# stream-event rules that fire on EVERY packet once the engine has lost a flow's sequence state (the
+# capture dropped segments of one long, fast flow, or the reassembly memcap was reached): one SMB
+# backup flow raised ~1,400 alerts/s for hours on 2026-12-06 and backed up the lake writer. The
+# handshake, injection and wrong-thread events stay unbounded: they are rare and they matter.
+suricata_threshold_file: threshold.config
+suricata_thresholds:
+  - {sig_id: 2210020}   # ESTABLISHED packet out of window
+  - {sig_id: 2210021}   # ESTABLISHED retransmission packet before last ack
+  - {sig_id: 2210029}   # ESTABLISHED invalid ack
+  - {sig_id: 2210044}   # Packet with invalid timestamp
+  - {sig_id: 2210045}   # Packet with invalid ack
+  - {sig_id: 2210046}   # SHUTDOWN RST invalid ack
+  - {sig_id: 2210050}   # reassembly overlap with different data
+  - {sig_id: 2210051}   # Packet with broken ack
+  - {sig_id: 2210053}   # Packet is retransmission
+  - {sig_id: 2210056}   # bad window update
+  - {sig_id: 2210061}   # spurious retransmission

@@ -139,6 +139,26 @@ argument_specs:
         type: bool
         description: Reload.
         default: true
+      suricata_threshold_file:
+        type: str
+        description: The global thresholds file the role renders from suricata_thresholds (named by the main configuration).
+        default: threshold.config
+      suricata_thresholds:
+        type: list
+        elements: dict
+        description: 'Global thresholds, each {sig_id, gen_id: 1, type: limit|threshold|both, track: by_src|by_dst|by_rule|by_both, count: 1, seconds: 60}. The default bounds the per-packet TCP stream-event rules (invalid ack, out of window, retransmission) to one alert per source per minute; an empty list renders an empty file.'
+        default:
+        - sig_id: 2210020
+        - sig_id: 2210021
+        - sig_id: 2210029
+        - sig_id: 2210044
+        - sig_id: 2210045
+        - sig_id: 2210046
+        - sig_id: 2210050
+        - sig_id: 2210051
+        - sig_id: 2210053
+        - sig_id: 2210056
+        - sig_id: 2210061
       suricata_siem_agent_unit:
         type: str
         description: 'The SIEM agent''s systemd unit, restarted when the alert-only log''s localfile block is added (empty: the site restarts it).'

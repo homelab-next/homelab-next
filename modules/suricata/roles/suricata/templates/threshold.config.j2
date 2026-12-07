@@ -1,0 +1,7 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by Ansible (module suricata, suricata_thresholds); do not edit.
+# Global thresholds: type limit keeps a rule alerting, bounded to `count` alerts per tracked address per
+# `seconds`. The engine's stats counters (tcp.*) keep counting every event either way.
+{% for t in suricata_thresholds %}
+threshold gen_id {{ t.gen_id | default(1) | int }}, sig_id {{ t.sig_id | int }}, type {{ t.type | default('limit') }}, track {{ t.track | default('by_src') }}, count {{ t.count | default(1) | int }}, seconds {{ t.seconds | default(60) | int }}
+{% endfor %}

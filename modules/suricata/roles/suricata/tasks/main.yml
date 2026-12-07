@@ -8,6 +8,21 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: Validate the global thresholds
+  ansible.builtin.assert:
+    that:
+      - suricata_threshold_file is match(suricata_file_pattern)
+      - suricata_thresholds | map(attribute='sig_id') | map('int') | select('gt', 0) | list | length == suricata_thresholds | length
+      - suricata_thresholds | map(attribute='sig_id') | map('int') | unique | list | length == suricata_thresholds | length
+      - suricata_thresholds | map(attribute='type', default='limit') | reject('in', ['limit', 'threshold', 'both']) | list | length == 0
+      - suricata_thresholds | map(attribute='track', default='by_src') | reject('in', ['by_src', 'by_dst', 'by_rule', 'by_both']) | list | length == 0
+      - suricata_thresholds | map(attribute='count', default=1) | map('int') | select('lt', 1) | list | length == 0
+      - suricata_thresholds | map(attribute='seconds', default=60) | map('int') | select('lt', 1) | list | length == 0
+    fail_msg: >-
+      suricata: suricata_thresholds entries need a distinct positive sig_id, a type of limit, threshold or
+      both, a track of by_src, by_dst, by_rule or by_both, and a count and seconds of at least 1; the
+      threshold file is a plain file name
+
 - name: Preflight the capture interfaces and the guest list
   ansible.builtin.include_tasks: readiness.yml
 
@@ -120,12 +135,58 @@
         suricata_enroll_suricatasc_cli: "{{ suricata_suricatasc_cli }}"
         suricata_enroll_reload: "{{ (suricata_reload | bool) and (suricata_was_active.rc | default(1)) == 0 and suricata_conf is not changed }}"
 
+    # The global thresholds are loaded with the rules, so the gate below tests them, and a reload
+    # (not a restart) applies them to a running sensor. The previous file is kept for the rescue.
+    - name: Would the thresholds change
+      ansible.builtin.template:
+        src: threshold.config.j2
+        dest: "{{ suricata_config_dir }}/{{ suricata_threshold_file }}"
+        mode: "0644"
+      check_mode: true
+      register: suricata_threshold_would
+
+    - name: Keep the previous thresholds to restore if the gate fails (only when they are about to change)
+      ansible.builtin.copy:
+        src: "{{ suricata_config_dir }}/{{ suricata_threshold_file }}"
+        dest: "{{ suricata_config_dir }}/{{ suricata_threshold_file }}.hnx-prev"
+        remote_src: true
+        mode: "0644"
+      when: suricata_threshold_would is changed and not ansible_check_mode
+      failed_when: false
+
+    - name: Render the thresholds
+      ansible.builtin.template:
+        src: threshold.config.j2
+        dest: "{{ suricata_config_dir }}/{{ suricata_threshold_file }}"
+        mode: "0644"
+      register: suricata_threshold
+
+    - name: Mark a threshold reload as pending (removed only by a successful reload)
+      ansible.builtin.copy:
+        dest: "{{ suricata_config_dir }}/.{{ suricata_threshold_file }}.hnx-reload-pending"
+        content: "the live thresholds changed; reload-rules has not succeeded since\n"
+        mode: "0644"
+      when: suricata_threshold is changed
+
     - name: The deploy gate, a full load of the live configuration and ruleset (suricata -T)
       ansible.builtin.command:
         argv: ["{{ suricata_cli }}", -T, -c, "{{ suricata_config_dir }}/{{ suricata_config_file }}"]
       changed_when: false
       check_mode: false
   rescue:
+    - name: Restore the previous thresholds
+      ansible.builtin.copy:
+        src: "{{ suricata_config_dir }}/{{ suricata_threshold_file }}.hnx-prev"
+        dest: "{{ suricata_config_dir }}/{{ suricata_threshold_file }}"
+        remote_src: true
+        mode: "0644"
+      when: suricata_threshold is defined and suricata_threshold is changed
+      failed_when: false
+    - name: Clear the threshold reload marker (the previous thresholds are live again)
+      ansible.builtin.file:
+        path: "{{ suricata_config_dir }}/.{{ suricata_threshold_file }}.hnx-reload-pending"
+        state: absent
+      when: suricata_threshold is defined and suricata_threshold is changed
     - name: Restore the previous configuration
       ansible.builtin.copy:
         src: "{{ suricata_config_dir }}/{{ suricata_config_file }}.hnx-prev"
@@ -160,3 +221,31 @@
         name: suricata.service
         state: restarted
       when: suricata_conf is changed and (suricata_was_active.rc | default(1)) == 0
+
+# Changed thresholds alone are applied with a rule reload (no capture gap). A start or restart above
+# already loaded them. The marker makes a failed or skipped reload retry on the next run.
+- name: Look for a threshold reload still pending
+  ansible.builtin.stat:
+    path: "{{ suricata_config_dir }}/.{{ suricata_threshold_file }}.hnx-reload-pending"
+  register: suricata_threshold_pending
+
+- name: Apply the thresholds to the running sensor
+  when: suricata_threshold_pending.stat.exists
+  block:
+    - name: Reload the rules, which re-reads the thresholds
+      ansible.builtin.command:
+        argv: ["{{ suricata_suricatasc_cli }}", -c, reload-rules]
+      changed_when: true
+      when:
+        - suricata_service_manage | bool
+        - suricata_reload | bool
+        - (suricata_was_active.rc | default(1)) == 0
+        - suricata_conf is not changed
+    - name: Clear the pending threshold reload
+      ansible.builtin.file:
+        path: "{{ suricata_config_dir }}/.{{ suricata_threshold_file }}.hnx-reload-pending"
+        state: absent
+      when: >-
+        (suricata_service_manage | bool)
+        and ((suricata_conf is changed) or ((suricata_was_active.rc | default(1)) != 0)
+             or (suricata_reload | bool))
