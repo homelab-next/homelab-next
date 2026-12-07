@@ -96,6 +96,12 @@ class Question:
         """The label whose misses are the headline metric."""
         return str(self.headline["positive_label"])
 
+    @property
+    def public_benchmark(self) -> dict | None:
+        """The public-benchmark tier of the eval set, if the question has one."""
+        pb = self.eval_set.get("public_benchmark")
+        return dict(pb) if isinstance(pb, dict) else None
+
     def criteria(self) -> dict[str, str]:
         return {lb.id: lb.definition for lb in self.labels}
 
@@ -167,31 +173,82 @@ def _check_headline(v: Any, labels: tuple[Label, ...], p: list[str]) -> None:
         p.append("headline.positive_label: must be one of the labels")
 
 
-def _check_eval_set(v: Any, p: list[str]) -> None:
+def _check_eval_set(v: Any, labels: tuple[Label, ...], p: list[str]) -> None:
     if not isinstance(v, dict) or not isinstance(v.get("gold"), str):
         p.append("eval_set: required {gold, fixture?}; gold is relative to HNX_DECIDE_DATA")
         return
-    if set(v) - {"gold", "fixture"}:
-        p.append(f"eval_set: unknown keys {sorted(set(v) - {'gold', 'fixture'})}")
+    if set(v) - {"gold", "fixture", "public_benchmark"}:
+        p.append(
+            f"eval_set: unknown keys {sorted(set(v) - {'gold', 'fixture', 'public_benchmark'})}"
+        )
     gold = v["gold"]
-    if gold.startswith("/") or ".." in Path(gold).parts or not gold.endswith(".jsonl"):
+    if not _private_jsonl(gold):
         p.append("eval_set.gold: a relative .jsonl path inside the private data directory")
     fx = v.get("fixture")
     if fx is not None and (not isinstance(fx, str) or not fx.endswith(".jsonl")):
         p.append("eval_set.fixture: a repository path to a synthetic .jsonl")
+    if "public_benchmark" in v:
+        _check_public_benchmark(v["public_benchmark"], labels, p)
 
 
-def _check_pass_bar(v: Any, p: list[str]) -> None:
+def _private_jsonl(path: Any) -> bool:
+    return (
+        isinstance(path, str)
+        and not path.startswith("/")
+        and ".." not in Path(path).parts
+        and path.endswith(".jsonl")
+    )
+
+
+_BENCH_KEYS = {"data", "dataset", "url", "licence", "citation", "holdout", "pass_bar"}
+
+
+def _check_public_benchmark(v: Any, labels: tuple[Label, ...], p: list[str]) -> None:
+    """The public-benchmark tier (ADR-0055 decision 11): a held-out split of a public dataset,
+    graded on that dataset's own labels, with its licence and citation on record.  It measures;
+    it never stands in for the lab-real gold set a question needs to go live."""
+    where = "eval_set.public_benchmark"
+    if not isinstance(v, dict):
+        p.append(f"{where}: a mapping {sorted(_BENCH_KEYS)}")
+        return
+    if set(v) - _BENCH_KEYS:
+        p.append(f"{where}: unknown keys {sorted(set(v) - _BENCH_KEYS)}")
+    for k in ("dataset", "url", "licence", "citation", "holdout"):
+        if not isinstance(v.get(k), str) or not v[k].strip():
+            p.append(f"{where}.{k}: required (a public benchmark records its source and split)")
+    if not _private_jsonl(v.get("data")):
+        p.append(f"{where}.data: a relative .jsonl path inside the private data directory")
+    if "pass_bar" not in v:
+        p.append(f"{where}.pass_bar: required (the bar on the public held-out split)")
+    else:
+        _check_pass_bar(v["pass_bar"], labels, p, where=f"{where}.pass_bar")
+
+
+def _check_pass_bar(
+    v: Any, labels: tuple[Label, ...], p: list[str], where: str = "pass_bar"
+) -> None:
     keys = {"headline_max", "macro_f1_min", "latency_p95_ms", "min_gold_items", "max_error_rate"}
-    if not isinstance(v, dict) or not keys <= set(v) or set(v) - keys:
-        p.append(f"pass_bar: exactly {sorted(keys)}")
+    optional = {"label_recall_min"}
+    if not isinstance(v, dict) or not keys <= set(v) or set(v) - keys - optional:
+        p.append(f"{where}: exactly {sorted(keys)}, optionally {sorted(optional)}")
         return
     for k in ("headline_max", "macro_f1_min", "max_error_rate"):
         if not _num(v[k]) or not 0.0 <= v[k] <= 1.0:
-            p.append(f"pass_bar.{k}: a number in [0, 1]")
+            p.append(f"{where}.{k}: a number in [0, 1]")
     for k in ("latency_p95_ms", "min_gold_items"):
         if not isinstance(v[k], int) or isinstance(v[k], bool) or v[k] <= 0:
-            p.append(f"pass_bar.{k}: positive integer")
+            p.append(f"{where}.{k}: positive integer")
+    lrm = v.get("label_recall_min")
+    if lrm is not None:
+        ids = {lb.id for lb in labels}
+        if not isinstance(lrm, dict) or not lrm:
+            p.append(f"{where}.label_recall_min: a mapping label -> minimum recall")
+        else:
+            for lb, r in lrm.items():
+                if lb not in ids:
+                    p.append(f"{where}.label_recall_min: {lb!r} is not a label")
+                if not _num(r) or not 0.0 <= r <= 1.0:
+                    p.append(f"{where}.label_recall_min.{lb}: a number in [0, 1]")
 
 
 def _check_sources(v: Any, p: list[str]) -> tuple[dict, ...]:
@@ -263,8 +320,8 @@ def parse_question(doc: Any, where: str = "<doc>") -> Question:
     mc = doc.get("min_confidence")
     if not _num(mc) or not 0.0 <= mc <= 1.0:
         p.append("min_confidence: a number in [0, 1]")
-    _check_eval_set(doc.get("eval_set"), p)
-    _check_pass_bar(doc.get("pass_bar"), p)
+    _check_eval_set(doc.get("eval_set"), labels, p)
+    _check_pass_bar(doc.get("pass_bar"), labels, p)
     sources = _check_sources(doc.get("training_sources"), p)
     if doc.get("status") in ("live", "eval") and not sources:
         p.append("training_sources: an eval or live question records where its data came from")

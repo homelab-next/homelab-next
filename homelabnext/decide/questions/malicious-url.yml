@@ -47,7 +47,9 @@ training_sources:
     url: https://feodotracker.abuse.ch/
     licence: CC0 (abuse.ch terms of use, section 3.4)
     use: "yes"
-    notes: malicious positives (C2 IPs and domains)
+    notes: >-
+      poor fit: the tracker now publishes C2 IP addresses only (no domains or URLs), so it gives
+      this question no URL-shaped positives; kept listed for the IP-reputation case only
   - kind: public
     name: UCI Phishing Websites
     url: https://archive.ics.uci.edu/ml/datasets/phishing+websites
