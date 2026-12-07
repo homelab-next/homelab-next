@@ -42,6 +42,7 @@ which is a new pin, never a silent change.
 |---|---|---|
 | `/opt/hnx/orchestration/releases/<sha16>/controller`, `current`, `bin/controller` | the pinned binary and the links the unit runs | root, 0755 |
 | `/etc/hnx/orchestration/controller.yaml` | the configuration, from the variables below | root:service group, 0640 |
+| `/etc/hnx/orchestration/controller.check.yaml` | the same configuration without the events credential path: what `controller check` judges before `controller.yaml` is written | root:service group, 0640 |
 | `/etc/hnx/orchestration/api-tokens.yaml` | each caller's **sha256 digest**, never a token | root:service group, 0640 |
 | `/etc/hnx/orchestration/profiles/*.yaml` | the site's profile files (`orchestration_profiles_src`) plus, while the runner is the smoke session, the health check's one agent | root:service group, 0640 |
 | `/etc/hnx/orchestration/homes/<backend>/` | the runner home of each backend; with a gateway, a `config.yaml` naming the gateway's URL and the backend's role alias, and the gateway key | root:service group, 0750 / 0640 |
@@ -53,7 +54,10 @@ A changed binary, unit, configuration, home, catalog or events token **restarts*
 (it cancels its own running sessions on SIGTERM); a changed token file is **SIGHUP** (`systemctl
 reload`, no restart); a changed profile set is `POST /admin/reload-profiles`. A converged host
 restarts nothing (second run `changed=0`). Before any of it, the role runs the controller's own
-`controller check` as the service user.
+`controller check` as the service user, on `controller.check.yaml`; `controller.yaml` is written only
+once the check accepts it, so a refused configuration never replaces the one the running controller
+restarts on. The check copy names no events credential: `/run/credentials/<unit>/` exists only inside
+the running unit, whose `ExecStartPre` checks it there (LL-658).
 
 ## Settings (the overlay's `group_vars`)
 
