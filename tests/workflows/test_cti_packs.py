@@ -34,9 +34,30 @@ OLD_TIMERS = {
 }
 
 
+# the jobs this lab added, which replace no old timer (their old-timer field is None)
+NEW_JOBS = {"research-library"}
+
+
 def test_every_old_timer_maps_to_exactly_one_rule():
     assert len(OLD_TIMERS) == 23
-    assert {t[5] for t in cs.TIMERS} == OLD_TIMERS and len(cs.TIMERS) == 23
+    old = [t[5] for t in cs.TIMERS if t[5] is not None]
+    assert set(old) == OLD_TIMERS and len(old) == 23
+    assert cs.NEW_JOBS == NEW_JOBS == {t[0] for t in cs.TIMERS if t[5] is None}
+    assert len(cs.TIMERS) == 23 + len(NEW_JOBS)
+
+
+def test_a_new_job_says_it_replaces_no_timer():
+    (t,) = [t for t in cs.TIMERS if t[0] == "research-library"]
+    assert "Replaces no old timer" in cs.render_pack(t)
+    assert "replaces no old timer" in cs.render_rules()
+
+
+def test_the_research_library_job_stays_out_of_the_rotation_window():
+    # the rotation slots (11:40-14:22 UTC, up to 2 h 15 min each) share the research service
+    (t,) = [t for t in cs.TIMERS if t[0] == "research-library"]
+    _minute, hours = t[1].split()[:2]
+    for h in map(int, hours.split(",")):
+        assert not (11 <= h <= 16), t[1]
 
 
 @pytest.mark.parametrize("lane", cs.LANES)
@@ -77,7 +98,9 @@ def test_each_schedule_pack_validates_pins_and_fires_one_keyed_job():
             assert not res.problems, (doc["pack"], res.problems)
 
 
-def test_the_site_binding_adds_23_utc_shadow_rules_and_leaves_the_committed_one_alone(tmp_path):
+def test_the_site_binding_adds_one_utc_shadow_rule_per_entry_and_leaves_the_committed_one_alone(
+    tmp_path,
+):
     binding = tmp_path / "binding.yml"
     binding.write_text(cs.binding_text())
     doc = load_doc(binding)
@@ -89,7 +112,7 @@ def test_the_site_binding_adds_23_utc_shadow_rules_and_leaves_the_committed_one_
         assert r["mode"] == "shadow" and "promotion" not in r
         assert r["schedule"] == {"id": cs.schedule_id(t[0]), "cron": t[1]}
         assert r["coalesce"] == {"key": "$event.data.schedule", "window_s": t[4]}
-    assert len(set(ids)) == 23
+    assert len(set(ids)) == len(cs.TIMERS)
     # every pre-existing rule is still there, and the committed binding names none of ours: a rendered
     # rule adds files the product-name baseline refuses (docs: "The CTI packs")
     committed = {r["pack"] for r in load_doc(cs.BINDING)["rules"]}
@@ -256,10 +279,11 @@ EXPECTED_RULES = [
     ("C21", "0 4 1 * *", "cti-podcast-semiannual"),
     ("C22", "0 6 1 * *", "cti-podcast-yearly"),
     ("C23", "0 5 1 1,7 *", "cti-country-landscape"),
+    ("C24", "45 3,9,17,21 * * *", "cti-research-library"),
 ]
 
 
-def test_the_23_rules_match_the_literal_expectations(tmp_path):
+def test_the_rules_match_the_literal_expectations(tmp_path):
     binding = tmp_path / "b.yml"
     binding.write_text(cs.binding_text())
     ours = [r for r in load_doc(binding)["rules"] if r["pack"].startswith(cs.PREFIX)]
