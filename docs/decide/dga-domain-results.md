@@ -1,6 +1,6 @@
 ---
-summary: dga-domain v1 public benchmarks - easy held-out family passed, word-list DGA and hex names failed; CMP contention measured.
-summary_of: outline:sha256:a38244d729237ad2
+summary: dga-domain public benchmarks - v1 and v2 adapters vs zero-shot; unseen word-list DGA stays the gap; CMP contention measured.
+summary_of: outline:sha256:2432bccbe8d47925
 ---
 # dga-domain: public-benchmark results
 
@@ -148,12 +148,81 @@ Before trying again, measure at the real call rate (a resolver's new-domain rate
 at all. A CUDA end-to-end eval was not run, because the stop rule came first. The llama.cpp path's
 answers equal transformers' on CPU (see above), and the CUDA latency is in the table.
 
+## Adapter v2 (2026-12-07): fixes hex names, not unseen word-list DGA
+
+**Training data.** v1's train and val sets, plus two additions:
+
+- Word-list DGA: 4,000 suppobox and 4,000 gozi names, generated for 2021-2025 dates. Any name that
+  also appears in either test set was dropped (523 names).
+- Hash-style benign hostnames: 700 for each of 12 shapes on service domains the hard test does not
+  use (Cloud Run, App Engine, Firebase, Netlify previews, Vercel, Heroku, Azure Blob, Pages,
+  Lambda function URLs, Supabase, CDN77, Shopify). These come from a different generator and
+  different shapes, so the hard test does not grade the model on its own generator.
+
+The new rows were oversampled three times. Held out of train and val entirely: goz, nymaim2, and
+all 12 hard-test benign shapes. Training ran 1,000 steps to the best checkpoint (early stop at
+1,800), 10 minutes on the 5090. Basalt was down 06:45-06:56Z and the gateway logged main-reasoner-4
+status 200 again at 06:57Z. Batch-1 latency on the 5090: p50 46 ms, p95 60 ms.
+
+**Held-out goz test** (16,821 names; v1 numbers in brackets):
+
+| group | recall |
+|---|---|
+| dga / goz (held out) | 1.000 (1.000) |
+| legit / DDS | 0.990 (0.9998) |
+| legit / OpenDNS random | 0.972 (0.999) |
+| legit / OpenDNS top | 0.991 (1.000) |
+| overall legit (false-positive rate) | 0.9885, so 1.15 % FP (0.03 %) |
+| macro-F1 | 0.993 (0.9998) |
+
+The verdict is **pass**: recall 1.0, false positives under 2 %. The cost of word-list training
+shows here. False positives rose to 109 names, mostly concatenated English words on `.net` and
+`.com` (`guesshermuff.net`, `commonshare.net`, `numberreference.com`), which is the shape of a
+suppobox name.
+
+**Hard test** (9,000 names):
+
+| group | v2 | v1 |
+|---|---|---|
+| dga / suppobox (trained family, unseen dates) | 0.985 | 0.000 |
+| dga / gozi (trained family, unseen dates) | 0.978 | 0.041 |
+| dga / **nymaim2 (held out)** | **0.084** | 0.000 |
+| legit / each of the 12 hex/CDN shapes (all held out) | 1.000 | 0.000-1.000 (App Service, Front Door 0.00; safeframe 0.28; R2 0.46) |
+| overall dga recall / legit recall | 0.682 / 1.000 | 0.014 / 0.700 |
+| macro-F1 | 0.785 | 0.202 |
+
+The verdict is **fail**: the miss rate is 0.30 against a 0.05 bar.
+
+**Same 600-item hard subsample** (from the sections above):
+
+| candidate | dga recall | legit recall | macro-F1 |
+|---|---|---|---|
+| v2 | 0.687 | 1.000 | 0.839 |
+| v1 | 0.020 | 0.723 | 0.283 |
+| Qwen4 zero-shot | 0.562 | 1.000 | 0.770 |
+| Clef zero-shot | 0.327 | 0.990 | 0.616 |
+
+What v2 shows:
+
+- Hash-labelled benign names generalise. Shapes the model never saw (App Service, Front Door, R2,
+  safeframe) went from mostly flagged to 100 % correct. The model learned that a hash under a
+  known service domain is not a DGA.
+- An unseen word-list family does not generalise. Most nymaim2 names (`smoke-prisoners.eu`,
+  `yieldminutes.la`, `saints-hotel.ps`) are two dictionary words on a ccTLD, and a single name
+  carries almost no signal that it was generated. Trained families are caught because the model
+  memorises their word lists. A name-only classifier cannot be expected to catch word-list DGA
+  it has never seen. That needs context the question's input does not carry: NXDOMAIN bursts,
+  many names from one host, registration age.
+- v2 beats both zero-shot roles on the hard subsample and passes the goz test, but it does not
+  clear the bar on both tests. The question stays **draft**.
+
 ## Next
 
 1. Lab gold set: about 300 resolver names from the lab resolver, stratified toward odd-looking
    benign names, operator-checked; then `hnx decide questions eval dga-domain` on gold.
-2. dga-domain-v2: train with word-list families and hash-labelled benign shapes, and hold out one
-   of each for test (see above). Re-run both public tests.
+2. Scope: decide whether the question should promise word-list DGA at all from one name. A
+   context-carrying input (names per host, NXDOMAIN rate, first-seen age) would be a new version
+   of the question, not a better adapter.
 3. Serving: decide placement given the contention numbers above (a rate-limited caller on the
    shared card, or a card or host with idle compute), then repeat the contention test at the real
    call rate.

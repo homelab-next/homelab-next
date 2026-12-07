@@ -99,4 +99,8 @@ notes: >-
   candidate (no training, measured as a baseline). Results and the dated runs are in
   docs/decide/dga-domain-results.md. 2026-12-07: adapter v1 passes the held-out goz family but fails
   a harder public test (word-list DGA recall 0.014, hash-labelled cloud names flagged 30 %), and a
-  busy classifier halves Qwen4 decode on a shared CMP card; v2 training and placement are owed.
+  busy classifier halves Qwen4 decode on a shared CMP card. Adapter v2 (word-list DGA and hash-style
+  benign shapes added, nymaim2 and every hard-test shape held out) passes the goz test (FP 1.15 %)
+  and gets every held-out hex/CDN shape right, but catches 8.4 % of the held-out nymaim2 family, so
+  it fails the hard test and the question stays draft. From one name alone, unseen word-list DGA is
+  not separable; a context-carrying input would be a new version.
