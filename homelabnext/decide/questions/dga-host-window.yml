@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+# Decision question (ADR-0055), draft: is this host running a domain-generation algorithm, judged from
+# one window of its DNS queries? The context-carrying successor of dga-domain (one name alone does not
+# separate an unseen word-list DGA: docs/decide/dga-domain-results.md). The state is computed by
+# homelabnext/decide/dns_window.py; results: docs/decide/dga-host-window-results.md.
+id: dga-host-window
+version: 1
+status: draft
+summary: Over this window of one host's DNS queries, is the host querying names from a malware domain-generation algorithm?
+serving: clef
+model_role: "mdl:fast-classifier"
+fallback_role: "mdl:main-reasoner"
+answer_type: choice
+instructions: >-
+  This is one host's DNS activity over a time window. Is the host querying domains produced by a
+  malware domain-generation algorithm (DGA)? A DGA client asks for many registered domains the
+  network has never seen before, and nearly all of them do not exist (NXDOMAIN), in a burst; the
+  names may be random letters or pairs of dictionary words. Counts: new_nx_registered_domains
+  (new to the network AND NXDOMAIN) is the strongest sign; blocked ad/telemetry names, dead old
+  links, CDN hash names under a known provider and single-label browser probes are normal.
+labels:
+  - id: dga
+    definition: >-
+      the window holds a burst of names from a domain-generation algorithm: several registered
+      domains new to the network, nearly all NXDOMAIN, with no meaning, brand or wording a person
+      chose (random letters, or dictionary words glued together on an arbitrary TLD)
+  - id: legit
+    definition: >-
+      ordinary activity: names people or services chose (brands, CDN and cloud hostnames, telemetry,
+      updates), even when some fail (blocked trackers, dead links, typos, browser probes)
+input:
+  state: object
+  description: >-
+    one host and one window, from dns_window.window_state: host, window_s, queries, distinct_names,
+    distinct_registered_domains, nxdomain_rate (of queries), nx_registered_domains (no name under the
+    registered domain resolved), new_registered_domains and new_nx_registered_domains (against the
+    registered domains any lab host queried before the window; null without a baseline),
+    newly_registered_domains (matches in a newly-registered-domain feed, cti.nrd; null without one),
+    mean_label_entropy, tld_mix (top 8 TLDs by registered domains), single_label_nx, excluded
+    (internal, reverse, mDNS and single-label query counts) and sample (up to 40 {name, nx, new},
+    new-and-NXDOMAIN first). Reverse lookups, .local and the lab's own zones are never counted.
+  max_tokens: 2048
+fail_direction: open
+headline: {metric: miss-rate, positive_label: dga}
+min_confidence: 0.8
+eval_set:
+  gold: dga-host-window/gold.jsonl
+  fixture: evals/decide-questions/dga-host-window.fixture.jsonl
+  public_benchmark:
+    data: dga/ctx/ctx_test.jsonl
+    dataset: >-
+      lab network-sensor DNS log client windows (24 h) with DGA bursts mixed in: goz from Data Driven Security
+      legit-dga_domains.csv (2014) and nymaim2 generated from the published algorithm and word list
+      (github.com/baderj/domain_generation_algorithms); benign stress names from the same csv and
+      the OpenDNS public-domain lists
+    url: https://datadrivensecurity.info/blog/data/2014/10/legit-dga_domains.csv.zip
+    licence: >-
+      CC BY-SA 4.0 (Data Driven Security); OpenDNS lists public domain; baderj word lists GPL-2.0 (only
+      the algorithm's output is used); the lab background is private (not redistributed)
+    citation: >-
+      Jacobs, J. and Rudis, B., "legit-dga_domains.csv", Data Driven Security, October 2014;
+      OpenDNS public-domain-lists, https://github.com/opendns/public-domain-lists; J. Bader,
+      domain_generation_algorithms, commit 99092c75
+    holdout: >-
+      the goz and nymaim2 families are test-only (dev uses cryptolocker, newgoz, suppobox, gozi); the
+      lab hours are split in time (first 8 h baseline only, next 8 h dev, last 8 h test) and the benign
+      stress pools by registered domain, so no window, hour or benign name crosses dev and test
+    pass_bar:
+      headline_max: 0.05
+      label_recall_min: {legit: 0.99}
+      macro_f1_min: 0.95
+      latency_p95_ms: 2000
+      min_gold_items: 500
+      max_error_rate: 0.01
+pass_bar:
+  headline_max: 0.05
+  label_recall_min: {legit: 0.995}
+  macro_f1_min: 0.90
+  latency_p95_ms: 2000
+  min_gold_items: 200
+  max_error_rate: 0.01
+training_sources:
+  - kind: lab-real
+    name: the network sensor DNS log (soc.raw_archive, the mirror sensor dns.log location; soc.dns_activity once populated)
+    notes: >-
+      per-host attribution is the query's client address (id.orig_h). Hosts behind a VLAN gateway's
+      DNS forwarder and the resolver's own upstream queries are not
+      per-host and are left out of the windows; the gold set comes from here
+  - kind: public
+    name: Data Driven Security legit-dga_domains.csv (2014)
+    url: https://datadrivensecurity.info/blog/data/2014/10/legit-dga_domains.csv.zip
+    licence: CC BY-SA 4.0
+    use: "yes"
+    notes: DGA families goz (test), cryptolocker and newgoz (dev); legit names for the benign stress groups
+  - kind: public
+    name: OpenDNS public-domain-lists (top 10k and random 10k)
+    url: https://github.com/opendns/public-domain-lists
+    licence: public domain
+    use: "yes"
+  - kind: public
+    name: baderj domain_generation_algorithms word lists (suppobox, gozi, nymaim2)
+    url: https://github.com/baderj/domain_generation_algorithms
+    licence: GPL-2.0
+    use: research-only
+    notes: >-
+      the algorithms are re-implemented and only their output names are used; no GPL code is copied
+      into the repository
+notes: >-
+  Fail direction: a detection, so an error is a miss. The public bar is per window, not per name, and
+  latency is per window (one call covers an hour of a host), hence 2 s. Results: docs/decide/
+  dga-host-window-results.md.
