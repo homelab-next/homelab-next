@@ -90,6 +90,7 @@ homelabnext = [
   "generators/templates/*.tmpl",
   "decide/examples/*.yml",
   "decide/safety_specs/*.yml",
+  "decide/questions/*.yml",
   "golden/examples/*.yml",
   "golden/examples/codemode/*.yml",
   "agent/*.yml",

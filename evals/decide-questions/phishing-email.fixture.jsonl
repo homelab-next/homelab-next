@@ -1,0 +1,3 @@
+{"id": "pe-fx-01", "state": {"from": "IT Service Desk <helpdesk@example.net>", "subject": "Password expires today", "urls": ["https://login-example.net.example.org/reset"], "body": "Your mailbox password expires in 2 hours. Sign in at the link to keep access."}, "gold": "phishing"}
+{"id": "pe-fx-02", "state": {"from": "Deals Weekly <offers@example.com>", "subject": "50% off garden tools", "urls": ["https://shop.example.com/garden"], "body": "This week only: half price on all garden tools. Unsubscribe at any time."}, "gold": "spam"}
+{"id": "pe-fx-03", "state": {"from": "Build bot <ci@example.internal>", "subject": "Nightly build passed", "urls": [], "body": "All 412 tests passed on the nightly build."}, "gold": "benign"}

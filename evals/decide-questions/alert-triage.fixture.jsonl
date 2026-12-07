@@ -1,0 +1,3 @@
+{"id": "at-fx-01", "state": {"rule": "R-1001 successful login after many failures", "level": 12, "source": "hv-01", "event": "40 failed logins for admin from an external address, then one success", "recent_same_rule": 1}, "gold": "escalate"}
+{"id": "at-fx-02", "state": {"rule": "R-2002 port scan detected", "level": 6, "source": "sensor-01", "event": "scan from the lab's own vulnerability scanner during its scheduled window", "recent_same_rule": 30}, "gold": "benign"}
+{"id": "at-fx-03", "state": {"rule": "R-3003 new service installed", "level": 8, "source": "ws-02", "event": "service 'updater' installed by a local account", "recent_same_rule": 0}, "gold": "needs_context"}
