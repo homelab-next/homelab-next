@@ -1,0 +1,4 @@
+---
+group: Added
+---
+Decision question `dga-host-window` (draft): the context-carrying successor of `dga-domain`, asked about one host's DNS queries over a window instead of one name. `homelabnext/decide/dns_window.py` builds its state (volume, NXDOMAIN rate, registered domains new to the lab and NXDOMAIN, TLD mix, a ranked sample; reverse, mDNS, search-suffix, single-label and internal names kept out of the counts) and the non-LLM baseline score. Public eval on real lab Zeek windows with held-out goz and nymaim2 bursts: a count threshold catches every burst of 25+ names from either family with no false positive; Qwen4 zero-shot also catches about half of 3-5 name bursts, still with no false positive; neither passes, and no LoRA is trained yet ([docs/decide/dga-host-window-results.md](docs/decide/dga-host-window-results.md)).
