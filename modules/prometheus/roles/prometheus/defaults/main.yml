@@ -157,6 +157,37 @@ prometheus_inference_metric_prefix: ""
 prometheus_alert_gateway_role_window: 6h
 prometheus_alert_gateway_role_min_failures: 5
 prometheus_alert_gateway_role_for: 15m
+# Gateway backend probes (README "Gateway backend probes"), off by default; needs prometheus_probes_enabled
+# (the blackbox exporter). The target list is every LOCAL deployment of every model role, read from the
+# configuration the generator renders from the site's gateway spec (the same spec and command the gateway
+# role uses), so a backend added to the spec is probed at the next deploy of this role. Each one's
+# base_url + prometheus_gateway_backend_probe_path is asked directly, from this guest, without a key:
+# GatewayBackendDown pages when one does not answer 200 for prometheus_alert_gateway_backend_down_for, or
+# answers "loading" (a 503, or a 200 whose body says loading) for prometheus_alert_gateway_backend_loading_for.
+# It exists because least-in-flight routing gives a dead backend no traffic, not errors: on 2026-12-07 one
+# of four main-reasoner backends was dead for 49 min and the role as a whole never failed a call.
+prometheus_gateway_backend_probes: false
+# the site's gateway spec and its checkout (the gateway role's gateway_spec and gateway_spec_root)
+prometheus_gateway_spec: ""
+prometheus_gateway_spec_root: ""
+prometheus_gateway_backend_probe_path: /health
+prometheus_gateway_backend_probe_interval: 60s
+prometheus_gateway_backend_probe_timeout: 10s
+# deployment ids never probed (a backend that answers no health path); cloud deployments are never probed
+prometheus_gateway_backend_exclude: []
+prometheus_alert_gateway_backend_down_for: 5m
+prometheus_alert_gateway_backend_loading_for: 10m
+# GatewayBackendUnprobed: a deployment the running gateway counts that no probe covers (a spec changed
+# and this role was not redeployed)
+prometheus_alert_gateway_backend_unprobed_for: 30m
+# A planned drain: a file <deployment>.yml in the drain directory (README) silences that deployment's
+# backend alerts; GatewayBackendDrainedTooLong warns when a drain is still there after this long.
+prometheus_alert_gateway_backend_drain_max: 24h
+# GatewayBackendFailing (always rendered, traffic only): a deployment with at least min failed attempts
+# and none answered over the window, while its probe (if any) passes: it answers health but not calls.
+prometheus_alert_gateway_backend_failing_window: 30m
+prometheus_alert_gateway_backend_failing_min: 5
+prometheus_alert_gateway_backend_failing_for: 10m
 prometheus_alert_gpu_power_for: 5m
 prometheus_alert_pool_used_percent: 85
 prometheus_alert_board_event_window: 30m

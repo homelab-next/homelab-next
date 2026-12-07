@@ -23,11 +23,22 @@ prometheus_llm_rule_names: [LlmProbeFailed, LlmProbeSlow]
 # the model-server throughput rule (always rendered: it reads the llama.cpp servers' own metrics, no probe needed)
 prometheus_llm_throughput_rule_names: [LlmDecodeCollapsed]
 # the gateway's per-role call outcomes (always rendered: without the gateway's counters it never fires)
-prometheus_gateway_rule_names: [GatewayRoleAllFailing]
+prometheus_gateway_rule_names: [GatewayRoleAllFailing, GatewayBackendFailing]
+# the per-deployment probe rules (only with prometheus_gateway_backend_probes)
+prometheus_gateway_backend_rule_names: [GatewayBackendDown, GatewayBackendUnprobed, GatewayBackendDrainedTooLong]
+# where the generated backend target list goes (generated dir) and the drain directory under config/
+# (the operator's: the role creates it and never removes a file in it)
+prometheus_gateway_backend_targets_file: gateway_backend_targets.yml
+prometheus_gateway_drain_dir: drain
+# a body that says the model is still loading (Basalt: "loading": true on /health, a status value
+# "loading" on /v1/models; llama.cpp answers 503 instead): the probe fails, and the rule waits longer
+prometheus_gateway_backend_loading_regexps: ['"loading"\s*:\s*true', '"value"\s*:\s*"loading"']
+prometheus_gateway_deployment_pattern: '^[a-z0-9][a-z0-9-]{0,62}\Z'
 prometheus_rule_names: >-
   {{ prometheus_base_rule_names + prometheus_hardware_rule_names + prometheus_gateway_rule_names
      + (prometheus_llm_throughput_rule_names if prometheus_inference_metric_prefix | length > 0 else [])
      + (['ProbeDown'] if prometheus_probes_enabled | bool else [])
+     + (prometheus_gateway_backend_rule_names if prometheus_gateway_backend_probes | bool else [])
      + (prometheus_snmp_rule_names if prometheus_snmp_enabled | bool else [])
      + (prometheus_llm_rule_names if prometheus_llm_probes_on | bool else []) }}
 prometheus_llm_probes_on: "{{ prometheus_probes_enabled | bool and prometheus_llm_probe_roles | length > 0 }}"

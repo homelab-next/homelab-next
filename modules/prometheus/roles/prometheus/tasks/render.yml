@@ -94,6 +94,23 @@
   when: prometheus_probes_enabled | bool
   register: prometheus_probes_written
 
+# the gateway backend target list (rendered from the gateway spec in generate.yml), only while those
+# probes are on; the job reads it through file_sd, so a changed list needs no reload
+- name: Install the gateway backend probe target list
+  ansible.builtin.copy:
+    dest: "{{ prometheus_data_root }}/config/{{ prometheus_generated_dir }}/{{ prometheus_gateway_backend_targets_file }}"
+    content: "{{ prometheus_gw_targets_text }}"
+    owner: "{{ prometheus_owner }}"
+    group: "{{ prometheus_gid | int }}"
+    mode: "0640"
+  when: prometheus_gateway_backend_probes | bool
+
+- name: Remove the gateway backend probe target list when those probes are off
+  ansible.builtin.file:
+    path: "{{ prometheus_data_root }}/config/{{ prometheus_generated_dir }}/{{ prometheus_gateway_backend_targets_file }}"
+    state: absent
+  when: not (prometheus_gateway_backend_probes | bool)
+
 - name: Remove the probe target list when probes are off
   ansible.builtin.file:
     path: "{{ prometheus_data_root }}/config/{{ prometheus_generated_dir }}/probe_targets.yml"

@@ -116,6 +116,24 @@
         [prometheus_alert_gateway_role_window, prometheus_alert_gateway_role_for]
         | reject('match', prometheus_duration_pattern) | list | length == 0
       - prometheus_alert_gateway_role_min_failures | int >= 1
+      # gateway backend probes: only beside the blackbox exporter, from an absolute spec path
+      - prometheus_gateway_backend_probes is boolean
+      - not (prometheus_gateway_backend_probes | bool) or prometheus_probes_enabled | bool
+      - not (prometheus_gateway_backend_probes | bool) or (prometheus_gateway_spec is string and prometheus_gateway_spec is match(prometheus_path_pattern))
+      - prometheus_gateway_spec_root == '' or prometheus_gateway_spec_root is match(prometheus_path_pattern)
+      - prometheus_gateway_backend_probe_path is match('^/[A-Za-z0-9_./-]{0,127}\Z')
+      - prometheus_gateway_backend_probe_interval is match(prometheus_interval_pattern)
+      - prometheus_gateway_backend_probe_timeout is match('^[1-9][0-9]?s\Z')
+      - (prometheus_gateway_backend_probe_timeout[:-1] | int) < (prometheus_gateway_backend_probe_interval[:-1] | int * (60 if prometheus_gateway_backend_probe_interval.endswith('m') else 1))
+      - prometheus_gateway_backend_exclude is sequence and prometheus_gateway_backend_exclude is not string
+      - prometheus_gateway_backend_exclude | reject('string') | list | length == 0
+      - prometheus_gateway_backend_exclude | reject('match', prometheus_gateway_deployment_pattern) | list | length == 0
+      - >-
+        [prometheus_alert_gateway_backend_down_for, prometheus_alert_gateway_backend_loading_for,
+         prometheus_alert_gateway_backend_unprobed_for, prometheus_alert_gateway_backend_drain_max,
+         prometheus_alert_gateway_backend_failing_window, prometheus_alert_gateway_backend_failing_for]
+        | reject('match', prometheus_duration_pattern) | list | length == 0
+      - prometheus_alert_gateway_backend_failing_min | int >= 1
     fail_msg: >-
       prometheus: a registry id, an image pinned by tag and digest, the guest's IPv4 address to
       publish on (not all interfaces), ports, a container uid and gid of 1000 or more, absolute
@@ -127,7 +145,9 @@
       hardware thresholds in range (warning under critical, a GPU cap in watts, durations like 5m); SNMP targets of
       plain registry host ids, each with known modules and a plain interface pattern, and a community secret reference
       when SNMP is on, an image pinned by digest; LLM probe roles of plain names only beside the blackbox exporter, with a
-      gateway registry id, a key reference, an interval in minutes and a timeout of 15 s or more inside it
+      gateway registry id, a key reference, an interval in minutes and a timeout of 15 s or more inside it;
+      gateway backend probes only beside the blackbox exporter with an absolute gateway spec path, a plain probe path,
+      an interval and a shorter whole-seconds timeout, plain deployment ids to exclude and durations like 5m
   tags: [health, backup, restore, export, upgrade, readiness]
 
 # Alert routes (README, "Alert routes"): the list's shape, then each route's. A route's name becomes

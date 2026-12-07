@@ -2189,3 +2189,349 @@ def test_the_gateway_role_rule_fires_and_clears_on_what_it_should(tmp_path):
 )
 def test_a_malformed_gateway_rule_setting_is_refused(tmp_path, over):
     assert render(tmp_path, **over).returncode != 0
+
+
+# ----------------------------------------------------------------------------- gateway backend probes
+# (README "Gateway backend probes"). On 2026-12-07 one of four main-reasoner backends was dead for 49 min:
+# the gateway routed around it and the role never failed a call, so only a per-backend probe sees it. The
+# targets are the gateway role's own generator output for the site's spec (the gateway role's fixture
+# here: two local backends serving three deployments, one cloud deployment that is never probed).
+
+GW_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "gateway"
+
+
+def _gw_spec(tmp_path: Path) -> str:
+    d = tmp_path / "site"
+    d.mkdir(exist_ok=True)
+    for f in ("gateway.yml", "model_roles.json"):
+        (d / f).write_text((GW_FIXTURES / f).read_text())
+    return str(d / "gateway.yml")
+
+
+def _gw_on(tmp_path: Path, **kw) -> dict:
+    return {
+        "prometheus_probes_enabled": True,
+        "prometheus_gateway_backend_probes": True,
+        "prometheus_gateway_spec": _gw_spec(tmp_path),
+        **kw,
+    }
+
+
+def _rules_by_name(tmp_path: Path) -> dict:
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    out: dict = {}
+    for g in rules["groups"]:
+        for x in g["rules"]:
+            if "alert" in x:
+                out.setdefault(x["alert"], []).append(x)
+    return out
+
+
+def test_gateway_backend_probes_are_off_by_default(tmp_path):
+    assert render(tmp_path).returncode == 0
+    cfg = yaml.safe_load((tmp_path / "data/config/prometheus.yml").read_text())
+    jobs = [j["job_name"] for j in cfg["scrape_configs"]]
+    assert "gateway-backend" not in jobs and "gateway-backend-drain" not in jobs
+    by = _rules_by_name(tmp_path)
+    assert "GatewayBackendDown" not in by and "GatewayBackendUnprobed" not in by
+    # the traffic rule needs only the gateway's counters, so it is always there
+    assert "GatewayBackendFailing" in by
+    assert not (tmp_path / "data/config/generated/gateway_backend_targets.yml").exists()
+    assert (tmp_path / "data/config/drain").is_dir()
+
+
+def test_the_backend_targets_are_every_local_deployment_of_the_gateway_spec(tmp_path):
+    r = render(tmp_path, **_gw_on(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    data = tmp_path / "data/config"
+    targets = yaml.safe_load((data / "generated/gateway_backend_targets.yml").read_text())
+    got = {t["labels"]["deployment"]: (t["targets"], t["labels"]) for t in targets}
+    # the generator's own rendering of the same spec: each local deployment's base_url + /health
+    out = tmp_path / "gw-render"
+    cli = [sys.executable, "-m", "homelabnext.cli", "gen", "gateway", "render"]
+    g = subprocess.run(
+        [*cli, _gw_spec(tmp_path), str(out)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
+    )
+    assert g.returncode == 0, g.stdout + g.stderr
+    base = {
+        d["id"]: d["base_url"]
+        for r in json.loads((out / "gateway/gateway.json").read_text())["roles"].values()
+        for d in r["deployments"]
+    }
+    fast = base["fast-classifier-1"] + "/health"
+    pool = base["general-1"] + "/health"
+    assert (
+        base["embedder-1"] == base["fast-classifier-1"]
+    )  # two roles bound to one backend: two targets
+    assert got == {
+        "embedder-1": (
+            [fast],
+            {"role": "embedder", "deployment": "embedder-1", "backend": "fast-classifier"},
+        ),
+        "fast-classifier-1": (
+            [fast],
+            {
+                "role": "fast-classifier",
+                "deployment": "fast-classifier-1",
+                "backend": "fast-classifier",
+            },
+        ),
+        "general-1": (
+            [pool],
+            {"role": "general", "deployment": "general-1", "backend": "pool"},
+        ),
+    }  # general-2 is the cloud deployment: never probed
+    cfg = yaml.safe_load((data / "prometheus.yml").read_text())
+    job = next(j for j in cfg["scrape_configs"] if j["job_name"] == "gateway-backend")
+    assert job["params"] == {"module": ["gateway_backend"]}
+    assert job["file_sd_configs"] == [
+        {"files": ["/etc/prometheus/generated/gateway_backend_targets.yml"]}
+    ]
+    assert {"target_label": "__address__", "replacement": "blackbox:9115"} in job["relabel_configs"]
+    drain = next(j for j in cfg["scrape_configs"] if j["job_name"] == "gateway-backend-drain")
+    assert drain["file_sd_configs"][0]["files"] == ["/etc/prometheus/drain/*.yml"]
+    mod = yaml.safe_load((data / "blackbox/blackbox.yml").read_text())["modules"]["gateway_backend"]
+    assert mod["http"]["valid_status_codes"] == [200]
+    assert mod["http"]["fail_if_body_matches_regexp"] == [
+        '"loading"\\s*:\\s*true',
+        '"value"\\s*:\\s*"loading"',
+    ]
+    by = _rules_by_name(tmp_path)
+    down = by["GatewayBackendDown"]
+    assert [d["labels"]["reason"] for d in down] == ["unreachable", "loading"]
+    assert [d["for"] for d in down] == ["5m", "10m"]
+    assert all(d["labels"]["severity"] == "critical" for d in down)
+    # the cloud deployment is known to the gateway and deliberately unprobed: not reported
+    assert 'deployment!~"general-2"' in by["GatewayBackendUnprobed"][0]["expr"]
+    assert by["GatewayBackendDrainedTooLong"][0]["for"] == "24h"
+
+
+def test_an_excluded_deployment_is_not_probed_and_not_reported_unprobed(tmp_path):
+    r = render(tmp_path, **_gw_on(tmp_path, prometheus_gateway_backend_exclude=["embedder-1"]))
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = (tmp_path / "data/config/generated/gateway_backend_targets.yml").read_text()
+    assert "embedder-1" not in text and "general-1" in text
+    assert (
+        'deployment!~"embedder-1|general-2"'
+        in _rules_by_name(tmp_path)["GatewayBackendUnprobed"][0]["expr"]
+    )
+
+
+def test_a_spec_the_generator_cannot_render_fails_the_deploy(tmp_path):
+    over = _gw_on(tmp_path)
+    over["prometheus_gateway_spec"] = str(tmp_path / "site" / "missing.yml")
+    assert render(tmp_path, **over).returncode != 0
+    assert not (tmp_path / "data/config/generated/gateway_backend_targets.yml").exists()
+
+
+def test_turning_the_backend_probes_off_removes_the_target_list(tmp_path):
+    assert render(tmp_path, **_gw_on(tmp_path)).returncode == 0
+    listing = tmp_path / "data/config/generated/gateway_backend_targets.yml"
+    assert listing.exists()
+    assert render(tmp_path, prometheus_probes_enabled=True).returncode == 0
+    assert not listing.exists()
+
+
+def test_a_drain_file_survives_a_deploy(tmp_path):
+    assert render(tmp_path, **_gw_on(tmp_path)).returncode == 0
+    drain = tmp_path / "data/config/drain/general-1.yml"
+    drain.write_text("- targets: [general-1]\n  labels: {reason: bench}\n")
+    assert render(tmp_path, **_gw_on(tmp_path)).returncode == 0
+    assert drain.read_text().startswith("- targets: [general-1]")
+
+
+def test_a_second_run_with_backend_probes_changes_nothing(tmp_path):
+    assert render(tmp_path, **_gw_on(tmp_path)).returncode == 0
+    again = render(tmp_path, **_gw_on(tmp_path))
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "changed=0" in again.stdout, again.stdout
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"prometheus_probes_enabled": False},
+        {"prometheus_gateway_spec": "relative/gateway.yml"},
+        {"prometheus_gateway_spec": ""},
+        {"prometheus_gateway_spec_root": "../site"},
+        {"prometheus_gateway_backend_probe_path": "health"},
+        {"prometheus_gateway_backend_probe_path": "/health?x=1"},
+        {"prometheus_gateway_backend_probe_timeout": "60s"},
+        {"prometheus_gateway_backend_probe_interval": "1h"},
+        {"prometheus_gateway_backend_exclude": ["Main Reasoner"]},
+        {"prometheus_gateway_backend_exclude": "general-1"},
+        {"prometheus_alert_gateway_backend_down_for": "five minutes"},
+        {"prometheus_alert_gateway_backend_drain_max": "0h"},
+        {"prometheus_alert_gateway_backend_failing_min": 0},
+    ],
+    ids=lambda o: next(iter(o)) + "=" + str(next(iter(o.values()))),
+)
+def test_a_malformed_gateway_backend_setting_is_refused(tmp_path, over):
+    assert render(tmp_path, **_gw_on(tmp_path, **over)).returncode != 0
+
+
+def test_the_configuration_with_gateway_backend_probes_passes_the_products_checks(tmp_path):
+    docker = require_tool("docker")
+    assert render(tmp_path, **_gw_on(tmp_path)).returncode == 0
+    data = tmp_path / "data"
+    (data / "config/drain/general-1.yml").write_text(
+        "- targets: [general-1]\n  labels: {reason: bench}\n"
+    )
+    for p in data.rglob("*"):
+        p.chmod(0o755 if p.is_dir() else 0o644)
+    data.chmod(0o755)
+    r = _promtool(
+        tmp_path,
+        "check", "config", "/etc/prometheus/prometheus.yml",
+        mounts={data / "config": "/etc/prometheus",
+                data / "scrape-credentials": "/etc/hnx/scrape-credentials"},
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    bb = subprocess.run(
+        [docker, "run", "--rm", "-v", f"{data / 'config/blackbox'}:/etc/blackbox:ro",
+         BLACKBOX_IMAGE, "--config.file=/etc/blackbox/blackbox.yml", "--config.check"],
+        capture_output=True, text=True, timeout=300,
+    )  # fmt: skip
+    assert bb.returncode == 0, bb.stdout + bb.stderr
+
+
+_GWB_DOWN = """\
+          - exp_labels: {severity: critical, reason: unreachable, job: gateway-backend, role: mr, deployment: mr-4, instance: "b4-8014.example.internal/health"}
+            exp_annotations:
+              summary: "gateway backend mr-4 (role mr) is not answering b4-8014.example.internal/health (for 5m): the gateway is routing around it, the role is short of capacity"
+              runbook: "modules/prometheus/README.md#gateway-backend-probes: curl the backend's health path from the gateway's guest, then the backend's own service; for planned work, drain it (a file in the drain directory)"
+"""  # fmt: skip
+
+
+def _gwb_loading(dep: str, port: int) -> str:
+    return f"""\
+          - exp_labels: {{severity: critical, reason: loading, job: gateway-backend, role: mr, deployment: {dep}, instance: "b-{port}.example.internal/health"}}
+            exp_annotations:
+              summary: "gateway backend {dep} (role mr) has been loading its model for 10m (b-{port}.example.internal/health): a load that long is stuck; the gateway is routing around it"
+              runbook: "modules/prometheus/README.md#gateway-backend-probes: read the backend's own log for the load; for planned work, drain it (a file in the drain directory)"
+"""  # fmt: skip
+
+
+_P4 = 'job="gateway-backend", role="mr", deployment="mr-4", instance="b4-8014.example.internal/health"'
+_P1 = 'job="gateway-backend", role="mr", deployment="mr-1", instance="b1-8000.example.internal/health"'
+_D4 = 'job="gateway-backend-drain", deployment="mr-4", instance="mr-4"'
+
+GATEWAY_BACKEND_TESTS = (
+    """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: the 2026-12-07 shape - one backend resets every connection while its siblings answer - pages after 5m and clears
+    interval: 1m
+    input_series:
+      - {series: 'probe_success{P4}', values: '1 1 0x9 1x6'}
+      - {series: 'probe_http_status_code{P4}', values: '200 200 0x9 200x6'}
+      - {series: 'probe_success{P1}', values: '1x17'}
+      - {series: 'probe_http_status_code{P1}', values: '200x17'}
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: GatewayBackendDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: GatewayBackendDown
+        exp_alerts:
+DOWN      - eval_time: 14m
+        alertname: GatewayBackendDown
+        exp_alerts: []
+  - name: a model still loading (a 200 that says loading, or llama.cpp's 503) waits 10m, not 5m
+    interval: 1m
+    input_series:
+      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-5", instance="b-8015.example.internal/health"}', values: '1 0x15'}
+      - {series: 'probe_http_status_code{job="gateway-backend", role="mr", deployment="mr-5", instance="b-8015.example.internal/health"}', values: '200x16'}
+      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-6", instance="b-8016.example.internal/health"}', values: '1 0x15'}
+      - {series: 'probe_http_status_code{job="gateway-backend", role="mr", deployment="mr-6", instance="b-8016.example.internal/health"}', values: '200 503x15'}
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: GatewayBackendDown
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: GatewayBackendDown
+        exp_alerts:
+LOAD5LOAD6  - name: a drained backend does not page, and pages again 5m after the drain is removed
+    interval: 1m
+    input_series:
+      - {series: 'probe_success{P4}', values: '1 0x25'}
+      - {series: 'probe_http_status_code{P4}', values: '200 0x25'}
+      - {series: 'up{D4}', values: '1x11 stale'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayBackendDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GatewayBackendDown
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: GatewayBackendDown
+        exp_alerts:
+DOWN  - name: a drain still in place after 24h warns
+    interval: 1m
+    input_series:
+      - {series: 'up{D4}', values: '1x1500'}
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: GatewayBackendDrainedTooLong
+        exp_alerts: []
+      - eval_time: 24h10m
+        alertname: GatewayBackendDrainedTooLong
+        exp_alerts:
+          - exp_labels: {severity: warning, job: gateway-backend-drain, deployment: mr-4, instance: mr-4}
+            exp_annotations:
+              summary: "gateway backend mr-4 has been drained (its alerts silenced) for 24h: remove its file from the drain directory, or remove the backend from the gateway spec"
+  - name: a deployment whose every call fails while its health probe passes warns; not one already down, not one that also answers
+    interval: 1m
+    input_series:
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-2", result="failed"}', values: '0+1x40'}
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-2", result="answered"}', values: '3x40'}
+      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-2", instance="b2-8001.example.internal/health"}', values: '1x40'}
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-3", result="failed"}', values: '0+1x40'}
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-3", result="answered"}', values: '3x40'}
+      - {series: 'probe_success{job="gateway-backend", role="mr", deployment="mr-3", instance="b3-8013.example.internal/health"}', values: '0x40'}
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-1", result="failed"}', values: '0+1x40'}
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-1", result="answered"}', values: '0+1x40'}
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GatewayBackendFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: GatewayBackendFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, role: mr, deployment: mr-2}
+            exp_annotations:
+              summary: "gateway backend mr-2 (role mr) failed every call it was given in 30m (5 or more): the gateway routes around it, the role is short of capacity"
+              runbook: "modules/prometheus/README.md#gateway-backend-probes: read the gateway log's 'deployment failed' reason for the deployment, then compare its /v1/models with the role's bound model"
+  - name: a deployment the running gateway counts and no probe covers warns; the cloud one and a probed one do not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-9", result="answered"}', values: '0x40'}
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="general", deployment="general-2", result="answered"}', values: '0x40'}
+      - {series: 'hnx_gateway_upstream_attempts_total{job="inference", role="mr", deployment="mr-1", result="answered"}', values: '0x40'}
+      - {series: 'probe_success{P1}', values: '1x40'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: GatewayBackendUnprobed
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: GatewayBackendUnprobed
+        exp_alerts:
+          - exp_labels: {severity: warning, role: mr, deployment: mr-9}
+            exp_annotations:
+              summary: "gateway deployment mr-9 (role mr) has no backend probe: redeploy the metrics module so its target list matches the gateway's spec"
+""".replace("{P4}", "{" + _P4 + "}")
+    .replace("{P1}", "{" + _P1 + "}")
+    .replace("{D4}", "{" + _D4 + "}")
+    .replace("DOWN", _GWB_DOWN)
+    .replace("LOAD5", _gwb_loading("mr-5", 8015))
+    .replace("LOAD6", _gwb_loading("mr-6", 8016))
+)
+
+
+def test_the_gateway_backend_rules_fire_and_clear_on_what_they_should(tmp_path):
+    _rule_unit_test(tmp_path, GATEWAY_BACKEND_TESTS, **_gw_on(tmp_path))
