@@ -27,7 +27,19 @@ SPECS = yaml.safe_load((ROLE / "meta" / "argument_specs.yml").read_text())["argu
 # the stream events that fire per packet once a flow is desynchronised (bounded by default) and the
 # ones that are rare and security-relevant (never bounded by default): handshake anomalies, suspected
 # injection, a packet on the wrong thread
-PER_PACKET = {2210020, 2210021, 2210029, 2210044, 2210045, 2210046, 2210050, 2210051, 2210053, 2210056, 2210061}
+PER_PACKET = {
+    2210020,
+    2210021,
+    2210029,
+    2210044,
+    2210045,
+    2210046,
+    2210050,
+    2210051,
+    2210053,
+    2210056,
+    2210061,
+}
 NEVER = {2210002, 2210057, 2210058, 2210059}
 
 
@@ -48,8 +60,12 @@ def test_the_default_bounds_exactly_the_per_packet_stream_events_once_a_minute_p
     # every entry relies on the documented defaults: limit, by_src, 1 per 60 s
     assert all(set(t) == {"sig_id"} for t in DEFAULTS[PFX + "_thresholds"])
     tpl = (ROLE / "templates" / "threshold.config.j2").read_text()
-    for frag in ("type {{ t.type | default('limit') }}", "track {{ t.track | default('by_src') }}",
-                 "count {{ t.count | default(1) | int }}", "seconds {{ t.seconds | default(60) | int }}"):
+    for frag in (
+        "type {{ t.type | default('limit') }}",
+        "track {{ t.track | default('by_src') }}",
+        "count {{ t.count | default(1) | int }}",
+        "seconds {{ t.seconds | default(60) | int }}",
+    ):
         assert frag in tpl
 
 
@@ -67,7 +83,12 @@ def test_the_thresholds_are_rendered_before_the_gate_and_restored_by_the_rescue(
     gate = _block_tasks()
     names = [t["name"] for t in gate["block"]]
     render = names.index("Render the thresholds")
-    assert names.index("Keep the previous thresholds to restore if the gate fails (only when they are about to change)") < render
+    assert (
+        names.index(
+            "Keep the previous thresholds to restore if the gate fails (only when they are about to change)"
+        )
+        < render
+    )
     assert render < next(i for i, n in enumerate(names) if n.startswith("The deploy gate"))
     assert "Restore the previous thresholds" in [t["name"] for t in gate["rescue"]]
 
@@ -110,12 +131,23 @@ def _run(tmp_path, thresholds, conf):
     ]
     (tmp_path / "p.yml").write_text(yaml.safe_dump(play))
     return subprocess.run(
-        ["ansible-playbook", "-i", "localhost,", "-e", "ansible_python_interpreter=auto_silent", str(tmp_path / "p.yml")],
+        [
+            "ansible-playbook",
+            "-i",
+            "localhost,",
+            "-e",
+            "ansible_python_interpreter=auto_silent",
+            str(tmp_path / "p.yml"),
+        ],
         capture_output=True,
         text=True,
         cwd=tmp_path,
-        env={"ANSIBLE_ROLES_PATH": str(ROLE.parent), "PATH": __import__("os").environ["PATH"],
-             "HOME": str(tmp_path), "ANSIBLE_TEMPLATE_PATH": str(ROLE / "templates")},
+        env={
+            "ANSIBLE_ROLES_PATH": str(ROLE.parent),
+            "PATH": __import__("os").environ["PATH"],
+            "HOME": str(tmp_path),
+            "ANSIBLE_TEMPLATE_PATH": str(ROLE / "templates"),
+        },
     )
 
 
@@ -128,8 +160,15 @@ def test_the_file_renders_once_marks_a_reload_and_is_stable(tmp_path):
     (tmp_path / "templates").symlink_to(ROLE / "templates")
     r = _run(tmp_path, DEFAULTS[PFX + "_thresholds"], conf)
     assert r.returncode == 0, r.stdout + r.stderr
-    lines = [ln for ln in (conf / "threshold.config").read_text().splitlines() if ln and not ln.startswith("#")]
-    assert lines[0] == "threshold gen_id 1, sig_id 2210020, type limit, track by_src, count 1, seconds 60"
+    lines = [
+        ln
+        for ln in (conf / "threshold.config").read_text().splitlines()
+        if ln and not ln.startswith("#")
+    ]
+    assert (
+        lines[0]
+        == "threshold gen_id 1, sig_id 2210020, type limit, track by_src, count 1, seconds 60"
+    )
     assert len(lines) == len(PER_PACKET)
     assert (conf / "threshold.config.hnx-prev").read_text() == "# the package's comments only\n"
     marker = conf / ".threshold.config.hnx-reload-pending"
