@@ -96,5 +96,7 @@ notes: >-
   lab gold bar is stricter on false positives (legit recall >= 0.995): legit names outnumber DGA
   names in a resolver log by orders of magnitude, so the false-positive rate sets the alert load.
   Serving: small-lora is the trained candidate (one adapter on a 1.7B base); clef is the zero-shot
-  candidate (no training, measured as a baseline). Results and the dated run are in
-  docs/decide/dga-domain-results.md.
+  candidate (no training, measured as a baseline). Results and the dated runs are in
+  docs/decide/dga-domain-results.md. 2026-12-07: adapter v1 passes the held-out goz family but fails
+  a harder public test (word-list DGA recall 0.014, hash-labelled cloud names flagged 30 %), and a
+  busy classifier halves Qwen4 decode on a shared CMP card; v2 training and placement are owed.
