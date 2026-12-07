@@ -108,7 +108,8 @@ cards.
    the licence is recorded per dataset and only a licence permitting model training is used
    (`use: "yes"`); `unknown` stays listed and unused until it is resolved. Public data never enters
    a question's gold or eval set unless the question is itself about that public domain (the
-   schema refuses `in_gold` without a `domain_match` reason);
+   schema refuses `in_gold` without a `domain_match` reason); a public held-out split graded on
+   its own labels is the separate public-benchmark tier (decision 11), never gold;
    (c) **teacher-labelled**: silver labels from `fallback_role` over (a) or (b).
 10. **Two serving paths; each question's eval chooses.** `serving: clef` asks the decision model.
     `serving: small-lora` asks a small base model (about 1 to 4 B parameters) with one distilled
@@ -123,6 +124,21 @@ cards.
     clock-capped, so the small model shares compute with the large model's decode; the gate
     measures the large model's decode tokens per second with and without the classifier under load
     and records both. Training for both paths happens on the workstation GPU.
+11. **A public-benchmark eval tier** (amendment, 2026-12-06). A question whose subject is itself a
+    public domain (a DGA name, a phishing URL) may also be scored on a **held-out split of a public
+    labelled dataset, graded on that dataset's own labels**. The labels were set by the dataset's
+    authors, not by our teacher, so this is not the circular grading decision 5 forbids. The tier
+    is recorded under `eval_set.public_benchmark` with the dataset, its URL, its **licence and
+    citation**, how the held-out split was made (`holdout`), a private data path and its own
+    `pass_bar`; items carry the label as `bench`, never as `gold`, and `hnx decide questions eval
+    --tier public-benchmark` grades only on `bench` and says so in the verdict. The split must be
+    honest: hold out a whole family or source the model never sees in training, and group by the
+    natural unit (a registered domain, a host) so no unit crosses splits. A pass bar may set a floor
+    on any label's recall (`label_recall_min`), which is how a false-positive budget is written.
+    **A public-benchmark pass never makes a question live**: going live still needs the lab-real,
+    operator-checked gold set (decisions 3 and 5), because the lab's traffic is a different
+    distribution. The tier answers an earlier question: is a candidate worth training, and is it
+    worth the operator's time on a lab gold set.
 
 ## Consequences
 
@@ -141,6 +157,10 @@ cards.
   adapter goes live.
 - The drafts `phishing-email`, `malicious-url` and `alert-triage` stay drafts until the lab has the
   matching real stream for their gold sets.
+- `dga-domain` (draft) is the first question measured on the public-benchmark tier: a held-out
+  DGA family, the live Clef and the large role zero-shot as baselines, and a LoRA on Qwen3-1.7B
+  trained on the workstation GPU. Results: [dga-domain results](../decide/dga-domain-results.md).
+  Its lab gold set (resolver names, operator-checked) is still owed before `eval`.
 
 ## Alternatives
 

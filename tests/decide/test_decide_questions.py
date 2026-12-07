@@ -61,6 +61,34 @@ def test_hostile_content_is_a_fail_closed_noul_question():
     assert q.fail_direction == "closed"
 
 
+def test_dga_domain_records_a_public_benchmark_with_licence_and_citation():
+    q = load_registry()["dga-domain"]
+    pb = q.public_benchmark
+    assert pb and pb["licence"] and pb["citation"] and pb["holdout"]
+    assert pb["pass_bar"]["label_recall_min"] == {"legit": 0.98}
+    assert q.status == "draft"  # a public benchmark alone never makes a question live
+    assert q.fail_direction == "open"  # a detection: an error is a miss
+
+
+@pytest.mark.parametrize(
+    ("mutate", "needle"),
+    [
+        (lambda pb: pb.pop("citation"), "citation"),
+        (lambda pb: pb.update(data="/abs/test.jsonl"), "public_benchmark.data"),
+        (lambda pb: pb.pop("pass_bar"), "public_benchmark.pass_bar"),
+        (lambda pb: pb["pass_bar"].update(label_recall_min={"nope": 0.9}), "not a label"),
+        (lambda pb: pb["pass_bar"].update(label_recall_min={"legit": 2}), "label_recall_min"),
+        (lambda pb: pb.update(extra=1), "unknown keys"),
+    ],
+)
+def test_public_benchmark_schema_refuses(mutate, needle):
+    d = _doc("dga-domain")
+    mutate(d["eval_set"]["public_benchmark"])
+    with pytest.raises(QuestionError) as ei:
+        parse_question(d)
+    assert any(needle in p for p in ei.value.problems), ei.value.problems
+
+
 def test_public_sources_carry_a_licence_verdict():
     for q in load_registry().values():
         for s in q.training_sources:

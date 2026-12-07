@@ -265,3 +265,46 @@ def test_plaintext_key_to_a_remote_host_is_refused_before_sending(q):
     ask = make_asker(q, "http://gateway.example.internal", api_key=KEY)
     a = ask({"body": "x"})
     assert a.label is None and a.error == "misconfigured"
+
+
+# ------------------------------------------------------------------ public-benchmark tier
+def _bench_items(n_dga: int, n_legit: int) -> list[dict]:
+    rows = [("dga", f"q{i}x.example") for i in range(n_dga)]
+    rows += [("legit", f"name{i}.example") for i in range(n_legit)]
+    return [{"id": str(i), "state": host, "bench": lb} for i, (lb, host) in enumerate(rows)]
+
+
+def test_public_benchmark_grades_on_bench_labels_against_its_own_bar():
+    dq = load_registry()["dga-domain"]
+    items = _bench_items(600, 600)
+    truth = {it["state"]: it["bench"] for it in items}
+    report, _ = evaluate(dq, items, lambda s: Answer(truth[s], 0.99, 20.0), tier="public_benchmark")
+    assert report["graded_on"] == "public_benchmark"
+    assert report["verdict"]["passed"] is True
+    assert "go-live needs lab gold" in report["verdict"]["note"]
+    # the same items carry no gold, so the default (gold) tier grades nothing and never passes
+    report, _ = evaluate(dq, items, lambda s: Answer(truth[s], 0.99, 20.0))
+    assert report["items"] == 0 and report["verdict"]["passed"] is False
+
+
+def test_public_benchmark_label_recall_floor_fails_on_false_positives():
+    dq = load_registry()["dga-domain"]
+    items = _bench_items(600, 600)
+    # every dga caught, but 3 % of legit names flagged: over the 2 % false-positive bar
+    flagged = {f"name{i}.example" for i in range(18)}
+
+    def ask(s):
+        return Answer("dga" if s.startswith("q") or s in flagged else "legit", 0.99, 20.0)
+
+    report, _ = evaluate(dq, items, ask, tier="public_benchmark")
+    assert report["headline"]["rate"] == 0.0
+    assert any(r.startswith("recall of legit") for r in report["verdict"]["reasons"])
+
+
+def test_public_benchmark_needs_the_tier_declared(q):
+    items = [{"id": "1", "state": {"body": "x"}, "bench": "unrelated"}]
+    report, _ = evaluate(q, items, lambda s: Answer("unrelated", 1.0, 1.0), tier="public_benchmark")
+    assert report["verdict"] == {
+        "passed": False,
+        "reasons": ["the question records no public_benchmark tier"],
+    }

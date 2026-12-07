@@ -41,6 +41,12 @@ def main(argv: list[str]) -> int:
     qs.add_argument("--key-file", type=Path, help="file whose first line is the caller key")
     qs.add_argument("--allow-plaintext", action="store_true", help="send the key over plain http")
     qs.add_argument("--allow-silver", action="store_true", help="measure on silver labels")
+    qs.add_argument(
+        "--tier",
+        choices=("gold", "public-benchmark"),
+        default="gold",
+        help="grade on gold labels, or on a public benchmark's own `bench` labels (ADR-0055)",
+    )
     qs.add_argument("--workers", type=int, default=1)
     qs.add_argument("--timeout", type=float, default=30.0)
     qs.add_argument("--out", type=Path, help="label: write the labelled set here")
@@ -125,7 +131,14 @@ def _questions(args: argparse.Namespace) -> int:
         failed = sum(1 for r in rows if r["teacher"]["label"] is None)
         print(json.dumps({"labelled": len(rows) - failed, "failed": failed, "out": str(args.out)}))
         return 0 if not failed else 1
-    report, _ = evaluate(q, items, ask, allow_silver=args.allow_silver, workers=args.workers)
+    report, _ = evaluate(
+        q,
+        items,
+        ask,
+        allow_silver=args.allow_silver,
+        workers=args.workers,
+        tier=args.tier.replace("-", "_"),
+    )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["verdict"]["passed"] else 1
 

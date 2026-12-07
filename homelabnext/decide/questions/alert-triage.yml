@@ -56,9 +56,20 @@ training_sources:
   - kind: public
     name: CTU-13 botnet captures (Stratosphere)
     url: https://www.stratosphereips.org/datasets-ctu13/
-    licence: unknown (citation requested, no licence stated)
-    use: unknown
-    notes: labelled botnet/normal/background netflows; not used until a licence is confirmed
+    licence: CC BY (the captures' own index at mcfp.felk.cvut.cz states the licence)
+    use: "yes"
+    notes: >-
+      labelled botnet/normal/background netflows; attribution required (cite Garcia et al., "An
+      empirical comparison of botnet detection methods", Computers & Security 45, 2014)
+  - kind: public
+    name: IoT-23 (Stratosphere Laboratory)
+    url: https://www.stratosphereips.org/datasets-iot23
+    licence: CC BY 4.0
+    use: "yes"
+    notes: >-
+      candidate: 20 malware and 3 benign IoT captures with labelled Zeek flows (attack, C&C,
+      benign); attribution required (Garcia, Parmisano and Erquiaga, IoT-23, Zenodo 2020,
+      doi:10.5281/zenodo.4743746)
   - kind: teacher
     name: main-reasoner labels over lab alerts
     role: "mdl:main-reasoner"

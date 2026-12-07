@@ -7,6 +7,11 @@ label; ``label`` is a silver one (a teacher's, or a heuristic's).  A verdict aga
 is given **only on gold**: silver labels may be measured (``allow_silver``), never passed, because
 a teacher's labels do not grade the teacher's student (ADR-0055 decision 5).
 
+The public-benchmark tier (ADR-0055 decision 11, ``tier="public_benchmark"``) grades a held-out
+split of a public dataset on that dataset's own labels, carried as ``bench``; the verdict is
+against ``eval_set.public_benchmark.pass_bar`` and says so.  It is a real measurement, but of the
+public distribution: going live still needs the lab-real gold set.
+
 Two backends: ``systemone`` (``POST /v1/systemone``, the fast decision tier) and ``chat`` (``POST
 /v1/chat/completions``, a teacher such as ``mdl:main-reasoner``, asked for a JSON answer).  Both
 take the base URL of the gateway (or of a backend) and the caller's own key, which is sent as a
@@ -58,8 +63,14 @@ def load_items(path: str | Path) -> list[dict]:
     return items
 
 
-def reference(item: dict, *, allow_silver: bool) -> tuple[str | None, str]:
-    """The label an item is graded on and its kind (gold | silver), or (None, "") when none."""
+def reference(item: dict, *, allow_silver: bool, tier: str = "gold") -> tuple[str | None, str]:
+    """The label an item is graded on and its kind (gold | silver | public_benchmark), or
+    (None, "") when none.  The public-benchmark tier grades only on ``bench`` labels."""
+    if tier == "public_benchmark":
+        bench = item.get("bench")
+        if isinstance(bench, str) and bench.strip():
+            return bench.strip(), "public_benchmark"
+        return None, ""
     gold = item.get("gold")
     if isinstance(gold, str) and gold.strip():
         return gold.strip(), "gold"
@@ -250,18 +261,33 @@ def score(q: Question, refs: list[str], answers: list[Answer]) -> dict:
 
 
 def verdict(q: Question, report: dict, graded_on: str) -> dict:
-    """Pass or fail against ``q.pass_bar``; never a pass on silver labels."""
-    bar = q.pass_bar
+    """Pass or fail against ``q.pass_bar`` (gold) or the public benchmark's own bar; never a pass
+    on silver labels, and a public-benchmark pass never stands for go-live."""
+    if graded_on == "public_benchmark":
+        pb = q.public_benchmark
+        if pb is None:
+            return {"passed": False, "reasons": ["the question records no public_benchmark tier"]}
+        out = _against(q, report, pb["pass_bar"], "benchmark")
+        out["note"] = "public benchmark: measures the public distribution; go-live needs lab gold"
+        return out
     if graded_on != "gold":
         return {"passed": False, "reasons": ["not gradable: silver labels measure, gold decides"]}
+    return _against(q, report, q.pass_bar, "gold")
+
+
+def _against(q: Question, report: dict, bar: dict, kind: str) -> dict:
     reasons = []
     if report["items"] < bar["min_gold_items"]:
-        reasons.append(f"{report['items']} gold items < {bar['min_gold_items']}")
+        reasons.append(f"{report['items']} {kind} items < {bar['min_gold_items']}")
     rate = report["headline"]["rate"]
     if rate is None or rate > bar["headline_max"]:
         reasons.append(f"{q.headline['metric']} {rate} > {bar['headline_max']}")
     if report["macro_f1"] is None or report["macro_f1"] < bar["macro_f1_min"]:
         reasons.append(f"macro-F1 {report['macro_f1']} < {bar['macro_f1_min']}")
+    for lb, floor in (bar.get("label_recall_min") or {}).items():
+        rec = report["per_label"].get(lb, {}).get("recall")
+        if rec is None or rec < floor:
+            reasons.append(f"recall of {lb} {rec} < {floor}")
     p95 = report["latency_ms"]["p95"]
     if p95 is None or p95 > bar["latency_p95_ms"]:
         reasons.append(f"latency p95 {p95} ms > {bar['latency_p95_ms']} ms")
@@ -277,12 +303,13 @@ def evaluate(
     *,
     allow_silver: bool = False,
     workers: int = 1,
+    tier: str = "gold",
 ) -> tuple[dict, list[tuple[dict, Answer]]]:
     """Ask about every graded item; return the report and the per-item answers."""
     graded: list[tuple[dict, str, str]] = []
     skipped = 0
     for it in items:
-        ref, kind = reference(it, allow_silver=allow_silver)
+        ref, kind = reference(it, allow_silver=allow_silver, tier=tier)
         if ref is None:
             skipped += 1
         elif ref not in q.label_ids:
@@ -292,7 +319,10 @@ def evaluate(
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         answers = list(pool.map(lambda g: ask(g[0]["state"]), graded))
     kinds = {k for _, _, k in graded}
-    graded_on = "gold" if kinds == {"gold"} else ("silver" if kinds else "none")
+    if kinds == {"public_benchmark"}:
+        graded_on = "public_benchmark"
+    else:
+        graded_on = "gold" if kinds == {"gold"} else ("silver" if kinds else "none")
     report = score(q, [r for _, r, _ in graded], answers)
     report.update(question=q.id, version=q.version, graded_on=graded_on, skipped_unlabelled=skipped)
     report["verdict"] = verdict(q, report, graded_on)

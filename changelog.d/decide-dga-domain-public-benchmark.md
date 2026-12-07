@@ -1,0 +1,4 @@
+---
+group: Added
+---
+Decision questions (ADR-0055, amended with decision 11): a public-benchmark eval tier. A question may record `eval_set.public_benchmark` (dataset, URL, licence, citation, how the held-out split was made, a private data path and its own `pass_bar`); items carry the dataset's own label as `bench`, and `hnx decide questions eval --tier public-benchmark` grades only on it, with a verdict that says go-live still needs the lab gold set. A pass bar may set `label_recall_min` per label (a false-positive budget). New draft question `dga-domain` (one domain name, `dga`/`legit`, fail-open detection, miss rate of `dga` as headline) with its first results in [docs/decide/dga-domain-results.md](docs/decide/dga-domain-results.md). Registry notes: CTU-13 is CC BY (use yes, with attribution), Feodo Tracker is IP-only (a poor fit for `malicious-url`), IoT-23 (CC BY 4.0) added as an `alert-triage` candidate. No allowlist count rises.
