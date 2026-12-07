@@ -151,6 +151,12 @@ prometheus_alert_llm_decode_window: 15m
 # the metric-name prefix the inference-server slot's provider exports its counters under (tokens_predicted_total, ...);
 # the site sets it for its provider; empty leaves LlmDecodeCollapsed out
 prometheus_inference_metric_prefix: ""
+# GatewayRoleAllFailing: a gateway model role with at least min_failures failed calls (error or hang-up) and not one
+# success over the window, for the for-time. A role's calls come in bursts, so the window is hours: over 1h a role failing
+# every call for five days (2026-12-02..07, ~2-20 calls an hour) would have fired and cleared a dozen times.
+prometheus_alert_gateway_role_window: 6h
+prometheus_alert_gateway_role_min_failures: 5
+prometheus_alert_gateway_role_for: 15m
 prometheus_alert_gpu_power_for: 5m
 prometheus_alert_pool_used_percent: 85
 prometheus_alert_board_event_window: 30m

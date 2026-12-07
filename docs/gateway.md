@@ -25,6 +25,7 @@ It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
 | `POST /v1/embeddings` | any key (telemetry: 403) | embeddings |
 | `POST /v1/systemone` | any key (telemetry: 403) | a decision model's noul questions (role kind `decision`, below) |
 | `GET /v1/usage?start=&end=[&tag=]` | admin, telemetry | usage records in a time range |
+| `GET /metrics` | admin, telemetry | Prometheus counters: `hnx_gateway_requests_total{role,outcome}` (outcome `ok`, `refused`, `client_gone` or `error`), `hnx_gateway_upstream_attempts_total{role,deployment,result}` (`answered` or `failed`) and `hnx_gateway_usage_records_dropped_total`; every configured role and deployment starts at 0, so a role that never succeeds has an `ok` series of 0 |
 
 Everything else is a 404. The code is `orchestrator/internal/gateway`, standard library only. It
 follows ADR-0038 with the four departures its security review made, recorded as R15 to R18 in

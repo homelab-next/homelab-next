@@ -15,6 +15,10 @@ services:
     protocol: http
     port: 4100
     health: {kind: http, path: /healthz, expect_status: 200}
+    # GET /metrics (per-role call outcomes, per-deployment attempts) is scraped with the telemetry reader's key
+    metrics:
+      path: /metrics
+      auth: {kind: bearer, secret: "secret:gateway/key-telemetry-reader"}
     owner: operator
     tls: none
     auth: own

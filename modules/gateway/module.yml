@@ -36,7 +36,7 @@ credentials:
   - secret: secret:gateway/key-telemetry-reader
     identity: api-key
     holder: granted
-    purpose: the read-only key that may call GET /v1/usage and nothing else, for orchestration telemetry and the status hub
+    purpose: the read-only key that may call GET /v1/usage and GET /metrics and nothing else, for orchestration telemetry, the status hub and the metrics scraper (the row's metrics.auth)
   - secret: secret:gateway/upstream-cloud
     identity: api-key
     holder: provider
