@@ -1396,6 +1396,42 @@ def test_nftables_host_holds_forwarded_traffic_to_the_outbound_allows(first):
 
 
 def _first(tmp_path):
+    v = nft_vars(tmp_path, nftables_host_filter_published=True, nftables_host_require_egress=False)
+    return {"role": "nftables_host", "tasks_from": "config", "extra_vars": v}
+
+
+@first_run(_first)
+def test_nftables_host_holds_published_ports_to_the_inbound_rules(first):
+    """A port a container engine publishes is DNATed in prerouting and crosses the forward hook,
+    so the input chain never sees it. With nftables_host_filter_published a new translated-in
+    connection is held to the inbound rules by the port the client sent to, and dropped
+    otherwise; an ICMP rule has no port and is skipped."""
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = (tmp_path / "nftables.conf").read_text()
+    fwd = text.split("chain forward {", 1)[1].split("chain output {", 1)[0]
+    lines = _verdict_lines(fwd)
+    assert lines[1].endswith('drop comment "homelabnext-refused-destination"')
+    assert lines[3].endswith('drop comment "homelabnext-refused-destination"')
+    assert lines[4:7] == [
+        "ct state new ct status dnat ip saddr 198.51.100.128/25 meta l4proto tcp "
+        'ct original proto-dst 8443-8444 accept comment "query-api"',
+        "ct state new ct status dnat meta l4proto tcp ct original proto-dst 443 "
+        'accept comment "https-public"',
+        "ct state new ct status dnat limit rate 10/minute burst 20 packets "
+        'log prefix "hnx-published-drop: " level warn',
+    ]
+    assert (
+        lines[7] == 'ct state new ct status dnat drop comment "homelabnext-published-port-refused"'
+    )
+    assert len(lines) == 8 and "policy accept;" in fwd  # without egress-filter nothing else changes
+    # off (the default): no published-port rule at all
+    v = nft_vars(tmp_path, nftables_host_require_egress=False)
+    assert run_role(tmp_path, "nftables_host", "config", v).returncode == 0
+    assert "ct status dnat" not in (tmp_path / "nftables.conf").read_text()
+
+
+def _first(tmp_path):
     return {
         "runner": run_cases,
         "role": "nftables_host",

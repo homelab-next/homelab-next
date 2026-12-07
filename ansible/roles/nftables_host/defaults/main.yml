@@ -11,6 +11,12 @@ nftables_host_require_egress: "{{ 'egress-filter' in (hnx_controls | default([])
 # Where egress is required, forwarded traffic (a container on a bridge) is held to the same
 # outbound_allow; traffic between the host's own bridges (these IPv4 CIDRs) never leaves it.
 nftables_host_forward_local: []
+# A port a container engine publishes (Docker DNATs it in prerouting, so the packet crosses the
+# forward hook and the input chain above never sees it) is held to the same inbound rules: a new
+# connection translated in is accepted only from a rule's source to the rule's port (the port the
+# client asked for, before translation) and dropped otherwise. Off by default (a host whose own
+# containers reach each other through a published port would need a rule for that too).
+nftables_host_filter_published: false
 nftables_host_ssh_port: 22
 nftables_host_table: homelabnext
 nftables_host_config_file: /etc/nftables.conf

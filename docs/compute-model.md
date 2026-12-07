@@ -746,6 +746,15 @@ What is enforced:
   A containerised executor's connection to a public bucket is dropped there, not just the
   host's own. A module host can never name one as its
   address (`homelabnext.modules.egress.METADATA`; a test keeps the two lists equal).
+- **Published ports held to the inbound rules (opt-in).** A container engine's published port is
+  translated in prerouting and crosses the forward hook, so the input chain's default drop never
+  sees it: a port the model admits from one address answers whoever can route to the guest,
+  unless the hypervisor's `<vmid>.fw` is enforced on the node the guest runs on. With
+  `nftables_host_filter_published: true` (a baseline setting, `filter_published`) the forward
+  chain accepts a new translated-in connection only from an `inbound_allow` rule's source to that
+  rule's port as the client sent it (`ct original proto-dst`), logs the rest with
+  `hnx-published-drop: ` (rate-limited) and drops it. Off by default: containers on the same host
+  that reach each other through a published port would need a rule for their bridge as well.
 - **Detection.** `det:cloud-metadata-probe` (a flow to a link-local metadata address, from any
   host a sensor sees) and `det:cloud-metadata-refused` (any refusal) fire on any host.
   `det:model-runtime-egress-drop` and `det:model-runtime-object-store-lookup` and `-request` (a
