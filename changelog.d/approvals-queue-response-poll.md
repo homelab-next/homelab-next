@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+Approvals page: auto-refresh is a background poll that merges the fresh board into the page instead of reloading it, so a note or an edit being typed, its caret, focus and the scroll position survive (a card being worked in is never re-rendered: only its badges and form token follow; other cards are re-rendered, arrive and leave in place; a browser without the script still reloads). A card shows the proposal-validator's response above the proposal when the bridge sends one (under a marker line its header declares, so proposal text cannot forge it), and *Edit before approving* leaves it out. Broker manifest 1.11: `quotas.pending_overrides` gives one profile its own pending limit, so a bridge that files another system's whole queue is not cut to the shared `pending_per_actor` with nothing saying more are waiting.

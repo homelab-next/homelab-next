@@ -550,6 +550,26 @@ def test_an_actor_may_have_only_so_many_requests_pending(tmp_path):
     assert len(svc.pending()) == 3
 
 
+def test_a_named_profile_has_its_own_pending_limit_and_no_one_else_does(tmp_path):
+    """One caller's whole purpose is a queue of requests for a person (a bridge filing another
+    system's proposals): under the shared limit it could show only that many, and the rest of the
+    queue waited unseen.  Manifest 1.11 raises the limit for that profile alone."""
+    svc = _quota_svc(tmp_path, pending_per_actor=2, pending_overrides={"profile:reader": 5})
+    _echo(svc, AGENT, "profile:reader")
+    assert svc.pending_limit("profile:reader") == 5 and svc.pending_limit(AGENT) == 2
+    for _ in range(5):
+        svc.submit("profile:reader", "echo", {})
+    with pytest.raises(Denied) as info:
+        svc.submit("profile:reader", "echo", {})
+    assert info.value.reason == "too-many-pending" and "has 5 requests pending" in str(info.value)
+    svc.submit(AGENT, "echo", {})
+    svc.submit(AGENT, "echo", {})
+    with pytest.raises(Denied) as info:  # everyone else keeps the shared limit
+        svc.submit(AGENT, "echo", {})
+    assert info.value.reason == "too-many-pending" and "has 2 requests pending" in str(info.value)
+    assert len(svc.state.request_ids()) == 7
+
+
 # -- the call rate and retention (manifest 1.9) ---------------------------------------------------
 
 

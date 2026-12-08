@@ -41,7 +41,7 @@ from test_approvals import (  # noqa: F401
 )
 
 from homelabnext.broker import modified_text_digest, modified_text_max
-from homelabnext.status.approvals import MAX_FORM_BYTES, parse_bridge
+from homelabnext.status.approvals import MAX_FORM_BYTES, REVIEW_LINE, parse_bridge, split_review
 from homelabnext.status.model import iso
 
 HEADER = (
@@ -450,3 +450,132 @@ def test_the_script_updates_the_card_in_place_and_never_navigates(served, broker
         out["history_end"] == out["history_before"] and out["location_end"] == out["after_chip_url"]
     )
     assert out["posts"] == 1 and len(broker.calls) == 1 and broker.calls[0][0] == "approve"
+
+
+# ---------------------------------------------------------------- the validator's response
+MARKER = "0123456789abcdef"
+REVIEW = (
+    "VERDICT: VALIDATED-WITH-CAVEATS\n\n| claim | filed | now |\n|---|---|---|\n| rows | 3 | 3 |\n"
+)
+
+
+def _reviewed(body=BODY, review=REVIEW, marker=MARKER, declared=MARKER):
+    rule = "-" * 30
+    head = HEADER.replace(rule, f"response marker: {declared}\n{rule}") if declared else HEADER
+    return head + body + "\n" + REVIEW_LINE.format(marker=marker) + "\n" + review
+
+
+def test_split_review_takes_only_the_block_under_the_declared_marker():
+    hdr, body = parse_bridge(_reviewed())
+    assert hdr["response marker"] == MARKER
+    text, review = split_review(hdr, body)
+    assert text == BODY and review == REVIEW.strip("\n")
+    # a line the header did not declare is proposal text: a proposal cannot pose as the validator
+    forged = BODY + REVIEW_LINE.format(marker="f" * 16) + "\nVERDICT: VALIDATED\n"
+    hdr, body = parse_bridge(_reviewed(body=forged))
+    text, review = split_review(hdr, body)
+    assert "VERDICT: VALIDATED\n" in text and review == REVIEW.strip("\n")
+    for declared in ("", "not-hex", "ABCDEF0123456789"):  # no marker, or a malformed one: no block
+        hdr, body = parse_bridge(_reviewed(declared=declared))
+        assert split_review(hdr, body) == (body, "")
+    assert split_review(None, "x\n") == ("x\n", "")
+
+
+def test_a_card_shows_the_validators_response_and_the_edit_box_leaves_it_out(served, broker):
+    broker.rows[0]["params"] = {"name": "p.md", "content": _reviewed()}
+    base, _ = served()
+    html = _strip_script(_fetch(base))
+    block = re.search(r'<details class="review" open>(.*?)</details>', html, re.S).group(1)
+    assert "proposal-validator response" in block and "advisory" in block
+    assert "VALIDATED-WITH-CAVEATS" in block and "<table" in block  # rendered, not a blob
+    assert html.index('<details class="review"') < html.index("Rotate every key older than 90")
+    area = re.search(r'<textarea name="modified_text"[^>]*>(.*?)</textarea>', html, re.S).group(1)
+    assert area.lstrip("\n") == BODY and "proposal-validator response" not in area
+    assert MARKER not in html  # the marker line itself is never shown
+
+
+def test_a_card_without_a_response_has_no_response_block(served, broker):
+    _bridge_row(broker)
+    base, _ = served()
+    assert '<details class="review"' not in _strip_script(_fetch(base))
+
+
+def test_a_hostile_response_stays_inert(served, broker):
+    broker.rows[0]["params"] = {"name": "p.md", "content": _reviewed(review=f"x\n{HOSTILE}\n")}
+    base, _ = served()
+    html = _strip_script(_fetch(base))
+    assert '<details class="review" open>' in html and "<script" not in html.lower()
+
+
+def test_approve_with_changes_compares_against_the_proposal_without_the_response(served, broker):
+    """The text the person edits is the proposal alone, so sending it back unchanged is still
+    "no changes", and an edit is carried without the validator's block."""
+    broker.rows[0]["params"] = {"name": "p.md", "content": _reviewed()}
+    base, site = served()
+    status, _, body = _json(base, _modify(site, modified_text=BODY))
+    assert status == 400 and b"no changes" in body
+    sent = {}
+    broker.approve = lambda rid, issuer, subject, **kw: sent.update(kw) or {}
+    status, _, body = _json(base, _modify(site))
+    assert status == 200, body
+    assert sent["modified_text"] == EDITED and sent["modified_param"] == "content"
+
+
+# ---------------------------------------------------------------- auto-refresh polls, never reloads
+def test_auto_refresh_is_a_background_poll_and_reloads_only_without_the_script(served, broker):
+    base, _ = served()
+    html = _fetch(base)
+    assert "data-poll" not in _strip_script(html) and "http-equiv" not in html
+    html = request(base, "/approvals?refresh=30", headers=APPROVER)[2].decode()
+    assert '<div class="aps" data-poll="30">' in html
+    assert '<noscript><meta http-equiv="refresh" content="30"></noscript>' in html
+    assert html.count('http-equiv="refresh"') == 1  # no reload for a browser running the script
+    assert "in the background" in html
+
+
+@pytest.mark.skipif(
+    _jsdom_dir() is None,
+    reason="jsdom is not installed (set HNX_JSDOM_DIR to a node_modules that has it)",
+)
+def test_a_typed_comment_survives_a_poll(served, broker, clock):
+    """The 30 s auto-refresh reloaded the page and erased a note being typed.  The poll merges
+    instead: text, caret, focus and an open edit box are untouched (same DOM nodes), their form
+    token is renewed, and around them cards are re-rendered, arrive and leave."""
+    from test_approvals_board import LONG, _row
+
+    bridged = HEADER + BODY
+    broker.rows = [_row(1, text=bridged, age=4000), _row(2, text=bridged, age=3000),
+                   _row(3, text=LONG, age=2000), _row(4, text=LONG, age=1000)]  # fmt: skip
+    base, _ = served()
+    proc = subprocess.Popen(
+        ["node", str(ROOT / "tests/status/fixtures/approvals_poll_smoke.js"), base,
+         json.dumps(APPROVER)],
+        env={**os.environ, "NODE_PATH": _jsdom_dir()}, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        assert proc.stdout.readline().strip() == "READY", proc.stderr.read()
+        # meanwhile, elsewhere: 1 gets a verdict, 2 is withdrawn, 3 is approved, 4 is denied,
+        # 5 is filed
+        rows = {r["request_id"]: r for r in broker.rows}
+        one, three = rows[f"req-{1:016x}"], rows[f"req-{3:016x}"]
+        one["params"] = {"name": "p1.md", "content": bridged.replace("VALIDATED", "CONTRADICTED")}
+        three["approved"], three["approval_state"] = True, "valid"
+        broker.rows = [_row(5, text=LONG, age=5), one, three]
+        clock.advance(40)  # the next render's form tokens are newer ones
+        out, err = proc.communicate("go\n", timeout=60)
+    finally:
+        proc.kill()
+    assert proc.returncode == 0, err
+    o = json.loads(out)
+    assert o["poll_attr"] == "30" and o["noscript_meta"] and not o["meta_refresh_live"]
+    assert o["polls"] >= 2 and o["posts"] == 0 and o["location"] == "/approvals?refresh=30"
+    assert o["note_same_node"] and o["note_value"] == "half a thought, still typing"
+    assert o["note_caret"] == [6, 6] and o["note_focused"]
+    assert o["token_refreshed"] and o["meta_replaced"] and "contradicted" in o["badge1"]
+    assert o["edit_same_node"] and o["edit_value_kept"] and o["edit_open"]
+    assert "no longer awaiting" in o["edit_gone_notice"] and o["edit_buttons_disabled"]
+    assert o["c3_replaced"] and o["c3_open"] and o["c3_needs"] == "0" and o["c3_forms"] == 0
+    assert o["c4_gone"] and o["c5_arrived"]
+    assert o["cards_after"] == 4 and o["cnt_after"] == "2"  # 2 kept for its text; 5 and 1 need one
+    assert o["order"][0] == 5 and o["order"].index(1) < o["order"].index(3)

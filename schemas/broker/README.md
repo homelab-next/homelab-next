@@ -50,6 +50,9 @@ Manifest 1.10 adds an action's optional `risk` (ADR-0054): `reversibility`, `bla
 (`notify` or `case_open`). A 1.9 manifest stays valid. A manifest that has a `risk` block cannot
 be loaded by a broker older than 1.10. No broker acts on it yet; see `docs/broker.md`, "Risk
 attributes in the manifest".
+Manifest 1.11 adds `quotas.pending_overrides` (`{profile:<id>: <n>}`): a profile's own limit on
+pending requests in place of `pending_per_actor`. A 1.10 manifest stays valid; a manifest that
+has it cannot be loaded by a broker older than 1.11.
 Audit 1.3 adds the operations `token-issue`, `token-pause` and `token-spend` and `token_id` and
 `execution_id`,
 carried by every record of a call made with a token (`docs/broker.md`, "Code Mode capability

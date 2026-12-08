@@ -64,6 +64,18 @@ again when its approval expired (``approval_state``, else ``approved``: :func:`a
 A request that cannot be decided (already approved and waiting to be applied, or the viewer is
 not an approver) shows a plain-words state line instead of buttons, never a disabled row of them.
 
+**Auto-refresh is a poll, not a reload.**  ``?refresh=30`` puts ``data-poll`` on the board; the script
+fetches the page in the background and merges it: a card the person is working in (focus inside it,
+text typed into it, its edit box open, a refusal shown on it) keeps its DOM nodes, so the text, the
+caret, the focus and the scroll position survive, and only its badges and its form token follow the
+server; every other card is re-rendered, new ones arrive and decided ones leave.  A reload erased a
+note being typed.  Only a browser without the script reloads (the ``meta`` is inside ``noscript``).
+
+**The validator's response.**  When the bridge's header declares ``response marker: <hex>``, the text
+under the line carrying that marker is the proposal-validator's response (:func:`split_review`): the
+card shows it above the proposal, and the edit box and *Approve with changes* never include it.  The
+marker is random per filing, so text inside a proposal cannot pose as the validator.
+
 **Approve with changes.**  A card whose proposal has text carries an *Edit before approving* box
 (a ``<details>`` holding a ``<textarea>`` of the proposal body, never the bridge's header, and a note);
 its form posts ``decision=modify`` with ``modified_text`` (UTF-8, bounded, no control characters; line
@@ -229,6 +241,118 @@ _JS = r"""
       history.replaceState(null, "", to);
     }).catch(function () { location.replace(to); });
   });
+  // Auto-refresh: a background poll that merges the fresh board into this one.  A card the person is
+  // working in (focus inside it, text typed into it, its edit box open, a refusal shown on it) is
+  // never re-rendered or moved: only its badges and its form token follow the server.  Every other
+  // card is replaced, new ones appear, decided ones leave, and the scroll position is held.
+  function engaged(card) {
+    var a = doc.activeElement;
+    if (a && a !== doc.body && card.contains(a)) { return true; }
+    if (q(".editbox[open]", card) || (q(".fb.bad", card) && !card.hasAttribute("data-gone"))) { return true; }
+    return qa("input[type=text], textarea", card).some(function (n) { return n.value !== n.defaultValue; });
+  }
+  function gone(card, text) {
+    if (card.hasAttribute("data-gone")) { return; }
+    card.setAttribute("data-gone", "1");
+    qa("button", card).forEach(function (b) { b.disabled = true; });
+    say(card, text, true);
+  }
+  function sync(oc, nc) {
+    var om = q(".meta", oc), nm = q(".meta", nc);
+    if (om && nm && om.innerHTML !== nm.innerHTML) { om.replaceWith(doc.importNode(nm, true)); }
+    var nt = q("input[name=token]", nc);
+    if (nt) {
+      qa("input[name=token]", oc).forEach(function (i) { i.value = nt.value; });
+    } else if (q("input[name=token]", oc)) {
+      gone(oc, "This request was decided elsewhere while you were working on it. What you typed is kept here; nothing was sent.");
+    }
+  }
+  function merge(nd) {
+    var n = nd.querySelector(".aps"), o = q(".aps");
+    if (!n || !o) { return; }
+    var a = doc.activeElement;
+    var held = a && a !== doc.body && o.contains(a) ? a : null;
+    var first = held ? held.closest(".pane") : qa(".pane", o).filter(function (c) {
+      return c.getBoundingClientRect().bottom > 0;
+    })[0];
+    var anchorId = first ? first.id : "";
+    var top0 = (held || first) ? (held || first).getBoundingClientRect().top : 0;
+    var oh = q(".aps-h", o), nh = q(".aps-h", n);
+    if (oh && nh) { oh.replaceWith(doc.importNode(nh, true)); }
+    var ot = q(".tools", o), nt = q(".tools", n);
+    if (ot && nt && !(held && ot.contains(held))) { ot.replaceWith(doc.importNode(nt, true)); }
+    qa("p", o).forEach(function (p) { if (p.parentNode === o) { p.remove(); } });
+    var seen = {};
+    var prev = q(".tools", o) || q(".aps-h", o) || null;
+    function place(node) {
+      var after = prev ? prev.nextSibling : o.firstChild;
+      if (after !== node) { o.insertBefore(node, after); }
+    }
+    qa(".pane", n).forEach(function (nc) {
+      var oc = null;
+      qa(".pane", o).forEach(function (c) { if (c.id === nc.id) { oc = c; } });
+      seen[nc.id] = 1;
+      var cur;
+      if (!oc) {
+        cur = doc.importNode(nc, true);
+        place(cur);
+      } else if (engaged(oc)) {
+        sync(oc, nc);
+        cur = oc;
+      } else {
+        cur = doc.importNode(nc, true);
+        var od = q("details", oc), cd = q("details", cur);
+        if (od && cd && od.open) { cd.open = true; }
+        var orv = q("details.review", oc), crv = q("details.review", cur);
+        if (orv && crv) { crv.open = orv.open; }
+        oc.replaceWith(cur);
+        place(cur);
+      }
+      prev = cur;
+    });
+    qa(".pane", o).forEach(function (oc) {
+      if (seen[oc.id]) { return; }
+      if (engaged(oc)) {
+        gone(oc, "This request is no longer awaiting a decision (decided, withdrawn or re-filed elsewhere). What you typed is kept here; nothing was sent.");
+      } else {
+        oc.remove();
+      }
+    });
+    if (!q(".pane", o)) {
+      qa("p", n).forEach(function (p) { if (p.parentNode === n) { o.appendChild(doc.importNode(p, true)); } });
+    }
+    var orc = q("#recent"), nrc = nd.querySelector("#recent");
+    if (orc && nrc) { orc.replaceWith(doc.importNode(nrc, true)); }
+    var anchor = held && doc.contains(held) ? held : null;
+    if (!anchor && anchorId) { qa(".pane", o).forEach(function (c) { if (c.id === anchorId) { anchor = c; } }); }
+    if (anchor && window.scrollBy) {
+      var dy = anchor.getBoundingClientRect().top - top0;
+      if (dy) { window.scrollBy(0, dy); }
+    }
+  }
+  var polling = false;
+  function poll() {
+    if (polling || doc.hidden || !window.fetch || !window.DOMParser) { return; }
+    var at = location.pathname + location.search;
+    polling = true;
+    fetch(at, {credentials: "same-origin", headers: {"Accept": "text/html"}}).then(function (r) {
+      if (!r.ok) { throw new Error("status"); }
+      return r.text();
+    }).then(function (t) {
+      if (location.pathname + location.search !== at) { return; }
+      merge(new DOMParser().parseFromString(t, "text/html"));
+    }).catch(function () {}).then(function () { polling = false; });
+  }
+  function period() {
+    var o = q(".aps");
+    return o ? parseInt(o.getAttribute("data-poll") || "0", 10) : 0;
+  }
+  function tick() {
+    var s = period();
+    if (s > 0) { poll(); }
+    setTimeout(tick, (s > 0 ? s : 5) * 1000);
+  }
+  setTimeout(tick, (period() > 0 ? period() : 5) * 1000);
 })();
 """
 
@@ -322,7 +446,12 @@ _ROSTER_BY_LEN = tuple(sorted(_ROSTER, key=len, reverse=True))
 _BRIDGE_FIRST = "Hermes vault proposal"
 _RULE_RE = re.compile(r"^-{20,}\s*$")
 _HDR_RE = re.compile(r"^([a-z][a-z ]{0,30}):[ \t]*(.*)$")
-_HDR_KEYS = {"file": 200, "title": 300, "agent": 80, "type": 60, "validator verdict": 60}
+_HDR_KEYS = {"file": 200, "title": 300, "agent": 80, "type": 60, "validator verdict": 60,
+             "response marker": 32}  # fmt: skip
+#: the marker the bridge's header declares (random per filing, so a proposal's own text cannot forge
+#: the line that opens the validator's response)
+_MARKER_RE = re.compile(r"^[0-9a-f]{16,32}$")
+REVIEW_LINE = "===== proposal-validator response {marker} ====="
 _DATE_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(.*)$")
 
 
@@ -346,6 +475,24 @@ def parse_bridge(text: str) -> tuple[dict[str, str] | None, str]:
             key = m.group(1).strip()
             hdr[key] = " ".join(m.group(2).split())[: _HDR_KEYS[key]]
     return None, text
+
+
+def split_review(hdr: Mapping[str, str] | None, body: str) -> tuple[str, str]:
+    """``(proposal text, validator response)`` of a bridge body.  The bridge may append the
+    proposal-validator's response after the proposal, under one line that carries the marker its
+    header declared (``response marker: <hex>``); the marker is random per filing, so text inside
+    the proposal cannot pose as the validator.  No declared marker, or no such line: the body is all
+    proposal and the response is "".  Display only."""
+    marker = (hdr or {}).get("response marker", "")
+    if not _MARKER_RE.match(marker):
+        return body, ""
+    lines = body.split("\n")
+    want = REVIEW_LINE.format(marker=marker)
+    for i, ln in enumerate(lines):
+        if ln.strip() == want:
+            text = "\n".join(lines[:i]).rstrip("\n")
+            return (text + "\n" if text else ""), "\n".join(lines[i + 1 :]).strip("\n")
+    return body, ""
 
 
 def _humanize(slug: str) -> str:
@@ -414,9 +561,11 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
     pairs += [(k, v) for k, v in sorted(raw.items()) if isinstance(v, str) and (k, v) not in pairs]
     hdr: dict[str, str] | None = None
     primary: tuple[str, str] | None = None
+    review = ""
     for k, v in pairs:
         h, body = parse_bridge(v)
         if h is not None:
+            body, review = split_review(h, body)
             hdr, primary = h, (k, body)
             break
     if primary is None:
@@ -458,6 +607,7 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
         "date": fm.get("date", ""),
         "file": fname,
         "verdict": (hdr or {}).get("validator verdict", ""),
+        "review": review,
         "body": primary,
     }
 
@@ -846,7 +996,7 @@ class ApprovalsSite:
             f'<a href="{href(open="" if self._view(q, "open") == "all" else "all")}">'
             f"{'collapse all' if self._view(q, 'open') == 'all' else 'expand all'}</a>",
             f'<a href="{href(refresh="" if refresh else "30")}">auto-refresh: '
-            f"{'on (30s), turn off' if refresh else 'off, turn on'}</a>",
+            f"{'on (30s, in the background), turn off' if refresh else 'off, turn on'}</a>",
         ]
 
         def row(label: str, chips: list[str]) -> str:
@@ -887,8 +1037,10 @@ class ApprovalsSite:
                 )
                 for i in shown
             )
+        poll = f' data-poll="{refresh}"' if refresh else ""
         return (
-            f'<div class="aps">{head}<div style="padding:.5rem 1rem 0">{toolbar}</div>{body}</div>'
+            f'<div class="aps"{poll}>{head}<div class="tools" style="padding:.5rem 1rem 0">'
+            f"{toolbar}</div>{body}</div>"
         )
 
     def _request_block(
@@ -912,8 +1064,18 @@ class ApprovalsSite:
         # action) shows its params as JSON instead, so a person still sees what they approve.
         # Display only: the digest the form carries is the broker's, over the params as filed.
         primary = f.get("body")
+        # the validator's response, when the bridge sent one, sits above the proposal it is about:
+        # the person reads the reasoning behind the verdict badge before the text they decide on
+        review = f.get("review") or ""
+        review_html = (
+            '<details class="review" open><summary class="muted">proposal-validator response '
+            f"{verdict_badge(f.get('verdict', ''))} (advisory; not part of the proposal)</summary>"
+            f'<div class="body">{mdsafe.with_raw(review)}</div></details>'
+            if review
+            else ""
+        )
         if primary:
-            content = f'<div class="body">{mdsafe.with_raw(primary[1])}</div>'
+            content = f'{review_html}<div class="body">{mdsafe.with_raw(primary[1])}</div>'
             extra = {
                 k: v for k, v in raw.items() if k != primary[0] and isinstance(v, str) and "\n" in v
             }
@@ -1060,12 +1222,20 @@ class ApprovalsSite:
         self, doc, private: bool, main: str, *, code: int = 200, refresh_s: int | None = None
     ) -> Response:
         """``private``: the request may see the private menu group (the viewer group)."""
+        # auto-refresh is a background poll by the page's script (:data:`_JS`, ``data-poll`` on the
+        # board): a reload of the page would erase a note or an edit being typed.  Only a browser
+        # without the script falls back to reloading, so the ``meta`` is inside ``noscript``.
+        head = (
+            f'<noscript><meta http-equiv="refresh" content="{int(refresh_s)}"></noscript>'
+            if refresh_s
+            else ""
+        )
         html = shell_html(
             doc,
             "Approvals",
             main,
             nav=nav_html(doc, live=True, private=private),
-            refresh_s=refresh_s,
+            head=head,
             tail=f"<script>{_JS}</script>",
         )
         return code, HTML, html.encode("utf-8"), dict(_PAGE_HEADERS)

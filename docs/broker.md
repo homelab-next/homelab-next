@@ -206,7 +206,11 @@ set. The served manifest may leave out any action (default deny) and add its own
    Accepted work is bounded per agent (manifest 1.5 `quotas`; 1.9 adds `calls_per_minute`, the
    call rate, [below](#running-the-service)): an actor may have at most
    `pending_per_actor` requests pending at once (default 20; a `submit` past it is refused
-   `too-many-pending`, audited, and counts as a refusal for the rate limit), and its approval
+   `too-many-pending`, audited, and counts as a refusal for the rate limit; manifest 1.11
+   `pending_overrides: {profile:<id>: <n>}` gives one profile its own limit, for a caller whose
+   queue of requests for a person is its purpose, such as a bridge that files another system's
+   proposals: with the shared limit the Approvals page shows only that many of its queue and
+   nothing says more are waiting), and its approval
    requests page the approver only while the actor has no open page, and at most once per
    `notify_window_s` (default 300 s; 0: no floor). A page is open once the notifier has sent it
    (a failed send opens nothing) and until its request settles; it is for the actor's oldest
