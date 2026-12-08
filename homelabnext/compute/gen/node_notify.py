@@ -12,8 +12,8 @@ A node that declares ``notify: {url, topic, severities, priority, default_mail}`
 ``notify/<node>/``:
 
 * ``hnx-notify.sh``: run on the node (as root), it creates or updates a webhook target
-  ``hnx-notify-<node>`` that POSTs each notification as ntfy JSON (``topic``, ``title``,
-  ``message``, ``priority``, ``tags``) to ``url``, and a matcher ``hnx-notify-<node>-route`` that
+  ``hnx-notify-<node>`` that POSTs each notification as JSON (``topic``, ``title``, ``message``,
+  ``priority``, ``tags``) to the topic at ``url``, and a matcher ``hnx-notify-<node>-route`` that
   routes the listed severities raised on this node (``hostname`` field) to it.  No MTA is involved.
   It then sends a test notification through the target and exits non-zero (pvesh's status) if that
   fails; only after a delivered test, and unless ``default_mail: true``, does it turn off the
@@ -34,6 +34,24 @@ off.  The body is a fixed template rendered here and carried base64-encoded, the
 takes, so no value of the node's entry reaches the shell outside double quotes.  Proxmox fills
 ``{{ title }}``, ``{{ message }}`` and ``{{ severity }}`` when it sends (its ``escape`` helper
 makes the first two JSON string content; the severity is a fixed word).
+
+A notification can be far larger than a notify server takes.  Proxmox puts the whole log of a
+backup job in ``message`` (57 KB for one run of fifteen guests), and its template language has no
+helper that shortens a value (``url-encode``, ``escape`` and ``json`` are all it has).  ntfy
+refuses a JSON publish whose body is twice its message limit or more with 413 (the limit is 4096
+bytes unless the server sets another) and one whose message alone reaches the limit with 400
+(it would be an attachment, and the server keeps none), so the page for a failed backup, the
+longest notification a node sends, was the one that never arrived.  The target therefore publishes
+in ntfy's template mode: the POST goes to the topic's own URL with ``X-Template: yes``, the JSON
+above is the templates' data, and the server itself cuts the message to its first
+:data:`MESSAGE_BYTES` bytes (``X-Message``; a last line says how much there was) and takes the
+title from the body (``X-Title``).  Priority and tags are headers, since a template publish reads
+neither from the body.  A backup job's summary (its error, then the table of guests) is the top of
+its message, so the cut keeps it.  What remains is the server's request limit: in template mode
+ntfy reads a body of up to 128 KiB or its message limit, whichever is larger, and answers 413 above
+that, so a site whose nodes hold many guests raises the server's limit (the ``ntfy`` module's
+``ntfy_message_size_limit``).  The two templates are ntfy's, not Proxmox's: each ``{{`` of theirs
+is written ``\\{{`` in the header, which Proxmox's renderer sends on as ``{{``.
 
 With no ``credential`` the server must accept publishing with none: a re-run removes any header or
 secret added by hand.  With ``credential: secret:<name>`` (a deny-all server), the target also
@@ -96,12 +114,56 @@ def auth_header(secret: str) -> str:
     return f"Bearer {{{{ secrets.{secret} }}}}"
 
 
+#: how much of a notification's message the server keeps, in bytes: under ntfy's default message
+#: limit (4096) with room for the line that says it was cut
+MESSAGE_BYTES = 3500
+
+
+def title_template() -> str:
+    """ntfy's template for the title: the body's ``title`` (the node's name, then Proxmox's)."""
+    return "{{.title}}"
+
+
+def message_template(limit: int = MESSAGE_BYTES) -> str:
+    """ntfy's template for the message: the body's ``message`` whole when it fits ``limit``
+    bytes, else its first ``limit`` bytes and one line saying how much there was.  No backslash
+    (the line break is ``printf "%c" 10``): the only ones Proxmox sees are :func:`for_hypervisor`'s."""
+    return (
+        f"{{{{if gt (len .message) {limit}}}}}{{{{.message | trunc {limit}}}}}"
+        f'{{{{printf "%c" 10}}}}[cut: {limit} of {{{{len .message}}}} bytes; '
+        "the rest is in the task log on the node]{{else}}{{.message}}{{end}}"
+    )
+
+
+def for_hypervisor(template: str) -> str:
+    """``template`` (one of ntfy's) as a Proxmox header value.  The header is itself a Proxmox
+    template, in which a literal ``{{`` is written ``\\{{``."""
+    return template.replace("{{", "\\{{")
+
+
+def headers(priority: int, secret: str | None = None) -> list[tuple[str, str]]:
+    """The target's headers in order, ``(name, value)``: each value a Proxmox template.
+    ``X-Template: yes`` makes the body the data of ``X-Title`` and ``X-Message``."""
+    out = [
+        ("Content-Type", "application/json"),
+        ("X-Template", "yes"),
+        ("X-Title", for_hypervisor(title_template())),
+        ("X-Message", for_hypervisor(message_template())),
+        ("X-Priority", str(priority)),
+        ("X-Tags", "hypervisor,{{ severity }}"),
+    ]
+    if secret is not None:
+        out.append(("Authorization", auth_header(secret)))
+    return out
+
+
 #: the guest schema's placement.node pattern: the node name becomes a directory of the render
 NODE_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 
 
 def body(node: str, topic: str, priority: int) -> str:
-    """The ntfy JSON publish body, with Proxmox's template fields left for Proxmox to fill."""
+    """The JSON body, with Proxmox's template fields left for Proxmox to fill: the data of the
+    server's templates (``title`` and ``message``; the other keys say what the page is)."""
     doc = {
         "topic": topic,
         "title": f"[{node}] {{{{ escape title }}}}",
@@ -110,6 +172,18 @@ def body(node: str, topic: str, priority: int) -> str:
         "tags": ["hypervisor", "{{ severity }}"],
     }
     return json.dumps(doc, separators=(",", ":"))
+
+
+#: the script's variable for each header's value
+_HEADER_VARS = {
+    "Content-Type": "CTYPE",
+    "X-Template": "TEMPLATE",
+    "X-Title": "TITLE",
+    "X-Message": "MESSAGE",
+    "X-Priority": "PRIORITY",
+    "X-Tags": "TAGS",
+    "Authorization": "AUTH",
+}
 
 
 def _b64(text: str) -> str:
@@ -124,12 +198,14 @@ def script(node: str, spec: dict) -> str:
         checked(s, f"node {node}: notify.severities", "shell") for s in spec["severities"]
     )
     payload = _b64(body(node, topic, spec["priority"]))
-    ctype = _b64("application/json")
     keep_mail = spec["default_mail"]
     cred = spec.get("credential")
     if cred is not None:
         cred = checked(cred, f"node {node}: notify.credential", "shell")
     name, matcher = names(node)
+    # every header as a shell variable holding its base64 value, the form pvesh takes
+    hdrs = [(h, _HEADER_VARS[h], value) for h, value in headers(spec["priority"], cred)]
+    sent = [f'    --header "name={h},value=${var}" \\' for h, var, _ in hdrs]
     L = [
         "#!/bin/sh",
         f"# {HEADER}",
@@ -143,10 +219,17 @@ def script(node: str, spec: dict) -> str:
         f'NAME="{name}"',
         f'MATCHER="{matcher}"',
         f'URL="{url}"',
+        "# the topic's own address: where a template publish goes (the body names no topic then)",
+        f'TOPIC_URL="${{URL}}{topic}"',
         f'SEVERITIES="{sev}"',
-        "# the JSON publish body, base64 as pvesh takes it: " + body(node, topic, spec["priority"]),
+        "# the JSON body, base64 as pvesh takes it: " + body(node, topic, spec["priority"]),
         f'BODY="{payload}"',
-        f'CTYPE="{ctype}"',
+        "# the headers.  X-Template makes the body the data of the server's own templates:",
+        f"# X-Message keeps the first {MESSAGE_BYTES} bytes of a message (a backup job sends its",
+        "# whole log, which the server refuses otherwise), X-Title is the body's title",
+    ]
+    L += [f'{var}="{_b64(value)}"' for h, var, value in hdrs if h != "Authorization"]
+    L += [
         f'DEFAULT_MATCHER="{DEFAULT_MATCHER}"',
         f'COMMENT="hnx: {sev} to notify topic {topic}"',
         "WEBHOOKS=/cluster/notifications/endpoints/webhook",
@@ -156,7 +239,7 @@ def script(node: str, spec: dict) -> str:
         L += [
             f"# the publish credential: secret {cred} of the target, sent as " + auth_header(cred),
             f'SECRET_NAME="{cred}"',
-            f'AUTH="{_b64(auth_header(cred))}"',
+            f'{_HEADER_VARS["Authorization"]}="{_b64(auth_header(cred))}"',
         ]
     L += [
         "",
@@ -196,12 +279,14 @@ def script(node: str, spec: dict) -> str:
         L += [
             "# the target first: the matcher must name a target that exists",
             'if exists "$WEBHOOKS/$NAME"; then',
-            '  pvesh set "$WEBHOOKS/$NAME" --method post --url "$URL" --body "$BODY" \\',
-            '    --header "name=Content-Type,value=$CTYPE" --comment "$COMMENT" \\',
-            "    --delete disable --delete secret",
+            '  pvesh set "$WEBHOOKS/$NAME" --method post --url "$TOPIC_URL" --body "$BODY" \\',
+            *sent,
+            '    --comment "$COMMENT" --delete disable --delete secret',
             "else",
-            '  pvesh create "$WEBHOOKS" --name "$NAME" --method post --url "$URL" --body "$BODY" \\',
-            '    --header "name=Content-Type,value=$CTYPE" --comment "$COMMENT"',
+            '  pvesh create "$WEBHOOKS" --name "$NAME" --method post --url "$TOPIC_URL" \\',
+            '    --body "$BODY" \\',
+            *sent,
+            '    --comment "$COMMENT"',
             "fi",
         ]
     else:
@@ -235,15 +320,14 @@ def script(node: str, spec: dict) -> str:
             "# secret are given in full on every apply: a re-run converges them (and rotates the",
             "# token); disable is the one key to drop",
             'if exists "$WEBHOOKS/$NAME"; then',
-            '  pvesh set "$WEBHOOKS/$NAME" --method post --url "$URL" --body "$BODY" \\',
-            '    --header "name=Content-Type,value=$CTYPE" \\',
-            '    --header "name=Authorization,value=$AUTH" \\',
+            '  pvesh set "$WEBHOOKS/$NAME" --method post --url "$TOPIC_URL" --body "$BODY" \\',
+            *sent,
             '    --secret "name=$SECRET_NAME,value=$hnx_value" --comment "$COMMENT" \\',
             "    --delete disable",
             "else",
-            '  pvesh create "$WEBHOOKS" --name "$NAME" --method post --url "$URL" --body "$BODY" \\',
-            '    --header "name=Content-Type,value=$CTYPE" \\',
-            '    --header "name=Authorization,value=$AUTH" \\',
+            '  pvesh create "$WEBHOOKS" --name "$NAME" --method post --url "$TOPIC_URL" \\',
+            '    --body "$BODY" \\',
+            *sent,
             '    --secret "name=$SECRET_NAME,value=$hnx_value" --comment "$COMMENT"',
             "fi",
             "hnx_value=",

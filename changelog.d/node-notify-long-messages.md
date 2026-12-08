@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+Node notifications (`hnx guests render --target node-notify`; [compute model](docs/compute-model.md), "Node notifications"): a long notification is no longer refused by the notify server. A backup job's notification carries the job's whole log, and ntfy answered that JSON publish with `413` (body of twice its message limit or more) or `400` (message at the limit), so the page for a failed backup never arrived. The webhook target now publishes in ntfy's template mode (`X-Template: yes`, to the topic's own address): the server keeps the first 3500 bytes of the message and says how much it cut; title, priority and tags are unchanged. Re-run each node's `hnx-notify.sh` to apply. Role `ntfy`: new optional `ntfy_message_size_limit` (default empty, ntfy's 4K) for a site whose nodes send requests over 128 KiB.

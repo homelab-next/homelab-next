@@ -50,6 +50,15 @@ ntfy_publisher_topics: ["*"]
 # hook's round trip and the conformance suite's topics (the shared adapter's hnxconf-<hex>)
 ntfy_scratch_prefix: hnxconf-
 ntfy_cache_duration: 12h
+# The largest message the server takes (NTFY_MESSAGE_SIZE_LIMIT): a number and K or M, 4K to 16M.
+# Empty (the default): not set, ntfy's own 4K. It is also the size of the requests ntfy reads: a
+# JSON publish of twice the limit or more is answered 413, and a template publish (X-Template, the
+# way a hypervisor's notifications arrive, compute "Node notifications") of more than 128 KiB or
+# the limit, whichever is larger. Raise it where a sender's requests are long and it has the server
+# cut them (a backup job sends its whole log: a few KB a guest). A sender that does not ask for a
+# cut then has a message up to the limit delivered whole, and ntfy itself warns that clients are
+# little tested above 4K: keep every sender's own messages short.
+ntfy_message_size_limit: ""
 ntfy_mem_limit: 256m
 ntfy_start: true
 ntfy_validate_with_docker: true

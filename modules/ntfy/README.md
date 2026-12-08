@@ -48,6 +48,15 @@ address, VM id or secret value; those live only in the private overlay.
   attachments, payments or metrics are configured; the web app is off (`NTFY_WEB_ROOT=disable`),
   and so are sign-up, web login and topic reservations. `behind-proxy` is on (the edge fronts the
   public name), and `NTFY_BASE_URL` is `ntfy_base_url` when the site sets it.
+- **Message size.** `ntfy_message_size_limit` (default empty: ntfy's own 4K) is
+  `NTFY_MESSAGE_SIZE_LIMIT`, 4K to 16M. ntfy measures requests by it too: a JSON publish of twice
+  the limit or more is answered `413`, one whose message reaches the limit `400` (it would be an
+  attachment, and none are kept), and a template publish (`X-Template`, how a hypervisor's
+  notifications arrive: [compute model](../../docs/compute-model.md), "Node notifications") of
+  more than 128 KiB or the limit, whichever is larger, `413`. A site raises it (say `1M`) when a
+  sender's requests are long and the sender has the server cut them. The cost: a sender that asks
+  for no cut then gets a message of up to the limit delivered whole, and ntfy warns at start that
+  clients are little tested above 4K, so every sender still keeps its own messages short.
 - **The container** runs as `ntfy_uid:ntfy_gid` (61000, an id no account on the host has), with
   every capability dropped and `no-new-privileges`, a memory limit, bounded logs and a healthcheck
   on `/v1/health`. It listens on 8080 inside; the host publishes it on the guest's own address

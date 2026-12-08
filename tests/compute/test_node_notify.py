@@ -479,9 +479,11 @@ def test_the_first_run_stores_the_secret_and_sends_the_bearer_header(node, how):
     assert r.returncode == 0, r.stderr
     create = next(c for c in calls if c.startswith("pvesh create /cluster/notifications/endpoints"))
     assert _prop(create, "--header") == [
-        f"name=Content-Type,value={_b64s('application/json')}",
-        f"name=Authorization,value={_b64s('Bearer {{ secrets.token }}')}",
+        f"name={name},value={_b64s(value)}" for name, value in node_notify.headers(4, "token")
     ]
+    assert _prop(create, "--header")[-1] == (
+        f"name=Authorization,value={_b64s('Bearer {{ secrets.token }}')}"
+    )
     assert _prop(create, "--secret") == [f"name=token,value={_b64s(VALUE)}"]
     # the value is never in the rendered script, and pvesh gets it only base64-encoded
     assert VALUE not in run.script.read_text() and _b64s(VALUE) not in run.script.read_text()
@@ -503,7 +505,7 @@ def test_a_rerun_converges_headers_and_secret_and_never_deletes_the_secret(node)
     target = next(c for c in calls if c.startswith("pvesh set /cluster/notifications/endpoints"))
     assert _prop(target, "--delete") == ["disable"]  # never --delete secret
     assert _prop(target, "--secret") == [f"name=token,value={_b64s(VALUE + 'x')}"]  # rotated
-    assert len(_prop(target, "--header")) == 2
+    assert len(_prop(target, "--header")) == len(node_notify.headers(4, "token"))
     state = Path(f"{node.state}_cluster_notifications_endpoints_webhook_hnx-notify-hv-a")
     assert "name=Authorization" in state.read_text()
 
@@ -555,6 +557,83 @@ def test_a_hand_applied_target_is_adopted_unchanged(tmp_path):
     assert 'SECRET_NAME="token"' in sh
     body_line = next(x for x in sh.splitlines() if x.startswith('BODY="'))
     assert '"topic":"hv-alerts"' in base64.b64decode(body_line[len('BODY="') : -1]).decode()
+
+
+# ------------------------------------------------------------- a message of any length
+# A backup job's notification carries the job's whole log.  ntfy answers a JSON publish whose
+# body is twice its message limit (4096 bytes by default) or more with 413, and one whose message
+# alone reaches the limit with 400, so a plain publish lost exactly the long failure pages.  The
+# target publishes in the server's template mode instead: the body is data, and the server cuts.
+
+SERVER_DEFAULT_MESSAGE_LIMIT = 4096
+BS = chr(92)  # a backslash: how a Proxmox template writes a literal "{{"
+
+
+def _sent_by_hypervisor(value: str, **fields: str) -> str:
+    """What Proxmox's renderer makes of a header value: an escaped ``{{`` is a literal one, and
+    a field of its own is filled in.  Anything else in braces it would try to fill itself."""
+    marker = chr(0)
+    out = value.replace(BS + "{{", marker)
+    for name, to in fields.items():
+        out = out.replace("{{ " + name + " }}", to)
+    assert "{{" not in out, f"a template the hypervisor would fill itself: {value!r}"
+    assert BS not in out, value
+    return out.replace(marker, "{{")
+
+
+def test_the_target_posts_to_the_topic_and_the_server_cuts_the_message(node):
+    run = node(NOTIFY)
+    r, calls = run()
+    assert r.returncode == 0, r.stderr
+    create = next(c for c in calls if c.startswith("pvesh create /cluster/notifications/endpoints"))
+    # a template publish names its topic in the address, never in the body
+    assert _prop(create, "--url") == ["https://notify.example.org/node-alerts"]
+    sent = {}
+    for prop in _prop(create, "--header"):
+        name, _, value = prop.removeprefix("name=").partition(",value=")
+        sent[name] = _sent_by_hypervisor(base64.b64decode(value).decode(), severity="error")
+    assert sent == {
+        "Content-Type": "application/json",
+        "X-Template": "yes",
+        "X-Title": "{{.title}}",
+        "X-Message": node_notify.message_template(),
+        "X-Priority": "4",
+        "X-Tags": "hypervisor,error",
+    }
+
+
+def test_the_cut_message_fits_the_servers_default_limit():
+    # the longest message the template makes: the kept bytes, a newline and the line saying how
+    # much there was (a length of at most 8 digits: no server reads a body of 100 MB)
+    t = node_notify.message_template()
+    keep = node_notify.MESSAGE_BYTES
+    assert t.startswith(f"{{{{if gt (len .message) {keep}}}}}{{{{.message | trunc {keep}}}}}")
+    said = t.split('{{printf "%c" 10}}', 1)[1].split("{{else}}", 1)[0]
+    said = said.replace("{{len .message}}", "9" * 8)
+    assert "{{" not in said
+    assert keep + 1 + len(said.encode()) < SERVER_DEFAULT_MESSAGE_LIMIT
+    # a message that fits is sent whole
+    assert t.endswith("{{else}}{{.message}}{{end}}")
+
+
+def test_every_header_survives_the_hypervisors_own_templating():
+    # a header value is a Proxmox template: the server's templates reach it escaped, and only
+    # Proxmox's own fields (the severity, the secret) are left for it to fill
+    for _name, value in node_notify.headers(3, "token"):
+        _sent_by_hypervisor(value, severity="warning", **{"secrets.token": "tk"})
+    assert node_notify.for_hypervisor("{{.a}} {{.b}}") == BS + "{{.a}} " + BS + "{{.b}}"
+
+
+def test_the_priority_and_the_tags_are_headers(node):
+    # a template publish reads neither from the body
+    run = node({**NOTIFY, "priority": 5, "credential": "secret:token"})
+    r, calls = run(extra_env={node_notify.SECRET_ENV: VALUE})
+    assert r.returncode == 0, r.stderr
+    create = next(c for c in calls if c.startswith("pvesh create /cluster/notifications/endpoints"))
+    got = dict(p.removeprefix("name=").split(",value=", 1) for p in _prop(create, "--header"))
+    assert base64.b64decode(got["X-Priority"]).decode() == "5"
+    assert base64.b64decode(got["X-Tags"]).decode() == "hypervisor,{{ severity }}"
+    assert list(got)[-1] == "Authorization"
 
 
 @pytest.mark.requires_tool("shellcheck")
