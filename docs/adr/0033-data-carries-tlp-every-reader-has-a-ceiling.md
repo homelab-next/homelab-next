@@ -11,7 +11,7 @@ summary_of: outline:sha256:91c8e47d3eaaa755
 - **Amended:** 2026-11-01 (decision 11: where the request rule is enforced; see the amendment
   under it); 2026-11-04 by ADR-0036, a proposed amendment until ADR-0036 is accepted (decision 6:
   an `analyzer:` reader may append to the tables its `writes` names, at its own ceiling; see
-  ADR-0036 decision 4); 2026-11-07 by ADR-0038, a proposed amendment until ADR-0038 is accepted
+  ADR-0036 decision 4); 2026-11-07 by ADR-0038, in force since ADR-0038's acceptance on 2026-12-08
   (decision 11: with the lab's own gateway the request rule is also enforced per request at the
   gateway, from an `X-HNX-TLP` header; see ADR-0038 decision 5)
 - **Amends:** ADR-0013

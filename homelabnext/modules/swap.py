@@ -5,8 +5,8 @@ the site selection the swap starts from.
 
 Like :mod:`homelabnext.modules.rules`, these are plain functions: ``hnx modules swap-check`` runs
 them on a 1.2 record against the loader's discovered manifests, while the swap kit
-(:mod:`homelabnext.swap`) still drives the 1.1 record (ADR-0027 is proposed).  The contract tests
-apply them to the fictional examples.
+(:mod:`homelabnext.swap`) still drives the 1.1 record (ADR-0027's swap record 1.2 waits for the
+collector pilot).  The contract tests apply them to the fictional examples.
 
 :func:`dependants_report` is the re-check the cutover waits on.  Every selected module that
 requires or prefers a moving slot instance (core modules included) is checked against what the

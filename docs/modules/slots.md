@@ -128,7 +128,7 @@ another module defines, and a reference to a version the owner does not define. 
 definition is what exists: [`schemas/platform/interface.schema.json`](../../schemas/platform/interface.schema.json)
 is the shape of a manifest `interfaces:` entry, published as a draft schema with the examples' two
 gate interfaces as its examples. It is generated from the manifest's definition, so it changes with
-it until acceptance. No loader reads a standalone interface record yet, the shape names no owner,
+it until the collector pilot has run. No loader reads a standalone interface record yet, the shape names no owner,
 and its `schema` path is relative to the owner's module directory: the ownership rules run on
 manifests.
 

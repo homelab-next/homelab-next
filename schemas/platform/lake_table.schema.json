@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/platform/lake_table/1.0",
-  "x-draft": "ADR-0027 (proposed): promoted from the module manifest's inline lake tables; not frozen",
+  "x-draft": "ADR-0027 (accepted 2026-12-08): promoted from the module manifest's inline lake tables; not frozen",
   "title": "Lake table declaration",
   "description": "One lake table's operational declaration (docs/modules.md): owner, schema, retention, its TLP label (tlp), maintenance and freshness. A module contributes its own tables (namespace = its id, - as _); the core declares its OCSF tables the same way, so lake maintenance enumerates records instead of keeping a list. Columns are never here: they come from the table schema (x-lake).",
   "type": "object",

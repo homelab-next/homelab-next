@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The module manifest schema (``platform/module`` 1.0, a DRAFT) and the draft lake-table record.
 
-ADR-0027 (proposed) and ``docs/modules.md`` are the specification; this module is the one place the
-schema is written.  It is a draft (``x-draft``): it has no frozen baseline and may change until a
+ADR-0027 (accepted 2026-12-08) and ``docs/modules.md`` are the specification; this module is the
+one place the schema is written.  It is a draft (``x-draft``): it has no frozen baseline and may change until a
 loader and the first pilot exist.  Rules JSON Schema cannot express (a name bound to the module's
 own id, uniqueness against the core, grants in the overlay, the slot registry's flags) are loader
 rules: ``docs/modules.md`` lists them and ``tests/schemas/test_module_1_0.py`` applies them to the
@@ -1116,9 +1116,9 @@ def module_schema() -> dict[str, Any]:
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": BASE + "platform/module/1.0",
-        "x-draft": "ADR-0027 (proposed): read by the module loader (homelabnext.modules.loader, hnx modules check) and at deploy time; not frozen until ADR-0027 is accepted after the pilot, so an overlay pins the core commit it is validated against",
+        "x-draft": "ADR-0027 (accepted 2026-12-08): read by the module loader (homelabnext.modules.loader, hnx modules check) and at deploy time; not frozen until the collector pilot has run, so an overlay pins the core commit it is validated against",
         "title": "Module manifest",
-        "description": "One provider, feature or core module (ADR-0027, proposed; docs/modules.md): <modules>/<id>/module.yml. A provider fills slots with one product (the only place a product name may appear); a feature is an optional, removable mission naming slots, model roles, interfaces and host roles; a core module (id core-*) is always installed and is the home of the staff agents and other core consumers, so a swap's dependants re-check sees them. Every name a module claims is bound to its id; authority is never contributed. The rules JSON Schema cannot express are the module loader's (homelabnext.modules.loader, hnx modules check); docs/modules.md lists them.",
+        "description": "One provider, feature or core module (ADR-0027, accepted 2026-12-08; docs/modules.md): <modules>/<id>/module.yml. A provider fills slots with one product (the only place a product name may appear); a feature is an optional, removable mission naming slots, model roles, interfaces and host roles; a core module (id core-*) is always installed and is the home of the staff agents and other core consumers, so a swap's dependants re-check sees them. Every name a module claims is bound to its id; authority is never contributed. The rules JSON Schema cannot express are the module loader's (homelabnext.modules.loader, hnx modules check); docs/modules.md lists them.",
         "type": "object",
         "additionalProperties": False,
         "required": [
@@ -1296,7 +1296,7 @@ def interface_schema() -> dict[str, Any]:
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": BASE + "platform/interface/1.0",
-        "x-draft": "ADR-0027 (proposed): the shape of a manifest interfaces: entry, published as a draft schema (follow-up 3); generated from the module manifest's interface_definition, so it changes with it until accepted, then only with a version bump",
+        "x-draft": "ADR-0027 (accepted 2026-12-08): the shape of a manifest interfaces: entry, published as a draft schema (follow-up 3); generated from the module manifest's interface_definition, so it changes with it until it is frozen after the collector pilot, then only with a version bump",
         "title": "Interface definition",
         "description": "The shape of one interfaces: entry in the owner's module manifest (docs/modules.md, 'Interfaces: one owner'): id, version, kind, the item schema (a path relative to the owner's module directory, or a shipped schema id) and whether it is a gate. No loader reads a standalone interface record yet, and this shape names no owner: the rules a schema cannot state (one owner per id, gate ownership, the schema's $id in the owner's namespace) run on manifests, in homelabnext.modules.rules.",
         **body,
@@ -1309,7 +1309,7 @@ def lake_table_schema() -> dict[str, Any]:
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": BASE + "platform/lake_table/1.0",
-        "x-draft": "ADR-0027 (proposed): promoted from the module manifest's inline lake tables; not frozen",
+        "x-draft": "ADR-0027 (accepted 2026-12-08): promoted from the module manifest's inline lake tables; not frozen",
         "title": "Lake table declaration",
         "description": "One lake table's operational declaration (docs/modules.md): owner, schema, retention, its TLP label (tlp), maintenance and freshness. A module contributes its own tables (namespace = its id, - as _); the core declares its OCSF tables the same way, so lake maintenance enumerates records instead of keeping a list. Columns are never here: they come from the table schema (x-lake).",
         "type": "object",
@@ -1628,7 +1628,7 @@ def module_selection_schema() -> dict[str, Any]:
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": BASE + "platform/module_selection/1.0",
-        "x-draft": "ADR-0027 (proposed): read by the module loader (homelabnext.modules.loader) and at deploy time; not frozen until ADR-0027 is accepted after the pilot, so an overlay pins the core commit it is validated against",
+        "x-draft": "ADR-0027 (accepted 2026-12-08): read by the module loader (homelabnext.modules.loader) and at deploy time; not frozen until the collector pilot has run, so an overlay pins the core commit it is validated against",
         "title": "Module selection",
         "description": "A site's selection of modules (docs/modules.md): hosts, providers per slot with placement, the slots served outside modules (incumbents), the required core slots not served yet (planned), feature, core and provider bindings, the grants a module cannot give itself and the site's network scope. In an overlay it is lab/modules.yml; the public example profiles are examples/modules/sites/.",
         "type": "object",

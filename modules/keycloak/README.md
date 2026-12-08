@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `keycloak`: the idp provider
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `idp` slot with [Keycloak](https://www.keycloak.org) and its own PostgreSQL. It is a
 **service, not a machine**: the guest it runs on is the site's guest file, and the site's
 selection places the module's one host role (`server`) on it. Nothing in this directory names a

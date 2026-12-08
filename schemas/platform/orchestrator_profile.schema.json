@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/platform/orchestrator_profile/1.0",
-  "x-draft": "ADR-0026 (proposed): the controller's dispatch profile as orchestrator/internal/profile reads it; not frozen, may change until ADR-0026 is accepted and the profile is rendered from the agent profile",
+  "x-draft": "ADR-0026 (accepted 2026-12-08): the controller's dispatch profile as orchestrator/internal/profile reads it; not frozen, may change until the profile is rendered from the agent profile",
   "title": "Orchestrator dispatch profile",
   "description": "One agent's dispatch profile, a YAML file in the controller's profiles_dir: what the agent may use (tools, a path scope, MCP grants per lane), how its prompt is built and where it may run. It is a derived artifact of the compiled agent profile (platform/agent_profile): path_scope is that profile's memory scopes in the shared tree, grants its MCP grants as the MCP catalog render writes them; rendering the rest from it is a follow-up. The Go loader (orchestrator/internal/profile) is the authority and is stricter: it decodes unknown keys at every level as errors except the top-level extension keys its config lists in profile_extensions (which this schema therefore allows), checks every path_scope entry against the configured scope zones, resolves prompt_context against the config's prompt_dir, prompt_state_files and facts_commands, and renders grants against the catalog. Its tests hold this schema's keys to the Go types and its examples and negatives to the loader's verdicts.",
   "type": "object",

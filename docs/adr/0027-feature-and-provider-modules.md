@@ -4,11 +4,14 @@ summary_of: outline:sha256:e2334f5f35796d84
 ---
 # ADR-0027: Build the lab from provider, feature and core modules, each declared by one manifest
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; the loader, the draft schemas and follow-ups 4
+  to 6, 8 and 10 are in, follow-ups 1 to 3, 7 and 9 as drafts or library rules; follow-up 11, a run
+  at a real lab's deploy and the collector pilot are not done yet, and the module schemas stay
+  drafts until the pilot has run)
 - **Date:** 2026-10-23
 - **Related:** ADR-0002, ADR-0004, ADR-0005, ADR-0007, ADR-0008, ADR-0017, ADR-0018, ADR-0021,
   ADR-0024, ADR-0025 (orchestration telemetry, merged) and ADR-0026 (the orchestrator as a component,
-  proposed): the manifest relies on the former's job record for the orchestration export and on the
+  accepted 2026-12-08): the manifest relies on the former's job record for the orchestration export and on the
   agent-runner contract the latter names for the `agent-runtime` slot. `schemas/platform/module.schema.json` (draft),
   [modules](../modules.md), [swap kit](../swap.md), [conformance](../conformance.md),
   [decommission audit](../decommission.md), [private overlay](../private-overlay.md)

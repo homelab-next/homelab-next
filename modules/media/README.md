@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `media`: the media provider
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `media` slot with [Jellyfin](https://jellyfin.org), a self-hosted media server. It is a
 **service, not a machine**: the guest is the site's guest file and the site's selection places the
 module's one host role (`server`) on it. Nothing here names a real host, address, VM id or the

@@ -4,7 +4,9 @@ summary_of: outline:sha256:81ef3895e136016e
 ---
 # ADR-0025: Record each agent job's usage on the bus and read per-turn records from the gateway
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; decisions 1 to 5 are in; wiring the consumer,
+  the turn source and the status source into a lab is not done yet, and decision 6 stays deferred as
+  written)
 - **Date:** 2026-10-22
 - **Related:** ADR-0009, ADR-0013, ADR-0022, `schemas/events/agent.job.finished.schema.json`,
   `docs/orchestration-telemetry.md`

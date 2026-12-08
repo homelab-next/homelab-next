@@ -4,7 +4,8 @@ summary_of: outline:sha256:49cc9b22fad466de
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; step 1 and step 2's trace and run-token header
+  names are in; the rest of step 2 and steps 3 to 13 are not built yet)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints

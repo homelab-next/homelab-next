@@ -2,7 +2,7 @@
 # Module `dfir-iris`: the case-management provider
 
 A provider module (id `dfir-iris`, the product's, as `keycloak` and `ntfy` are: `case-management` is
-the slot and the instance) ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that
+the slot and the instance) ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that
 fills the `case-management` slot with [DFIR-IRIS](https://docs.dfir-iris.org), the incident case
 store: alerts, cases, notes, IOCs, assets, tasks and evidence behind a web interface and a REST API.
 It is a **service, not a machine**: the guest it runs on is the site's guest file, and the site's

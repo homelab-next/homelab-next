@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/platform/slot/1.0",
-  "x-draft": "ADR-0027 (proposed): the slot registry's fields; not frozen, may change before acceptance, when capability descriptor 1.1 takes them",
+  "x-draft": "ADR-0027 (accepted 2026-12-08): the slot registry's fields; not frozen, may change until capability descriptor 1.1 takes them",
   "title": "Slot registry entry",
-  "description": "One slot of the slot registry (ADR-0027, proposed; docs/modules.md, 'The slot registry'): the capability descriptor fields the module rules read, held as a draft of their own so the published platform/capability 1.0 stays unchanged until the ADR is accepted. Today the registry is examples/modules/slots.yml, one entry per slot.",
+  "description": "One slot of the slot registry (ADR-0027, accepted 2026-12-08; docs/modules.md, 'The slot registry'): the capability descriptor fields the module rules read, held as a draft of their own so the published platform/capability 1.0 stays unchanged until the ADR is accepted. Today the registry is examples/modules/slots.yml, one entry per slot.",
   "type": "object",
   "properties": {
     "contract": {
