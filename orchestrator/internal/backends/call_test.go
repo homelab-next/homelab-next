@@ -175,6 +175,8 @@ func TestCall_DecidesOnEveryClassInALeg(t *testing.T) {
 		{"a fault around a parser rejection retries the backend", []Backend{{Name: "a"}, {Name: "b"}}, "a", nest(runner.BackendFault, runner.ToolCallParse), []string{"a", "a", "a", "b"}, nil},
 		{"a failed turn around a context exhaustion goes biggest first", threeWindows, "small", nest(runner.TurnFailed, runner.ContextExceeded), []string{"small", "big"}, nil},
 		{"an external kill around a fault reaches the cloud", []Backend{{Name: "a"}}, "a", nest(runner.KilledExternally, runner.BackendFault), []string{"a", "cloud"}, nil},
+		{"a failed turn around a spent budget stops the chain", []Backend{{Name: "a"}, {Name: "b"}}, "a", nest(runner.TurnFailed, runner.BudgetExhausted), []string{"a"}, ErrLimitStops},
+		{"a fault around a resource limit stops the chain", []Backend{{Name: "a"}, {Name: "b"}}, "a", nest(runner.BackendFault, runner.ResourceLimit), []string{"a"}, ErrLimitStops},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := runnertest.New(runnertest.On(map[string]runnertest.Step{c.failing: c.step, "mid": runnertest.Fail(runner.Internal, "mid was tried")}, runnertest.Answer("answer")))
@@ -198,6 +200,27 @@ func TestCall_TheTurnCapStopsTheChain(t *testing.T) {
 	res, err := p.Call(context.Background(), session("run-1"), CloudFallback, noAffinity, "")
 	if !errors.Is(err, ErrTurnCapStops) || !errors.Is(err, runner.TurnCap) || len(r.Sessions()) != 1 || res.LocalClass != runner.TurnCap || res.UsedCloud {
 		t.Fatalf("res = %+v, err = %v, sessions = %d", res, err, len(r.Sessions()))
+	}
+}
+
+// A spent budget and a resource limit are the run's own (ADR-0051 decision 10): never retried on
+// another backend or moved to the cloud, whatever the profile's locality.
+func TestCall_ARunLimitStopsTheChain(t *testing.T) {
+	for _, c := range []runner.Class{runner.BudgetExhausted, runner.ResourceLimit} {
+		r := runnertest.New(runnertest.Fail(c, "the run's limit"))
+		p, _ := newPool(r, Backend{Name: "a"}, Backend{Name: "b"})
+		res, err := p.Call(context.Background(), session("run-1"), CloudFallback, noAffinity, "")
+		if !errors.Is(err, ErrLimitStops) || !errors.Is(err, c) || len(r.Sessions()) != 1 || res.LocalClass != c || res.UsedCloud {
+			t.Fatalf("%s: res = %+v, err = %v, sessions = %d", c, res, err, len(r.Sessions()))
+		}
+	}
+	// a limit around a concurrency refusal is the limit: no wait on the same backend
+	r := runnertest.New(func(context.Context, runner.Session) (*runner.Result, error) {
+		return &runner.Result{}, runner.Wrap(runner.ResourceLimit, runner.Wrap(runner.ConcurrencyLimited, errors.New("x")))
+	})
+	p, _ := newPool(r, Backend{Name: "a"})
+	if _, err := p.Call(context.Background(), session("run-1"), CloudFallback, noAffinity, ""); !errors.Is(err, ErrLimitStops) || len(r.Sessions()) != 1 {
+		t.Fatalf("err = %v, sessions = %d", err, len(r.Sessions()))
 	}
 }
 

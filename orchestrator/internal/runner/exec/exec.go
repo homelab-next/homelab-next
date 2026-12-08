@@ -137,7 +137,10 @@ func New(cfg Config) (*Runner, error) {
 		if code <= 0 || code > 255 {
 			return nil, fmt.Errorf("exec runner: exit_classes has exit status %d, not 1 to 255", code)
 		}
-		if c == runner.Internal || c == runner.KilledByController || c == runner.KilledExternally {
+		// a spent budget needs the gateway's refusal, and a resource limit comes from the
+		// launcher's own bounds (ADR-0051 decisions 6 and 10): neither is a program's exit status
+		if c == runner.Internal || c == runner.KilledByController || c == runner.KilledExternally ||
+			c == runner.BudgetExhausted || c == runner.ResourceLimit {
 			return nil, fmt.Errorf("exec runner: exit status %d cannot be classed %s", code, c)
 		}
 	}

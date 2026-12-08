@@ -1040,7 +1040,7 @@ func (c *Catalog) Render(gs []Grant, o Owner) (map[string]runner.Server, error) 
 		if err := k.checkOwner(g, env, o, c.zones); err != nil {
 			return nil, err
 		}
-		s := runner.Server{Command: k.Command, Args: append([]string{}, k.Args...)}
+		s := runner.Server{Kind: g.Kind, Command: k.Command, Args: append([]string{}, k.Args...)}
 		if len(env) > 0 {
 			s.Env = env
 		}

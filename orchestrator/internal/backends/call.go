@@ -84,6 +84,11 @@ var (
 	// ErrTurnCapStops: an attempt hit the turn cap, a runaway another backend would repeat; the
 	// chain stops there.
 	ErrTurnCapStops = errors.New("the turn cap ended the attempt; not retried on another backend or the cloud")
+	// ErrLimitStops: an attempt ended at a limit of the run itself, a spent budget
+	// (runner.BudgetExhausted) or a resource bound its launcher enforces (runner.ResourceLimit),
+	// which another backend or the cloud would reach again; the chain stops there (ADR-0051
+	// decision 10).
+	ErrLimitStops = errors.New("a budget or resource limit of the run ended the attempt; not retried on another backend or the cloud")
 	// ErrConcurrencyLimited: the gateway kept refusing the leg for its backend's concurrency cap
 	// past Policy.ConcurrencyWaits pauses. A limit is no fault of the backend, so the chain stops
 	// there rather than moving the job to another backend or to the cloud.
@@ -140,6 +145,12 @@ func attributable(err error) bool {
 	return IsBackendDown(err) || errors.Is(err, ErrNoLocalCapacity)
 }
 
+// runLimit reports whether err ended at a limit of the run itself (runner.BudgetExhausted,
+// runner.ResourceLimit), anywhere in its tree.
+func runLimit(err error) bool {
+	return errors.Is(err, runner.BudgetExhausted) || errors.Is(err, runner.ResourceLimit)
+}
+
 // Call runs one job's attempt chain. Each eligible local backend gets one attempt, in order: the
 // reserved backend first when the caller reserved one (its slot is counted already), otherwise a
 // fresh pick (weighted round-robin, then least loaded). A backend leased to another run, drained,
@@ -147,6 +158,8 @@ func attributable(err error) bool {
 // (errors.Is), checked in this order:
 //
 //   - runner.TurnCap stops the chain (ErrTurnCapStops);
+//   - runner.BudgetExhausted and runner.ResourceLimit stop the chain (ErrLimitStops): a spent
+//     budget or a resource bound is the run's, never retried, moved or re-run on the cloud;
 //   - runner.ConcurrencyLimited (the gateway's 429 concurrency_limited) asks the same backend
 //     again after Policy.ConcurrencyWait, up to Policy.ConcurrencyWaits times, and then stops the
 //     chain (ErrConcurrencyLimited): a limit is a wait, never a fault, so it neither marks the
@@ -248,7 +261,7 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 			}
 			out.LocalAttempts++
 			res, err = p.callLocal(ctx, backend, s, nextUsagePath())
-			if errors.Is(err, runner.ConcurrencyLimited) && !errors.Is(err, runner.TurnCap) {
+			if errors.Is(err, runner.ConcurrencyLimited) && !errors.Is(err, runner.TurnCap) && !runLimit(err) {
 				// A limit, not a fault: no health probe, no move to another backend.
 				out.Attempts = append(out.Attempts, Attempt{Backend: backend.Name, Failed: true, Class: runner.ClassOf(err)})
 				out.Result = res.Result
@@ -295,6 +308,14 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 				setLocalFailure(out, err)
 				out.LocalClass = class
 				return out, fmt.Errorf("%w: %w", ErrTurnCapStops, err)
+			}
+			if runLimit(err) {
+				if !counted {
+					p.giveSlot(backend)
+				}
+				setLocalFailure(out, err)
+				out.LocalClass = class
+				return out, fmt.Errorf("%w: %w", ErrLimitStops, err)
 			}
 			if !errors.Is(err, runner.ToolCallParse) {
 				break

@@ -12,9 +12,9 @@ import (
 // failing transition and published as the failed event's `reason` (the enum of
 // schemas/events/agent.job.failed.schema.json). capacity, stall, timeout and backend-down are
 // faults of the environment, and the only classes a caller's resubmit may follow
-// (RetryableFailureClass); deadline, cancelled, turn-cap and budget are decisions the controller
-// made on purpose, which a retry would only repeat; handler-error and unknown are the job's own
-// failure.
+// (RetryableFailureClass); deadline, cancelled, turn-cap, budget and resource-limit are decisions
+// the controller made on purpose, which a retry would only repeat (a run under raised limits is a
+// new submit with the new profile revision); handler-error and unknown are the job's own failure.
 const (
 	FailureCapacity     = "capacity"
 	FailureStall        = "stall"
@@ -25,7 +25,10 @@ const (
 	FailureCancelled    = "cancelled"
 	FailureTurnCap      = "turn-cap"
 	FailureBudget       = "budget"
-	FailureUnknown      = "unknown"
+	// FailureResourceLimit: the session passed a resource bound its launcher enforces (an OOM
+	// kill of its unit, its usage stream's bound; ADR-0051 decision 10, operator decision 10).
+	FailureResourceLimit = "resource-limit"
+	FailureUnknown       = "unknown"
 )
 
 // ProfileRevisionDrift reports whether j is a retry that ran (or is running) another profile

@@ -181,8 +181,8 @@ scheduler), `auto_retry_scheduled` and `profile_revision_drift` (each present on
 `retry_of_run_id` lineage. The controller sets it from the parent run, so A02's trigger bounds
 the chain: a resubmitted job that fails again has `resubmits: 1`, and A02 does not fire. Retries
 inside one run stay the controller's (`max_attempts`). The resubmittable classes are stall,
-backend-down, capacity and timeout; the others (deadline, turn-cap, budget, handler-error,
-cancelled, unknown) never match.
+backend-down, capacity and timeout; the others (deadline, turn-cap, budget, resource-limit,
+handler-error, cancelled, unknown) never match.
 
 The controller holds the bound itself as well: a `POST /jobs` with `retry_of_run_id` is refused
 with 404 `unknown_run`, 422 `agent_key_mismatch`, `not_failed`, `not_retryable`,

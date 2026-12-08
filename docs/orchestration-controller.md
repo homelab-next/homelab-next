@@ -625,8 +625,23 @@ since a failure's text may quote the model's own output. An optional `runner.Ans
 classifies a clean exit whose answer is a failure report (context exhausted, a tool-call parser's
 rejection).
 
+`BudgetExhausted` (the gateway or the broker refused a budget of the run, ADR-0047 decision 7) and
+`ResourceLimit` (a resource bound the runner's launcher enforces: an OOM kill of the run's unit, its
+usage stream past `max_usage_bytes`; ADR-0051 decision 10) are the run's own limits: the pool stops
+the chain on either (`ErrLimitStops`), so neither is retried on another backend, moved to the cloud
+or retried under `max_attempts`. A runner reports them from its launcher's typed signals only:
+`runner/exec` refuses an `exit_classes` entry naming either, as it refuses `internal` and the two
+kill classes.
+
+The seam carries the agent-runner contract's per-run fields (ADR-0051 decision 5, added in its
+step 3): `Session.Trace` (the run's `traceparent`; ADR-0047's step 6 mints and stores it, and until
+then a runner that sends one starts a fresh trace per session), `Session.RunTokens` and
+`Session.Credentials` (credential names, never values: `run-token-gateway`, `run-token-broker`,
+`gateway-key`) and `Session.Budgets` (ADR-0047 decision 6, as data). `runner/exec` passes none of
+them to its program; the `agent` runner kind writes them into the session spec.
+
 `grants.Catalog.Render` returns `runner.Server` values, so a profile's rendered grants are a
-session's `Servers` as they stand. `Session.GatewayTag` is `inference.GatewayTag(prefix, run id)`:
+session's `Servers` as they stand; each carries its catalog `Kind`. `Session.GatewayTag` is `inference.GatewayTag(prefix, run id)`:
 the configured `events.gateway_tag_prefix` (checked at load: at most 64 of `[A-Za-z0-9._:/-]`),
 then a run id of the job record's own shape, so the tag is always one the gateway accepts and
 always splits back into prefix and run.
@@ -864,12 +879,14 @@ minutes before, 1.0 s now).
   adds `.legN` per leg). Before a retry: a bounded backoff, the row must still read running (a
   cancel moves it first), and a drained reservation is released and admission run again; with no
   other backend the job goes back to queued, its attempts kept. A spent budget in either leg (the
-  job's deadline, an attempt's ceiling, the turn cap, by `errors.Is` on `Call`'s error) is never
-  retried.
+  job's deadline, an attempt's ceiling, the turn cap, a budget the gateway or the broker refused,
+  a resource limit, by `errors.Is` on `Call`'s error) is never retried.
 - **The failure class** comes from the pool's sentinels (`errors.Is`) and the failing leg's class
   read from the `Result` (`CloudClass` when `ErrCloudFailed`, else `LocalClass`), never from
-  `runner.ClassOf` of `Call`'s joined error: `deadline`, `turn-cap`, `budget` (a spent budget),
-  then `stall`, `backend-down` (no cloud leg ran and `IsBackendDown`), `capacity` (nothing
+  `runner.ClassOf` of `Call`'s joined error: `deadline`, `turn-cap`, `resource-limit`
+  (`ResourceLimit`: an OOM kill of the run's unit or its usage stream's bound, ADR-0051 decision
+  10; never resubmittable, and published as `agent.job.failed` 1.4's `reason`), `budget` (a spent
+  budget: an attempt's ceiling, or `BudgetExhausted`), then `stall`, `backend-down` (no cloud leg ran and `IsBackendDown`), `capacity` (nothing
   attemptable, or the controller's own context ended the session: a shutdown), `timeout`, else
   `handler-error` (a failed turn and a signal the controller did not send included). The stored
   reason is the class, `: `, then the pool's bounded `LocalFailedReason`; neither the log nor the

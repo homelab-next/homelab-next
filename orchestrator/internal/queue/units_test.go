@@ -94,6 +94,9 @@ func TestClassifyFailure(t *testing.T) {
 		"own deadline":                {fmt.Errorf("lock wait: %w", context.DeadlineExceeded), local(runner.Internal), store.FailureTimeout},
 		"no affinity match":           {fmt.Errorf("%w: %w", backends.ErrLocalOnly, backends.ErrNoLocalCapacity), local(runner.Internal), store.FailureHandlerError},
 		"nil result":                  {classed(runner.Stalled), nil, store.FailureHandlerError},
+		"resource limit stops":        {fmt.Errorf("%w: %w", backends.ErrLimitStops, classed(runner.ResourceLimit)), local(runner.ResourceLimit), store.FailureResourceLimit},
+		"resource limit in the cloud": {cloudFailed(runner.BackendFault, runner.ResourceLimit), cloud(runner.BackendFault, runner.ResourceLimit), store.FailureResourceLimit},
+		"budget refused":              {fmt.Errorf("%w: %w", backends.ErrLimitStops, classed(runner.BudgetExhausted)), local(runner.BudgetExhausted), store.FailureBudget},
 	} {
 		if got := ClassifyFailure(c.err, c.res); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -129,6 +132,9 @@ func TestMayRetryAttempt(t *testing.T) {
 		"turn cap stops":    {ctx, backends.ErrTurnCapStops, false},
 		"ceiling in either": {ctx, fmt.Errorf("%w (local: %w): %w", backends.ErrCloudFailed, classed(runner.TimeoutCeiling), classed(runner.TurnFailed)), false},
 		"context ended":     {done, classed(runner.TurnFailed), false},
+		"resource limit":    {ctx, classed(runner.ResourceLimit), false},
+		"budget refused":    {ctx, classed(runner.BudgetExhausted), false},
+		"limit stops":       {ctx, backends.ErrLimitStops, false},
 	} {
 		if got := mayRetryAttempt(c.ctx, c.err); got != c.want {
 			t.Errorf("%s: %v", name, got)

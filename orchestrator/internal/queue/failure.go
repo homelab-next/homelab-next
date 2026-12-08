@@ -34,7 +34,9 @@ func failingClass(callErr error, res *backends.Result) runner.Class {
 // (a spent budget in either leg counts) and from res (the failing leg's class).
 //
 //   - A spent budget first: the job's deadline (deadline), the turn cap (turn-cap), an attempt's
-//     ceiling on a session still working (budget). Resubmitting buys the same end.
+//     ceiling on a session still working or a budget the gateway or the broker refused (budget),
+//     a resource bound the launcher enforces, an OOM kill or the usage stream's bound
+//     (resource-limit, ADR-0051 decision 10). Resubmitting buys the same end.
 //   - stall: the failing leg stalled.
 //   - backend-down: no cloud leg ran and the pool found every eligible backend down, or confirmed
 //     the failing one down with its own probe.
@@ -50,7 +52,9 @@ func ClassifyFailure(callErr error, res *backends.Result) string {
 		return store.FailureDeadline
 	case errors.Is(callErr, backends.ErrTurnCapStops), errors.Is(callErr, runner.TurnCap):
 		return store.FailureTurnCap
-	case errors.Is(callErr, runner.TimeoutCeiling):
+	case errors.Is(callErr, runner.ResourceLimit):
+		return store.FailureResourceLimit
+	case errors.Is(callErr, runner.TimeoutCeiling), errors.Is(callErr, runner.BudgetExhausted):
 		return store.FailureBudget
 	}
 	class := failingClass(callErr, res)
@@ -93,17 +97,18 @@ func classReason(class string, res *backends.Result) string {
 }
 
 // spentBudget reports whether callErr is a spent budget, in either leg: the job's deadline, an
-// attempt's ceiling, the turn cap.
+// attempt's ceiling, the turn cap, a budget the gateway or the broker refused, a resource limit.
 func spentBudget(callErr error) bool {
-	return errors.Is(callErr, backends.ErrJobDeadline) || errors.Is(callErr, runner.TimeoutCeiling) ||
-		errors.Is(callErr, runner.TurnCap) || errors.Is(callErr, backends.ErrTurnCapStops)
+	return errors.Is(callErr, backends.ErrJobDeadline) || spentSessionBudget(callErr)
 }
 
-// spentSessionBudget is spentBudget but for the job's deadline: a session's own ceiling or turn
-// cap. A shutdown ends the chain with the pool's ErrJobDeadline (a cancelled context), which is no
-// budget the job spent.
+// spentSessionBudget is spentBudget but for the job's deadline: a session's own ceiling, turn cap,
+// refused budget or resource limit. A shutdown ends the chain with the pool's ErrJobDeadline (a
+// cancelled context), which is no budget the job spent.
 func spentSessionBudget(callErr error) bool {
-	return errors.Is(callErr, runner.TimeoutCeiling) || errors.Is(callErr, runner.TurnCap) || errors.Is(callErr, backends.ErrTurnCapStops)
+	return errors.Is(callErr, runner.TimeoutCeiling) || errors.Is(callErr, runner.TurnCap) ||
+		errors.Is(callErr, backends.ErrTurnCapStops) || errors.Is(callErr, runner.BudgetExhausted) ||
+		errors.Is(callErr, runner.ResourceLimit) || errors.Is(callErr, backends.ErrLimitStops)
 }
 
 // mayRetryAttempt reports whether a failed chain may run again under the profile's max_attempts:
