@@ -4,7 +4,8 @@ summary_of: outline:sha256:c60df505d993e6ba
 ---
 # ADR-0017: Broker service
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; stages 1, 2a and 2b and the 2026-11-30 approval
+  with changes are in; the vault's cutover to the broker, now ADR-0044's, is not built yet)
 - **Date:** 2026-10-20
 - **Amends:** ADR-0013
 - **Related:** ADR-0010, ADR-0014, `docs/broker.md`, `docs/agent.md`, `schemas/broker/`,

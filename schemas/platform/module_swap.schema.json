@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/platform/module_swap/1.0",
-  "x-draft": "ADR-0027 (proposed): the module-keyed part of swap record 1.2; not frozen, may change before acceptance, when platform/swap_record takes these fields",
+  "x-draft": "ADR-0027 (accepted 2026-12-08): the module-keyed part of swap record 1.2; not frozen, may change until platform/swap_record takes these fields",
   "title": "Module swap",
-  "description": "What a swap record 1.2 adds to the 1.1 record (ADR-0027, proposed; docs/modules.md, 'Swap record 1.2'): the swap keyed on the outgoing and incoming provider modules and the slot instances they serve instead of a capability and two adapters; the route as an endpoint or as the selection lines that change; the cutover legs across instances; the dependants report that gates the cutover, core modules included; field meaning changes; the migration evidence or a recorded decision to start empty; the outgoing provider's revoked credentials; and the model roles an inference swap rebinds, with their pinned evaluation. The 1.1 record's steps, gates and hash-chained log are unchanged and not repeated here. Semantic rules (the report recomputed from the manifests and the site, the legs, the selection diff) are in homelabnext.modules.swap.",
+  "description": "What a swap record 1.2 adds to the 1.1 record (ADR-0027, accepted 2026-12-08; docs/modules.md, 'Swap record 1.2'): the swap keyed on the outgoing and incoming provider modules and the slot instances they serve instead of a capability and two adapters; the route as an endpoint or as the selection lines that change; the cutover legs across instances; the dependants report that gates the cutover, core modules included; field meaning changes; the migration evidence or a recorded decision to start empty; the outgoing provider's revoked credentials; and the model roles an inference swap rebinds, with their pinned evaluation. The 1.1 record's steps, gates and hash-chained log are unchanged and not repeated here. Semantic rules (the report recomputed from the manifests and the site, the legs, the selection diff) are in homelabnext.modules.swap.",
   "type": "object",
   "additionalProperties": false,
   "required": [

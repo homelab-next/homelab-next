@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `llamacpp`: the inference provider on llama-server
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `inference` slot with [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, which
 serves **one GGUF model** (a single file or a split series) **on one GPU**, or on several NVIDIA
 GPUs of one guest, through an OpenAI-compatible API. It is the engine the

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `gateway`: the LLM gateway provider
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `inference` slot with **the lab's own LLM gateway** (`orchestrator/cmd/gateway`,
 [docs/gateway.md](../../docs/gateway.md), ADR-0038): the one place where a model role becomes a
 backend and a model id. It is a **service, not a machine**: the guest it runs on is the site's guest

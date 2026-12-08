@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/platform/gateway_config/1.0",
-  "x-draft": "ADR-0038 (proposed): the product-neutral LLM gateway config the lab's own gateway reads; not frozen, may change until ADR-0038 is accepted",
+  "x-draft": "ADR-0038 (accepted 2026-12-08): the product-neutral LLM gateway config the lab's own gateway reads; not frozen; freezing it is its own reviewed change",
   "title": "LLM gateway config",
   "description": "gateway/gateway.json, rendered by `hnx gen gateway render` beside litellm/ from the same role table, profiles and gateway spec (ADR-0038 decision 1; docs/llm-gateway.md, 'The neutral gateway config'), and read by the lab's own gateway. It names roles, their ordered deployments, fallbacks and limits, the keys and what each may call, and the telemetry reader; secrets only as the environment variable names their secret: references map to, never a value. Unknown keys are refused at every level. The rules a schema cannot state (keys sorted with unique aliases and envs, every key role and fallback a role here, locality, TLP ceilings) are in homelabnext.generators.llm_gateway (audit).",
   "type": "object",

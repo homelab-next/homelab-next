@@ -12,10 +12,10 @@ summary_of: outline:sha256:88e7a9c112c56143
 
 | Record | Change | State |
 |---|---|---|
-| `platform/capability` 1.1 | the slot registry fields above; derived `implementations` | **draft schema** `platform/slot` 1.0 holds the fields and rules; `examples/modules/slots.yml` is validated against it; capability stays 1.0 until acceptance |
-| `platform/swap_record` 1.2 | above | **draft schema** `platform/module_swap` 1.0 holds the additions and their rules; the record stays 1.1 until acceptance |
+| `platform/capability` 1.1 | the slot registry fields above; derived `implementations` | **draft schema** `platform/slot` 1.0 holds the fields and rules; `examples/modules/slots.yml` is validated against it; capability stays 1.0 until the collector pilot has run |
+| `platform/swap_record` 1.2 | above | **draft schema** `platform/module_swap` 1.0 holds the additions and their rules; the record stays 1.1 until the collector pilot has run |
 | `platform/module_selection` 1.0 | above | **draft schema** (the three example profiles are its examples) |
-| `platform/interface` 1.0 | the owned interface record (inline in the owner's manifest) | **draft schema**: the shape of a manifest `interfaces:` entry, generated from it and changing with it until acceptance; no standalone loader; `gate` on the definition and on the gate's consuming entry |
+| `platform/interface` 1.0 | the owned interface record (inline in the owner's manifest) | **draft schema**: the shape of a manifest `interfaces:` entry, generated from it and changing with it until the collector pilot has run; no standalone loader; `gate` on the definition and on the gate's consuming entry |
 | `platform/lake_table` 1.0 | owner, schema, retention, maintenance, freshness | **draft schema** |
 | `registers/invariant` 1.1 | ids `^[A-Z]-NN$` **or** `<module id>/<slug>`, never a pillar letter in a module | specified |
 | `platform/service` 2.7 | status source `module` renamed `group`, `module` kept as a deprecated alias for one minor | specified |
@@ -65,20 +65,20 @@ mechanism, one server) belongs to the MCP catalog.
 Each item below is a follow-up before the ADR can be accepted, or is listed as deferred. Most are
 now implemented (a schema, a generator or a check, named in the item): items 4 to 10 are, and items
 1 to 3 are implemented as draft schemas and rules, with folding into the released records waiting
-for acceptance. What remains is stated in each item as "Not done" or "waits for acceptance": the
+for the collector pilot. What remains is stated in each item as "Not done" or "waits for the pilot": the
 standalone interface loader (3), a provider that proves import validation (7), a run at a real
 lab's deploy (9), and the slot-level export/import round trip with a slot-keyed X-07 (listed at the
 end of this section, and in [`data:` and lifecycle safety](data.md#data-and-lifecycle-safety)). The
 sections marked **specified, not implemented** on these pages are the ones that still
 exist in no form.
 
-1. **Capability descriptor 1.1**: the fields and rules exist as the draft `platform/slot` 1.0, and `slots.yml` is validated against it; folding them into the descriptor waits for acceptance.
+1. **Capability descriptor 1.1**: the fields and rules exist as the draft `platform/slot` 1.0, and `slots.yml` is validated against it; folding them into the descriptor waits for the pilot.
 2. **Swap record 1.2**: `legs`, `selection_diff` and `dependants.report` are defined in the draft
    `platform/module_swap` 1.0 and one swap is driven through its rules end to end in a test;
-   folding it into the swap record and the swap kit (`hnx swap`) waits for acceptance.
+   folding it into the swap record and the swap kit (`hnx swap`) waits for the pilot.
 3. **`platform/interface` 1.0**: the shape of a manifest `interfaces:` entry, published as a draft
-   schema generated from the manifest's definition (it changes with it until acceptance, then only
-   with a version bump); `gate: true` on the definition and on the gate's consuming entry, with the
+   schema generated from the manifest's definition (it changes with it until the collector pilot has run,
+   then only with a version bump); `gate: true` on the definition and on the gate's consuming entry, with the
    rules that the gate module owns the interface and never provides it (see
    [Interfaces: one owner](slots.md#interfaces-one-owner-platforminterface-10-a-draft-schema)). Not done:
    a loader for standalone records (the shape has no owner field), and any check on an interface

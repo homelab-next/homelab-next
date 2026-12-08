@@ -18,9 +18,9 @@ SCHEMAS = [
     if p.relative_to(ROOT / "schemas").as_posix() != "platform/service.json"
     and not sc.is_draft(json.loads(p.read_text()))
 ]
-#: schemas still drafts (x-draft: their ADR is proposed; the module loader already reads some):
-#: no frozen baseline, free to change until their ADR is accepted; joining or leaving this set is
-#: a reviewed change
+#: schemas still drafts (x-draft; the module loader already reads some): no frozen baseline, free
+#: to change, even after their ADR is accepted, until a reviewed change freezes them; joining or
+#: leaving this set is a reviewed change
 DRAFTS = {
     "broker/risk_policy.schema.json",  # ADR-0054: the broker does not serve it yet
     "registers/cutover_row.schema.json",

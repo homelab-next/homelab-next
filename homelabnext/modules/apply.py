@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The module apply path (ADR-0027, proposed; docs/modules/apply.md): from a checked site
+"""The module apply path (ADR-0027, accepted 2026-12-08; docs/modules/apply.md): from a checked site
 selection, what Ansible needs to install the placed modules.
 
 Two renders share one naming rule, :func:`module_group`, so they agree by construction:

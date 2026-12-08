@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `documents`: the document library
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `documents` slot with [Paperless-ngx](https://docs.paperless-ngx.com), a self-hosted document
 management system: documents are consumed (from the inbox or the API), OCRed, filed under
 correspondents, document types, tags, storage paths and custom fields, searched, and read back

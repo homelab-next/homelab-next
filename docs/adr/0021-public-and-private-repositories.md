@@ -4,7 +4,8 @@ summary_of: outline:sha256:77a9faa558b5ac46
 ---
 # ADR-0021: Public and private repositories
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; decisions 1 to 7 are in, here and in the
+  overlay template; a lab's real SOPS recipients and sealed files are an overlay step not taken yet)
 - **Date:** 2026-10-21
 - **Related:** ADR-0011 (extended), ADR-0002, ADR-0016 decision 7, `docs/private-overlay.md`,
   `examples/private-overlay/`, `tools/private_leak_check.py`, `homelabnext/sops.py`

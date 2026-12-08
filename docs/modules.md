@@ -1,14 +1,14 @@
 ---
-summary: 'Draft module manifest for provider, feature and core modules (ADR-0027, proposed): why, words, layout, the manifest, the three kinds and its reference pages.'
+summary: 'Draft module manifest for provider, feature and core modules (ADR-0027, accepted): why, words, layout, the manifest, the three kinds and its reference pages.'
 summary_of: outline:sha256:0a699d0a4fb918b8
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Provider, feature and core modules: the module manifest
 
-> **Draft for operator review** ([ADR-0027](adr/0027-feature-and-provider-modules.md), proposed).
+> **Draft schemas** ([ADR-0027](adr/0027-feature-and-provider-modules.md), accepted 2026-12-08).
 > These pages, the **draft** schema `platform/module` 1.0
 > ([`schemas/platform/module.schema.json`](../schemas/platform/module.schema.json), `x-draft`: not
-> frozen, it may change until ADR-0027 is accepted after the pilot, although the loader below
+> frozen, it may change until the collector pilot has run, although the loader below
 > already reads it, so an overlay pins the core commit it is validated against), the draft
 > `platform/lake_table` 1.0,
 > the fictional examples in `examples/modules/` and their contract tests

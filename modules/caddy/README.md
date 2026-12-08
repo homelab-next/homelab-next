@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `caddy`: the edge provider
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `edge` slot, the front door of **one deployment**, with stock [Caddy](https://caddyserver.com)
 and a forward-auth proxy ([oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/)) in front
 of the IdP. It is a **service, not a machine**: the guest is the site's guest file, and the

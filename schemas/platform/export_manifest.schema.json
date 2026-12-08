@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/platform/export_manifest/1.0",
-  "x-draft": "ADR-0027 (proposed): the manifest a stateful slot's export writes and its import_ is held to (follow-up 7); not frozen, may change before acceptance, when the slot protocols gain export and import_",
+  "x-draft": "ADR-0027 (accepted 2026-12-08): the manifest a stateful slot's export writes and its import_ is held to (follow-up 7); not frozen, may change until the slot protocols gain export and import_",
   "title": "Export manifest",
-  "description": "What a stateful slot's export wrote (ADR-0027, proposed; docs/modules.md, 'Import validation'): the slot and its export format, every file's relative path, size and sha256, and the totals. An importer holds the tree to it exactly: no file missing or extra, every size and digest equal, no link or special file. The rules a schema cannot state (paths unique case-insensitively, no file under another file, totals equal to the sums, the importer's limits, the tree itself) are in homelabnext.modules.importcheck.",
+  "description": "What a stateful slot's export wrote (ADR-0027, accepted 2026-12-08; docs/modules.md, 'Import validation'): the slot and its export format, every file's relative path, size and sha256, and the totals. An importer holds the tree to it exactly: no file missing or extra, every size and digest equal, no link or special file. The rules a schema cannot state (paths unique case-insensitively, no file under another file, totals equal to the sums, the importer's limits, the tree itself) are in homelabnext.modules.importcheck.",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""platform/module 1.0, a DRAFT (ADR-0027, proposed; docs/modules.md): the module manifest.
+"""platform/module 1.0, a DRAFT (ADR-0027, accepted; docs/modules.md): the module manifest.
 
 Contract tests of the manifest and the rules (the loader itself, which runs them over discovered
 manifests, is tested in ``tests/modules/test_module_loader.py``). They prove the schema's own rules (each negative in

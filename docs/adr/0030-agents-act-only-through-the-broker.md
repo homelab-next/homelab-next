@@ -4,7 +4,9 @@ summary_of: outline:sha256:587ed88f638e6fbb
 ---
 # ADR-0030: Agents act only through the broker
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; the class table, the broker-only lint, the
+  catalog's `acts_via` checks and checklist G-03, G-04 and G-13 are in; the ruleset's code-owner
+  review of a direct exception is not enforced yet)
 - **Date:** 2026-10-23
 - **Related:** ADR-0017 (broker service), ADR-0024 (MCP catalog), ADR-0027 (modules),
   `homelabnext/agent/tool_classes.yml`, `schemas/platform/mcp_server.schema.json` 1.1,

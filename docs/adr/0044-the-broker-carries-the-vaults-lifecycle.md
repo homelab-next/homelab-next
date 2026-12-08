@@ -4,7 +4,7 @@ summary_of: outline:sha256:f41c0d8d7bbfb8bc
 ---
 # ADR-0044: The broker carries the vault's lifecycle
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; step 1 is in; steps 2 to 12 are not built yet)
 - **Date:** 2026-11-07
 - **Related:** ADR-0001 (schema versions), ADR-0010 (the records lifecycle), ADR-0014
   (append-only events, derived state), ADR-0017 (the broker), ADR-0019 (record uids and aliases),

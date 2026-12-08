@@ -1,11 +1,11 @@
 # schemas/runner
 
-The agent-runner contract's files (ADR-0051, proposed; the `agent-runtime` slot, whose suite is
-`conformance/suites/agent_runner.py`). A launcher starts a provider's runner body once per attempt.
-The body reads the session spec and the run's inputs from `$CREDENTIALS_DIRECTORY`, starts only the
-MCP servers the grants file lists, appends its usage stream to `$HNX_RUN_DIR/usage.jsonl`, and
-writes its answer to `$HNX_RUN_DIR/answer`. All three schemas are **drafts** (`x-draft`): not
-frozen, and free to change until the ADR is accepted.
+The agent-runner contract's files (ADR-0051, accepted 2026-12-08; the `agent-runtime` slot, whose
+suite is `conformance/suites/agent_runner.py`). A launcher starts a provider's runner body once per
+attempt. The body reads the session spec and the run's inputs from `$CREDENTIALS_DIRECTORY`, starts
+only the MCP servers the grants file lists, appends its usage stream to `$HNX_RUN_DIR/usage.jsonl`,
+and writes its answer to `$HNX_RUN_DIR/answer`. All three schemas are still **drafts** (`x-draft`):
+they are frozen when the controller's agent runner (the ADR's step 3) lands.
 
 | Schema | What it is |
 |---|---|

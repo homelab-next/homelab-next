@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `tunnel`: a connector for a remotely managed tunnel
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `tunnel` slot with [cloudflared](https://github.com/cloudflare/cloudflared), the connector of
 a Cloudflare Tunnel that is **remotely managed**: its public hostnames, ingress rules and Access
 policies live in the Cloudflare dashboard, and the connector needs one credential, the tunnel

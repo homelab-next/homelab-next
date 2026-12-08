@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `tts`: the operator's cloned voice, as a service
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills the
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills the
 provisional `tts` slot with a speech service which speaks in **the operator's own voice**: the XTTS-v2
 model plus four reference recordings of the operator (`ref1.wav` to `ref4.wav`). It answers
 `POST /synthesize` exactly as the old podcast service did, so the publishing pipeline switches over by

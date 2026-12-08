@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `freshrss`: the feed reader
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `feed-reader` slot with [FreshRSS](https://freshrss.org), a self-hosted RSS and Atom aggregator.
 Feeds are subscribed per account, refreshed on a schedule, read in the web UI, and read back by
 programs through the Fever and Google Reader APIs. It is a **service, not a machine**: the guest is

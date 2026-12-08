@@ -4,7 +4,9 @@ summary_of: outline:sha256:862db64283ad1cbd
 ---
 # ADR-0045: Credentials are per principal and short-lived
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; step 1, step 9's controller authentication on
+  by default and step 11's per-run-credential conformance check are in; steps 2 to 8 and 10, the
+  rest of step 11, and steps 12 to 15 are not built yet)
 - **Date:** 2026-11-07
 - **Related:** ADR-0017 (the broker), ADR-0021 (the private overlay; credentials only in OpenBao),
   ADR-0022 and ADR-0038 (the LLM gateway and its keys), ADR-0026 (the orchestrator's stages),

@@ -4,7 +4,8 @@ summary_of: outline:sha256:ee879beeb671ce89
 ---
 # ADR-0038: Make the LLM gateway our own, behind the same contract
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-08; decisions 1 to 6 and decision 7's in-repository
+  conformance job are in; a lab's cutover from LiteLLM to this gateway is not done yet)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-07, after the gateway's security review: four deliberate departures from
   the contract (amendments R15 to R18: in-flight caps, token and cost reservations, aggregated

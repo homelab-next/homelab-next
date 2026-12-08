@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `misp`: the threat-intel provider
 
-A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 proposed) that fills
+A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `threat-intel` slot with [MISP](https://www.misp-project.org), a threat-intelligence platform:
 events, attributes, objects, galaxies and feeds, read back by programs through its REST API. It is
 a **service, not a machine**: the guest is the site's guest file and the site's selection places the
