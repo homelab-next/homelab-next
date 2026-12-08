@@ -68,7 +68,8 @@ not an approver) shows a plain-words state line instead of buttons, never a disa
 fetches the page in the background and merges it: a card the person is working in (focus inside it,
 text typed into it, its edit box open, a refusal shown on it) keeps its DOM nodes, so the text, the
 caret, the focus and the scroll position survive, and only its badges and its form token follow the
-server; every other card is re-rendered, new ones arrive and decided ones leave.  A reload erased a
+server; an expanded card is left as it is until what can be done with it changes; every other card
+is re-rendered, new ones arrive and decided ones leave.  A reload erased a
 note being typed.  Only a browser without the script reloads (the ``meta`` is inside ``noscript``).
 
 **The validator's response.**  When the bridge's header declares ``response marker: <hex>``, the text
@@ -243,13 +244,20 @@ _JS = r"""
   });
   // Auto-refresh: a background poll that merges the fresh board into this one.  A card the person is
   // working in (focus inside it, text typed into it, its edit box open, a refusal shown on it) is
-  // never re-rendered or moved: only its badges and its form token follow the server.  Every other
+  // never re-rendered or moved: only its badges and its form token follow the server; an expanded
+  // card is left alone too until its state changes.  Every other
   // card is replaced, new ones appear, decided ones leave, and the scroll position is held.
   function engaged(card) {
     var a = doc.activeElement;
     if (a && a !== doc.body && card.contains(a)) { return true; }
     if (q(".editbox[open]", card) || (q(".fb.bad", card) && !card.hasAttribute("data-gone"))) { return true; }
     return qa("input[type=text], textarea", card).some(function (n) { return n.value !== n.defaultValue; });
+  }
+  // an expanded card is being read: it is left as it is (a selection, the raw-text view and the
+  // place in a long proposal survive) unless what can be done with it changed
+  function reading(card) {
+    var d = q("details", card);
+    return !!(d && d.open);
   }
   function gone(card, text) {
     if (card.hasAttribute("data-gone")) { return; }
@@ -296,7 +304,7 @@ _JS = r"""
       if (!oc) {
         cur = doc.importNode(nc, true);
         place(cur);
-      } else if (engaged(oc)) {
+      } else if (engaged(oc) || (reading(oc) && oc.getAttribute("data-needs") === nc.getAttribute("data-needs"))) {
         sync(oc, nc);
         cur = oc;
       } else {

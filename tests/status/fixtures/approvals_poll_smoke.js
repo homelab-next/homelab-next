@@ -53,6 +53,9 @@ async function main() {
   const c3 = card(3);
   c3.querySelector("details").open = true;
   const c4 = card(4);
+  // card 6: expanded and being read, nothing about it changes
+  const c6 = card(6);
+  c6.querySelector("details").open = true;
 
   await new Promise((r) => { console.log("READY"); process.stdin.once("data", r); });
   await wait(900); // several polls
@@ -81,6 +84,7 @@ async function main() {
   out.c3_forms = card(3).querySelectorAll("form").length;
   // the decided one left, a new one arrived, the count follows
   out.c4_gone = card(4) === null && !d.contains(c4);
+  out.c6_same_node = card(6) === c6 && c6.querySelector("details").open;
   out.c5_arrived = card(5) !== null;
   out.cards_after = d.querySelectorAll(".pane").length;
   out.cnt_after = d.querySelector(".cnt").textContent;

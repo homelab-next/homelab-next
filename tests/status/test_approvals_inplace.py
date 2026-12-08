@@ -545,7 +545,8 @@ def test_a_typed_comment_survives_a_poll(served, broker, clock):
 
     bridged = HEADER + BODY
     broker.rows = [_row(1, text=bridged, age=4000), _row(2, text=bridged, age=3000),
-                   _row(3, text=LONG, age=2000), _row(4, text=LONG, age=1000)]  # fmt: skip
+                   _row(3, text=LONG, age=2000), _row(4, text=LONG, age=1000),
+                   _row(6, text=LONG, age=900)]  # fmt: skip
     base, _ = served()
     proc = subprocess.Popen(
         ["node", str(ROOT / "tests/status/fixtures/approvals_poll_smoke.js"), base,
@@ -561,7 +562,7 @@ def test_a_typed_comment_survives_a_poll(served, broker, clock):
         one, three = rows[f"req-{1:016x}"], rows[f"req-{3:016x}"]
         one["params"] = {"name": "p1.md", "content": bridged.replace("VALIDATED", "CONTRADICTED")}
         three["approved"], three["approval_state"] = True, "valid"
-        broker.rows = [_row(5, text=LONG, age=5), one, three]
+        broker.rows = [_row(5, text=LONG, age=5), one, three, rows[f"req-{6:016x}"]]
         clock.advance(40)  # the next render's form tokens are newer ones
         out, err = proc.communicate("go\n", timeout=60)
     finally:
@@ -577,5 +578,6 @@ def test_a_typed_comment_survives_a_poll(served, broker, clock):
     assert "no longer awaiting" in o["edit_gone_notice"] and o["edit_buttons_disabled"]
     assert o["c3_replaced"] and o["c3_open"] and o["c3_needs"] == "0" and o["c3_forms"] == 0
     assert o["c4_gone"] and o["c5_arrived"]
-    assert o["cards_after"] == 4 and o["cnt_after"] == "2"  # 2 kept for its text; 5 and 1 need one
+    assert o["c6_same_node"]  # an expanded card that did not change is not re-rendered
+    assert o["cards_after"] == 5 and o["cnt_after"] == "3"  # 2 kept for its text; 5, 1, 6 need one
     assert o["order"][0] == 5 and o["order"].index(1) < o["order"].index(3)
