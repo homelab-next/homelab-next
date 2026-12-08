@@ -35,6 +35,17 @@ parameters, row and time limits), signed in to the engine as the settings' own r
 serves nothing: it loads the settings, signs in and lists the allowed schemas' tables, prints one
 line and exits 0, 2 on bad settings, 100 when the engine could not be read (a deploy's health
 hook).  The MCP SDK is the ``mcp`` extra (``pip install 'homelabnext[mcp]'``).
+
+``hnx lake defence-graph {build | fresh} --config FILE [--dry-run] [--out DIR] [--now T]``
+
+``build`` rebuilds the defence graph (:mod:`homelabnext.lake.defence_graph`, ADR-0056 decision 3):
+it reads the site inputs, probes versions, reads the source census, the findings and the threat
+leads, and replaces the ``blue`` tables' rows with this build's.  ``--dry-run`` reads and judges
+but writes nothing; ``--out DIR`` also writes each table's rows as JSON there (owner-only).
+``fresh`` exits 0 when the newest completed build is younger than ``max_age_hours`` (26 by
+default), 1 when it is older or absent, 100 when the lake could not be read.  ``build`` exits 0
+when built, 2 on bad settings or inputs, 100 when it could not build (the ``build`` row is written
+last, so a failed run never reads as a completed build).
 """
 
 from __future__ import annotations
@@ -270,6 +281,14 @@ def _parser() -> argparse.ArgumentParser:
     sc.add_argument(
         "--no-notify", action="store_true", help="evaluate and print; page nobody, keep no state"
     )
+    dg = sub.add_parser("defence-graph", help="rebuild the blue defence-graph tables")
+    dg.add_argument("action", choices=("build", "fresh"))
+    dg.add_argument("--config", required=True, help="the settings file (YAML or JSON)")
+    dg.add_argument("--dry-run", action="store_true", help="read and judge; write nothing")
+    dg.add_argument("--out", help="also write each table's rows as JSON in this directory")
+    dg.add_argument(
+        "--now", type=iso_when, help="the clock (ISO 8601 with offset); default the real time"
+    )
     mc = sub.add_parser("mcp", help="the read-only lake MCP server over stdio")
     mc.add_argument("--config", required=True, help="the settings file (YAML)")
     mc.add_argument(
@@ -378,6 +397,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _source_census(ns)
         if ns.cmd == "mcp":
             return _mcp(ns)
+        if ns.cmd == "defence-graph":
+            from .defence_cli import run as defence_graph
+
+            return defence_graph(ns, usage=_Usage, secret_from_file=_secret_from_file)
     except _Usage as exc:
         print(f"hnx lake: {exc}", file=sys.stderr)
         return 2
