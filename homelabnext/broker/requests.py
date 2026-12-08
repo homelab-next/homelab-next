@@ -90,7 +90,8 @@ class _RequestsMixin:
             "decision_reason": decision["reason"],
         }
         with self._submit_lock:
-            if len(self._pending_of(request["actor"])) >= self.pending_per_actor:
+            limit = self.pending_limit(request["actor"])
+            if len(self._pending_of(request["actor"])) >= limit:
                 self._audit(
                     caller,
                     command,
@@ -103,7 +104,7 @@ class _RequestsMixin:
                     request_digest=request["digest"],
                 )
                 err = Denied(
-                    f"{caller!r} has {self.pending_per_actor} requests pending: run, cancel or "
+                    f"{caller!r} has {limit} requests pending: run, cancel or "
                     "wait for a decision on one first",
                     reason=TOO_MANY_PENDING,
                 )
@@ -125,6 +126,11 @@ class _RequestsMixin:
         if page and decision["verdict"] == "needs-approval":
             self._approval_requested(request)
         return rid
+
+    def pending_limit(self, actor: str) -> int:
+        """How many requests ``actor`` may have pending at once: its own
+        ``quotas.pending_overrides`` entry (manifest 1.11), else ``quotas.pending_per_actor``."""
+        return self.pending_overrides.get(actor, self.pending_per_actor)
 
     def _pending_of(self, actor: str) -> list[dict[str, Any]]:
         """The stored records of ``actor``'s pending requests (the open index: O(open))."""

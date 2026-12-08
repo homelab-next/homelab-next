@@ -129,7 +129,10 @@ def test_filters_and_sort_by_query_string(served, board):  # noqa: F811
 def test_auto_refresh_is_opt_in_and_bounded(served, board):  # noqa: F811
     base, _ = served()
     assert 'http-equiv="refresh"' not in _get(base)[0]
-    assert '<meta http-equiv="refresh" content="30">' in _get(base, "?refresh=30")[0]
+    on = _get(base, "?refresh=30")[0]
+    # a poll by the page's script; a reload only for a browser without it
+    assert '<noscript><meta http-equiv="refresh" content="30"></noscript>' in on
+    assert 'data-poll="30"' in on
 
 
 def test_edit_box_beside_approve_deny_no_bulk_approve_no_params_section(served, board):  # noqa: F811

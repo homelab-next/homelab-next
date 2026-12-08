@@ -50,7 +50,9 @@ as ``via``.
 
 **Quotas on accepted work** (manifest 1.5 ``quotas``): an actor may have at most
 ``pending_per_actor`` requests pending at once (default :data:`DEFAULT_PENDING_PER_ACTOR`; a
-``submit`` past it is refused ``too-many-pending`` and audited), and its approval requests page
+``submit`` past it is refused ``too-many-pending`` and audited; manifest 1.11
+``pending_overrides`` gives a named profile its own limit, :meth:`BrokerService.pending_limit`),
+and its approval requests page
 the approver only while the actor has **no open page**, and at most once per ``notify_window_s``
 (default :data:`DEFAULT_NOTIFY_WINDOW_S`).  A page is open from the moment the notifier reports it
 sent (never before) until its request settles; it is for the actor's oldest request awaiting
@@ -647,6 +649,10 @@ class BrokerService(_RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeToke
         self._coalesce_lock = threading.Lock()
         quotas = self.manifest.get("quotas") or {}
         self.pending_per_actor = int(quotas.get("pending_per_actor", DEFAULT_PENDING_PER_ACTOR))
+        #: manifest 1.11: profile -> its own pending limit, in place of ``pending_per_actor``
+        self.pending_overrides = {
+            str(k): int(v) for k, v in (quotas.get("pending_overrides") or {}).items()
+        }
         self._submit_lock = threading.Lock()  # the pending count and the new request, as one
         self.notify_window_s = float(quotas.get("notify_window_s", DEFAULT_NOTIFY_WINDOW_S))
         self.calls_per_minute = int(quotas.get("calls_per_minute", DEFAULT_CALLS_PER_MINUTE))
