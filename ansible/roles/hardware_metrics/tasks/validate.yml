@@ -16,6 +16,11 @@
       - hardware_metrics_drm_dir is match(hardware_metrics_path_pattern)
       - hardware_metrics_pci_dir is match(hardware_metrics_path_pattern)
       - hardware_metrics_proc_dir is match(hardware_metrics_path_pattern)
+      - hardware_metrics_runtime_prefix is match(hardware_metrics_path_pattern)
+      - hardware_metrics_systemctl_cli is match(hardware_metrics_cli_pattern)
+      - hardware_metrics_event_bridge_stats_files is sequence and hardware_metrics_event_bridge_stats_files is not string
+      - hardware_metrics_event_bridge_stats_files | reject('match', hardware_metrics_path_pattern) | list | length == 0
+      - "'event_bridge' not in hardware_metrics_collectors or hardware_metrics_event_bridge_stats_files | length > 0"
       - hardware_metrics_journal_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_expect_gpu_processes is boolean
       - hardware_metrics_guest_conf_dirs is sequence and hardware_metrics_guest_conf_dirs is not string
@@ -34,5 +39,6 @@
     fail_msg: >-
       hardware_metrics: collectors must be a non-empty list without repeats of
       {{ hardware_metrics_known_collectors | join(', ') }}; plain absolute paths, plain command names,
-      a plain systemd calendar, a host name for the node and a health age of at least 60 seconds
+      a plain systemd calendar, a host name for the node, a health age of at least 60 seconds, and for
+      event_bridge at least one statistics file
   tags: [health, readiness]

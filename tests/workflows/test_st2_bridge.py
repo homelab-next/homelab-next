@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import http.server
+import importlib.util
 import json
 import threading
 import time
@@ -385,7 +386,7 @@ def test_the_size_cap_is_the_one_the_poison_case_exceeds():
     assert sb.MAX_EVENT_BYTES == 256 << 10
 
 
-def test_a_defect_in_a_check_or_the_bus_costs_one_delivery_not_the_bridge(hook):
+def test_a_defect_in_a_check_or_the_bus_costs_one_delivery_not_the_bridge(hook, tmp_path):
     """Any exception while checking a delivery quarantines that delivery; a settlement the bus
     fails is logged and left to redelivery; the bridge keeps forwarding the rest."""
     bus = FakeEventBus()
@@ -404,6 +405,20 @@ def test_a_defect_in_a_check_or_the_bus_costs_one_delivery_not_the_bridge(hook):
     assert [r["headers"]["Idempotency-Key"] for r in hook.requests] == ["evt-bridge-2"]
     q = b.stats()["subjects"]["homelabnext.proposal.created"]["quarantined"]
     assert q == {"unprocessable": 1}
+    # LL-635: the bridge's state stays ok after a quarantine, so the count has to reach the alert
+    # path: the event_bridge collector reads this very document (EventBridgeEventsQuarantined)
+    assert b.stats()["quarantined"] == 1 and b.stats()["state"] == "ok"
+    spec = importlib.util.spec_from_file_location(
+        "hnx_hw_bridge", ROOT / "ansible/roles/hardware_metrics/files/hnx-hardware-metrics.py"
+    )
+    hw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hw)
+    stats_file = tmp_path / "stats.json"
+    stats_file.write_text(json.dumps(b.stats()))
+    out = hw.Out()
+    hw.collect_event_bridge({"event_bridge_stats_files": [str(stats_file)]}, out)
+    name = b.stats()["bridge"]
+    assert f'hw_event_bridge_quarantined_total{{bridge="{name}"}} 1\n' in out.text()
 
     class BrokenAck:
         def __init__(self, d):

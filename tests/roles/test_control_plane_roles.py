@@ -160,6 +160,10 @@ def test_hnx_runtime_refuses_bad_inputs(tmp_path):
         {"hnx_runtime_extras": ["core]; rm"]},
         {"hnx_runtime_prefix": "/opt/../etc"},
         {"hnx_runtime_source_commit": "main"},
+        {"hnx_runtime_restart_stale": "sometimes"},
+        {"hnx_runtime_restart_exclude": ["a.service; reboot"]},
+        {"hnx_runtime_proc_dir": "/proc/../etc"},
+        {"hnx_runtime_systemctl_cli": "systemctl --force"},
     ])  # fmt: skip
 
 

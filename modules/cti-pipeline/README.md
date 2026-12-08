@@ -207,7 +207,10 @@ drop-in exist; the release imports the app (`cti_pipeline_import_check`); the ga
 with **non-empty content** (a reasoning model given a small budget spends it on thought and
 returns nothing; HTTP 200 alone passes a broken tier); the lake query service answers over the lab
 CA; and in each **active lane** (`cti_pipeline_active_lanes`: `[shadow]` during the shadow window,
-`[real]` after the switch) every job with a `max_age_s` last ended ok within it. The wrapper writes
+`[real]` after the switch) every job with a `max_age_s` last ended ok within it. The freshness command
+(`hnx-cti-state freshness`) prints each job that is not fresh first, one plain line a job
+(`NOT FRESH <job>: <why> [age, limit]`), then the JSON verdict of every job, so a page or a log
+line that keeps only the start names the failed job and the reason. The wrapper writes
 the record it judges, `<lane root>/hnx-runs/<job>.json` (`ok`, `exit`, `started_at`,
 `finished_at`, the run id).
 

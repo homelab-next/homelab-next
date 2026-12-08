@@ -168,7 +168,7 @@ func (sch *Scheduler) emitTerminal(runID string) {
 	if j.State == store.StateCancelled {
 		sch.emitDeferredFinished(runID)
 	}
-	sch.counters.record(j.State, j.Attempts)
+	sch.counters.record(j.AgentKey, j.State, j.Attempts)
 }
 
 // emitDeferredFinished emits runID's deferred finished record, if one is pending.

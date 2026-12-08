@@ -288,6 +288,22 @@ argument_specs:
         type: str
         description: How long JobNotRunRecently must hold (a job past the next run its timer's calendar promised).
         default: 1h
+      prometheus_alert_agent_job_failed_window: &alert_agent_job_failed_window
+        type: str
+        description: "AgentJobFailed fires when the orchestration controller counted a failed job of an agent within this window (no wait: it fires at the evaluation after the failure)."
+        default: 30m
+      prometheus_alert_agent_job_failed_ignore: &alert_agent_job_failed_ignore
+        type: str
+        description: "A regular expression over the agent key: agents AgentJobFailed never fires for (empty: none)."
+        default: ""
+      prometheus_alert_runtime_stale_for: &alert_runtime_stale_for
+        type: str
+        description: "How long RuntimeServiceOnReplacedRelease must hold (a service still running a runtime release other than the current one)."
+        default: 10m
+      prometheus_alert_event_bridge_quarantine_window: &alert_event_bridge_quarantine_window
+        type: str
+        description: "EventBridgeEventsQuarantined fires when an event bridge quarantined an event within this window."
+        default: 1h
       prometheus_alert_gpu_idle_for: &alert_gpu_idle_for
         type: str
         description: How long GpuNotComputing must hold (no process on the GPUs of a host expected to compute).
@@ -625,6 +641,10 @@ argument_specs:
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
+      prometheus_alert_agent_job_failed_window: *alert_agent_job_failed_window
+      prometheus_alert_agent_job_failed_ignore: *alert_agent_job_failed_ignore
+      prometheus_alert_runtime_stale_for: *alert_runtime_stale_for
+      prometheus_alert_event_bridge_quarantine_window: *alert_event_bridge_quarantine_window
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -751,6 +771,10 @@ argument_specs:
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
+      prometheus_alert_agent_job_failed_window: *alert_agent_job_failed_window
+      prometheus_alert_agent_job_failed_ignore: *alert_agent_job_failed_ignore
+      prometheus_alert_runtime_stale_for: *alert_runtime_stale_for
+      prometheus_alert_event_bridge_quarantine_window: *alert_event_bridge_quarantine_window
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -875,6 +899,10 @@ argument_specs:
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
+      prometheus_alert_agent_job_failed_window: *alert_agent_job_failed_window
+      prometheus_alert_agent_job_failed_ignore: *alert_agent_job_failed_ignore
+      prometheus_alert_runtime_stale_for: *alert_runtime_stale_for
+      prometheus_alert_event_bridge_quarantine_window: *alert_event_bridge_quarantine_window
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets
@@ -1004,6 +1032,10 @@ argument_specs:
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
+      prometheus_alert_agent_job_failed_window: *alert_agent_job_failed_window
+      prometheus_alert_agent_job_failed_ignore: *alert_agent_job_failed_ignore
+      prometheus_alert_runtime_stale_for: *alert_runtime_stale_for
+      prometheus_alert_event_bridge_quarantine_window: *alert_event_bridge_quarantine_window
       prometheus_alert_gpu_idle_for: *alert_gpu_idle_for
       prometheus_snmp_enabled: *snmp_enabled
       prometheus_snmp_targets: *snmp_targets

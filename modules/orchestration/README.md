@@ -299,7 +299,9 @@ docs say).
 
 * **Metrics**: `GET /metrics` (series `hnx_orchestrator_*`) needs the `metrics` scope; the registry
   row's `metrics.auth` names `secret:orchestration/metrics-token`, so the metrics module's generated
-  scrape job sends it.
+  scrape job sends it. `hnx_orchestrator_agent_jobs_failed_total{agent}` counts the runs that ended
+  failed per agent: the metrics module's `AgentJobFailed` reads it, because a dispatched job unit is
+  reset once its result is read and so never shows as a failed unit.
 * **Events**: with `orchestration_events_forwarder_url` the controller emits
   `homelabnext.agent.job.finished` and `agent.job.failed` through its durable outbox, source
   `svc:<instance>` ([orchestration telemetry](../../docs/orchestration-telemetry.md)). The bearer

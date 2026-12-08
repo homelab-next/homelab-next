@@ -7,7 +7,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers and last_runs (required).
+        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
       hardware_metrics_textfile_dir: &id001
         type: path
         description: The node exporter's textfile directory the metrics file is written to (control metrics-agent's textfile_dir).
@@ -94,8 +94,17 @@ argument_specs:
         default: /sys/bus/pci/devices
       hardware_metrics_proc_dir: &id019
         type: path
-        description: The process directory the xe collector reads DRM client memory from.
+        description: The process directory the xe collector reads DRM client memory from, and the runtime_release collector's scan reads.
         default: /proc
+      hardware_metrics_runtime_prefix: &id030
+        type: path
+        description: Where role hnx_runtime keeps its releases, its current link and bin/hnx-release-procs (the runtime_release collector).
+        default: /opt/hnx
+      hardware_metrics_event_bridge_stats_files: &id031
+        type: list
+        elements: path
+        description: The statistics file of each event bridge on this host (the event_bridge collector; required with it).
+        default: []
       hardware_metrics_journal_cli: &id020
         type: str
         description: The journal tool the GPU collectors read this boot's kernel log with (driver error reports).
@@ -111,7 +120,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers and last_runs (required).
+        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
@@ -133,6 +142,8 @@ argument_specs:
       hardware_metrics_last_run_group: *id017
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
+      hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
       hardware_metrics_expect_gpu_processes: *id021
   health:
@@ -142,7 +153,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers and last_runs (required).
+        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
@@ -164,6 +175,8 @@ argument_specs:
       hardware_metrics_last_run_group: *id017
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
+      hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
       hardware_metrics_expect_gpu_processes: *id021
   readiness:
@@ -173,7 +186,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers and last_runs (required).
+        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
@@ -195,6 +208,8 @@ argument_specs:
       hardware_metrics_last_run_group: *id017
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
+      hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
       hardware_metrics_expect_gpu_processes: *id021
   backup:

@@ -16,6 +16,12 @@ the document without letting them decide the exit code).
 
 The command runs through ``Context.run`` (injectable, so tests never spawn real tools).
 
+Evidence longer than ``EVIDENCE_MAX`` keeps its start and its end (a check that prints what failed
+first and a status object after it keeps the failures; one that ends with the error keeps that).
+A page says what broke in words: the criterion's statement, then the first plain lines of its
+evidence (the failing lines), never a fixed-width slice of whatever was printed, and stays under
+``PAGE_MAX_BYTES`` so a notify service with a small message limit does not refuse it.
+
 An observable is a command line that is executed: the register file it comes from is trusted
 input (SECURITY.md, "Trusted inputs").
 """
@@ -28,7 +34,7 @@ import pathlib
 import re
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from .api import ERROR, FAIL, PASS, SKIP, Context, Registry
 
@@ -40,6 +46,7 @@ __all__ = [
     "diff_state",
     "load_state",
     "overall_exit",
+    "page_body",
     "page_changes",
     "run_criteria",
     "save_state",
@@ -48,8 +55,88 @@ __all__ = [
 EXIT_PASS, EXIT_FAIL, EXIT_COULD_NOT_MEASURE = 0, 1, 100
 RESULTS_SCHEMA = "homelabnext.invariants.results/1"
 EVIDENCE_MAX = 700
+EVIDENCE_HEAD = 400
 DEFAULT_TIMEOUT = 120
 RED = (FAIL, ERROR)
+#: a page's body in bytes: well under the 4 KiB at which a notify service refuses a plain message
+PAGE_MAX_BYTES = 3000
+PAGE_STATEMENT_MAX = 240
+PAGE_LINES = 4
+PAGE_LINE_MAX = 220
+_TAG = re.compile(r"^\[(?:exit \d+|killed by signal \d+)\] ")
+_CUT = "\n[... {n} characters cut ...]\n"
+
+
+def clip_evidence(text: str) -> str:
+    """``text`` within ``EVIDENCE_MAX``: whole when it fits, else its start and its end."""
+    if len(text) <= EVIDENCE_MAX:
+        return text
+    cut = _CUT.format(n=len(text) - EVIDENCE_MAX)
+    return text[:EVIDENCE_HEAD] + cut + text[-(EVIDENCE_MAX - EVIDENCE_HEAD - len(cut)) :]
+
+
+def _is_data(line: str) -> bool:
+    """A line of a serialized object (or the cut marker), not a sentence a person reads."""
+    line = _TAG.sub("", line).strip()
+    return (
+        not line
+        or line[0] in '{["}]'
+        or line[-1] in "{[,"
+        or line.startswith("[... ")
+        or len(re.findall(r'"\s*:\s', line)) >= 2  # the middle of an object, cut anywhere
+        or bool(re.match(r'^[\w.-]*"\s*:', line))  # ... or cut mid-key
+    )
+
+
+def evidence_lines(evidence: str) -> list[str]:
+    """The first lines of ``evidence`` worth paging: its plain lines, or, when it has none (a check
+    that prints only an object), its start."""
+    lines = [ln.strip() for ln in evidence.splitlines() if ln.strip()]
+    plain = [ln for ln in lines if not _is_data(ln)]
+    picked = plain[:PAGE_LINES] if plain else [evidence.strip()[:PAGE_LINE_MAX]]
+    out = [
+        ln if len(ln) <= PAGE_LINE_MAX else ln[: PAGE_LINE_MAX - 3] + "..." for ln in picked if ln
+    ]
+    if len(plain) > PAGE_LINES:
+        out.append(f"(+{len(plain) - PAGE_LINES} more lines in the results)")
+    return out
+
+
+def page_body(
+    ids: list[str], results: Mapping[str, dict], statements: Mapping[str, str] | None = None
+) -> str:
+    """The 'newly broken' page: for each criterion its id, status and statement, then its failing
+    lines; within ``PAGE_MAX_BYTES``, every id named even when the detail no longer fits."""
+    statements = statements or {}
+    blocks, short = [], []
+    for i in ids:
+        said = " ".join(str(statements.get(i) or "").split())
+        if len(said) > PAGE_STATEMENT_MAX:
+            said = said[: PAGE_STATEMENT_MAX - 3] + "..."
+        head = f"{i} {results[i]['status']}" + (f": {said}" if said else "")
+        blocks.append(
+            "\n".join([head, *("  " + ln for ln in evidence_lines(results[i]["evidence"]))])
+        )
+        short.append(head if len(head) <= 100 else head[:97] + "...")
+
+    def fits(parts: list[str]) -> bool:
+        return len("\n".join(parts).encode("utf-8")) <= PAGE_MAX_BYTES
+
+    def more(rest: list[str]) -> list[str]:
+        return [f"and {len(rest)} more: " + ", ".join(rest)] if rest else []
+
+    parts: list[str] = []
+    for n in range(len(ids)):
+        # the richest form that still leaves room to name every criterion after this one
+        form = next(
+            (f for f in (blocks[n], short[n]) if fits([*parts, f, *more(ids[n + 1 :])])), None
+        )
+        if form is None:
+            parts += more(ids[n:])
+            break
+        parts.append(form)
+    body = "\n".join(parts).encode("utf-8")[:PAGE_MAX_BYTES]
+    return body.decode("utf-8", "ignore")
 
 
 def _command_result(c: dict, ctx: Context):
@@ -121,7 +208,7 @@ def run_criteria(
             continue
         t0 = timer()
         status, text = _command_result(c, ctx) if ev == "auto" else _plugin_result(c, ctx, registry)
-        text = text[-EVIDENCE_MAX:]
+        text = clip_evidence(text)
         old = prev.get(c["id"], {})
         same = old.get("status") == status and old.get("evidence") == text
         results[c["id"]] = {
@@ -178,9 +265,17 @@ def save_state(path, prev: dict[str, str], results_doc: dict) -> None:
 
 
 def page_changes(
-    results_doc: dict, state_path, sender: Callable[[str, str], None], *, baseline: bool = False
+    results_doc: dict,
+    state_path,
+    sender: Callable[[str, str], None],
+    *,
+    baseline: bool = False,
+    statements: Mapping[str, str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Send at most one 'newly broken' and one 'recovered' message, then persist state.
+
+    ``statements`` (criterion id to its statement) goes into the 'newly broken' page, so the
+    page says what is no longer true, not only an id (:func:`page_body`).
 
     ``sender(title, body)`` is injected (a fake in tests, an ntfy/webhook/mail adapter live).
     State is saved only AFTER a successful send, so a failed page is retried next run rather
@@ -191,10 +286,7 @@ def page_changes(
     if not baseline:
         res = results_doc["results"]
         if newly:
-            sender(
-                "Invariant newly broken",
-                "\n".join(f"{i} {res[i]['status']}: {res[i]['evidence'][:200]}" for i in newly),
-            )
+            sender("Invariant newly broken", page_body(newly, res, statements))
         if rec:
             sender("Invariant recovered", "\n".join(f"{i} recovered" for i in rec))
     save_state(state_path, prev, results_doc)

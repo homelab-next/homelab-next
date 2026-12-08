@@ -8,4 +8,20 @@
       ansible.builtin.command:
         argv: ["{{ hnx_runtime_prefix }}/current/bin/python", -m, pip, check]
       changed_when: false
+    # LL-635: an active unit says nothing about which release its process runs
+    - name: Look for services still running a replaced release
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', '-I', '-c', lookup('ansible.builtin.file', 'hnx-release-procs.py'), 'scan',
+              '--prefix', hnx_runtime_prefix, '--proc', hnx_runtime_proc_dir, '--systemctl', hnx_runtime_systemctl_cli] }}
+      register: hnx_runtime_health_scan
+      changed_when: false
+      check_mode: false  # read-only: it runs in --check too
+    - name: Fail when a service still runs a replaced release
+      ansible.builtin.assert:
+        that: (hnx_runtime_health_scan.stdout | from_json).restart | length == 0
+        fail_msg: >-
+          hnx_runtime: {{ (hnx_runtime_health_scan.stdout | from_json).restart | map(attribute='unit') | join(', ') }}
+          still run(s) a release other than the current one
+          ({{ (hnx_runtime_health_scan.stdout | from_json).current }}): restart it, or run the role again
   tags: [health]

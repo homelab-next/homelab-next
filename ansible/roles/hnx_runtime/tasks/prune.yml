@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Older releases are removed, the newest hnx_runtime_keep_releases kept; never the current one,
+# and never one a live process still runs from (stale.yml's scan, taken after its restarts): a
+# service on a deleted release fails at its next import and drops what it was handling (LL-635).
+- name: Find the releases
+  ansible.builtin.find:
+    paths: "{{ hnx_runtime_prefix }}/releases"
+    file_type: directory
+    recurse: false
+  register: hnx_runtime_releases
+
+- name: Name the releases past the ones kept, and those a live process still uses
+  ansible.builtin.set_fact:
+    hnx_runtime_past: >-
+      {{ (hnx_runtime_releases.files | rejectattr('path', 'equalto', hnx_runtime_dir)
+          | sort(attribute='mtime', reverse=true) | map(attribute='path') | list)[hnx_runtime_keep_releases | int:] }}
+    hnx_runtime_live: >-
+      {{ hnx_runtime_stale.in_use | default([]) | map('regex_replace', '^', hnx_runtime_prefix ~ '/releases/') | list }}
+
+- name: Say which release is kept because a live process still runs from it
+  ansible.builtin.debug:
+    msg: >-
+      hnx_runtime: not removing {{ hnx_runtime_past | intersect(hnx_runtime_live) | map('basename') | join(', ') }}:
+      a live process still runs from it (see the report above); a later run removes it once nothing does
+  when: hnx_runtime_past | intersect(hnx_runtime_live) | length > 0
+
+- name: Remove releases past the ones kept (never the current one, never one in use)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ hnx_runtime_past | difference(hnx_runtime_live) }}"
+  loop_control:
+    label: "{{ item | basename }}"

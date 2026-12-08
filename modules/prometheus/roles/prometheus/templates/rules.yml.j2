@@ -498,6 +498,49 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} job {{ $labels.exported_job }} has not run since it was due {{ $value | humanizeDuration }} ago (systemctl list-timers; systemctl status {{ $labels.unit }})"
 {% endraw %}
+      # Dispatched jobs (README "Dispatched job alerts"): a job the orchestration controller's dispatcher starts
+      # leaves no failed unit behind (the dispatcher resets it once it has read the result) and writes no
+      # last-run record, so neither SystemdUnitFailed nor JobLastRunFailed sees it. The controller counts the
+      # runs that ended failed per agent; no "for": it fires at the evaluation after the failure and holds for
+      # the window. The second term is the first failure of an agent since the controller started: a counter
+      # that appears at 1 has no increase.
+      - alert: AgentJobFailed
+        expr: >-
+          increase(hnx_orchestrator_agent_jobs_failed_total{% if prometheus_alert_agent_job_failed_ignore != '' %}{agent!~`{{ prometheus_alert_agent_job_failed_ignore }}`}{% endif %}[{{ prometheus_alert_agent_job_failed_window }}]) > 0
+          or (hnx_orchestrator_agent_jobs_failed_total{% if prometheus_alert_agent_job_failed_ignore != '' %}{agent!~`{{ prometheus_alert_agent_job_failed_ignore }}`}{% endif %} > 0
+              unless hnx_orchestrator_agent_jobs_failed_total offset {{ prometheus_alert_agent_job_failed_window }})
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "agent job {{ $labels.agent }} failed in the last {% endraw %}{{ prometheus_alert_agent_job_failed_window }}{% raw %} (controller {{ $labels.instance }}: its log names the run and the reason; the job's own log has the rest)"
+{% endraw %}
+      # Runtime release (README "Runtime release alerts"): a long-running service the release switch did not
+      # restart keeps executing the replaced release, and once that directory is pruned it fails at its next
+      # import and drops what it handles while its unit reads active. The role restarts them and never prunes
+      # a release in use; this is the detector for a miss. A oneshot in the middle of a run and a login
+      # session are counted (hw_runtime_release_stale_units) and do not fire it.
+      - alert: RuntimeServiceOnReplacedRelease
+        expr: hw_runtime_release_stale_unit{kind=~"service|excluded"} == 1
+        for: {{ prometheus_alert_runtime_stale_for }}
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} service {{ $labels.unit }} still runs runtime release {{ $labels.release }}, not the current one, for over {% endraw %}{{ prometheus_alert_runtime_stale_for }}{% raw %}: restart it (systemctl restart {{ $labels.unit }}), then check what it handled meanwhile"
+{% endraw %}
+      # an event the bridge would not forward is not retried: one is a lost event, whatever the bridge's own
+      # state says (it stays ok). The second term is a count already above zero when the series first appears.
+      - alert: EventBridgeEventsQuarantined
+        expr: >-
+          increase(hw_event_bridge_quarantined_total[{{ prometheus_alert_event_bridge_quarantine_window }}]) > 0
+          or (hw_event_bridge_quarantined_total > 0 unless hw_event_bridge_quarantined_total offset {{ prometheus_alert_event_bridge_quarantine_window }})
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} event bridge {{ $labels.bridge }} quarantined events in the last {% endraw %}{{ prometheus_alert_event_bridge_quarantine_window }}{% raw %}: each was not forwarded and is not retried (the bridge's journal names the subject, sequence and reason; the stream's dead letters hold the events)"
+{% endraw %}
       - alert: HardwareMetricsStale
         expr: time() - hw_collector_last_run_timestamp_seconds > 300
         for: 5m

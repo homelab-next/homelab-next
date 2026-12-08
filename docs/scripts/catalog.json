@@ -581,7 +581,7 @@
         "2": "usage error"
       },
       "id": "cti-pipeline-state",
-      "inputs": "export SRC_ROOT DEST [--include DIR]... | prune-exports EXPORT_DIR LANE KEEP | check SOURCE [--expect-counts FILE] | restore SOURCE LANE_ROOT UID GID [--expect-counts FILE] | freshness RUNS_DIR JOB=MAX_AGE_S... [--now EPOCH] | probe-gateway URL MODEL MAX_TOKENS TIMEOUT_S [--ca FILE] (key on stdin)",
+      "inputs": "export SRC_ROOT DEST [--include DIR]... | prune-exports EXPORT_DIR LANE KEEP | check SOURCE [--expect-counts FILE] | restore SOURCE LANE_ROOT UID GID [--expect-counts FILE] | freshness RUNS_DIR JOB=MAX_AGE_S... [--now EPOCH] (prints a NOT FRESH line per stale or failed job, then the JSON) | probe-gateway URL MODEL MAX_TOKENS TIMEOUT_S [--ca FILE] (key on stdin)",
       "kind": "tool",
       "language": "python",
       "outputs": "one JSON object on stdout; export writes DEST (created new), restore moves the replaced directories aside and renames the restored ones into the lane root",
@@ -901,7 +901,7 @@
       "outputs": "hardware_metrics.prom in the textfile directory, written atomically",
       "owner": "platform",
       "path": "ansible/roles/hardware_metrics/files/hnx-hardware-metrics.py",
-      "purpose": "Write a host's hardware state (pool health and capacity, board sensors and event log, GPU temperature, power and load, guest run state, container restarts and health, scheduled jobs' last runs) as node-exporter textfile metrics.",
+      "purpose": "Write a host's hardware state (pool health and capacity, board sensors and event log, GPU temperature, power and load, guest run state, container restarts and health, scheduled jobs' last runs, services still running a replaced runtime release, an event bridge's dropped events) as node-exporter textfile metrics.",
       "status": "active",
       "trigger": [
         "timer:hardware_metrics/hnx-hardware-metrics",
@@ -2336,6 +2336,26 @@
       "status": "active",
       "trigger": [
         "make:run-output-lint"
+      ]
+    },
+    {
+      "exit": {
+        "0": "scanned (and, for restart, every service that had to restart did and left the old release)",
+        "1": "restart only, a service could not be restarted or still runs from an old release afterwards",
+        "2": "bad arguments, or the current release could not be read"
+      },
+      "id": "runtime-release-procs",
+      "inputs": "scan | restart, with --prefix DIR [--current ID] [--proc DIR] [--systemctl CLI] [--exclude UNIT_GLOB]... [--dry-run]; reads /proc/<pid>/{exe,cwd,cmdline,maps,cgroup} and `systemctl show`",
+      "installs_to": "/opt/hnx/bin/hnx-release-procs",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout",
+      "owner": "platform",
+      "path": "ansible/roles/hnx_runtime/files/hnx-release-procs.py",
+      "purpose": "Find the processes that still run from a runtime release other than the current one, restart the services among them, and say which releases a live process still uses.",
+      "status": "active",
+      "trigger": [
+        "role:hnx_runtime"
       ]
     },
     {

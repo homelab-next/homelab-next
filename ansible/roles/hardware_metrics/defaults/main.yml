@@ -15,6 +15,13 @@
 #   last_runs   every scheduled job's last-run record (role last_run, hardware_metrics_last_run_dir): when it
 #               ran, whether it succeeded, how long it took and when the next run is due. A host without
 #               the directory exports nothing for it.
+#   runtime_release  which services still run a homelab-next runtime release other than the current one
+#               (role hnx_runtime's scan tool under hardware_metrics_runtime_prefix): a long-running service
+#               the release switch did not restart, a job mid-run, a login session. A host without the
+#               runtime exports nothing for it.
+#   event_bridge  the statistics an event bridge writes (hardware_metrics_event_bridge_stats_files, one JSON
+#               file per bridge): events quarantined and dead-lettered since it started, its state and the
+#               file's age. A named file that cannot be read is a failed collector.
 # hardware_metrics_collectors (required): a non-empty list of the above
 hardware_metrics_textfile_dir: /var/lib/homelabnext-textfile
 hardware_metrics_interval: "*-*-* *:*:00 UTC"
@@ -30,6 +37,10 @@ hardware_metrics_guest_conf_dirs: [/etc/pve/qemu-server, /etc/pve/lxc]
 hardware_metrics_drm_dir: /sys/class/drm
 hardware_metrics_pci_dir: /sys/bus/pci/devices
 hardware_metrics_proc_dir: /proc
+# the runtime_release collector: where role hnx_runtime keeps its releases, current link and scan tool
+hardware_metrics_runtime_prefix: /opt/hnx
+# the event_bridge collector: each bridge's statistics file (required with that collector)
+hardware_metrics_event_bridge_stats_files: []
 # the GPU collectors count the driver's error reports in this boot's kernel log
 hardware_metrics_journal_cli: journalctl
 # A workload (the inference server) is expected to compute on this host's GPUs at all times: the

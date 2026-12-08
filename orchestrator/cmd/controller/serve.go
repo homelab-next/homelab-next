@@ -15,6 +15,7 @@ import (
 	osexec "os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -480,6 +481,17 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 		if n, ok := c.Finished[state]; ok {
 			m.Sample(metrics.Name("jobs_finished_total"), float64(n), metrics.Label{Name: "state", Value: string(state)})
 		}
+	}
+	// per agent, so an alert on a failed job can say whose it was (a job a dispatcher starts
+	// leaves no failed unit behind for the host's own unit alerts to see)
+	m.Family(metrics.Name("agent_jobs_failed_total"), "counter", "Jobs that ended failed since the controller started, by agent.")
+	agents := make([]string, 0, len(c.FailedByAgent))
+	for agent := range c.FailedByAgent {
+		agents = append(agents, agent)
+	}
+	sort.Strings(agents)
+	for _, agent := range agents {
+		m.Sample(metrics.Name("agent_jobs_failed_total"), float64(c.FailedByAgent[agent]), metrics.Label{Name: "agent", Value: agent})
 	}
 	m.Family(metrics.Name("backend_up"), "gauge", "Whether the backend's last health probe answered (1) or not (0).")
 	m.Family(metrics.Name("backend_in_flight"), "gauge", "Sessions the controller has running on the backend.")

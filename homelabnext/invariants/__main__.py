@@ -137,7 +137,10 @@ def main(argv=None) -> int:
     if ns.state and not ns.no_notify:
         sender = _CommandSender(ns.notify_cmd) if ns.notify_cmd else _PrintSender()
         ceiling = ns.notify_ceiling if ns.notify_ceiling is not None else ceiling_arg("red")
-        page_changes(doc, ns.state, pager(sender, ceiling), baseline=ns.baseline)
+        statements = {c["id"]: c.get("statement", "") for c in reg["criteria"]}
+        page_changes(
+            doc, ns.state, pager(sender, ceiling), baseline=ns.baseline, statements=statements
+        )
     # carried-over results of criteria not run this time do not decide the exit code
     return overall_exit(doc, only - skip if only else None)
 

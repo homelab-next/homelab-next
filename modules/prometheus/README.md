@@ -201,6 +201,9 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `ContainerCrashLooping`, `ContainerRestartingRepeatedly`, `ContainerNotRunning`, `ContainerUnhealthy` | container restarts, state and health (see Container alerts below) | | |
 | `SiemAlertDeliveryStalled` | a SIEM alert has waited over 30 minutes for the case store, or delivery is not measured (see SIEM alert delivery below) | 10m / 15m | critical |
 | `JobLastRunFailed`, `JobNotRunRecently` | a scheduled job failed, or missed its next run (see Scheduled job alerts below) | | warning |
+| `AgentJobFailed` | a job the orchestration controller ran ended failed, by agent (see Dispatched job alerts below) | 0 | warning |
+| `RuntimeServiceOnReplacedRelease` | a service still runs a homelab-next runtime release other than the current one (see Runtime release alerts below) | 10m | critical |
+| `EventBridgeEventsQuarantined` | an event bridge refused to forward an event, which is not retried (see Runtime release alerts below) | 0 | critical |
 | `HardwareMetricsStale` / `HardwareCollectorDown` | the metrics file is over 5 minutes old / a collector cannot read its source | 5m / 10m | warning |
 
 All of them go through the same state-diffed forwarder as every other alert. The rules are proved
@@ -311,6 +314,56 @@ Limits, deliberately silent rather than guessed:
 - The hardware-metrics job itself is always running when it reads its record: `HardwareMetricsStale`
   covers it.
 - A retired job leaves its record behind; delete the file to clear `JobLastRunFailed`.
+
+## Dispatched job alerts
+
+A job the orchestration controller's dispatcher starts (a module's `hnx-<id>@<job>-<lane>.service`)
+is invisible to the two families above: the dispatcher resets the unit once it has read the result,
+so the unit is `failed` for about a second and reads `inactive` at every scrape (`SystemdUnitFailed`
+and `TimerJobNotSucceeding` average over minutes), and it is not a role timer, so it writes no
+last-run record (`JobLastRunFailed`). Until this rule the only detector of such a failure was a
+site's hourly lab check of the job's freshness: up to an hour late.
+
+The controller counts the runs that ended `failed` per agent, in
+`hnx_orchestrator_agent_jobs_failed_total{agent}` (its `/metrics`, scraped through the registry
+row's `metrics` field):
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `AgentJobFailed` | the count for an agent rose within `prometheus_alert_agent_job_failed_window` (30m), or the series first appeared above zero | 0: the evaluation after the failure | warning |
+
+The alert names the agent; the controller's log line for the run names the run and the reason. It
+holds for the window after the last failure, so an agent that fails every hour pages once, not
+hourly. `prometheus_alert_agent_job_failed_ignore` (a regular expression over the agent key) leaves
+out an agent whose failures are expected. Limits: the counter restarts with the controller, so a
+failure in the same scrape interval as a restart is not seen; a job that never ran is not a failure
+(a freshness check names that).
+
+## Runtime release alerts
+
+Role `hnx_runtime` installs each release beside the running one and moves `current`. A service
+started before the move keeps executing the replaced release, and once that directory is pruned it
+fails at its next import while its unit reads active: an event bridge in that state dropped every
+event as unprocessable. The role now restarts such services at the end of the switch and never
+prunes a release a live process uses; these two rules are the detectors for a miss. Both read the
+core role `hardware_metrics` (control `hardware-metrics`): add `runtime_release` to the guest's
+`collectors`, and `event_bridge` with `event_bridge_stats_files` on the guest that runs a bridge.
+
+| Metric | Meaning |
+|---|---|
+| `hw_runtime_release_stale_unit{unit,kind,release}` | 1 for a service with a process on a release other than the current one: `kind` `service` (long-running: it should have been restarted), `excluded` (the site told the role not to restart it), `oneshot` (a job in the middle of a run: its next run uses the current release) |
+| `hw_runtime_release_stale_units{kind}` | how many, per kind, always exported (0 when none); `kind="session"` counts processes outside any system service (a login session) |
+| `hw_event_bridge_quarantined_total{bridge}` | events the bridge refused to forward and will not retry, since it started |
+| `hw_event_bridge_dead_lettered_total{bridge}`, `hw_event_bridge_state{bridge}`, `hw_event_bridge_stats_age_seconds{bridge}` | events given up on; the bridge's own state (0 ok, 1 warn, 2 fail); the age of its statistics file |
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `RuntimeServiceOnReplacedRelease` | `hw_runtime_release_stale_unit{kind=~"service\|excluded"} == 1` | `prometheus_alert_runtime_stale_for` (10m) | critical |
+| `EventBridgeEventsQuarantined` | the quarantine count rose within `prometheus_alert_event_bridge_quarantine_window` (1h), or first appeared above zero | 0 | critical |
+
+A oneshot mid-run and a login session never fire the first rule; a host without the runtime exports
+nothing. The bridge's own `state` stays `ok` after a quarantine (poison is refused by design), which
+is why the count, not the state, is the alert. Its counters restart with the bridge.
 
 ## SNMP polling (opt-in)
 

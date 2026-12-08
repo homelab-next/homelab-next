@@ -5,7 +5,7 @@
 #   purpose: Export, check and restore a cti-pipeline lane's store and state files; judge each job's last-run freshness; probe the gateway with a real-sized request.
 #   owner: platform
 #   trigger: [role:cti_pipeline]
-#   inputs: "export SRC_ROOT DEST [--include DIR]... | prune-exports EXPORT_DIR LANE KEEP | check SOURCE [--expect-counts FILE] | restore SOURCE LANE_ROOT UID GID [--expect-counts FILE] | freshness RUNS_DIR JOB=MAX_AGE_S... [--now EPOCH] | probe-gateway URL MODEL MAX_TOKENS TIMEOUT_S [--ca FILE] (key on stdin)"
+#   inputs: "export SRC_ROOT DEST [--include DIR]... | prune-exports EXPORT_DIR LANE KEEP | check SOURCE [--expect-counts FILE] | restore SOURCE LANE_ROOT UID GID [--expect-counts FILE] | freshness RUNS_DIR JOB=MAX_AGE_S... [--now EPOCH] (prints a NOT FRESH line per stale or failed job, then the JSON) | probe-gateway URL MODEL MAX_TOKENS TIMEOUT_S [--ca FILE] (key on stdin)"
 #   outputs: one JSON object on stdout; export writes DEST (created new), restore moves the replaced directories aside and renames the restored ones into the lane root
 #   exit:
 #     "0": exported, checked, restored, fresh, or the gateway answered with content
@@ -48,7 +48,10 @@ rename never follows a link in its last component, so a link planted in the lane
 moved aside.  Nothing is deleted.
 
 ``freshness`` reads each job's last-run record (``<runs dir>/<job>.json``, written by
-the job wrapper) and is fresh when the last run ended ok within its max age.
+the job wrapper) and is fresh when the last run ended ok within its max age.  What is NOT fresh is
+printed first, one plain line a job (``NOT FRESH <job>: <why> [age, limit]``), before the JSON
+verdict of every job: whatever shows only the start of the output (a page, a truncated log line)
+then names the job that failed and why, not the first healthy job of an alphabetical object.
 
 ``probe-gateway`` posts one chat completion of MAX_TOKENS (the size a real job asks for: a
 reasoning model spends a small budget on thought and returns nothing) and passes only when the
@@ -563,7 +566,7 @@ def freshness(runs_dir: str, jobs: dict[str, int], now: float) -> dict:
         try:
             rec = load_json(path)
         except (OSError, ValueError):
-            out[job] = {"fresh": False, "why": "never ran (no record)"}
+            out[job] = {"fresh": False, "max_age_s": max_age, "why": "never ran (no record)"}
             continue
         running = False
         if isinstance(rec, dict) and rec.get("state") == "running":
@@ -599,8 +602,14 @@ def freshness(runs_dir: str, jobs: dict[str, int], now: float) -> dict:
         if not rec.get("ok") or not isinstance(finished, str):
             out[job] = {
                 "fresh": False,
+                "max_age_s": max_age,
                 "why": f"the last run did not succeed (exit {rec.get('exit')}, {rec.get('state')})",
             }
+            try:  # when it ended, so the line can say how long the job has been failing
+                ended = calendar.timegm(time.strptime(finished, "%Y-%m-%dT%H:%M:%SZ"))
+                out[job]["age_s"] = int(now - ended)
+            except (TypeError, ValueError):
+                pass
             continue
         try:
             at = calendar.timegm(time.strptime(finished, "%Y-%m-%dT%H:%M:%SZ"))
@@ -619,6 +628,18 @@ def freshness(runs_dir: str, jobs: dict[str, int], now: float) -> dict:
         if age > max_age:
             out[job]["why"] = f"the last success is {age} s old, over {max_age} s"
     return {"ok": all(v["fresh"] for v in out.values()), "jobs": out}
+
+
+def freshness_lines(report: dict) -> list[str]:
+    """One plain line for each job that is not fresh: the job, why, its age and its limit."""
+    lines = []
+    for job, v in report["jobs"].items():
+        if v.get("fresh"):
+            continue
+        age = f"age {v['age_s']} s" if "age_s" in v else "age unknown"
+        limit = f"limit {v['max_age_s']} s" if "max_age_s" in v else "no limit read"
+        lines.append(f"NOT FRESH {job}: {v.get('why', 'stale')} [{age}, {limit}]")
+    return lines
 
 
 def handoff_health(runs_dir: str) -> dict:
@@ -746,6 +767,8 @@ def main(argv: list[str]) -> int:
                     return 2
                 jobs[job] = int(age)
             out = freshness(args.runs_dir, jobs, args.now if args.now is not None else time.time())
+            for line in freshness_lines(out):  # the failures first: a reader may see only the start
+                print(line)
         elif args.cmd == "handoff-health":
             out = handoff_health(args.runs_dir)
         else:

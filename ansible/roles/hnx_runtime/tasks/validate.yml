@@ -13,7 +13,13 @@
       - hnx_runtime_os_packages | select('match', '^[a-z0-9][a-z0-9.+-]*\Z') | list | length == hnx_runtime_os_packages | length
       - hnx_runtime_source_commit == '' or hnx_runtime_source_commit is match('^[0-9a-f]{40}\Z')
       - hnx_runtime_keep_releases | int >= 0
+      - hnx_runtime_restart_stale is boolean
+      - hnx_runtime_restart_exclude is sequence and hnx_runtime_restart_exclude is not string
+      - hnx_runtime_restart_exclude | reject('match', '^[A-Za-z0-9@_.:*?-]{1,255}\Z') | list | length == 0
+      - hnx_runtime_proc_dir is match('^/[A-Za-z0-9._/-]+\Z') and '..' not in hnx_runtime_proc_dir
+      - hnx_runtime_systemctl_cli is match('^[A-Za-z0-9_./-]+\Z')
     fail_msg: >-
       hnx_runtime: a 64-hex sha256, a homelabnext-<version>-py3-none-any.whl wheel, extras named
       [a-z0-9-], an absolute prefix and interpreter without '..', package names, a 40-hex commit
-      or nothing, and a release count of 0 or more
+      or nothing, a release count of 0 or more, a true or false restart switch, unit
+      name patterns of [A-Za-z0-9@_.:*?-], an absolute process directory and a plain command
