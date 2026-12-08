@@ -1694,6 +1694,10 @@ def test_the_snmp_exporter_reads_its_bundled_modules_the_roles_and_the_community
         {"prometheus_alert_container_unhealthy_for": "5 min"},
         {"prometheus_alert_job_failed_for": "soon"},
         {"prometheus_alert_job_overdue_for": "1 h"},
+        {"prometheus_alert_agent_job_failed_window": "half an hour"},
+        {"prometheus_alert_agent_job_failed_ignore": 'x"} or up{job="'},
+        {"prometheus_alert_runtime_stale_for": "soon"},
+        {"prometheus_alert_event_bridge_quarantine_window": "1 h"},
         {
             "prometheus_snmp_enabled": True,
             "prometheus_snmp_community_ref": "secret:x/y",

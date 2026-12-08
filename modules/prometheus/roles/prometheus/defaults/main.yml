@@ -202,6 +202,15 @@ prometheus_alert_siem_delivery_expected: false
 # calendar promised (JobNotRunRecently), for this long
 prometheus_alert_job_failed_for: 15m
 prometheus_alert_job_overdue_for: 1h
+# AgentJobFailed (README "Dispatched job alerts"): an agent job the orchestration controller counted as
+# failed within this window; it fires at once and holds for the window. The ignore pattern (a regular
+# expression over the agent key, empty: none) is for an agent whose failures are expected.
+prometheus_alert_agent_job_failed_window: 30m
+prometheus_alert_agent_job_failed_ignore: ""
+# RuntimeServiceOnReplacedRelease: a service on a runtime release other than the current one for this long
+prometheus_alert_runtime_stale_for: 10m
+# EventBridgeEventsQuarantined: the bridge refused to forward an event within this window
+prometheus_alert_event_bridge_quarantine_window: 1h
 # a host expected to compute on its GPUs (hardware-metrics expect_gpu_processes) with no process
 # holding GPU memory for this long: the workload fell back to the CPU or died
 prometheus_alert_gpu_idle_for: 10m

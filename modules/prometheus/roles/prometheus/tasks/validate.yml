@@ -71,6 +71,8 @@
          prometheus_alert_board_event_window, prometheus_alert_guest_down_for, prometheus_alert_gpu_idle_for,
          prometheus_alert_container_down_for, prometheus_alert_container_unhealthy_for,
          prometheus_alert_job_failed_for, prometheus_alert_job_overdue_for,
+         prometheus_alert_agent_job_failed_window, prometheus_alert_runtime_stale_for,
+         prometheus_alert_event_bridge_quarantine_window,
          prometheus_alert_port_down_for, prometheus_alert_llm_probe_failed_for] | reject('match', prometheus_duration_pattern) | list | length == 0
       # SNMP: plain registry host ids with known modules and a plain interface pattern, a secret reference
       - prometheus_snmp_enabled is boolean
@@ -107,6 +109,7 @@
          prometheus_alert_oom_window, prometheus_alert_fill_lookback] | reject('match', prometheus_duration_pattern) | list | length == 0
       - prometheus_alert_critical_units is match('^[A-Za-z0-9_.@:*+?|()\\\\-]+\Z')
       - prometheus_alert_unit_failed_ignore is match('^[A-Za-z0-9_.@:*+?|()\\\\-]*\Z')
+      - prometheus_alert_agent_job_failed_ignore is match('^[A-Za-z0-9_.@:*+?|()\\\\-]*\Z')
       - prometheus_alert_fill_ignore_fstypes is match('^[A-Za-z0-9_.*|]+\Z')
       - prometheus_alert_fill_horizon_hours | int >= 1
       - prometheus_alert_cert_warning_days | int > prometheus_alert_cert_critical_days | int

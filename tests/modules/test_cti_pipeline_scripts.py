@@ -1071,3 +1071,44 @@ def test_uv_refusal_exits_64_with_the_reason(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(os, "environ", env)
     assert uv.main(["sync"]) == 64
     assert "hnx-cti-uv: only 'run python" in capsys.readouterr().err
+
+
+def test_freshness_prints_what_is_not_fresh_first_in_plain_words(tmp_path, capsys):
+    """LL-688: the page for a failed publish showed the first 200 characters of one JSON object
+    of every job, sorted by name, so it showed healthy jobs.  What is not fresh comes first, one
+    plain line a job (the job, why, its age and its limit), then the same JSON as before."""
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    ok = {"ok": True, "exit": 0, "state": "finished", "finished_at": "2026-11-19T10:00:00Z"}
+    for job in ("cve", "extract", "graph-report"):
+        (runs / f"{job}.json").write_text(json.dumps(ok))
+    (runs / "publish.json").write_text(json.dumps({**ok, "ok": False, "exit": 1}))
+    (runs / "threat-digest.json").write_text(json.dumps(ok))
+    now = "1795086000"  # 2026-11-19T11:00:00Z
+    argv = ["freshness", str(runs), "cve=7200", "extract=7200", "graph-report=7200", "publish=10800",
+            "research=7200", "threat-digest=60", "--now", now]  # fmt: skip
+    assert state.main(argv) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == [
+        "NOT FRESH publish: the last run did not succeed (exit 1, finished) [age 3600 s, limit 10800 s]",
+        "NOT FRESH research: never ran (no record) [age unknown, limit 7200 s]",
+        "NOT FRESH threat-digest: the last success is 3600 s old, over 60 s [age 3600 s, limit 60 s]",
+    ]
+    # the first 200 characters, all a truncating reader keeps, name the failed job and the reason
+    assert "publish" in "\n".join(lines)[:200] and "did not succeed" in "\n".join(lines)[:200]
+    verdict = json.loads(lines[3])  # then the JSON, one line, unchanged in shape
+    assert len(lines) == 4 and verdict["ok"] is False and verdict["jobs"]["cve"]["fresh"] is True
+    assert verdict["jobs"]["publish"] == {
+        "fresh": False, "age_s": 3600, "max_age_s": 10800,
+        "why": "the last run did not succeed (exit 1, finished)"}  # fmt: skip
+
+
+def test_freshness_prints_only_the_json_when_every_job_is_fresh(tmp_path, capsys):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "cve.json").write_text(
+        json.dumps({"ok": True, "exit": 0, "finished_at": "2026-11-19T10:00:00Z"})
+    )
+    assert state.main(["freshness", str(runs), "cve=7200", "--now", "1795086000"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and json.loads(out)["ok"] is True

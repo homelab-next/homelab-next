@@ -3,7 +3,7 @@
 # hnx-script:
 #   id: hardware-metrics
 #   kind: job
-#   purpose: Write a host's hardware state (pool health and capacity, board sensors and event log, GPU temperature, power and load, guest run state, container restarts and health, scheduled jobs' last runs) as node-exporter textfile metrics.
+#   purpose: Write a host's hardware state (pool health and capacity, board sensors and event log, GPU temperature, power and load, guest run state, container restarts and health, scheduled jobs' last runs, services still running a replaced runtime release, an event bridge's dropped events) as node-exporter textfile metrics.
 #   owner: platform
 #   trigger: [timer:hardware_metrics/hnx-hardware-metrics, role:hardware_metrics]
 #   inputs: the role's JSON configuration (the collectors and the commands and paths each reads), and those commands' read-only output (the container collector reads the container runtime's inspect output for a fixed set of fields, never a container's environment, command or mounts), the scheduled jobs' last-run records and timer units
@@ -49,6 +49,18 @@ Families (the metrics service's hardware rules read them):
            end plus the randomized delay), hw_job_last_run_unreadable_total (files skipped by this run).
            A job that never ran has no record and so no series. A host without the directory exports
            nothing of these and no hw_collector_up for it.
+  runtime_release (role hnx_runtime's scan, <runtime prefix>/bin/hnx-release-procs):
+           hw_runtime_release_stale_units{kind} (how many units run a release other than the current
+           one: kind service, a long-running service, which should have been restarted; excluded, a
+           service the site told the role not to restart; oneshot, a job in the middle of a run;
+           session, processes outside any system service), hw_runtime_release_stale_unit{unit,kind,release}
+           (1 per such service, so an alert can name it). A host without the runtime's scan tool or
+           current link exports nothing of these and no hw_collector_up for it.
+  event_bridge (each file of event_bridge_stats_files, the JSON an event bridge writes; label bridge):
+           hw_event_bridge_quarantined_total (events the bridge refused to forward and will not
+           retry), hw_event_bridge_dead_lettered_total, hw_event_bridge_state (0 ok, 1 warn, 2 fail),
+           hw_event_bridge_stats_age_seconds. No file named: nothing is exported; a named file that
+           cannot be read is a failed collector.
 """
 
 from __future__ import annotations
@@ -66,7 +78,9 @@ import subprocess
 import sys
 import time
 
-COLLECTORS = ("zfs", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs")
+COLLECTORS = (
+    "zfs", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs", "runtime_release", "event_bridge",
+)  # fmt: skip
 TIMEOUT = 25
 
 
@@ -849,6 +863,62 @@ def collect_last_runs(cfg, o):
           "last-run record files skipped by this run (corrupt, partial, unreadable or over the limit)", "counter")  # fmt: skip
 
 
+# ---------------------------------------------------------------------------------- runtime release
+STALE_KINDS = {"restart": "service", "excluded": "excluded", "left": "oneshot"}
+
+
+def collect_runtime_release(cfg, o):
+    """Which services still run a runtime release other than the current one (role hnx_runtime's
+    own scan: one implementation decides for the deploy and for this metric)."""
+    prefix = cfg.get("runtime_prefix", "/opt/hnx")
+    cli = cfg.get("runtime_release_cli") or os.path.join(prefix, "bin", "hnx-release-procs")
+    if not os.path.exists(cli) or not os.path.exists(os.path.join(prefix, "current")):
+        raise Skip  # no runtime on this host
+    argv = [cli, "scan", "--prefix", prefix, "--proc", cfg.get("proc_dir", "/proc")]
+    doc = json.loads(run([*argv, "--systemctl", cfg.get("systemctl_cli", "systemctl")]))
+    counts = dict.fromkeys(("service", "excluded", "oneshot", "session"), 0)
+    counts["session"] = len(doc["interactive"])
+    for group, kind in STALE_KINDS.items():
+        for svc in doc[group]:
+            counts[kind] += 1
+            o.add("hw_runtime_release_stale_unit", 1,
+                  {"unit": str(svc["unit"])[:256], "kind": kind, "release": ",".join(svc["releases"])[:128]},
+                  "1 for a service with a process on a runtime release other than the current one")  # fmt: skip
+    for kind, n in counts.items():
+        o.add("hw_runtime_release_stale_units", n, {"kind": kind},
+              "units (kind session: processes) running a runtime release other than the current one")  # fmt: skip
+
+
+# ---------------------------------------------------------------------------------- event bridge
+BRIDGE_STATES = {"ok": 0, "warn": 1, "fail": 2}
+BRIDGE_MAX_BYTES = 1048576
+
+
+def collect_event_bridge(cfg, o):
+    files = cfg.get("event_bridge_stats_files") or []
+    if not files:
+        raise Skip
+    now = time.time()
+    for path in files:
+        try:
+            with open(path, "rb") as f:
+                st = os.fstat(f.fileno())
+                doc = json.loads(f.read(BRIDGE_MAX_BYTES + 1)[:BRIDGE_MAX_BYTES])
+            lb = {"bridge": str(doc["bridge"])[:64]}
+            counts = {k: int(doc[k]) for k in ("quarantined", "dead_lettered")}
+            state = BRIDGE_STATES[doc["state"]]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            # the reason only, never the file's content
+            raise RuntimeError(f"{path}: {type(e).__name__}") from None
+        o.add("hw_event_bridge_quarantined_total", counts["quarantined"], lb,
+              "events the bridge refused to forward and will not retry, since it started", "counter")  # fmt: skip
+        o.add("hw_event_bridge_dead_lettered_total", counts["dead_lettered"], lb,
+              "events the bridge gave up delivering, since it started", "counter")  # fmt: skip
+        o.add("hw_event_bridge_state", state, lb, "the bridge's own state: 0 ok, 1 warn, 2 fail")
+        o.add("hw_event_bridge_stats_age_seconds", max(0, int(now - st.st_mtime)), lb,
+              "seconds since the bridge last wrote its statistics")  # fmt: skip
+
+
 FUNCS = {
     "zfs": collect_zfs,
     "ipmi": collect_ipmi,
@@ -857,6 +927,8 @@ FUNCS = {
     "hypervisor": collect_hypervisor,
     "containers": collect_containers,
     "last_runs": collect_last_runs,
+    "runtime_release": collect_runtime_release,
+    "event_bridge": collect_event_bridge,
 }
 
 

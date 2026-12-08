@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# After the current link moved (main), or on its own (tasks_from: stale): every system service with
+# a process that still runs a release other than the current one is restarted; a oneshot or a
+# timer's job in the middle of a run is left to finish (its next run starts from the current release) and reported;
+# a process outside a system service (a login session, a container) is reported and never
+# signalled. The tool is read from the role, so --check needs nothing on the host: there it only
+# reports (--dry-run), as it does with hnx_runtime_restart_stale off. A second run finds nothing.
+- name: Install the tool that finds processes on a replaced release (the metrics collector runs it too)
+  ansible.builtin.copy:
+    src: hnx-release-procs.py
+    dest: "{{ hnx_runtime_prefix }}/bin/hnx-release-procs"
+    mode: "0755"
+
+- name: Restart the services that still run a replaced release
+  ansible.builtin.command:
+    argv: >-
+      {{ ['python3', '-I', '-c', lookup('ansible.builtin.file', 'hnx-release-procs.py'), 'restart',
+          '--prefix', hnx_runtime_prefix, '--current', hnx_runtime_release,
+          '--proc', hnx_runtime_proc_dir, '--systemctl', hnx_runtime_systemctl_cli]
+         + (hnx_runtime_restart_exclude | map('regex_replace', '^', '--exclude=') | list)
+         + (['--dry-run'] if ansible_check_mode or not hnx_runtime_restart_stale | bool else []) }}
+  register: hnx_runtime_stale_run
+  changed_when: (hnx_runtime_stale_run.stdout | default('{}', true) | from_json).restarted | default([]) | length > 0
+  failed_when: false
+  check_mode: false  # read-only under --check: the tool is told --dry-run
+
+- name: Read what the tool found
+  ansible.builtin.set_fact:
+    hnx_runtime_stale: "{{ hnx_runtime_stale_run.stdout | default('{}', true) | from_json }}"
+
+- name: Report what ran a replaced release
+  ansible.builtin.debug:
+    msg: >-
+      hnx_runtime: release {{ hnx_runtime_release }} is current.
+      {{ 'Would restart' if hnx_runtime_stale.dry_run else 'Restarted' }}:
+      {{ (hnx_runtime_stale.restart | map(attribute='unit') | join(', ')) or 'nothing' }}.
+      Left to finish (a oneshot or a timer's job mid-run, its next run uses the current release):
+      {{ (hnx_runtime_stale.left | map(attribute='unit') | join(', ')) or 'nothing' }}.
+      Not restarted (excluded):
+      {{ (hnx_runtime_stale.excluded | map(attribute='unit') | join(', ')) or 'nothing' }}.
+      Not in a system service, never signalled (end the session to move it), process
+      {{ (hnx_runtime_stale.interactive | map(attribute='pid') | join(', ')) or 'none' }}.
+  when: hnx_runtime_stale.stale | default(false)
+
+- name: Fail when a service could not be moved off a replaced release
+  ansible.builtin.assert:
+    that:
+      - hnx_runtime_stale_run.rc == 0
+    fail_msg: >-
+      hnx_runtime: could not restart {{ hnx_runtime_stale.failed | default([]) | map(attribute='unit') | join(', ') or 'nothing' }};
+      still on a replaced release after a restart: {{ hnx_runtime_stale.still_stale | default([]) | join(', ') or 'nothing' }}
+      (a unit that names a release directory instead of {{ hnx_runtime_prefix }}/bin/hnx stays there).
+      {{ hnx_runtime_stale_run.stderr | default('') | trim }}

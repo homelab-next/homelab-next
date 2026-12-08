@@ -18,6 +18,7 @@ from homelabnext.invariants import (
     run_criteria,
 )
 from homelabnext.invariants.__main__ import main as inv_main
+from homelabnext.invariants.runner import EVIDENCE_MAX, PAGE_MAX_BYTES, clip_evidence, page_body
 
 T0 = dt.datetime(2026, 1, 1, 12, 0, tzinfo=dt.UTC)
 
@@ -420,3 +421,110 @@ def test_cli_notify_cmd_with_a_ceiling_withholds_red_evidence(tmp_path):
     assert inv_main([*argv, "--notify-ceiling", "amber"]) == 1
     got = sink.read_text()
     assert "Notification withheld (TLP)" in got and "secret-evidence-text" not in got
+
+
+# ---- a page a person can read (LL-688) --------------------------------------------------------
+
+#: what a check of ten jobs prints when one failed: the failure first, then every job's verdict
+_JOBS = [
+    "cve",
+    "enrich",
+    "extract",
+    "fresh",
+    "graph-report",
+    "graph-sync",
+    "publish",
+    "research",
+    "threat-digest",
+]
+_OBJECT = json.dumps(
+    {"jobs": {j: {"age_s": 175017, "fresh": j != "publish", "max_age_s": 864000, "run_id": "r" * 32} for j in _JOBS},
+     "ok": False},
+    sort_keys=True,
+)  # fmt: skip
+_FAILING = (
+    "NOT FRESH publish: the last run did not succeed (exit 1, finished) [age 2820 s, limit 10800 s]"
+)
+STATEMENT = "Every judged job's last finished run succeeded within its max age."
+
+
+def test_long_evidence_keeps_its_start_and_its_end():
+    """The failing lines a check prints first survive; so does an error a check ends with."""
+    text = "FIRST failing line\n" + "x" * 3000 + "\nLAST line"
+    kept = clip_evidence(text)
+    assert len(kept) <= EVIDENCE_MAX
+    assert kept.startswith("FIRST failing line") and kept.endswith("LAST line")
+    assert f"[... {len(text) - EVIDENCE_MAX} characters cut ...]" in kept
+    assert clip_evidence("short") == "short"
+
+
+def test_the_page_for_a_check_of_many_items_names_the_one_that_failed(tmp_path):
+    """The 2026-12-08 page read `N-20 fail: ph-report": {"age_s": 175017, "fresh": true, ...`:
+    a slice of an object that named neither the failed job nor the reason.  Run for real: the
+    criterion prints the failing line, then the object, and the page must carry the line."""
+    script = tmp_path / "check.sh"
+    script.write_text(f"echo '{_FAILING}'\necho '{_OBJECT}'\nexit 1\n")
+    c = crit("F-20", f"sh {script}", statement=STATEMENT)
+    doc = run([c], tmp_path)
+    assert len(_OBJECT) > EVIDENCE_MAX  # the object alone would have filled the evidence
+    s = Sender()
+    page_changes(doc, tmp_path / "state.json", s, statements={"F-20": STATEMENT})
+    ((title, body),) = s.sent
+    assert title == "Invariant newly broken"
+    first, second = body.splitlines()[:2]
+    assert first == f"F-20 fail: {STATEMENT}"
+    assert "publish" in second and "the last run did not succeed (exit 1" in second
+    assert '"age_s"' not in body and '"fresh": true' not in body  # no slice of the object
+
+
+def test_the_cli_page_carries_the_statement_and_the_failing_line(tmp_path, capsys):
+    """Through the command the timer runs: register in, page out."""
+    reg = tmp_path / "invariants.yml"
+    script = tmp_path / "check.sh"
+    script.write_text(f"echo '{_FAILING}'\necho '{_OBJECT}'\nexit 1\n")
+    reg.write_text(json.dumps({"schema": "homelabnext.invariants/1", "criteria": [
+        crit("F-20", f"sh {script}", statement=STATEMENT, owner="platform")]}))  # fmt: skip
+    code = inv_main(
+        ["run", str(reg), "--root", str(tmp_path), "--state", str(tmp_path / "st.json")]
+    )
+    out = capsys.readouterr().out
+    assert code == 1, out
+    page = out.split("[page] Invariant newly broken\n")[1]
+    assert page.startswith(f"F-20 fail: {STATEMENT}\n  [exit 1] NOT FRESH publish:")
+
+
+def test_a_check_that_prints_only_an_object_still_pages_its_statement():
+    """Nothing plain to quote: the statement says which property broke, then the start of what
+    was printed (as before), never nothing."""
+    body = page_body(
+        ["F-20"],
+        {"F-20": {"status": "fail", "evidence": "[exit 1] " + _OBJECT}},
+        {"F-20": STATEMENT},
+    )
+    assert body.splitlines()[0] == f"F-20 fail: {STATEMENT}"
+    assert body.splitlines()[1].startswith('  [exit 1] {"jobs"')
+
+
+def test_the_cut_middle_of_an_object_is_not_taken_for_a_failing_line():
+    cut = 'ph-report": {"age_s": 175017, "fresh": true, "max_age_s": 864000},\n' + _FAILING
+    body = page_body(["F-20"], {"F-20": {"status": "fail", "evidence": cut}})
+    assert body == f"F-20 fail\n  {_FAILING}"
+
+
+def test_a_page_stays_under_the_notify_size_limit_and_names_every_criterion():
+    """A notify service refuses a plain message near 4 KiB (LL-687): however many criteria break
+    at once and however much each printed, the page is under the cap and names each one."""
+    ids = [f"F-{n:02d}" for n in range(1, 61)]
+    res = {
+        i: {"status": "fail", "evidence": "\n".join(f"line {k} é " + "y" * 300 for k in range(9))}
+        for i in ids
+    }
+    body = page_body(ids, res, dict.fromkeys(ids, "statement " * 60))
+    assert len(body.encode("utf-8")) <= PAGE_MAX_BYTES < 3500
+    assert all(i in body for i in ids)
+    assert (
+        body.startswith("F-01 fail: statement") and "\n  line 0" in body
+    )  # the first keeps its detail
+    assert "(+5 more lines in the results)" in body
+    one = page_body(ids[:1], res)
+    assert len(one.encode("utf-8")) <= PAGE_MAX_BYTES and one.count("\n  line") == 4

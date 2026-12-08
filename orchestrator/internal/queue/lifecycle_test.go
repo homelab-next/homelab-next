@@ -168,7 +168,7 @@ func TestOrphanSweep_FailsRunningRowWithNoExecutor(t *testing.T) {
 	if evs := outboxEvents(t, r.st, "orphan"); evs[EventJobFailed] == nil || evs[EventJobFinished] == nil {
 		t.Fatalf("events = %v", evs)
 	}
-	if c := r.sch.Counters(); c.Finished[store.StateFailed] != 1 {
+	if c := r.sch.Counters(); c.Finished[store.StateFailed] != 1 || c.FailedByAgent[j.AgentKey] != 1 || len(c.FailedByAgent) != 1 {
 		t.Errorf("counters = %+v", c)
 	}
 }

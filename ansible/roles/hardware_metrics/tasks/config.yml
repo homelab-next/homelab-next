@@ -40,6 +40,9 @@
       journal_cli: "{{ hardware_metrics_journal_cli }}"
       expect_gpu_processes: "{{ hardware_metrics_expect_gpu_processes | bool }}"
       node: "{{ hardware_metrics_node | string }}"
+      systemctl_cli: "{{ hardware_metrics_systemctl_cli }}"
+      runtime_prefix: "{{ hardware_metrics_runtime_prefix }}"
+      event_bridge_stats_files: "{{ hardware_metrics_event_bridge_stats_files }}"
 
 - name: Install the shared last-run writer and the record directory (role last_run)
   ansible.builtin.include_role:

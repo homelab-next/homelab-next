@@ -45,10 +45,29 @@ argument_specs:
         type: int
         description: "Older releases kept besides the current one."
         default: 2
+      hnx_runtime_restart_stale:
+        type: bool
+        description: "Restart every system service that still runs a replaced release once the current link moved (a oneshot mid-run is left to finish; a process outside a system service is only reported). Off, and under --check: report only."
+        default: true
+      hnx_runtime_restart_exclude:
+        type: list
+        elements: str
+        description: "Unit name patterns (shell style) the role never restarts; they are reported instead."
+        default: []
+      hnx_runtime_proc_dir: &proc
+        type: path
+        description: "The process directory the scan reads."
+        default: /proc
+      hnx_runtime_systemctl_cli: &systemctl
+        type: str
+        description: "The systemctl command."
+        default: systemctl
   health:
-    short_description: Fail unless the current release's hnx runs and its installed set satisfies its own requirements (pip check).
+    short_description: Fail unless the current release's hnx runs, its installed set satisfies its own requirements (pip check) and no service still runs a replaced release.
     options:
       hnx_runtime_prefix: *prefix
+      hnx_runtime_proc_dir: *proc
+      hnx_runtime_systemctl_cli: *systemctl
   readiness:
     short_description: Fail unless the interpreter the virtualenvs are made from exists.
     options:

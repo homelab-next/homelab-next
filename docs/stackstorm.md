@@ -891,6 +891,12 @@ The stats file is a status source with the existing `poll-file` kind:
   what: The StackStorm event bridge; warn while it retries, fail for a day after an event was dead-lettered.
 ```
 
+A quarantined event does not change `state` (poison is refused by design), so the count is alerted
+on its own: the `event_bridge` collector of the `hardware-metrics` control reads this file
+(`event_bridge_stats_files`) and the metrics module's `EventBridgeEventsQuarantined` fires when
+`quarantined` rises. The bridge runs from the runtime release: a release switch restarts it (role
+`hnx_runtime`), and `RuntimeServiceOnReplacedRelease` fires if one did not.
+
 ## Checks
 
 `hnx workflows st2 check`, rule by rule (the module docstring has the full list):

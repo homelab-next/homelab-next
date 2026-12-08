@@ -148,19 +148,10 @@
     owner: root
     group: root
 
-- name: Find the releases
-  ansible.builtin.find:
-    paths: "{{ hnx_runtime_prefix }}/releases"
-    file_type: directory
-    recurse: false
-  register: hnx_runtime_releases
+# LL-635: a service started before the link moved keeps running the release this run replaced
+# (and, once that is pruned, files that are gone). Restart them here, before anything is removed.
+- name: Restart what still runs a replaced release
+  ansible.builtin.include_tasks: stale.yml
 
-- name: Remove releases past the ones kept (never the current one)
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: >-
-    {{ (hnx_runtime_releases.files | rejectattr('path', 'equalto', hnx_runtime_dir)
-        | sort(attribute='mtime', reverse=true) | list)[hnx_runtime_keep_releases | int:] }}
-  loop_control:
-    label: "{{ item.path | basename }}"
+- name: Remove the releases past the ones kept
+  ansible.builtin.include_tasks: prune.yml

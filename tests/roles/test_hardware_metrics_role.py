@@ -466,6 +466,10 @@ def test_a_setting_that_could_add_a_line_or_name_no_collector_is_refused(tmp_pat
         {"hardware_metrics_node": "node 1"},
         {"hardware_metrics_health_max_age_seconds": 10},
         {"hardware_metrics_guest_conf_dirs": ["/etc/../tmp"]},
+        {"hardware_metrics_runtime_prefix": "/opt/../etc"},
+        {"hardware_metrics_event_bridge_stats_files": ["stats.json"]},
+        # the collector without a file to read would report nothing for ever
+        {"hardware_metrics_collectors": ["event_bridge"]},
     ]
     out = run_cases(tmp_path, "hardware_metrics", "validate", _vars(tmp_path), cases, parallel=True)
     for case, (failed, msg) in zip(cases, out, strict=True):

@@ -24,11 +24,12 @@
           source: {{ hardware_metrics_down | join(', ') or 'none' }} (journalctl -u {{ hardware_metrics_unit }}.service)
       vars:
         hardware_metrics_text: "{{ hardware_metrics_prom.content | b64decode }}"
-        # the containers and last_runs collectors report nothing on a host without the container tool or
-        # the record directory: that is healthy
+        # the containers, last_runs and runtime_release collectors report nothing on a host without the
+        # container tool, the record directory or the runtime: that is healthy
         hardware_metrics_down: >-
           {{ hardware_metrics_collectors | reject('in',
              hardware_metrics_text | regex_findall('(?m)^hw_collector_up\{collector="([a-z_]+)"\} 1$')
              + (['containers'] if 'hw_collector_up{collector="containers"}' not in hardware_metrics_text else [])
-             + (['last_runs'] if 'hw_collector_up{collector="last_runs"}' not in hardware_metrics_text else [])) | list }}
+             + (['last_runs'] if 'hw_collector_up{collector="last_runs"}' not in hardware_metrics_text else [])
+             + (['runtime_release'] if 'hw_collector_up{collector="runtime_release"}' not in hardware_metrics_text else [])) | list }}
   tags: [health]

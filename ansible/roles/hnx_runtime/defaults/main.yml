@@ -13,3 +13,13 @@ hnx_runtime_os_packages: [python3-venv]
 hnx_runtime_source_commit: ""
 # Releases kept besides the current one (older ones are removed).
 hnx_runtime_keep_releases: 2
+# After the current link moves, every system service with a process still running a replaced
+# release is restarted (a oneshot mid-run is left to finish, a process outside a system service
+# is only reported). Off: the role only reports them. --check always only reports.
+hnx_runtime_restart_stale: true
+# Services never restarted by the role (shell patterns over unit names, e.g. the unit a deploy
+# itself runs in); they are reported, and the stale-release metric still counts them.
+hnx_runtime_restart_exclude: []
+# what the scan reads and asks (a site never needs to change these; tests do)
+hnx_runtime_proc_dir: /proc
+hnx_runtime_systemctl_cli: systemctl

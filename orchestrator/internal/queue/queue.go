@@ -570,6 +570,9 @@ type Counters struct {
 	Admitted uint64
 	// Finished counts the runs that reached each terminal state.
 	Finished map[store.State]uint64
+	// FailedByAgent counts the runs that ended failed, per agent key: the series an alert reads
+	// to name the agent whose job failed, at the time it failed.
+	FailedByAgent map[string]uint64
 	// Attempts sums the attempt-chain runs of the finished jobs; Attempts minus the sum of
 	// Finished is the retries.
 	Attempts uint64
@@ -579,6 +582,7 @@ type counters struct {
 	mu       sync.Mutex
 	admitted uint64
 	finished map[store.State]uint64
+	failed   map[string]uint64
 	attempts uint64
 }
 
@@ -588,13 +592,19 @@ func (c *counters) admit() {
 	c.mu.Unlock()
 }
 
-func (c *counters) record(s store.State, attempts int) {
+func (c *counters) record(agent string, s store.State, attempts int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.finished == nil {
 		c.finished = map[store.State]uint64{}
 	}
 	c.finished[s]++
+	if s == store.StateFailed {
+		if c.failed == nil {
+			c.failed = map[string]uint64{}
+		}
+		c.failed[agent]++
+	}
 	c.attempts += uint64(max(attempts, 0))
 }
 
@@ -603,9 +613,13 @@ func (sch *Scheduler) Counters() Counters {
 	c := &sch.counters
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := Counters{Admitted: c.admitted, Attempts: c.attempts, Finished: make(map[store.State]uint64, len(c.finished))}
+	out := Counters{Admitted: c.admitted, Attempts: c.attempts, Finished: make(map[store.State]uint64, len(c.finished)),
+		FailedByAgent: make(map[string]uint64, len(c.failed))}
 	for k, v := range c.finished {
 		out.Finished[k] = v
+	}
+	for k, v := range c.failed {
+		out.FailedByAgent[k] = v
 	}
 	return out
 }
