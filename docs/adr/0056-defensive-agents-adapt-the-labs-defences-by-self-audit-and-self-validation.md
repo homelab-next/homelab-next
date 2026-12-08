@@ -1,10 +1,10 @@
 ---
 summary: Local-model agents audit the lab's own exposure and coverage against each new threat lead or alert and propose detections and fixes through the gate.
-summary_of: outline:sha256:7c557b5bffc1fd1f
+summary_of: outline:sha256:5cfbaa9ad1b97c39
 ---
 # ADR-0056: Defensive agents adapt the lab's defences by self-audit and self-validation
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-07, by the operator; nothing here is built yet)
 - **Date:** 2026-12-07
 - **Related:** ADR-0006 (detections as code), ADR-0022 (the gateway's locality rule), ADR-0030
   (agents act only through the broker), ADR-0033 (TLP; model-role ceilings, decisions 10 and 11),
@@ -22,9 +22,9 @@ search the last 30 days of logs, and draft the fix: a new detection rule with it
 configuration change. Nothing they draft runs by itself: it becomes a proposal, and risky changes
 wait for you through the vault and the action gate. Reading and searching are free. Every model call
 goes to our own local models; Claude is used only when every local model is down, only for public
-(`clear`, at most `green`) material, and you are told when that happens. RAPTOR comes back as a
-code-checking worker on its own isolated VM. Testing the agents against our own lab targets waits
-until drills resume.
+(`clear`) material, through the Claude CLI on a small dedicated VM, and you are told when that
+happens. RAPTOR comes back as a code-checking worker on its own VM in the contained research zone.
+Self-validation against our own lab targets waits until drills resume.
 
 ## Context
 
@@ -51,14 +51,14 @@ until drills resume.
    our detections and fixes hold against our own lab targets. Lab-owned targets only, after drills
    resume, through the action gate (phase 8, deferred).
 
-**The pattern.** The ARTEX framework (Unit 42's write-up, "ARTEX and AI-powered red teaming
-tools", 2026) is a planner with workers, a global asset graph plus one exploration graph per task,
+**The pattern.** The ARTEX framework (Unit 42's 2026 write-up on AI-driven assessment tooling)
+is a planner with workers, a global asset graph plus one exploration graph per task,
 approve/deny interception on tool calls, and a recording proxy. We take the *structure* and point it
 inward: the asset graph becomes a **defence graph**, the exploration graph a **case graph**, the
 interception rules the **ADR-0054 gate**, the recording proxy the **gateway turn records plus the
 broker audit**. The write-up's defensive guidance shapes what the agents look for: shrink the
 exposed footprint continuously, keep long-lived keys out of reach, detect behaviour rather than
-indicators, treat early probing as a precursor, and test our own estate before someone else does.
+indicators, treat early probing as a precursor, and self-assess our own estate continuously.
 
 **What exists.** The CTI pipeline (nightly actor rotation through Local Deep Research (LDR) on the
 local model, a TLP-split LDR library with a public and a private collection, CVE collection), the
@@ -167,7 +167,8 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
    - **code-reach** (RAPTOR, decision 13): does a vulnerable function or a malicious package actually
      reach our code, images or agents' tool chains.
    - **hunt**: read-only lake SQL over 30 days, plus Velociraptor collections from an allowlist of
-     read-only artifacts. Results are filtered against the lab's own infrastructure list before
+     read-only artifacts (light collections run freely; heavy ones run and notify, decision D7).
+     Results are filtered against the lab's own infrastructure list before
      scoring (LL-054).
    - **detection drafting**: a Sigma rule with `must_fire`, `must_not_fire` and `evasion` fixtures,
      validated by the detections lint and fixture runner before it is proposed; native SIEM rules
@@ -197,8 +198,9 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
 12. **A `claude-failover` role and a per-request failover**, built in phase 4 as an amendment of
     ADR-0022 and ADR-0038 (proposed with that PR, not here):
     - `claude-failover`: kind `chat`, one deployment on a new `claude-cli` adapter protocol,
-      `leaves_lab: true`, `tlp_ceiling: clear` (raising to `green` needs the provider's terms
-      recorded and operator approval, ADR-0033 decision 10).
+      `leaves_lab: true`, `tlp_ceiling: clear` (decision D1; raising to `green` later needs the
+      provider's terms recorded and operator approval, ADR-0033 decision 10). The CLI runs on a
+      small dedicated VM with its own login (decision D2), not on the gateway host.
     - A role gains `failover: {role: claude-failover}`, distinct from `fallbacks`: it is excluded
       from the chain-inclusive `leaves_lab`/ceiling computation, and is tried **per request** only
       when every deployment of the role failed in a failover-eligible way *and* the request's label
@@ -209,7 +211,8 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
       login, concurrency 1, an hourly cap, and a daily `clear` canary that fails loudly when the
       login has expired (LL-542).
     - Every failover is a gateway turn record with `failed_over: true`; more than 5 in 3 hours sends
-      ntfy, more than 60 minutes of continuous failover pages, and a lab check fails while it lasts.
+      ntfy, more than 60 minutes of continuous failover pages, and a lab check fails while it lasts
+      (decision D3). While failover is sustained, non-urgent research jobs pause.
 13. **RAPTOR's model config is proved, not assumed.** Its VM has no route to any cloud model API;
     an attempt fails closed and is logged. Phase 5 tests every RAPTOR model call site (primary, fast
     tier, fallback list: LL-110, LL-112) against the gateway records. Any new local model passes the
@@ -259,8 +262,9 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
     request priority than interactive and CTI work. During the CTI window (11:40-14:22 UTC) it may
     hold at most one backend's worth of concurrent calls and starts no new research runs; outside it,
     at most three, always leaving one for alerts and interactive use. Expected load (20 leads a day,
-    about a third relevant; alerts capped at 30 cases a day after coalescing) is under 1,500 calls a
-    day, roughly 4 backend-hours. A day over the caps goes to the digest as `deferred`, never dropped.
+    about a third relevant; alerts capped at 30 cases a day after coalescing, decision D8) is under
+    1,500 calls a day, roughly 4 backend-hours. A day over the caps goes to the digest as
+    `deferred`, never dropped.
 
 ### Phased plan (the PRJ-069 steps)
 
@@ -283,23 +287,31 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
     on the isolated range network with no path to production guests or the internet; each run is
     time-boxed and recorded like any task; results return as `test_outcome` nodes on the case graph
     (`detected`, `missed`, `fix_held`, `fix_failed`), and a `missed` reopens the case. Validation
-    tests for the range itself (ARTEX-style exercises) belong here too.
+    checks of the range itself belong here too.
 
-### Open questions for the operator
+### Decisions (2026-12-07, operator)
 
-1. Failover ceiling: start at `clear`, or record the provider's terms and allow `green`?
-2. Where does the `claude` CLI run, and whose login: the gateway host, or a small dedicated VM?
-3. Failover thresholds: 5 in 3 hours for ntfy and 60 minutes to page, and should sustained failover
-   also pause non-urgent research to save the Max plan?
-4. RAPTOR placement: (a) a new VM in the contained research zone planned for file analysis
-   (ADR-0052 in PR #691), sharing its network controls; (b) its own VM and VLAN on an agents or
-   GPU hypervisor; (c) wait for a hypervisor that rejoins the lab for range work. Recommended: (a).
-5. Retire the CTI pipeline's in-app CLI fallback once the gateway failover exists?
-6. Blue-drafted detections that name our products: private overlay only, or public tree when
-   generic?
-7. Velociraptor hunts: which read-only artifacts are free; are heavy collections (full filesystem
-   scans) "run and tell" or "wait"?
-8. Alert-case cap: 30 cases a day after coalescing, or another number?
+The operator accepted the recommended answer to each open question on 2026-12-07 ("Go").
+
+- **D1. Failover ceiling: `clear` only, to start.** Local gateway models are primary for every
+  agent. Claude is failover only, at gateway level, logged, with an alert when failover is
+  sustained. `amber` and `red` requests never fail over (ADR-0033 decision 10). Raising the ceiling
+  to `green` is a later, separate decision with the provider's terms recorded.
+- **D2. Where the CLI runs:** the Claude failover runs through the `claude` CLI on a small
+  dedicated VM with its own login, not on the gateway host.
+- **D3. Thresholds:** as proposed: more than 5 failovers in 3 hours sends ntfy, more than 60
+  minutes of continuous failover pages. During sustained failover, non-urgent research jobs pause.
+- **D4. RAPTOR placement:** a new VM in the contained research zone planned for file analysis
+  (ADR-0052 in PR #691), sharing its network controls.
+- **D5. CTI fallback:** the CTI pipeline's in-app Claude fallback is retired once the gateway
+  failover exists; the gateway handles failover for every caller.
+- **D6. Drafted detections that name our own products or hosts** go to the private overlay
+  repository, never the public homelab-next tree. Generic rules may go to the public tree.
+- **D7. Velociraptor collections:** light, read-only collections from the allowlist run without
+  approval. Heavy collections (for example full filesystem scans) run and notify the operator
+  ("run and tell" under ADR-0054).
+- **D8. Alert-case budget:** 30 alert cases a day after coalescing, to start. Excess goes to the
+  digest as `deferred`.
 
 ## Consequences
 
@@ -308,15 +320,17 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
 - New things to maintain: the `blue` lake namespace and its daily builders, `schemas/blue/`, the
   planner and five workers, a RAPTOR VM, the `claude-cli` adapter and failover semantics in the
   gateway, the blue verbs in the broker manifest, and a digest.
-- Failover is narrower than "Claude is the failover" may suggest: ADR-0033 caps it at `clear` or
-  `green`, so case work on our own data stops when all local backends are down. That is intended.
+- Failover is narrower than "Claude is the failover" may suggest: it is capped at `clear`
+  (decision D1), so case work on our own data stops when all local backends are down. That is
+  intended.
 - Drafted Sigma rules can reveal what we run. Where a rule names our products or hosts it belongs in
-  the private overlay, not the public tree (open question 6).
+  the private overlay, not the public tree (decision D6).
 
 ## Alternatives
 
 - **A Claude fallback in each app** (the CTI pipeline's existing in-job CLI fallback): scatters the
-  TLP check and the alerting across callers; rejected in favour of one gateway rule.
+  TLP check and the alerting across callers; rejected in favour of one gateway rule, and the CTI
+  fallback is retired (decision D5).
 - **`fallbacks: [claude]` on `main-reasoner`**: makes the whole role `clear` under the chain rule
   and refuses every `red` request; rejected.
 - **An LLM planner that converses with workers**: harder to bound, replay and protect from
