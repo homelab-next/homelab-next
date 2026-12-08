@@ -59,3 +59,6 @@
       ansible.builtin.file:
         path: "{{ chrony_state_dir }}/restart-pending"
         state: absent
+
+- name: Set the host's timezone and restart its readers while a restart is owed
+  ansible.builtin.include_tasks: timezone.yml

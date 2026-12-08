@@ -53,8 +53,21 @@ argument_specs:
         type: path
         description: Where the role keeps its restart-pending marker and hook records.
         default: /var/lib/homelabnext/chrony
+      chrony_timezone: &tz
+        type: str
+        description: The host's timezone (a tz database name), set with timedatectl when it differs. One zone for the whole lab, UTC by default.
+        default: UTC
+      chrony_timezone_restart_services: &tzrestart
+        type: list
+        elements: str
+        description: Services restarted, when running, after the timezone is set (they read it only at start; a Proxmox VE node adds pvescheduler).
+        default: [cron]
+      chrony_timedatectl_cli: &timedatectl
+        type: str
+        description: The timedatectl command (reads and sets the timezone).
+        default: timedatectl
   config:
-    short_description: Write the tested configuration and restart the daemon while a restart is owed.
+    short_description: Write the tested configuration and restart the daemon while a restart is owed; set the timezone.
     options:
       chrony_server_ids: *servers
       chrony_pools: *pools
@@ -67,6 +80,9 @@ argument_specs:
       chrony_service: *service
       chrony_restart: *restart
       chrony_state_dir: *state
+      chrony_timezone: *tz
+      chrony_timezone_restart_services: *tzrestart
+      chrony_timedatectl_cli: *timedatectl
   health:
     short_description: Fail unless chrony is synchronised to a source with an offset under chrony_max_offset.
     options:
