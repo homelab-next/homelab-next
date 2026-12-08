@@ -102,6 +102,7 @@ def test_main_renders_deny_all_with_the_credentials_only_in_the_env_file(first):
         assert env["NTFY_" + off] == "false"
     assert env["NTFY_BEHIND_PROXY"] == "true"  # the edge fronts the public name
     assert "NTFY_BASE_URL" not in env  # unset until the site names its public address
+    assert "NTFY_MESSAGE_SIZE_LIMIT" not in env  # ntfy's own 4K until the site raises it
     assert env["NTFY_WEB_ROOT"] == "disable"
     # nothing that calls out of the guest
     assert not any(k.startswith(("NTFY_UPSTREAM", "NTFY_SMTP", "NTFY_WEB_PUSH", "NTFY_FIREBASE",
@@ -169,6 +170,9 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"ntfy_subscriber_topics": ["alerts:rw"]}, {}),  # cannot smuggle a permission in
         ({"ntfy_base_url": "http://notify.example.internal"}, {}),
         ({"ntfy_base_url": "https://notify.example.internal/"}, {}),
+        ({"ntfy_message_size_limit": "2K"}, {}),  # under ntfy's own default: today's pages refused
+        ({"ntfy_message_size_limit": "1048576"}, {}),  # a number and K or M
+        ({"ntfy_message_size_limit": "64M"}, {}),
         ({}, {"HNX_SECRET_NTFY_SUBSCRIBER_PASSWORD": "short"}),
         ({}, {"HNX_SECRET_NTFY_SUBSCRIBER_PASSWORD_HASH": "plain-password"}),
         ({}, {"HNX_SECRET_NTFY_PUBLISHER_TOKEN": "tk_short"}),
@@ -189,6 +193,7 @@ def _first_a_site_sets_its_public_address_and_its_own_subscriber_topics(tmp_path
         tmp_path,
         ntfy_base_url="https://notify.example.internal",
         ntfy_subscriber_topics=["alerts", "site-*"],
+        ntfy_message_size_limit="1M",
     )
     return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS}
 
@@ -201,6 +206,8 @@ def test_a_site_sets_its_public_address_and_its_own_subscriber_topics(first):
         "environment"
     ]
     assert env["NTFY_BASE_URL"] == "https://notify.example.internal"
+    # the request limit a site with long node notifications raises (a failed backup's whole log)
+    assert env["NTFY_MESSAGE_SIZE_LIMIT"] == "1M"
     assert env["NTFY_AUTH_ACCESS"].split(",")[2:] == [
         "subscriber:alerts:ro",
         "subscriber:site-*:ro",

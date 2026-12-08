@@ -36,7 +36,8 @@
             environment: >-
               {{ ntfy_fixed_env | combine({'NTFY_CACHE_DURATION': ntfy_cache_duration,
                                            'NTFY_AUTH_ACCESS': ntfy_access_list | join(',')},
-                                          {'NTFY_BASE_URL': ntfy_base_url} if ntfy_base_url else {}) }}
+                                          {'NTFY_BASE_URL': ntfy_base_url} if ntfy_base_url else {},
+                                          {'NTFY_MESSAGE_SIZE_LIMIT': ntfy_message_size_limit} if ntfy_message_size_limit else {}) }}
             ports: ["{{ ntfy_bind }}:{{ ntfy_port | int }}:8080"]
             volumes: ["{{ ntfy_data_root }}/db:{{ ntfy_container_db_dir }}"]
             mem_limit: "{{ ntfy_mem_limit }}"

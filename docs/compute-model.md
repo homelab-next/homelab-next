@@ -229,8 +229,8 @@ nodes:
 
 `hnx guests render --target node-notify` writes `notify/<node>/hnx-notify.sh`. Run on the node as
 root, it creates or updates a webhook target `hnx-notify-<node>` that POSTs each notification to
-`url` as ntfy JSON (`topic`, `title` prefixed with the node name, `message`, `priority`, and the
-tags `hypervisor` and the severity), and a matcher `hnx-notify-<node>-route` that sends the listed
+the topic at `url` as JSON (`topic`, `title` prefixed with the node name, `message`, `priority`,
+and the tags `hypervisor` and the severity), and a matcher `hnx-notify-<node>-route` that sends the listed
 severities raised on this node (`match-field exact:hostname=<node>`) to it. It then sends a test
 notification through the target and exits non-zero (with `pvesh`'s status) if that is not
 delivered; only after a delivered test, and with `default_mail: false`, does it disable Proxmox's
@@ -260,11 +260,31 @@ check, and the topic is worth an uptime probe of its own.
 The body is rendered here and carried base64-encoded, the form `pvesh` takes, so no value of the
 node entry reaches the shell outside double quotes; Proxmox fills its `{{ escape title }}`,
 `{{ escape message }}` and `{{ severity }}` when it sends. A backup job uses this only with
-`notification-mode notification-system` (or the default `auto` with no `mailto`). A backup log can
-be long: the server's message size limit must allow it (ntfy's default is 4 KB). The URL is plain
+`notification-mode notification-system` (or the default `auto` with no `mailto`). The URL is plain
 `http` or `https` with a host name or IPv4 address, an optional port and base path, and no user,
 query or fragment; with `http` the notification (backup logs, host names) crosses the network in
 clear. Targets and matchers share one namespace in `notifications.cfg`, so the two names differ.
+
+**A long notification still arrives.** A backup job's notification holds the job's whole log (57 KB
+for one run of fifteen guests, one of them failed), and Proxmox's template language cannot shorten
+a value (its helpers are `url-encode`, `escape` and `json`). ntfy answers a JSON publish whose body
+is twice its message limit or more (the limit is 4096 bytes unless the server sets another) with
+`413`, and one whose message alone reaches the limit with `400`: the page for a failed backup was
+the one that never arrived, with `could not notify via target ... http status: 413` in the job's
+own log as the only trace. So the target publishes in ntfy's **template mode**: the POST goes to
+the topic's address with the header `X-Template: yes`, the JSON body is the data, and the server
+itself keeps the first 3500 bytes of the message (`X-Message`) and adds a line saying how much
+there was (`[cut: 3500 of 56972 bytes; the rest is in the task log on the node]`); `X-Title` is the
+body's title, and priority and tags are headers (`X-Priority`, `X-Tags`), since a template publish
+reads neither from the body. A backup job's message starts with its error and the table of guests,
+so the cut keeps the part that says which guest failed. The two templates are ntfy's, so each `{{`
+of theirs is written `\{{` in the header, which Proxmox sends on as `{{`. What is left is the
+server's request limit: a template publish may be 128 KiB or the server's message limit, whichever
+is larger, and is answered `413` above that. A node with many guests, or guests whose backups log
+every percent, passes 128 KiB: raise the server's limit for it (the `ntfy` module's
+`ntfy_message_size_limit`, for example `1M`). Checked against ntfy v2.35.0 with its default limit:
+requests of 5 KB, 57 KB and 120 KB each stored a message of at most 3569 bytes, where the plain
+publish got `400`, `413` and `413`.
 
 **A publish credential.** Without `credential` the server must accept publishing with none, and
 every apply removes any header or secret added to the target by hand. A deny-all server (the ntfy

@@ -25,6 +25,8 @@ ntfy_databases: [auth.db, cache.db]
 ntfy_publisher_unusable_hash: "$2b$10$NoPasswordMatchesThisHashNoPasswordMatchesThisHashNoP"
 # a public https origin: a DNS name, optionally a port (ntfy refuses a base-url with a path)
 ntfy_base_url_pattern: '^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]{1,5})?\Z'
+# a message size limit: 4K (ntfy's default; less would refuse today's pages) to 9999K, or 1M to 16M
+ntfy_message_size_limit_pattern: '^(([4-9]|[1-9][0-9]{1,3})K|([1-9]|1[0-6])M)\Z'
 # ntfy's own rules: an account name, a topic pattern, a token (tk_ and 29 more), a bcrypt hash
 ntfy_username_pattern: '^[-_.+@a-zA-Z0-9]{1,64}\Z'
 ntfy_topic_pattern_pattern: '^[-_*A-Za-z0-9]{1,64}\Z'

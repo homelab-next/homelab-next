@@ -97,6 +97,10 @@ argument_specs:
         type: str
         description: "How long messages stay in the cache for a poll (a number and s, m, h or d)."
         default: 12h
+      ntfy_message_size_limit:
+        type: str
+        description: "The largest message, and the measure of the largest request, the server takes (NTFY_MESSAGE_SIZE_LIMIT): 4K to 16M, like 512K or 1M; empty leaves ntfy's 4K."
+        default: ""
       ntfy_mem_limit:
         type: str
         description: "Container memory limit."
