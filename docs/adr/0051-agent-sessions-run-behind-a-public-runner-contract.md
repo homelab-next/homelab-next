@@ -4,7 +4,8 @@ summary_of: outline:sha256:3881cb36345d453b
 ---
 # ADR-0051: Run agent sessions behind a public agent-runner contract
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-08, by the operator, with every default of its operator decisions;
+  step 2, the contract surface, is in; steps 3 to 8 are not built yet)
 - **Date:** 2026-11-09
 - **Related:** ADR-0013 (agent activity tiers), ADR-0025 (orchestration telemetry), ADR-0029
   (holds released by liveness), ADR-0030 (agents act only through the broker), ADR-0033 (TLP),
@@ -598,6 +599,10 @@ Each step is its own pull request and says what it proves.
 ### Operator decisions needed
 
 Each has a recommended default; this ADR is written to the default.
+
+**Accepted 2026-12-08:** the operator accepted the default of every decision below, 1 to 11.
+Decision 11 stays the operator's own act: the runtime patch has not yet been offered upstream,
+and the provider module's `patches[].upstream` records the offer once it is made.
 
 1. **Where the Hermes provider module lives.** Default: in this repository, at
    `modules/agent-runtime-hermes/`. The runtime is open source and the adapter holds nothing about

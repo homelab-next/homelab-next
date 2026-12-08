@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/runner/session/1.0",
-  "x-draft": "ADR-0051 (proposed): the agent-runner contract's surface, step 2; not frozen, may change before acceptance",
+  "x-draft": "ADR-0051 (accepted 2026-12-08): the agent-runner contract's surface, step 2; the conformance fakes read it, and it is frozen when the controller's agent runner (step 3) lands",
   "title": "Agent-runner session spec",
   "description": "One attempt's session, as the controller hands it to a runner body (ADR-0051 decision 2). Closed: it holds no secret, no inline prompt, no engine URL and no server command. The prompt, the gateway key and the run tokens are credential names, files the launcher places under $CREDENTIALS_DIRECTORY; the session's MCP servers are ids only, which the body resolves in the deploy-rendered grants file (decision 3).",
   "type": "object",
