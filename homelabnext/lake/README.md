@@ -208,3 +208,49 @@ findings table and the threat-lead table through a read-only catalog where the s
 ```sql
 SELECT DISTINCT asset_id FROM blue.coverage_gap WHERE asset_reach = 'internet' AND asset_live_sources = 0
 ```
+
+## The blue planner (`blue_planner.py`, `hnx lake blue-planner`)
+
+ADR-0056 decisions 5 and 14, phase 3: one case per new threat lead, answered from the lab's own
+data in a fixed order. *Exposed?* The lead's `lead_gap` rows and the `exposure` rows of the assets
+they name; no affected asset closes the case `not_applicable`. *Seen?* The coverage state of each
+asset and technique. *Happened?* Read-only counts over the last 30 days of the event tables for the
+lead's concrete observables. Then the outcome: a detection draft, an exposure or telemetry fix, a
+review of hunt hits, or nothing.
+
+| Verdict | When | A proposal note |
+|---|---|---|
+| `not_applicable` | the lead does not match the stack, or its matches name no known asset | no |
+| `covered` | every asset and technique is `covered` and no hunt hit | no |
+| `gap_proposed` | a state is `rule_no_source`, `source_no_rule` or `blind`, and no hunt hit | yes |
+| `inconclusive` | a hunt hit, a hunt that did not fit the budget, or a state this version does not know | yes |
+
+What it does not do, and does not hide:
+
+* **It proposes; it never changes anything.** The only writes are the note in the outbox
+  (`proposals.dir`), the case row (`planner_case`) and the run row (`planner_run`). No rule is
+  deployed and no rule id is chosen.
+* **A lead is taken once.** A lead with a `planner_case` row is never judged again, and a note for
+  the same lead already in the outbox is never written twice (the lead id is in the file name). A
+  run files at most `proposals.max_per_run` notes; the leads past it wait for the next run.
+* **A lead's text is untrusted.** It was extracted from web pages. It is cut, stripped of control
+  characters and quoted in the note; in SQL it is only ever an escaped literal; it reaches a model
+  only in a delimited data block, and the model's reply is accepted only as one bounded JSON object
+  with the allowed keys.
+* **A hit is not a finding of compromise.** Observables are patterns read from free text. A case
+  with hits is `inconclusive` and asks for a review; this version never says
+  `suspected_compromise` and never pages.
+* **A zero says how much it covers.** Each hunt is listed with its query; each table is listed with
+  the rows and the oldest row it really holds in the window, and an empty or short table is named.
+* **Our own infrastructure is not an indicator.** `hunt.ignore_domains` and `hunt.ignore_networks`
+  (site data), private addresses, and the sites a lead merely cites are left out and listed.
+* **Could not measure is not a pass.** A stale defence graph, an unreadable lake or a hunt that
+  could not be run ends the run with 100, and no case is recorded for a lead that was not fully
+  judged. A lead newer than the defence graph's build waits for the next build.
+
+`hnx lake blue-planner run --config FILE [--dry-run] [--out DIR] [--lead ID] [--limit N]`;
+`hnx lake blue-planner fresh --config FILE` is the lab check (the newest completed run is younger
+than `max_age_hours`, 14). Settings: the header of `blue_planner_cli.py` and
+[the fictional example](../../examples/blue/blue-planner-settings.yml). The optional `model` block
+names the site's own gateway (address, role and key file are site data); without it, or when the
+call fails or the reply is refused, the detection draft is the template's and the note says so.

@@ -1,0 +1,4 @@
+---
+group: Added
+---
+lake: the lead-triggered blue planner of ADR-0056 (decisions 5 and 14, phase 3). `hnx lake blue-planner run` opens one case per new threat lead: it reads the defence graph's rows for the lead, runs read-only hunts over the last 30 days of the event tables for the lead's concrete observables (each query and its hit count recorded, with the window each table really holds), and closes the case `not_applicable`, `covered`, `gap_proposed` or `inconclusive`. A case that needs a person gets one proposal note in an outbox directory (a detection draft, an exposure or telemetry fix, a review of hunt hits); a lead that already has a case is never taken again, and a run files at most `proposals.max_per_run` notes. The planner deploys no rule and changes no host. The optional model step (the detection draft) calls the site's own gateway from the settings; `hnx lake blue-planner fresh` is the freshness check.
