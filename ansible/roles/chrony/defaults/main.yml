@@ -16,3 +16,10 @@ chrony_systemctl_cli: systemctl
 chrony_service: chrony
 chrony_restart: true
 chrony_state_dir: /var/lib/homelabnext/chrony
+# The host's timezone (timedatectl): one zone for the whole lab, UTC, so a log line, a cron
+# schedule and a timer read the same on every host; an installer default (a local zone) is drift.
+# Setting it restarts the running services listed here: cron reads the zone only at start and keeps
+# firing on the old one until restarted (a Proxmox VE node adds pvescheduler).
+chrony_timezone: UTC
+chrony_timezone_restart_services: [cron]
+chrony_timedatectl_cli: timedatectl

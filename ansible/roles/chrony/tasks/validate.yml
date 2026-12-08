@@ -16,3 +16,12 @@
     fail_msg: >-
       chrony: time sources are registry logical ids whose hosts are plain names or addresses,
       pools are plain host names, at least one source or pool is given, and the step threshold and offset limit are positive numbers
+
+- name: Validate the timezone and the services restarted after it is set
+  ansible.builtin.assert:
+    that:
+      - chrony_timezone is match('^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\Z')
+      - chrony_timezone_restart_services | select('match', '^[A-Za-z0-9@._-]+\Z') | list | length == chrony_timezone_restart_services | length
+    fail_msg: >-
+      chrony: the timezone is a tz database name (UTC, Area/City) and each service restarted after
+      it is set is a plain systemd unit name

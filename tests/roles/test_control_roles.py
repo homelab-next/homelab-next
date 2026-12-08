@@ -47,16 +47,125 @@ def checker(tmp_path, name):
 
 
 # ---------------------------------------------------------------- chrony
+# A fake timedatectl whose zone lives in <tmp>/zone (UTC when absent): `show` prints it, and
+# `set-timezone Z` writes Z and logs the call to calls.log (a read is not logged).
+TIMEDATECTL = r"""
+import os, sys
+args = sys.argv[1:]
+zone = ZONE
+if args[0] == "set-timezone":
+    open(LOG, "a").write("timedatectl " + " ".join(args) + "\n")
+    open(zone, "w").write(args[1])
+else:
+    print(open(zone).read() if os.path.exists(zone) else "UTC")
+"""
+
+
+def timedatectl(tmp_path, zone=None):
+    if zone is not None:
+        (tmp_path / "zone").write_text(zone)
+    body = TIMEDATECTL.replace("LOG", repr(str(tmp_path / "calls.log"))).replace(
+        "ZONE", repr(str(tmp_path / "zone"))
+    )
+    return fake(tmp_path / "timedatectl", body)
+
+
 def chrony_vars(tmp_path, **kw):
     d = {
         "chrony_server_ids": ["time"],
         "chrony_config_file": str(tmp_path / "chrony.conf"),
         "chrony_daemon_cli": checker(tmp_path, "chronyd"),
         "chrony_systemctl_cli": logging_fake(tmp_path, "systemctl"),
+        "chrony_timedatectl_cli": timedatectl(tmp_path),
         "chrony_state_dir": str(tmp_path / "state"),
     }
     d.update(kw)
     return d
+
+
+def _first(tmp_path):
+    v = chrony_vars(tmp_path, chrony_timedatectl_cli=timedatectl(tmp_path, "America/Los_Angeles"))
+    return {"role": "chrony", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_chrony_sets_the_timezone_to_utc_and_restarts_cron_once(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "zone").read_text() == "UTC"
+    tz_calls = [c for c in calls(tmp_path) if not c.startswith(("chronyd", "systemctl restart chrony"))]
+    assert tz_calls == [
+        "timedatectl set-timezone UTC",
+        "systemctl is-active --quiet cron",
+        "systemctl restart cron",
+    ]
+    assert not (tmp_path / "state" / "timezone-restart-pending").exists()
+    before = len(calls(tmp_path))
+    again = run_role(tmp_path, "chrony", "config", v)
+    assert again.returncode == 0 and len(calls(tmp_path)) == before  # already UTC: nothing runs
+
+
+def _first(tmp_path):
+    v = chrony_vars(tmp_path, chrony_timedatectl_cli=timedatectl(tmp_path, "America/Chicago"))
+    (tmp_path / "state").mkdir()
+    (tmp_path / "systemctl.fails").touch()  # chrony's restart fails first, before the zone
+    return {"role": "chrony", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_chrony_keeps_a_cron_restart_owed_until_it_succeeds(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode != 0, r.stdout + r.stderr  # chrony's own restart failed, zone not reached
+    assert (tmp_path / "zone").read_text() == "America/Chicago"
+    (tmp_path / "systemctl.fails").unlink()
+    # the next run sets the zone and restarts cron
+    run = run_role(tmp_path, "chrony", "config", v)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert (tmp_path / "zone").read_text() == "UTC"
+    assert calls(tmp_path)[-1] == "systemctl restart cron"
+    assert not (tmp_path / "state" / "timezone-restart-pending").exists()
+    # a pending marker left by an earlier failed run is honoured though the zone is already UTC
+    (tmp_path / "state" / "timezone-restart-pending").write_text("owed\n")
+    run = run_role(tmp_path, "chrony", "config", {**v, "chrony_timezone_restart_services": ["cron", "pvescheduler"]})
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls(tmp_path)[-2:] == ["systemctl restart cron", "systemctl restart pvescheduler"]
+    assert not (tmp_path / "state" / "timezone-restart-pending").exists()
+
+
+def _first(tmp_path):
+    v = chrony_vars(tmp_path, chrony_timedatectl_cli=timedatectl(tmp_path, "America/Los_Angeles"))
+    return {"role": "chrony", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}, "check": True}
+
+
+@first_run(_first)
+def test_chrony_check_mode_reports_the_timezone_change_and_changes_nothing(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "zone").read_text() == "America/Los_Angeles"
+    assert "timedatectl set-timezone UTC" not in calls(tmp_path)
+    assert re.search(r"TASK \[chrony : Mark the restart of the zone's readers as owed\][^\n]*\nchanged:", r.stdout), r.stdout
+
+
+def _first(tmp_path):
+    return {
+        "runner": run_cases,
+        "role": "chrony",
+        "tasks_from": "config",
+        "base_vars": chrony_vars(tmp_path),
+        "overrides": [
+            {"chrony_timezone": "UTC\nallow all"},
+            {"chrony_timezone": "../etc/passwd"},
+            {"chrony_timezone_restart_services": ["cron; reboot"]},
+        ],
+    }
+
+
+@first_run(_first)
+def test_chrony_refuses_a_bad_timezone_or_restart_service(first):
+    results, tmp_path = first
+    assert all(f and "chrony: the timezone is a tz database name" in m for f, m in results), results
 
 
 def _first(tmp_path):

@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# The host's timezone (chrony_timezone, UTC by default): read with timedatectl, set only when it
+# differs, so a second run changes nothing. A set zone leaves a restart-pending marker that only a
+# successful restart of the running services in chrony_timezone_restart_services removes: cron
+# reads the zone at start, so a failed restart is retried on the next run even though the zone no
+# longer differs.
+- name: Read the host's timezone
+  ansible.builtin.command:
+    argv: ["{{ chrony_timedatectl_cli }}", show, --property=Timezone, --value]
+  register: chrony_tz_now
+  changed_when: false
+  check_mode: false  # read-only: so --check reports the set below as a change
+
+# Under --check the command is skipped; the marker below is what reports the change there (with
+# --diff, its text names the zone the apply would set).
+- name: Set the timezone while it differs
+  ansible.builtin.command:
+    argv: ["{{ chrony_timedatectl_cli }}", set-timezone, "{{ chrony_timezone }}"]
+  when: chrony_tz_now.stdout | trim != chrony_timezone
+  changed_when: true
+
+- name: Mark the restart of the zone's readers as owed
+  ansible.builtin.copy:
+    dest: "{{ chrony_state_dir }}/timezone-restart-pending"
+    content: "timezone {{ chrony_tz_now.stdout | trim }} -> {{ chrony_timezone }}; {{ chrony_timezone_restart_services | join(', ') }} not restarted since\n"
+    mode: "0640"
+  when: chrony_tz_now.stdout | trim != chrony_timezone
+
+- name: Look for a restart of the zone's readers still owed
+  ansible.builtin.stat:
+    path: "{{ chrony_state_dir }}/timezone-restart-pending"
+  register: chrony_tz_pending
+
+- name: Restart the running readers of the zone while a restart is owed
+  when: chrony_tz_pending.stat.exists
+  block:
+    - name: Ask which of them are running (one not installed or stopped reads the zone when it starts)
+      ansible.builtin.command:
+        argv: ["{{ chrony_systemctl_cli }}", is-active, --quiet, "{{ item }}"]
+      loop: "{{ chrony_timezone_restart_services }}"
+      register: chrony_tz_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+    - name: Restart each running one (it keeps the old zone until it starts again)
+      ansible.builtin.command:
+        argv: ["{{ chrony_systemctl_cli }}", restart, "{{ item.item }}"]
+      loop: "{{ chrony_tz_active.results | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true
+    - name: Clear the owed restart
+      ansible.builtin.file:
+        path: "{{ chrony_state_dir }}/timezone-restart-pending"
+        state: absent
