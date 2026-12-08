@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Settings of `hnx lake blue-planner` for a fictional lab, written by hand (every name and address
+# is a documentation value). A site keeps its own copy in its private configuration: the gateway
+# address, the infrastructure it ignores in hunts and the caveats are site data.
+lake:
+  domain: example.internal
+  warehouse: lake
+  catalog: lake
+  read_catalog: lake_ro
+  namespace: blue
+  user: blue-planner
+  credential_file: /etc/blue/lake-password
+leads: {namespace: cti, table: threat_lead, days: 14}
+graph: {max_age_hours: 26}
+hunt:
+  namespace: soc
+  days: 30
+  max_queries: 24
+  max_observables: 12
+  # the lab's own names and networks: never an indicator, however often a lead mentions them
+  ignore_domains: [example.internal]
+  ignore_networks: [192.0.2.0/24]
+proposals:
+  dir: /var/lib/blue/outbox
+  agent: blue-planner
+  shadow: true
+  max_per_run: 3
+  caveats:
+    - Reach comes from the service register, not from the firewall.
+# optional: the detection draft is improved by one call to the site's own gateway
+model:
+  endpoint: https://gateway.example.internal
+  role: main-reasoner
+  key_file: /etc/blue/gateway-key
+  tlp: amber
+  max_calls_per_run: 3
+max_cases_per_run: 20
+max_age_hours: 14

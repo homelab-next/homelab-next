@@ -46,6 +46,19 @@ but writes nothing; ``--out DIR`` also writes each table's rows as JSON there (o
 default), 1 when it is older or absent, 100 when the lake could not be read.  ``build`` exits 0
 when built, 2 on bad settings or inputs, 100 when it could not build (the ``build`` row is written
 last, so a failed run never reads as a completed build).
+
+``hnx lake blue-planner {run | fresh} --config FILE [--dry-run] [--out DIR] [--lead ID] [--limit N] [--now T]``
+
+``run`` opens one case per new threat lead (:mod:`homelabnext.lake.blue_planner`, ADR-0056 decisions
+5 and 14): the defence graph's rows for the lead, read-only hunts over the last 30 days of the
+event tables, a verdict, and for a case that needs a person one proposal note in the settings'
+outbox directory.  A lead that already has a case is never taken again.  It deploys no rule and
+changes no host.  ``--dry-run`` reads and judges, writes nothing to the lake or the outbox, and
+with ``--out DIR`` writes the notes it would file there (owner-only); ``--lead`` takes one lead;
+``--limit`` overrides the settings' proposals per run.  ``fresh`` exits 0 when the newest completed
+run is younger than ``max_age_hours`` (14 by default).  ``run`` exits 0 when every lead it took was
+judged, 2 on bad settings, 100 when it could not measure (the lake, a stale defence graph, a hunt
+that could not be run).
 """
 
 from __future__ import annotations
@@ -289,6 +302,18 @@ def _parser() -> argparse.ArgumentParser:
     dg.add_argument(
         "--now", type=iso_when, help="the clock (ISO 8601 with offset); default the real time"
     )
+    pl = sub.add_parser(
+        "blue-planner", help="one case per new threat lead; proposals, never changes"
+    )
+    pl.add_argument("action", choices=("run", "fresh"))
+    pl.add_argument("--config", required=True, help="the settings file (YAML or JSON)")
+    pl.add_argument("--dry-run", action="store_true", help="read and judge; write nothing")
+    pl.add_argument("--out", help="also write the notes it would file in this directory")
+    pl.add_argument("--lead", help="take only this lead id")
+    pl.add_argument("--limit", type=int, help="proposals this run (overrides the settings)")
+    pl.add_argument(
+        "--now", type=iso_when, help="the clock (ISO 8601 with offset); default the real time"
+    )
     mc = sub.add_parser("mcp", help="the read-only lake MCP server over stdio")
     mc.add_argument("--config", required=True, help="the settings file (YAML)")
     mc.add_argument(
@@ -401,6 +426,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             from .defence_cli import run as defence_graph
 
             return defence_graph(ns, usage=_Usage, secret_from_file=_secret_from_file)
+        if ns.cmd == "blue-planner":
+            from .blue_planner_cli import run as blue_planner
+
+            return blue_planner(ns, usage=_Usage, secret_from_file=_secret_from_file)
     except _Usage as exc:
         print(f"hnx lake: {exc}", file=sys.stderr)
         return 2

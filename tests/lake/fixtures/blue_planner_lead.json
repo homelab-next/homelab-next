@@ -1,0 +1,29 @@
+{
+  "about": "a fictional threat lead for the blue planner's tests, written by hand: text a web page could have written, with the address literals the observable extractor must keep or leave out ({private} is filled in by the test: the repository holds no private address)",
+  "addresses": {
+    "public_kept": "8.8.4.4",
+    "public_in_ignored_network": "9.9.9.9",
+    "ignored_prefix_bits": 24,
+    "private_octets": [10, 0, 0, 5],
+    "documentation": "203.0.113.7",
+    "documentation_network": "203.0.113.0/29"
+  },
+  "lead": {
+    "lead_id": "aaaa1111bbbb2222",
+    "topic": "CVE-2026-0001 (a browser flaw under mass exploitation)",
+    "category": "mass-exploitation",
+    "cves": ["CVE-2026-0001", "cve-2026-0002", "not-a-cve"],
+    "matches_our_stack": true,
+    "attack_techniques": [
+      {"observable": "Command-line flag `--seed-insecure-server-url` set to an HTTP URL"},
+      {"observable": "Rewrites of `seed_compressed_blob` in the profile; child of `browser.exe`"}
+    ],
+    "detection_logic": [
+      "Alert on fetches from updates.bad-seed[.]example or 203.0.113.7 and {private}",
+      "See https://news.example/post and vendor.example.internal for the advisory"
+    ],
+    "telemetry_needed": ["process creation events"],
+    "exposure_fix": "Update the browser to 2.0 or later.",
+    "source_urls": ["https://news.example/post", "https://www.cited.example/x"]
+  }
+}
