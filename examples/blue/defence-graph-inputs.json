@@ -1,6 +1,6 @@
 {
   "schema": "homelabnext.blue.defence_graph_inputs/v1",
-  "generated_from": "a fictional lab (examples/blue): every name and address is a documentation value",
+  "about": "a fictional lab, written by hand (examples/blue): every name and address is a documentation value",
   "assets": [
     {"asset_id": "edge-01", "aliases": ["192.0.2.10"]},
     {"asset_id": "apps-01", "aliases": ["192.0.2.20", "apps-01.example.internal"]},
