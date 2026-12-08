@@ -1,0 +1,34 @@
+{
+  "schema": "homelabnext.blue.defence_graph_inputs/v1",
+  "about": "a fictional lab, written by hand (examples/blue): every name and address is a documentation value",
+  "assets": [
+    {"asset_id": "edge-01", "aliases": ["192.0.2.10"]},
+    {"asset_id": "apps-01", "aliases": ["192.0.2.20", "apps-01.example.internal"]},
+    {"asset_id": "gw-01", "aliases": ["gw-01.example.internal"]},
+    {"asset_id": "sensor-01", "aliases": ["192.0.2.30"]},
+    {"asset_id": "desk-01", "aliases": []}
+  ],
+  "source_rules": [
+    {"match": {"location": {"contains": "/sensor/"}}, "kind": "network_sensor"},
+    {"match": {"location": {"suffix": "/access.log"}}, "kind": "app_log"},
+    {"match": {"decoder_name": "relayed-router"}, "asset_id": "gw-01"}
+  ],
+  "exposure": [
+    {"asset_id": "edge-01", "service": "edge", "product": "example-proxy", "item": "example-proxy", "version": "2.1.0", "port": 443, "reach": "internet", "auth": "idp", "source": "registry", "where": "edge@edge-01 (www.example.internal)"},
+    {"asset_id": "apps-01", "service": "chat", "product": "example-chat", "item": "example-chat", "version": "0.9.0", "port": 8080, "reach": "cross_vlan", "auth": "own", "agent_input": true, "source": "registry", "where": "chat@apps-01"},
+    {"asset_id": "apps-01", "service": "queue", "product": "example-queue", "item": "example-queue", "version": "", "port": 4222, "reach": "vlan_local", "auth": "none", "source": "registry", "where": "queue@apps-01"},
+    {"asset_id": "gw-01", "service": "router", "product": "example-router", "item": "example-router", "version": "", "reach": "internet", "auth": "own", "source": "supplement", "where": "the WAN-facing router"},
+    {"asset_id": "desk-01", "service": "browsers", "product": "browsers", "item": "browsers", "kind": "endpoint", "reach": "unknown", "agent_input": true, "source": "supplement", "where": "the operator's desk"},
+    {"asset_id": "class:package-registry", "asset_kind": "class", "service": "package-registry", "product": "package-registry", "item": "package-registry", "kind": "ecosystem", "scope": "class", "reach": "unknown", "package_ecosystems": ["pypi"], "where": "lockfiles"}
+  ],
+  "version_probes": [
+    {"asset_id": "apps-01", "service": "chat", "url": "http://apps-01.example.internal:8080/api/version", "json": "version"}
+  ],
+  "rules": [
+    {"rule_id": "det:web-shell-write", "engine": "sigma", "native_ids": ["900006"], "techniques": ["T1505.003"], "needs_decoder": "auditd", "fixtures_pass": true, "level": 12, "title": "A web shell written under a web root", "source": "detections"},
+    {"rule_id": "det:beacon-to-known-host", "engine": "sigma", "native_ids": ["900002"], "techniques": ["T1071.001"], "needs_decoder": "sensor-http", "fixtures_pass": true, "level": 12, "title": "HTTP to a known beacon host", "source": "detections"},
+    {"rule_id": "det:encoded-shell", "engine": "sigma", "native_ids": ["900005"], "techniques": ["T1059.001"], "needs_decoder": "endpoint-events", "fixtures_pass": true, "level": 10, "title": "An encoded shell command line", "source": "detections"},
+    {"rule_id": "5710", "engine": "siem", "techniques": ["T1110.001"], "level": 5, "title": "Attempt to sign in as a user that does not exist", "source": "siem-stock"},
+    {"rule_id": "det:parked-rule", "engine": "sigma", "techniques": ["T1486"], "needs_decoder": "endpoint-events", "shipped": false, "fixtures_pass": true, "title": "Waiting for its source", "source": "detections"}
+  ]
+}

@@ -154,3 +154,57 @@ One writer per `(table, source)` is assumed.
 * An existing table that differs from the generated schema raises `SchemaMismatch`; nothing is written.
 * Endpoints come from `homelabnext.registry`; an unset endpoint raises `EndpointNotConfigured`.
   There is no literal default.
+
+## The defence graph (`defence_graph.py`, `hnx lake defence-graph`)
+
+ADR-0056 decision 3: six tables in the `blue` namespace that answer, for a threat lead or an
+alert, *is the affected thing ours, do we collect telemetry that would show it, does a rule watch
+it*. A deterministic job (no model) builds them from one site inputs file
+(`homelabnext.blue.defence_graph_inputs/v1`, [the fictional example](../../examples/blue/defence-graph-inputs.json))
+and four reads of the lake.
+
+| Table | One row per | Read it for |
+|---|---|---|
+| `exposure` | service on an asset | `reach` (`internet`, `wan_forwarded`, `cross_vlan`, `vlan_local`, `host_local`, `unknown`), `version` with `version_source` (`live:<how>`, `declared`, `unknown`), `auth`, `agent_input`, `item` (the name a lead's stack match carries) |
+| `telemetry_source` | log source on an asset, plus one per event table (`kind: lake_table`) | `status` (the census's: `ok`, `stale`, `learning`, ...), `last_seen`, `normal_cadence_s`, `lake_lag_s` |
+| `rule_coverage` | shipped detection | `techniques`, `needs_decoder` / `needs_source_kind` (`needs_resolved` false: unresolved, counted as any SIEM agent source), `live_sources`, `fires_30d` (null: the findings do not name this rule) |
+| `coverage_gap` | host asset x technique | `state`: `covered`, `rule_no_source`, `source_no_rule`, `blind`; `missing` (the need no source meets), `stale_sources` |
+| `lead_gap` | threat lead (`matches_our_stack`) x affected asset x technique | the same state for the lead's own techniques; `match_kind` `exact`, `related` (judged by rules of the same parent technique) or `none` |
+| `build` | completed build | the freshness check; history (never pruned by a build) |
+
+Every row carries `build_id`, `snapshot_date`, `built_at`, `source` and `tlp` (`amber`: posture never
+leaves the lab). A table holds the rows of the **latest build only**: a build inserts its rows,
+records itself in `build`, then deletes older builds' rows, so a plain `SELECT` is the current graph;
+a reader that must never see two builds at once filters on the newest `build.build_id`.
+
+What it does not hide:
+
+* **A row nobody can source is `source: unknown`**, never omitted (an exposure row with no declared
+  provenance, a log source from a sender the inputs do not name, a lead's stack item no exposure row
+  names: `asset_id: unknown`).
+* **A lake writer that is behind is one finding, not every source stale.** A source is judged by the
+  census's own cadence rule at the event table's high-water mark; the table's lag behind the clock is
+  on every source row (`lake_lag_s`) and is its own row, `stale` past its bound.
+* **Whose telemetry a source is, is stated.** A source belongs to the asset its agent name or an
+  alias names; `source_rules` in the inputs (a match on `agent_name`, `location` or `decoder_name`)
+  set its kind, or name the asset of a relayed source whose agent is only the relay.
+* **Versions say where they came from.** `version_probes` in the inputs are unauthenticated GETs
+  (`defence_probes.py`: a JSON path, a one-group pattern or a response header; no redirect, no
+  credential, bounded reply). A probed version wins and is `live:http`; a difference from the
+  declared one is printed as `version drift:` and kept in the build row. No probe, or one that did
+  not answer: the declared version, `declared`; neither: `unknown`.
+* **A network sensor observes every asset** (`scope: network`). Which networks it really mirrors
+  is not modelled yet.
+
+`hnx lake defence-graph build --config FILE [--dry-run] [--out DIR]` exits 0 when built, 2 on bad
+settings or inputs, 100 when it could not build. `hnx lake defence-graph fresh --config FILE` is the
+lab check: 0 when the newest completed build is younger than `max_age_hours` (26), 1 when older or
+absent, 100 when the lake could not be read. Settings: the header of `defence_cli.py`. The builder
+signs in as its own engine user, which owns the `blue` namespace and reads the census table, the
+findings table and the threat-lead table through a read-only catalog where the site has one.
+
+"Internet-reachable assets with no telemetry" is one query:
+
+```sql
+SELECT DISTINCT asset_id FROM blue.coverage_gap WHERE asset_reach = 'internet' AND asset_live_sources = 0
+```
