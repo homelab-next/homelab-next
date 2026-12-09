@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -39,6 +41,12 @@ import (
 // (ProfileScope) or free in a declared shape (FreeEnv). A key the kind does not classify can never
 // be set.
 type Kind struct {
+	// URL makes the kind a network server (streamable HTTP) in place of a Command: it takes no
+	// args and no env, fixed or granted. Addresses are then required: the literal addresses the
+	// server answers at, which a run's unit is allowed to reach (ADR-0051 decision 7). Nothing
+	// resolves a name for it when a run starts, and a kind with no address is refused.
+	URL        string            `yaml:"url"`
+	Addresses  []string          `yaml:"addresses"`
 	Command    string            `yaml:"command"`
 	Args       []string          `yaml:"args"`
 	Timeout    int               `yaml:"timeout"`
@@ -406,8 +414,20 @@ func (c *Catalog) checkKind(name string, k Kind) error {
 	if !nameRe.MatchString(name) {
 		return fmt.Errorf("kind %q: bad name", name)
 	}
+	if k.URL != "" {
+		if err := k.checkNames(); err != nil {
+			return fmt.Errorf("kind %q: %w", name, err)
+		}
+		if _, err := k.networkAddrs(); err != nil {
+			return fmt.Errorf("kind %q: %w", name, err)
+		}
+		return nil
+	}
 	if k.Command == "" {
-		return fmt.Errorf("kind %q: command is required", name)
+		return fmt.Errorf("kind %q: command is required (a program to start), or url (a network server)", name)
+	}
+	if len(k.Addresses) > 0 {
+		return fmt.Errorf("kind %q: addresses are a network server's (a kind with url); a command has none", name)
 	}
 	if err := k.checkNames(); err != nil {
 		return fmt.Errorf("kind %q: %w", name, err)
@@ -463,6 +483,54 @@ func (c *Catalog) checkKind(name string, k Kind) error {
 		}
 	}
 	return nil
+}
+
+// networkURLRe is the grants file's url pattern (schemas/runner/grants.schema.json).
+var networkURLRe = regexp.MustCompile(`^https?://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$`)
+
+// MaxAddresses bounds a network kind's declared addresses.
+const MaxAddresses = 16
+
+// networkAddrs are a network kind's declared addresses, sorted, or why the kind is refused: a
+// url the grants file could not hold, anything a command's kind has (a network server starts
+// nothing, so it has no args and no environment), no address, or an entry that is not one plain
+// address (a name, a prefix, a zone, the unspecified or a multicast address). A URL whose host
+// is itself an address must be one of them.
+func (k Kind) networkAddrs() ([]netip.Addr, error) {
+	if len(k.URL) > 256 || !networkURLRe.MatchString(k.URL) {
+		return nil, fmt.Errorf("url %q: want http(s)://host[:port][/path], lower-case, no query or credentials", clip(k.URL))
+	}
+	if k.Command != "" || len(k.Args) > 0 || len(k.Env) > 0 || len(k.AllowedEnv) > 0 || len(k.AllowedValues) > 0 ||
+		len(k.AllowedSets) > 0 || k.ProfileScope != nil || len(k.FreeEnv) > 0 {
+		return nil, errors.New("a network server (url) starts nothing: it takes no command, args, env or grant-settable keys")
+	}
+	if len(k.Addresses) == 0 {
+		return nil, errors.New("a network server (url) must declare its addresses: a run reaches only declared addresses, and no name is resolved for it")
+	}
+	if len(k.Addresses) > MaxAddresses {
+		return nil, fmt.Errorf("%d addresses: at most %d", len(k.Addresses), MaxAddresses)
+	}
+	out := make([]netip.Addr, 0, len(k.Addresses))
+	for _, a := range k.Addresses {
+		ip, err := netip.ParseAddr(a)
+		if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+			return nil, fmt.Errorf("address %q: want one plain address (no name, no prefix or wildcard, no zone)", clip(a))
+		}
+		ip = ip.Unmap()
+		if slices.Contains(out, ip) {
+			return nil, fmt.Errorf("address %s is declared twice", ip)
+		}
+		out = append(out, ip)
+	}
+	slices.SortFunc(out, func(a, b netip.Addr) int { return a.Compare(b) })
+	u, err := url.Parse(k.URL)
+	if err != nil {
+		return nil, fmt.Errorf("url %q: %v", clip(k.URL), err)
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !slices.Contains(out, ip.Unmap()) {
+		return nil, fmt.Errorf("the url's host %s is not one of its declared addresses", ip)
+	}
+	return out, nil
 }
 
 // pins are every value the catalog pins key to, in allowed_values and in allowed_sets.
@@ -999,6 +1067,22 @@ func (c *Catalog) Render(gs []Grant, o Owner) (map[string]runner.Server, error) 
 		}
 		if err := k.checkNames(); err != nil {
 			return nil, fmt.Errorf("%w: server %q (kind %s): %v", ErrInvalid, g.Name, g.Kind, err)
+		}
+		if k.URL != "" {
+			// a catalog built another way than ParseCatalog gets the same answer here
+			addrs, err := k.networkAddrs()
+			if err != nil {
+				return nil, fmt.Errorf("%w: server %q (kind %s): %v", ErrInvalid, g.Name, g.Kind, err)
+			}
+			if len(g.Env) > 0 {
+				return nil, fmt.Errorf("%w: server %q (kind %s) is a network server: a grant sets no env on it", ErrInvalid, g.Name, g.Kind)
+			}
+			s := runner.Server{Kind: g.Kind, URL: k.URL, Addresses: addrs, Timeout: k.Timeout}
+			if g.Timeout > 0 {
+				s.Timeout = g.Timeout
+			}
+			out[g.Name] = s
+			continue
 		}
 		for key, v := range g.Env {
 			if !envNameRe.MatchString(key) {

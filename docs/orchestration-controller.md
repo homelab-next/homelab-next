@@ -582,7 +582,9 @@ loads with `LoadCredential=`; the profile's gateway key is the template's own
 `output_root/<profile>/<run id>` (setgid 2770); the template mounts a tmpfs over the output root
 and `/run/credentials` with only the run's own directory bound in, a PID namespace
 (`PrivatePIDs=`, systemd 257 or later, which `check` and `serve` require), no capabilities and
-`IPAddressAllow=` the gateway's addresses only. The controller starts and stops the unit over the
+`IPAddressDeny=any` with `IPAddressAllow=` the gateway's addresses, the resolvers
+`runner.agent.unit.resolver_addresses` names, and the declared addresses of the network MCP
+servers the profile is granted (below), each one plain address. The controller starts and stops the unit over the
 system bus, which the rendered polkit rule allows for the rendered profiles' run units and nothing
 else, and reads how it ended from the manager's signals: an OOM kill is `resource-limit`,
 `RuntimeMaxSec=` (the ceiling plus five minutes, a backstop) `timeout-ceiling`. Before it admits a
@@ -592,6 +594,34 @@ render) writes the templates, the grants files and the polkit rule from the comp
 the grants catalog; the controller refuses a run whose servers differ from the deployed grants
 file (re-render after a profile or catalog change). The resource limits are
 `runner.agent.unit.memory_max`, `tasks_max` and `cpu_quota` (defaults 4G, 512, 200%).
+
+**Network MCP servers.** A catalog kind is a command to start, or a network server (streamable
+HTTP) a run connects to:
+
+```yaml
+kinds:
+  search:
+    url: https://search.example.internal/mcp
+    addresses: ["<an address the server answers at>", "<another>"]
+    timeout: 40
+```
+
+A network kind has `url` and `addresses` and nothing a command has (no `command`, `args`, `env` or
+grant-settable key), and a grant of one sets no `env`. `addresses` is required: one to sixteen
+plain addresses, never a name, a prefix, a zone, the unspecified or a multicast address, and a
+`url` whose host is itself an address must be one of them. The render writes the server into the
+profile's grants file as `transport: http` with its `url` (the body is given the URL alone), and
+its addresses into that profile's template, so a run reaches a server only if its profile is
+granted it, and reaches nothing the catalog did not declare. Nothing is resolved when a run
+starts: with a name in `url`, the body's own lookup needs `resolver_addresses`, and an answer that
+is not a declared address is refused by the unit like any other. The addresses are in the template
+and not in the grants file, so after changing a kind's addresses `hnx gen agent-units --check`
+reports the template until it is rendered again; until then a run still reaches the old addresses
+and not the new. `runner.kind: exec` refuses a session that is granted a network server (it has
+no unit to hold it to the addresses), and the development launcher checks the addresses and
+enforces nothing. `hnx mcp catalog render --client orchestrator` does not write network kinds yet
+(it skips a server that is not stdio, and refuses a profile granted one), so such a kind is
+written in the catalog by hand.
 
 `runner.kind: exec` selects the subprocess runner (`runner.exec`: `argv`, `usage_args`,
 `toolsets_args`, `exit_classes` by class name, `max_response_bytes`, `kill_grace_seconds`), kept

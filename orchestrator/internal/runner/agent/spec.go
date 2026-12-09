@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"regexp"
 	"slices"
 	"sort"
@@ -102,6 +103,35 @@ type grantServer struct {
 	Command   string            `json:"command,omitempty"`
 	Args      []string          `json:"args,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
+	URL       string            `json:"url,omitempty"`
+}
+
+// grantURLRe is the grants file's url pattern (schemas/runner/grants.schema.json).
+var grantURLRe = regexp.MustCompile(`^https?://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$`)
+
+// networkGrant is a network server (runner.Server.URL) as the grants file holds it, and the
+// addresses its catalog kind declares. It refuses one with no declared address, or with an
+// address that is not one plain address: a run's unit allows addresses only (ADR-0051 decision
+// 7), so a server without one could never be reached, and nothing may widen the list to a name
+// or a range. The addresses are the unit's, not the file's: the body is given the URL alone.
+func networkGrant(kind string, sv runner.Server) (grantServer, []netip.Addr, error) {
+	if len(sv.URL) > 256 || !grantURLRe.MatchString(sv.URL) {
+		return grantServer{}, nil, errors.New("its url is not http(s)://host[:port][/path]")
+	}
+	if sv.Command != "" || len(sv.Args) > 0 || len(sv.Env) > 0 {
+		return grantServer{}, nil, errors.New("a network server has no command, args or env")
+	}
+	if len(sv.Addresses) == 0 {
+		return grantServer{}, nil, errors.New("a network server with no declared address: a run reaches only the addresses its catalog kind declares")
+	}
+	addrs := make([]netip.Addr, 0, len(sv.Addresses))
+	for _, a := range sv.Addresses {
+		if !a.IsValid() || a.Zone() != "" || a.IsUnspecified() || a.IsMulticast() {
+			return grantServer{}, nil, errors.New("a declared address is not one plain address")
+		}
+		addrs = append(addrs, a.Unmap())
+	}
+	return grantServer{Kind: kind, Transport: "http", Locality: "non-local", URL: sv.URL}, addrs, nil
 }
 
 // errRefused marks a session the launcher refuses before it starts anything: Internal.
@@ -310,6 +340,15 @@ func buildGrants(s runner.Session) ([]byte, string, error) {
 		}
 		if !slugRe.MatchString(kind) || len(kind) > 64 {
 			return nil, "", refuse("server %s: kind %q is not a slug", id, kind)
+		}
+		if sv.URL != "" {
+			// the development launcher confines nothing: the addresses are checked, not enforced
+			ng, _, err := networkGrant(kind, sv)
+			if err != nil {
+				return nil, "", refuse("server %s: %v", id, err)
+			}
+			g.Servers[id] = ng
+			continue
 		}
 		if !commandRe.MatchString(sv.Command) || len(sv.Command) > 512 || len(sv.Args) > 64 {
 			return nil, "", refuse("server %s: the command is not an absolute path, or too long", id)

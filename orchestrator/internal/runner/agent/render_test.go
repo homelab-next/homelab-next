@@ -120,9 +120,9 @@ func TestRender_Refusals(t *testing.T) {
 // The grants file's digest follows the profile and its servers, so a re-render after a change
 // is a different file (and a different pin in the template).
 func TestRender_TheDigestFollowsTheProfile(t *testing.T) {
-	a, _ := renderGrants(UnitProfile{Slug: "triage", Revision: "0123456789ab", Real: map[string]runner.Server{"notes": notes()}})
-	b, _ := renderGrants(UnitProfile{Slug: "triage", Revision: "0123456789ac", Real: map[string]runner.Server{"notes": notes()}})
-	c, _ := renderGrants(UnitProfile{Slug: "triage", Revision: "0123456789ab"})
+	a, _, _ := renderGrants(UnitProfile{Slug: "triage", Revision: "0123456789ab", Real: map[string]runner.Server{"notes": notes()}})
+	b, _, _ := renderGrants(UnitProfile{Slug: "triage", Revision: "0123456789ac", Real: map[string]runner.Server{"notes": notes()}})
+	c, _, _ := renderGrants(UnitProfile{Slug: "triage", Revision: "0123456789ab"})
 	if string(a) == string(b) || string(a) == string(c) {
 		t.Fatal("the grants file does not follow the profile")
 	}

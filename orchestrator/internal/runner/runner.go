@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -101,6 +102,11 @@ type Server struct {
 	Args    []string
 	Env     map[string]string // nil when empty
 	Timeout int               // seconds; 0 = the runner's default
+	// URL, when set, makes this a network server (streamable HTTP at that URL): it has no Command,
+	// Args or Env. Addresses are the addresses the catalog declares for it, the only ones a
+	// confined run may reach it at (ADR-0051 decision 7): never empty for a network server.
+	URL       string       `json:",omitempty"`
+	Addresses []netip.Addr `json:",omitempty"`
 }
 
 // Target is where the session runs.

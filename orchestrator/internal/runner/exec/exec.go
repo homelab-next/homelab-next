@@ -179,6 +179,13 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 	}
 	defer os.RemoveAll(dir)
 	env := r.environ(s)
+	for id, sv := range s.Servers {
+		if sv.URL != "" {
+			// its servers file hands a subprocess commands to start; nothing here would hold the
+			// session to the server's declared addresses
+			return res, fmt.Errorf("exec runner: server %s is a network server, which only the agent runner's run unit can be held to (runner.kind agent)", id)
+		}
+	}
 	if s.Servers != nil {
 		path := filepath.Join(dir, "servers.json")
 		data, err := json.Marshal(s.Servers)

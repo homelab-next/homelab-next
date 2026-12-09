@@ -106,13 +106,13 @@ func RenderUnits(cfg RenderConfig, profiles []UnitProfile) (map[string]RenderedF
 			return nil, fmt.Errorf("agent-units: profile %s given twice", p.Slug)
 		}
 		slugs = append(slugs, p.Slug)
-		grants, err := renderGrants(p)
+		grants, serverAddrs, err := renderGrants(p)
 		if err != nil {
 			return nil, err
 		}
 		sum := sha256.Sum256(grants)
 		out[filepath.Join(strings.TrimPrefix(cfg.ConfigRoot, "/"), p.Slug, "grants.json")] = RenderedFile{Data: grants, Mode: 0o640, Group: UserOf(p.Slug)}
-		tmpl, err := renderTemplate(cfg, p.Slug, "sha256:"+hex.EncodeToString(sum[:]))
+		tmpl, err := renderTemplate(cfg, p.Slug, "sha256:"+hex.EncodeToString(sum[:]), serverAddrs)
 		if err != nil {
 			return nil, err
 		}
@@ -154,34 +154,47 @@ func (cfg *RenderConfig) check() error {
 // renderGrants is the profile's grants file: both lanes' servers (a name granted differently in
 // the two lanes is refused), each with a locality. The catalog records none, so every server is
 // non-local and never receives the trace (decision 3: a server is local only when the registry
-// says so, which the render cannot yet read).
-func renderGrants(p UnitProfile) ([]byte, error) {
+// says so, which the render cannot yet read). With it come the declared addresses of the
+// profile's network servers, sorted, for the template's IPAddressAllow= (decision 7): a network
+// server with none is refused.
+func renderGrants(p UnitProfile) ([]byte, []netip.Addr, error) {
 	servers := map[string]grantServer{}
+	var addrs []netip.Addr
 	for _, lane := range []map[string]runner.Server{p.Real, p.Shadow} {
 		for id, sv := range lane {
 			if !slugRe.MatchString(id) || len(id) > 64 {
-				return nil, fmt.Errorf("agent-units: profile %s: server id %q is not a slug", p.Slug, id)
+				return nil, nil, fmt.Errorf("agent-units: profile %s: server id %q is not a slug", p.Slug, id)
 			}
 			kind := sv.Kind
 			if kind == "" {
 				kind = id
 			}
-			if !commandRe.MatchString(sv.Command) || len(sv.Command) > 512 || len(sv.Args) > 64 {
-				return nil, fmt.Errorf("agent-units: profile %s: server %s: the command is not an absolute path", p.Slug, id)
-			}
-			for k := range sv.Env {
-				// the MCP catalog's DENIED_ENV, as the grants schema refuses it; a credential
-				// never rides here (the file is readable by the profile's group)
-				if !envNameRe.MatchString(k) || grants.DeniedEnv(k) {
-					return nil, fmt.Errorf("agent-units: profile %s: server %s: env %s is refused", p.Slug, id, k)
+			var g grantServer
+			if sv.URL != "" {
+				ng, declared, err := networkGrant(kind, sv)
+				if err != nil {
+					return nil, nil, fmt.Errorf("agent-units: profile %s: server %s: %v", p.Slug, id, err)
 				}
+				g = ng
+				addrs = append(addrs, declared...)
+			} else {
+				if !commandRe.MatchString(sv.Command) || len(sv.Command) > 512 || len(sv.Args) > 64 {
+					return nil, nil, fmt.Errorf("agent-units: profile %s: server %s: the command is not an absolute path", p.Slug, id)
+				}
+				for k := range sv.Env {
+					// the MCP catalog's DENIED_ENV, as the grants schema refuses it; a credential
+					// never rides here (the file is readable by the profile's group)
+					if !envNameRe.MatchString(k) || grants.DeniedEnv(k) {
+						return nil, nil, fmt.Errorf("agent-units: profile %s: server %s: env %s is refused", p.Slug, id, k)
+					}
+				}
+				g = grantServer{Kind: kind, Transport: "stdio", Locality: "non-local", Command: sv.Command, Args: sv.Args, Env: sv.Env}
 			}
-			g := grantServer{Kind: kind, Transport: "stdio", Locality: "non-local", Command: sv.Command, Args: sv.Args, Env: sv.Env}
 			if prev, ok := servers[id]; ok {
 				a, _ := json.Marshal(prev)
 				b, _ := json.Marshal(g)
 				if string(a) != string(b) {
-					return nil, fmt.Errorf("agent-units: profile %s: server %s is granted differently in the real and shadow lanes; the grants file holds one server per id", p.Slug, id)
+					return nil, nil, fmt.Errorf("agent-units: profile %s: server %s is granted differently in the real and shadow lanes; the grants file holds one server per id", p.Slug, id)
 				}
 			}
 			servers[id] = g
@@ -189,15 +202,16 @@ func renderGrants(p UnitProfile) ([]byte, error) {
 	}
 	body, err := json.Marshal(servers)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	digest := sha256.Sum256(append([]byte(p.Revision+"\n"), body...))
 	g := grantsFile{GrantsVersion: GrantsVersion, Profile: p.Slug, ProfileDigest: "sha256:" + hex.EncodeToString(digest[:]), Servers: servers}
 	data, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return append(data, '\n'), nil
+	slices.SortFunc(addrs, func(a, b netip.Addr) int { return a.Compare(b) })
+	return append(data, '\n'), slices.Compact(addrs), nil
 }
 
 // execQuote is one ExecStart= argument: double-quoted, with \, " and the specifier and variable
@@ -214,8 +228,11 @@ func envQuote(k, v string) string {
 }
 
 // renderTemplate is hnx-agent-<slug>@.service (ADR-0051 decisions 7 and 8). Every path uses %i,
-// the escaped instance name (a run id: 32 lower-case hex digits), never %I.
-func renderTemplate(cfg RenderConfig, slug, grantsPin string) ([]byte, error) {
+// the escaped instance name (a run id: 32 lower-case hex digits), never %I. serverAddrs are the
+// declared addresses of the profile's granted network servers: with the gateway's and the
+// resolvers' they are everything a run may reach, each one plain address (IPAddressDeny=any
+// refuses the rest; no prefix, no name).
+func renderTemplate(cfg RenderConfig, slug, grantsPin string, serverAddrs []netip.Addr) ([]byte, error) {
 	user := UserOf(slug)
 	outRoot := filepath.Join(cfg.OutputRoot, slug)
 	runDir := outRoot + "/%i"
@@ -225,9 +242,9 @@ func renderTemplate(cfg RenderConfig, slug, grantsPin string) ([]byte, error) {
 		argv[i] = execQuote(a)
 	}
 	var allow []string
-	for _, a := range append(slices.Clone(cfg.GatewayAddrs), cfg.ResolverAddrs...) {
-		if !a.IsValid() {
-			return nil, errors.New("agent-units: an address is not valid")
+	for _, a := range slices.Concat(cfg.GatewayAddrs, cfg.ResolverAddrs, serverAddrs) {
+		if !a.IsValid() || a.Zone() != "" || a.IsUnspecified() {
+			return nil, errors.New("agent-units: an address is not one plain address")
 		}
 		allow = append(allow, a.Unmap().String())
 	}
@@ -285,6 +302,8 @@ func renderTemplate(cfg RenderConfig, slug, grantsPin string) ([]byte, error) {
 	w("SystemCallArchitectures=native")
 	w("SystemCallFilter=@system-service")
 	w("SystemCallFilter=~@privileged @resources @mount")
+	w("# the gateway, the resolvers the deploy names and each granted network server's declared")
+	w("# addresses; nothing else, and nothing resolved when a run starts")
 	w("IPAddressDeny=any")
 	w("IPAddressAllow=%s", strings.Join(allow, " "))
 	w("MemoryMax=%s", cfg.MemoryMax)

@@ -273,6 +273,28 @@ func TestRun_TheEnvironmentIsTheAllowlistAndTheSession(t *testing.T) {
 	}
 }
 
+// A network server is refused: the subprocess runner has no unit to hold a session to the
+// server's declared addresses, and starts nothing.
+func TestRun_ANetworkServerIsRefusedBeforeAnythingStarts(t *testing.T) {
+	base := t.TempDir()
+	mark := filepath.Join(t.TempDir(), "ran")
+	r := newRunner(t, Config{Argv: append(helperArgv("echo"), ""), RunDirBase: base, EnvAllowlist: []string{"PATH"}})
+	r.cfg.Argv = []string{"/bin/sh", "-c", "touch " + mark}
+	_, err := r.Run(context.Background(), runner.Session{Servers: map[string]runner.Server{
+		"files":  {Command: "files-mcp"},
+		"search": {URL: "https://search.example.internal/mcp"},
+	}})
+	if err == nil || !strings.Contains(err.Error(), "network server") {
+		t.Fatalf("a session with a network server ran: %v", err)
+	}
+	if _, statErr := os.Stat(mark); statErr == nil {
+		t.Fatal("the subprocess was started")
+	}
+	if left, _ := os.ReadDir(base); len(left) != 0 {
+		t.Fatalf("run directories left behind: %v", left)
+	}
+}
+
 // The servers file holds the session's rendered grants and is gone with the run directory.
 func TestRun_TheServersFileHoldsTheGrants(t *testing.T) {
 	base := t.TempDir()

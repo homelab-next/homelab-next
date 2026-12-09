@@ -35,6 +35,7 @@ type renderRequest struct {
 	Body           []string `json:"body"`
 	GatewayURL     string   `json:"gateway_url"`
 	GatewayAddrs   []string `json:"gateway_addrs"`
+	ServerAddrs    []string `json:"server_addrs"`
 	GrantsSHA256   string   `json:"grants_sha256"`
 	ControllerUser string   `json:"controller_user"`
 	MemoryMax      string   `json:"memory_max"`
@@ -90,14 +91,18 @@ func render(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	var addrs []netip.Addr
-	for _, a := range req.GatewayAddrs {
+	var addrs, serverAddrs []netip.Addr
+	for i, a := range append(append([]string{}, req.GatewayAddrs...), req.ServerAddrs...) {
 		ip, err := netip.ParseAddr(a)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
-		addrs = append(addrs, ip)
+		if i < len(req.GatewayAddrs) {
+			addrs = append(addrs, ip)
+		} else {
+			serverAddrs = append(serverAddrs, ip)
+		}
 	}
 	cfg := agent.RenderConfig{
 		ControllerUser: req.ControllerUser, Body: req.Body, GatewayURL: req.GatewayURL, GatewayAddrs: addrs,
@@ -105,7 +110,7 @@ func render(args []string) int {
 		CredStore: agent.DefaultCredStore, MemoryMax: req.MemoryMax, TasksMax: req.TasksMax, CPUQuota: req.CPUQuota,
 		RuntimeMax: time.Duration(req.RuntimeMaxS) * time.Second,
 	}
-	out, err := agent.RenderTemplate(cfg, req.Slug, req.GrantsSHA256)
+	out, err := agent.RenderTemplate(cfg, req.Slug, req.GrantsSHA256, serverAddrs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
