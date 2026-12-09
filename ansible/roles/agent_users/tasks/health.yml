@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# The audit, on the host as it is now. It changes nothing.
+- name: Audit the agent users on the host
+  ansible.builtin.include_tasks:
+    file: audit.yml
+    apply:
+      tags: [health]
+  tags: [health]

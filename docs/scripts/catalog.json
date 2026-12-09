@@ -3,6 +3,24 @@
   "scripts": [
     {
       "exit": {
+        "0": "the audit ran (problems are a result, not a failure)",
+        "1": "a file could not be read"
+      },
+      "id": "agent-users-audit",
+      "inputs": "the passwd, group, sudoers, at.deny, cron.deny and linger paths, the authorized_keys path templates, the declared agent users, the controller's user",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one sentence per problem (JSON, as an Ansible module); the role fails when there is any",
+      "owner": "platform",
+      "path": "ansible/roles/agent_users/library/agent_users_audit.py",
+      "purpose": "Read the account files of a host and list every way an agent user (hnx-agent-<profile>) can do more than ADR-0045 decision 7 allows.",
+      "status": "active",
+      "trigger": [
+        "role:agent_users"
+      ]
+    },
+    {
+      "exit": {
         "0": "the run finished (the scanner's own status is in last-run)"
       },
       "id": "aide-scan",

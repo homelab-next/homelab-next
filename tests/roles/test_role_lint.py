@@ -57,6 +57,7 @@ def test_every_rule_has_a_fixture():
 
 SHIPPED = [
     "agent_rehome",
+    "agent_users",
     "aide",
     "auditd",
     "broker",
