@@ -938,6 +938,14 @@ jobs:
         env:
           HNX_PYTHON: ${{ steps.python.outputs.python-path }}
         run: HNX_VENV="$RUNNER_TEMP/hnx-venv" tools/gateway_conformance.sh deps
+      # codeload.github.com rate-limits a runner that fetches the archive on every run (HTTP 429,
+      # 3+ times on 2026-12-09). The archive is cached by the pin file's hash; the fetch below
+      # still holds whatever it finds, cached or downloaded, to the pinned sha256.
+      - name: the pinned runtime archive, cached by its pin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/agent-runtime-hermes/source.tar.gz
+          key: agent-runtime-source-${{ hashFiles('modules/agent-runtime-hermes/runtime/pin.yml') }}
       - name: fetch the pinned runtime by hash and its wheels by hash (the last step with a network)
         run: >-
           "$RUNNER_TEMP/hnx-venv/bin/python" -I tools/agent_runtime_hermes.py fetch
@@ -992,6 +1000,16 @@ jobs:
         env:
           HNX_PYTHON: ${{ steps.python.outputs.python-path }}
         run: HNX_VENV="$RUNNER_TEMP/hnx-venv" tools/gateway_conformance.sh deps
+      # codeload.github.com rate-limits a runner that fetches the archive on every run (HTTP 429,
+      # 3+ times on 2026-12-09). The archive is cached by the pin file's hash; the fetch below
+      # still holds whatever it finds, cached or downloaded, to the pinned sha256.
+      - name: the pinned runtime archive and interpreter, cached by its pin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/agent-runtime-work/source.tar.gz
+            ${{ runner.temp }}/agent-runtime-work/python.tar.gz
+          key: agent-runtime-bundle-src-${{ hashFiles('modules/agent-runtime-hermes/runtime/pin.yml') }}
       - name: build the bundle, every part by hash (the last step that fetches the runtime)
         run: >-
           "$RUNNER_TEMP/hnx-venv/bin/python" -I tools/agent_runtime_hermes.py bundle
