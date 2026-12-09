@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """A stdio MCP server for the agent-runner suite: one JSON-RPC object per line, every
-``tools/call`` answered ``ok``.
+``tools/call`` answered ``ok``, and a real MCP client's handshake answered too (``initialize``,
+its notifications, ``tools/list``, ``ping``), as ``runner_world.mcp_reply`` does over HTTP.
 
     runner_mcp_stdio.py [--mark FILE] [--spawn FILE]
 
@@ -18,6 +19,11 @@ import os
 import sys
 import time
 
+# the answers are runner_mcp_reply.py's, beside this file (python3 -I leaves the script's
+# directory off the path)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from runner_mcp_reply import mcp_reply
+
 
 def main(argv: list[str]) -> int:
     if "--mark" in argv:
@@ -33,16 +39,12 @@ def main(argv: list[str]) -> int:
                 time.sleep(3600)
             os._exit(0)
     for line in sys.stdin:
-        req = json.loads(line)
-        sys.stdout.write(
-            json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": req.get("id"),
-                    "result": {"content": [{"type": "text", "text": "ok"}]},
-                }
-            )
-        )
+        if not line.strip():
+            continue
+        answer = mcp_reply(json.loads(line))
+        if answer is None:
+            continue
+        sys.stdout.write(json.dumps(answer))
         sys.stdout.write("\n")
         sys.stdout.flush()
     return 0

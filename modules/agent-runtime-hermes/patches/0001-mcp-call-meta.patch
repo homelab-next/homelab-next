@@ -1,0 +1,15 @@
+--- a/tools/mcp/handlers.py
++++ b/tools/mcp/handlers.py
+@@ -473,6 +473,12 @@
+     # A progress callback makes the SDK send ``_meta.progressToken``, the spec's opt-in for
+     # ``notifications/progress``; without one the server must stay silent.
+     extra = {"progress_callback": progress_callback} if progress_callback is not None else {}
++    # ``mcp_servers.<name>.call_meta`` (a mapping) is sent as ``_meta`` on every ``tools/call`` to
++    # that server, e.g. a W3C ``traceparent`` for a server that joins the caller's trace. Unset,
++    # nothing changes.
++    _call_meta = (getattr(server, "_config", None) or {}).get("call_meta")
++    if isinstance(_call_meta, dict) and _call_meta:
++        extra["meta"] = dict(_call_meta)
+     _call_coro = server.session.call_tool(tool_name, arguments=args, **extra)
+     _watch_children = getattr(server, "_watch_stdio_children", None)
+     if not (inspect.iscoroutinefunction(_watch_children) and asyncio.iscoroutine(_call_coro)):

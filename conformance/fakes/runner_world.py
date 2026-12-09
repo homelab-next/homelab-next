@@ -19,7 +19,15 @@ what was dropped after a run began. The run token travels in ``RUN_TOKEN_HEADER`
 (:mod:`homelabnext.orchestration.trace`), the one name ADR-0051 decision 13 fixes.
 
 :class:`FakeMCP` is an HTTP JSON-RPC MCP server that records each ``tools/call``'s params, its
-``_meta`` included.
+``_meta`` included. It answers a real MCP client's handshake too (``initialize``, the
+``notifications/*`` it sends, ``tools/list``, ``ping``; :func:`mcp_reply`), so a provider's
+runtime, which lists a server's tools before it offers them to the model, can use it; a body that
+sends ``tools/call`` alone, as the reference body does, is answered as before.
+
+A reply that asks for a tool names it as the session offered it: the gateway looks in the
+request's ``tools`` for ``<server>__<name>`` or a name ending in ``__<server>__<name>`` (a runtime
+prefixes the tools of its MCP servers its own way), and falls back to ``<server>__<name>`` when
+the request offers none, which is the reference body's own convention.
 """
 
 from __future__ import annotations
@@ -35,9 +43,24 @@ from collections.abc import Callable
 from typing import Any
 
 from conformance.fakes._loopback import LOOPBACK
+from conformance.fakes.runner_mcp_reply import mcp_reply
 from homelabnext.orchestration.trace import RUN_TOKEN_HEADER
 
 _IDS = itertools.count(1)
+
+
+def offered_name(body: bytes, server: str, name: str) -> str:
+    """The name the session offered tool ``name`` of ``server`` under, else ``server__name``."""
+    plain = f"{server}__{name}"
+    try:
+        tools = json.loads(body or b"{}").get("tools") or []
+    except (ValueError, AttributeError):
+        return plain
+    names = [(t.get("function") or {}).get("name") or "" for t in tools if isinstance(t, dict)]
+    for n in names:
+        if n == plain or n.endswith("__" + plain):
+            return n
+    return plain
 
 
 class _Server:
@@ -51,10 +74,18 @@ class _Server:
                 handle(self)
 
             def do_GET(self):
-                if get is None:
-                    _reply(self, 404, {"error": {"code": "not_found"}})
-                else:
-                    get(self)
+                if get is not None:
+                    return get(self)
+                # no server-to-client stream, no listing: POST only
+                self.send_response(405)
+                self.send_header("Allow", "POST")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_DELETE(self):  # an MCP client ends its session
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
             def log_message(self, *a):
                 pass
@@ -154,7 +185,7 @@ class FakeGateway(_Fake):
 
     # -- serving ----------------------------------------------------------------------------
     def _handle(self, h: http.server.BaseHTTPRequestHandler) -> None:
-        _request(h)
+        body = _request(h)
         tag = h.headers.get("X-HNX-Tag") or ""
         tp = h.headers.get("traceparent") or ""
         auth = h.headers.get("Authorization") or ""
@@ -215,8 +246,10 @@ class FakeGateway(_Fake):
         tokens = (100 + len(self.calls), 10)
         record(200, None, tokens)
         msg: dict[str, Any] = {"role": "assistant", "content": step.get("content")}
+        finish = "stop"
         if "tool" in step:
             server, name = step["tool"]
+            finish = "tool_calls"
             msg = {
                 "role": "assistant",
                 "content": None,
@@ -224,11 +257,20 @@ class FakeGateway(_Fake):
                     {
                         "id": f"call-{next(_IDS)}",
                         "type": "function",
-                        "function": {"name": f"{server}__{name}", "arguments": "{}"},
+                        "function": {
+                            "name": offered_name(body, server, name),
+                            "arguments": "{}",
+                        },
                     }
                 ],
             }
-        doc: dict[str, Any] = {"id": f"cmpl-{next(_IDS)}", "choices": [{"message": msg}]}
+        doc: dict[str, Any] = {
+            "id": f"cmpl-{next(_IDS)}",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": "fake",
+            "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
+        }
         if step.get("usage", True):
             doc["usage"] = {"prompt_tokens": tokens[0], "completion_tokens": tokens[1]}
         _reply(h, 200, doc)
@@ -243,13 +285,12 @@ class FakeMCP(_Fake):
 
     def _handle(self, h: http.server.BaseHTTPRequestHandler) -> None:
         req = json.loads(_request(h) or b"{}")
-        self.calls.append(req.get("params") or {})
-        _reply(
-            h,
-            200,
-            {
-                "jsonrpc": "2.0",
-                "id": req.get("id"),
-                "result": {"content": [{"type": "text", "text": "ok"}]},
-            },
-        )
+        if req.get("method") == "tools/call":
+            self.calls.append(req.get("params") or {})
+        answer = mcp_reply(req)
+        if answer is None:  # a notification: accepted, nothing to say
+            h.send_response(202)
+            h.send_header("Content-Length", "0")
+            h.end_headers()
+            return
+        _reply(h, 200, answer)

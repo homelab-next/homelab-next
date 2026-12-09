@@ -1107,6 +1107,32 @@ def _defs() -> dict[str, Any]:
             },
             ["kind", "name", "on_remove"],
         ),
+        "patch": obj(
+            {
+                "path": ref(
+                    "rel_path", "The patch file in the module: a unified diff of text files."
+                ),
+                "sha256": pat("[0-9a-f]{64}", "The patch file's sha256.", 64),
+                "applies_to": pat(
+                    "[0-9a-f]{64}",
+                    "The sha256 of the upstream artifact (the archive's bytes) the patch is applied to.",
+                    64,
+                ),
+                "patched_sha256": pat(
+                    "[0-9a-f]{64}",
+                    "The digest of the unpacked tree after this patch and every earlier entry for the same artifact are applied (homelabnext.modules.patches.tree_sha256).",
+                    64,
+                ),
+                "reason": text(500, "What the patch changes and why the module needs it."),
+                "upstream": pat(
+                    "(?:not-offered|offered|refused|accepted [0-9A-Za-z][0-9A-Za-z.+_-]*)",
+                    "The state of the offer to the upstream project: not-offered, offered, refused, or accepted <version> (the release that carries it; the pull request that moves the pin to it removes the patch and this entry).",
+                    80,
+                ),
+            },
+            ["path", "sha256", "applies_to", "patched_sha256", "reason", "upstream"],
+            "One patch the module applies to the upstream artifact it runs (ADR-0051 decision 12).",
+        ),
     }
     return d
 
@@ -1198,6 +1224,13 @@ def module_schema() -> dict[str, Any]:
                 "description": "Configuration keys with fictional defaults; the overlay sets the real values.",
             },
             "lifecycle": ref("lifecycle"),
+            "patches": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": ref("patch"),
+                "description": "Provider only: the patches the module carries against the upstream artifact it runs (ADR-0051 decision 12), in the order the build applies them. hnx modules check refuses a listed patch whose file has another digest and a patch file under the module that no entry lists; the build (hnx modules patch-build) verifies the artifact before unpacking it, applies each patch exactly, and refuses a result whose digest is not patched_sha256. A patch change is a module change: its review tier is the module's.",
+            },
         },
         "allOf": [
             {
@@ -1237,7 +1270,9 @@ def module_schema() -> dict[str, Any]:
                         "provides": {"not": {"required": ["slots"]}},
                         "id": {"not": {"pattern": "^core-"}},
                     },
-                    "allOf": _not_kind("product", "licence", "credentials", "control_plane"),
+                    "allOf": _not_kind(
+                        "product", "licence", "credentials", "control_plane", "patches"
+                    ),
                 },
             },
             {
@@ -1257,6 +1292,7 @@ def module_schema() -> dict[str, Any]:
                         "control_plane",
                         "bundle",
                         "replaced_by",
+                        "patches",
                     ),
                 },
             },

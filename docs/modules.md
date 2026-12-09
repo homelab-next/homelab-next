@@ -201,7 +201,7 @@ on one of these pages.
 | [data, lifecycle safety and configuration](modules/data.md) | `data:` and lifecycle safety; `config:`, credentials and identifiers |
 | [egress and publishing](modules/egress.md) | Egress and publishing; Egress points (ADR-0033 decision 13) |
 | [TLP labels](modules/tlp.md) | TLP labels (ADR-0033) |
-| [placement, isolation and the supply chain](modules/supply-chain.md) | Placement and isolation; Supply chain |
+| [placement, isolation and the supply chain](modules/supply-chain.md) | Placement and isolation; Supply chain; Patches |
 | [site selection](modules/selection.md) | Site selection (`platform/module_selection` 1.0, a draft schema) |
 | [planned core slots](modules/planned.md) | Planned core slots: not served yet |
 | [registry rows](modules/registry-rows.md) | Registry rows: checked, not generated |

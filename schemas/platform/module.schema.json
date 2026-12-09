@@ -199,6 +199,15 @@
     },
     "lifecycle": {
       "$ref": "#/$defs/lifecycle"
+    },
+    "patches": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/patch"
+      },
+      "description": "Provider only: the patches the module carries against the upstream artifact it runs (ADR-0051 decision 12), in the order the build applies them. hnx modules check refuses a listed patch whose file has another digest and a patch file under the module that no entry lists; the build (hnx modules patch-build) verifies the artifact before unpacking it, applies each patch exactly, and refuses a result whose digest is not patched_sha256. A patch change is a module change: its review tier is the module's."
     }
   },
   "allOf": [
@@ -340,6 +349,13 @@
                 "control_plane"
               ]
             }
+          },
+          {
+            "not": {
+              "required": [
+                "patches"
+              ]
+            }
           }
         ]
       }
@@ -427,6 +443,13 @@
             "not": {
               "required": [
                 "replaced_by"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "patches"
               ]
             }
           }
@@ -2870,6 +2893,55 @@
           "description": "tombstone: never reused. The loader refuses an identifier another module or the core holds."
         }
       }
+    },
+    "patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "applies_to",
+        "patched_sha256",
+        "reason",
+        "upstream"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/rel_path",
+          "description": "The patch file in the module: a unified diff of text files."
+        },
+        "sha256": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$(?!\\n)",
+          "description": "The patch file's sha256."
+        },
+        "applies_to": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$(?!\\n)",
+          "description": "The sha256 of the upstream artifact (the archive's bytes) the patch is applied to."
+        },
+        "patched_sha256": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$(?!\\n)",
+          "description": "The digest of the unpacked tree after this patch and every earlier entry for the same artifact are applied (homelabnext.modules.patches.tree_sha256)."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "What the patch changes and why the module needs it."
+        },
+        "upstream": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^(?:not-offered|offered|refused|accepted [0-9A-Za-z][0-9A-Za-z.+_-]*)$(?!\\n)",
+          "description": "The state of the offer to the upstream project: not-offered, offered, refused, or accepted <version> (the release that carries it; the pull request that moves the pin to it removes the patch and this entry)."
+        }
+      },
+      "description": "One patch the module applies to the upstream artifact it runs (ADR-0051 decision 12)."
     }
   }
 }

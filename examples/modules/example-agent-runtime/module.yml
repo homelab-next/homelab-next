@@ -41,3 +41,14 @@ lifecycle:
     playbook: playbooks/remove.yml
     export_first: true
     audit: [inventory, playbooks, live-refs, monitoring, secret-names, contributions]
+# The one patch the provider carries against Adatum Runtime's release archive (ADR-0051 decision
+# 12): `hnx modules check` holds the file to its sha256 and refuses a patch file not listed here;
+# the build holds the archive to applies_to and the patched tree to patched_sha256 (both
+# fictional here: no such archive exists).
+patches:
+  - path: patches/0001-report-each-call.patch
+    sha256: e95f46c37f3645062f4f1d8296b5977c1553061177210ed5bb1bc358327d4242
+    applies_to: 4f1c0c3b1f1a4ad6b7e0b9a5a2c8d47e6a1b0f3c9d2e5f60718293a4b5c6d7e8
+    patched_sha256: 9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9
+    reason: Adatum Runtime reports one token total per run; the agent-runner contract sizes each model call
+    upstream: offered

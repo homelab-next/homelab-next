@@ -5,9 +5,9 @@ summary_of: outline:sha256:3881cb36345d453b
 # ADR-0051: Run agent sessions behind a public agent-runner contract
 
 - **Status:** accepted (2026-12-08, by the operator, with every default of its operator decisions;
-  steps 2 and 3, the contract surface and the controller's agent runner with its development
-  launcher, are in; step 4, the unit launcher with its render, polkit rule and suite checks, is in,
-  with the polkit rule amended under decision 7, and its CI job is pending; steps 5 to 8 are not built yet)
+  steps 2 to 6 are in: the contract surface, the controller's agent runner with its development
+  and unit launchers, `patches` in the module schema, and the Hermes Agent provider module; steps 7
+  and 8 are not built yet)
 - **Date:** 2026-11-09
 - **Related:** ADR-0013 (agent activity tiers), ADR-0025 (orchestration telemetry), ADR-0029
   (holds released by liveness), ADR-0030 (agents act only through the broker), ADR-0033 (TLP),
@@ -403,6 +403,29 @@ inputs must not thereby choose what runs as an agent's uid.
     - puts `_meta.traceparent` only on calls to MCP servers whose catalog locality is `local`;
     - writes `backend_absent` when the runtime reports that nothing serves the backend.
 
+    *Amended in step 6 (2026-12-09), as built*
+    ([the module](../../modules/agent-runtime-hermes/README.md)):
+    - Upstream publishes no Linux release artifact for the pinned version, so the pin is the
+      source at the commit its tag names, fetched by commit id. Two digests hold it
+      (`runtime/pin.yml`): the archive's sha256, checked before it is unpacked, and a digest of
+      the unpacked tree, which does not depend on how the forge packed the archive. The
+      dependencies are upstream's own lock, as hashed wheels. `origin` stays `in-tree`, as step 5
+      settled; the artifact's hash is the patch's `applies_to`.
+    - The usage stream does not come from the runtime's usage file. That file is one total per
+      run, and only a one-shot mode that takes the prompt in argv writes it. A plugin on the
+      runtime's own per-call hooks writes each `call` and `tool_call` record instead, and that
+      plugin, not the source patch, is what makes `usage-sizes-each-call` pass.
+    - The one listed patch is for `_meta`: the runtime had no way to send caller metadata on an
+      MCP `tools/call`.
+    - The body always sets the model's context window. Left unset, the runtime probes the model
+      endpoint for it, and a probe is a gateway call that no usage record accounts for.
+    - `backend_absent` is written when the gateway answers `upstream_unavailable`.
+    - The module installs nothing and names no host. The body takes the runtime's interpreter
+      and tree as arguments from the deploy (step 9), never from the spec.
+    - The suite's fakes speak more of the real protocols, because a real runtime needs them: the
+      fake MCP servers answer `initialize` and `tools/list`, and the fake gateway names a tool
+      as the session offered it. The reference body and every mutant run unchanged.
+
 12. **The runtime patch is applied to the hash-verified artifact, and reviewed with the module.**
     Module schema 1.x gains `patches`, an additive field: a list of
     `{path, sha256, applies_to, patched_sha256, reason, upstream}`, where:
@@ -417,6 +440,22 @@ inputs must not thereby choose what runs as an agent's uid.
     not list. The suite's usage check (decision 13) is the behavioural half: it fails on the
     unpatched runtime. The pull request that moves the pin to an upstream release with the fix
     removes the patch and its entry.
+
+    *Amended in step 5 (2026-12-09), as built* (`homelabnext/modules/patches.py`,
+    [the supply chain](../modules/supply-chain.md#patches)):
+    - `upstream` has a fourth state, `not-offered`. The operator makes the offer (operator
+      decision 11) and had not when the field was built, so the three states above could only
+      have recorded an offer that was not made.
+    - The artifact's hash is `applies_to`, not the manifest's `origin`. ADR-0027's `origin` says
+      where the *module* comes from, and a module in this repository is `in-tree` whatever it
+      runs. The build checks the artifact's sha256 against `applies_to` before it opens it.
+    - The artifact is a tar archive, so `patched_sha256` is a digest of the unpacked, patched
+      tree (paths, the executable bit, each file's and link's content), taken without the
+      archive's one top-level directory.
+    - A manifest may list several patches. They apply in its order, each exactly (no fuzz, no
+      offset), and each entry's `patched_sha256` is the tree after it.
+    - A patch file is any file under the module's `patches/` and any `*.patch` or `*.diff`
+      elsewhere in it. Only a provider carries `patches`.
 
 13. **The `agent-runner` suite proves the contract against a fake runtime and against each
     provider.** It runs with:

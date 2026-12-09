@@ -527,8 +527,13 @@ def test_the_repository_catalog_is_current_and_matches_reality():
     kinds = {e["id"]: e["kind"] for e in cat.entries}
     assert kinds["leak-scan"] == "check" and kinds["lab-smoke"] == "tool"
     # a public module's role is a role: its task files are among the callers of its scripts
-    # (a timer the role ships can be another)
-    module_scripts = [e["path"] for e in cat.entries if e["path"].startswith("modules/")]
+    # (a timer the role ships can be another); a module's scripts outside its roles (a
+    # provider's runner body, which a launcher runs) have the callers their headers name
+    module_scripts = [
+        e["path"]
+        for e in cat.entries
+        if e["path"].startswith("modules/") and e["path"].split("/")[2] == "roles"
+    ]
     assert module_scripts
     for path in module_scripts:
         assert f"role:{path.split('/')[3]}" in real.callers[path], path

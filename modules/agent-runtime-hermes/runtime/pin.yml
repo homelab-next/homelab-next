@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# What "Hermes Agent 1.0.0" is for this module, by hash (README.md, "The pin").
+#
+# Upstream publishes no Linux release artifact for 1.0.0, so the pin is the source at the commit
+# its tag names. The commit id is the identifier: the archive is fetched by commit, never by tag
+# name (a tag can be moved; a commit id cannot name other content).
+#
+# Two digests hold what was fetched:
+#   archive.sha256  the bytes of the forge's tarball of that commit, checked before it is
+#                   unpacked (it is also the manifest's patches[].applies_to);
+#   tree_sha256     the unpacked tree itself (homelabnext.modules.patches.tree_sha256: every
+#                   path, its kind and its content), which does not depend on how the archive
+#                   was packed. A forge may regenerate a tarball with other bytes for the same
+#                   commit; then archive.sha256 fails closed, and a change that updates it is
+#                   right exactly when tree_sha256 still holds.
+#
+# The runtime's dependencies are requirements.txt beside this file: upstream's own lock at this
+# commit (uv.lock), exported with every wheel's hash, installed with --require-hashes and
+# --only-binary :all: (no sdist is built, so nothing runs a build script). The runtime itself is
+# not built or installed: it runs from the unpacked tree (PYTHONPATH), which needs no network.
+source:
+  repository: https://github.com/NousResearch/hermes-agent
+  tag: v1.0.0
+  tag_object: c53eb4ed1981d8343aa7f64dbdf2444b3628a7a1
+  commit: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
+archive:
+  url: https://codeload.github.com/NousResearch/hermes-agent/tar.gz/2e0157dd930767521e3f9ed1a7f61a7b59a0576d
+  sha256: 1b8bca77f44853bcf35a143edaf7b924b523ce756628f806c2682b6f519868a5
+tree_sha256: 756a3c798765f96bf2e54efe0041224adb1438491cf160c9aa1e0257a0f0c818
+python: "3.14"
+requirements:
+  file: requirements.txt
+  # uv export --frozen --no-emit-project --no-dev --extra mcp --python 3.14 --format requirements-txt
+  # in the unpacked tree; the one line that is not a hashed wheel (psutil from a git URL, for
+  # Android only) is left out
+  extras: [mcp]

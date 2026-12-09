@@ -95,6 +95,7 @@ NEGATIVES = {
     "core-fetched": "origin/kind",
     "core-removable": "lifecycle",
     "core-retired": "status",
+    "core-with-patches": "$",
     "core-with-product": "$",
     "credential-without-holder": "credentials/0",
     "dataset-prefix-dot": "data/1/prefix",
