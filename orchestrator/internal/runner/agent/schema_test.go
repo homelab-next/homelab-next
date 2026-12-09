@@ -133,3 +133,34 @@ func TestSpecAndGrants_MatchTheirSchemas(t *testing.T) {
 		t.Errorf("pin = %q", pin)
 	}
 }
+
+// runner.NoTools is a profile saying it has no tools: the spec then carries no toolset (and no
+// server), which the contract allows and the runtime's body reads as none; beside any other
+// entry it is refused, so a profile cannot mean both.
+func TestBuildSpec_NoTools(t *testing.T) {
+	r := newRunner(t, nil)
+	s := session()
+	s.Toolsets = []string{runner.NoTools}
+	sp, err := r.buildSpec(s, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(sp)
+	if !strings.Contains(string(raw), `"toolsets":[]`) || strings.Contains(string(raw), runner.NoTools) {
+		t.Errorf("spec = %s", raw)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	shape(t, "spec", loadSchema(t, "session.schema.json"), doc)
+	s.Toolsets = []string{runner.NoTools, "notes"}
+	if _, err := r.buildSpec(s, time.Minute); err == nil {
+		t.Error("no-tools beside a toolset was accepted")
+	}
+	s.Toolsets = []string{runner.NoTools}
+	s.Servers = map[string]runner.Server{"notes": {Kind: "notes", Command: "/usr/bin/notes-mcp"}}
+	if _, err := r.buildSpec(s, time.Minute); err == nil {
+		t.Error("no-tools beside a server was accepted")
+	}
+}

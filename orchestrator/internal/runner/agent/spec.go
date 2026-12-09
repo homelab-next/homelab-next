@@ -164,6 +164,14 @@ func (r *Runner) buildSpec(s runner.Session, ceiling time.Duration) (*spec, erro
 		}
 	}
 	toolsets := slices.Compact(slices.Sorted(slices.Values(s.Toolsets)))
+	// the explicit "no tools" (runner.NoTools) is no toolset: the spec carries none, and the body
+	// then enables none and starts no server
+	if i := slices.Index(toolsets, runner.NoTools); i >= 0 {
+		if len(toolsets) > 1 || len(s.Servers) > 0 {
+			return nil, refuse("toolset %q means no tools: it cannot be listed with a toolset or a server", runner.NoTools)
+		}
+		toolsets = []string{}
+	}
 	servers := make([]string, 0, len(s.Servers))
 	for id := range s.Servers {
 		if !slugRe.MatchString(id) || len(id) > 64 {

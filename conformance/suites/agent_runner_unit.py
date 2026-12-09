@@ -133,6 +133,24 @@ def _siblings(r, w):
 
 
 @SUITE.check(
+    "filtered-calls-are-refused-not-fatal",
+    "a call the unit's SystemCallFilter= denies (chown, lchown, setuid: the @privileged group) "
+    "fails with EPERM in the session and does not end it, as a runtime that ignores a refused "
+    "chown needs (LL-702: Hermes's gateway was killed with SIGSYS on its first)",
+)
+@_with_world
+def _filtered_calls(r, w):
+    _, out = _session(r, w, w.run(), body=_probe("refused-calls"))
+    assert out.cls is None and out.answer, (
+        f"the session was ended by a filtered call or never answered: {out.cls} ({out.detail})"
+    )
+    errnos = json.loads(out.answer)["errnos"]
+    assert errnos == {"chown": 1, "lchown": 1, "setuid": 1}, (
+        f"a filtered call was allowed or failed with another error (EPERM is 1): {errnos}"
+    )
+
+
+@SUITE.check(
     "oom-kill-is-a-resource-limit",
     "a session the kernel's OOM killer ends under its unit's MemoryMax= is ResourceLimit",
 )
@@ -367,6 +385,12 @@ UNIT_MUTANTS = {
         _unit(mutant="linger-on"),
         "agent-user-has-no-standing-access",
         "an agent user with a lingering user manager",
+    ),
+    "unit-syscall-kills": _m(
+        _unit(mutant="syscall-kills"),
+        "filtered-calls-are-refused-not-fatal",
+        "a template whose filtered calls end the session with SIGSYS (no SystemCallErrorNumber=), "
+        "which is systemd's default and what killed the Hermes gateway on its first chown",
     ),
     "user-manager-reachable": _m(
         _unit(mutant="user-manager-reachable"),

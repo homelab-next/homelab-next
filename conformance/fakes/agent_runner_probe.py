@@ -31,6 +31,8 @@ The unit launcher's modes (its CI job, ADR-0051 step 4):
 - ``try PATH...`` tries to read, list and write each PATH and to find a process whose command line
   holds ``hold``, and answers what succeeded and what each listing held (JSON) after an ``end``
   record;
+- ``refused-calls`` calls chown(2), lchown(2) and setuid(2) on what it owns, as a runtime does at
+  start, and answers the errno of each (a unit whose filter kills the caller on them never answers);
 - ``hog`` allocates memory until something stops it;
 - ``link-outputs TARGET`` puts a symbolic link to TARGET in place of its stream and its answer;
   ``fifo-outputs`` puts a FIFO there; both then exit 0;
@@ -191,6 +193,29 @@ def main(argv: list[str]) -> int:
                     seen.append(pid)
         with open(os.path.join(os.environ["HNX_RUN_DIR"], "answer"), "w", encoding="utf-8") as f:
             json.dump({"paths": got, "listed": listed, "holders": seen}, f)
+        _write(json.dumps({"type": "end", "turns": 0}))
+        return 0
+    if mode == "refused-calls":
+        # what a runtime does at start (Hermes v1.0.0's gateway chowns files it owns and ignores
+        # the refusal, LL-702): each call the unit's SystemCallFilter= denies must come back as an
+        # error, not end the process
+        path = os.path.join(os.environ["HNX_RUN_DIR"], "owned")
+        with open(path, "w", encoding="ascii"):
+            pass
+        uid, gid = os.getuid(), os.getgid()
+        errnos: dict[str, int] = {}
+        for name, call in (
+            ("chown", lambda: os.chown(path, uid, gid)),
+            ("lchown", lambda: os.lchown(path, uid, gid)),
+            ("setuid", lambda: os.setuid(uid)),
+        ):
+            try:
+                call()
+                errnos[name] = 0
+            except OSError as e:
+                errnos[name] = e.errno
+        with open(os.path.join(os.environ["HNX_RUN_DIR"], "answer"), "w", encoding="utf-8") as f:
+            json.dump({"errnos": errnos}, f)
         _write(json.dumps({"type": "end", "turns": 0}))
         return 0
     if mode == "hog":

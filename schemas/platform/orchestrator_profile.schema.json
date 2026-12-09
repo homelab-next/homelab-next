@@ -50,7 +50,7 @@
     "toolsets": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Per lane, the toolsets a runner enables when the profile has no grants (opaque to the controller).",
+      "description": "Per lane, the toolsets a runner enables when the profile has no grants (opaque to the controller). The one entry the agent runner reads is no-tools: an agent that has none on purpose (it cannot be listed with another entry).",
       "properties": {
         "real": {
           "type": "string"

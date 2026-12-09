@@ -457,6 +457,7 @@ _MUTANT_RULES = {
 _MUTANT_DROPINS = {
     "no-pid-namespace": "PrivatePIDs=no\nProtectProc=default\n",
     "shared-output-root": "TemporaryFileSystem=\n",
+    "syscall-kills": "SystemCallErrorNumber=\n",
     "user-manager-reachable": (
         "ProtectHome=no\nPrivatePIDs=no\nEnvironment=XDG_RUNTIME_DIR=/run/user/@UID@\n"
     ),
