@@ -26,9 +26,14 @@ The broker check runs the broker end-to-end scenario (``broker_e2e.py run --json
 command in ``LAB_BROKER_E2E`` (a JSON argv; the smoke script sets it to a ``docker compose exec``
 into the ``broker-edge`` container) and passes only when every step of it did.
 
-The orchestration check submits one job to the controller's job API (``LAB_PORT_ORCHESTRATOR``,
-with ``LAB_ORCHESTRATOR_TOKEN``), waits for it to be claimed and to finish, and passes only when
-it ended ``done`` on the lab's backend with its session's answer.
+The orchestration check submits one job to the controller's job API, waits for it to be claimed
+and to finish, and passes only when it ended ``done`` on the lab's backend with its session's
+answer. The lab's controller runs the agent runner's development launcher, which serves on
+loopback only (ADR-0051 decision 9), so its API is not published: the check runs each request
+with ``curl`` inside the controller's container, through the command in
+``LAB_ORCHESTRATION_EXEC`` (a JSON argv; the smoke script sets it to a ``docker compose exec``),
+with the token read there from the controller's own secret file. With ``--base orchestration=URL``
+and ``LAB_ORCHESTRATOR_TOKEN`` and no such command, it calls the API directly.
 
     smoke_checks.py --report build/lab-smoke/checks.json
 """
@@ -273,22 +278,64 @@ def check_broker(b: Mapping[str, str]) -> str:
     return f"{len(steps)} steps passed: " + ", ".join(s["step"] for s in steps)
 
 
+#: one request inside the controller's container: METHOD URL BODY TOKEN_FILE. The token goes to
+#: curl on stdin as a header (``-H @-``), never in an argv; the status is the output's last line
+IN_CONTAINER_CURL = r"""set -eu
+method=$1 url=$2 body=$3 token_file=$4
+if [ -n "$token_file" ]; then
+  header="Authorization: Bearer $(tr -d '
+' <"$token_file")"
+else
+  header="X-Lab-Smoke: 1"
+fi
+if [ -n "$body" ]; then set -- --data-binary "$body"; else set --; fi
+printf '%s
+' "$header" | curl -sS --max-time 20 -X "$method" -H @-   -H 'Content-Type: application/json' "$@" -w '
+%{http_code}' "$url"
+"""
+#: where the controller listens and reads its token inside its container
+#: (config/orchestrator/controller.yaml, docker-compose.yml)
+IN_CONTAINER_API = "http://127.0.0.1:8088"  # no-raw-endpoint: allow the controller's loopback bind inside its container
+IN_CONTAINER_TOKEN = "/run/secrets/orchestrator-token"
+
+
+def _orchestration_call(
+    b: Mapping[str, str], method: str, path: str, body: Any = None, auth: bool = True
+) -> tuple[int, Any]:
+    """One job API request: inside the controller's container when ``orchestration-exec`` is set,
+    else directly to ``orchestration`` with ``orchestration-token``."""
+    if not b.get("orchestration-exec"):
+        headers = {"Authorization": f"Bearer {b['orchestration-token']}"} if auth else None
+        return http(method, f"{b['orchestration']}{path}", body, headers)
+    argv = [*json.loads(b["orchestration-exec"]), "sh", "-c", IN_CONTAINER_CURL, "sh", method]
+    argv += [f"{b.get('orchestration', IN_CONTAINER_API)}{path}"]
+    argv += ["" if body is None else json.dumps(body)]
+    argv += [b.get("orchestration-token-file", IN_CONTAINER_TOKEN) if auth else ""]
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    payload, _, code = proc.stdout.rpartition("\n")
+    if proc.returncode != 0 or not code.strip().isdigit():
+        raise CheckError(f"orchestration: curl in the controller's container: {proc.stderr[-200:]}")
+    try:
+        return int(code), json.loads(payload) if payload else None
+    except ValueError:
+        return int(code), payload
+
+
 def check_orchestration(b: Mapping[str, str]) -> str:
     """One job through the controller's job API: submitted, claimed (admitted or running), and
     finished done with the session's answer."""
-    base, auth = b["orchestration"], {"Authorization": f"Bearer {b['orchestration-token']}"}
-    status, _ = http("GET", f"{base}/healthz")
+    status, _ = _orchestration_call(b, "GET", "/healthz", auth=False)
     expect(status, (200,), "orchestration healthz")
     key = f"lab-smoke-{time.time_ns()}"
-    status, doc = http(
-        "POST", f"{base}/jobs", {"agent_key": "lab-smoke", "idempotency_key": key}, auth
+    status, doc = _orchestration_call(
+        b, "POST", "/jobs", {"agent_key": "lab-smoke", "idempotency_key": key}
     )
     expect(status, (201,), "orchestration submit", doc)
     run = doc["run_id"]
     seen: list[str] = []
     deadline = time.monotonic() + 90
     while True:
-        status, job = http("GET", f"{base}/jobs/{run}", headers=auth)
+        status, job = _orchestration_call(b, "GET", f"/jobs/{run}")
         expect(status, (200,), "orchestration job", job)
         if not seen or seen[-1] != job["state"]:
             seen.append(job["state"])
@@ -336,12 +383,13 @@ def bases_from_env(environ: Mapping[str, str]) -> dict[str, str]:
         "cases": "LAB_PORT_CASES",
         "metrics": "LAB_PORT_METRICS",
         "uptime": "LAB_PORT_UPTIME",
-        "orchestration": "LAB_PORT_ORCHESTRATOR",
     }
     out = {k: f"http://{bind}:{environ[v]}" for k, v in ports.items() if bind and v in environ}
     out["warehouse"] = environ.get("LAB_WAREHOUSE", "")
     out["secrets-token"] = environ.get("LAB_SECRETS_DEV_TOKEN", "")
     out["orchestration-token"] = environ.get("LAB_ORCHESTRATOR_TOKEN", "")
+    if environ.get("LAB_ORCHESTRATION_EXEC"):  # set by the smoke script, not a setting
+        out["orchestration-exec"] = environ["LAB_ORCHESTRATION_EXEC"]
     if environ.get("LAB_BROKER_E2E"):  # set by the smoke script, not a setting
         out["broker-e2e"] = environ["LAB_BROKER_E2E"]
     return out

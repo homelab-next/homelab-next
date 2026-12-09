@@ -2,7 +2,7 @@
 # The orchestration controller (orchestrator/cmd/controller), built from this checkout with the
 # module's own pinned go.sum (GOFLAGS=-mod=readonly, GOTOOLCHAIN=local: the image's Go must be
 # the module's), and the lab's configuration and entrypoint (config/orchestrator/,
-# orchestrator/entrypoint.sh).  The image is both the build and the runtime: the lab's exec runner
+# orchestrator/entrypoint.sh).  The image is both the build and the runtime: the lab's agent runner
 # runs /bin/sh sessions.  Build context is the repository root:
 #   docker build -f compose/lab-in-a-box/orchestrator/Dockerfile .
 FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea

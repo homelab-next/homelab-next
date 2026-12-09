@@ -471,11 +471,15 @@ the configuration, the catalog and every profile, and renders every profile's tw
 directory.
 
 The lab-in-a-box runs the controller (`compose/lab-in-a-box/orchestrator`, built from this
-module; service `orchestrator`, alias `orchestration.svc.example.internal`): an exec runner whose
-sessions are `/bin/sh` reading the prompt on stdin, one backend name, authentication on with a
-tokens file the entrypoint writes from the throwaway `LAB_ORCHESTRATOR_TOKEN`. The smoke submits
-one job through the job API and passes only when it was claimed on that backend and ended `done`
-with the session's answer (`smoke_checks.py`: `orchestration`). `orchestrator/` is in
+module; service `orchestrator`, alias `orchestration.svc.example.internal`): the agent runner
+with its development launcher, declared `unisolated: true`, whose sessions are a `/bin/sh` body
+that writes the answer and an end record, one backend name, authentication on with a tokens file
+the entrypoint writes from the throwaway `LAB_ORCHESTRATOR_TOKEN`. Because that launcher isolates
+nothing, the controller serves on loopback in its container and its port is not published; the
+smoke submits one job through the job API from inside the container (`docker compose exec`, with
+the token read from the controller's own secret file and given to `curl` on stdin) and passes
+only when it was claimed on that backend and ended `done` with the session's answer
+(`smoke_checks.py`: `orchestration`). `orchestrator/` is in
 `tools/lab_paths.py`'s list, so a controller change starts the stack in CI.
 
 **The trust boundary.** Every session the exec runner starts runs as the controller's own user.
