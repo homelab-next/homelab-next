@@ -320,6 +320,32 @@ func TestOutbox_FailedEventCarriesClassAndLineage(t *testing.T) {
 	}
 }
 
+// A run ended at a resource limit (ADR-0051 operator decision 10) is recorded resource-limit,
+// published as the failed event's reason (agent.job.failed 1.4) and a finished record with
+// outcome failed, and is never retried by the scheduler.
+func TestOutbox_ResourceLimitIsAFailedRunOfItsOwnClass(t *testing.T) {
+	run := runnertest.New(runnertest.Fail(runner.ResourceLimit, "the unit was OOM-killed"))
+	r := newRig(t, rigOptions{runner: run, outbox: true})
+	r.submit("run-1", defaultProfile)
+	r.tick()
+	evs := outboxEvents(t, r.st, "run-1")
+	failed, finished := evs[EventJobFailed], evs[EventJobFinished]
+	if failed == nil || finished == nil {
+		t.Fatalf("events = %v", evs)
+	}
+	assertFits(t, failed, "agent.job.failed")
+	assertFits(t, finished, "agent.job.finished")
+	if d := failed["data"].(map[string]any); d["reason"] != "resource-limit" || d["auto_retry_scheduled"] != nil {
+		t.Fatalf("failed data = %v", d)
+	}
+	if d := finished["data"].(map[string]any); d["outcome"] != "failed" || d["failure_class"] != "resource-limit" {
+		t.Fatalf("finished data = %v", d)
+	}
+	if n := len(run.Sessions()); n != 1 {
+		t.Fatalf("%d sessions: a resource limit is never retried", n)
+	}
+}
+
 // With no outbox the store publishes nothing, and the job still runs.
 func TestOutbox_NoneIsANoop(t *testing.T) {
 	r := newRig(t, rigOptions{})

@@ -299,6 +299,8 @@ func TestNew_Refusals(t *testing.T) {
 		"exit 0 classed":      {Argv: []string{"agent"}, ExitClasses: map[int]runner.Class{0: runner.TurnFailed}},
 		"exit 256":            {Argv: []string{"agent"}, ExitClasses: map[int]runner.Class{256: runner.TurnFailed}},
 		"external class":      {Argv: []string{"agent"}, ExitClasses: map[int]runner.Class{9: runner.KilledExternally}},
+		"budget by status":    {Argv: []string{"agent"}, ExitClasses: map[int]runner.Class{3: runner.BudgetExhausted}},
+		"limit by status":     {Argv: []string{"agent"}, ExitClasses: map[int]runner.Class{4: runner.ResourceLimit}},
 		"bare star":           {Argv: []string{"agent"}, EnvAllowlist: []string{"*"}},
 		"inner star":          {Argv: []string{"agent"}, EnvAllowlist: []string{"A*B"}},
 		"relative run dir":    {Argv: []string{"agent"}, RunDirBase: "runs"},

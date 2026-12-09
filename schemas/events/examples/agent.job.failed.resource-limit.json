@@ -1,0 +1,20 @@
+{
+  "specversion": "1.0",
+  "id": "evt-0003",
+  "source": "svc:orchestrator",
+  "type": "homelabnext.agent.job.failed",
+  "time": "2026-01-01T00:00:00Z",
+  "severity": "medium",
+  "subject": "run-0002",
+  "data": {
+    "run_id": "run-0002",
+    "agent_key": "triage",
+    "profile": "profile:triage",
+    "state": "failed",
+    "reason": "resource-limit",
+    "attempts": 1,
+    "resubmits": 0,
+    "priority": 50,
+    "failure_class": "resource-limit"
+  }
+}

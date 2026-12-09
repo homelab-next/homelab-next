@@ -71,7 +71,7 @@ func TestClassOf_PreOrderAndBareClasses(t *testing.T) {
 
 func TestClass_NamesAreDistinct(t *testing.T) {
 	seen := map[string]bool{}
-	for c := Internal; c <= ConcurrencyLimited; c++ {
+	for c := Internal; c <= ResourceLimit; c++ {
 		n := c.String()
 		if n == "" || seen[n] || c.Error() != "runner: "+n {
 			t.Errorf("class %d: name %q", int(c), n)
@@ -79,6 +79,11 @@ func TestClass_NamesAreDistinct(t *testing.T) {
 		seen[n] = true
 		if back, ok := ParseClass(n); !ok || back != c {
 			t.Errorf("ParseClass(%q) = %v, %v", n, back, ok)
+		}
+	}
+	for want, c := range map[string]Class{"budget-exhausted": BudgetExhausted, "resource-limit": ResourceLimit} {
+		if back, ok := ParseClass(want); !ok || back != c {
+			t.Errorf("ParseClass(%q) = %v, %v: the stage-3 classes keep their names", want, back, ok)
 		}
 	}
 	if _, ok := ParseClass("no-such-class"); ok {

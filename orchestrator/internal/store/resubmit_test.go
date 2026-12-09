@@ -109,6 +109,7 @@ func TestCreateResubmit_Refusals(t *testing.T) {
 		{name: "deadline", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateFailed, FailureDeadline) }, parent: "p", kind: RefusalUnprocessable, reason: RefuseNotRetryable},
 		{name: "turn cap", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateFailed, FailureTurnCap) }, parent: "p", kind: RefusalUnprocessable, reason: RefuseNotRetryable},
 		{name: "budget class", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateFailed, FailureBudget) }, parent: "p", kind: RefusalUnprocessable, reason: RefuseNotRetryable},
+		{name: "resource limit", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateFailed, FailureResourceLimit) }, parent: "p", kind: RefusalUnprocessable, reason: RefuseNotRetryable},
 		{name: "handler error", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateFailed, FailureHandlerError) }, parent: "p", kind: RefusalUnprocessable, reason: RefuseNotRetryable},
 		{name: "no class recorded", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateFailed, "") }, parent: "p", kind: RefusalUnprocessable, reason: RefuseNotRetryable},
 		{name: "reason mismatch", setup: func(t *testing.T, s *Store) { failedRun(t, s, "p", "", StateFailed, FailureStall) }, parent: "p",

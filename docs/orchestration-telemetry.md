@@ -48,7 +48,7 @@ failures; `finished` is the usage record of every outcome.
 | `profile_revision` | string or null | |
 | `lane` | `real` \| `shadow` | a shadow run's answer is recorded, never delivered |
 | `outcome` | `completed` \| `failed` \| `cancelled` \| `timeout` | `timeout` = a failure of class timeout, deadline or budget; a cancel is `cancelled` with class `cancelled`; everything else is `failed` |
-| `failure_class` | string or null | the controller's failure class; null exactly when `completed` |
+| `failure_class` | string or null | the controller's failure class (`capacity`, `stall`, `timeout`, `backend-down`, `handler-error`, `deadline`, `cancelled`, `turn-cap`, `budget`, `resource-limit`, `unknown`); null exactly when `completed`. `resource-limit` (ADR-0051 operator decision 10: an OOM kill of the run's unit or its usage stream's bound) is outcome `failed` and never resubmitted |
 | `retry_of_run_id` | string or null | |
 | `auto_retry_scheduled` | boolean | as `agent.job.failed` 1.1 |
 | `local_attempts` | integer >= 0 | |

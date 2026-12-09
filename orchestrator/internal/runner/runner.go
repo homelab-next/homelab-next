@@ -5,9 +5,12 @@
 // decides fallback, retry and failure class from the typed classes below, never from error text.
 // A runner owns its process, its environment and the classification of its own failures.
 //
-// This is not the public agent-runner contract: ADR-0026 decision 5 gives that contract its own
-// ADR in stage 3, which may reshape this seam. Until then the only implementation in this module
-// is the in-process fake (package runnertest).
+// This is not the public agent-runner contract (ADR-0051: a process contract, a session spec in and
+// a usage stream out), and a provider never imports it: the runner kind `agent` (package
+// runner/agent) turns a Session into that contract's spec and launches the provider's body. The
+// seam may change without a contract version as long as the spec and the stream do not (ADR-0051
+// decision 5). Its other implementations are the generic subprocess runner (runner/exec) and the
+// in-process fake (runnertest), both kept for the core's tests.
 package runner
 
 import (
@@ -53,10 +56,47 @@ type Session struct {
 	// a runner passes it to its harness is the runner's business; it travels here, as a field,
 	// never in ctx.
 	GatewayTag string
+	// Trace is the run's W3C traceparent (ADR-0047 decision 1), which every model call and every
+	// call to a local MCP server carries. "" = none minted: ADR-0047's step 6 mints and stores
+	// it; until then a runner that must send one starts a fresh trace for the session.
+	Trace string
+	// RunTokens are the names of the run tokens the controller issued for this run (the
+	// contract's credential names, RunTokenGateway and RunTokenBroker), never their values: a
+	// runner obtains each value from the controller's own token source and hands it to the session
+	// as a credential file, never in the session's argv, environment or spec.
+	RunTokens []string
+	// Credentials are the names of the credential files the session reads (ADR-0051 decision 8),
+	// never values: CredentialGatewayKey for the profile's gateway key, whose value the runner's
+	// launcher holds (a deploy-sealed credential, or the development launcher's key file).
+	Credentials []string
+	// Budgets are the run's budgets, as data (ADR-0047 decision 6): the gateway and the broker
+	// enforce them, and the session reports a refusal (BudgetExhausted). Zero is no budget.
+	Budgets Budgets
 }
+
+// The contract's credential names (ADR-0051 decision 8): the files a session finds under its
+// $CREDENTIALS_DIRECTORY, under every launcher.
+const (
+	CredentialGatewayKey = "gateway-key"
+	RunTokenGateway      = "run-token-gateway"
+	RunTokenBroker       = "run-token-broker"
+)
+
+// Budgets are one run's budgets (ADR-0047 decision 6). A zero field is no budget of that kind.
+type Budgets struct {
+	InputTokens  int64
+	OutputTokens int64
+	ToolCalls    int64
+	CostUSD      float64
+}
+
+// IsZero reports whether b sets no budget.
+func (b Budgets) IsZero() bool { return b == Budgets{} }
 
 // Server is one rendered MCP server grant, in no runner's format.
 type Server struct {
+	// Kind is the catalog kind the server was rendered from (the contract's grants file names it).
+	Kind    string
 	Command string
 	Args    []string
 	Env     map[string]string // nil when empty
@@ -134,6 +174,15 @@ const (
 	// asks the same backend again after a pause, never marks it down, and never falls over to
 	// another backend or to the cloud for it.
 	ConcurrencyLimited
+	// BudgetExhausted: the gateway or the broker refused the session because a budget of the
+	// run was spent (ADR-0047 decision 7), and the session said so in its usage stream. A
+	// spent budget is a decision, never a fault: never retried, moved or re-run on the cloud.
+	BudgetExhausted
+	// ResourceLimit: the session passed a resource bound its launcher enforces (the kernel's
+	// OOM kill of its unit, its usage stream past max_usage_bytes; ADR-0051 decision 10). Never
+	// from a signal kill or an exit status. Never retried, moved or re-run on the cloud: a run
+	// under raised limits is a new submit with the new profile revision.
+	ResourceLimit
 )
 
 var classNames = [...]string{
@@ -148,6 +197,8 @@ var classNames = [...]string{
 	KilledByController: "killed-by-controller",
 	KilledExternally:   "killed-externally",
 	ConcurrencyLimited: "concurrency-limited",
+	BudgetExhausted:    "budget-exhausted",
+	ResourceLimit:      "resource-limit",
 }
 
 func (c Class) String() string {
