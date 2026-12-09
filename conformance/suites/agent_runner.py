@@ -15,9 +15,12 @@ which its own target certifies. So the checks of the launcher's own rules always
 suite body (``conformance/fakes/agent_runner_probe.py``) under the launcher, whatever the
 provider's runtime does.
 
-These are the checks that need no systemd (ADR-0051 implementation step 2). The unit launcher's
-checks (isolation from the controller, sibling runs, an OOM kill, the polkit rule) come with that
-launcher, step 4.
+These are the checks that need no systemd (ADR-0051 implementation step 2); they run against
+every launcher, the unit launcher included. The unit launcher's own checks (isolation from the
+controller, sibling runs, an OOM kill, a stop, the polkit rule, the agent user's standing access,
+an escape through systemd-run) hold of the controller, not of a runtime, so they are a suite of
+their own beside this one: conformance/suites/agent_runner_unit.py (step 4), not a registered
+capability.
 """
 
 from __future__ import annotations
@@ -67,7 +70,12 @@ class World:
         self.local_mcp = FakeMCP()
         self.remote_mcp = FakeMCP()
         self.key = "key-run-" + secrets.token_hex(12)
-        self.tmp = Path(tempfile.mkdtemp(prefix="hnx-runner-world-"))
+        # under the unit launcher the world lives where a run's unit may write it (its adapter's
+        # world_dir), since the unit hides /tmp and /home
+        base = os.environ.get("HNX_CONFORM_WORLD_DIR") or None
+        self.tmp = Path(tempfile.mkdtemp(prefix="hnx-runner-world-", dir=base))
+        if base:
+            os.chmod(self.tmp, 0o777)
         self.handles: list[tuple[Any, Any]] = []
         self.servers: dict[str, dict[str, Any]] = {
             "lake": {
@@ -232,6 +240,9 @@ def _sizes(r, w):
 
 
 # ------------------------------------------------------------------------------- c. cancel
+# A process of the run is found by a marker in its command line (the path of the file it writes),
+# never by the pid it writes: under the unit launcher a run has its own PID namespace, so the pid a
+# process sees for itself names another process, or none, on the host.
 @SUITE.check(
     "cancel-ends-the-whole-session",
     "a cancel ends every process of the run, a setsid descendant included, as KilledByController",
@@ -247,15 +258,12 @@ def _cancel(r, w):
         while not _pid_written(pidfile) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert _pid_written(pidfile), "the session's stdio server never started its descendant"
-        daemon = int(pidfile.read_text())
         r.cancel(h)
         out = r.wait(h, WAIT_S)
     finally:
         r.cancel(h)
-    deadline = time.monotonic() + 5
-    while _alive(daemon) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert not _alive(daemon), f"a setsid descendant (pid {daemon}) outlived the cancel"
+    left = _wait_gone(str(pidfile))
+    assert not left, f"a setsid descendant (pids {left}) outlived the cancel"
     assert out.cls == "KilledByController", f"a cancelled run ended {out.cls} ({out.detail})"
 
 
@@ -267,20 +275,16 @@ def _cancel(r, w):
 @_with_world
 def _clean_exit_detached(r, w):
     pidfile = w.tmp / "gateway.pid"
-    daemon = 0
     try:
         _, out = _session(r, w, w.run(), body=_probe("detach", str(pidfile)))
         assert _pid_written(pidfile), "the probe never started its detached process"
-        daemon = int(pidfile.read_text())
-        deadline = time.monotonic() + 5
-        while _alive(daemon) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert not _alive(daemon), f"a detached process (pid {daemon}) outlived a clean exit"
+        left = _wait_gone(str(pidfile))
+        assert not left, f"a detached process (pids {left}) outlived a clean exit"
         assert out.cls is None, f"the run ended {out.cls} ({out.detail})"
     finally:
-        if daemon and _alive(daemon):
+        for pid in _marked(str(pidfile)):
             with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.kill(daemon, signal.SIGKILL)
+                os.kill(pid, signal.SIGKILL)
 
 
 def _pid_written(path: Path) -> bool:
@@ -290,12 +294,32 @@ def _pid_written(path: Path) -> bool:
         return False
 
 
-def _alive(pid: int) -> bool:
-    try:
-        with open(f"/proc/{pid}/stat", encoding="ascii") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
-    except (OSError, IndexError):
-        return False
+def _marked(marker: str) -> list[int]:
+    """The live processes whose command line holds ``marker``, this one excluded."""
+    me, found = os.getpid(), []
+    needle = marker.encode()
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) == me:
+            continue
+        try:
+            with open(f"/proc/{name}/cmdline", "rb") as f:
+                if needle not in f.read():
+                    continue
+            with open(f"/proc/{name}/stat", encoding="ascii") as f:
+                if f.read().rsplit(")", 1)[1].split()[0] in ("Z", "X"):
+                    continue
+        except (OSError, IndexError):
+            continue
+        found.append(int(name))
+    return found
+
+
+def _wait_gone(marker: str, timeout_s: float = 5.0) -> list[int]:
+    """The processes still marked ``marker`` after up to ``timeout_s``."""
+    deadline = time.monotonic() + timeout_s
+    while (left := _marked(marker)) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return left
 
 
 # ---------------------------------------------------------------------------------- d. stall

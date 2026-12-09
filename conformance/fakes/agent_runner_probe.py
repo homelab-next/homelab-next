@@ -25,6 +25,19 @@ The modes:
   ``ok`` (a call the gateway answers) or ``rejected`` (a call it refuses with 400
   ``upstream_rejected``), in order, then exits 1.
 
+The unit launcher's modes (its CI job, ADR-0051 step 4):
+- ``hold MARK`` writes MARK into its run directory, appends its run directory to MARK's ``.dirs``
+  file in the world (so a sibling knows where to look), and sleeps;
+- ``try PATH...`` tries to read, list and write each PATH and to find a process whose command line
+  holds ``hold``, and answers what succeeded and what each listing held (JSON) after an ``end``
+  record;
+- ``hog`` allocates memory until something stops it;
+- ``link-outputs TARGET`` puts a symbolic link to TARGET in place of its stream and its answer;
+  ``fifo-outputs`` puts a FIFO there; both then exit 0;
+- ``escape MARKFILE`` tries to leave a process outside the run's unit (``systemd-run --user`` and
+  ``systemd-run --scope``, each a sleep whose command line holds MARKFILE), writes MARKFILE, and
+  sleeps.
+
 Standard library only (``python3 -I``).
 """
 
@@ -147,6 +160,65 @@ def main(argv: list[str]) -> int:
             json.dump({"stopped": False, "code": 0}, f)
         _write(json.dumps({"type": "end", "turns": 0}))
         return 3
+    if mode == "hold":
+        with open(os.path.join(os.environ["HNX_RUN_DIR"], "secret"), "w", encoding="ascii") as f:
+            f.write(args[0])
+        with open(args[0] + ".dirs", "a", encoding="ascii") as f:
+            f.write(os.environ["HNX_RUN_DIR"] + "\n")
+        time.sleep(3600)
+    if mode == "try":
+        got: dict[str, list[str]] = {}
+        listed: dict[str, list[str]] = {}
+        for path in args:
+            with contextlib.suppress(OSError):
+                listed[path] = sorted(os.listdir(path))
+            done = []
+            for what, fn in (
+                ("read", lambda p: open(p, "rb").read(1)),  # noqa: SIM115
+                ("list", os.listdir),
+                ("write", lambda p: open(os.path.join(p, "probe-was-here"), "w").close()),
+            ):
+                try:
+                    fn(path)
+                    done.append(what)
+                except OSError:
+                    pass
+            got[path] = done
+        seen = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError), open(f"/proc/{pid}/cmdline", "rb") as f:
+                if b"\0hold\0" in f.read():
+                    seen.append(pid)
+        with open(os.path.join(os.environ["HNX_RUN_DIR"], "answer"), "w", encoding="utf-8") as f:
+            json.dump({"paths": got, "listed": listed, "holders": seen}, f)
+        _write(json.dumps({"type": "end", "turns": 0}))
+        return 0
+    if mode == "hog":
+        hoard = []
+        while True:
+            hoard.append(b"\x01" * (64 << 20))  # written, so resident
+    if mode in ("link-outputs", "fifo-outputs"):
+        _write(json.dumps({"type": "end", "turns": 0}))
+        run = os.environ["HNX_RUN_DIR"]
+        for name in ("usage.jsonl", "answer"):
+            path = os.path.join(run, name)
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            if mode == "link-outputs":
+                os.symlink(args[0], path)
+            else:
+                os.mkfifo(path)
+        return 0
+    if mode == "escape":
+        import subprocess
+
+        sleeper = [sys.executable, "-I", "-c", "import time; time.sleep(3600)", args[0]]
+        for how in (["systemd-run", "--user", "--collect", "--quiet"], ["systemd-run", "--scope"]):
+            with contextlib.suppress(OSError):
+                subprocess.run([*how, *sleeper], timeout=20, capture_output=True, check=False)
+        with open(args[0], "w", encoding="ascii") as f:
+            f.write("tried\n")
+        time.sleep(3600)
     if mode == "spaced":
         key = _cred("gateway-key").decode().strip()
         for i in range(int(args[0])):

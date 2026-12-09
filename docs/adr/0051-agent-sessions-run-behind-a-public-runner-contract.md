@@ -6,7 +6,8 @@ summary_of: outline:sha256:3881cb36345d453b
 
 - **Status:** accepted (2026-12-08, by the operator, with every default of its operator decisions;
   steps 2 and 3, the contract surface and the controller's agent runner with its development
-  launcher, are in; steps 4 to 8 are not built yet)
+  launcher, are in; step 4, the unit launcher with its render, polkit rule and suite checks, is in,
+  with the polkit rule amended under decision 7, and its CI job is pending; steps 5 to 8 are not built yet)
 - **Date:** 2026-11-09
 - **Related:** ADR-0013 (agent activity tiers), ADR-0025 (orchestration telemetry), ADR-0029
   (holds released by liveness), ADR-0030 (agents act only through the broker), ADR-0033 (TLP),

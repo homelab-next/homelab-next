@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# The host CI's unit-launcher job runs the agent-runner suite on (ADR-0051 implementation step 4):
+# the controller's account and state directory as the orchestrator deploy makes them, and the
+# suite's two profiles' users, groups and output roots from the agent_users role itself. The
+# suite's adapter (conformance/fakes/agent_runner_unit.py) then plays the deploy of the rendered
+# files. Only for a throwaway host:
+#   sudo ansible-playbook -i localhost, -c local conformance/agent-runner/unit-host.yml
+- name: The unit launcher's host for the agent-runner suite
+  hosts: localhost
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Create the controller's account (the orchestrator deploy's)
+      ansible.builtin.user:
+        name: orchestrator
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: Create the controller's state and run-input directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: orchestrator
+        group: orchestrator
+        mode: "0700"
+      loop: [/var/lib/orchestrator, /var/lib/orchestrator/runs]
+
+    - name: Create the directory the suite's world lives in (outside /home and /tmp)
+      ansible.builtin.file:
+        path: /var/lib/hnx-conform-world
+        state: directory
+        mode: "0755"
+
+    - name: Make the suite's profiles' users with the agent_users role
+      ansible.builtin.include_role:
+        name: agent_users
+      vars:
+        agent_users_profiles: [triage, neighbour]
+        agent_users_output_filesystem: none
