@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The audit of ADR-0045 decision 7 and ADR-0051 decisions 7 and 8, read-only. It also runs in
-# --check (it changes nothing), and fails with every problem it found, one per line.
+# --check (it changes nothing), and fails with every problem it found, one per line. The reading is
+# the role's own module (library/agent_users_audit.py) does the reading.
 - name: Read the account files for the agent users
   agent_users_audit:
     declared: "{{ agent_users_profiles | map('regex_replace', '^', 'hnx-agent-') | list }}"

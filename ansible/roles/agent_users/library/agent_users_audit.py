@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # hnx-script:
 #   id: agent-users-audit
-#   kind: check
+#   kind: tool
 #   purpose: Read the account files of a host and list every way an agent user (hnx-agent-<profile>) can do more than ADR-0045 decision 7 allows.
 #   owner: platform
 #   trigger: [role:agent_users]
