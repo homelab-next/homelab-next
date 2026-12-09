@@ -34,3 +34,16 @@
   loop_control:
     label: "{{ item.path }}"
   tags: [backup, export, restore, upgrade]
+
+# The unit launcher's input root (each run's spec, prompt and run tokens, loaded by the run's unit
+# as credentials): the controller's alone, and its own directory, since the launcher clears every
+# entry of it when the controller starts.
+- name: Create the agent runner's input root
+  ansible.builtin.file:
+    path: "{{ orchestration_agent_input_root }}"
+    state: directory
+    owner: "{{ orchestration_user }}"
+    group: "{{ orchestration_group }}"
+    mode: "0700"
+  when: orchestration_runner_kind == 'profile'
+  tags: [backup, export, restore, upgrade]

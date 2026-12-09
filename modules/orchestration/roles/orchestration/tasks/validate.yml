@@ -229,3 +229,128 @@
       (orchestration_health_job: yes), whose agent has no job unit
   when: orchestration_runner_dispatch | bool
   tags: [readiness, health, backup, restore, export, upgrade]
+
+# The runner chosen per profile (ADR-0051 decision 18). A declared job unit's agent runs only
+# through the dispatcher, which is the exec runner's command: no setting here may take it away.
+- name: Refuse the agent runner alone while job units are declared (their agents would lose the dispatcher)
+  ansible.builtin.assert:
+    that: not (orchestration_runner_kind == 'agent' and orchestration_job_units | length > 0)
+    fail_msg: >-
+      orchestration: orchestration_runner_kind: agent would leave the module job units' agents
+      without their dispatcher (a run unit is an unprivileged agent user and can start no module's
+      unit), and every job of theirs would stop: {{ orchestration_exec_profile_keys | join(', ') }}.
+      Use orchestration_runner_kind: profile, which keeps them on the exec runner and runs the
+      agent profiles beside them
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: Validate the runner kind
+  ansible.builtin.assert:
+    that:
+      - orchestration_runner_kind in ['exec', 'profile']
+      - orchestration_agent_profiles is sequence and orchestration_agent_profiles is not string
+      # agent profiles under the exec runner alone would be configured and never run
+      - orchestration_runner_kind == 'profile' or orchestration_agent_profiles | length == 0
+    fail_msg: >-
+      orchestration: orchestration_runner_kind is exec (the exec runner alone) or profile (the
+      runner chosen per profile); the agent runner alone is not offered by this role.
+      orchestration_agent_profiles is a list, and is empty unless the kind is profile (under exec
+      nothing would run them)
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: Refuse the per-profile selection without the dispatcher and the gateway
+  ansible.builtin.assert:
+    that:
+      # the exec runner beside agent units runs one trusted command, the dispatcher, and nothing else
+      - orchestration_runner_dispatch | bool
+      - orchestration_job_units | length > 0
+      - orchestration_gateway_id != ''
+    fail_msg: >-
+      orchestration: orchestration_runner_kind: profile keeps the exec runner for the module job
+      units only: it needs orchestration_runner_dispatch: true and one or more
+      orchestration_job_units (with the unit launcher the controller's user is in every agent
+      group, so the exec runner's command must be the dispatcher, never an agent's), and
+      orchestration_gateway_id (an agent session's model calls go to the gateway, under each
+      backend's role)
+  when: orchestration_runner_kind == 'profile'
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: Validate the agent profiles
+  ansible.builtin.assert:
+    that:
+      - orchestration_agent_profiles | length >= 1
+      - orchestration_agent_profiles | reject('mapping') | list | length == 0
+      - >-
+        orchestration_agent_profiles | map('dict2items') | flatten | map(attribute='key')
+        | reject('in', ['key', 'gateway_key']) | list | length == 0
+      - >-
+        orchestration_agent_profiles | map(attribute='key', default='') | map('string')
+        | reject('match', orchestration_agent_key_slug_pattern) | list | length == 0
+      - orchestration_agent_profile_keys | unique | list | length == orchestration_agent_profiles | length
+      - orchestration_health_agent_key not in orchestration_agent_profile_keys
+      - >-
+        orchestration_agent_profiles | map(attribute='gateway_key', default='') | map('string')
+        | reject('match', orchestration_ref_pattern) | list | length == 0
+      # a key per profile (ADR-0045): never shared between two, never a caller's token, the events
+      # token or the key in the exec runner's homes
+      - >-
+        orchestration_agent_profiles | map(attribute='gateway_key') | unique | list | length
+        == orchestration_agent_profiles | length
+      - >-
+        orchestration_agent_profiles | map(attribute='gateway_key')
+        | select('in', (orchestration_callers | map(attribute='secret') | list)
+                       + [orchestration_events_ref, orchestration_gateway_key_ref])
+        | list | length == 0
+      - orchestration_agent_body is sequence and orchestration_agent_body is not string
+      - orchestration_agent_body | length >= 1
+      - orchestration_agent_body | reject('string') | list | length == 0
+      - orchestration_agent_body[0] is match('^/') and '..' not in orchestration_agent_body[0].split('/')
+      - orchestration_agent_exit_classes is mapping
+      - >-
+        orchestration_agent_exit_classes.keys() | map('string') | reject('match', '^[1-9][0-9]{0,2}\Z')
+        | list | length == 0
+      - >-
+        orchestration_agent_exit_classes.values() | reject('in', orchestration_agent_exit_class_names)
+        | list | length == 0
+      - >-
+        [orchestration_agent_output_root, orchestration_agent_config_root]
+        | reject('match', orchestration_path_pattern) | list | length == 0
+      - >-
+        orchestration_agent_credstore is match(orchestration_path_pattern)
+        or orchestration_agent_credstore == '/etc/credstore.encrypted'
+      - >-
+        [orchestration_agent_output_root, orchestration_agent_config_root, orchestration_agent_credstore,
+         orchestration_data_root, orchestration_config_dir] | unique | list | length == 5
+      - orchestration_agent_units_base == '/' or orchestration_agent_units_base is match(orchestration_path_pattern)
+      - orchestration_agent_systemd_creds is match(orchestration_path_pattern)
+      - orchestration_agent_memory_max is match('^[1-9][0-9]{0,5}[KMGT]?\Z')
+      - orchestration_agent_tasks_max | int >= 16
+      - orchestration_agent_cpu_quota is match('^[1-9][0-9]{0,4}%\Z')
+      - orchestration_agent_resolver_addresses is sequence and orchestration_agent_resolver_addresses is not string
+      - orchestration_agent_resolver_addresses | reject('string') | list | length == 0
+      - >-
+        (orchestration_agent_body | to_json) is not search(orchestration_forbidden_value_pattern)
+    fail_msg: >-
+      orchestration: orchestration_agent_profiles is a list of one or more {key, gateway_key}: key
+      a distinct slug of at most 22 characters (the profile's agent_key and its user
+      hnx-agent-<key>), never the health check's; gateway_key a distinct secret: reference, the
+      profile's own (never a caller's token, the events token or orchestration_gateway_key_ref).
+      orchestration_agent_body is the runner body's command, an absolute program and its arguments,
+      naming no address or workstation path; orchestration_agent_exit_classes maps an exit status
+      (1 to 999) to backend-fault, concurrency-limited or turn-failed; the output root, the
+      configuration root and the credential store are canonical absolute paths of three components
+      or more that differ from each other and from the controller's own; the units root is / or
+      such a path; the memory bound is like 4G, the tasks bound 16 or more, the CPU quota like 200%
+  when: orchestration_runner_kind == 'profile'
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: Refuse a profile on both runners (a job unit's agent is never also given an agent unit)
+  ansible.builtin.assert:
+    that: orchestration_agent_profile_keys | select('in', orchestration_exec_profile_keys) | list | length == 0
+    fail_msg: >-
+      orchestration: a profile has one runner. These agents are declared by a module job unit
+      (orchestration_job_units), so they run through the dispatcher, and are also listed in
+      orchestration_agent_profiles:
+      {{ orchestration_agent_profile_keys | select('in', orchestration_exec_profile_keys) | join(', ') }}.
+      Drop them from one of the two
+  when: orchestration_runner_kind == 'profile'
+  tags: [readiness, health, backup, restore, export, upgrade]

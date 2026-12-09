@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# The agent runner's side of a controller whose runner is chosen per profile (ADR-0051 decision 18,
+# README "Agent profiles"): each agent profile's user, group and output root (role agent_users),
+# its gateway key sealed on the host, and what `controller agent-units` renders from the checked
+# configuration: each profile's unit template hnx-agent-<key>@.service and grants file, and the one
+# polkit rule that lets the controller's user start and stop those profiles' run units and nothing
+# else. The job units' agents get none of it: they stay on the exec runner behind the dispatcher.
+- name: Create the agent users, their groups and their output roots
+  ansible.builtin.include_role:
+    name: agent_users
+  vars:
+    agent_users_profiles: "{{ orchestration_agent_profile_keys }}"
+    agent_users_controller_user: "{{ orchestration_user }}"
+    agent_users_output_root: "{{ orchestration_agent_output_root }}"
+  when: orchestration_manage_accounts | bool
+
+- name: Create the credential store (root's alone)
+  ansible.builtin.file:
+    path: "{{ orchestration_agent_credstore }}"
+    state: directory
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0700"
+
+- name: Seal each agent profile's gateway key on the host
+  ansible.builtin.include_tasks: seal.yml
+  loop: "{{ orchestration_agent_profiles }}"
+  loop_control:
+    loop_var: orchestration_agent_profile
+    label: "{{ orchestration_agent_profile.key }}"
+
+# The render reads the configuration the controller is about to check (controller.check.yaml) and
+# the profiles just installed. --check writes nothing and exits 1 when a file differs or is
+# missing, so a converged host is asked once and nothing is rewritten.
+- name: Ask the controller whether the agent units on the host are its render
+  ansible.builtin.command:
+    argv:
+      - "{{ orchestration_bin }}"
+      - agent-units
+      - --config
+      - "{{ orchestration_controller_check_yaml }}"
+      - --out
+      - "{{ orchestration_agent_units_base }}"
+      - --check
+  register: orchestration_agent_units_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Render the agent profiles' unit templates, grants files and polkit rule
+  ansible.builtin.command:
+    argv:
+      - "{{ orchestration_bin }}"
+      - agent-units
+      - --config
+      - "{{ orchestration_controller_check_yaml }}"
+      - --out
+      - "{{ orchestration_agent_units_base }}"
+  register: orchestration_agent_units_render
+  changed_when: true
+  when: not ansible_check_mode and orchestration_agent_units_check.rc != 0
+
+- name: Reload systemd when a unit template changed
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", daemon-reload]
+  changed_when: true
+  when: orchestration_agent_units_render is changed and orchestration_start | bool

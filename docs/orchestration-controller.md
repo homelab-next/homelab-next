@@ -661,7 +661,12 @@ runner:
   runs gets no template, no grants file and no name in the polkit rule.
 - Under the exec runner a session is the controller's own user, which with the unit launcher is
   in every agent group. So `runner.exec` beside agent units is for a trusted command (a deploy's
-  own dispatcher), never an agent body. The example unit,
+  own dispatcher), never an agent body.
+
+The orchestration role renders this kind with `orchestration_runner_kind: profile`
+([modules/orchestration](../modules/orchestration/README.md), "Agent profiles"): the exec list is
+the declared job units' agents, the agent list the site's agent profiles, there is no default,
+and validation refuses any setting that would take the dispatcher from a job unit's agent. The example unit,
 `orchestrator/deploy/systemd/orchestrator.service`, is named after the registry row (ADR-0026
 decision 16). It sets `UMask=0077`, `StateDirectoryMode=0700`, `RuntimeDirectory=` for the lock
 file, `KillMode=mixed`, `ExecReload` as SIGHUP, and `controller check` as `ExecStartPre`, with

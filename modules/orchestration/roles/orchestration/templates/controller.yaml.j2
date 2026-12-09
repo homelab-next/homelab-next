@@ -39,7 +39,14 @@ interlock_wait_timeout_seconds: {{ orchestration_interlock_wait_timeout_seconds 
 orphan_grace_seconds: {{ orchestration_orphan_grace_seconds | int }}
 {% endif %}
 runner:
-  kind: exec
+  kind: {{ orchestration_runner_kind }}
+{% if orchestration_runner_kind == 'profile' %}
+  # ADR-0051 decision 18: the job units' agents stay on the exec runner behind the dispatcher;
+  # the agent profiles run on the agent runner; a profile in neither list is refused (no default)
+  profiles:
+    exec: {{ orchestration_exec_profile_keys | to_json }}
+    agent: {{ orchestration_agent_profile_keys | to_json }}
+{% endif %}
   exec:
     argv: {{ orchestration_runner_argv_effective | map('string') | list | to_json }}
 {% if orchestration_runner_usage_args | length > 0 %}
@@ -57,6 +64,29 @@ runner:
 {% endif %}
 {% if orchestration_runner_kill_grace_seconds | int > 0 %}
     kill_grace_seconds: {{ orchestration_runner_kill_grace_seconds | int }}
+{% endif %}
+{% if orchestration_runner_kind == 'profile' %}
+  agent:
+    launcher: unit
+    body: {{ orchestration_agent_body | map('string') | list | to_json }}
+{% if orchestration_agent_exit_classes | length > 0 %}
+    exit_classes: {{ '{' }}{% set ac = orchestration_agent_exit_classes %}{% for k in ac | list | map('int') | unique | sort %}{{ k }}: {{ (ac[k | string] if (k | string) in ac else ac[k]) | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
+{% endif %}
+    gateway_url: {{ orchestration_gateway_base_url | to_json }}
+    # a backend's home above is the exec runner's; an agent session asks the gateway for this role
+    model_roles: {{ '{' }}{% for b in orchestration_backends %}{{ b.name | to_json }}: {{ b.role | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
+    unit:
+      controller_user: {{ orchestration_user | to_json }}
+      input_root: {{ orchestration_agent_input_root | to_json }}
+      output_root: {{ orchestration_agent_output_root | to_json }}
+      config_root: {{ orchestration_agent_config_root | to_json }}
+      credstore: {{ orchestration_agent_credstore | to_json }}
+      memory_max: {{ orchestration_agent_memory_max | to_json }}
+      tasks_max: {{ orchestration_agent_tasks_max | int }}
+      cpu_quota: {{ orchestration_agent_cpu_quota | to_json }}
+{% if orchestration_agent_resolver_addresses | length > 0 %}
+      resolver_addresses: {{ orchestration_agent_resolver_addresses | to_json }}
+{% endif %}
 {% endif %}
   timeout_seconds: {{ orchestration_runner_timeout_seconds | int }}
 {% if orchestration_runner_job_timeout_seconds | int > 0 %}

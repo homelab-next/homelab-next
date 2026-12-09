@@ -1,0 +1,4 @@
+---
+group: Added
+---
+orchestration role: `orchestration_runner_kind: profile` renders a controller whose runner is chosen per profile (ADR-0051 decision 18, plan step 10). The declared job units' agents stay on the exec runner behind the dispatcher; the profiles in `orchestration_agent_profiles` run on the agent runner's unit launcher. The role creates their users (`agent_users`), seals each profile's gateway key on the host with `systemd-creds encrypt --with-key=host` (never in a log, a diff or another file; resealed only when the key differs), and runs `controller agent-units` for their unit templates, grants files and polkit rule. Validation refuses the agent runner alone while job units are declared, naming their agents, and a profile on both runners. The default (`exec`) renders the same configuration and unit as before, held by golden files.
