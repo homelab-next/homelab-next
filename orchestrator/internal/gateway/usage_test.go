@@ -149,14 +149,37 @@ type stalledSync struct {
 	calls   int
 	release chan struct{}
 	err     error
+	waiting int // syncs that have started and are held at release
 }
 
 func (s *stalledSync) sync(f *os.File) error {
+	s.mu.Lock()
+	s.waiting++
+	s.mu.Unlock()
 	<-s.release
 	s.mu.Lock()
 	s.calls++
 	s.mu.Unlock()
 	return s.err
+}
+
+// waitHeld blocks until n syncs are held at release: the writer is then provably stalled in its
+// fsync, with its group fixed, so how many records it holds no longer depends on scheduling.
+func (s *stalledSync) waitHeld(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		w := s.waiting
+		s.mu.Unlock()
+		if w >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the writer never reached its fsync")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func (s *stalledSync) count() int { s.mu.Lock(); defer s.mu.Unlock(); return s.calls }
@@ -230,17 +253,29 @@ func TestGatewayUsageQueueFullDropsLoudly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Close waits on the stalled writer, so release it first even when an assertion fails (defers
+	// run last-in first-out): a failure here must be a failure, not a 600 s package timeout.
 	defer u.Close()
+	var once sync.Once
+	release := func() { once.Do(func() { close(ss.release) }) }
+	defer release()
+	// Park the writer in its fsync holding exactly one record. Without this the writer drains the
+	// queue while the appends run, so how many records it holds, and so how many are dropped,
+	// depends on scheduling (race detector, shuffle): seed 1796847449424131021 saw 4, not 5.
+	if err := u.Append(UsageRecord{TS: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	ss.waitHeld(t, 1)
 	for i := 0; i < 10; i++ {
 		if err := u.Append(UsageRecord{TS: "x"}); err != nil {
 			t.Fatal(err) // a full queue is not the caller's error
 		}
 	}
-	// at most 3 in the writer's hands (the first and the 2 it drained) and 2 queued: 5 dropped
-	if u.Dropped() < 5 {
-		t.Fatalf("dropped %d", u.Dropped())
+	// the writer holds 1 and 2 are queued: the other 8 are dropped
+	if u.Dropped() != 8 {
+		t.Fatalf("dropped %d, want 8", u.Dropped())
 	}
-	close(ss.release)
+	release()
 	u.Flush(5 * time.Second)
 	lmu.Lock()
 	defer lmu.Unlock()
