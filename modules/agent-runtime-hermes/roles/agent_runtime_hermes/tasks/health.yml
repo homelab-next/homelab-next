@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy: the release of the module's current pins is installed, holds to them, and is the one
+# <prefix>/current names. Reads only.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: inputs.yml
+    - name: Audit the release on the host
+      ansible.builtin.include_tasks: audit.yml
+    - name: Read the current link
+      ansible.builtin.stat:
+        path: "{{ agent_runtime_hermes_prefix }}/current"
+      register: agent_runtime_hermes_current
+    - name: The release in use is the release of the current pins
+      ansible.builtin.assert:
+        that:
+          - agent_runtime_hermes_current.stat.islnk | default(false)
+          - agent_runtime_hermes_current.stat.lnk_target == 'releases/' ~ agent_runtime_hermes_release
+        fail_msg: >-
+          agent-runtime-hermes: {{ agent_runtime_hermes_prefix }}/current is not release
+          {{ agent_runtime_hermes_release }} (the module's current pins): run the role
+  tags: [health]

@@ -8,17 +8,19 @@
         "2": "usage error"
       },
       "id": "agent-runtime-hermes",
-      "inputs": "modules/agent-runtime-hermes (the manifest, runtime/pin.yml, runtime/requirements.txt); a work directory; the network for fetch only",
+      "inputs": "modules/agent-runtime-hermes (the manifest, runtime/pin.yml, runtime/requirements.txt); a work directory; the network for fetch and bundle only",
       "kind": "tool",
       "language": "python",
-      "outputs": "the work directory (source.tar.gz, venv, tree, stock); the two verdicts",
+      "outputs": "the work directory (source.tar.gz, venv, tree, stock); the two verdicts; or the bundle file and its sha256",
       "owner": "maintainers",
       "path": "tools/agent_runtime_hermes.py",
-      "purpose": "Fetch the pinned agent runtime by hash, build its patched tree, and run the agent-runner suite against the provider's runner body and against upstream as shipped.",
+      "purpose": "Fetch the pinned agent runtime by hash, build its patched tree, and run the agent-runner suite against the provider's runner body and against upstream as shipped; or build the bundle a guest installs the runtime from.",
       "status": "active",
       "trigger": [
         "make:agent-runtime-hermes-conformance",
-        "ci:ci/agent-runtime-hermes"
+        "make:agent-runtime-hermes-bundle",
+        "ci:ci/agent-runtime-hermes",
+        "ci:ci/agent-runtime-hermes-install"
       ]
     },
     {
@@ -57,6 +59,44 @@
       "status": "active",
       "trigger": [
         "script:agent-runtime-hermes"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the release is installed and holds to the pins",
+        "1": "a part did not match its pin, the bundle holds something it may not, or the release is not what its record says",
+        "2": "usage error"
+      },
+      "id": "agent-runtime-hermes-install",
+      "inputs": "the pins (a JSON file the role renders from the module's pin and manifest), the bundle (install only), the patch library (homelabnext/modules/patches.py, copied beside this file), the release directory",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the release directory and its `installed` record (install); one JSON line saying what is there (both)",
+      "owner": "platform",
+      "path": "modules/agent-runtime-hermes/roles/agent_runtime_hermes/files/hnx_agent_runtime_install.py",
+      "purpose": "On a guest, turn the agent runtime's bundle into one read-only release (the pinned interpreter, the hashed wheels, the patched tree, the runner body), every part held to the module's pins, and audit a release that is installed.",
+      "status": "active",
+      "trigger": [
+        "role:agent_runtime_hermes"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the step passed",
+        "1": "a setting is missing, the guest kept a network, a run failed, the second run changed something, or a digest, an owner or a mode is not what is pinned"
+      },
+      "id": "agent-runtime-hermes-install-ci",
+      "inputs": "HNX_PY, BUNDLE, PREFIX, GUEST; docker; the network for `up` only (the image, the distribution's packages)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the release under PREFIX; a verdict line per step",
+      "owner": "maintainers",
+      "path": "tools/agent_runtime_hermes_install.sh",
+      "purpose": "Converge the agent runtime's role twice in a Debian 13 container without a network, and hold the installed tree's digest to the module's manifest from outside the container.",
+      "status": "active",
+      "trigger": [
+        "ci:ci/agent-runtime-hermes-install",
+        "make:agent-runtime-hermes-install"
       ]
     },
     {
@@ -939,6 +979,7 @@
       "status": "active",
       "trigger": [
         "ci:ci/agent-runtime-hermes",
+        "ci:ci/agent-runtime-hermes-install",
         "ci:ci/gateway-conformance",
         "ci:ci/orchestration-conformance"
       ]

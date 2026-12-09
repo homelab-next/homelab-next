@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the agent runtime on the guest the site placed the module's `runner` role
+# on: the guest whose controller runs agent sessions. Build the bundle first, from the same
+# checkout, on the control node (the only step that uses a network):
+#   python3 tools/agent_runtime_hermes.py bundle --work <dir> --out <bundle>
+#   ansible-playbook -i <inventory with --selection> modules/agent-runtime-hermes/playbooks/install.yml \
+#     -e agent_runtime_hermes_bundle=<bundle>
+# The role's readiness hook runs first: it refuses a missing bundle and a guest the pinned
+# interpreter is not for, before anything is written.
+- name: Install the agent runtime
+  hosts: mod_agent_runtime_hermes_runner
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: agent_runtime_hermes
+        tasks_from: readiness
+      tags: [mod_agent_runtime_hermes]
+  roles:
+    - role: agent_runtime_hermes
+      tags: [mod_agent_runtime_hermes]

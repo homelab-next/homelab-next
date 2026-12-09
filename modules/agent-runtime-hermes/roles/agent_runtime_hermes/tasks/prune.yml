@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Older releases are removed, the newest agent_runtime_hermes_keep_releases kept; never the
+# current one, and never anything that is not a release directory (16 hex digits) or its pins file.
+- name: Find the releases
+  ansible.builtin.find:
+    paths: "{{ agent_runtime_hermes_releases_dir }}"
+    file_type: directory
+    recurse: false
+    patterns: ['^[0-9a-f]{16}$']
+    use_regex: true
+  register: agent_runtime_hermes_found
+
+- name: Name the releases past the ones kept
+  ansible.builtin.set_fact:
+    agent_runtime_hermes_past: >-
+      {{ (agent_runtime_hermes_found.files | rejectattr('path', 'equalto', agent_runtime_hermes_release_dir)
+          | rejectattr('islnk') | sort(attribute='mtime', reverse=true) | map(attribute='path') | list)[agent_runtime_hermes_keep_releases | int:] }}
+
+- name: Remove each of them and its pins file
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ agent_runtime_hermes_past + (agent_runtime_hermes_past | map('regex_replace', '$', '.json') | list) }}"
+  loop_control:
+    label: "{{ item | basename }}"

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# `tasks_from: validate` (or --tags validate on main): the inputs, then the audit of the host.
+- name: Validate the inputs
+  ansible.builtin.include_tasks:
+    file: inputs.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+
+- name: Audit the release on the host
+  ansible.builtin.include_tasks:
+    file: audit.yml
+    apply:
+      tags: [validate]
+  tags: [validate]

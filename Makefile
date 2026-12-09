@@ -289,6 +289,25 @@ agent-runtime-hermes-conformance:
 	$(PY) tools/agent_runtime_hermes.py build --work $(CURDIR)/build/agent-runtime-hermes
 	$(PY) tools/agent_runtime_hermes.py run --work $(CURDIR)/build/agent-runtime-hermes
 
+# what the provider's role installs on a guest (modules/agent-runtime-hermes/README.md, "Installing
+# on a guest"): one tar of the pinned interpreter, the runtime's source and its wheels, each by
+# hash, and its sha256. Needs a network and linux on the pin's machine type.
+.PHONY: agent-runtime-hermes-bundle
+agent-runtime-hermes-bundle:
+	$(PY) tools/agent_runtime_hermes.py bundle --work $(CURDIR)/build/agent-runtime-hermes --out $(CURDIR)/build/agent-runtime-hermes-bundle/agent-runtime-hermes.tar
+
+# the role's proof, as CI's agent-runtime-hermes-install job runs it: converge twice in a Debian 13
+# container without a network, then hold the installed tree's digest to the manifest. Needs docker.
+.PHONY: agent-runtime-hermes-install
+agent-runtime-hermes-install: export HNX_PY = $(PY)
+agent-runtime-hermes-install: export BUNDLE = $(CURDIR)/build/agent-runtime-hermes-bundle/agent-runtime-hermes.tar
+agent-runtime-hermes-install: export PREFIX = $(CURDIR)/build/agent-runtime-hermes-guest/hnx-agent-runtime
+agent-runtime-hermes-install: agent-runtime-hermes-bundle
+	tools/agent_runtime_hermes_install.sh up
+	tools/agent_runtime_hermes_install.sh converge; rc=$$?; \
+	  [ $$rc -ne 0 ] || tools/agent_runtime_hermes_install.sh digest; rc=$$?; \
+	  tools/agent_runtime_hermes_install.sh down; exit $$rc
+
 # the pinned artefact the orchestration module deploys (modules/orchestration): the controller as a
 # static, reproducible binary (no VCS stamp, no build id, trimmed paths) and its sha256, which the
 # site pins as orchestration_binary_sha256. The same source and Go toolchain give the same bytes.

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# What the guest must be for the pinned interpreter and its wheels: the pin's machine, a C library
+# no older than the one the wheels were picked for, and an interpreter of its own for the helper.
+- name: Ask the guest its machine and C library
+  ansible.builtin.command:
+    argv: ["{{ agent_runtime_hermes_body_python }}", -I, -c, "import platform, tarfile; print(platform.machine(), platform.libc_ver()[0], platform.libc_ver()[1], hasattr(tarfile, 'data_filter'))"]
+  register: agent_runtime_hermes_host
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a guest the pinned interpreter or its wheels are not for
+  ansible.builtin.assert:
+    that:
+      - _host | length == 4
+      - _host[0] == agent_runtime_hermes_pin.interpreter.machine
+      - _host[1] == 'glibc'
+      - _host[2] is version(agent_runtime_hermes_pin.interpreter.glibc, '>=')
+      - _host[3] == 'True'
+    fail_msg: >-
+      agent-runtime-hermes: this guest is {{ agent_runtime_hermes_host.stdout | trim }} (machine, C
+      library and its version, whether its own Python's tarfile has extraction filters); the pinned
+      interpreter and the bundled wheels are for {{ agent_runtime_hermes_pin.interpreter.machine }}
+      with glibc {{ agent_runtime_hermes_pin.interpreter.glibc }} or later, and the helper unpacks
+      nothing without the filters (Python 3.11.4 or later)
+  vars:
+    _host: "{{ agent_runtime_hermes_host.stdout.split() }}"

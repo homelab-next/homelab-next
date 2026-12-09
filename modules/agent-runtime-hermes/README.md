@@ -11,13 +11,15 @@ behind the agent-runner contract
 | `runtime/runner_body.py` | the runner body: one session spec in, one run of the runtime, the contract's usage stream and answer out. Standard library only, run as `python3 -I` |
 | `runtime/plugin/hnx-usage/` | a runtime plugin: one `call` record per model call and one `tool_call` record per MCP tool call, written as they happen |
 | `patches/0001-mcp-call-meta.patch` | the one source change (listed in `module.yml`, see [Patches](#patches)) |
-| `runtime/pin.yml`, `runtime/requirements.txt` | what "1.0.0" is, by hash |
+| `runtime/pin.yml`, `runtime/requirements.txt` | what "1.0.0" is, by hash, and the interpreter it runs on, by hash |
+| `roles/agent_runtime_hermes/`, `playbooks/` | the install on a guest (see [Installing on a guest](#installing-on-a-guest)) |
 | `python/hnx_modules/agent_runtime_hermes/` | the body's argv and exit classes, for a launcher |
 | `conformance/target.yml` | the agent-runner suite against the body under the reference launcher |
 
-It installs nothing. Where the pinned tree and its interpreter live on a controller, and the
-launcher that runs the body as a unit, are the site's deploy; both paths reach the body as
-arguments (`--python`, `--tree`), never from the session spec.
+Its role installs the pinned interpreter, the wheels and the patched tree on a guest as one
+read-only release. The launcher that runs the body as a unit is the site's deploy; the release's
+interpreter and tree reach the body as arguments (`--python`, `--tree`), never from the session
+spec.
 
 ## The pin
 
@@ -39,6 +41,95 @@ that can be moved:
 
 `tools/agent_runtime_hermes.py` does this in three steps (`fetch`, `build`, `run`); only `fetch`
 uses a network, and CI runs the rest in a network namespace with loopback only.
+
+## The interpreter
+
+Upstream's lock resolves for Python 3.14 only (`uv.lock`: `supported-markers =
+["python_full_version >= '3.14'"]`; its `.python-version` is 3.14), though its metadata accepts
+3.11 and later. An export of that lock for 3.13 marks every requirement `python_full_version >=
+'3.14'`, so a 3.13 interpreter would install none of them. A lock for 3.13 would therefore be this
+module's own resolution, not upstream's: a dependency set upstream never ran, to be resolved again
+at every pin. So the module keeps upstream's lock and pins the interpreter instead.
+
+A guest's distribution may not package 3.14 (Debian 13 has 3.13). `runtime/pin.yml`
+(`interpreter`) pins one relocatable CPython build, the
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone) project's
+`install_only_stripped` archive, by URL and sha256, like every downloaded tool here
+(CONTRIBUTING.md, "Keeping pins current": version and checksum, a release at least 14 days old).
+What that choice is and is not:
+
+- It is one archive, verified before it is unpacked, with nothing built or fetched on the guest:
+  no compiler, no package index, no second package manager. A source build of CPython on the
+  guest would need a toolchain on the host that runs agents and would run build scripts there.
+- It is a third party's build, not the language project's (which publishes no Linux binary). The
+  archive links its own OpenSSL, SQLite and the rest statically, so a fix in any of them reaches
+  a guest only when the pin moves. The weekly pin-freshness report does not read this file, so
+  the interpreter and the runtime move together, by hand, when the runtime's pin is reviewed.
+- It is for one machine type (`machine`) and the wheels are picked for one C library floor
+  (`glibc`). Another architecture is a second pin and a second bundle.
+
+The interpreter never runs the runner body, which stays on the guest's own Python, standard
+library only. It runs only the runtime, as the run's user.
+
+## Installing on a guest
+
+```
+python3 tools/agent_runtime_hermes.py bundle --work <dir> --out <bundle>   # control node, network
+ansible-playbook ... modules/agent-runtime-hermes/playbooks/install.yml \
+  -e agent_runtime_hermes_bundle=<bundle>                                    # guest: no network
+```
+
+`bundle` (`make agent-runtime-hermes-bundle`) fetches the interpreter's archive and the runtime's
+source archive, each refused unless its sha256 is the pin's, and every wheel of
+`runtime/requirements.txt`, downloaded by the pinned interpreter itself (so its version and ABI
+decide the markers and tags) with `--require-hashes --only-binary :all:`, for the pin's machine
+and for no C library newer than the pin's, whatever the control node runs. `--index-url` names a
+declared mirror in place of the package index. The bundle also carries the module's own files
+the install needs. It is transport, not trust: nothing is believed for being in it.
+
+The role (`roles/agent_runtime_hermes`) copies the bundle to the guest and builds one release
+under `/opt/hnx-agent-runtime/releases/<id>/`, where `<id>` is the digest of the pins. On the
+guest, with no network, its helper holds every part to a pin the role read from this module on
+the control node:
+
+| Part | Held to |
+|---|---|
+| the interpreter's archive | `interpreter.sha256`, before it is unpacked; then the version it reports |
+| the source archive | `archive.sha256` (the patches' `applies_to`), before it is unpacked |
+| each patch, and the tree after it | the manifest's `sha256` and `patched_sha256`, by the module's own build (`homelabnext/modules/patches.py`, copied beside the helper) |
+| each wheel | its hash in `requirements.txt`, by pip (`--no-index --require-hashes --only-binary :all:`), into an environment of its own |
+| the runner body, the plugin, `requirements.txt` | the sha256 of each file as it is on the control node |
+
+A release holds `python/` (the interpreter), `venv/` (the wheels), `tree/` (the patched source,
+whose digest is the manifest's last `patched_sha256`) and `runtime/` (the body and its plugin).
+Everything in it is root's and nothing is writable by a group or by others. A release without its
+`installed` record is an interrupted build: nothing runs from it and the next run builds it
+again. A release with its record is never written again.
+
+The role then audits the release (`--tags validate` does only that, and changes nothing): the
+tree's digest, the installed files, the interpreter's version, the installed distributions against
+the record, owners and modes. It sets three facts for the deploy that renders the launcher:
+
+| Fact | What it is |
+|---|---|
+| `agent_runtime_hermes_body` | the body's whole command: the guest's Python, `-I`, the release's `runner_body.py`, `--python` the release's interpreter, `--tree` the release's tree. This is the unit template's `ExecStart` (`runner.agent.body`) |
+| `agent_runtime_hermes_python`, `agent_runtime_hermes_tree` | the two paths alone |
+
+The paths name the release, not `current`, so a run that has started never changes interpreter
+or tree under it, and a rendered unit says exactly which release it runs. `<prefix>/current`
+links the release of the pins last deployed, for a person and for the health hook.
+
+**Upgrade and rollback.** A new pin is a new release beside the one in use. The role keeps the
+two newest besides the current one (`agent_runtime_hermes_keep_releases`), so rolling back is
+deploying the earlier checkout: its release is found installed, audited, and linked, and nothing
+is copied. A run still using a release three deploys old loses it; keep more if runs are long.
+
+**What a second run does.** Nothing: it copies no bundle, runs the audit and reports no change.
+
+CI's `agent-runtime-hermes-install` job builds the bundle, converges the role twice in a
+Debian 13 container with no network (the second run must change nothing), and holds the
+installed tree's digest, computed outside the container, to the manifest's `patched_sha256`. It
+then runs the agent-runner suite against the installed release.
 
 ## One run
 
@@ -144,4 +235,5 @@ make agent-runtime-hermes-conformance
 ```
 
 fetches by hash, builds the patched tree and runs the suite. The provider must pass every check;
-upstream as shipped must fail the three named above.
+upstream as shipped must fail the three named above. `tools/agent_runtime_hermes.py run --release
+DIR` runs the provider's checks against a release the role installed.

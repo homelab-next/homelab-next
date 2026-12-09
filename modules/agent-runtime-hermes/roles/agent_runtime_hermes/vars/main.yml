@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: what the module pins, read from the module itself on the control node.
+agent_runtime_hermes_pin: "{{ lookup('ansible.builtin.file', agent_runtime_hermes_module_dir ~ '/runtime/pin.yml') | from_yaml }}"
+agent_runtime_hermes_manifest: "{{ lookup('ansible.builtin.file', agent_runtime_hermes_module_dir ~ '/module.yml') | from_yaml }}"
+agent_runtime_hermes_plugin_dir: runtime/plugin/hnx-usage
+# the module's own files a release installs, each pinned by its sha256 as it is on the control
+# node: the wheels' requirements, the runner body and the plugin's files
+agent_runtime_hermes_file_names: >-
+  {{ ['runtime/requirements.txt', 'runtime/runner_body.py']
+     + (query('ansible.builtin.fileglob', agent_runtime_hermes_module_dir ~ '/' ~ agent_runtime_hermes_plugin_dir ~ '/*')
+        | map('basename') | sort | map('regex_replace', '^', agent_runtime_hermes_plugin_dir ~ '/') | list) }}
+agent_runtime_hermes_files: >-
+  {%- set out = {} -%}
+  {%- for f in agent_runtime_hermes_file_names -%}
+  {%- set _ = out.update({f: lookup('ansible.builtin.file', agent_runtime_hermes_module_dir ~ '/' ~ f, rstrip=false) | hash('sha256')}) -%}
+  {%- endfor -%}
+  {{ out }}
+agent_runtime_hermes_patches: >-
+  {%- set out = [] -%}
+  {%- for p in agent_runtime_hermes_manifest.patches | default([]) -%}
+  {%- set _ = out.append({'path': p.path, 'sha256': p.sha256, 'applies_to': p.applies_to, 'patched_sha256': p.patched_sha256}) -%}
+  {%- endfor -%}
+  {{ out }}
+# everything a release is held to; a release is named by the digest of exactly this
+agent_runtime_hermes_pins:
+  interpreter:
+    sha256: "{{ agent_runtime_hermes_pin.interpreter.sha256 }}"
+    version: "{{ agent_runtime_hermes_pin.interpreter.version }}"
+  archive_sha256: "{{ agent_runtime_hermes_pin.archive.sha256 }}"
+  patches: "{{ agent_runtime_hermes_patches }}"
+  tree_sha256: "{{ (agent_runtime_hermes_patches | last).patched_sha256 if agent_runtime_hermes_patches | length > 0 else agent_runtime_hermes_pin.tree_sha256 }}"
+  files: "{{ agent_runtime_hermes_files }}"
+  body_python: "{{ agent_runtime_hermes_body_python }}"
+agent_runtime_hermes_release: "{{ agent_runtime_hermes_pins | to_json(sort_keys=true) | hash('sha256') | truncate(16, true, '') }}"
+agent_runtime_hermes_releases_dir: "{{ agent_runtime_hermes_prefix }}/releases"
+agent_runtime_hermes_release_dir: "{{ agent_runtime_hermes_releases_dir }}/{{ agent_runtime_hermes_release }}"
+agent_runtime_hermes_pins_file: "{{ agent_runtime_hermes_releases_dir }}/{{ agent_runtime_hermes_release }}.json"
+agent_runtime_hermes_helper: "{{ agent_runtime_hermes_prefix }}/lib/hnx_agent_runtime_install.py"
+agent_runtime_hermes_helper_lib: "{{ agent_runtime_hermes_prefix }}/lib/patches.py"
+agent_runtime_hermes_helper_argv:
+  - "{{ agent_runtime_hermes_body_python }}"
+  - "-I"
+  - "{{ agent_runtime_hermes_helper }}"
+agent_runtime_hermes_helper_args:
+  - "--pins"
+  - "{{ agent_runtime_hermes_pins_file }}"
+  - "--lib"
+  - "{{ agent_runtime_hermes_helper_lib }}"
+  - "--release"
+  - "{{ agent_runtime_hermes_release_dir }}"
+agent_runtime_hermes_path_pattern: '^/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+\Z'

@@ -2,9 +2,11 @@
 # The agent-runtime slot filled by Hermes Agent (ADR-0051 decision 11; README.md beside this file).
 # The module is a thin adapter: a runner body that turns one session spec into one run of the
 # runtime in a home of its own, a plugin that writes one usage record per model call and per tool
-# call, and one listed patch. It pins the runtime by commit and by hash (runtime/pin.yml) and
-# installs nothing itself: where the pinned tree and its interpreter live on a controller is the
-# site's deploy, which hands both to the body as arguments.
+# call, and one listed patch. It pins the runtime by commit and by hash, and the interpreter it
+# runs on by hash (runtime/pin.yml). Its role installs both on the guest that runs agent sessions,
+# from a bundle the control node builds, as one read-only release, and names the body's command
+# with that release's interpreter and tree as its arguments; the launcher that runs the body is
+# the site's.
 manifest_version: "1.0"
 id: agent-runtime-hermes
 kind: provider
@@ -25,7 +27,15 @@ product:
 licence:
   kind: open-source
   spdx: MIT
-requires: {}
+requires:
+  hosts:
+    - role: runner
+      kind: vm
+      footprint: {cpu: 0.5, memory_mb: 512, disk_gb: 4}
+      guest:
+        baselines: [base]
+      roles: [role:agent_runtime_hermes]
+      purpose: holds the runtime's read-only releases (interpreter, wheels, patched tree, runner body) on the guest whose controller runs agent sessions; nothing runs until a launcher starts the body
 egress: none
 provides:
   slots:
@@ -33,8 +43,20 @@ provides:
       adapter: hnx_modules.agent_runtime_hermes.agent_runtime:make
       conformance: {target: conformance/target.yml}
 contributes:
+  roles:
+    - file: roles/agent_runtime_hermes
+  preflight:
+    - {role: role:agent_runtime_hermes, hook: readiness}
   docs:
     - file: README.md
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a new pin (the runtime's commit, a patch, the wheels or the interpreter) is a new release beside the one in use: build the bundle from the new checkout and converge; the earlier releases are kept for a rollback"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the releases are rebuilt from the bundle and the module's pins, and a run keeps its home in its own run directory, never here
+    audit: [inventory, playbooks, live-refs, contributions]
 # The one change the module carries against the runtime's source (ADR-0051 decision 12). The
 # archive is the forge's tarball of the pinned commit (runtime/pin.yml); `hnx modules patch-build`
 # holds it to applies_to and the patched tree to patched_sha256.

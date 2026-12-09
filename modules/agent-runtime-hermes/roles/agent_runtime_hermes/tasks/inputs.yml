@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every value lands in a path or an argv, and the pins decide what is trusted: refuse a setting
+# that could add a path component, and a pin that is not a digest.
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - agent_runtime_hermes_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+      - agent_runtime_hermes_bundle is match('^/') and '..' not in agent_runtime_hermes_bundle.split('/')
+      - agent_runtime_hermes_prefix is match(agent_runtime_hermes_path_pattern) and '..' not in agent_runtime_hermes_prefix.split('/')
+      - agent_runtime_hermes_keep_releases | int >= 0
+      - agent_runtime_hermes_body_python is match(agent_runtime_hermes_path_pattern)
+      - agent_runtime_hermes_owner is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - agent_runtime_hermes_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+    fail_msg: >-
+      agent-runtime-hermes: a registry id, the bundle (an absolute path on the control node), a
+      canonical absolute prefix of two components or more, a release count of 0 or more, an
+      absolute interpreter for the runner body, and an owner and group by name
+
+- name: Validate the module's pins
+  ansible.builtin.assert:
+    that:
+      - agent_runtime_hermes_pin.interpreter.sha256 is match('^[0-9a-f]{64}\Z')
+      - agent_runtime_hermes_pin.interpreter.version is match('^3\.[0-9]{1,2}\.[0-9]{1,2}\Z')
+      - agent_runtime_hermes_pin.interpreter.version.startswith(agent_runtime_hermes_pin.python ~ '.')
+      - agent_runtime_hermes_pin.interpreter.machine is match('^[a-z0-9_]{1,16}\Z')
+      - agent_runtime_hermes_pin.interpreter.glibc is match('^2\.[0-9]{2}\Z')
+      - agent_runtime_hermes_pin.archive.sha256 is match('^[0-9a-f]{64}\Z')
+      - agent_runtime_hermes_pin.tree_sha256 is match('^[0-9a-f]{64}\Z')
+      - agent_runtime_hermes_pins.tree_sha256 is match('^[0-9a-f]{64}\Z')
+      - agent_runtime_hermes_patches | map(attribute='applies_to') | reject('equalto', agent_runtime_hermes_pin.archive.sha256) | list | length == 0
+      - agent_runtime_hermes_files | length >= 2
+      - agent_runtime_hermes_files.values() | reject('match', '^[0-9a-f]{64}\Z') | list | length == 0
+      - agent_runtime_hermes_release is match('^[0-9a-f]{16}\Z')
+    fail_msg: >-
+      agent-runtime-hermes: the module's runtime/pin.yml must pin the interpreter (a sha256, a
+      3.x.y version of the python the lock is for, a machine and a glibc) and the archive (a
+      sha256 and a tree digest), and every listed patch must apply to that archive

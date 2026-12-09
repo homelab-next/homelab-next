@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# --tags validate runs the input checks and the audit only; a plain run converges, then audits.
+- name: Validate the inputs
+  ansible.builtin.include_tasks:
+    file: inputs.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+
+- name: Check the guest
+  ansible.builtin.include_tasks: host.yml
+
+- name: Install the release of the current pins
+  ansible.builtin.include_tasks: install.yml
+
+# in --check on a host without this release nothing was installed, so there is nothing to audit
+- name: Audit the release on the host
+  ansible.builtin.include_tasks:
+    file: audit.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+  when: not ansible_check_mode or 'validate' in ansible_run_tags
+
+- name: Switch the current link to this release
+  ansible.builtin.file:
+    src: "releases/{{ agent_runtime_hermes_release }}"
+    dest: "{{ agent_runtime_hermes_prefix }}/current"
+    state: link
+    force: true
+    owner: "{{ agent_runtime_hermes_owner }}"
+    group: "{{ agent_runtime_hermes_group }}"
+  when: not ansible_check_mode
+
+- name: Remove the releases past the ones kept
+  ansible.builtin.include_tasks: prune.yml

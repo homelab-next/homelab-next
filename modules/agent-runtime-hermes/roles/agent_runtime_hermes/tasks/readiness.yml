@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the bundle is on the control node and the guest can run what it holds, before
+# anything is written.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: inputs.yml
+    - name: The bundle is on the control node
+      ansible.builtin.assert:
+        that: query('ansible.builtin.fileglob', agent_runtime_hermes_bundle) | length == 1
+        fail_msg: >-
+          agent-runtime-hermes: {{ agent_runtime_hermes_bundle }} is not on the control node: build it
+          from this checkout (tools/agent_runtime_hermes.py bundle --work DIR --out FILE)
+    - name: Check the guest
+      ansible.builtin.include_tasks: host.yml
+  tags: [readiness]
