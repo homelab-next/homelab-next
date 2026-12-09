@@ -417,6 +417,22 @@ inputs must not thereby choose what runs as an agent's uid.
     unpatched runtime. The pull request that moves the pin to an upstream release with the fix
     removes the patch and its entry.
 
+    *Amended in step 5 (2026-12-09), as built* (`homelabnext/modules/patches.py`,
+    [the supply chain](../modules/supply-chain.md#patches)):
+    - `upstream` has a fourth state, `not-offered`. The operator makes the offer (operator
+      decision 11) and had not when the field was built, so the three states above could only
+      have recorded an offer that was not made.
+    - The artifact's hash is `applies_to`, not the manifest's `origin`. ADR-0027's `origin` says
+      where the *module* comes from, and a module in this repository is `in-tree` whatever it
+      runs. The build checks the artifact's sha256 against `applies_to` before it opens it.
+    - The artifact is a tar archive, so `patched_sha256` is a digest of the unpacked, patched
+      tree (paths, the executable bit, each file's and link's content), taken without the
+      archive's one top-level directory.
+    - A manifest may list several patches. They apply in its order, each exactly (no fuzz, no
+      offset), and each entry's `patched_sha256` is the tree after it.
+    - A patch file is any file under the module's `patches/` and any `*.patch` or `*.diff`
+      elsewhere in it. Only a provider carries `patches`.
+
 13. **The `agent-runner` suite proves the contract against a fake runtime and against each
     provider.** It runs with:
     - a fake gateway that records every call's headers and bearer, and speaks ADR-0047's wire

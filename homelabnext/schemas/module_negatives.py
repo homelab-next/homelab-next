@@ -43,6 +43,15 @@ EXAMPLES = {
 }
 
 Doc = dict[str, Any]
+#: a well-formed ``patches`` entry (ADR-0051 decision 12) the patch negatives break one way each
+PATCH = {
+    "path": "patches/0001-report-each-call.patch",
+    "sha256": "1" * 64,
+    "applies_to": "2" * 64,
+    "patched_sha256": "3" * 64,
+    "reason": "the product reports one total per run; the slot's contract wants each call sized",
+    "upstream": "offered",
+}
 
 
 def _agent(d: Doc) -> Doc:
@@ -229,6 +238,11 @@ NEGATIVES: dict[str, tuple[str, Callable[[Doc], None], str]] = {
         P,
         lambda d: d["credentials"][0].pop("holder"),
         "A credential says who may read it: the provider, per-consumer issues, or an overlay grant.",
+    ),
+    "core-with-patches": (
+        C,
+        _set(("patches",), [dict(PATCH)]),
+        "Only a provider carries patches: they go with its product.",
     ),
     "hosts-without-lifecycle": (
         P,

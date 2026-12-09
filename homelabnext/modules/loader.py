@@ -59,6 +59,7 @@ from homelabnext import paths, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.modules import guest_hosts as gh
+from homelabnext.modules import patches as pt
 from homelabnext.modules import registry_rows as rr
 from homelabnext.modules import rules as mr
 from homelabnext.modules import supply
@@ -1740,6 +1741,10 @@ def check(
             exempted.append(n)
         if files:  # nothing reads a file that is not contained
             problems += [Problem(n, p) for p in files]
+            continue
+        patched = pt.patch_problems(m, d)
+        if patched:  # a patch with another digest, or one no entry lists (ADR-0051 decision 12)
+            problems += [Problem(n, p) for p in patched]
             continue
         try:
             recs = _record_problems(m, d, load)
