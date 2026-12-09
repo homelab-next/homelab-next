@@ -5,7 +5,7 @@
 // docs/orchestration-controller.md.
 //
 //	controller serve   --config FILE [--migrate-backup PATH]
-//	controller check   --config FILE
+//	controller check   --config FILE [--production]
 //	controller migrate --config FILE [--site-renames FILE] [--profile-aliases FILE] [--scope FILE]
 //	                   [--engine-metrics FILE] [--allow-unauthenticated-api] --out FILE
 //
@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	agentrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
 )
 
 // Exit statuses.
@@ -34,7 +36,7 @@ func main() {
 
 const usageText = `usage:
   controller serve   --config FILE [--migrate-backup PATH]
-  controller check   --config FILE
+  controller check   --config FILE [--production]
   controller migrate --config FILE --out FILE [--site-renames FILE] [--profile-aliases FILE]
                      [--scope FILE] [--engine-metrics FILE] [--allow-unauthenticated-api]
 `
@@ -51,6 +53,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return check(args[1:], stdout, stderr)
 	case "migrate":
 		return migrate(args[1:], stdout, stderr)
+	case agentrunner.SupervisorCommand:
+		// one agent session's supervisor, started by the development launcher as /proc/self/exe
+		// (package runner/agent); not a command an operator runs
+		return agentrunner.Supervise(args[1:])
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usageText)
 		return exitOK

@@ -141,6 +141,10 @@ allow:
     reason: a documentation address (RFC 5737) as a caller's X-Forwarded-For header, which the gateway must not forward
   - path: "orchestrator/internal/config/config_test.go"
     reason: inline test configurations for the controller (ADR-0026) whose backends name reserved example.internal hosts and documentation addresses (RFC 5737) as probe endpoints and health URLs, and a loopback listen address; parsed and never dialled
+  - path: "orchestrator/internal/runner/agent/agent_test.go"
+    reason: the agent runner's pinned gateway URL in test configurations (a loopback discard port and a reserved example.internal host), written into a session spec and compared; the fake body never dials it
+  - path: "orchestrator/cmd/controller/unisolated_test.go"
+    reason: serve's bar on the development launcher (ADR-0051 decision 9) is given loopback, wildcard, name and documentation (RFC 5737) listen addresses it must accept or refuse, and a reserved example.internal gateway URL that is parsed and never dialled
   - path: "orchestrator/internal/config/migrate_test.go"
     reason: the private controller's old keys as test input, base URLs on example.internal hosts and documentation addresses (RFC 5737) that the migration turns into probe endpoints; parsed and never dialled
   - path: "orchestrator/internal/config/enginemetrics_test.go"

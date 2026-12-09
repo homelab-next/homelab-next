@@ -251,10 +251,11 @@ func TestParse_APIAuthEventsAndAdmissionDefaults(t *testing.T) {
 }
 
 // The configuration names no inference URL: the controller calls no backend itself (a runner
-// session does, through the gateway its home configures), so every URL key is a probe or the
-// event forwarder; and no key names a product or the passthrough.
+// session does, through the gateway), so every URL key is a probe, the event forwarder or the
+// agent runner's pinned gateway (ADR-0051 decision 2: a gateway, never an engine); and no key
+// names a product or the passthrough.
 func TestTheConfigurationNamesNoInferenceURLAndNoProduct(t *testing.T) {
-	probes := []string{"backends.local.health_url", "backends.local.load_probe_urls", "events.forwarder_url"} // scrub-allow: config key paths, not host names
+	probes := []string{"backends.local.health_url", "backends.local.load_probe_urls", "events.forwarder_url", "runner.agent.gateway_url"} // scrub-allow: config key paths, not host names
 	var urls []string
 	for _, k := range allKeys(reflect.TypeFor[Config](), "") {
 		if strings.Contains(k, "url") && strings.HasPrefix(k, "backends.") {
@@ -421,12 +422,21 @@ func TestRunner_KindAndExecBlock(t *testing.T) {
 	if cfg := mustParse(t, scopeYAML); cfg.Runner.Kind != "" {
 		t.Fatal("a configuration without a runner has a kind")
 	}
+	agent := mustParse(t, scopeYAML+"runner:\n  kind: agent\n  agent:\n    launcher: development\n    unisolated: true\n    body: [/opt/agent/body]\n"+
+		"    exit_classes: {69: backend-fault}\n    gateway_url: 'http://gw.example.internal:4000'\n    gateway_key_file: /etc/agent/key\n    gateway_wait_seconds: 0.5\n")
+	if a := agent.Runner.Agent; agent.Runner.Kind != RunnerKindAgent || !a.Unisolated || a.ExitClasses[69] != "backend-fault" || a.GatewayWaitSeconds != 0.5 {
+		t.Fatalf("agent runner = %+v", agent.Runner)
+	}
 	for name, body := range map[string]string{
-		"unknown kind":        "runner: {kind: harness}\n",
-		"exec without argv":   "runner: {kind: exec}\n",
-		"exec block, no kind": "runner: {exec: {argv: [agent]}}\n",
-		"negative grace":      "runner: {kind: exec, exec: {argv: [agent], kill_grace_seconds: -1}}\n",
-		"unknown exec key":    "runner: {kind: exec, exec: {argv: [agent], shell: true}}\n",
+		"unknown kind":         "runner: {kind: harness}\n",
+		"exec without argv":    "runner: {kind: exec}\n",
+		"exec block, no kind":  "runner: {exec: {argv: [agent]}}\n",
+		"agent block, no kind": "runner: {agent: {body: [/opt/agent]}}\n",
+		"agent without body":   "runner: {kind: agent, agent: {launcher: development, gateway_url: 'http://gw.example.internal:4000', gateway_key_file: /k}}\n",
+		"agent and exec":       "runner: {kind: agent, exec: {argv: [agent]}, agent: {launcher: development, body: [/opt/agent], gateway_url: 'http://gw.example.internal:4000', gateway_key_file: /k}}\n",
+		"negative wait":        "runner: {kind: agent, agent: {launcher: development, body: [/opt/agent], gateway_url: 'http://gw.example.internal:4000', gateway_key_file: /k, gateway_wait_seconds: -1}}\n",
+		"negative grace":       "runner: {kind: exec, exec: {argv: [agent], kill_grace_seconds: -1}}\n",
+		"unknown exec key":     "runner: {kind: exec, exec: {argv: [agent], shell: true}}\n",
 	} {
 		if _, err := Parse([]byte(scopeYAML + body)); err == nil {
 			t.Errorf("%s: accepted", name)
