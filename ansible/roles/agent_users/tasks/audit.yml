@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# The audit of ADR-0045 decision 7 and ADR-0051 decisions 7 and 8, read-only. It also runs in
+# --check (it changes nothing), and fails with every problem it found, one per line. The reading is
+# the role's own module (library/agent_users_audit.py) does the reading.
+- name: Read the account files for the agent users
+  agent_users_audit:
+    declared: "{{ agent_users_profiles | map('regex_replace', '^', 'hnx-agent-') | list }}"
+    controller_user: "{{ agent_users_controller_user }}"
+    clients_group: "{{ agent_users_clients_group }}"
+    sudo_groups: "{{ agent_users_sudo_groups }}"
+    passwd_file: "{{ agent_users_accounts_file }}"
+    group_file: "{{ agent_users_group_file }}"
+    sudoers_file: "{{ agent_users_sudoers_file }}"
+    sudoers_dir: "{{ agent_users_sudoers_dir }}"
+    at_deny: "{{ agent_users_at_deny }}"
+    cron_deny: "{{ agent_users_cron_deny }}"
+    linger_dir: "{{ agent_users_linger_dir }}"
+    authorized_keys_files: "{{ agent_users_authorized_keys_files }}"
+  register: agent_users_audit_result
+  changed_when: false
+  check_mode: false
+  tags: [validate, health]
+
+- name: Fail on any agent user that can do more than its profile
+  ansible.builtin.assert:
+    that: agent_users_audit_result.problems | length == 0
+    fail_msg: "agent_users: {{ agent_users_audit_result.problems | join('; ') }}"
+    quiet: true
+  tags: [validate, health]

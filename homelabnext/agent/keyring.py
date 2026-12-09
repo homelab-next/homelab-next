@@ -91,6 +91,41 @@ def _zones(registry: Any) -> list[dict]:
     return rows
 
 
+def caller_problems(
+    profiles: Iterable[VerifiedProfile],
+    broker: Mapping[str, Any] | None,
+    *,
+    production: bool = False,
+) -> list[str]:
+    """What the sources' broker manifest does not say about who each profile is (ADR-0045
+    decision 7; the module docstring has the scope): one sentence per problem, ``[]`` when none."""
+    ids = sorted(require_verified(p, "the keyring")["id"] for p in profiles)
+    if production and not broker:
+        return ["production sources name no broker manifest: no profile has a caller"]
+    callers = (broker or {}).get("callers")
+    if callers is None and not production:
+        return []  # a development source that does not map callers yet
+    callers = callers or []
+    named = {c.get("profile") for c in callers}
+    problems = [
+        f"{pid}: no callers entry in the broker manifest" for pid in ids if pid not in named
+    ]
+    for key in ("uid", "user"):
+        seen: dict[Any, str] = {}
+        for c in callers:
+            if key not in c:
+                continue
+            if c[key] in seen:
+                problems.append(
+                    f"{seen[c[key]]} and {c.get('profile')} share the caller {key} {c[key]!r}: "
+                    "one peer is one profile"
+                )
+            seen.setdefault(c[key], str(c.get("profile")))
+    if production and (broker or {}).get("dev_identity") is True:
+        problems.append("production manifest has dev_identity: true (an asserted --as is accepted)")
+    return problems
+
+
 def build_keyring(
     registry: Any,
     profiles: Iterable[VerifiedProfile],
@@ -166,8 +201,8 @@ def _load(path: Path) -> Any:
 
 
 def load_sources(path: str | Path, classes: ToolClasses | None = None) -> dict:
-    """Resolve a sources file: ``{registry, profiles, policy, lock, broker, out}`` (paths relative
-    to it); each profile is verified against ``policy`` and ``lock``."""
+    """Resolve a sources file: ``{registry, profiles, policy, lock, broker, production, out}``
+    (paths relative to it); each profile is verified against ``policy`` and ``lock``."""
     from homelabnext.registry import load as load_registry
 
     path = Path(path)
@@ -193,16 +228,22 @@ def load_sources(path: str | Path, classes: ToolClasses | None = None) -> dict:
         profiles = [
             verified_profile(_load(f), policy=policy, lock=lock, classes=classes) for f in files
         ]
+    if not isinstance(doc.get("production", False), bool):
+        raise SpecError(f"{path}: 'production' is true or false")
     return {
         "registry": load_registry(base / doc["registry"]),
         "profiles": profiles,
         "broker": _load(base / doc["broker"]) if doc.get("broker") else None,
+        "production": bool(doc.get("production", False)),
         "out": base / doc["out"],
     }
 
 
 def build_from_sources(path: str | Path, classes: ToolClasses | None = None) -> tuple[str, Path]:
     src = load_sources(path, classes)
+    problems = caller_problems(src["profiles"], src["broker"], production=src["production"])
+    if problems:
+        raise SpecError("; ".join(problems))
     doc = build_keyring(src["registry"], src["profiles"], broker=src["broker"], classes=classes)
     return render_keyring(doc), src["out"]
 
