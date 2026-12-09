@@ -581,9 +581,9 @@ change until its ADR is accepted):
 | `registers/lesson` | 2.2 | `schemas/registers/lesson.schema.json` | stable |
 | `registers/register_event` | 1.3 | `schemas/registers/register_event.schema.json` | stable |
 | `registers/runbook` | 2.3 | `schemas/registers/runbook.schema.json` | stable |
-| `runner/grants` | 1.0 | `schemas/runner/grants.schema.json` | draft |
-| `runner/session` | 1.0 | `schemas/runner/session.schema.json` | draft |
-| `runner/usage_record` | 1.0 | `schemas/runner/usage_record.schema.json` | draft |
+| `runner/grants` | 1.0 | `schemas/runner/grants.schema.json` | stable |
+| `runner/session` | 1.0 | `schemas/runner/session.schema.json` | stable |
+| `runner/usage_record` | 1.0 | `schemas/runner/usage_record.schema.json` | stable |
 | `status/agent_activity` | 1.0 | `schemas/status/agent_activity.schema.json` | stable |
 | `status/agent_activity_detail` | 1.0 | `schemas/status/agent_activity_detail.schema.json` | stable |
 | `status/agents` | 1.4 | `schemas/status/agents.schema.json` | stable |

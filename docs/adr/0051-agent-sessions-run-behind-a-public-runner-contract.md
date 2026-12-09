@@ -26,7 +26,7 @@ binary, an internal runner seam (`orchestrator/internal/runner`: `Runner.Run(ctx
 `Session` of plain fields, a `Result`, and the failure classes the core decides on) and one
 built-in runner kind, `exec`, a generic subprocess runner. The in-repository conformance job
 drives the controller with `exec` and a scripted runner body
-(`conformance/fakes/llm_orchestrator_hermes.py`). Nothing behind the seam can run a lab agent,
+(`llm_orchestrator_hermes.py`). Nothing behind the seam can run a lab agent,
 which is why the controller cuts over only after stage 3 (ADR-0026's amendment).
 
 Several requirements are already written down elsewhere and wait for this ADR:
@@ -481,7 +481,7 @@ inputs must not thereby choose what runs as an agent's uid.
     - appends a contract usage stream.
 
     The orchestration conformance job and the lab-in-a-box move to `runner.kind: agent` with the
-    development launcher and this body, and `conformance/fakes/llm_orchestrator_hermes.py` is
+    development launcher and this body, and `llm_orchestrator_hermes.py` is
     deleted in the same pull request, as ADR-0026 decision 15 foresaw.
 
 15. **The controller cuts over on the contract, through the ledger.** The controller's ledger row

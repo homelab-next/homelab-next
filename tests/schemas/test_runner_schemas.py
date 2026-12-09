@@ -78,9 +78,13 @@ def test_every_negative_has_its_reason():
 
 
 @pytest.mark.static
-def test_the_drafts_name_their_adr():
+def test_the_schemas_are_frozen_at_1_0():
+    """ADR-0051 step 3 froze the three schemas when the controller's agent runner landed: none is
+    a draft, and each equals its frozen copy."""
     for schema in SCHEMAS:
-        assert "ADR-0051" in json.loads(schema.read_text())["x-draft"], schema.name
+        assert "x-draft" not in json.loads(schema.read_text()), schema.name
+        frozen = DIR.parent / "_frozen" / "1.0" / "runner" / schema.name
+        assert frozen.read_bytes() == schema.read_bytes(), schema.name
 
 
 @pytest.mark.parametrize(

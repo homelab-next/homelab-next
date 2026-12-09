@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from conformance.fakes import llm_orchestrator_hermes as hermes
+from conformance.fakes import orchestration_session_body as session_body
 from conformance.protocols.orchestration import OrchestrationError, Orchestrator
 from conformance.suites import orchestration as suite
 from homelabnext.conform.adapters import orchestrator as lo
@@ -28,7 +28,7 @@ from tests.conform.controller_rig import FakeJobAPI, controller_binary, live_con
 __all__ = ["controller_binary"]  # the session fixture, imported for its tests
 
 ROOT = Path(__file__).resolve().parents[2]
-CALLBACK = f"http://{hermes.LOOPBACK}:8123"
+CALLBACK = f"http://{session_body.LOOPBACK}:8123"
 
 
 @pytest.fixture
@@ -60,7 +60,7 @@ def test_subject_maps_onto_profiles_jobs_and_states(controller_binary, tmp_path)
         rid = o.submit("echo", {"x": "café"}, idempotency_key="k1")
         job = o._get(rid)
         assert job["agent_key"] == profile["agent_key"]
-        assert hermes.decode(job["task_description"])["params"] == {"x": "café"}
+        assert session_body.decode(job["task_description"])["params"] == {"x": "café"}
         st = o.wait(rid, timeout=30)
         assert (st.state, st.attempts, st.result) == ("succeeded", 1, {"got": {"x": "café"}})
         assert o.cancel(rid).state == "succeeded"
@@ -131,7 +131,7 @@ def test_handler_host_runs_only_the_jobs_it_issued(fake, tmp_path):
         o.define("other", lambda p: "other ran")
         rid = o.submit("j", {"n": 1}, idempotency_key="k")
         line = fake.jobs[rid]["task_description"]
-        job = hermes.decode(line)
+        job = session_body.decode(line)
         assert set(job) == {"v", "callback", "token", "mac", "job", "params"}
         assert "secret" not in job and not hasattr(o._host, "secret")
         assert o._host._key.hex() not in line
@@ -200,7 +200,7 @@ def test_one_subject_builds_one_opener(monkeypatch, tmp_path):
     finally:
         o.close()
         api.close()
-    assert hermes._opener() is hermes._opener()
+    assert session_body._opener() is session_body._opener()
 
 
 # --- the runner body and the factory ------------------------------------------------------------
@@ -209,28 +209,23 @@ def test_one_subject_builds_one_opener(monkeypatch, tmp_path):
 def test_the_runner_body_answers_like_a_session(tmp_path):
     job = {"callback": CALLBACK, "token": "t", "mac": "fake-mac", "job": "j"}
     prompt = "task\n" + lo.encode_job({**job, "params": {"a": [1, None]}}) + "\n\ncontracts"
-    assert hermes.decode(prompt)["params"] == {"a": [1, None]}
-    usage = tmp_path / "usage.json"
+    assert session_body.decode(prompt)["params"] == {"a": [1, None]}
     seen = []
 
     def ok(url, body):
         seen.append((url, body))
         return {"ok": True, "result": {"n": 2}}
 
-    code, out, err = hermes.run(
-        ["--stdin", "--usage-file", str(usage)], post=ok, stdin=lambda: prompt
-    )
-    assert (code, json.loads(out), err) == (0, {"hnx_result": {"n": 2}}, "")
+    code, out, err, session = session_body.answer(prompt, post=ok)
+    assert (code, json.loads(out), err, session) == (0, {"hnx_result": {"n": 2}}, "", "hnx-t")
     assert seen[0][0] == CALLBACK + "/run" and seen[0][1]["params"] == {"a": [1, None]}
-    assert json.loads(usage.read_text())["completed"] is True
-    code, out, err = hermes.run(
-        ["-z", prompt], post=lambda u, b: {"ok": False, "error": "RuntimeError: boom"}
+    code, out, err, _ = session_body.answer(
+        prompt, post=lambda u, b: {"ok": False, "error": "RuntimeError: boom"}
     )
     assert (code, out, err) == (1, "", "RuntimeError: boom")
-    assert hermes.run(["-z", "a prompt with no job line"])[0] == 1
-    assert hermes.run(["--toolsets", "x"])[0] == 2
-    bad = hermes.JOB_MARKER + base64.urlsafe_b64encode(b"[1]").decode()
-    assert hermes.decode(bad) is None
+    assert session_body.answer("a prompt with no job line")[0] == 1
+    bad = session_body.JOB_MARKER + base64.urlsafe_b64encode(b"[1]").decode()
+    assert session_body.decode(bad) is None
 
 
 @pytest.mark.parametrize(
@@ -255,8 +250,8 @@ def test_the_runner_body_follows_only_a_loopback_callback(callback):
     to the handler host on IPv4 loopback, never a file, another host or a URL with userinfo."""
     job = {"callback": callback, "token": "t", "job": "j", "params": {}}
     seen = []
-    code, out, err = hermes.run(
-        ["-z", lo.encode_job(job)], post=lambda u, b: seen.append(u) or {"ok": True}
+    code, out, err, _ = session_body.answer(
+        lo.encode_job(job), post=lambda u, b: seen.append(u) or {"ok": True}
     )
     assert (code, out, seen) == (1, "", []) and "callback" in err
 

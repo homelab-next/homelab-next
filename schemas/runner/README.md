@@ -4,8 +4,9 @@ The agent-runner contract's files (ADR-0051, accepted 2026-12-08; the `agent-run
 suite is `conformance/suites/agent_runner.py`). A launcher starts a provider's runner body once per
 attempt. The body reads the session spec and the run's inputs from `$CREDENTIALS_DIRECTORY`, starts
 only the MCP servers the grants file lists, appends its usage stream to `$HNX_RUN_DIR/usage.jsonl`,
-and writes its answer to `$HNX_RUN_DIR/answer`. All three schemas are still **drafts** (`x-draft`):
-they are frozen when the controller's agent runner (the ADR's step 3) lands.
+and writes its answer to `$HNX_RUN_DIR/answer`. All three schemas are frozen at 1.0
+(`schemas/_frozen/1.0/runner/`) since the controller's agent runner (the ADR's step 3,
+`orchestrator/internal/runner/agent`) writes the spec and the grants file and reads the stream.
 
 | Schema | What it is |
 |---|---|
@@ -17,8 +18,8 @@ they are frozen when the controller's agent runner (the ADR's step 3) lands.
 the template (`$HNX_GATEWAY_URL`). A body sends the run's key, tokens and prompt nowhere else, and a
 spec naming another gateway makes no call and ends `Internal`.
 
-**Contract version.** `cap:agent-runtime` 1.0, which `examples/modules/slots.yml` names, tracks
-these drafts until they freeze with ADR-0051's acceptance.
+**Contract version.** `cap:agent-runtime` 1.0, which `examples/modules/slots.yml` names, is these
+three schemas at 1.0.
 
 **Bounds.** A stream is at most `max_usage_bytes` (1 MiB in the reference launcher), each line at
 most 16 KiB and nested at most 8 deep. A stream past its bound while the run is going is

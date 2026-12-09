@@ -2,7 +2,8 @@
 # The orchestration adapter (homelabnext.conform.adapters.orchestrator) on a running controller
 # elsewhere (the lab's private controller until its row is retired): HNX_ENDPOINT_ORCHESTRATION is
 # its job API, HNX_ORCHESTRATION_PROFILES_DIR the profiles directory it loads, and its session
-# runs conformance/fakes/llm_orchestrator_hermes.py. This repository's own binary is
+# runs a body that posts the job line to the adapter's handler host, as
+# conformance/fakes/orchestration_session_body.py does. This repository's own binary is
 # orchestration-orchestrator.yml (docs/orchestration-controller.md).
 #   hnx conform run orchestration --target orchestration-llm-orchestrator
 name: orchestration-llm-orchestrator
