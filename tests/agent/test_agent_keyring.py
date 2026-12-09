@@ -156,3 +156,101 @@ def test_a_profile_is_verified_against_the_sources_policy_and_lock(lab, capsys):
     (lab / "sources.yml").write_text(yaml.safe_dump(doc))
     assert cli.main(["agent", "keyring", "check", str(lab / "sources.yml")]) == 1
     assert "name both" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- the caller refusals (ADR-0045 d7)
+def _with_broker(lab, *, callers="absent", production=None, **manifest):
+    """The lab's sources, now naming a broker manifest (the example's, plus ``manifest``)."""
+    doc = dict(BROKER, **manifest)
+    if callers != "absent":
+        doc["callers"] = callers
+    (lab / "manifest.json").write_text(json.dumps(doc))
+    src = yaml.safe_load((lab / "sources.yml").read_text())
+    src["broker"] = "manifest.json"
+    src.pop("production", None)
+    if production is not None:
+        src["production"] = production
+    (lab / "sources.yml").write_text(yaml.safe_dump(src))
+    return str(lab / "sources.yml")
+
+
+READER = {"user": "hnx-agent-reader", "profile": "profile:reader"}
+OTHER = {"user": "hnx-agent-other", "profile": "profile:operator"}
+
+
+def _refused(src, capsys, *words):
+    for action in ("check", "build"):
+        assert cli.main(["agent", "keyring", action, src]) == 1
+        err = capsys.readouterr().err
+        assert all(w in err for w in words), err
+
+
+def test_a_profile_with_no_callers_entry_is_refused(lab, capsys):
+    _refused(
+        _with_broker(lab, callers=[OTHER]),
+        capsys,
+        "profile:reader: no callers entry in the broker manifest",
+    )
+    # an empty list is a declared, empty mapping: the profile is still unmapped
+    _refused(_with_broker(lab, callers=[]), capsys, "profile:reader: no callers entry")
+
+
+def test_two_callers_with_one_uid_or_one_user_are_refused(lab, capsys):
+    _refused(
+        _with_broker(lab, callers=[READER, dict(OTHER, user=READER["user"])]),
+        capsys,
+        "share the caller user 'hnx-agent-reader'",
+    )
+    uids = [
+        {"uid": 4001, "profile": "profile:reader"},
+        {"uid": 4001, "profile": "profile:operator"},
+    ]
+    _refused(_with_broker(lab, callers=uids), capsys, "share the caller uid 4001")
+
+
+def test_a_production_manifest_with_dev_identity_is_refused(lab, capsys):
+    good = [READER, OTHER]
+    _refused(
+        _with_broker(lab, callers=good, production=True, dev_identity=True),
+        capsys,
+        "production manifest has dev_identity: true",
+    )
+    # the same manifest is fine when the sources are not production, or dev_identity is off
+    assert (
+        cli.main(["agent", "keyring", "build", _with_broker(lab, callers=good, dev_identity=True)])
+        == 0
+    )
+    assert (
+        cli.main(
+            [
+                "agent",
+                "keyring",
+                "build",
+                _with_broker(lab, callers=good, production=True, dev_identity=False),
+            ]
+        )
+        == 0
+    )
+    assert (
+        cli.main(["agent", "keyring", "build", _with_broker(lab, callers=good, production=True)])
+        == 0
+    )
+    assert cli.main(["agent", "keyring", "check", str(lab / "sources.yml")]) == 0
+
+
+def test_production_needs_callers_and_a_manifest(lab, capsys):
+    _refused(_with_broker(lab, production=True), capsys, "profile:reader: no callers entry")
+    src = yaml.safe_load((lab / "sources.yml").read_text())
+    del src["broker"]
+    (lab / "sources.yml").write_text(yaml.safe_dump(src))
+    _refused(str(lab / "sources.yml"), capsys, "production sources name no broker manifest")
+    src["production"] = "yes"
+    (lab / "sources.yml").write_text(yaml.safe_dump(src))
+    _refused(str(lab / "sources.yml"), capsys, "'production' is true or false")
+
+
+def test_a_development_source_without_callers_still_builds(lab, capsys):
+    """Scoped on purpose: the example sources' manifest declares no callers and stays green."""
+    assert "callers" not in BROKER
+    assert cli.main(["agent", "keyring", "check", str(SOURCES)]) == 0
+    assert cli.main(["agent", "keyring", "build", _with_broker(lab)]) == 0

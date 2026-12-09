@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# --tags validate runs the input checks and the audit only; a plain run converges, then audits.
+- name: Validate the inputs
+  ansible.builtin.include_tasks:
+    file: inputs.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+
+- name: Create the clients group
+  ansible.builtin.group:
+    name: "{{ agent_users_clients_group }}"
+    system: true
+
+- name: Create each profile's user, group and output root
+  ansible.builtin.include_tasks: profile.yml
+  loop: "{{ agent_users_profiles }}"
+  loop_control:
+    loop_var: agent_users_slug
+
+# the controller must exist already: it is the deploy's own account, and the user module would
+# create a missing one with a home and a shell
+- name: Check that the controller's account exists
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_users_controller_user }}"
+
+- name: Put the controller in each agent group (the only member besides the agent itself)
+  ansible.builtin.user:
+    name: "{{ agent_users_controller_user }}"
+    groups: "{{ agent_users_profiles | map('regex_replace', '^', 'hnx-agent-') | list }}"
+    append: true
+  when: agent_users_profiles | length > 0 and not ansible_check_mode
+
+- name: Remove what is no longer declared
+  ansible.builtin.include_tasks: prune.yml
+  when: agent_users_prune | bool
+
+- name: Audit the agent users on the host
+  ansible.builtin.include_tasks:
+    file: audit.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+  when: not ansible_check_mode or 'validate' in ansible_run_tags

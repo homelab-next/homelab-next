@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# The output root as its own tmpfs (ADR-0051 decision 8: a size-limited filesystem per profile):
+# size= caps what a run can write, mode=2770 and gid= are the directory's own, so the mounted
+# root is root:hnx-agent-<slug> 2770 setgid exactly as the directory under it.
+- name: Read the group's id
+  ansible.builtin.getent:
+    database: group
+    key: "{{ agent_users_name }}"
+  register: agent_users_group_entry
+
+- name: Write the mount unit
+  ansible.builtin.template:
+    src: output-root.mount.j2
+    dest: "{{ agent_users_systemd_dir }}/{{ agent_users_unit }}"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    agent_users_gid: "{{ agent_users_group_entry.ansible_facts.getent_group[agent_users_name][1] }}"
+  register: agent_users_unit_file
+
+- name: Mount it now and at boot
+  ansible.builtin.systemd_service:
+    name: "{{ agent_users_unit }}"
+    daemon_reload: "{{ agent_users_unit_file is changed }}"
+    enabled: true
+    state: started
+  when: not ansible_check_mode
+
+# a changed size or mode is applied to the live mount by a remount, never a stop (a stop would
+# unmount a root a run is writing to)
+- name: Remount it when the unit changed
+  ansible.builtin.systemd_service:
+    name: "{{ agent_users_unit }}"
+    state: reloaded
+  when: agent_users_unit_file is changed and not ansible_check_mode
