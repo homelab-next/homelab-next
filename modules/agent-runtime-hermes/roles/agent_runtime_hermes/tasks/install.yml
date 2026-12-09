@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# One release per set of pins, built beside the one in use and switched to only once every part
+# held: a wrong bundle, a wrong digest or an interrupted run never touches the release in use.
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ agent_runtime_hermes_owner }}"
+    group: "{{ agent_runtime_hermes_group }}"
+    mode: "0755"
+  loop:
+    - "{{ agent_runtime_hermes_prefix }}"
+    - "{{ agent_runtime_hermes_prefix }}/lib"
+    - "{{ agent_runtime_hermes_releases_dir }}"
+
+- name: Copy the install helper and the patch library
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ agent_runtime_hermes_owner }}"
+    group: "{{ agent_runtime_hermes_group }}"
+    mode: "0644"
+  loop:
+    - {src: hnx_agent_runtime_install.py, dest: "{{ agent_runtime_hermes_helper }}"}
+    - {src: "{{ agent_runtime_hermes_patch_lib }}", dest: "{{ agent_runtime_hermes_helper_lib }}"}
+  loop_control:
+    label: "{{ item.dest | basename }}"
+
+- name: Write the pins the release is held to
+  ansible.builtin.copy:
+    dest: "{{ agent_runtime_hermes_pins_file }}"
+    content: "{{ agent_runtime_hermes_pins | to_nice_json(sort_keys=true) }}\n"
+    owner: "{{ agent_runtime_hermes_owner }}"
+    group: "{{ agent_runtime_hermes_group }}"
+    mode: "0644"
+
+- name: Look for a finished install of this release
+  ansible.builtin.stat:
+    path: "{{ agent_runtime_hermes_release_dir }}/installed"
+  register: agent_runtime_hermes_done
+
+# the bundle is copied only for a release that is not there yet, and removed again whatever happens
+- name: Build the release from the bundle
+  when: not agent_runtime_hermes_done.stat.exists
+  block:
+    - name: Copy the bundle
+      ansible.builtin.copy:
+        src: "{{ agent_runtime_hermes_bundle }}"
+        dest: "{{ agent_runtime_hermes_releases_dir }}/.{{ agent_runtime_hermes_release }}.bundle"
+        owner: "{{ agent_runtime_hermes_owner }}"
+        group: "{{ agent_runtime_hermes_group }}"
+        mode: "0600"
+    - name: Install the release, every part held to its pin
+      ansible.builtin.command:
+        argv: >-
+          {{ agent_runtime_hermes_helper_argv + ['install'] + agent_runtime_hermes_helper_args
+             + ['--bundle', agent_runtime_hermes_releases_dir ~ '/.' ~ agent_runtime_hermes_release ~ '.bundle'] }}
+      changed_when: true
+  always:
+    - name: Remove the bundle's copy (only that file)
+      ansible.builtin.file:
+        path: "{{ agent_runtime_hermes_releases_dir }}/.{{ agent_runtime_hermes_release }}.bundle"
+        state: absent

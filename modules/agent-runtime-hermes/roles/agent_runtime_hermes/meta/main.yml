@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The agent runtime on a guest: the pinned interpreter, the hashed wheels, the patched tree and the runner body as one read-only release, installed from a bundle the control node built and held to the module's pins on the guest."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

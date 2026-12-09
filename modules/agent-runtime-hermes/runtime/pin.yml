@@ -34,3 +34,21 @@ requirements:
   # in the unpacked tree; the one line that is not a hashed wheel (psutil from a git URL, for
   # Android only) is left out
   extras: [mcp]
+# The interpreter an install runs the runtime on (the role beside this module; README.md, "The
+# interpreter"). Upstream's lock resolves for Python 3.14 only (its uv.lock: supported-markers
+# python_full_version >= '3.14'), and a distribution may not package 3.14 (Debian 13 has 3.13), so
+# the interpreter is pinned like the runtime: one relocatable CPython build, fetched on the
+# control node by URL and refused unless its sha256 is this one, then copied to the guest. The
+# build is the python-build-standalone project's "install_only_stripped" archive of its release
+# `build` (its only top-level directory is python/). Moving it is a pin change: version, build, url
+# and sha256 together, a release at least 14 days old (CONTRIBUTING.md, "Keeping pins current").
+# machine and glibc say which hosts it and the bundled wheels are for: wheels are picked for that
+# machine and for no glibc newer than this one, whatever the control node runs.
+interpreter:
+  implementation: cpython
+  version: "3.14.10"
+  build: "20261124"
+  url: https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.14.10%2B20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+  sha256: 73ee0629c19e9f87077f318cd50d7e703137c274479ce8e8fd5723e75c86c9bc
+  machine: x86_64
+  glibc: "2.36"

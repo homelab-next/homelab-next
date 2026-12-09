@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# The release of the current pins, read back from the host: its tree's digest, the installed
+# files, the interpreter's version, what is installed in the environment, and that nothing in it
+# is another owner's or writable by a group or by others. Changes nothing; also runs in --check.
+- name: Look for the release and the helper
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ agent_runtime_hermes_release_dir }}/installed"
+    - "{{ agent_runtime_hermes_helper }}"
+    - "{{ agent_runtime_hermes_pins_file }}"
+  register: agent_runtime_hermes_there
+
+- name: Refuse a host without the release of the current pins
+  ansible.builtin.assert:
+    that: agent_runtime_hermes_there.results | map(attribute='stat.exists') | min
+    fail_msg: >-
+      agent-runtime-hermes: release {{ agent_runtime_hermes_release }} (the module's current pins)
+      is not installed under {{ agent_runtime_hermes_prefix }}: run the role
+
+- name: Audit the release against the pins
+  ansible.builtin.command:
+    argv: "{{ agent_runtime_hermes_helper_argv + ['audit'] + agent_runtime_hermes_helper_args }}"
+  register: agent_runtime_hermes_audit
+  changed_when: false
+  check_mode: false
+
+- name: Name the runner body's command, the interpreter and the tree
+  ansible.builtin.set_fact:
+    agent_runtime_hermes_body: "{{ (agent_runtime_hermes_audit.stdout | from_json).body }}"
+    agent_runtime_hermes_python: "{{ (agent_runtime_hermes_audit.stdout | from_json).python }}"
+    agent_runtime_hermes_tree: "{{ (agent_runtime_hermes_audit.stdout | from_json).tree }}"
+    agent_runtime_hermes_tree_sha256: "{{ (agent_runtime_hermes_audit.stdout | from_json).tree_sha256 }}"
+
+- name: Report the release
+  ansible.builtin.debug:
+    msg: >-
+      agent-runtime-hermes: release {{ agent_runtime_hermes_release }}, interpreter
+      {{ (agent_runtime_hermes_audit.stdout | from_json).python_version }}, tree sha256
+      {{ agent_runtime_hermes_tree_sha256 }}, body {{ agent_runtime_hermes_body | join(' ') }}

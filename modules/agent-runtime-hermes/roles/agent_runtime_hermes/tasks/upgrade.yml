@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# A new pin is a new release beside the old one (main installs it and switches the link), so
+# there is nothing to migrate: this hook proves the release of the current pins holds to them and
+# records which release is in use.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: inputs.yml
+    - name: Audit the release on the host
+      ansible.builtin.include_tasks: audit.yml
+    - name: Record the release
+      ansible.builtin.copy:
+        dest: "{{ agent_runtime_hermes_prefix }}/release.json"
+        content: "{{ {'release': agent_runtime_hermes_release, 'tree_sha256': agent_runtime_hermes_tree_sha256,
+                      'interpreter': agent_runtime_hermes_pin.interpreter.version, 'body': agent_runtime_hermes_body} | to_nice_json }}\n"
+        owner: "{{ agent_runtime_hermes_owner }}"
+        group: "{{ agent_runtime_hermes_group }}"
+        mode: "0644"
+  tags: [upgrade]

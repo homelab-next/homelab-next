@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# The agent runtime on the guest that runs agent sessions (the module's README, "Installing on a
+# guest"): one read-only release per set of pins under agent_runtime_hermes_prefix, holding the
+# pinned interpreter, the hashed wheels in an environment of their own, the patched tree and the
+# runner body. Everything comes from one bundle the control node built
+# (tools/agent_runtime_hermes.py bundle) and is held to the module's pins again on the guest,
+# which needs no network and no Python of the pinned version. The role never builds or downloads.
+# What a release is (the interpreter, the archive, the patches, the wheels' hashes) is the
+# module's runtime/pin.yml, runtime/requirements.txt and module.yml, never a setting here.
+agent_runtime_hermes_prefix: /opt/hnx-agent-runtime
+# Releases kept besides the current one (older ones are removed), so a rollback is a deploy of
+# the earlier pin that finds its release already installed.
+agent_runtime_hermes_keep_releases: 2
+# The interpreter that runs the runner body and the install helper: the guest's own Python
+# (3.11.4 or later), never the pinned one. The body is standard library only and runs isolated (-I).
+agent_runtime_hermes_body_python: /usr/bin/python3
+# Where the module and the patch library are read from on the control node (a test sets its own).
+agent_runtime_hermes_module_dir: "{{ role_path }}/../.."
+agent_runtime_hermes_patch_lib: "{{ role_path }}/../../../../homelabnext/modules/patches.py"
+# The owner of everything installed (a role test runs unprivileged and sets its own).
+agent_runtime_hermes_owner: root
+agent_runtime_hermes_group: root

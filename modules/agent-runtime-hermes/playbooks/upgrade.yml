@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: a new pin is a new release beside the one in use. Build the bundle from the new
+# checkout, converge (the role installs the release, holds it to the new pins and switches the
+# current link), then record which release is in use. The earlier releases stay for a rollback: a
+# deploy of the earlier checkout finds its release already installed and only switches the link.
+#   ansible-playbook -i <inventory> modules/agent-runtime-hermes/playbooks/upgrade.yml \
+#     -e agent_runtime_hermes_bundle=<new bundle>
+- name: Upgrade the agent runtime
+  hosts: mod_agent_runtime_hermes_runner
+  become: true
+  tasks:
+    - name: Converge on the new pins
+      ansible.builtin.include_role:
+        name: agent_runtime_hermes
+    - name: Audit the release and record it
+      ansible.builtin.include_role:
+        name: agent_runtime_hermes
+        tasks_from: upgrade

@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the agent runtime's pinned release from a bundle, hold every part to the module's pins, and name the runner body's command.
+    options: &opts
+      agent_runtime_hermes_logical_id:
+        type: str
+        description: The instance's id (the module's selection instance).
+        required: true
+      agent_runtime_hermes_bundle:
+        type: str
+        description: The bundle on the control node (an absolute path), built by tools/agent_runtime_hermes.py bundle from the same checkout; transport only, every part of it is held to the module's pins on the guest.
+        required: true
+      agent_runtime_hermes_prefix:
+        type: str
+        description: Where the releases live; the release in use is <prefix>/current.
+        default: /opt/hnx-agent-runtime
+      agent_runtime_hermes_keep_releases:
+        type: int
+        description: Releases kept besides the current one, for a rollback (older ones are removed).
+        default: 2
+      agent_runtime_hermes_body_python:
+        type: str
+        description: The guest's own interpreter (3.11.4 or later) that runs the runner body and the install helper, never the pinned one.
+        default: /usr/bin/python3
+      agent_runtime_hermes_module_dir:
+        type: str
+        description: The module's directory on the control node, where the pins are read (a role test sets its own).
+        default: "{{ role_path }}/../.."
+      agent_runtime_hermes_patch_lib:
+        type: str
+        description: The patch library on the control node (homelabnext/modules/patches.py), copied beside the install helper.
+        default: "{{ role_path }}/../../../../homelabnext/modules/patches.py"
+      agent_runtime_hermes_owner:
+        type: str
+        description: The owner of everything installed (a role test runs unprivileged and sets its own).
+        default: root
+      agent_runtime_hermes_group:
+        type: str
+        description: The group of everything installed.
+        default: root
+  validate:
+    short_description: Check the inputs and audit the installed release against the module's pins, changing nothing.
+    options: *opts
+  health:
+    short_description: Fail unless the release of the current pins is installed, holds to them and is the one in use.
+    options: *opts
+  readiness:
+    short_description: Fail unless the bundle is on the control node and the guest can run the pinned interpreter and the helper.
+    options: *opts
+  backup:
+    short_description: Nothing to back up (a release is rebuilt from the bundle and the pins).
+    options: *opts
+  restore:
+    short_description: Nothing to restore (re-run main).
+    options: *opts
+  upgrade:
+    short_description: Audit the release of the current pins and record which release is in use.
+    options: *opts
+  export:
+    short_description: Nothing to export (no data of its own).
+    options: *opts

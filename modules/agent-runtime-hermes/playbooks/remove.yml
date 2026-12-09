@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: the current link first (nothing new starts from a release), then the releases, the
+# helper and the record. Stop the launcher that runs the body before this: a run in flight loses
+# its interpreter. Nothing here is data (module.yml, lifecycle.remove.discard_reason).
+- name: Remove the agent runtime
+  hosts: mod_agent_runtime_hermes_runner
+  become: true
+  tasks:
+    - name: Remove the current link, the releases, the helper and the record
+      ansible.builtin.file:
+        path: "{{ agent_runtime_hermes_prefix | default('/opt/hnx-agent-runtime') }}/{{ item }}"
+        state: absent
+      loop:
+        - current
+        - releases
+        - lib
+        - release.json

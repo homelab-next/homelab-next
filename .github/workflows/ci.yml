@@ -837,6 +837,64 @@ jobs:
               --work "$WORK"' \
             sh "$(id -u)" "$(id -g)"
 
+  # The same provider's install on a guest (modules/agent-runtime-hermes/README.md, "Installing on
+  # a guest"; its role). The bundle is built while the job has a network: the pinned interpreter
+  # and the runtime's source by sha256, the wheels by hash. The role then converges in a Debian 13
+  # container whose network was taken away (its own Python is 3.13, the pinned one 3.14): twice,
+  # the second run changing nothing, then --tags validate. Outside the container, this checkout's
+  # own code holds the installed tree's digest to the manifest's patched_sha256, and the
+  # agent-runner suite runs against the installed release (the container mounts the prefix at the
+  # path it has on the runner, so the release's absolute paths hold there too). Hosted only: it
+  # fetches from the internet and starts a container.
+  agent-runtime-hermes-install:
+    needs: precheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # the runner context is not there for a job's env, so the two paths are set by a step
+      - name: where the bundle and the guest's prefix go
+        run: |
+          echo "BUNDLE=$RUNNER_TEMP/agent-runtime-bundle/agent-runtime-hermes.tar" >> "$GITHUB_ENV"
+          echo "PREFIX=$RUNNER_TEMP/agent-runtime-guest/hnx-agent-runtime" >> "$GITHUB_ENV"
+      - id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"  # the control node's, not the runtime's: the bundle brings that
+      - name: the control node's Python deps (venv, hash-pinned constraints, nothing unpinned)
+        env:
+          HNX_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: HNX_VENV="$RUNNER_TEMP/hnx-venv" tools/gateway_conformance.sh deps
+      - name: build the bundle, every part by hash (the last step that fetches the runtime)
+        run: >-
+          "$RUNNER_TEMP/hnx-venv/bin/python" -I tools/agent_runtime_hermes.py bundle
+          --work "$RUNNER_TEMP/agent-runtime-work" --out "$BUNDLE"
+      - name: start the guest, then take its network away
+        run: tools/agent_runtime_hermes_install.sh up
+      - name: converge the role twice and validate (no network in the guest; the second run changes nothing)
+        run: tools/agent_runtime_hermes_install.sh converge
+      - name: the installed tree's digest is the manifest's patched tree (computed outside the guest)
+        env:
+          HNX_PY: ${{ runner.temp }}/hnx-venv/bin/python
+        run: tools/agent_runtime_hermes_install.sh digest
+      - name: agent-runner conformance against the installed release (loopback only)
+        run: |
+          release=$(readlink -f "$PREFIX/current")
+          /usr/bin/sudo env "PATH=$PATH" "HOME=$HOME" \
+            "PY=$RUNNER_TEMP/hnx-venv/bin/python" "RELEASE=$release" \
+            unshare --net -- sh -c 'ip link set lo up && exec setpriv --no-new-privs --reuid="$1" \
+              --regid="$2" --clear-groups -- "$PY" -I tools/agent_runtime_hermes.py run \
+              --release "$RELEASE"' \
+            sh "$(id -u)" "$(id -g)"
+      - name: remove the guest
+        if: always()
+        run: tools/agent_runtime_hermes_install.sh down || true
+
   # One stable check name for branch protection, whatever the modules are called: the discovery
   # passed, every module's go job passed (or there was none to run), and the gateway and the
   # controller passed their conformance suites (always run: both are modules here, ADR-0026).
