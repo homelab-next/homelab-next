@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# The agent-runtime slot filled by Hermes Agent (ADR-0051 decision 11; README.md beside this file).
+# The module is a thin adapter: a runner body that turns one session spec into one run of the
+# runtime in a home of its own, a plugin that writes one usage record per model call and per tool
+# call, and one listed patch. It pins the runtime by commit and by hash (runtime/pin.yml) and
+# installs nothing itself: where the pinned tree and its interpreter live on a controller is the
+# site's deploy, which hands both to the body as arguments.
+manifest_version: "1.0"
+id: agent-runtime-hermes
+kind: provider
+title: Agent runtime on Hermes Agent
+description: Fills agent-runtime with Hermes Agent, pinned by commit and hash and run one home
+  per run behind the agent-runner contract; a plugin sizes every model call and records every
+  tool call, everything that is not the one turn is switched off by config, and the only model
+  endpoint is the pinned gateway.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+product:
+  name: hermes-agent
+  display: Hermes Agent
+  version: 1.0.0
+licence:
+  kind: open-source
+  spdx: MIT
+requires: {}
+egress: none
+provides:
+  slots:
+    agent-runtime:
+      adapter: hnx_modules.agent_runtime_hermes.agent_runtime:make
+      conformance: {target: conformance/target.yml}
+contributes:
+  docs:
+    - file: README.md
+# The one change the module carries against the runtime's source (ADR-0051 decision 12). The
+# archive is the forge's tarball of the pinned commit (runtime/pin.yml); `hnx modules patch-build`
+# holds it to applies_to and the patched tree to patched_sha256.
+patches:
+  - path: patches/0001-mcp-call-meta.patch
+    sha256: 98fe43f4e6a59f44ff82a58a9a82a01cedf7cc1b10d145dbebcec46a8c81bd37
+    applies_to: 1b8bca77f44853bcf35a143edaf7b924b523ce756628f806c2682b6f519868a5
+    patched_sha256: 45fb8cc94f0f4b7b8ac9862451038fa82ae8af67e2c64245e4f1965d4251565b
+    reason: the runtime sends no caller metadata on an MCP tools/call, and the contract's trace-propagation check needs the run's traceparent in _meta for a local server
+    upstream: not-offered

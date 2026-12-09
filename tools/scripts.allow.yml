@@ -13,6 +13,10 @@ fleet_unit_specs:
   - "**/fleet_units/*.yml"
 # active scripts with no caller in the tree
 uncalled:
+  agent-runtime-hermes-adapter: >-
+    it is imported, never run: the provider module's slot adapter (modules/agent-runtime-hermes/module.yml,
+    provides.slots.agent-runtime.adapter), which a site's launcher configuration reads the runner body's
+    argv and exit classes from; a module's python/ tree is not one of the exempt package paths
   media-automation-config-import: >-
     the operator runs it by hand at the media automation cutover (modules/media-automation/README.md,
     "Migration"), once, on a stopped copy of the old stack's volumes; no unit or workflow calls it

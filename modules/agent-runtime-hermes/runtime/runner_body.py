@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: agent-runtime-hermes-body
+#   kind: job
+#   purpose: Run one agent session's turn on the pinned agent runtime in a home of its own, and write the agent-runner contract's usage stream and answer.
+#   owner: platform
+#   trigger: [script:agent-runtime-hermes]
+#   inputs: $CREDENTIALS_DIRECTORY (spec, prompt, gateway-key, run token), $HNX_GRANTS_FILE and its pin, $HNX_GATEWAY_URL; --python and --tree, the deploy's
+#   outputs: $HNX_RUN_DIR/usage.jsonl and $HNX_RUN_DIR/answer
+#   exit:
+#     "0": the turn answered
+#     "1": the turn failed; the end record says how when a typed signal did
+#     "69": a model call got no HTTP answer from the gateway
+#     "70": refused before the runtime ran (another gateway, a grants file off its pin, an unlisted server), or the runtime never ran the turn
+#     "75": the gateway refused for concurrency
+"""The agent-runner body of the Hermes Agent provider (ADR-0051 decision 11): a thin adapter that
+turns one session spec into one run of the runtime and the runtime's own reports into the
+contract's usage stream.
+
+    runner_body.py --python PYTHON --tree DIR [--context-length N]
+                   [--plugin DIR | --no-usage-plugin]
+
+``--python`` is the interpreter of the runtime's environment and ``--tree`` its unpacked (and
+patched) source tree; both are the deploy's, never the spec's. ``--context-length`` is the
+context window the runtime assumes for the model role (default ``CONTEXT_LENGTH``): it is always
+set, because a runtime left to find it out probes the model endpoint, and a probe is a call to
+the gateway that no usage record accounts for. A prompt that is in fact too long is the
+gateway's refusal, which the body reports as ``ContextExceeded``. What the body does, in order:
+
+1. **Refuses before anything runs** (exit 70, which the manifest maps to nothing: ``Internal``):
+   a spec whose gateway is not ``$HNX_GATEWAY_URL``, a grants file whose bytes are not
+   ``$HNX_GRANTS_SHA256``, a server id the grants file lacks, and a server that is not an id.
+2. **Renders one home for this run**, a new private directory, used by no other run and removed
+   when the body ends. Its config file names: the pinned gateway as the only model endpoint; the
+   spec's model role; ``X-HNX-Tag``, ``traceparent`` and, when the spec names one, the run token
+   header on every model call; only the spec's servers, each from the grants file, with the
+   run's ``traceparent`` as ``_meta`` for a server whose locality is ``local`` and for no other;
+   the turn cap; and everything that is not this one turn switched off (see ``OFF``).
+   The gateway key and the run token are never written there: the config names environment
+   variables, set only for the runtime's processes.
+3. **Runs one turn** (the prompt on stdin, never in argv) and writes the reply to
+   ``$HNX_RUN_DIR/answer``. The runtime hands the turn to a detached per-home gateway process of
+   its own session; the body ends that process itself before it exits, and the launcher's unit
+   is what guarantees it (the body can be killed).
+4. **Writes the ``end`` record** from typed signals only, never from text the model may have
+   written: the HTTP status and the gateway's error code of a failed request, and the runtime's
+   own exit reason for the turn (its plugin noted both, see ``plugin/hnx-usage``). When the
+   gateway answered that nothing serves the backend (``upstream_unavailable``), a ``signal``
+   record ``backend_absent`` goes before it.
+
+Exit statuses (``exit_classes`` in the module's manifest and conformance target): 69 the gateway
+could not be reached, 75 the gateway refused for concurrency, 1 a failure the ``end`` record
+classifies or leaves as a failed turn, 70 a refusal or a runtime that did not start.
+
+``--no-usage-plugin`` runs the runtime as upstream ships it. Its only usage report is one total
+per run, written by a one-shot mode that takes the prompt in argv, which the contract forbids; so
+the stream then holds no call record and no typed ending at all. The module's conformance run
+uses it to show which checks the plugin and the patch are for. Standard library only: it runs as
+``python3 -I``.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+
+EXIT_BACKEND = 69
+EXIT_CONCURRENCY = 75
+EXIT_REPORTED = 1
+EXIT_REFUSED = 70
+#: the manifest's exit_classes (tests hold the manifest, the target and this equal)
+EXIT_CLASSES = {
+    EXIT_BACKEND: "BackendFault",
+    EXIT_CONCURRENCY: "ConcurrencyLimited",
+    EXIT_REPORTED: "TurnFailed",
+}
+#: homelabnext.orchestration.trace.RUN_TOKEN_HEADER (the body imports nothing of the repository)
+RUN_TOKEN_HEADER = "X-HNX-Run-Token"
+TAG_HEADER = "X-HNX-Tag"
+PLUGIN = "hnx-usage"
+#: seconds the runtime's own gateway process may idle before it exits by itself (default 600)
+IDLE_EXIT_S = 5
+STOP_WAIT_S = 10.0
+#: the context window assumed when the deploy names none
+CONTEXT_LENGTH = 131072
+#: the runtime's name for an MCP tool is mcp__<server>__<tool>, each part with every character
+#: outside [A-Za-z0-9_] replaced by "_" (a name over 64 characters is cut and hashed, so a very
+#: long tool name reaches the stream cut the same way)
+_UNSAFE = re.compile(r"[^A-Za-z0-9_]")
+MCP_TOOL_PREFIX = "mcp__"
+
+#: everything that is not this one turn, off by config in the rendered home
+OFF: dict[str, Any] = {
+    "telemetry": {"shared_metrics": {"enabled": False, "send": False}},
+    "updates": {"check": False},
+    "model_catalog": {"enabled": False},
+    "nous": {"guest": False, "keepalive_interval_seconds": 0},
+    "security": {"allow_lazy_installs": False},
+    "auth": {"adopt_external_logins": False},
+    "cli": {"expose_on_path": False},
+    "webapp": {"enabled": False},
+    "platforms": {},
+    "kanban": {"dispatch_in_gateway": False, "notify_in_gateway": False},
+    "curator": {"enabled": False},
+    "memory": {
+        "memory_enabled": False,
+        "user_profile_enabled": False,
+        "nudge_interval": 0,
+    },
+    "skills": {"creation_nudge_interval": 0},
+    "compression": {"enabled": False},
+    "auxiliary": {
+        "title_generation": {"enabled": False},
+        "background_review": {"enabled": False},
+    },
+    "mcp": {"auto_reload_on_config_change": False},
+    "hooks_auto_accept": False,
+}
+
+
+def refuse(why: str) -> int:
+    print(f"runner_body: {why}", file=sys.stderr)
+    return EXIT_REFUSED
+
+
+def _cred(name: str) -> bytes:
+    with open(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], name), "rb") as f:
+        return f.read()
+
+
+def tool_prefix(server: str) -> str:
+    """What the runtime's names for the tools of MCP server ``server`` start with. A server id is
+    a slug (no underscore), so no two ids share a prefix and none is a prefix of another's."""
+    return MCP_TOOL_PREFIX + _UNSAFE.sub("_", server) + "__"
+
+
+def server_config(grant: dict[str, Any], traceparent: str) -> dict[str, Any]:
+    """One granted server as the runtime's config: its command or URL from the grants file, no
+    sampling, no resources or prompts, and the run's trace only when its locality is local."""
+    if grant.get("transport") == "stdio":
+        cfg: dict[str, Any] = {"command": grant["command"], "args": list(grant.get("args") or [])}
+        if grant.get("env"):
+            cfg["env"] = dict(grant["env"])
+    else:
+        cfg = {"url": grant["url"]}
+    cfg["sampling"] = {"enabled": False}
+    cfg["elicitation"] = {"enabled": False}
+    cfg["tools"] = {"resources": False, "prompts": False}
+    if grant.get("locality") == "local":
+        cfg["call_meta"] = {"traceparent": traceparent}
+    return cfg
+
+
+def render_config(
+    spec: dict[str, Any],
+    grants: dict[str, Any],
+    gateway: str,
+    *,
+    plugin: bool,
+    run_token: bool,
+    context_length: int = CONTEXT_LENGTH,
+) -> dict[str, Any]:
+    """The run's config file (JSON, which the runtime reads as YAML): no secret in it."""
+    headers = {TAG_HEADER: spec["gateway_tag"], "traceparent": spec["trace"]}
+    if run_token:
+        headers[RUN_TOKEN_HEADER] = "${HNX_RUN_TOKEN}"
+    servers = list(spec.get("servers") or [])
+    toolsets = [*(spec.get("toolsets") or []), *servers]
+    cfg: dict[str, Any] = json.loads(json.dumps(OFF))
+    cfg["model"] = {
+        "default": spec["target"]["model_role"],
+        "provider": "custom",
+        "base_url": gateway.rstrip("/") + "/v1",
+        "key_env": "HNX_GATEWAY_KEY",
+        "streaming": False,
+        "context_length": context_length,
+        "extra_headers": headers,
+    }
+    cfg["agent"] = {
+        "max_turns": spec["limits"]["max_turns"] or None,
+        # the controller's pool owns retries and fallbacks: one attempt, no recovery cycles
+        "api_max_retries": 1,
+        "auto_recovery_cycles": 0,
+    }
+    cfg["fallback_providers"] = []
+    cfg["gateway"] = {"unmanaged_idle_exit_seconds": IDLE_EXIT_S}
+    cfg["plugins"] = {
+        "enabled": [PLUGIN] if plugin else [],
+        "auto_update_check_hours": 0,
+        "auto_apply": False,
+    }
+    # every granted tool is offered by its own name: no search bridge between it and the model
+    cfg["tools"] = {"tool_search": {"enabled": "off"}}
+    cfg["platform_toolsets"] = {"cli": toolsets or ["no_mcp"]}
+    cfg["mcp_servers"] = {s: server_config(grants[s], spec["trace"]) for s in servers}
+    cfg["approvals"] = {"mode": "off"}
+    return cfg
+
+
+def _stop_gateway(home: str) -> None:
+    """End the runtime's per-home gateway process: SIGTERM, then SIGKILL after STOP_WAIT_S."""
+    try:
+        with open(os.path.join(home, "gateway.pid"), encoding="ascii") as f:
+            raw = f.read().strip()
+        pid = int(json.loads(raw)["pid"]) if raw.startswith("{") else int(raw)
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            if b"HERMES_HOME=" + os.fsencode(home) + b"\0" not in f.read() + b"\0":
+                return  # the pid is no longer this home's gateway
+    except OSError:
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + STOP_WAIT_S
+        while time.monotonic() < deadline:
+            os.kill(pid, 0)
+            time.sleep(0.05)
+        os.kill(pid, signal.SIGKILL)
+
+
+def _events(path: str) -> list[dict[str, Any]]:
+    out = []
+    with contextlib.suppress(OSError), open(path, encoding="utf-8") as f:
+        for line in f:
+            with contextlib.suppress(ValueError):
+                doc = json.loads(line)
+                if isinstance(doc, dict):
+                    out.append(doc)
+    return out
+
+
+def _records(path: str, kind: str) -> int:
+    return sum(1 for r in _events(path) if r.get("type") == kind)
+
+
+def backend_absent(events: list[dict[str, Any]]) -> bool:
+    """The gateway answered a model call that nothing serves the backend."""
+    return any(
+        e.get("event") == "api_error_code" and e.get("code") == "upstream_unavailable"
+        for e in events
+    )
+
+
+def conclude(
+    rc: int, events: list[dict[str, Any]], turns: int, session_id: str | None, answered: bool
+) -> tuple[dict[str, Any] | None, int]:
+    """``(the end record or None, the exit status)`` from typed signals: the gateway's error code
+    and HTTP status of the last failed request, and the runtime's exit reason for the turn."""
+    end: dict[str, Any] = {"type": "end", "turns": turns}
+    if session_id and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", session_id):
+        end["session_id"] = session_id
+    turn = next((e for e in reversed(events) if e.get("event") == "turn_end"), None)
+    errors = [e for e in events if e.get("event") == "api_error"]
+    codes = [e for e in events if e.get("event") == "api_error_code"]
+    code = codes[-1] if codes else {}
+    if turn and turn.get("exit") == "max_iterations_reached":
+        return {**end, "class": "TurnCap"}, EXIT_REPORTED
+    if rc == 0 and answered and (turn is None or turn.get("completed")):
+        return end, 0
+    if code.get("code") == "concurrency_limited":
+        return {**end, "class": "ConcurrencyLimited"}, EXIT_CONCURRENCY
+    if code.get("code") == "run_budget_exhausted":
+        return {**end, "budget_exhausted": code.get("budget") or "tool_calls"}, EXIT_REPORTED
+    if code.get("code") == "upstream_rejected" and code.get("status") == 400:
+        return {**end, "class": "ContextExceeded"}, EXIT_REPORTED
+    if errors and errors[-1].get("status") is None:
+        return None, EXIT_BACKEND  # no HTTP answer at all: refused, reset or timed out
+    if turn is None and not errors:
+        return None, EXIT_REFUSED  # the runtime never ran the turn
+    return end, EXIT_REPORTED
+
+
+def main(argv: list[str]) -> int:
+    def opt(name: str) -> str | None:
+        return argv[argv.index(name) + 1] if name in argv else None
+
+    python, tree = opt("--python"), opt("--tree")
+    use_plugin = "--no-usage-plugin" not in argv
+    plugin_dir = opt("--plugin") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "plugin", PLUGIN
+    )
+    if not python or not tree:
+        return refuse("needs --python and --tree (the deploy's, never the spec's)")
+    context = opt("--context-length") or str(CONTEXT_LENGTH)
+    if not context.isdigit() or int(context) < 1:
+        return refuse("--context-length is not a positive integer")
+
+    spec = json.loads(_cred("spec"))
+    gateway = os.environ.get("HNX_GATEWAY_URL") or ""
+    if not gateway or spec["target"]["gateway_url"] != gateway:
+        return refuse("the spec's gateway is not the pinned one")
+    with open(os.environ["HNX_GRANTS_FILE"], "rb") as f:
+        raw = f.read()
+    if "sha256:" + hashlib.sha256(raw).hexdigest() != os.environ.get("HNX_GRANTS_SHA256"):
+        return refuse("the grants file does not match its pin")
+    grants = json.loads(raw)["servers"]
+    wanted = spec.get("servers") or []
+    if any(not isinstance(s, str) for s in wanted):
+        return refuse("the spec names a server that is not an id")
+    if any(s not in grants for s in wanted):
+        return refuse("the spec names a server the grants file lacks")
+    prompt = _cred("prompt")
+    key = _cred("gateway-key").decode().strip()
+    token = None
+    if (spec.get("credentials") or {}).get("run_tokens", {}).get("gateway"):
+        token = _cred("run-token-gateway").decode().strip()
+    run_dir = os.environ["HNX_RUN_DIR"]
+    stream = os.path.join(run_dir, "usage.jsonl")
+
+    # one home per run, never shared and never linked to another's (the runtime keeps its
+    # gateway lock, socket and state there); a short path, because its socket lives in it
+    home = tempfile.mkdtemp(prefix="hnx-", dir=tempfile.gettempdir())
+    try:
+        os.mkdir(os.path.join(home, "tmp"), 0o700)
+        state = os.path.join(home, "runner-state.jsonl")
+        tool_map = os.path.join(home, "tool-map.json")
+        cfg = render_config(
+            spec,
+            grants,
+            gateway,
+            plugin=use_plugin,
+            run_token=bool(token),
+            context_length=int(context),
+        )
+        with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=1)
+        with open(os.path.join(home, ".no-bundled-skills"), "w", encoding="ascii"):
+            pass
+        if use_plugin:
+            shutil.copytree(plugin_dir, os.path.join(home, "plugins", PLUGIN))
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "HOME": home,
+            "HERMES_HOME": home,
+            "HERMES_GATEWAY_LOCK_DIR": os.path.join(home, "locks"),
+            "HERMES_DISABLE_LAZY_INSTALLS": "1",
+            "XDG_RUNTIME_DIR": home,
+            "XDG_STATE_HOME": os.path.join(home, "xdg-state"),
+            "XDG_CACHE_HOME": os.path.join(home, "xdg-cache"),
+            "XDG_CONFIG_HOME": os.path.join(home, "xdg-config"),
+            "TMPDIR": os.path.join(home, "tmp"),
+            "PYTHONPATH": tree,
+            "PYTHONDONTWRITEBYTECODE": "1",  # the tree is the deploy's, read-only to a run
+            "HNX_GATEWAY_KEY": key,
+            "HNX_RUN_DIR": run_dir,
+            "HNX_RUNNER_STATE": state,
+            "HNX_MODEL_ROLE": spec["target"]["model_role"],
+            "HNX_TOOL_MAP": tool_map,
+        }
+        if token:
+            env["HNX_RUN_TOKEN"] = token
+        # how the plugin turns the runtime's name for a tool back into (server id, tool)
+        with open(tool_map, "w", encoding="utf-8") as f:
+            json.dump({tool_prefix(s): s for s in wanted}, f)
+        argv_runtime = [python, "-m", "hermes_cli.main", "chat", "-Q", "--query-file", "-"]
+        proc = subprocess.run(
+            argv_runtime,
+            input=prompt,
+            stdout=subprocess.PIPE,
+            env=env,
+            cwd=tree,
+            check=False,
+        )
+        _stop_gateway(home)
+        answer = proc.stdout.decode("utf-8", "replace").strip()
+        events = _events(state)
+        end, status = conclude(
+            proc.returncode,
+            events,
+            _records(stream, "call"),
+            None,
+            bool(answer),
+        )
+        if status == 0:
+            with open(os.path.join(run_dir, "answer"), "w", encoding="utf-8") as f:
+                f.write(answer)
+        if backend_absent(events):
+            with open(stream, "a", encoding="utf-8") as f:
+                f.write('{"type":"signal","signal":"backend_absent"}\n')
+        if end is not None:
+            with open(stream, "a", encoding="utf-8") as f:
+                f.write(json.dumps(end, separators=(",", ":")) + "\n")
+        return status
+    finally:
+        _stop_gateway(home)
+        shutil.rmtree(home, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

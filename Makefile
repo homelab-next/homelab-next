@@ -26,6 +26,7 @@ help:
 	@echo "lab-in-a-box (needs docker with compose): lab-up lab-down lab-smoke lab-broker"
 	@echo "live (needs a real model endpoint): injection-eval MODEL=<role> REGISTRY=<file> ROLES=<file>; models-eval REGISTRY=<file>; models-canary REGISTRY=<file> ROLE=<role>"
 	@echo "Go (needs a Go toolchain; CI's go job runs it): controller-check orchestration-conformance"
+	@echo "provider (needs a network for the pinned fetch, and Python 3.14): agent-runtime-hermes-conformance"
 	@echo "override RUFF=/path/to/ruff if ruff is not importable as a module"
 
 check: lint component-tests hermetic-lint test schemas gates decide-lint decide-safety models-check agent-lint prompts-lint injection-check workflows scripts-check detections registers ids-check conform-check spdx leak-scan changelog-check
@@ -276,6 +277,17 @@ orchestration-conformance:
 	cd orchestrator && GOFLAGS=-mod=readonly GOWORK=off go build -o ../build/controller ./cmd/controller
 	rm -rf build/orchestration-conformance
 	$(PY) tools/orchestration_conformance.py run --controller build/controller --work $(CURDIR)/build/orchestration-conformance --strict
+
+# the agent-runner suite against the Hermes Agent provider (modules/agent-runtime-hermes; ADR-0051
+# decision 11): the runtime fetched by commit and hash and its wheels by hash (the only step with
+# a network), the patched tree built and held to the manifest's digests, then the suite against
+# the provider (every check a pass) and upstream as shipped (the module's checks fail). Needs
+# the Python that runtime/pin.yml names.
+.PHONY: agent-runtime-hermes-conformance
+agent-runtime-hermes-conformance:
+	$(PY) tools/agent_runtime_hermes.py fetch --work $(CURDIR)/build/agent-runtime-hermes
+	$(PY) tools/agent_runtime_hermes.py build --work $(CURDIR)/build/agent-runtime-hermes
+	$(PY) tools/agent_runtime_hermes.py run --work $(CURDIR)/build/agent-runtime-hermes
 
 # the pinned artefact the orchestration module deploys (modules/orchestration): the controller as a
 # static, reproducible binary (no VCS stamp, no build id, trimmed paths) and its sha256, which the

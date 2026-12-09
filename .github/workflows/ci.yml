@@ -789,6 +789,54 @@ jobs:
           "$RUNNER_TEMP/hnx-venv/bin/python" -I tools/orchestration_conformance.py verdict
           "$RUNNER_TEMP/orchestration.json"
 
+  # The Hermes Agent provider of the agent-runtime slot against the agent-runner contract
+  # (ADR-0051 decisions 11 to 13; modules/agent-runtime-hermes). The runtime is fetched by commit
+  # and refused unless the archive's sha256 is the pinned one, and its dependencies are installed
+  # as wheels by hash, while the job still has a network; nothing is fetched or built after that.
+  # The patched tree is then built and held to the manifest's digests, and the suite runs in a
+  # network namespace with only loopback, as an unprivileged user under no_new_privs: every check
+  # must pass on the provider, and upstream as shipped (no usage plugin, no patch) must fail the
+  # checks the module exists for.
+  agent-runtime-hermes:
+    needs: precheck
+    runs-on: ubuntu-latest  # hosted: it fetches the pinned runtime and its wheels from the internet
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"  # the interpreter runtime/pin.yml names: the wheel hashes are for it
+      - name: the suite's Python deps (venv, hash-pinned constraints, nothing unpinned)
+        env:
+          HNX_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: HNX_VENV="$RUNNER_TEMP/hnx-venv" tools/gateway_conformance.sh deps
+      - name: fetch the pinned runtime by hash and its wheels by hash (the last step with a network)
+        run: >-
+          "$RUNNER_TEMP/hnx-venv/bin/python" -I tools/agent_runtime_hermes.py fetch
+          --work "$RUNNER_TEMP/agent-runtime-hermes"
+      - name: build the patched tree and hold it to the manifest's digests (no network)
+        run: |
+          /usr/bin/sudo env "PATH=$PATH" "HOME=$HOME" \
+            "PY=$RUNNER_TEMP/hnx-venv/bin/python" "WORK=$RUNNER_TEMP/agent-runtime-hermes" \
+            unshare --net -- sh -c 'ip link set lo up && exec setpriv --no-new-privs --reuid="$1" \
+              --regid="$2" --clear-groups -- "$PY" -I tools/agent_runtime_hermes.py build \
+              --work "$WORK"' \
+            sh "$(id -u)" "$(id -g)"
+      - name: agent-runner conformance, the provider and upstream as shipped (loopback only)
+        run: |
+          /usr/bin/sudo env "PATH=$PATH" "HOME=$HOME" \
+            "PY=$RUNNER_TEMP/hnx-venv/bin/python" "WORK=$RUNNER_TEMP/agent-runtime-hermes" \
+            unshare --net -- sh -c 'ip link set lo up && exec setpriv --no-new-privs --reuid="$1" \
+              --regid="$2" --clear-groups -- "$PY" -I tools/agent_runtime_hermes.py run \
+              --work "$WORK"' \
+            sh "$(id -u)" "$(id -g)"
+
   # One stable check name for branch protection, whatever the modules are called: the discovery
   # passed, every module's go job passed (or there was none to run), and the gateway and the
   # controller passed their conformance suites (always run: both are modules here, ADR-0026).
