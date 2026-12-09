@@ -58,6 +58,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -71,6 +73,9 @@ PLUGIN = REPO / "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/__init__.
 #: tool call, and sends no ``_meta`` on an MCP call
 STOCK_FAILS = ("usage-sizes-each-call", "tool-call-records", "trace-propagation")
 MAX_ARCHIVE = 256 * 1024 * 1024
+#: a download is tried this many times when the host answers 429 or a 5xx
+FETCH_TRIES = 4
+RETRY_CODES = (429, 500, 502, 503, 504)
 
 
 def _yaml(path: Path) -> dict:
@@ -91,6 +96,15 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _retry_after(e: urllib.error.HTTPError, default: int) -> int:
+    """Seconds to wait before retrying: the server's Retry-After when it is a number, else
+    ``default``; never more than a minute and a half."""
+    try:
+        return max(1, min(int(e.headers.get("Retry-After", "")), 90))
+    except (TypeError, ValueError):
+        return min(default, 90)
+
+
 def _download(url: str, want: str, dest: Path, what: str) -> bool:
     """``url`` as ``dest``, refused (and removed) unless its sha256 is ``want``. A file already
     there with that digest is kept."""
@@ -98,14 +112,25 @@ def _download(url: str, want: str, dest: Path, what: str) -> bool:
         return True
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    with urllib.request.urlopen(url, timeout=120) as r, open(part, "wb") as f:
-        size = 0
-        for block in iter(lambda: r.read(1 << 20), b""):
-            size += len(block)
-            if size > MAX_ARCHIVE:
-                print(f"fetch: {what} is larger than any release of it", file=sys.stderr)
-                return False
-            f.write(block)
+    for attempt in range(FETCH_TRIES):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r, open(part, "wb") as f:
+                size = 0
+                for block in iter(lambda: r.read(1 << 20), b""):
+                    size += len(block)
+                    if size > MAX_ARCHIVE:
+                        print(f"fetch: {what} is larger than any release of it", file=sys.stderr)
+                        return False
+                    f.write(block)
+            break
+        except urllib.error.HTTPError as e:
+            # a rate limit or a server hiccup is the host's, not the pin's: wait and ask again
+            # (the sha256 below still decides whether what arrives is accepted)
+            if e.code not in RETRY_CODES or attempt == FETCH_TRIES - 1:
+                raise
+            wait = _retry_after(e, 15 * 2**attempt)
+            print(f"fetch: HTTP {e.code} for {what}; retrying in {wait}s", file=sys.stderr)
+            time.sleep(wait)
     got = _sha256(part)
     if got != want:
         part.unlink()
