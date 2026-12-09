@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+# agent_users_prune: an hnx-agent-* user, group or mount unit of a profile no longer listed goes.
+# Their output directories, files and at/cron denial stay: an account removed here frees a uid
+# that files elsewhere may still belong to, and a denial for a name nobody holds costs nothing.
+- name: Read the host's accounts and groups
+  ansible.builtin.getent:
+    database: "{{ item }}"
+  loop: [passwd, group]
+  register: agent_users_all
+
+- name: Name the accounts and groups no longer declared
+  no_log: true  # the whole account database passes through; only names are kept
+  ansible.builtin.set_fact:
+    agent_users_stale_users: >-
+      {{ agent_users_all.results[0].ansible_facts.getent_passwd.keys() | select('match', '^hnx-agent-')
+         | difference(agent_users_profiles | map('regex_replace', '^', 'hnx-agent-') | list) | sort }}
+    agent_users_stale_groups: >-
+      {{ agent_users_all.results[1].ansible_facts.getent_group.keys() | select('match', '^hnx-agent-')
+         | difference(agent_users_profiles | map('regex_replace', '^', 'hnx-agent-') | list) | sort }}
+
+- name: Name the mount units' common prefix (systemd's path escaping)
+  ansible.builtin.set_fact:
+    agent_users_unit_prefix: >-
+      {{ agent_users_output_root[1:] | replace('-', ('%c' | format(92)) ~ 'x2d') | replace('/', '-') }}
+
+- name: Find the mount units on the host
+  ansible.builtin.find:
+    paths: "{{ agent_users_systemd_dir }}"
+    patterns: ["{{ agent_users_unit_prefix }}-*.mount"]
+  register: agent_users_units_found
+  check_mode: false
+
+- name: Name the mount units no longer declared
+  ansible.builtin.set_fact:
+    agent_users_stale_units: >-
+      {{ agent_users_units_found.files | map(attribute='path') | map('basename')
+         | difference(agent_users_profiles | map('regex_replace', '^', agent_users_unit_prefix ~ '-') | map('regex_replace', '$', '.mount') | list) | sort }}
+
+- name: Stop and disable the mounts no longer declared
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ agent_users_stale_units }}"
+  when: not ansible_check_mode
+  failed_when: false  # a unit that is already gone has nothing to stop
+
+- name: Remove their unit files
+  ansible.builtin.file:
+    path: "{{ agent_users_systemd_dir }}/{{ item }}"
+    state: absent
+  loop: "{{ agent_users_stale_units }}"
+
+- name: Remove the accounts (their files stay)
+  ansible.builtin.user:
+    name: "{{ item }}"
+    state: absent
+    remove: false
+  loop: "{{ agent_users_stale_users }}"
+
+- name: Remove the groups
+  ansible.builtin.group:
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ agent_users_stale_groups }}"

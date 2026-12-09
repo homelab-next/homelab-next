@@ -576,6 +576,20 @@ principals that drifted. Never edit `keyring.json` by hand: change a source and 
 it behind SSO and flagging new privileged grants (M-15) and probing each row (M-13) need the
 running platform.
 
+`build` and `check` also refuse sources whose broker manifest cannot say who each agent is
+(ADR-0045 decision 7), naming each problem:
+
+- a compiled profile with no `callers` entry (no peer may connect as it);
+- two `callers` entries with one `uid` or one `user` (one peer would be two profiles);
+- a production manifest with `dev_identity: true` (the CLI's asserted `--as` would be accepted).
+
+*Production* is `production: true` in the sources file; it defaults to false. The refusals are
+scoped so a development source still builds: the first two apply when the manifest declares
+`callers` at all, or when the sources are production (where a manifest with no `callers`, or no
+manifest, is refused too); the third applies to production only. The example sources are not
+production and their manifest declares no `callers`, so they stay as they were. The users the
+callers name are made by the [`agent_users` role](../ansible/roles/agent_users/README.md).
+
 ## Agent memory (M-09)
 
 `homelabnext.agent.memory.MemoryStore` is the only way to change an agent's **structured**

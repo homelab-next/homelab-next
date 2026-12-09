@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# One system user per compiled agent profile (ADR-0045 decision 7, ADR-0051 decisions 7 and 8):
+# hnx-agent-<profile>, in its own group and in the broker's clients group and nothing else; no
+# shell, no home, no authorized_keys, no sudo, no linger, denied at and cron.
+# The controller's account: the only member of every agent group besides the agent user itself.
+agent_users_controller_user: orchestrator
+agent_users_clients_group: hnx-broker-clients
+# Each profile's output root is <output_root>/<profile>/, root:hnx-agent-<profile>, 2770.
+agent_users_output_root: /var/lib/hnx-agent
+# A size-limited tmpfs per output root (a systemd .mount unit); 'none' leaves a plain directory
+# (then the host's own quota is the operator's to set).
+agent_users_output_filesystem: tmpfs
+agent_users_output_size: 256M
+# Users, groups and mount units of profiles no longer listed are removed only when this is true
+# (their output directories and files are never deleted).
+agent_users_prune: false
+agent_users_sudo_groups: [sudo, wheel, admin]
+agent_users_systemd_dir: /etc/systemd/system
+agent_users_accounts_file: /etc/passwd
+agent_users_group_file: /etc/group
+agent_users_sudoers_file: /etc/sudoers
+agent_users_sudoers_dir: /etc/sudoers.d
+agent_users_at_deny: /etc/at.deny
+agent_users_cron_deny: /etc/cron.deny
+agent_users_linger_dir: /var/lib/systemd/linger
+agent_users_authorized_keys_files:
+  - "{home}/.ssh/authorized_keys"
+  - "/etc/ssh/authorized_keys/{user}"

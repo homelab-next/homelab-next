@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Create one unprivileged system user per compiled agent profile (hnx-agent-<profile>) with its group, its output root and its at/cron denial, then audit that they can do nothing else.
+    options:
+      agent_users_profiles: &profiles
+        type: list
+        elements: str
+        description: "The compiled profiles' slugs (^[a-z][a-z0-9]*(-[a-z0-9]+)*$, the user name hnx-agent-<slug> at most 32 characters, so a slug of at most 22). One user, one group and one output root each; [] declares none (with agent_users_prune, then every hnx-agent-* user is pruned)."
+        required: true
+      agent_users_controller_user: &controller
+        type: str
+        description: "The controller's account. It joins every hnx-agent-<slug> group (ADR-0051 decision 8) and is the only member of one besides the agent user. It must already exist."
+        default: orchestrator
+      agent_users_clients_group: &clients
+        type: str
+        description: "The broker socket's clients group (the broker role's broker_clients_group): created when missing, the one supplementary group of each agent user."
+        default: hnx-broker-clients
+      agent_users_output_root: &outroot
+        type: path
+        description: "Where each profile's output root lives: <output_root>/<slug>/, owned root:hnx-agent-<slug>, mode 2770 (setgid)."
+        default: /var/lib/hnx-agent
+      agent_users_output_filesystem:
+        type: str
+        description: "tmpfs: each output root is its own size-limited tmpfs, a systemd .mount unit (the contents do not survive a reboot or a stop of the unit; the controller removes each run's directory anyway). none: a plain directory, and the size limit is the operator's (a quota)."
+        default: tmpfs
+        choices: [tmpfs, none]
+      agent_users_output_size:
+        type: str
+        description: "The size= of each output root's tmpfs (a number and K, M or G). A change applies at the next mount (the role asks systemd to reload the mount unit, which remounts)."
+        default: 256M
+      agent_users_prune:
+        type: bool
+        description: "When true, the users, groups and mount units of an hnx-agent-* profile no longer listed are removed. Their output directories and files are never deleted, and their at/cron denial stays. Off by default: removing an account frees a uid that files elsewhere may still belong to."
+        default: false
+      agent_users_sudo_groups: &sudogroups
+        type: list
+        elements: str
+        description: "Groups that grant sudo; an agent user in one fails validation."
+        default: [sudo, wheel, admin]
+      agent_users_systemd_dir:
+        type: path
+        description: "Where the per-profile .mount units are written."
+        default: /etc/systemd/system
+      agent_users_accounts_file: &passwd
+        type: path
+        description: "The account database the audit reads."
+        default: /etc/passwd
+      agent_users_group_file: &groupf
+        type: path
+        description: "The group database the audit reads."
+        default: /etc/group
+      agent_users_sudoers_file: &sudoersf
+        type: path
+        description: "sudoers, read with its includes."
+        default: /etc/sudoers
+      agent_users_sudoers_dir: &sudoersd
+        type: path
+        description: "The sudoers drop-in directory, read whole."
+        default: /etc/sudoers.d
+      agent_users_at_deny: &atdeny
+        type: path
+        description: "at's deny list: each agent user is a line of it."
+        default: /etc/at.deny
+      agent_users_cron_deny: &crondeny
+        type: path
+        description: "cron's deny list: each agent user is a line of it."
+        default: /etc/cron.deny
+      agent_users_linger_dir: &lingerdir
+        type: path
+        description: "Where systemd keeps one file per user that lingers; an agent user with a file there fails validation (and the role runs loginctl disable-linger for it)."
+        default: /var/lib/systemd/linger
+      agent_users_authorized_keys_files: &akfiles
+        type: list
+        elements: str
+        description: "Path templates ({user}, {home}) of where an authorized_keys file could be; an agent user with one fails validation."
+        default:
+          - "{home}/.ssh/authorized_keys"
+          - "/etc/ssh/authorized_keys/{user}"
+  validate:
+    short_description: Check the inputs, then audit the host; fail on an agent user that is in a sudo group, named by sudoers, has an authorized_keys file, lingers, is not denied at or cron, or whose group has another member.
+    options:
+      agent_users_profiles: *profiles
+      agent_users_controller_user: *controller
+      agent_users_clients_group: *clients
+      agent_users_output_root: *outroot
+      agent_users_sudo_groups: *sudogroups
+      agent_users_accounts_file: *passwd
+      agent_users_group_file: *groupf
+      agent_users_sudoers_file: *sudoersf
+      agent_users_sudoers_dir: *sudoersd
+      agent_users_at_deny: *atdeny
+      agent_users_cron_deny: *crondeny
+      agent_users_linger_dir: *lingerdir
+      agent_users_authorized_keys_files: *akfiles
+  health:
+    short_description: The same audit as validate, on the host as it is now (read-only).
+    options:
+      agent_users_profiles: *profiles
+      agent_users_controller_user: *controller
+      agent_users_clients_group: *clients
+      agent_users_sudo_groups: *sudogroups
+      agent_users_accounts_file: *passwd
+      agent_users_group_file: *groupf
+      agent_users_sudoers_file: *sudoersf
+      agent_users_sudoers_dir: *sudoersd
+      agent_users_at_deny: *atdeny
+      agent_users_cron_deny: *crondeny
+      agent_users_linger_dir: *lingerdir
+      agent_users_authorized_keys_files: *akfiles
+  readiness:
+    short_description: Nothing to wait for; the role depends on no other service.
+    options: {}
+  backup:
+    short_description: Nothing to back up; the users and mounts are rebuilt from the profile list.
+    options: {}
+  restore:
+    short_description: Nothing to restore; run the role again.
+    options: {}
+  upgrade:
+    short_description: Nothing to upgrade; the role has no versioned component.
+    options: {}
+  export:
+    short_description: Nothing to export; the role holds no data.
+    options: {}
