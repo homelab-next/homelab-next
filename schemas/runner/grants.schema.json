@@ -1,7 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/runner/grants/1.0",
-  "x-draft": "ADR-0051 (accepted 2026-12-08): the agent-runner contract's surface, step 2; the conformance fakes read it, and it is frozen when the controller's agent runner (step 3) lands",
   "title": "Agent-runner grants file",
   "description": "A compiled profile's MCP servers, rendered by the deploy (hnx gen agent-units, as root) into /etc/hnx-agent/<slug>/grants.json beside the unit template, which pins the file's own sha256 (ADR-0051 decision 3). A body starts only servers whose ids are both in the session spec and here. profile_digest is the compiled profile's digest, a staleness check only.",
   "type": "object",

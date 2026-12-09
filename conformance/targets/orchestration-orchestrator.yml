@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The orchestration adapter on this repository's own controller (orchestrator/cmd/controller), run
-# by tools/orchestration_conformance.py on loopback: the exec runner's sessions are
-# conformance/fakes/llm_orchestrator_hermes.py, and fault injection is real (a session killed by
+# by tools/orchestration_conformance.py on loopback: the agent runner's sessions (ADR-0051, the
+# development launcher) run conformance/fakes/orchestration_session_body.py, and fault injection
+# is real (a session killed by
 # its recorded pid; the controller killed and started again on the same database).  wait_floor 0:
 # the controller admits on a one-second tick, and a floor would turn a read (wait with timeout 0)
 # into a wait for the end.

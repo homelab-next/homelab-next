@@ -22,8 +22,8 @@ roles, keys, limits and cloud egress.
 `homelabnext.conform.adapters.orchestrator:make` is a stdlib adapter for the controller's job API
 (`orchestrator/internal/api`). The contract's job body is a Python callable, and the controller
 runs only runner sessions. So a conformance run makes the session a runner body that calls back:
-`conformance/fakes/llm_orchestrator_hermes.py`, under the exec runner, asks a loopback *handler
-host* inside the adapter to run the handler.
+`conformance/fakes/orchestration_session_body.py`, under the agent runner's development
+launcher (ADR-0051), asks a loopback *handler host* inside the adapter to run the handler.
 
 | Contract | Controller |
 |---|---|
@@ -1206,9 +1206,11 @@ real target. `tools/orchestration_conformance.py run --controller BIN --work DIR
 `make orchestration-conformance`, which builds the binary first) sets it up:
 
 - **Configuration:** authentication off on loopback (the adapter sends no token), concurrency 1,
-  and the exec runner running `conformance/fakes/llm_orchestrator_hermes.py --stdin`, whose
-  sessions inherit only `HNX_CONFORM_PID_DIR`. Each session records its pid as
-  `<dir>/<run id>.pid`.
+  and the agent runner (`runner.kind: agent`, the development launcher declared
+  `unisolated: true`) running `conformance/fakes/orchestration_session_body.py`, whose sessions
+  inherit only `HNX_CONFORM_PID_DIR` beside the contract's variables. Each session records its
+  pid as `<dir>/<run id>.pid`, and the harness knows a session by its `HNX_RUN_DIR`
+  (`<run dir base>/<run id>/out`).
 - **Target:** `conformance/targets/orchestration-orchestrator.yml` (`wait_floor: 0`,
   `fault_injection: true`).
 - **The adapter's `ProcessFaults`:** `kill(run_id)` sends SIGKILL to that session, as a crash

@@ -22,10 +22,13 @@ launcher, step 4.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import secrets
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -254,6 +257,30 @@ def _cancel(r, w):
         time.sleep(0.05)
     assert not _alive(daemon), f"a setsid descendant (pid {daemon}) outlived the cancel"
     assert out.cls == "KilledByController", f"a cancelled run ended {out.cls} ({out.detail})"
+
+
+@SUITE.check(
+    "a-clean-exit-ends-the-whole-session",
+    "a body that answers and exits 0 after handing its turn to a detached process of its own "
+    "session (a per-home gateway outliving its caller) leaves nothing of the run alive",
+)
+@_with_world
+def _clean_exit_detached(r, w):
+    pidfile = w.tmp / "gateway.pid"
+    daemon = 0
+    try:
+        _, out = _session(r, w, w.run(), body=_probe("detach", str(pidfile)))
+        assert _pid_written(pidfile), "the probe never started its detached process"
+        daemon = int(pidfile.read_text())
+        deadline = time.monotonic() + 5
+        while _alive(daemon) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _alive(daemon), f"a detached process (pid {daemon}) outlived a clean exit"
+        assert out.cls is None, f"the run ended {out.cls} ({out.detail})"
+    finally:
+        if daemon and _alive(daemon):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(daemon, signal.SIGKILL)
 
 
 def _pid_written(path: Path) -> bool:
@@ -726,5 +753,11 @@ MUTANTS = {
         "cancel-ends-the-whole-session",
         "the launcher kills only the body's process group, so a "
         "setsid descendant outlives the cancel",
+    ),
+    "no-sweep-on-exit": _m(
+        _launcher_mutant("no-sweep-on-exit"),
+        "a-clean-exit-ends-the-whole-session",
+        "the launcher sweeps nothing when the body exits by itself, so a runtime's detached "
+        "per-home gateway outlives the run",
     ),
 }

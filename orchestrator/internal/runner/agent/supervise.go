@@ -100,7 +100,7 @@ func Supervise(args []string) int {
 		sweep(body.Process.Pid, groupOnly)
 		<-waited
 	}
-	rec.Survivors = sweep(body.Process.Pid, groupOnly)
+	rec.Survivors = sweep(body.Process.Pid, groupOnly && rec.Stopped)
 	// The run's inputs (its gateway key and tokens among them) go with the body, here and not
 	// only in the launcher: a controller that crashed never removes its run's directory, and the
 	// key must not outlive the session that held it. A link put in its place is removed, never

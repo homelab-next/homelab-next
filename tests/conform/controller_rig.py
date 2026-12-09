@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from conformance.fakes.llm_orchestrator_hermes import LOOPBACK
+from conformance.fakes.orchestration_session_body import LOOPBACK
 from homelabnext.conform.adapters import orchestrator as adapter
 from tests.suite_policy import require_tool
 
@@ -181,10 +181,10 @@ class FakeJobAPI:
         ).start()
 
     def _read(self, run: str, sent: dict[str, Any]) -> dict[str, Any]:
-        from conformance.fakes import llm_orchestrator_hermes as body
+        from conformance.fakes import orchestration_session_body as body
 
         if sent["state"] == "queued":
-            code, out, err = body.run(["-z", sent["task_description"]])
+            code, out, err, _ = body.answer(sent["task_description"])
             sent.update(
                 {"state": "done", "response_body": out}
                 if code == 0

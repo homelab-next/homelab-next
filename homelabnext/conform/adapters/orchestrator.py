@@ -19,9 +19,9 @@ mapping (docs/orchestration-controller.md has the whole table):
   own job and parameters.  Its request body is bounded (``Content-Length``: not a number or
   negative is 400, over :data:`MAX_RUN_BODY` is 413).
 * the job body -> the controller's runner session; for a conformance run it is
-  ``conformance/fakes/llm_orchestrator_hermes.py`` under the exec runner
-  (``tools/orchestration_conformance.py``), which posts the job line to the handler host and
-  prints the handler's answer (or exits 1 with its error).
+  ``conformance/fakes/orchestration_session_body.py`` under the agent runner's development
+  launcher (``tools/orchestration_conformance.py``), which posts the job line to the handler host
+  and answers with the handler's result (or exits 1 with its error).
 * ``wait`` -> polls ``GET /jobs/{id}`` until a terminal state: ``done`` is ``succeeded``,
   ``failed`` and ``budget_killed`` are ``failed``, ``cancelled`` is ``cancelled``; ``result`` is
   the answer decoded from ``response_body``, ``error`` is ``local_failed_reason``.  A controller
@@ -238,7 +238,10 @@ def _is_session(pid: int, run_id: str) -> bool:
             env = f.read().split(b"\0")
     except OSError:
         return False
-    return f"HNX_RUN_ID={run_id}".encode() in env
+    # the agent runner's session (ADR-0051) has its run's own HNX_RUN_DIR, <base>/<run id>/out;
+    # the exec runner's has HNX_RUN_ID
+    run_dir = next((v for v in env if v.startswith(b"HNX_RUN_DIR=")), b"")
+    return run_dir.endswith(f"/{run_id}/out".encode()) or f"HNX_RUN_ID={run_id}".encode() in env
 
 
 class ProcessFaults:

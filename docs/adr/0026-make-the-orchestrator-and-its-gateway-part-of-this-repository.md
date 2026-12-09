@@ -425,7 +425,7 @@ release" is the release at which the controller cuts over, and "cutover+1" the r
     tests either reach a live lake or pin lab data. Each kind goes to a stated home:
     - **The controller's end-to-end behaviour** is `orchestration-conformance` (PR 2.7): the
       controller built from `orchestrator/cmd/controller`, started on loopback in the namespace
-      with the exec runner and the runner body `conformance/fakes/llm_orchestrator_hermes.py`, and
+      with the exec runner and the runner body `llm_orchestrator_hermes.py`, and
       `hnx conform run orchestration --target orchestration-orchestrator --strict`. `go-ok`
       requires it, as it requires `gateway-conformance`. PR 2.8's fault injection adds the hold
       checks (killed worker, restart reconciles) against the real binary.
@@ -460,7 +460,7 @@ release" is the release at which the controller cuts over, and "cutover+1" the r
       name ends in `-recorded` for `orchestration` or when a file under `conformance/` cites
       `internal/hermesagent`. The live target `orchestration-llm-orchestrator.yml`, which measures
       the lab's private controller, stays until the controller's row is `old-retired`, then goes.
-    - `conformance/fakes/llm_orchestrator_hermes.py` stays as the runner body until stage 3's
+    - `llm_orchestrator_hermes.py` stays as the runner body until stage 3's
       runner fake replaces it.
 16. **The controller has one service name, `orchestrator`, as event source and as broker target.**
     Today it is the broker target `svc:orchestration`, the event source `svc:llm-orchestrator`

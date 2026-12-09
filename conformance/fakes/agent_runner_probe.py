@@ -17,6 +17,10 @@ The modes:
   (``json.dumps``'s default), then ends cleanly;
 - ``plant`` writes a clean-exit record where a launcher might read one (the run's root), then
   exits 3;
+- ``detach PIDFILE`` hands its turn to a detached process of its own session, as a runtime with a
+  per-home gateway does (it outlives its caller): it double-forks a ``setsid`` process that
+  writes its pid to PIDFILE and sleeps, then answers and exits 0 (homelab-infra lesson LL-698's
+  shape, found in Hermes v1.0.0's one-shot runs);
 - ``claim CLASS`` ends with that class after the calls its following arguments ask for:
   ``ok`` (a call the gateway answers) or ``rejected`` (a call it refuses with 400
   ``upstream_rejected``), in order, then exits 1.
@@ -116,6 +120,25 @@ def main(argv: list[str]) -> int:
         for _ in range(9):
             deep = {"x": deep}
         _write(json.dumps(deep))
+        return 0
+    if mode == "detach":
+        child = os.fork()
+        if child == 0:  # pragma: no cover - the detached side
+            os.setsid()
+            if os.fork() == 0:
+                with open(args[0], "w", encoding="ascii") as f:
+                    f.write(f"{os.getpid()}\n")  # one write: a reader waits for the newline
+                time.sleep(3600)
+            os._exit(0)
+        os.waitpid(child, 0)  # its parent exits: the detached process is re-parented
+        while True:
+            with contextlib.suppress(OSError), open(args[0], encoding="ascii") as f:
+                if f.read().endswith("\n"):
+                    break
+            time.sleep(0.02)
+        with open(os.path.join(os.environ["HNX_RUN_DIR"], "answer"), "w", encoding="utf-8") as f:
+            f.write("detached")
+        _write(json.dumps({"type": "end", "turns": 0}))
         return 0
     if mode == "plant":
         root = os.path.dirname(os.environ["HNX_RUN_DIR"].rstrip("/"))

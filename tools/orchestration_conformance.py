@@ -14,11 +14,12 @@
 #     "2": usage error
 """The ``orchestration`` suite against this repository's controller (ADR-0026 stage 2, PR 2.8).
 
-``run`` writes a controller configuration into ``--work`` (authentication off on loopback, the exec
-runner running ``conformance/fakes/llm_orchestrator_hermes.py --stdin`` as each session, a profiles
-directory the adapter writes into), starts ``--controller`` and runs ``hnx conform run
-orchestration --target conformance/targets/orchestration-orchestrator.yml``, with the adapter's
-fault injection wired to real processes:
+``run`` writes a controller configuration into ``--work`` (authentication off on loopback, the
+agent runner (``runner.kind: agent``, ADR-0051) with its development launcher, declared
+unisolated, running ``conformance/fakes/orchestration_session_body.py`` as each session's runner
+body, a profiles directory the adapter writes into), starts ``--controller`` and runs ``hnx
+conform run orchestration --target conformance/targets/orchestration-orchestrator.yml``, with the
+adapter's fault injection wired to real processes:
 
 * ``kill(run_id)`` sends SIGKILL to the session: the runner body records its pid in
   ``<work>/pids/<run id>.pid`` (``HNX_CONFORM_PID_DIR``, the one variable the sessions inherit);
@@ -53,11 +54,17 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 # the one loopback address, from the runner body this harness runs
-from conformance.fakes.llm_orchestrator_hermes import LOOPBACK  # noqa: E402
+from conformance.fakes.orchestration_session_body import (  # noqa: E402
+    EXIT_CLASSES,
+    LOOPBACK,
+)
 
 TARGET = REPO / "conformance" / "targets" / "orchestration-orchestrator.yml"
-RUNNER_BODY = REPO / "conformance" / "fakes" / "llm_orchestrator_hermes.py"
+RUNNER_BODY = REPO / "conformance" / "fakes" / "orchestration_session_body.py"
 START_S = 30.0
+#: the gateway the sessions are pinned to: a loopback discard port, since the conformance body
+#: makes no model call (the agent runner needs a pinned gateway all the same)
+GATEWAY_PORT = 9
 
 
 def free_port() -> int:
@@ -68,15 +75,23 @@ def free_port() -> int:
 
 def write_config(work: Path, port: int) -> Path:
     """The controller's configuration for a conformance run, in ``work``."""
-    for sub in ("profiles", "pids", "state"):
+    for sub in ("profiles", "pids", "state", "runs"):
         (work / sub).mkdir(mode=0o700, exist_ok=True)
+    key = work / "gateway.key"
+    key.write_text("key-conformance\n", encoding="ascii")
+    key.chmod(0o600)
     runner = {
-        "kind": "exec",
-        "exec": {
-            "argv": [sys.executable, "-I", str(RUNNER_BODY), "--stdin"],
-            "usage_args": ["--usage-file", "{usage_path}"],
+        "kind": "agent",
+        "agent": {
+            "launcher": "development",
+            "unisolated": True,
+            "body": [sys.executable, "-I", str(RUNNER_BODY)],
+            "exit_classes": EXIT_CLASSES,
+            "gateway_url": f"http://{LOOPBACK}:{GATEWAY_PORT}",
+            "gateway_key_file": str(key),
         },
         "timeout_seconds": 120,
+        "run_dir_base": str(work / "runs"),
         "env_allowlist": ["HNX_CONFORM_PID_DIR"],
     }
     cfg = {
@@ -85,6 +100,7 @@ def write_config(work: Path, port: int) -> Path:
         "concurrency": 1,
         "runner": runner,
         "backends": {
+            # under the agent runner a home is the model role a session asks the gateway for
             "local": {"name": "engine-a", "home": "conformance", "needs_interlock": False}
         },
         "profiles_dir": str(work / "profiles"),
@@ -99,7 +115,11 @@ def write_config(work: Path, port: int) -> Path:
         },
     }
     path = work / "controller.yaml"
-    path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")  # JSON is YAML
+    text = json.dumps(cfg, indent=2)  # JSON is YAML, but for one thing:
+    for code, cls in EXIT_CLASSES.items():
+        # exit_classes is keyed by an integer, which a JSON key (a string) is not; YAML's is
+        text = text.replace(f'"{code}": "{cls}"', f'{code}: "{cls}"')
+    path.write_text(text + "\n", encoding="utf-8")
     (work / "endpoint").write_text(f"http://{LOOPBACK}:{port}\n", encoding="ascii")
     return path
 
@@ -188,9 +208,15 @@ def _proc_file(pid: int, name: str) -> bytes:
 
 
 def is_session(pid: int, run_id: str) -> bool:
-    """Whether ``pid`` is still the session of ``run_id`` (its environment carries the run id):
-    a pid file can outlive its process, and the number can be reused by another."""
-    return pid > 1 and f"HNX_RUN_ID={run_id}".encode() in _proc_file(pid, "environ").split(b"\0")
+    """Whether ``pid`` is still the session of ``run_id``: its environment's ``HNX_RUN_DIR`` is
+    the run's own (``<run dir base>/<run id>/out``, ADR-0051's process contract). A pid file can
+    outlive its process, and the number can be reused by another."""
+    if pid <= 1:
+        return False
+    for var in _proc_file(pid, "environ").split(b"\0"):
+        if var.startswith(b"HNX_RUN_DIR="):
+            return var.endswith(f"/{run_id}/out".encode())
+    return False
 
 
 def is_controller(pid: int, work: Path) -> bool:

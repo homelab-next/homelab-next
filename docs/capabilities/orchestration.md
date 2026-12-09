@@ -495,9 +495,9 @@ mapping (docs/orchestration-controller.md has the whole table):
   own job and parameters.  Its request body is bounded (`Content-Length`: not a number or
   negative is 400, over `MAX_RUN_BODY` is 413).
 * the job body -> the controller's runner session; for a conformance run it is
-  `conformance/fakes/llm_orchestrator_hermes.py` under the exec runner
-  (`tools/orchestration_conformance.py`), which posts the job line to the handler host and
-  prints the handler's answer (or exits 1 with its error).
+  `conformance/fakes/orchestration_session_body.py` under the agent runner's development
+  launcher (`tools/orchestration_conformance.py`), which posts the job line to the handler host
+  and answers with the handler's result (or exits 1 with its error).
 * `wait` -> polls `GET /jobs/{id}` until a terminal state: `done` is `succeeded`,
   `failed` and `budget_killed` are `failed`, `cancelled` is `cancelled`; `result` is
   the answer decoded from `response_body`, `error` is `local_failed_reason`.  A controller
@@ -567,9 +567,9 @@ mapping (docs/orchestration-controller.md has the whole table):
   own job and parameters.  Its request body is bounded (`Content-Length`: not a number or
   negative is 400, over `MAX_RUN_BODY` is 413).
 * the job body -> the controller's runner session; for a conformance run it is
-  `conformance/fakes/llm_orchestrator_hermes.py` under the exec runner
-  (`tools/orchestration_conformance.py`), which posts the job line to the handler host and
-  prints the handler's answer (or exits 1 with its error).
+  `conformance/fakes/orchestration_session_body.py` under the agent runner's development
+  launcher (`tools/orchestration_conformance.py`), which posts the job line to the handler host
+  and answers with the handler's result (or exits 1 with its error).
 * `wait` -> polls `GET /jobs/{id}` until a terminal state: `done` is `succeeded`,
   `failed` and `budget_killed` are `failed`, `cancelled` is `cancelled`; `result` is
   the answer decoded from `response_body`, `error` is `local_failed_reason`.  A controller

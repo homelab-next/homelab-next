@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from conformance.fakes import llm_orchestrator_hermes as body
+from conformance.fakes import orchestration_session_body as body
 from homelabnext.conform.adapters import orchestrator as adapter
 from homelabnext.conform.adapters._env import AdapterConfigError
 from tests.conform.controller_rig import build_controller
@@ -108,18 +108,59 @@ def _diagnose(work: Path, out: Path) -> str:
 
 
 def test_the_runner_body_records_its_session_pid(tmp_path):
-    path = body.write_pid_file({body.PID_DIR_ENV: str(tmp_path), "HNX_RUN_ID": RUN}, 4242)
+    path = body.write_pid_file({body.PID_DIR_ENV: str(tmp_path)}, RUN, 4242)
     assert path == tmp_path / f"{RUN}.pid" and path.read_text() == "4242\n"
     assert not list(tmp_path.glob("*.tmp"))
-    assert body.write_pid_file({"HNX_RUN_ID": RUN}, 1) is None
-    assert body.write_pid_file({body.PID_DIR_ENV: str(tmp_path), "HNX_RUN_ID": "../x"}, 1) is None
+    assert body.write_pid_file({}, RUN, 1) is None
+    assert body.write_pid_file({body.PID_DIR_ENV: str(tmp_path)}, "../x", 1) is None
 
 
-def test_the_runner_body_reads_its_prompt_from_stdin():
-    code, _, err = body.run(["--stdin"], stdin=lambda: "no job line here")
-    assert code == 1 and "no hnx-conform-job: line" in err
-    code, _, err = body.run([], stdin=lambda: "x")
-    assert code == 2 and "--stdin" in err
+def test_the_runner_body_refuses_a_prompt_with_no_job_line():
+    code, out, err, session = body.answer("no job line here")
+    assert (code, out, session) == (1, "", "") and "no hnx-conform-job: line" in err
+
+
+def test_the_runner_body_keeps_the_process_contract(tmp_path):
+    """Run as the launcher runs it: the spec and the prompt from $CREDENTIALS_DIRECTORY, the
+    stream and the answer into $HNX_RUN_DIR, and a spec or grants file it must refuse is exit 70
+    (unmapped: Internal), with no stream and no answer."""
+    import hashlib
+
+    creds, out = tmp_path / "in", tmp_path / RUN / "out"
+    creds.mkdir()
+    out.mkdir(parents=True)
+    gw = f"http://{harness.LOOPBACK}:9"
+    spec = {"run_id": RUN, "prompt": {"credential": "prompt"}, "servers": []}
+    spec["target"] = {"gateway_url": gw}
+    (creds / "spec").write_text(json.dumps(spec))
+    (creds / "prompt").write_text("no job line here")
+    grants = tmp_path / "grants.json"
+    grants.write_bytes(b'{"servers": {}}')
+    pin = "sha256:" + hashlib.sha256(grants.read_bytes()).hexdigest()
+    env = {
+        "PATH": os.environ["PATH"],
+        "CREDENTIALS_DIRECTORY": str(creds),
+        "HNX_RUN_DIR": str(out),
+        "HNX_GRANTS_FILE": str(grants),
+        "HNX_GRANTS_SHA256": pin,
+        "HNX_GATEWAY_URL": gw,
+        body.PID_DIR_ENV: str(tmp_path),
+    }
+    argv = [sys.executable, "-I", str(harness.RUNNER_BODY)]
+    done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 1 and "no hnx-conform-job: line" in done.stderr
+    assert json.loads((out / "usage.jsonl").read_text()) == {"type": "end", "turns": 1}
+    assert not (out / "answer").exists() and not list(tmp_path.glob("*.pid"))
+    (out / "usage.jsonl").unlink()
+    for name, value in (
+        ("HNX_GATEWAY_URL", f"http://{harness.LOOPBACK}:10"),
+        ("HNX_GRANTS_SHA256", "sha256:" + "0" * 64),
+    ):
+        done = subprocess.run(
+            argv, env={**env, name: value}, capture_output=True, text=True, timeout=60
+        )
+        assert done.returncode == body.EXIT_REFUSED, (name, done.stderr)
+        assert not (out / "usage.jsonl").exists()
 
 
 def test_process_faults_kill_the_recorded_session(tmp_path, caplog):
@@ -201,12 +242,20 @@ def test_the_harness_refuses_a_used_work_directory(tmp_path):
 
 
 def test_the_harness_config_gives_sessions_only_the_pid_directory(tmp_path):
-    cfg = json.loads(harness.write_config(tmp_path, 18000).read_text())
+    import yaml
+
+    cfg = yaml.safe_load(harness.write_config(tmp_path, 18000).read_text())
     assert cfg["runner"]["env_allowlist"] == ["HNX_CONFORM_PID_DIR"]
     assert cfg["api_auth"] == {"enabled": False} and cfg["http_addr"].startswith(
         harness.LOOPBACK + ":"
     )
-    assert "{prompt}" not in cfg["runner"]["exec"]["argv"]  # the prompt goes on stdin
+    agent = cfg["runner"]["agent"]
+    # the agent runner's development launcher, declared unisolated; the body's exit 1 is
+    # turn-failed (an integer key, as the controller reads it), and the prompt is a credential
+    assert cfg["runner"]["kind"] == "agent" and agent["launcher"] == "development"
+    assert agent["unisolated"] is True and agent["exit_classes"] == {1: "turn-failed"}
+    assert agent["body"] == [sys.executable, "-I", str(harness.RUNNER_BODY)]
+    assert (tmp_path / "gateway.key").stat().st_mode & 0o077 == 0
 
 
 def _spawn(argv, **env):
@@ -254,8 +303,8 @@ def test_a_restart_kills_the_controller_before_its_sessions(tmp_path, monkeypatc
     work = tmp_path
     (work / "pids").mkdir()
     controller = _fake_controller(work)
-    session = _spawn(["sleep", "30"], HNX_RUN_ID=RUN)
-    stale = _spawn(["sleep", "30"], HNX_RUN_ID="f" * 32)  # a pid file naming another run's pid
+    session = _spawn(["sleep", "30"], HNX_RUN_DIR=f"/runs/{RUN}/out")
+    stale = _spawn(["sleep", "30"], HNX_RUN_DIR=f"/runs/{'f' * 32}/out")  # another run's pid
     impostor = _spawn(["sleep", "30"])  # serve --config elsewhere is not this controller
     try:
         (work / "controller.pid").write_text(f"{controller.pid}\n")
@@ -293,7 +342,7 @@ def test_a_restart_fails_loudly_when_the_controller_outlives_its_kill(tmp_path, 
     work = tmp_path
     (work / "pids").mkdir()
     controller = _fake_controller(work)
-    session = _spawn(["sleep", "30"], HNX_RUN_ID=RUN)
+    session = _spawn(["sleep", "30"], HNX_RUN_DIR=f"/runs/{RUN}/out")
     try:
         (work / "controller.pid").write_text(f"{controller.pid}\n")
         (work / "pids" / f"{RUN}.pid").write_text(f"{session.pid}\n")

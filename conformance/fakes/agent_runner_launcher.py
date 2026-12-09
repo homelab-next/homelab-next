@@ -29,7 +29,7 @@ it does:
   at most its bound.
 
 `mutant=` builds the suite's defective launchers (`kills-only-process-group`,
-`keeps-inputs`, `no-spec-check`).
+`no-sweep-on-exit`, `keeps-inputs`, `no-spec-check`).
 """
 
 from __future__ import annotations
@@ -359,6 +359,8 @@ class DevLauncher:
         sup = [sys.executable, "-I", str(SUPERVISOR), str(wr)]
         if self.mutant == "kills-only-process-group":
             sup.append("--group-only")
+        elif self.mutant == "no-sweep-on-exit":
+            sup.append("--no-exit-sweep")
         log = open(root / "body.log", "wb")  # noqa: SIM115 - closed with the run
         h.proc = subprocess.Popen(
             [*sup, "--", *argv],

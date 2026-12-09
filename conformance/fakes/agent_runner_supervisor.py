@@ -3,7 +3,7 @@
 """The development launcher's per-run supervisor: what the unit's cgroup is under the unit
 launcher (ADR-0051 decisions 7 and 9), for a host with no systemd.
 
-    agent_runner_supervisor.py RECORD_FD [--group-only] -- BODY [ARG...]
+    agent_runner_supervisor.py RECORD_FD [--group-only | --no-exit-sweep] -- BODY [ARG...]
 
 It makes itself a child subreaper (``PR_SET_CHILD_SUBREAPER``), so a descendant that calls
 ``setsid`` and whose parent exits is re-parented to it, and starts the body in a session of its
@@ -16,8 +16,10 @@ alive after its sweep), then exits. It keeps the body's status whoever reaps it,
 process only through a pidfd after checking through it that the process is still its
 descendant.
 
-``--group-only`` is the suite's defective launcher: it kills only the body's process group, so a
-``setsid`` descendant outlives the session. Linux only; standard library only (``python3 -I``).
+``--group-only`` and ``--no-exit-sweep`` are the suite's defective launchers: the first kills
+only the body's process group when the launcher stops the run, so a ``setsid`` descendant outlives
+a cancel; the second sweeps nothing when the body exits by itself, so a runtime's detached
+process (a per-home gateway that outlives its caller) outlives a clean run. Linux only; standard library only (``python3 -I``).
 """
 
 from __future__ import annotations
@@ -123,7 +125,8 @@ def _reap() -> None:
 
 def main(argv: list[str]) -> int:
     record_fd = int(argv[0])
-    group_only = "--group-only" in argv[: argv.index("--")]
+    flags = argv[: argv.index("--")]
+    group_only, no_exit_sweep = "--group-only" in flags, "--no-exit-sweep" in flags
     cmd = argv[argv.index("--") + 1 :]
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
@@ -146,7 +149,12 @@ def main(argv: list[str]) -> int:
             break  # the handler's sweep reaped it, and kept its status
         except InterruptedError:
             continue
-    survivors.extend(_sweep(body, group_only))
+    if stopped["yes"]:
+        survivors.extend(_sweep(body, group_only))
+    elif not no_exit_sweep:
+        survivors.extend(_sweep(body, False))
+    else:
+        _reap()
     ended: dict[str, object] = {"stopped": stopped["yes"]}
     status = BODY["status"]
     if status is None:
