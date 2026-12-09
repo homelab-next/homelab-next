@@ -311,6 +311,12 @@ type AnswerChecker interface {
 	CheckAnswer(response string) error
 }
 
+// NoTools is a profile's toolsets entry for an agent that has none (a probe, a plain question).
+// The scheduler refuses a real-lane run with no toolsets, which catches a profile that forgot
+// them; naming NoTools says it is deliberate. The agent runner sends the runtime a session with
+// no toolsets and no servers (it is no toolset's name), and refuses it beside any other entry.
+const NoTools = "no-tools"
+
 // SplitToolsets turns a profile's comma-separated toolsets into Session.Toolsets.
 func SplitToolsets(s string) []string {
 	if s == "" {

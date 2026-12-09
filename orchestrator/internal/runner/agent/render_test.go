@@ -66,7 +66,7 @@ func TestRender_EveryProfilesFilesAndTheRule(t *testing.T) {
 		"TemporaryFileSystem=/var/lib/hnx-agent:ro /run/credentials:ro",
 		"BindPaths=/var/lib/hnx-agent/triage/%i",
 		"PrivatePIDs=yes", "ProtectProc=invisible", "ProtectHome=yes", "NoNewPrivileges=yes",
-		"CapabilityBoundingSet=", "IPAddressDeny=any", "IPAddressAllow=" + gatewayAddr.String(),
+		"CapabilityBoundingSet=", "SystemCallFilter=~@privileged @resources @mount", "SystemCallErrorNumber=EPERM", "IPAddressDeny=any", "IPAddressAllow=" + gatewayAddr.String(),
 		"MemoryMax=4G", "MemorySwapMax=0", "TasksMax=512", "CPUQuota=200%", "RuntimeMaxSec=10800",
 		"KillMode=control-group", "Restart=no", "CollectMode=inactive-or-failed",
 	} {
