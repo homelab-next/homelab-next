@@ -48,8 +48,13 @@ const (
 	maxErrorExcerpt    = 2 << 10
 )
 
-// LauncherDevelopment is the only launcher of this step (ADR-0051 decision 9).
-const LauncherDevelopment = "development"
+// The launchers: the development launcher (ADR-0051 decision 9: the body as the controller's own
+// user, for CI's namespace and the lab-in-a-box) and the unit launcher (decisions 7 and 8: each
+// session in its own systemd unit, as its profile's user).
+const (
+	LauncherDevelopment = "development"
+	LauncherUnit        = "unit"
+)
 
 // The contract's environment (ADR-0051 decision 8 and the protocol): the launcher sets these and
 // nothing of the controller's may override them.
@@ -98,12 +103,24 @@ type Config struct {
 	Supervisor []string
 	// Tokens gives run tokens' values; nil refuses a session that names one.
 	Tokens TokenSource
-	// groupOnly makes the suite's defective launcher (kills only the body's process group).
-	groupOnly bool
+	// Unit is the unit launcher's layout (LauncherUnit).
+	Unit UnitConfig
+	// groupOnly makes the suite's defective launcher (kills only the body's process group), and
+	// keepInputs the one that leaves a run's inputs after it (SuiteMutant).
+	groupOnly  bool
+	keepInputs bool
+	// onStart, when set, is called once a run's unit has started (SuiteOnStart).
+	onStart func()
+	// manager is the unit launcher's service manager; nil dials the system bus on first use.
+	manager unitManager
 }
 
-// Runner is the agent runner kind with the development launcher.
-type Runner struct{ cfg Config }
+// Runner is the agent runner kind, with the development or the unit launcher.
+type Runner struct {
+	cfg Config
+	mu  sync.Mutex
+	bus unitManager
+}
 
 var _ runner.Runner = (*Runner)(nil)
 
@@ -111,13 +128,21 @@ var _ runner.Runner = (*Runner)(nil)
 func New(cfg Config) (*Runner, error) {
 	switch cfg.Launcher {
 	case LauncherDevelopment:
-	case "unit":
-		return nil, errors.New("agent runner: the unit launcher is not built yet (ADR-0051 step 4)")
+		if !cfg.Unisolated {
+			return nil, errors.New("agent runner: the development launcher runs every session as the controller's own user and isolates nothing; declare it with runner.agent.unisolated: true (CI and the lab-in-a-box only, ADR-0051 decision 9)")
+		}
+	case LauncherUnit:
+		if cfg.Unisolated {
+			return nil, errors.New("agent runner: unisolated: true names the development launcher; the unit launcher runs each session in its own unit as its profile's user")
+		}
+		if cfg.GatewayKeyFile != "" {
+			return nil, errors.New("agent runner: the unit launcher takes no gateway_key_file: each profile's sealed key is loaded by its unit template, and the controller never reads an agent's key (ADR-0045 decision 6)")
+		}
+		if err := cfg.Unit.normalize(); err != nil {
+			return nil, err
+		}
 	default:
-		return nil, fmt.Errorf("agent runner: launcher %q: want %s", cfg.Launcher, LauncherDevelopment)
-	}
-	if !cfg.Unisolated {
-		return nil, errors.New("agent runner: the development launcher runs every session as the controller's own user and isolates nothing; declare it with runner.agent.unisolated: true (CI and the lab-in-a-box only, ADR-0051 decision 9)")
+		return nil, fmt.Errorf("agent runner: launcher %q: want %s or %s", cfg.Launcher, LauncherDevelopment, LauncherUnit)
 	}
 	if len(cfg.Body) == 0 || !filepath.IsAbs(cfg.Body[0]) {
 		return nil, errors.New("agent runner: body must start with an absolute program")
@@ -130,7 +155,7 @@ func New(cfg Config) (*Runner, error) {
 	if !gatewayRe.MatchString(cfg.GatewayURL) || len(cfg.GatewayURL) > 256 {
 		return nil, errors.New("agent runner: gateway_url must be http(s)://host[:port] (the pinned gateway, never an engine)")
 	}
-	if cfg.GatewayKeyFile == "" || !filepath.IsAbs(cfg.GatewayKeyFile) {
+	if cfg.Launcher == LauncherDevelopment && (cfg.GatewayKeyFile == "" || !filepath.IsAbs(cfg.GatewayKeyFile)) {
 		return nil, errors.New("agent runner: gateway_key_file must be an absolute path")
 	}
 	for code, c := range cfg.ExitClasses {
@@ -168,7 +193,7 @@ func New(cfg Config) (*Runner, error) {
 	if len(cfg.Supervisor) == 0 {
 		cfg.Supervisor = []string{"/proc/self/exe", SupervisorCommand}
 	}
-	return &Runner{cfg: cfg}, nil
+	return &Runner{cfg: cfg, bus: cfg.manager}, nil
 }
 
 // MinStallTimeout is the shortest stall timeout a launcher with gateway wait w accepts: twice the
@@ -190,16 +215,27 @@ type run struct {
 	started       time.Time
 	dropsBefore   uint64
 	sup           *osexec.Cmd
-	mu            sync.Mutex
-	stopped       string // "cancel", "ceiling", "stall", "resource"
+	// kill stops the run (the unit launcher: stop its unit) and cpu is its CPU time (the unit's
+	// cgroup); nil under the development launcher, which signals its supervisor and scans /proc
+	kill    func()
+	cpu     func() uint64
+	mu      sync.Mutex
+	stopped string // "cancel", "ceiling", "stall", "resource"
 }
 
 func (h *run) stop(why string) {
 	h.mu.Lock()
-	if h.stopped == "" {
+	first := h.stopped == ""
+	if first {
 		h.stopped = why
 	}
 	h.mu.Unlock()
+	if h.kill != nil {
+		if first {
+			h.kill()
+		}
+		return
+	}
 	if h.sup != nil && h.sup.Process != nil {
 		_ = h.sup.Process.Signal(syscall.SIGTERM)
 	}
@@ -228,6 +264,17 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 	if err != nil {
 		return res, err // Internal: nothing started
 	}
+	if r.cfg.Launcher == LauncherUnit {
+		if err := r.checkDeployed(sp.AgentKey, s.Servers); err != nil {
+			return res, err
+		}
+		inputs, err := r.runTokens(s)
+		if err != nil {
+			return res, err
+		}
+		inputs["prompt"] = []byte(s.Prompt)
+		return r.runUnit(ctx, sp, inputs, s.UsagePath, res, nil)
+	}
 	grants, pin, err := buildGrants(s)
 	if err != nil {
 		return res, err
@@ -244,17 +291,11 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 	// Removal never follows a link: os.RemoveAll walks with openat and does not follow symbolic
 	// links (ADR-0051 decision 8).
 	defer os.RemoveAll(h.root)
-	inputs := map[string][]byte{"prompt": []byte(s.Prompt), runner.CredentialGatewayKey: key}
-	for _, t := range s.RunTokens {
-		if r.cfg.Tokens == nil {
-			return res, refuse("the session names run token %s and no token source is configured", t)
-		}
-		v, err := r.cfg.Tokens.RunToken(s.RunID, t)
-		if err != nil {
-			return res, refuse("run token %s: %v", t, err)
-		}
-		inputs[t] = v
+	inputs, err := r.runTokens(s)
+	if err != nil {
+		return res, err
 	}
+	inputs["prompt"], inputs[runner.CredentialGatewayKey] = []byte(s.Prompt), key
 	specJSON, err := json.Marshal(sp)
 	if err != nil {
 		return res, err
@@ -313,13 +354,20 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 	close(monitorDone)
 	end := time.Now()
 	rec := readRecord(rd, waitErr)
+	res.Stderr = tailFile(filepath.Join(h.root, "body.log"))
+	return r.conclude(ctx, h, sp, rec, end, s.UsagePath, res, nil)
+}
+
+// conclude reads a finished attempt's stream and answer and decides its class, under either
+// launcher. res carries what the launcher already knows (the body's log tail); records, when not
+// nil, gets the stream's records.
+func (r *Runner) conclude(ctx context.Context, h *run, sp *spec, rec supervisorRecord, end time.Time, usagePath string, res *runner.Result, records *[]record) (*runner.Result, error) {
 	raw, rerr := readBounded(filepath.Join(h.out, "usage.jsonl"), r.cfg.MaxUsageBytes)
 	recs, why := parseStream(raw, r.cfg.MaxUsageBytes)
 	if rerr != nil {
 		recs, why = nil, "the usage stream is not a regular file"
 	}
 	answer, aerr := readBounded(filepath.Join(h.out, "answer"), r.cfg.MaxResponseBytes)
-	res.Stderr = tailFile(filepath.Join(h.root, "body.log"))
 	if rec.Code != nil {
 		res.ExitCode = *rec.Code
 	} else {
@@ -330,12 +378,21 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 	if id, ok := usage["session_id"].(string); ok {
 		res.SessionID = id
 	}
-	if s.UsagePath != "" {
+	if usagePath != "" {
 		if data, err := json.Marshal(usage); err == nil {
-			_ = os.WriteFile(s.UsagePath, data, 0o600)
+			_ = os.WriteFile(usagePath, data, 0o600)
 		}
 	}
-	class, detail := r.classify(ctx, h, rec, recs, why, end)
+	if records != nil {
+		*records = recs
+	}
+	var class runner.Class
+	var detail string
+	if rec.preset != nil {
+		class, detail = *rec.preset, rec.detail
+	} else {
+		class, detail = r.classify(ctx, h, rec, recs, why, end)
+	}
 	if class == classOK {
 		switch {
 		case aerr != nil:
@@ -347,7 +404,7 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 			return res, nil
 		}
 	}
-	err = fmt.Errorf("agent runner: %s (exit status %d): %s", detail, res.ExitCode, excerpt(res.Stderr))
+	err := fmt.Errorf("agent runner: %s (exit status %d): %s", detail, res.ExitCode, excerpt(res.Stderr))
 	if hasSignal(recs, "backend_absent") {
 		// the typed form of MarkAbsent: a hint that prompts the pool's own probe, never a verdict
 		err = runner.MarkAbsent(err)
@@ -356,6 +413,22 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 		return res, err
 	}
 	return res, runner.Wrap(class, err)
+}
+
+// runTokens are the session's run tokens' values, by credential name, from the token source.
+func (r *Runner) runTokens(s runner.Session) (map[string][]byte, error) {
+	inputs := map[string][]byte{}
+	for _, t := range s.RunTokens {
+		if r.cfg.Tokens == nil {
+			return nil, refuse("the session names run token %s and no token source is configured", t)
+		}
+		v, err := r.cfg.Tokens.RunToken(s.RunID, t)
+		if err != nil {
+			return nil, refuse("run token %s: %v", t, err)
+		}
+		inputs[t] = v
+	}
+	return inputs, nil
 }
 
 // classOK is classify's verdict on a session that succeeded.
@@ -499,6 +572,9 @@ func (r *Runner) watch(ctx context.Context, h *run, sp *spec, ceiling time.Durat
 // progress is the run's progress mark, or false while the gateway's records cannot be judged.
 func (r *Runner) progress(ctx context.Context, h *run, liveness, usage string, best *int) (string, bool) {
 	if liveness == "cpu" {
+		if h.cpu != nil {
+			return fmt.Sprintf("cpu:%d", h.cpu()), true
+		}
 		return fmt.Sprintf("cpu:%d", cpuTicks(h.sup.Process.Pid)), true
 	}
 	g := r.cfg.Gateway

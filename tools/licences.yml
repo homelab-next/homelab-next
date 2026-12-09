@@ -134,6 +134,7 @@ python:
 go:
   github.com/BurntSushi/toml: {spdx: MIT, kind: tool, reason: "staticcheck's config reader; part of the linters, run as go tool, never linked into a shipped binary"}
   github.com/dustin/go-humanize: {spdx: MIT, kind: linked, reason: "modernc.org/sqlite's dependency (size formatting), linked into the controller with orchestrator/internal/store"}
+  github.com/godbus/dbus/v5: {spdx: BSD-2-Clause, kind: linked, reason: "the unit launcher's system-bus client (orchestrator/internal/runner/agent/systemd.go): it starts and stops a run's unit and reads how it ended from the service manager's signals; linked into the controller, no dependency of its own"}
   github.com/google/uuid: {spdx: BSD-3-Clause, kind: linked, reason: "modernc.org/libc's dependency, linked into the controller with orchestrator/internal/store"}
   github.com/mattn/go-isatty: {spdx: MIT, kind: linked, reason: "modernc.org/libc's dependency on some platforms (not in the linux build graph); listed as linked because a build for those platforms links it"}
   github.com/ncruces/go-strftime: {spdx: MIT, kind: linked, reason: "modernc.org/libc's dependency on some platforms (not in the linux build graph); listed as linked because a build for those platforms links it"}

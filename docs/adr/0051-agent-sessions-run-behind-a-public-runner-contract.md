@@ -256,6 +256,15 @@ inputs must not thereby choose what runs as an agent's uid.
      That rule lets the controller do nothing else: no transient units (`StartTransientUnit`,
      `systemd-run`), no `SetUnitProperties`, no `restart`, `reload` or `kill`, and nothing for an
      agent's uid.
+
+     *Amended in step 4 (2026-12-08).* As worded above the rule does not refuse transient units:
+     systemd asks polkit the same question for `StartTransientUnit` as for `StartUnit` (action
+     `manage-units`, verb `start`, the unit's name), so the controller's user could start
+     `systemd-run --unit=hnx-agent-x@<32 hex> -p User=root ...` (verified on systemd 259). The
+     rendered rule therefore also (a) names the rendered profiles, `^hnx-agent-(?:a|b)@...`, so a
+     matching name always has a template and systemd refuses a transient unit of that name, and
+     (b) falls through when the request's `polkit.message` detail is the transient one. The suite's
+     `polkit-any-slug` mutant is the rule as first worded, and the check catches it.
    - **What it closes.** The session cannot read `controller.db`, the controller's environment or
      another profile's runs. That is the separate session user carried from stage 2. Each run is
      its own cgroup, so cancelling a run is stopping its unit, which ends every descendant, a

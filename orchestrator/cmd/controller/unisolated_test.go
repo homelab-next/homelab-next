@@ -10,6 +10,10 @@ import (
 	"testing"
 )
 
+// unresolvedGateway is a gateway URL on a reserved name, parsed and never dialled (the tests'
+// resolver answers addresses only).
+const unresolvedGateway = "http://gw.example.internal:4000"
+
 // agentSite is siteConfig with the agent runner's development launcher; unisolated says whether
 // it declares itself so.
 func agentSite(t *testing.T, unisolated bool, edit func(string) string) string {

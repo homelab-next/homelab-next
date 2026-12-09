@@ -18,6 +18,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 )
 
 // SupervisorCommand is the controller's subcommand that runs one session's supervisor
@@ -33,6 +35,11 @@ type supervisorRecord struct {
 	Stopped   bool  `json:"stopped"`
 	Lost      bool  `json:"lost,omitempty"`
 	Survivors []int `json:"survivors,omitempty"`
+	// preset is a class the launcher decided from how the run ended before any stream was read
+	// (the unit launcher: an OOM kill, the RuntimeMaxSec= backstop, a unit that never ran), with
+	// detail saying why; never on the supervisor's pipe
+	preset *runner.Class
+	detail string
 }
 
 // Supervise is a session's supervisor: what the unit's cgroup is under the unit launcher

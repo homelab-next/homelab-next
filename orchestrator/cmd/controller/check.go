@@ -34,6 +34,9 @@ func check(args []string, stdout, stderr io.Writer) int {
 	if s != nil && s.profiles != nil {
 		problems = append(problems, unsatisfiable(s.cfg, s.profiles.All())...)
 	}
+	if s != nil && s.profiles != nil {
+		problems = append(problems, unitLauncherProblems(s.cfg, s.profiles.All(), true)...)
+	}
 	if s != nil && *production {
 		problems = append(problems, productionProblems(s.cfg)...)
 	}

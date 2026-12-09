@@ -571,7 +571,27 @@ included: a runtime that hands its turn to a process of its own session that out
 unless `runner.agent.unisolated: true` declares it; `serve` refuses it when `http_addr` is
 reachable beyond loopback or the host has a `hnx-agent-*` unit or user (the unit launcher's);
 and `controller check --production`, which a deployment's validation runs, refuses it outright.
-The unit launcher is ADR-0051 step 4.
+
+`launcher: unit` (ADR-0051 step 4) runs each attempt as its own systemd unit,
+`hnx-agent-<profile>@<run id>.service`, as the profile's user `hnx-agent-<profile>` (the
+`agent_users` role makes it). The controller writes the run's inputs (the spec, the prompt, the
+run tokens) as 0600 files under `runner.agent.unit.input_root/<run id>/in`, which the template
+loads with `LoadCredential=`; the profile's gateway key is the template's own
+`LoadCredentialEncrypted=` from `credstore` (sealed by the deploy with `systemd-creds encrypt
+--with-key=host`), never a run input, and `gateway_key_file` is refused. The body writes into
+`output_root/<profile>/<run id>` (setgid 2770); the template mounts a tmpfs over the output root
+and `/run/credentials` with only the run's own directory bound in, a PID namespace
+(`PrivatePIDs=`, systemd 257 or later, which `check` and `serve` require), no capabilities and
+`IPAddressAllow=` the gateway's addresses only. The controller starts and stops the unit over the
+system bus, which the rendered polkit rule allows for the rendered profiles' run units and nothing
+else, and reads how it ended from the manager's signals: an OOM kill is `resource-limit`,
+`RuntimeMaxSec=` (the ceiling plus five minutes, a backstop) `timeout-ceiling`. Before it admits a
+job, `serve` stops any run unit a previous controller left and removes its directories.
+`hnx gen agent-units --config FILE --out DIR [--check]` (the controller's own `agent-units`
+render) writes the templates, the grants files and the polkit rule from the compiled profiles and
+the grants catalog; the controller refuses a run whose servers differ from the deployed grants
+file (re-render after a profile or catalog change). The resource limits are
+`runner.agent.unit.memory_max`, `tasks_max` and `cpu_quota` (defaults 4G, 512, 200%).
 
 `runner.kind: exec` selects the subprocess runner (`runner.exec`: `argv`, `usage_args`,
 `toolsets_args`, `exit_classes` by class name, `max_response_bytes`, `kill_grace_seconds`), kept

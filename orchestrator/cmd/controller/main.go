@@ -8,6 +8,7 @@
 //	controller check   --config FILE [--production]
 //	controller migrate --config FILE [--site-renames FILE] [--profile-aliases FILE] [--scope FILE]
 //	                   [--engine-metrics FILE] [--allow-unauthenticated-api] --out FILE
+//	controller agent-units --config FILE --out DIR [--check]
 //
 // Exit statuses: 0 success; 1 a problem with the configuration, its files or the service; 2 a usage
 // error or an unreadable file; 3 (serve) the database needs a migration and no --migrate-backup
@@ -39,6 +40,7 @@ const usageText = `usage:
   controller check   --config FILE [--production]
   controller migrate --config FILE --out FILE [--site-renames FILE] [--profile-aliases FILE]
                      [--scope FILE] [--engine-metrics FILE] [--allow-unauthenticated-api]
+  controller agent-units --config FILE --out DIR [--check]
 `
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -53,6 +55,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return check(args[1:], stdout, stderr)
 	case "migrate":
 		return migrate(args[1:], stdout, stderr)
+	case "agent-units":
+		return agentUnits(args[1:], stdout, stderr)
 	case agentrunner.SupervisorCommand:
 		// one agent session's supervisor, started by the development launcher as /proc/self/exe
 		// (package runner/agent); not a command an operator runs

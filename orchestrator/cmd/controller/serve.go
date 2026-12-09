@@ -120,6 +120,14 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 		lg.Printf("controller: %v", err)
 		return exitProblem
 	}
+	if s.profiles != nil {
+		if problems := unitLauncherProblems(cfg, s.profiles.All(), true); len(problems) > 0 {
+			for _, p := range problems {
+				lg.Printf("controller: %s", oneLine(p.Error()))
+			}
+			return exitProblem
+		}
+	}
 	if cfg.DBPath == "" {
 		lg.Printf("controller: db_path is required")
 		return exitProblem
@@ -181,6 +189,9 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 		lg.Printf("controller: after a restart: %d admitted jobs back to the queue, %d unfinished jobs failed", requeued, failed)
 	}
 
+	// a run a previous controller left (its unit, its inputs, its outputs) goes before any job is
+	// admitted (ADR-0051 step 4); a run that cannot be cleared is logged and blocks nothing
+	_ = sweepRuns(s.runner, lg.Printf)
 	pool, err := buildPool(cfg, s.runner, st, st)
 	if err != nil {
 		lg.Printf("controller: backends: %v", err)

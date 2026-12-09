@@ -113,6 +113,10 @@ func fakeBody(args []string) int {
 
 const runID = "0123456789abcdef0123456789abcdef"
 
+// testGatewayURL is the pinned gateway of the tests' configurations: a loopback discard port the
+// fake bodies never dial.
+const testGatewayURL = "http://127.0.0.1:9"
+
 func newRunner(t *testing.T, mut func(*Config)) *Runner {
 	t.Helper()
 	dir := t.TempDir()

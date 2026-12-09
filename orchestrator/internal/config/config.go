@@ -117,7 +117,8 @@ const (
 // home is the model role its sessions ask the gateway for (a slug).
 type AgentRunner struct {
 	// Launcher starts each session's body: "development" (the body as the controller's own user,
-	// for CI and the lab-in-a-box; ADR-0051 decision 9). The unit launcher is step 4.
+	// for CI and the lab-in-a-box; ADR-0051 decision 9) or "unit" (each session in its own systemd
+	// unit as its profile's user; decisions 7 and 8).
 	Launcher string `yaml:"launcher"`
 	// Unisolated must be true with the development launcher, which isolates nothing: controller
 	// check refuses that launcher without it, serve refuses it beyond loopback or on a host with
@@ -143,13 +144,65 @@ type AgentRunner struct {
 	// MaxUsageBytes bounds a session's usage stream and MaxResponseBytes its answer (0: 1 MiB).
 	MaxUsageBytes    int64 `yaml:"max_usage_bytes"`
 	MaxResponseBytes int64 `yaml:"max_response_bytes"`
+	// Unit configures the unit launcher (launcher: unit) and what `controller agent-units`
+	// renders for it; set only with that launcher.
+	Unit AgentUnit `yaml:"unit"`
+}
+
+// AgentUnit is the unit launcher's layout and each run unit's limits (ADR-0051 decisions 7 and
+// 8). Every field has a default.
+type AgentUnit struct {
+	// ControllerUser is the controller's system user, the polkit rule's one subject (default
+	// orchestrator).
+	ControllerUser string `yaml:"controller_user"`
+	// InputRoot holds each run's inputs (default /var/lib/orchestrator/runs), OutputRoot each
+	// profile's output root (default /var/lib/hnx-agent), ConfigRoot each profile's grants file
+	// (default /etc/hnx-agent) and CredStore each profile's sealed gateway key (default
+	// /etc/credstore.encrypted).
+	InputRoot  string `yaml:"input_root"`
+	OutputRoot string `yaml:"output_root"`
+	ConfigRoot string `yaml:"config_root"`
+	CredStore  string `yaml:"credstore"`
+	// MemoryMax (default 4G), TasksMax (default 512) and CPUQuota (default 200%) bound each run's
+	// unit; an OOM kill under MemoryMax is resource-limit.
+	MemoryMax string `yaml:"memory_max"`
+	TasksMax  int    `yaml:"tasks_max"`
+	CPUQuota  string `yaml:"cpu_quota"`
+	// ResolverAddresses are allowed besides the gateway when the runner body resolves names itself.
+	ResolverAddresses []string `yaml:"resolver_addresses"`
 }
 
 // IsZero reports whether a sets nothing.
 func (a AgentRunner) IsZero() bool {
 	return a.Launcher == "" && !a.Unisolated && len(a.Body) == 0 && len(a.ExitClasses) == 0 && a.GatewayURL == "" &&
 		a.GatewayKeyFile == "" && a.GatewayUsageKeyFile == "" && a.GatewayWaitSeconds == 0 && a.MaxUsageBytes == 0 &&
-		a.MaxResponseBytes == 0
+		a.MaxResponseBytes == 0 && a.Unit.IsZero()
+}
+
+// IsZero reports whether u sets nothing.
+func (u AgentUnit) IsZero() bool {
+	return u.ControllerUser == "" && u.InputRoot == "" && u.OutputRoot == "" && u.ConfigRoot == "" && u.CredStore == "" &&
+		u.MemoryMax == "" && u.TasksMax == 0 && u.CPUQuota == "" && len(u.ResolverAddresses) == 0
+}
+
+// WithDefaults is u with every unset field at its default.
+func (u AgentUnit) WithDefaults() AgentUnit {
+	def := func(p *string, v string) {
+		if *p == "" {
+			*p = v
+		}
+	}
+	def(&u.ControllerUser, "orchestrator")
+	def(&u.InputRoot, "/var/lib/orchestrator/runs")
+	def(&u.OutputRoot, "/var/lib/hnx-agent")
+	def(&u.ConfigRoot, "/etc/hnx-agent")
+	def(&u.CredStore, "/etc/credstore.encrypted")
+	def(&u.MemoryMax, "4G")
+	def(&u.CPUQuota, "200%")
+	if u.TasksMax == 0 {
+		u.TasksMax = 512
+	}
+	return u
 }
 
 // ExecRunner configures the exec runner (package runner/exec): the command each session runs, with
@@ -475,8 +528,20 @@ func (c Config) check() error {
 	case "":
 	case RunnerKindAgent:
 		a := c.Runner.Agent
-		if len(a.Body) == 0 || a.Launcher == "" || a.GatewayURL == "" || a.GatewayKeyFile == "" {
-			return errors.New("runner.kind agent needs runner.agent.launcher, body, gateway_url and gateway_key_file")
+		if len(a.Body) == 0 || a.Launcher == "" || a.GatewayURL == "" {
+			return errors.New("runner.kind agent needs runner.agent.launcher, body and gateway_url")
+		}
+		if a.Launcher == "unit" {
+			if a.GatewayKeyFile != "" {
+				return errors.New("runner.agent.gateway_key_file: the unit launcher loads each profile's sealed key in its unit; the controller holds no agent key (ADR-0045 decision 6)")
+			}
+		} else {
+			if a.GatewayKeyFile == "" {
+				return errors.New("runner.agent.gateway_key_file: the development launcher needs the key its sessions present")
+			}
+			if !a.Unit.IsZero() {
+				return errors.New("runner.agent.unit is set but runner.agent.launcher is not unit")
+			}
 		}
 		if a.GatewayWaitSeconds < 0 || a.MaxUsageBytes < 0 || a.MaxResponseBytes < 0 {
 			return errors.New("runner.agent.gateway_wait_seconds, max_usage_bytes and max_response_bytes must not be negative")
