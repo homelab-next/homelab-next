@@ -2050,12 +2050,51 @@ def test_orchestration_check_passes_only_for_a_claimed_finished_job(
     assert result["status"] == "fail" and "HTTP 400" in result["detail"]
 
 
-def test_the_lab_smoke_reads_the_orchestration_endpoint_and_token(checks):
-    env = {"LAB_BIND": LOOPBACK, "LAB_PORT_ORCHESTRATOR": "8088", "LAB_ORCHESTRATOR_TOKEN": "t"}
+def test_the_lab_smoke_reaches_the_orchestration_api_inside_its_container(checks):
+    """The lab's controller serves on loopback in its container (the agent runner's development
+    launcher refuses any other bind), so no port is published for it and the smoke's requests run
+    through the exec command the smoke script sets."""
+    env = {"LAB_BIND": LOOPBACK, "LAB_ORCHESTRATOR_TOKEN": "t", "LAB_ORCHESTRATION_EXEC": '["x"]'}
     bases = checks.bases_from_env(env)
-    assert (
-        bases["orchestration"] == f"http://{LOOPBACK}:8088" and bases["orchestration-token"] == "t"
-    )
+    assert "orchestration" not in bases and bases["orchestration-exec"] == '["x"]'
+    compose = yaml.safe_load(COMPOSE.read_text())["services"]["orchestrator"]
+    assert "ports" not in compose
+    cfg = yaml.safe_load((LAB / "config" / "orchestrator" / "controller.yaml").read_text())
+    assert cfg["http_addr"].startswith(LOOPBACK + ":")
+    agent = cfg["runner"]["agent"]
+    assert cfg["runner"]["kind"] == "agent" and agent["launcher"] == "development"
+    assert agent["unisolated"] is True
+
+
+@pytest.mark.parametrize(
+    ("states", "final", "status"),
+    [
+        (["queued", "running", "done"], {"response_body": "lab-smoke-ok\n", "started_at": "t", "local_backend_used": "engine-a"}, "pass"),
+        (["queued", "failed"], {"local_failed_reason": "turn-failed: exit 1"}, "fail"),
+    ],
+)  # fmt: skip
+def test_the_orchestration_check_runs_its_requests_through_the_exec_command(
+    checks, job_api, monkeypatch, tmp_path, states, final, status
+):
+    """The exec transport as the smoke uses it, with an empty command (so curl runs here, not in a
+    container), the fake job API as the in-container address and a token file of its own: the
+    token reaches curl on stdin, never in its argv."""
+    monkeypatch.setattr(FakeJobAPI, "states", list(states))
+    monkeypatch.setattr(FakeJobAPI, "FINAL", final)
+    token = tmp_path / "token"
+    token.write_text(FakeJobAPI.BEARER + "\n")
+    bases = {
+        "orchestration-exec": "[]",
+        "orchestration": job_api,
+        "orchestration-token-file": str(token),
+    }
+    (result,) = checks.run_checks(bases, only=["orchestration"], retries=1)
+    assert result["status"] == status, result
+    assert FakeJobAPI.BEARER not in checks.IN_CONTAINER_CURL
+    token.write_text("wrong\n")
+    monkeypatch.setattr(FakeJobAPI, "states", ["done"])
+    (result,) = checks.run_checks(bases, only=["orchestration"], retries=1)
+    assert result["status"] == "fail" and "HTTP 400" in result["detail"], result
 
 
 def _resolved_judge() -> str:

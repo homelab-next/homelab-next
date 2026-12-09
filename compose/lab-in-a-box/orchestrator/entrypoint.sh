@@ -25,5 +25,9 @@ umask 077
 digest=$(tr -d '\n' <"$token_file" | sha256sum | cut -d' ' -f1)
 printf 'tokens:\n  - {caller: lab-smoke, sha256: %s, scopes: [jobs, admin]}\n' "$digest" \
   >/var/lib/orchestrator/api-tokens.yaml
+# the agent runner's gateway key (the sessions' credential file); the lab's body makes no model
+# call, so a throwaway value
+printf 'lab-gateway-key-unused\n' >/var/lib/orchestrator/gateway.key
+mkdir -p /var/lib/orchestrator/runs
 /usr/local/bin/controller check --config /etc/orchestrator/controller.yaml
 exec /usr/local/bin/controller serve --config /etc/orchestrator/controller.yaml

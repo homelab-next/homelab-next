@@ -1,20 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
 # The lab-in-a-box controller (orchestrator/cmd/controller; docs/orchestration-controller.md,
-# "The controller binary").  Its one backend is a name: the exec runner's sessions are /bin/sh,
-# which read the prompt on stdin and answer with a fixed line, so a job's run exercises the queue,
-# the pool, the runner and the store with no model behind it.  Bound on every interface of the
-# container (published on LAB_BIND only); authentication is on, with the tokens file the
-# entrypoint writes.
+# "The controller binary").  Its one backend is a name: the agent runner (ADR-0051) runs each
+# session as a /bin/sh body under the development launcher, which answers with a fixed line and
+# an end record, so a job's run exercises the queue, the pool, the runner, its launcher and the
+# store with no model behind it.  The development launcher isolates nothing, so it is declared
+# (unisolated: true) and the controller serves on loopback only: serve refuses any other bind, and
+# the smoke reaches the job API inside the container.  Authentication is on, with the tokens file
+# the entrypoint writes; the gateway key is the entrypoint's throwaway one (the body makes no
+# model call, so the pinned gateway is never dialled).
 db_path: /var/lib/orchestrator/controller.db
-http_addr: ":8088"
+http_addr: "127.0.0.1:8088"  # no-raw-endpoint: allow the controller's loopback bind in its container
 concurrency: 1
 runner:
-  kind: exec
-  exec:
-    # builtins only: the session inherits no PATH (an empty env_allowlist passes nothing)
-    argv: [/bin/sh, -c, "while read -r line; do :; done; echo lab-smoke-ok"]
+  kind: agent
+  agent:
+    launcher: development
+    unisolated: true
+    body:
+      - /bin/sh
+      - -c
+      - printf 'lab-smoke-ok\n' >"$HNX_RUN_DIR/answer" && printf '{"type":"end","turns":0}\n' >>"$HNX_RUN_DIR/usage.jsonl"
+    gateway_url: "http://127.0.0.1:9"  # no-raw-endpoint: allow a pinned gateway the lab body never dials
+    gateway_key_file: /var/lib/orchestrator/gateway.key
+  run_dir_base: /var/lib/orchestrator/runs
   timeout_seconds: 60
 backends:
+  # under the agent runner a home is the model role a session asks the gateway for
   local: {name: engine-a, home: lab-smoke, needs_interlock: false}
 profiles_dir: profiles
 lessons_disabled: true

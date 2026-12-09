@@ -5,7 +5,8 @@ summary_of: outline:sha256:3881cb36345d453b
 # ADR-0051: Run agent sessions behind a public agent-runner contract
 
 - **Status:** accepted (2026-12-08, by the operator, with every default of its operator decisions;
-  step 2, the contract surface, is in; steps 3 to 8 are not built yet)
+  steps 2 and 3, the contract surface and the controller's agent runner with its development
+  launcher, are in; steps 4 to 8 are not built yet)
 - **Date:** 2026-11-09
 - **Related:** ADR-0013 (agent activity tiers), ADR-0025 (orchestration telemetry), ADR-0029
   (holds released by liveness), ADR-0030 (agents act only through the broker), ADR-0033 (TLP),

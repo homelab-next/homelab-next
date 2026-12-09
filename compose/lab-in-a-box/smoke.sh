@@ -164,6 +164,11 @@ LAB_BROKER_E2E="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))'
   docker compose "${env_args[@]}" -f "$here/docker-compose.yml" exec -T broker-edge \
   python /src/compose/lab-in-a-box/broker_e2e.py run --json)"
 export LAB_BROKER_E2E
+# the controller serves on loopback inside its container (the agent runner's development launcher
+# refuses any other bind), so the orchestration check's requests run there (smoke_checks.py)
+LAB_ORCHESTRATION_EXEC="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
+  docker compose "${env_args[@]}" -f "$here/docker-compose.yml" exec -T orchestrator)"
+export LAB_ORCHESTRATION_EXEC
 python3 "$here/smoke_checks.py" --report "$report_dir/checks.json" || status=1
 
 # --- conformance: only where the harness exists ---------------------------------------------
