@@ -625,7 +625,43 @@ written in the catalog by hand.
 
 `runner.kind: exec` selects the subprocess runner (`runner.exec`: `argv`, `usage_args`,
 `toolsets_args`, `exit_classes` by class name, `max_response_bytes`, `kill_grace_seconds`), kept
-for the core's own tests. A migrated configuration has no runner and cannot serve. The example unit,
+for the core's own tests. A migrated configuration has no runner and cannot serve.
+
+`runner.kind: profile` configures both runners in one controller and chooses the runner per
+profile (ADR-0051 decision 18). `runner.exec` and `runner.agent` are each written as they are
+alone, and `runner.profiles` places every profile by agent key:
+
+```yaml
+runner:
+  kind: profile
+  profiles:
+    exec: [intel-refresh]     # run by runner.exec
+    agent: [triage-analyst]   # run by runner.agent; agent-units renders these only
+    # default: exec | agent   # the runner of a profile in neither list; unset in production
+  exec: {argv: [/usr/local/libexec/session-dispatch]}
+  agent:
+    launcher: unit
+    model_roles: {engine-a: local-large}   # backend name -> the model role its sessions ask for
+```
+
+- A backend's `home` stays the exec runner's reference; `runner.agent.model_roles` gives the
+  agent runner each backend's model role (under `runner.kind: agent` the `home` is the role, and
+  `model_roles` is refused).
+- The queue, the scheduler, the job API and the store are one, and admission is counted once:
+  `concurrency`, a backend's `max_concurrent` and the interlock see a job, never its runner.
+- The configuration's load refuses a profile named in both lists or twice in one, a `default`
+  that is not a runner, the kind without both runner blocks or without a selection, and
+  `runner.profiles` under another kind. `check`, `serve` and a profile reload refuse a loaded
+  profile with no runner (a reload that brings one leaves the loaded profiles in force); `check`
+  and `serve` also refuse a backend with a `home` and no model role. A selection entry no loaded
+  profile has is a note.
+- The agent runner's bars above hold as they do alone (the development launcher's three, the
+  unit launcher's systemd 257 and user-name rules, the latter for the agent runner's profiles
+  only), and `agent-units` renders only the agent runner's profiles: a profile the exec runner
+  runs gets no template, no grants file and no name in the polkit rule.
+- Under the exec runner a session is the controller's own user, which with the unit launcher is
+  in every agent group. So `runner.exec` beside agent units is for a trusted command (a deploy's
+  own dispatcher), never an agent body. The example unit,
 `orchestrator/deploy/systemd/orchestrator.service`, is named after the registry row (ADR-0026
 decision 16). It sets `UMask=0077`, `StateDirectoryMode=0700`, `RuntimeDirectory=` for the lock
 file, `KillMode=mixed`, `ExecReload` as SIGHUP, and `controller check` as `ExecStartPre`, with
@@ -1285,6 +1321,16 @@ loudly, with its sessions left alone, rather than killing them under a live cont
 would record and retry them. Both the harness and the adapter check and signal a pid through one
 pidfd, and the adapter logs why it left a pid alone. A failing strict end-to-end test prints every
 job row, the failing checks' evidence and the controller log's tail.
+
+`--runner exec` runs the same suite on the exec runner alone (the same body with `--exec`: the
+prompt on stdin, the answer on stdout, a session known by its `HNX_RUN_ID`), and `--runner
+profile` on both runners in one controller (`runner.kind: profile`), with the suite's own
+profiles on `--profile-default agent` (the default) or `exec`. A `--runner profile` run ends with
+the mixed probe: an exec profile and an agent profile are queued together, each answers with the
+runner that ran it and whether the other's session was running, and under the configuration's
+concurrency of 1 the probe fails on the wrong runner or an overlap. `make
+orchestration-conformance-kinds` runs the three (exec, profile on each default), and so does
+CI's `orchestration-conformance` job, each strict with both fault checks passed.
 
 Run locally, `--strict` passed all 16 executed checks, three runs out of three. Only
 `deadline-expiry-frees-capacity` skips: the job API takes no per-run deadline, a feature, not a

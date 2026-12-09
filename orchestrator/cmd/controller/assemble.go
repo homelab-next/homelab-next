@@ -24,6 +24,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 	agentrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
 	execrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/exec"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runner/perprofile"
 )
 
 // site is a configuration and everything loaded from the files it names: what check judges and
@@ -151,8 +152,13 @@ func loadSite(path string) (*site, []error) {
 			}
 		}
 	}
-	if cfg.Runner.Kind == config.RunnerKindAgent {
+	if cfg.Runner.UsesAgent() {
 		problems = append(problems, agentSiteProblems(cfg)...)
+	}
+	if s.profiles != nil {
+		sel, notes := selectionProblems(cfg, s.profiles.All())
+		problems = append(problems, sel...)
+		s.notes = append(s.notes, notes...)
 	}
 	if r, err := newRunner(cfg); err != nil {
 		problems = append(problems, fmt.Errorf("runner: %w", err))
@@ -251,8 +257,10 @@ func secretEnv(cfg config.Config) []string {
 }
 
 // agentSiteProblems are the agent runner's rules a configuration's other blocks must meet: every
-// backend's home is a model role (a slug), and a stall timeout outlasts twice the gateway wait and
-// a poll (ADR-0051 decision 10).
+// backend an agent session may run on has a model role (a slug: the backend's home under
+// runner.kind agent, its entry of runner.agent.model_roles under kind profile, where the home stays
+// the exec runner's), and a stall timeout outlasts twice the gateway wait and a poll (ADR-0051
+// decision 10).
 func agentSiteProblems(cfg config.Config) []error {
 	var out []error
 	b := cfg.Backends
@@ -264,9 +272,30 @@ func agentSiteProblems(cfg config.Config) []error {
 	for i, a := range b.Additional {
 		slots = append(slots, slot{fmt.Sprintf("additional[%d]", i), a})
 	}
+	perProfile := cfg.Runner.Kind == config.RunnerKindProfile
+	roles := cfg.Runner.Agent.ModelRoles
+	named := map[string]bool{}
 	for _, s := range slots {
-		if role := s.be.Home; role != "" && !modelRole.MatchString(role) {
-			out = append(out, fmt.Errorf("backends %s: home %q: under runner.kind agent a backend's home is the model role its sessions ask the gateway for (a slug)", s.name, role))
+		if s.be.Home == "" { // not dispatched to
+			continue
+		}
+		if !perProfile {
+			if role := s.be.Home; !modelRole.MatchString(role) {
+				out = append(out, fmt.Errorf("backends %s: home %q: under runner.kind agent a backend's home is the model role its sessions ask the gateway for (a slug)", s.name, role))
+			}
+			continue
+		}
+		named[s.be.Name] = true
+		switch role, ok := roles[s.be.Name]; {
+		case !ok:
+			out = append(out, fmt.Errorf("backends %s: runner.agent.model_roles has no entry for backend %q: under runner.kind profile an agent session asks the gateway for the role named there (the backend's home stays the exec runner's)", s.name, s.be.Name))
+		case !modelRole.MatchString(role):
+			out = append(out, fmt.Errorf("runner.agent.model_roles: backend %q: %q is not a model role (a slug)", s.be.Name, role))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(roles)) {
+		if perProfile && !named[name] {
+			out = append(out, fmt.Errorf("runner.agent.model_roles names %q, which is no backend that is dispatched to", name))
 		}
 	}
 	wait := time.Duration(cfg.Runner.Agent.GatewayWaitSeconds * float64(time.Second))
@@ -283,62 +312,130 @@ var modelRole = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 // a production configuration never runs (ADR-0051 decision 9, the overlay's validation).
 func productionProblems(cfg config.Config) []error {
 	a := cfg.Runner.Agent
-	if cfg.Runner.Kind == config.RunnerKindAgent && (a.Unisolated || a.Launcher == agentrunner.LauncherDevelopment) {
+	if cfg.Runner.UsesAgent() && (a.Unisolated || a.Launcher == agentrunner.LauncherDevelopment) {
 		return []error{errors.New("runner.agent: the development launcher (unisolated: true) runs every session as the controller's own user; a production configuration never runs it")}
 	}
 	return nil
 }
 
-// newRunner is the configured runner; nil with no kind.
+// selectionProblems are runner.kind profile's rules for the loaded profiles (ADR-0051 decision
+// 18): every profile has a runner. A profile that runner.profiles names under neither exec nor
+// agent, with no default, is a problem (check and serve refuse it, and so does a profile reload),
+// so a new profile never lands on a runner nobody chose for it. The notes name each entry of the
+// selection that no loaded profile has: it selects nothing, and is most often a profile that was
+// removed or misspelt.
+func selectionProblems(cfg config.Config, profiles []*profile.Profile) (problems []error, notes []string) {
+	if cfg.Runner.Kind != config.RunnerKindProfile {
+		return nil, nil
+	}
+	loaded := map[string]bool{}
+	for _, p := range profiles {
+		loaded[p.AgentKey] = true
+		if _, ok := cfg.Runner.RunnerOf(p.AgentKey); !ok {
+			problems = append(problems, fmt.Errorf("profile %s has no runner: under runner.kind profile, runner.profiles names each profile under exec (a module job unit behind the dispatcher) or agent (its own run unit), or sets a default", p.AgentKey))
+		}
+	}
+	sel := cfg.Runner.Profiles
+	for _, l := range []struct {
+		kind string
+		keys []string
+	}{{config.RunnerKindExec, sel.Exec}, {config.RunnerKindAgent, sel.Agent}} {
+		for _, k := range l.keys {
+			if !loaded[k] {
+				notes = append(notes, fmt.Sprintf("runner.profiles.%s names %s, which no loaded profile has: it selects nothing", l.kind, k))
+			}
+		}
+	}
+	return problems, notes
+}
+
+// agentProfiles are the profiles the agent runner runs: all of them under runner.kind agent, the
+// selection's under kind profile, none otherwise.
+func agentProfiles(cfg config.Config, profiles []*profile.Profile) []*profile.Profile {
+	var out []*profile.Profile
+	for _, p := range profiles {
+		if kind, ok := cfg.Runner.RunnerOf(p.AgentKey); ok && kind == config.RunnerKindAgent {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// newRunner is the configured runner; nil with no kind. Under runner.kind profile it is the two
+// runners behind the selection (package perprofile): the pool still sees one Runner, so the queue
+// and the admission count are shared.
 func newRunner(cfg config.Config) (runner.Runner, error) {
 	r := cfg.Runner
 	switch r.Kind {
 	case "":
 		return nil, nil
 	case config.RunnerKindAgent:
-		a := r.Agent
-		classes := map[int]runner.Class{}
-		for code, name := range a.ExitClasses {
-			c, ok := runner.ParseClass(name)
-			if !ok {
-				return nil, fmt.Errorf("agent.exit_classes: exit status %d names no runner class", code)
-			}
-			classes[code] = c
-		}
-		ac := agentrunner.Config{
-			Launcher: a.Launcher, Unisolated: a.Unisolated, Body: a.Body, ExitClasses: classes,
-			GatewayURL: a.GatewayURL, GatewayKeyFile: a.GatewayKeyFile,
-			GatewayWait:   time.Duration(a.GatewayWaitSeconds * float64(time.Second)),
-			MaxUsageBytes: a.MaxUsageBytes, MaxResponseBytes: a.MaxResponseBytes,
-			RunDirBase: r.RunDirBase, EnvAllowlist: r.EnvAllowlist, DenyEnv: secretEnv(cfg),
-		}
-		if a.Launcher == agentrunner.LauncherUnit {
-			u := a.Unit.WithDefaults()
-			ac.Unit = agentrunner.UnitConfig{InputRoot: u.InputRoot, OutputRoot: u.OutputRoot, ConfigRoot: u.ConfigRoot}
-		}
-		if a.GatewayUsageKeyFile != "" {
-			if !filepath.IsAbs(a.GatewayUsageKeyFile) {
-				return nil, errors.New("agent.gateway_usage_key_file must be an absolute path")
-			}
-			ac.Gateway = agentrunner.NewHTTPGateway(a.GatewayURL, a.GatewayUsageKeyFile)
-		}
-		return agentrunner.New(ac)
+		return newAgentRunner(cfg)
 	case config.RunnerKindExec:
-		classes := map[int]runner.Class{}
-		for code, name := range r.Exec.ExitClasses {
-			c, ok := runner.ParseClass(name)
-			if !ok {
-				return nil, fmt.Errorf("exec.exit_classes: exit status %d names no runner class", code)
-			}
-			classes[code] = c
+		return newExecRunner(cfg)
+	case config.RunnerKindProfile:
+		er, err := newExecRunner(cfg)
+		if err != nil {
+			return nil, err
 		}
-		return execrunner.New(execrunner.Config{
-			Argv: r.Exec.Argv, UsageArgs: r.Exec.UsageArgs, ToolsetsArgs: r.Exec.ToolsetsArgs,
-			ExitClasses: classes, EnvAllowlist: r.EnvAllowlist, DenyEnv: secretEnv(cfg), RunDirBase: r.RunDirBase,
-			MaxResponseBytes: r.Exec.MaxResponseBytes, KillGrace: time.Duration(r.Exec.KillGraceSeconds) * time.Second,
+		ar, err := newAgentRunner(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return perprofile.New(perprofile.Config{
+			Exec: er, Agent: ar, Of: r.RunnerOf,
+			ModelRoles: maps.Clone(r.Agent.ModelRoles), CloudRole: r.Agent.ModelRoles[cfg.Backends.Cloud.Name],
 		})
 	}
 	return nil, fmt.Errorf("kind %q is not built in", r.Kind)
+}
+
+func newAgentRunner(cfg config.Config) (runner.Runner, error) {
+	r := cfg.Runner
+	a := r.Agent
+	classes := map[int]runner.Class{}
+	for code, name := range a.ExitClasses {
+		c, ok := runner.ParseClass(name)
+		if !ok {
+			return nil, fmt.Errorf("agent.exit_classes: exit status %d names no runner class", code)
+		}
+		classes[code] = c
+	}
+	ac := agentrunner.Config{
+		Launcher: a.Launcher, Unisolated: a.Unisolated, Body: a.Body, ExitClasses: classes,
+		GatewayURL: a.GatewayURL, GatewayKeyFile: a.GatewayKeyFile,
+		GatewayWait:   time.Duration(a.GatewayWaitSeconds * float64(time.Second)),
+		MaxUsageBytes: a.MaxUsageBytes, MaxResponseBytes: a.MaxResponseBytes,
+		RunDirBase: r.RunDirBase, EnvAllowlist: r.EnvAllowlist, DenyEnv: secretEnv(cfg),
+	}
+	if a.Launcher == agentrunner.LauncherUnit {
+		u := a.Unit.WithDefaults()
+		ac.Unit = agentrunner.UnitConfig{InputRoot: u.InputRoot, OutputRoot: u.OutputRoot, ConfigRoot: u.ConfigRoot}
+	}
+	if a.GatewayUsageKeyFile != "" {
+		if !filepath.IsAbs(a.GatewayUsageKeyFile) {
+			return nil, errors.New("agent.gateway_usage_key_file must be an absolute path")
+		}
+		ac.Gateway = agentrunner.NewHTTPGateway(a.GatewayURL, a.GatewayUsageKeyFile)
+	}
+	return agentrunner.New(ac)
+}
+
+func newExecRunner(cfg config.Config) (runner.Runner, error) {
+	r := cfg.Runner
+	classes := map[int]runner.Class{}
+	for code, name := range r.Exec.ExitClasses {
+		c, ok := runner.ParseClass(name)
+		if !ok {
+			return nil, fmt.Errorf("exec.exit_classes: exit status %d names no runner class", code)
+		}
+		classes[code] = c
+	}
+	return execrunner.New(execrunner.Config{
+		Argv: r.Exec.Argv, UsageArgs: r.Exec.UsageArgs, ToolsetsArgs: r.Exec.ToolsetsArgs,
+		ExitClasses: classes, EnvAllowlist: r.EnvAllowlist, DenyEnv: secretEnv(cfg), RunDirBase: r.RunDirBase,
+		MaxResponseBytes: r.Exec.MaxResponseBytes, KillGrace: time.Duration(r.Exec.KillGraceSeconds) * time.Second,
+	})
 }
 
 // promptStats is the store's last-call prompt statistics, for token-weighted admission.

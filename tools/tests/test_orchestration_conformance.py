@@ -503,3 +503,158 @@ def test_a_prebuilt_controller_is_named_in_the_log(tmp_path, monkeypatch, caplog
     with caplog.at_level(logging.INFO, logger=rig.__name__):
         assert build_controller(tmp_path / "unused") == prebuilt
     assert f"the controller: {prebuilt} (from HNX_CONTROLLER_BIN" in caplog.text, caplog.text
+
+
+# ------------------------------------------------- the runner kinds (ADR-0051 decision 18)
+def test_the_harness_configures_each_runner_kind(tmp_path):
+    """``--runner``: the agent runner alone (the default, above), the exec runner alone, and
+    both in one controller with the runner chosen per profile."""
+    import yaml
+
+    for kind in harness.RUNNERS:
+        (tmp_path / kind).mkdir()
+    execd = yaml.safe_load(harness.write_config(tmp_path / "exec", 18000, "exec").read_text())
+    body_argv = [sys.executable, "-I", str(harness.RUNNER_BODY)]
+    assert execd["runner"]["kind"] == "exec" and "agent" not in execd["runner"]
+    assert execd["runner"]["exec"] == {
+        "argv": [*body_argv, "--exec"],
+        "exit_classes": {1: "turn-failed"},
+    }
+    assert execd["runner"]["env_allowlist"] == ["HNX_CONFORM_PID_DIR"]
+    assert not list((tmp_path / "exec" / "profiles").iterdir())
+    for default in ("agent", "exec"):
+        work = tmp_path / "profile"
+        mixed = yaml.safe_load(harness.write_config(work, 18000, "profile", default).read_text())
+        runner = mixed["runner"]
+        assert runner["kind"] == "profile" and runner["exec"] == execd["runner"]["exec"]
+        assert runner["agent"]["body"] == body_argv and runner["agent"]["unisolated"] is True
+        # one profile on each runner by name; the suite's own, named per run, on the default
+        assert runner["profiles"] == {
+            "exec": ["hnxconf-mixed-exec"],
+            "agent": ["hnxconf-mixed-agent"],
+            "default": default,
+        }
+        # the backend's home is the exec runner's; the agent runner's role is named apart
+        assert mixed["backends"]["local"]["home"].startswith("/")
+        assert runner["agent"]["model_roles"] == {"engine-a": "conformance"}
+        assert mixed["concurrency"] == 1  # what the mixed probe's "never at once" rests on
+        assert sorted(p.name for p in (work / "profiles").iterdir()) == [
+            "hnxconf-mixed-agent.yaml",
+            "hnxconf-mixed-exec.yaml",
+        ]
+
+
+def test_the_body_runs_under_the_exec_runner_too(tmp_path):
+    """``--exec``: the prompt on stdin, the run id in HNX_RUN_ID, a failure on stderr with exit
+    1, and the pid file gone when the session ends."""
+    argv = [sys.executable, "-I", str(harness.RUNNER_BODY), "--exec"]
+    env = {"PATH": os.environ["PATH"], "HNX_RUN_ID": RUN, body.PID_DIR_ENV: str(tmp_path)}
+    done = subprocess.run(
+        argv, env=env, input="no job line here", capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 1 and done.stdout == ""
+    assert "no hnx-conform-job: line" in done.stderr and not list(tmp_path.glob("*.pid"))
+    done = subprocess.run(
+        argv, env=env, input="hnx-conform-probe:0\n", capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"hnx_result": {"runner": "exec", "overlap": False}}
+    assert not (tmp_path / "probe.lock").exists()
+
+
+def test_a_probe_session_reports_another_running_at_the_same_time(tmp_path):
+    env = {body.PID_DIR_ENV: str(tmp_path)}
+    assert body.probe("a job\nwith no probe line", "agent", env) is None
+    code, out, err = body.probe("hnx-conform-probe:0", "agent", env)
+    assert (code, err) == (0, "")
+    assert json.loads(out) == {"hnx_result": {"runner": "agent", "overlap": False}}
+    assert not (tmp_path / "probe.lock").exists()  # released when the session ends
+    (tmp_path / "probe.lock").write_text("")  # another probe session holds it
+    code, out, err = body.probe("  hnx-conform-probe:0  ", "exec", env)
+    assert json.loads(out) == {"hnx_result": {"runner": "exec", "overlap": True}}
+    assert (tmp_path / "probe.lock").exists()  # never released by the one that did not take it
+    for bad in ("hnx-conform-probe:soon", "hnx-conform-probe:11", "hnx-conform-probe:-1"):
+        code, out, err = body.probe(bad, "exec", env)
+        assert (code, out) == (1, "") and err
+    assert body.probe("hnx-conform-probe:0", "exec", {})[0] == 1  # no directory to lock in
+
+
+def test_the_harness_knows_an_exec_session_by_its_run_id():
+    proc = subprocess.Popen(["sleep", "30"], env={"HNX_RUN_ID": RUN, "PATH": os.environ["PATH"]})
+    try:
+        deadline = time.monotonic() + 10
+        while not harness.is_session(proc.pid, RUN) and time.monotonic() < deadline:
+            time.sleep(0.05)  # the environment is the child's once it has exec'd
+        assert harness.is_session(proc.pid, RUN)
+        assert not harness.is_session(proc.pid, "f" * 32)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def _probe_api(answers):
+    """A stand-in for the harness's API calls: each submit gets a run id, each read the answer
+    ``answers`` has for that profile's runner."""
+    runs = {}
+
+    def api(url, method, path, body=None):
+        if method == "POST":
+            kind = next(k for k, v in harness.MIXED_PROFILES.items() if v == body["agent_key"])
+            assert body["task_description"].startswith("hnx-conform-probe:")
+            runs[f"run-{kind}"] = kind
+            return {"run_id": f"run-{kind}"}
+        state, result = answers[runs[path.rsplit("/", 1)[1]]]
+        doc = {"state": state, "local_failed_reason": "the session failed"}
+        if result is not None:
+            doc["response_body"] = json.dumps({"hnx_result": result})
+        return doc
+
+    return api
+
+
+def test_the_mixed_probe_fails_on_the_wrong_runner_an_overlap_or_a_failed_job(monkeypatch):
+    good = {
+        "exec": ("done", {"runner": "exec", "overlap": False}),
+        "agent": ("done", {"runner": "agent", "overlap": False}),
+    }
+    monkeypatch.setattr(harness, "_api", _probe_api(good))
+    assert harness.mixed_probe("http://controller.invalid", 0, 5) == []
+    for name, change, said in (
+        ("the wrong runner", {"exec": ("done", {"runner": "agent", "overlap": False})}, "run by"),
+        ("both at once", {"agent": ("done", {"runner": "agent", "overlap": True})}, "while"),
+        ("a failed job", {"exec": ("failed", None)}, "ended 'failed': the session failed"),
+        ("no answer", {"agent": ("done", None)}, "run by None"),
+    ):
+        monkeypatch.setattr(harness, "_api", _probe_api({**good, **change}))
+        problems = harness.mixed_probe("http://controller.invalid", 0, 5)
+        assert len(problems) == 1 and said in problems[0], (name, problems)
+
+
+def test_the_mixed_run_passes_on_the_real_controller(tmp_path, capfd):
+    """One controller with both runners: a check of the suite passes on it, and the mixed probe
+    finds an exec profile and an agent profile, queued together, each run by its own runner and
+    never at the same time."""
+    binary = build_controller(tmp_path)
+    work = tmp_path / "work"
+    args = ["run", "--controller", str(binary), "--work", str(work), "--strict"]
+    args += ["--runner", "profile", "--check", "runs-job-and-returns-result"]
+    rc = harness.main(args)
+    said = capfd.readouterr()
+    assert rc == 0, f"harness exit {rc}\n{said.out}{said.err}\n{_diagnose(work, tmp_path / 'x')}"
+    assert "mixed probe: an exec profile and an agent profile" in said.out
+    assert "each ran on its own runner and never at the same time" in said.out
+
+
+def test_the_ci_job_runs_the_suite_on_the_exec_runner_and_on_the_per_profile_selection():
+    job = _ci()["jobs"]["orchestration-conformance"]
+    (kinds,) = [s["run"] for s in job["steps"] if "--runner" in s.get("run", "")]
+    # the exec runner alone, and both runners with the suite's profiles once on each
+    for call in ("run_kind exec exec agent", "run_kind profile-agent profile agent"):
+        assert call in kinds
+    assert "run_kind profile-exec profile exec" in kinds
+    assert "--strict" in kinds and '--runner "$KIND" --profile-default "$DEFAULT"' in kinds
+    assert "unshare --net" in kinds and "setpriv --no-new-privs --reuid=" in kinds
+    # each run's report must show both fault checks passed
+    assert "orchestration_conformance.py verdict" in kinds
+    assert '"$RUNNER_TEMP/orchestration-$1.json"' in kinds
+    assert kinds.lstrip().startswith("set -euo pipefail")

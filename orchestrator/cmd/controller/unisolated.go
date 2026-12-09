@@ -24,7 +24,7 @@ const agentUnitPrefix = "hnx-agent-"
 // beyond loopback, or on a host that has the unit launcher's units or users. root is where the
 // host's /etc and unit directories are ("" is /).
 func unisolatedServe(cfg config.Config, root string) error {
-	if cfg.Runner.Kind != config.RunnerKindAgent || !cfg.Runner.Agent.Unisolated {
+	if !cfg.Runner.UsesAgent() || !cfg.Runner.Agent.Unisolated {
 		return nil
 	}
 	if !loopbackOnly(cfg.HTTPAddr) {

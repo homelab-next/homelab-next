@@ -20,13 +20,15 @@ var systemdVersion = agentrunner.SystemdVersion
 // operator decision 6): every profile's user (hnx-agent-<slug>) fits a user name, and the host's
 // service manager has PrivatePIDs= (systemd 257 or later). An older one would start the
 // template without its PID namespace, ignoring the directive with a warning, so check and serve
-// refuse it instead. hostChecks false skips the host (a render on another machine).
+// refuse it instead. hostChecks false skips the host (a render on another machine). Under
+// runner.kind profile only the agent runner's profiles are held to the user-name rule: a profile
+// the exec runner runs has no agent user.
 func unitLauncherProblems(cfg config.Config, profiles []*profile.Profile, hostChecks bool) []error {
-	if cfg.Runner.Kind != config.RunnerKindAgent || cfg.Runner.Agent.Launcher != agentrunner.LauncherUnit {
+	if !cfg.Runner.UsesAgent() || cfg.Runner.Agent.Launcher != agentrunner.LauncherUnit {
 		return nil
 	}
 	var out []error
-	for _, p := range profiles {
+	for _, p := range agentProfiles(cfg, profiles) {
 		if n := len(agentrunner.UserOf(p.AgentKey)); n > agentrunner.MaxUserName {
 			out = append(out, fmt.Errorf("profile %s: under the unit launcher it runs as %s, %d characters; a user name is at most %d", p.AgentKey, agentrunner.UserOf(p.AgentKey), n, agentrunner.MaxUserName))
 		}

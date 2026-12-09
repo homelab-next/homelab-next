@@ -867,6 +867,31 @@ jobs:
           HNX_PYTHON: ${{ steps.python.outputs.python-path }}
         # the same venv the gateway's job makes: the core extra and this checkout, by hash
         run: HNX_VENV="$RUNNER_TEMP/hnx-venv" tools/gateway_conformance.sh deps
+      # The same suite, strict, on the controller's two other runner configurations (ADR-0051
+      # decision 18): the exec runner alone, and both runners in one controller with the runner
+      # chosen per profile (the suite's own profiles once on the agent runner and once on the exec
+      # runner; then the mixed probe: an exec profile and an agent profile queued together, each
+      # run by its own runner, never at the same time under a concurrency of 1). Each run's report
+      # must show both fault checks passed. The network namespace is as in the step below.
+      - name: the suite on the exec runner and on the per-profile selection (strict, fault injection, loopback only)
+        run: |
+          set -euo pipefail
+          run_kind() {
+            /usr/bin/sudo env "PATH=$PATH" "HOME=$HOME" \
+              "PY=$RUNNER_TEMP/hnx-venv/bin/python" "BIN=$RUNNER_TEMP/controller" \
+              "WORK=$RUNNER_TEMP/orchestration-conformance-$1" "OUT=$RUNNER_TEMP/orchestration-$1.json" \
+              "KIND=$2" "DEFAULT=$3" \
+              unshare --net -- sh -c 'ip link set lo up && exec setpriv --no-new-privs --reuid="$1" \
+                --regid="$2" --clear-groups -- "$PY" -I tools/orchestration_conformance.py run \
+                --controller "$BIN" --work "$WORK" --strict --out "$OUT" \
+                --runner "$KIND" --profile-default "$DEFAULT"' \
+              sh "$(id -u)" "$(id -g)"
+            "$RUNNER_TEMP/hnx-venv/bin/python" -I tools/orchestration_conformance.py verdict \
+              "$RUNNER_TEMP/orchestration-$1.json"
+          }
+          run_kind exec exec agent
+          run_kind profile-agent profile agent
+          run_kind profile-exec profile exec
       # The network namespace is for the suite's hermeticity (it reaches nothing but loopback), not
       # a sandbox for this pull request's code: the build and deps steps above run it with the
       # network, as every other job here does.

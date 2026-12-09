@@ -6,7 +6,11 @@
 # its recorded pid; the controller killed and started again on the same database).  wait_floor 0:
 # the controller admits on a one-second tick, and a floor would turn a read (wait with timeout 0)
 # into a wait for the end.
+# The harness also runs this target on the controller's other runner configurations (--runner
+# exec: the exec runner alone; --runner profile: both runners in one controller, the runner chosen
+# per profile, ADR-0051 decision 18), where the same body runs with --exec under the exec runner.
 #   python3 tools/orchestration_conformance.py run --controller BIN --work DIR --strict
+#   python3 tools/orchestration_conformance.py run --controller BIN --work DIR --strict --runner profile
 name: orchestration-orchestrator
 capabilities:
   orchestration:

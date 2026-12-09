@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 	agentrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
@@ -31,7 +30,9 @@ const runtimeGrace = 5 * time.Minute
 // agentUnits is `controller agent-units --config FILE --out DIR [--check]` (`hnx gen agent-units`,
 // ADR-0051 decisions 3 and 7): from the configuration's compiled profiles and grants catalog, each
 // profile's unit template hnx-agent-<slug>@.service and grants file, and the one polkit rule, under
-// DIR as they install under / (DIR / is the host itself). The deploy runs it as root; as root it
+// DIR as they install under / (DIR / is the host itself). Under runner.kind profile it renders the
+// agent runner's profiles only (decision 18): a profile the exec runner runs gets no template, no
+// grants file and no name in the polkit rule. The deploy runs it as root; as root it
 // gives each grants file to its profile's group. --check renders and compares with what is under
 // DIR, writing nothing: exit 1 lists every file that differs or is missing.
 func agentUnits(args []string, stdout, stderr io.Writer) int {
@@ -138,8 +139,8 @@ type addrResolver interface {
 // grants catalog as a job's are, and the runner's body, gateway and limits.
 func renderAgentUnits(s *site, res addrResolver) (map[string]agentrunner.RenderedFile, error) {
 	a := s.cfg.Runner.Agent
-	if s.cfg.Runner.Kind != config.RunnerKindAgent || a.Launcher != agentrunner.LauncherUnit {
-		return nil, errors.New("runner.kind agent with runner.agent.launcher unit is what agent units are rendered for")
+	if !s.cfg.Runner.UsesAgent() || a.Launcher != agentrunner.LauncherUnit {
+		return nil, errors.New("the agent runner (runner.kind agent or profile) with runner.agent.launcher unit is what agent units are rendered for")
 	}
 	u := a.Unit.WithDefaults()
 	gw, err := url.Parse(a.GatewayURL)
@@ -171,7 +172,7 @@ func renderAgentUnits(s *site, res addrResolver) (map[string]agentrunner.Rendere
 		RuntimeMax: ceiling + runtimeGrace,
 	}
 	var profiles []agentrunner.UnitProfile
-	for _, p := range s.profiles.All() {
+	for _, p := range agentProfiles(s.cfg, s.profiles.All()) {
 		up := agentrunner.UnitProfile{Slug: p.AgentKey, Revision: p.Revision}
 		if s.catalog != nil {
 			if up.Real, err = laneServers(s, p, false); err != nil {
