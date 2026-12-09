@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Names reach useradd, group files, deny lists and systemd unit names: a slug is the compiled
+# profile's own (lower-case words joined by single hyphens), and the user name hnx-agent-<slug>
+# is at most 32 characters (useradd's limit), so a slug is at most 22.
+- name: Validate the profile list
+  ansible.builtin.assert:
+    that:
+      - agent_users_profiles is sequence and agent_users_profiles is not string and agent_users_profiles is not mapping
+      - agent_users_profiles | map('type_debug') | unique | difference(['str']) | length == 0
+      - agent_users_profiles | select('match', '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z') | list | length == agent_users_profiles | length
+      - agent_users_profiles | select('match', '^.{1,22}\Z') | list | length == agent_users_profiles | length
+      - agent_users_profiles | unique | length == agent_users_profiles | length
+    fail_msg: >-
+      agent_users: agent_users_profiles is a list of distinct profile slugs, each
+      ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ (lower-case words joined by single hyphens, the first a
+      letter) and at most 22 characters, so that hnx-agent-<slug> fits a 32-character user name
+  tags: [validate]
+
+- name: Validate the accounts and paths
+  ansible.builtin.assert:
+    that:
+      - agent_users_controller_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - agent_users_controller_user != 'root' and not agent_users_controller_user.startswith('hnx-agent-')
+      - agent_users_clients_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - agent_users_clients_group != 'root' and not agent_users_clients_group.startswith('hnx-agent-')
+      - agent_users_output_root is match('^(/[A-Za-z0-9_][A-Za-z0-9_-]*)+\Z')
+      - agent_users_output_filesystem in ['tmpfs', 'none']
+      - agent_users_output_size is match('^[1-9][0-9]{0,5}[KMG]\Z')
+      - agent_users_prune is boolean
+      - agent_users_sudo_groups is sequence and agent_users_sudo_groups is not string
+      - agent_users_sudo_groups | select('match', '^[a-z_][a-z0-9_-]{0,31}\Z') | list | length == agent_users_sudo_groups | length
+      - agent_users_systemd_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - agent_users_accounts_file is match('^/[A-Za-z0-9._/-]+\Z')
+      - agent_users_group_file is match('^/[A-Za-z0-9._/-]+\Z')
+      - agent_users_sudoers_file is match('^/[A-Za-z0-9._/-]+\Z')
+      - agent_users_sudoers_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - agent_users_at_deny is match('^/[A-Za-z0-9._/-]+\Z')
+      - agent_users_cron_deny is match('^/[A-Za-z0-9._/-]+\Z')
+      - agent_users_linger_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - agent_users_authorized_keys_files is sequence and agent_users_authorized_keys_files is not string
+      - agent_users_authorized_keys_files | select('match', '^(/|\{home\}/)[A-Za-z0-9._/{}-]+\Z') | list | length == agent_users_authorized_keys_files | length
+    fail_msg: >-
+      agent_users: the controller's user and the clients group are plain non-root names (never
+      hnx-agent-*), the output root an absolute path of plain segments, the filesystem tmpfs or
+      none, the size a number with K, M or G, the prune flag a boolean, and every file path
+      absolute (an authorized_keys template may start with {home}/)
+  tags: [validate]

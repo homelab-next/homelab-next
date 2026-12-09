@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# One profile (agent_users_slug): its user and group, its at/cron denial, linger off, and its
+# output root. The user is in its own group and the clients group and nothing else (append: false
+# takes back any group someone added by hand), has no shell, no home and a locked password.
+- name: Name the profile's user, output root and mount unit
+  ansible.builtin.set_fact:
+    agent_users_name: "{{ 'hnx-agent-' ~ agent_users_slug }}"
+    agent_users_where: "{{ agent_users_output_root }}/{{ agent_users_slug }}"
+    # systemd's path escaping: '-' in a segment is \x2d, '/' is '-'. The backslash is built with
+    # format(92): a literal \x2d in a Jinja string is decoded by some Ansible versions and not others
+    agent_users_unit: >-
+      {{ ((agent_users_output_root ~ '/' ~ agent_users_slug)[1:] | replace('-', ('%c' | format(92)) ~ 'x2d') | replace('/', '-')) ~ '.mount' }}
+
+- name: Create the profile's group
+  ansible.builtin.group:
+    name: "{{ agent_users_name }}"
+    system: true
+
+- name: Create the profile's user
+  ansible.builtin.user:
+    name: "{{ agent_users_name }}"
+    group: "{{ agent_users_name }}"
+    groups: ["{{ agent_users_clients_group }}"]
+    append: false
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+    password_lock: true
+    comment: "agent profile {{ agent_users_slug }}"
+
+- name: Deny the user at and cron
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    line: "{{ agent_users_name }}"
+    regexp: '^{{ agent_users_name | regex_escape }}\s*$'
+    create: true
+  loop:
+    - "{{ agent_users_at_deny }}"
+    - "{{ agent_users_cron_deny }}"
+
+- name: Look for a lingering user manager
+  ansible.builtin.stat:
+    path: "{{ agent_users_linger_dir }}/{{ agent_users_name }}"
+  register: agent_users_linger
+
+- name: Turn linger off
+  ansible.builtin.command:
+    argv: [loginctl, disable-linger, "{{ agent_users_name }}"]
+  when: agent_users_linger.stat.exists
+  changed_when: true
+
+- name: Create the profile's output root
+  ansible.builtin.file:
+    path: "{{ agent_users_where }}"
+    state: directory
+    owner: root
+    group: "{{ agent_users_name }}"
+    mode: "2770"
+
+- name: Put a size-limited tmpfs on the output root
+  ansible.builtin.include_tasks: mount.yml
+  when: agent_users_output_filesystem == 'tmpfs'

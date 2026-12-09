@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: One unprivileged system user per compiled agent profile (hnx-agent-<profile>), its output root, and the audit that proves the users can do nothing else.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

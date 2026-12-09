@@ -829,8 +829,9 @@ bounded by the token's own call cap instead.
 
 ### A systemd unit
 
-A dedicated user owns the state; each agent runs as its own user in `hnx-broker-clients`; the hub
-runs as `hnx-hub`, also in that group. The socket's directory and the state root are made once,
+A dedicated user owns the state; each agent runs as its own user in `hnx-broker-clients` (the
+[`agent_users` role](../ansible/roles/agent_users/README.md) makes them, one `hnx-agent-<profile>`
+per compiled profile); the hub runs as `hnx-hub`, also in that group. The socket's directory and the state root are made once,
 as root, not by systemd: `RuntimeDirectory=` and `StateDirectory=` are reset to `User:Group` for
 every command the unit starts, so an `ExecStartPre=+/bin/chgrp` to the clients' (or the relay's)
 group is undone before `ExecStart` runs, and the peers then cannot reach the socket (the relay
