@@ -1,6 +1,6 @@
 ---
 summary: Agent sessions run behind a public runner contract (session spec, usage report, launcher), each in its own unit as its profile user; Hermes is one provider.
-summary_of: outline:sha256:3881cb36345d453b
+summary_of: outline:sha256:78a9355a1a62bb9f
 ---
 # ADR-0051: Run agent sessions behind a public agent-runner contract
 
@@ -9,6 +9,10 @@ summary_of: outline:sha256:3881cb36345d453b
   and unit launchers, `patches` in the module schema, and the Hermes Agent provider module; steps 7
   and 8 are not built yet)
 - **Date:** 2026-11-09
+- **Amended:** 2026-12-09, decided by the operator: one controller runs both runners and the
+  runner is chosen per profile (decision 18, operator decision 12, plan steps 9 and 10). A
+  profile a module job unit runs keeps the exec runner and its dispatcher; every other profile
+  runs on the agent runner. The queue and the admission count stay one
 - **Related:** ADR-0013 (agent activity tiers), ADR-0025 (orchestration telemetry), ADR-0029
   (holds released by liveness), ADR-0030 (agents act only through the broker), ADR-0033 (TLP),
   ADR-0038 (the gateway), ADR-0040 (modules are replaceable by construction), ADR-0041 (versioned
@@ -256,6 +260,10 @@ inputs must not thereby choose what runs as an agent's uid.
      name is the run id: 32 lower-case hex digits from the operating system's generator, which
      also makes it unguessable.
 
+     *Amended 2026-12-09 (decision 18).* "Per compiled profile" is per profile the agent runner
+     runs. Where the runner is chosen per profile, a profile the exec runner runs gets no
+     template, no grants file, no agent user and no name in the polkit rule.
+
      `PrivatePIDs=` needs systemd 257 or later. `controller check` under the unit launcher, and the
      overlay's validation of a host that runs it, refuse an older systemd (operator decision 6),
      rather than let the template start without its PID namespace.
@@ -345,6 +353,11 @@ inputs must not thereby choose what runs as an agent's uid.
 
    `runner.env_allowlist` applies to this launcher only. The unit launcher's environment is the
    template's, fixed at deploy.
+
+   *Amended 2026-12-09 (decision 18).* The three bars are the agent runner's, wherever it is
+   configured: alone (`runner.kind: agent`) or beside the exec runner (`runner.kind: profile`).
+   Under `runner.kind: profile` the allowlist also applies to the exec runner's sessions, as it
+   does under `runner.kind: exec`.
 
    The body shares this launcher's uid, so it could write any file under the run's root. The
    launcher therefore reads how the body ended from a pipe the run's supervisor inherits and the
@@ -581,8 +594,79 @@ inputs must not thereby choose what runs as an agent's uid.
     - ADR-0047's step 3 carries the run token in `X-HNX-Run-Token` (decision 13), imports the
       shared constant, and redacts the header from the gateway's access logs.
 
+### The runner is chosen per profile
+
+18. **One controller runs both runners, and each profile has exactly one.** *Added 2026-12-09,
+    decided by the operator (operator decision 12).*
+
+    This ADR was written when the controller had one runner for every profile (`runner.kind` is
+    one value, and under `agent` the deploy renders a unit for every compiled profile). Since
+    then the orchestration module's controller went live on the `exec` runner with a dispatcher
+    command: a profile that a module declares as a job unit runs as that module's own systemd
+    unit (`modules/orchestration`, "Module job units"). Those profiles cannot move to the agent
+    runner. A run unit is an unprivileged agent user, which has no right to start a module's
+    unit, and must never get one. So a controller switched to `runner.kind: agent` would stop
+    every module job, and a controller left on `exec` can run no agent session.
+
+    - **The selection.** `runner.kind: profile` configures both runners, `runner.exec` and
+      `runner.agent`, each as it is configured alone, and `runner.profiles` says which runs each
+      profile, by agent key:
+      - `runner.profiles.exec` lists the profiles the exec runner runs;
+      - `runner.profiles.agent` lists the profiles the agent runner runs;
+      - `runner.profiles.default` (`exec`, `agent`, or unset) is the runner of a profile that
+        neither list names. Unset is the production form: such a profile has no runner.
+
+      `runner.kind: exec` and `runner.kind: agent` keep their meaning, and a configuration
+      written for either loads and runs as before.
+    - **The model role.** Under `runner.kind: agent` a backend's `home` is the model role its
+      sessions ask the gateway for. Under `runner.kind: profile` the `home` stays the exec
+      runner's reference, and `runner.agent.model_roles` gives each backend's role by backend
+      name. The agent runner's session gets that role, and nothing else about it differs.
+    - **What stays one.** The queue, the scheduler, the job API, the event source and the store
+      are the controller's, not a runner's. Admission is counted once: `concurrency`, each
+      backend's `max_concurrent`, the interlock and token-weighted admission see a job, never
+      which runner will run it. The limits under `runner` (`timeout_seconds`,
+      `job_timeout_seconds`, `stall_timeout_seconds`, `liveness`, `max_turns`) hold for both
+      runners. A second controller instance was the alternative, and it was not taken: two
+      queues would each admit against the same model backends without seeing the other.
+    - **What the configuration's load refuses.** A profile named in both lists (a profile has one
+      runner: a module job unit's profile is never also given an agent unit); a profile named
+      twice in one list; a `default` that is not a runner; `runner.kind: profile` without both
+      runner blocks or without a selection; `runner.profiles` under another kind; and
+      `runner.agent.model_roles` under `runner.kind: agent`. `runner.exec` beside `runner.agent`
+      is still refused under `runner.kind: exec` and `runner.kind: agent`.
+    - **What `check`, `serve` and a profile reload refuse.** A loaded profile with no runner
+      (named in neither list, with no default): a new profile never lands on a runner nobody
+      chose for it, and a reload that brings one leaves the loaded set in force. `check` and
+      `serve` also refuse a backend with a `home` and no model role, and a model role that is not
+      a slug or names no backend. A selection entry that no loaded profile has is a note, since
+      it selects nothing.
+    - **Decision 9's bars hold per runner.** The agent runner under `runner.kind: profile` is
+      held to them as it is alone: `check` refuses the development launcher without
+      `unisolated: true`, `serve` refuses it beyond loopback or on a host with an agent unit or
+      user, and `check --production` refuses it outright. The unit launcher's rules (systemd 257
+      or later, a user name that fits) are checked for the agent runner's profiles only.
+    - **`controller agent-units` renders the agent runner's profiles only.** A profile the exec
+      runner runs gets no unit template and no grants file, and the polkit rule (decision 7, as
+      amended in step 4) names the agent runner's profiles and no other. The exec runner's
+      profiles keep whatever their own deploy grants the dispatcher, unchanged.
+    - **The exec runner beside agent units is for a trusted command.** Under the exec runner a
+      session is the controller's own user, as it always was, and with the unit launcher that
+      user is a member of every `hnx-agent-<slug>` group. The controller cannot tell a dispatcher
+      from an agent, so the deploy must: the orchestration role refuses `runner.kind: profile`
+      unless the exec runner's command is its own dispatcher, and it refuses any configuration
+      that would leave a declared job unit's profile without that dispatcher. The exec runner
+      does not yet drop the agent groups for its sessions, as a facts command does (decision 8);
+      that is a follow-up, and until it lands this paragraph is the boundary.
+    - **A session that slips through is refused, not moved.** A session whose profile has no
+      runner, or whose backend has no model role, fails with no class (`Internal`), so the pool
+      neither retries it on another backend nor starts a cloud leg for it.
+
 ## Consequences
 
+- One controller can run a site's module job units and its agent sessions (decision 18). The
+  cost is a selection the deploy must keep complete: with no default, a profile nobody placed is
+  refused at check, at start and at a reload, never run on a guessed runner.
 - A runtime can be replaced by writing a runner body and passing one suite. The controller does
   not change. The suite, not a review, says whether a provider keeps the key per run, the trace on
   every hop and the usage stream sized.
@@ -658,6 +742,26 @@ Each step is its own pull request and says what it proves.
    Proves: the overlay's checks job is green, it refuses `unisolated: true`, and `hnx cutover
    check` accepts the transition's evidence.
 
+9. **The per-profile runner selection in the controller** (decision 18). This adds
+   `runner.kind: profile`, `runner.profiles`, `runner.agent.model_roles`, the selection in the
+   dispatch path, and the refusals of decision 18. Proves:
+   - the orchestration suite passes strict on `runner.kind: agent`, on `runner.kind: exec`, and
+     on `runner.kind: profile` with the suite's profiles on each runner in turn;
+   - an exec profile and an agent profile queued together each run on their own runner, and
+     with a concurrency of 1 never at the same time;
+   - `check` refuses a profile with no runner and a profile under both, and the three bars of
+     decision 9 hold under `runner.kind: profile`;
+   - `agent-units` renders the agent runner's profiles only.
+10. **The orchestration role renders the selection.** This adds the role's settings for the
+    runner kind and the agent profiles, the `controller agent-units` run and its files, the
+    agent users (the `agent_users` role), and each profile's gateway key sealed on the host
+    (`systemd-creds encrypt`), never in a log or a diff. Proves:
+    - a controller configured as before (the exec runner, job units only) renders the same
+      configuration, byte for byte;
+    - validation refuses a configuration that would leave a declared job unit's profile without
+      its dispatcher;
+    - a second run changes nothing.
+
 ### Operator decisions needed
 
 Each has a recommended default; this ADR is written to the default.
@@ -705,6 +809,12 @@ and the provider module's `patches[].upstream` records the offer once it is made
 11. **Who offers the patch upstream.** Default: the operator, as ADR-0026 decision 13 says, before
     the provider module's pull request. The module records the offer's state in
     `patches[].upstream`.
+
+12. **How agent sessions and module job units share a controller.** *Decided by the operator,
+    2026-12-09:* one controller, the runner chosen per profile (decision 18). The alternative
+    was a second controller instance for agent sessions on the same host. It needs no change to
+    the controller, but two queues would each admit against the same model backends without
+    seeing the other, and the orchestration role has one instance per host.
 
 ## Alternatives
 
