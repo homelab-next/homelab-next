@@ -32,6 +32,9 @@ WHEEL_ALLOW = re.compile(
     r"|homelabnext/_data/examples/broker/handlers/[\w-]+\.sh"
     # the Code Mode goldens generated from that manifest (hnx codemode gen, ADR-0031)
     r"|homelabnext/_data/examples/codemode/[\w-]+/(?:stubs\.pyi|types\.d\.ts)"
+    # an example provider's listed patch (ADR-0051 decision 12): its manifest pins the file by
+    # digest, and `hnx modules check --examples` refuses the module without it
+    r"|homelabnext/_data/examples/modules/[\w-]+/patches/[\w.-]+\.patch"
     # the capability contracts runtime code imports; never the suites, fakes or targets
     r"|conformance/protocols/\w+\.py"
     r"|homelabnext-[\w.]+\.dist-info/(?:METADATA|RECORD|WHEEL|entry_points\.txt|top_level\.txt"

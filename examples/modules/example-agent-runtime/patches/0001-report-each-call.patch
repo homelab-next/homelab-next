@@ -1,0 +1,10 @@
+--- a/adatum/usage.py
++++ b/adatum/usage.py
+@@ -1,5 +1,6 @@
+ def report(run):
+     total = sum(call.tokens for call in run.calls)
+-    return {"total": total}
++    calls = [{"input": c.input, "output": c.output} for c in run.calls]
++    return {"total": total, "calls": calls}
+ 
+ # the end

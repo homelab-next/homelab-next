@@ -23,6 +23,15 @@ checks").
     licence (kind and SPDX id), and each slot the site selects ``none`` or ``pass-through`` for
     (:func:`homelabnext.modules.providers.provider_for`, ADR-0027 decision 9).  ``check`` compares
     the core registry's ``impl:`` with the same answer when the registry is the lab's own.
+``hnx modules patch-build --module DIR --artifact FILE --out DIR [--json]``
+    the build of a provider's ``patches`` (ADR-0051 decision 12; :mod:`homelabnext.modules.patches`):
+    the upstream archive's sha256 is checked against the entries' ``applies_to`` before it is
+    unpacked into the new or empty ``--out``, each listed patch file is checked against its
+    ``sha256`` and applied exactly, in order, and the tree's digest after each must be its
+    ``patched_sha256``.  It prints the tree's directory and its digest.  Exit 1 when anything
+    differs (the message names the digest found); 2 when the manifest cannot be read or lists
+    no patch.  ``check`` runs the static half: a listed patch with another digest and a patch
+    file under the module that no entry lists are problems.
 ``hnx modules gather DIR --out FILE``
     the inventory of what runs (``platform/module_inventory``), built from the census the
     ``module_census`` role wrote under ``DIR`` (:mod:`homelabnext.modules.census`): the fleet
@@ -442,6 +451,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     b.add_argument("--map", type=Path, help="JSON object: a recorded source value -> its route")
     b.add_argument("--source-column", help="the column the source is recorded in (a.b for a field)")
+    pb = sub.add_parser(
+        "patch-build",
+        help="verify an upstream artifact, unpack it and apply a module's listed patches",
+    )
+    pb.add_argument("--module", type=Path, required=True, help="the module's directory")
+    pb.add_argument("--artifact", type=Path, required=True, help="the upstream archive (tar)")
+    pb.add_argument("--out", type=Path, required=True, help="a new or empty directory")
+    pb.add_argument("--json", action="store_true")
     g = sub.add_parser(
         "swap-gate", help="a role-table change must be covered by a swap record in the change"
     )
@@ -727,6 +744,48 @@ def _catalog_tables(args: argparse.Namespace) -> int:
     return 0
 
 
+def _patch_build(args: argparse.Namespace) -> int:
+    """The build of ADR-0051 decision 12: the artifact against ``applies_to`` before it is
+    unpacked, each listed patch against its ``sha256``, applied exactly and in order, and the
+    tree after each against ``patched_sha256``.  1 when anything differs (the directory is then
+    not to be used); 2 when the manifest cannot be read or lists no patch."""
+    from homelabnext.modules import patches as pt
+
+    manifest = args.module / "module.yml"
+    doc = _read(manifest, "module manifest")
+    errs = ld._errors(ld._schema("platform", "module.schema.json"), doc)
+    if errs:
+        raise ld.LoaderError(f"{manifest}: schema: {errs[0]}")
+    if not doc.get("patches"):
+        raise ld.LoaderError(f"{manifest}: the manifest lists no patches")
+    problems = pt.patch_problems(doc, args.module)
+    tree = digest = None
+    if not problems:
+        try:
+            tree, digest = pt.build(doc["patches"], args.module, args.artifact, args.out)
+        except pt.PatchError as exc:
+            problems = [str(exc)]
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "module": doc["id"],
+                    "ok": not problems,
+                    "problems": problems,
+                    "tree": str(tree) if tree else None,
+                    "patched_sha256": digest,
+                },
+                indent=2,
+            )
+        )
+    else:
+        for p in problems:
+            print(f"hnx modules patch-build: {doc['id']}: {p}", file=sys.stderr)
+        if not problems:
+            print(f"{tree}\npatched_sha256 {digest}")
+    return 1 if problems else 0
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.cmd == "gather":
         return _gather(args)
@@ -742,6 +801,8 @@ def _run(args: argparse.Namespace) -> int:
         return _swap_gate(args)
     if args.cmd == "tlp-backfill":
         return _tlp_backfill(args)
+    if args.cmd == "patch-build":
+        return _patch_build(args)
     root = _root(args.root)
     if args.overlay is not None and not args.overlay.is_dir():
         raise ld.LoaderError(f"--overlay {args.overlay}: not a directory")
