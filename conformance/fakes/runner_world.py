@@ -32,11 +32,13 @@ the request offers none, which is the reference body's own convention.
 
 from __future__ import annotations
 
+import datetime
 import http.server
 import itertools
 import json
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
@@ -62,12 +64,19 @@ def offered_name(body: bytes, server: str, name: str) -> str:
 
 
 class _Server:
-    def __init__(self, handle: Callable[[http.server.BaseHTTPRequestHandler], None]) -> None:
+    def __init__(
+        self,
+        handle: Callable[[http.server.BaseHTTPRequestHandler], None],
+        get: Callable[[http.server.BaseHTTPRequestHandler], None] | None = None,
+    ) -> None:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 handle(self)
 
-            def do_GET(self):  # no server-to-client stream, no listing: POST only
+            def do_GET(self):
+                if get is not None:
+                    return get(self)
+                # no server-to-client stream, no listing: POST only
                 self.send_response(405)
                 self.send_header("Allow", "POST")
                 self.send_header("Content-Length", "0")
@@ -101,7 +110,7 @@ class _Fake:
     """A loopback server whose requests go to the subclass's ``_handle``."""
 
     def _serve(self) -> str:
-        self._server = _Server(self._handle)
+        self._server = _Server(self._handle, getattr(self, "_get", None))
         return self._server.url
 
     def _handle(self, h: http.server.BaseHTTPRequestHandler) -> None:
@@ -155,6 +164,24 @@ class FakeGateway(_Fake):
 
     def watermark(self) -> float:
         return time.time() - self.lag_s
+
+    # -- the same view over HTTP, for a launcher in another process: the gateway's GET /healthz
+    # and GET /v1/usage, the fields runner/agent's HTTPGateway reads ---------------------------
+    def _get(self, h: http.server.BaseHTTPRequestHandler) -> None:
+        path, _, query = h.path.partition("?")
+        if path == "/healthz":
+            mark = datetime.datetime.fromtimestamp(self.watermark(), datetime.UTC)
+            through = mark.isoformat().replace("+00:00", "Z")
+            doc = {"usage_records_dropped": self.dropped(), "usage_written_through": through}
+            return _reply(h, 200, doc)
+        if path == "/v1/usage":
+            tag = urllib.parse.parse_qs(query).get("tag", [""])[0]
+            recs = [
+                {"status": r["status"], "error_code": r["error_code"], "count": 1}
+                for r in self.records(tag)
+            ]
+            return _reply(h, 200, {"records": recs, "truncated": False})
+        return _reply(h, 404, {"error": {"code": "not_found"}})
 
     # -- serving ----------------------------------------------------------------------------
     def _handle(self, h: http.server.BaseHTTPRequestHandler) -> None:

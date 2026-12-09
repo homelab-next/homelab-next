@@ -268,6 +268,11 @@ suite_budgets = [
   # checks, then 185.6s with the two stale-record checks, on a shared local 4-core box
   # (2026-11-09); 240 is about 1.3x
   "tests/conform_sweeps = 270",  # 1.4x 181 s
+  # the unit launcher's suite (CI's unit-launcher job, as root on a hosted runner with systemd 257
+  # or later): 12 tests, each check and mutant a whole run in a real transient unit as its profile
+  # user. 204.9 s on its first hosted run (2026-12-09, ubuntu-26.04, systemd 259), all 12 passing;
+  # it skips everywhere else
+  "conformance/agent-runner = 300",  # 1.4x 205 s
 ]
 skip_reasons = [
   "^could not import '[A-Za-z0-9_.]+'",  # pytest.importorskip: an optional extra is not installed

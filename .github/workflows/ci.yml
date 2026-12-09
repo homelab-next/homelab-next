@@ -430,6 +430,103 @@ jobs:
           grep -q 'errors="0" failures="0" skipped="0" tests="1"' "$report" ||
             { echo "::error::the handler unit test did not run"; exit 1; }
 
+  # The controller's unit launcher (ADR-0051 implementation step 4), as root on a systemd 257 or
+  # later with polkit: the agent-runner suite strict against it, each run in its own unit as its
+  # profile's user, and every defective unit launcher (UNIT_MUTANTS: the per-run credential, the
+  # polkit rule, the sandbox, the agent user's standing access) caught by the check it names. It
+  # changes its host (accounts, units, a polkit rule), so it runs on GitHub's hosted runner only,
+  # never the self-hosted pool. Operator decision 7: on every change that touches the runner, a
+  # runtime provider or polkit; otherwise the decide step says so and the job passes with nothing
+  # run, so the check name stays stable for branch protection.
+  unit-launcher:
+    needs: precheck
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      GOWORK: "off"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the base commit
+      - name: decide whether the change touches the runner, a runtime provider or polkit
+        id: decide
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PUSH_BEFORE: ${{ github.event.before }}
+          # the runner (the controller's launcher and its render), a runtime provider, polkit, and
+          # what the suite and this job read; tests/conform/test_agent_runner_parts.py holds it
+          UNIT_LAUNCHER_PATHS: '^(orchestrator/internal/runner/|orchestrator/cmd/controller/|orchestrator/go\.(mod|sum)$|conformance/(fakes/(agent_runner|runner_)|suites/agent_runner\.py|protocols/agent_runner\.py|agent-runner/)|ansible/roles/agent_users/|examples/modules/[^/]+-agent-runtime/|modules/[^/]+/conformance/|schemas/runner/|tests/suite_policy\.py$|\.github/workflows/ci\.yml$)|polkit'
+        run: |
+          set -euo pipefail
+          base=$(python3 -m homelabnext.gitbase)
+          if git diff --name-only "$base" HEAD | grep -Eq "$UNIT_LAUNCHER_PATHS"; then
+            echo "affected=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "affected=false" >> "$GITHUB_OUTPUT"
+            echo "nothing the unit launcher reads changed: the suite is not run"
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: steps.decide.outputs.affected == 'true'
+        with:
+          go-version-file: orchestrator/go.mod
+          cache-dependency-path: orchestrator/go.sum
+      - uses: ./.github/actions/python-deps
+        if: steps.decide.outputs.affected == 'true'
+        with:
+          python-version: "3.13"
+          extras: test,ansible,core
+      - name: polkit, at and cron (the runner image has systemd 257 or later, not these)
+        if: steps.decide.outputs.affected == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends polkitd at cron
+          systemctl --version | head -1
+      - name: build the suite's driver of the controller's unit launcher
+        if: steps.decide.outputs.affected == 'true'
+        working-directory: orchestrator
+        run: |
+          go build -o "$RUNNER_TEMP/hnx-unitdriver" ./internal/runner/agent/unitdriver
+          sudo install -m 0755 "$RUNNER_TEMP/hnx-unitdriver" /usr/local/bin/hnx-unitdriver
+      # outside /home and /tmp, which a run's unit hides: the suite's bodies, probes and servers
+      - name: the host (agent_users) and the checkout outside /home
+        if: steps.decide.outputs.affected == 'true'
+        run: |
+          set -euo pipefail
+          sudo cp -a . /opt/hnx-src
+          sudo chmod -R a+rX /opt/hnx-src
+          sudo env "PATH=$PATH" ANSIBLE_ROLES_PATH="$PWD/ansible/roles" \
+            ansible-playbook -i localhost, -c local conformance/agent-runner/unit-host.yml
+      - name: the agent-runner suite against the unit launcher, every check and mutant; may not skip
+        if: steps.decide.outputs.affected == 'true'
+        env:
+          HNX_REQUIRE_TOOLS: systemctl
+          HNX_THROWAWAY_HOST: "1"
+          HNX_UNIT_DRIVER: /usr/local/bin/hnx-unitdriver
+          HNX_CONFORM_WORLD_DIR: /var/lib/hnx-conform-world
+          UNIT_TESTS: conformance/agent-runner/test_conformance_agent_runner_unit.py
+        # each variable by name: the runner's sudo ignores -E. The report is read back, so a skip
+        # fails this step whatever happened to the variables.
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/unit-launcher.xml"
+          cd /opt/hnx-src
+          sudo env "PATH=$PATH" "HOME=$HOME" \
+            "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" "HNX_THROWAWAY_HOST=$HNX_THROWAWAY_HOST" \
+            "HNX_UNIT_DRIVER=$HNX_UNIT_DRIVER" "HNX_CONFORM_WORLD_DIR=$HNX_CONFORM_WORLD_DIR" \
+            python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "$UNIT_TESTS"
+          grep -Eq 'errors="0" failures="0" skipped="0" tests="[1-9][0-9]*"' "$report" ||
+            { echo "::error::the unit launcher's suite did not run whole"; exit 1; }
+      - name: what the service manager and polkit said, when a check failed
+        if: failure() && steps.decide.outputs.affected == 'true'
+        run: sudo journalctl --no-pager -n 400 -u polkit -u 'hnx-agent-*' || true
+
   # The security-critical units (tools/coverage_floor.py UNITS, the one list): each keeps >= 80%
   # line coverage from its own tests (pytest-cov from the test extra).
   coverage:
