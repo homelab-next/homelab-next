@@ -1,0 +1,44 @@
+# Managed by homelabnext (role orchestration, service orchestrator); local changes are overwritten.
+# docs/orchestration-controller.md, "The controller's configuration". Relative paths are read from
+# this file's directory; every path below is absolute.
+db_path: "/T/var/orchestration/controller.db"
+http_addr: "127.0.0.1:8088"
+concurrency: 3
+lock_path: "/run/hnx-orchestrator/interlock.lock"
+interlock_wait_timeout_seconds: 0
+runner:
+  kind: exec
+  exec:
+    argv: ["/T/opt/hnx-orchestration/bin/hnx-session-dispatch", "--table", "/T/etc/orchestration/dispatch.json", "--table-owner", "0", "--tail-bytes", "16384"]
+    exit_classes: {75: "concurrency-limited"}
+  timeout_seconds: 900
+  job_timeout_seconds: 2400
+  stall_timeout_seconds: 300
+  max_turns: 40
+  run_dir_base: "/T/var/orchestration/runs"
+  env_allowlist: ["LANG"]
+backends:
+  local:
+    name: "engine-a"
+    home: "/T/etc/orchestration/homes/engine-a"
+    max_concurrent: 2
+    needs_interlock: true
+  additional:
+    - name: "engine-b"
+      home: "/T/etc/orchestration/homes/engine-b"
+      tags: ["fast"]
+      needs_interlock: false
+profiles_dir: "/T/etc/orchestration/profiles"
+lessons_disabled: true
+prompt_contracts: []
+api_max_unfinished_per_caller: 1000
+api_auth:
+  enabled: true
+  tokens_file: "/T/etc/orchestration/api-tokens.yaml"
+events:
+  forwarder_url: "https://events-01.example.internal/v1/events"
+  source: "svc:orchestrator"
+  # the check copy (tasks/check.yml): the credential exists only inside the running unit, whose
+  # ExecStartPre checks it; the role has just written its source
+  gateway_tag_prefix: "hnx/"
+scope: {"denied_roots": ["owner"], "findings_root": "", "shared_write": [], "reserved_names": []}

@@ -1,0 +1,439 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Role ``orchestration``: the runner chosen per profile (ADR-0051 decision 18, plan step 10).
+
+* a controller configured as before (the exec runner, with or without module job units) renders
+  the configuration it rendered before this setting existed, byte for byte (the golden files
+  were written from the template as it was).
+* ``orchestration_runner_kind: profile`` renders both runners: the declared job units' agents on
+  the exec runner behind the dispatcher, the listed agent profiles on the agent runner's unit
+  launcher; ``controller agent-units`` writes their templates, grants files and polkit rule; each
+  profile's gateway key is sealed on the host and appears in no file, log or diff; a second run
+  is ``changed=0``.
+* validation refuses a configuration that would leave a declared job unit's profile without its
+  dispatcher, naming the agents (the agent runner alone, a profile on both runners, the selection
+  without the dispatcher).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from rolerun import fake, run_cases, run_role
+from test_orchestration_role import (
+    GROUP,
+    JOB_UNITS,
+    ROLE,
+    SECRETS,
+    fake_binary,
+    registry,
+    tree_text,
+    vars_for,
+)
+
+from tests.conform.controller_rig import controller_binary
+
+__all__ = ["controller_binary"]  # the session fixture, imported for its test
+
+GOLDEN = Path(__file__).parent / "golden"
+GATEWAY_KEY = "-".join(["gw", "key", "x" * 10])
+EVENTS_TOKEN = "E" * 12 + "e" * 28
+PROFILE = (
+    "id: {key}-v1\nagent_key: {key}\ntoolsets: {{real: {key}, shadow: {key}}}\n"
+    "local_only: true\ndefault_task_description: A job.\n"
+)
+JOB_AGENTS = ["cti-hourly", "cti-hourly-b", "cti-publish", "voice-check"]
+ENV = {
+    **SECRETS,
+    "HNX_SECRET_ORCHESTRATION_GATEWAY_KEY": GATEWAY_KEY,
+    "HNX_SECRET_ORCHESTRATION_EVENTS_TOKEN": EVENTS_TOKEN,
+}
+
+
+def dispatch_vars(tmp: Path) -> dict:
+    """A controller with module job units behind the dispatcher, a gateway and events: the shape
+    of a deployed site."""
+    rules = tmp / "polkit-rules"
+    rules.mkdir(exist_ok=True)
+    systemctl = fake(tmp / "systemctl", "import sys\nsys.exit(0)\n")
+    reg = registry(tmp, **{"llm-gateway": ("gateway-01.example.internal", 4000, "https")})
+    return {
+        "orchestration_job_units": JOB_UNITS,
+        "orchestration_runner_dispatch": True,
+        "orchestration_polkit_rules_dir": str(rules),
+        "orchestration_job_logs_dir": str(tmp / "log" / "hnx-jobs"),
+        "orchestration_dispatch_systemctl": str(systemctl),
+        "orchestration_dispatch_table_owner_uid": os.getuid(),
+        "orchestration_dispatch_run_root": str(tmp / "var" / "hnx-dispatch"),
+        "orchestration_job_run_group": GROUP,
+        "hnx_registry_file": str(reg),
+        "orchestration_gateway_id": "llm-gateway",
+        "orchestration_backends": [
+            {"name": "engine-a", "role": "main-reasoner-a", "max_concurrent": 2, "needs_interlock": True},
+            {"name": "engine-b", "role": "main-reasoner-b", "tags": ["fast"]},
+        ],
+        "orchestration_concurrency": 3,
+        "orchestration_runner_timeout_seconds": 900,
+        "orchestration_runner_job_timeout_seconds": 2400,
+        "orchestration_runner_stall_timeout_seconds": 300,
+        "orchestration_runner_max_turns": 40,
+        "orchestration_runner_env_allowlist": ["LANG"],
+        "orchestration_events_forwarder_url": "https://events-01.example.internal/v1/events",
+    }  # fmt: skip
+
+
+def site_profiles(tmp: Path, keys: list[str]) -> None:
+    src = tmp / "profiles-src"
+    src.mkdir(exist_ok=True)
+    for key in keys:
+        (src / f"{key}.yaml").write_text(PROFILE.format(key=key))
+
+
+def normalised(tmp: Path, path: Path) -> str:
+    """A rendered file with the test's own directory, user and dispatch-table owner taken out."""
+    text = path.read_text().replace(str(tmp), "/T").replace(f'"{os.getuid()}"', '"0"')
+    return re.sub(r"(?m)^(User|Group)=.*$", r"\1=hnx-orchestrator", text)
+
+
+# ------------------------------------------------------- unchanged behaviour (the exec runner)
+@pytest.mark.parametrize("case", ["exec-smoke", "exec-dispatch"])
+def test_a_controller_configured_as_before_renders_the_same_configuration(tmp_path, case):
+    """The golden files are the template's output before ``orchestration_runner_kind`` existed
+    (the exec runner alone: the smoke session, and job units behind the dispatcher with a gateway
+    and events). Neither case sets a new variable, and each must still match byte for byte."""
+    binary = fake_binary(tmp_path)
+    kw = {}
+    if case == "exec-dispatch":
+        kw = dispatch_vars(tmp_path)
+        site_profiles(tmp_path, JOB_AGENTS)
+    v = vars_for(tmp_path, binary, **kw)
+    r = run_role(tmp_path, ROLE, "main", v, env=ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc = tmp_path / "etc" / "orchestration"
+    unit = tmp_path / "units" / "hnx-orchestrator.service"
+    for name, path in (
+        ("controller.yaml", etc / "controller.yaml"),
+        ("controller.check.yaml", etc / "controller.check.yaml"),
+        ("service", unit),
+    ):
+        golden = GOLDEN / f"orchestration.{case}.{name}"
+        got = normalised(tmp_path, path)
+        if os.environ.get("HNX_WRITE_GOLDEN") == "orchestration":
+            golden.write_text(got)
+        assert got == golden.read_text(), f"{name} differs from {golden.name}"
+
+
+# ------------------------------------------------------------- the runner chosen per profile
+#: each agent profile's own gateway key (never the key in the exec runner's homes)
+AGENT_KEYS = {"triage": "triage-key-" + "t" * 12, "collect": "collect-key-" + "c" * 12}
+BODY = ["/opt/hnx/agent-runtime/venv/bin/python", "-I", "/opt/hnx/agent-runtime/tree/body.py"]
+
+#: A controller stand-in. ``check`` accepts a configuration that exists. ``agent-units`` writes,
+#: under --out, one template and one grants file per profile of runner.profiles.agent and the
+#: polkit rule that names them, as the real render lays them out; --check exits 1 on a difference.
+FAKE_CONTROLLER = r"""
+import json, os, sys, yaml
+LOG = %(log)r
+args = sys.argv[1:]
+open(LOG, "a").write(" ".join(args) + "\n")
+if args[:1] == ["check"] and os.path.isfile(args[2]):
+    sys.exit(0)
+if args[:1] != ["agent-units"]:
+    sys.exit(1)
+cfg = yaml.safe_load(open(args[args.index("--config") + 1]))
+out = args[args.index("--out") + 1]
+runner = cfg["runner"]
+agent, unit = runner["agent"], runner["agent"]["unit"]
+keys = runner["profiles"]["agent"]
+files = {"etc/polkit-1/rules.d/50-hnx-agent-runs.rules": "// profiles: " + " ".join(keys) + "\n"}
+for k in keys:
+    files["etc/systemd/system/hnx-agent-%%s@.service" %% k] = (
+        "[Service]\nUser=hnx-agent-%%s\nExecStart=%%s\n" %% (k, " ".join(agent["body"])))
+    files[os.path.join(unit["config_root"].lstrip("/"), k, "grants.json")] = json.dumps({"profile": k})
+drift = [p for p, text in sorted(files.items())
+         if not os.path.isfile(os.path.join(out, p)) or open(os.path.join(out, p)).read() != text]
+if "--check" in args:
+    sys.exit(1 if drift else 0)
+for p, text in files.items():
+    os.makedirs(os.path.dirname(os.path.join(out, p)), exist_ok=True)
+    open(os.path.join(out, p), "w").write(text)
+"""
+
+#: systemd-creds, enough of it: ``encrypt`` reads the secret on standard input and writes a sealed
+#: form that differs every time and never holds the secret's bytes; ``decrypt`` opens it.
+FAKE_CREDS = r"""
+import os, sys
+LOG = %(log)r
+args = sys.argv[1:]
+open(LOG, "a").write(" ".join(args) + "\n")
+name = [a for a in args if a.startswith("--name=")][0]
+if args[0] == "encrypt" and "--with-key=host" in args and args[-2:] == ["-", "-"]:
+    secret = sys.stdin.buffer.read()
+    print("sealed %%s %%s %%s" %% (name, os.urandom(8).hex(), secret[::-1].hex()))
+    sys.exit(0)
+if args[0] == "decrypt" and args[-1] == "-":
+    kind, sealed_name, _, body = open(args[-2]).read().split()
+    if kind != "sealed" or sealed_name != name:
+        sys.exit(1)
+    sys.stdout.write(bytes.fromhex(body)[::-1].decode())
+    sys.exit(0)
+sys.exit(2)
+"""
+
+
+def key_ref(key: str) -> str:
+    """The reference of an agent profile's own gateway key."""
+    return "secret:orchestration/agents/name-gateway-key".replace("name", key)
+
+
+def agent_env(keys: dict | None = None) -> dict:
+    keys = AGENT_KEYS if keys is None else keys
+    return {
+        **ENV,
+        **{f"HNX_SECRET_ORCHESTRATION_AGENTS_{k.upper()}_GATEWAY_KEY": v for k, v in keys.items()},
+    }
+
+
+def profile_vars(tmp: Path, binary: Path | None = None, **kw) -> dict:
+    """A site whose job units stay on the exec runner and whose two agent profiles, triage and
+    collect, run on the agent runner."""
+    if binary is None:
+        binary = Path(fake(tmp / "controller-src", FAKE_CONTROLLER % {"log": str(tmp / "ctl.log")}))
+    creds = fake(tmp / "systemd-creds", FAKE_CREDS % {"log": str(tmp / "creds.log")})
+    site_profiles(tmp, [*JOB_AGENTS, *AGENT_KEYS])
+    over = {
+        **dispatch_vars(tmp),
+        "orchestration_runner_kind": "profile",
+        "orchestration_agent_profiles": [{"key": k, "gateway_key": key_ref(k)} for k in AGENT_KEYS],
+        "orchestration_agent_body": BODY,
+        "orchestration_agent_exit_classes": {"75": "concurrency-limited", "69": "backend-fault"},
+        "orchestration_agent_output_root": str(tmp / "var" / "hnx-agent"),
+        "orchestration_agent_config_root": str(tmp / "etc" / "hnx-agent"),
+        "orchestration_agent_credstore": str(tmp / "etc" / "credstore.encrypted"),
+        "orchestration_agent_units_root": str(tmp / "out"),
+        "orchestration_agent_systemd_creds": creds,
+        **kw,
+    }
+    return vars_for(tmp, binary, **over)
+
+
+def recap(stdout: str) -> str:
+    return next(line for line in stdout.splitlines() if "changed=" in line and "ok=" in line)
+
+
+def opened(tmp: Path, key: str) -> str:
+    """The key a profile's sealed file holds, read as the stand-in systemd-creds seals it."""
+    path = tmp / "etc" / "credstore.encrypted" / f"hnx-agent-{key}.gateway-key"
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    return bytes.fromhex(path.read_text().split()[3])[::-1].decode()
+
+
+def test_the_selection_renders_both_runners_seals_each_key_and_a_second_run_changes_nothing(
+    tmp_path,
+):
+    v = profile_vars(tmp_path)
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env(), verbose=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc, var = tmp_path / "etc" / "orchestration", tmp_path / "var" / "orchestration"
+    cfg = yaml.safe_load((etc / "controller.yaml").read_text())
+    runner = cfg["runner"]
+    # the job units' agents on the exec runner, the agent profiles on the agent runner, no default
+    assert runner["kind"] == "profile"
+    assert runner["profiles"] == {"exec": JOB_AGENTS, "agent": ["triage", "collect"]}
+    # the exec runner is the dispatcher, as it is alone
+    assert runner["exec"]["argv"][0].endswith("/bin/hnx-session-dispatch")
+    assert runner["exec"]["exit_classes"] == {75: "concurrency-limited"}
+    assert runner["agent"] == {
+        "launcher": "unit",
+        "body": BODY,
+        "exit_classes": {69: "backend-fault", 75: "concurrency-limited"},
+        "gateway_url": "https://gateway-01.example.internal" + ":4000",
+        "model_roles": {"engine-a": "main-reasoner-a", "engine-b": "main-reasoner-b"},
+        "unit": {
+            "controller_user": v["orchestration_user"],
+            "input_root": str(var / "agent-runs"),
+            "output_root": str(tmp_path / "var" / "hnx-agent"),
+            "config_root": str(tmp_path / "etc" / "hnx-agent"),
+            "credstore": str(tmp_path / "etc" / "credstore.encrypted"),
+            "memory_max": "4G",
+            "tasks_max": 512,
+            "cpu_quota": "200%",
+        },
+    }
+    # a backend's home stays the exec runner's; the limits are both runners'
+    assert cfg["backends"]["local"]["home"] == str(etc / "homes" / "engine-a")
+    assert runner["timeout_seconds"] == 900 and cfg["concurrency"] == 3
+    # the launcher's input root is the controller's alone, and not the exec runner's runs/
+    assert oct((var / "agent-runs").stat().st_mode & 0o777) == "0o700"
+    assert runner["run_dir_base"] == str(var / "runs")
+    # the unit: the controller writes under the output root and may set a run directory setgid
+    unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    assert f"ReadWritePaths={tmp_path}/var/hnx-agent\n" in unit
+    assert "\nRestrictSUIDSGID=yes" not in unit
+    # controller agent-units rendered the agent runner's profiles, and none of the job units'
+    out = tmp_path / "out"
+    units = sorted(p.name for p in (out / "etc" / "systemd" / "system").iterdir())
+    assert units == ["hnx-agent-collect@.service", "hnx-agent-triage@.service"]
+    # (the grants files go under the units root at the configuration root's own path)
+    grants = out / str(tmp_path / "etc" / "hnx-agent").lstrip("/")
+    assert sorted(p.name for p in grants.iterdir()) == ["collect", "triage"]
+    rule = (out / "etc" / "polkit-1" / "rules.d" / "50-hnx-agent-runs.rules").read_text()
+    assert rule == "// profiles: triage collect\n"
+    check_yaml = str(etc / "controller.check.yaml")
+    calls = (tmp_path / "ctl.log").read_text().splitlines()
+    render = f"agent-units --config {check_yaml} --out {out}"
+    # asked, rendered, and only then checked
+    assert calls == [f"{render} --check", render, f"check --config {check_yaml}"]
+    # each key is sealed with the host's key under the name the template loads, and is nowhere else
+    for key, secret in AGENT_KEYS.items():
+        assert opened(tmp_path, key) == secret
+    seals = (tmp_path / "creds.log").read_text().splitlines()
+    assert seals == ["encrypt --with-key=host --name=gateway-key - -"] * 2
+    for secret in AGENT_KEYS.values():
+        assert secret not in tree_text(tmp_path) and secret not in r.stdout + r.stderr
+    assert oct((tmp_path / "etc" / "credstore.encrypted").stat().st_mode & 0o777) == "0o700"
+
+    # a second run: nothing changes, nothing is sealed again, nothing is rendered again
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env(), verbose=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "changed=0" in recap(r.stdout), recap(r.stdout)
+    seals = (tmp_path / "creds.log").read_text().splitlines()[2:]
+    assert sorted(seals) == sorted(
+        f"decrypt --name=gateway-key {tmp_path}/etc/credstore.encrypted/hnx-agent-{k}.gateway-key -"
+        for k in AGENT_KEYS
+    )
+    assert (tmp_path / "ctl.log").read_text().splitlines()[3:] == [
+        f"{render} --check",
+        f"check --config {check_yaml}",
+    ]
+    for secret in AGENT_KEYS.values():
+        assert secret not in r.stdout + r.stderr
+
+    # a rotated key is sealed again, and only that profile's
+    before = {k: (tmp_path / "etc" / "credstore.encrypted" / f"hnx-agent-{k}.gateway-key").read_text() for k in AGENT_KEYS}  # fmt: skip
+    rotated = {**AGENT_KEYS, "triage": "triage-key-" + "r" * 12}
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env(rotated))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "changed=1" in recap(r.stdout), recap(r.stdout)
+    assert opened(tmp_path, "triage") == rotated["triage"]
+    after = (tmp_path / "etc" / "credstore.encrypted" / "hnx-agent-collect.gateway-key").read_text()
+    assert after == before["collect"]
+    assert rotated["triage"] not in tree_text(tmp_path) and rotated["triage"] not in r.stdout
+
+
+def test_an_agent_profile_whose_key_is_unset_or_malformed_is_refused_before_a_file_is_written(
+    tmp_path,
+):
+    v = profile_vars(tmp_path)
+    env = {k: val for k, val in agent_env().items() if "TRIAGE" not in k}
+    r = run_role(tmp_path, ROLE, "main", v, env=env)
+    assert r.returncode != 0
+    assert "orchestration/agents/triage-gateway-key" in r.stdout + r.stderr
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env({**AGENT_KEYS, "collect": "short"}))
+    assert r.returncode != 0 and "'collect': False" in r.stdout + r.stderr
+    assert "short" not in r.stdout.replace("shortly", "")
+    assert not (tmp_path / "etc" / "orchestration").exists()
+    assert not (tmp_path / "etc" / "credstore.encrypted").exists()
+    assert not (tmp_path / "creds.log").exists() and not (tmp_path / "out").exists()
+
+
+def test_validation_refuses_what_would_leave_a_job_units_profile_without_its_dispatcher(tmp_path):
+    """LL-700's control: no setting takes the dispatcher from a declared job unit's agent. The
+    agent runner alone is refused naming those agents; so is a profile on both runners; and the
+    selection is refused unless the exec runner's command is the dispatcher."""
+    v = profile_vars(tmp_path)
+    ref = key_ref
+    one = [{"key": "triage", "gateway_key": ref("triage")}]
+    cases = [
+        {},  # the control: the selection as profile_vars builds it
+        {"orchestration_runner_kind": "exec", "orchestration_agent_profiles": []},  # as before
+        # the agent runner alone, job units declared: every one of their agents is named
+        {"orchestration_runner_kind": "agent"},
+        # a job unit's agent also listed as an agent profile: named
+        {"orchestration_agent_profiles": [*one, {"key": "cti-publish", "gateway_key": ref("x")}]},
+        # the selection without the dispatcher, without job units, without the gateway
+        {"orchestration_runner_dispatch": False},
+        {"orchestration_job_units": [], "orchestration_runner_dispatch": False},
+        {"orchestration_gateway_id": "", "orchestration_backends": [{"name": "exec"}]},
+        # the agent runner alone with no job units: not offered by this role
+        {"orchestration_runner_kind": "agent", "orchestration_job_units": [],
+         "orchestration_runner_dispatch": False},
+        # agent profiles under the exec runner alone would never run
+        {"orchestration_runner_kind": "exec"},
+        {"orchestration_agent_profiles": []},
+        {"orchestration_agent_profiles": [{"key": "Triage", "gateway_key": ref("triage")}]},
+        {"orchestration_agent_profiles": [{"key": "t" * 23, "gateway_key": ref("triage")}]},
+        {"orchestration_agent_profiles": [*one, {"key": "triage", "gateway_key": ref("b")}]},
+        {"orchestration_agent_profiles": [*one, {"key": "collect", "gateway_key": ref("triage")}]},
+        {"orchestration_agent_profiles": [{"key": "triage", "gateway_key": "plain"}]},
+        {"orchestration_agent_profiles": [{"key": "triage", "gateway_key": "secret:orchestration/gateway-key"}]},
+        {"orchestration_agent_profiles": [{"key": "triage", "gateway_key": "secret:orchestration/admin-token"}]},
+        {"orchestration_agent_profiles": [{"key": "triage", "gateway_key": ref("triage"), "user": "root"}]},
+        {"orchestration_agent_profiles": [{"key": "hnx-health", "gateway_key": ref("triage")}]},
+        {"orchestration_agent_body": []},
+        {"orchestration_agent_body": ["python3", "body.py"]},
+        {"orchestration_agent_body": ["/mnt/c/runtime/python", "body.py"]},
+        {"orchestration_agent_exit_classes": {"75": "timeout-ceiling"}},
+        {"orchestration_agent_exit_classes": {"0": "turn-failed"}},
+        {"orchestration_agent_output_root": "/var"},
+        {"orchestration_agent_credstore": v["orchestration_agent_config_root"]},
+        {"orchestration_agent_units_root": "relative"},
+        {"orchestration_agent_cpu_quota": "2"},
+        {"orchestration_agent_memory_max": "lots"},
+    ]  # fmt: skip
+    got = run_cases(tmp_path, ROLE, "validate", v, cases, parallel=True)
+    assert [failed for failed, _ in got] == [False, False] + [True] * (len(cases) - 2), got
+    alone, both = got[2][1], got[3][1]
+    assert "orchestration_runner_kind: agent would leave" in alone
+    assert "cti-hourly, cti-hourly-b, cti-publish, voice-check" in alone
+    assert "a profile has one runner" in both and "cti-publish" in both
+    assert "triage" not in both.split("orchestration_agent_profiles:")[1]
+    for i in (4, 5, 6):
+        assert "orchestration_runner_dispatch: true" in got[i][1], got[i]
+    assert "the agent runner alone is not offered" in got[7][1]
+    assert "under exec\n" in got[8][1] or "under exec" in got[8][1]
+
+
+def test_the_real_controller_accepts_the_rendered_selection_and_refuses_a_profile_with_no_runner(
+    tmp_path, controller_binary
+):
+    """The role's rendering is read by the repository's own controller. Its ``check`` finds no
+    problem in the configuration (on a host whose service manager is older than the unit launcher
+    needs, or with no system bus, that one host finding is all it reports). With a profile file
+    the site placed on neither runner, it names the profile (the role writes controller.yaml only
+    once that check accepts the set)."""
+    v = profile_vars(
+        tmp_path,
+        orchestration_bind="127.0.0" + ".1",
+        ansible_host="127.0.0" + ".1",
+        # no interlock: its lock directory is the running unit's (RuntimeDirectory=)
+        orchestration_backends=[{"name": "engine-a", "role": "main-reasoner-a"}],
+    )
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env())
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc = tmp_path / "etc" / "orchestration"
+    # the grants files and the keys are the stand-in's: the real check reads the configuration,
+    # the profiles and the selection
+    done = subprocess.run(
+        [str(controller_binary), "check", "--config", str(etc / "controller.check.yaml")],
+        capture_output=True, text=True, timeout=120, check=False,
+    )  # fmt: skip
+    assert done.returncode in (0, 1), done.stdout + done.stderr
+    if done.returncode == 1:  # one line per problem on standard output: the host's alone
+        problems = [line for line in done.stdout.splitlines() if line.strip()]
+        assert problems and all(p.startswith("runner.agent.launcher unit:") for p in problems), (
+            done.stdout + done.stderr
+        )
+    # a profile nobody placed
+    site_profiles(tmp_path, ["stray"])
+    (etc / "profiles" / "stray.yaml").write_text(PROFILE.format(key="stray"))
+    done = subprocess.run(
+        [str(controller_binary), "check", "--config", str(etc / "controller.check.yaml")],
+        capture_output=True, text=True, timeout=120, check=False,
+    )  # fmt: skip
+    assert done.returncode == 1 and "stray" in done.stdout + done.stderr
+    assert "no runner" in done.stdout + done.stderr, done.stdout + done.stderr

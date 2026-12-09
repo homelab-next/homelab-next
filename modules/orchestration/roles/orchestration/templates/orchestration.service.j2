@@ -45,6 +45,11 @@ ReadWritePaths={{ orchestration_data_root }}
 # the module job units' run files (README "The run file"): the controller writes them, each job reads its own
 ReadWritePaths={{ orchestration_dispatch_service_run_dir }}
 {% endif %}
+{% if orchestration_runner_kind == 'profile' %}
+# the agent runner's unit launcher: the controller makes each run's output directory under its
+# profile's root (root's, the profile's group, which the controller's user is in)
+ReadWritePaths={{ orchestration_agent_output_root }}
+{% endif %}
 TasksMax={{ orchestration_tasks_max | int }}
 MemoryMax={{ orchestration_memory_max }}
 NoNewPrivileges=yes
@@ -61,7 +66,12 @@ ProtectHostname=yes
 ProtectProc=invisible
 RestrictNamespaces=yes
 RestrictRealtime=yes
+{% if orchestration_runner_kind == 'profile' %}
+# no RestrictSUIDSGID: the controller sets each run's output directory setgid (2770), so what
+# the run's user writes there stays in the profile's group (ADR-0051 decision 8)
+{% else %}
 RestrictSUIDSGID=yes
+{% endif %}
 LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service

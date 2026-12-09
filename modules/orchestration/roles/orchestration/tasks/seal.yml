@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+# One agent profile's gateway key, sealed with the host's key (systemd-creds encrypt
+# --with-key=host) under the name the unit template loads (LoadCredentialEncrypted=gateway-key:...).
+# The key goes to systemd-creds on standard input and comes back only as ciphertext; it is in no
+# command line, no file but the sealed one, and no log or diff (no_log). A sealed file's bytes
+# differ every time, so the role opens the one on the host and seals again only when the key
+# differs: a converged host is not rewritten.
+- name: Look for the profile's sealed key
+  ansible.builtin.stat:
+    path: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_credential_name }}"
+  register: orchestration_sealed_stat
+
+- name: Open the sealed key on the host
+  ansible.builtin.command:
+    argv:
+      - "{{ orchestration_agent_systemd_creds }}"
+      - decrypt
+      - "--name={{ orchestration_agent_credential_name }}"
+      - "{{ orchestration_sealed_stat.stat.path }}"
+      - "-"
+  register: orchestration_sealed_now
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when: orchestration_sealed_stat.stat.exists and not ansible_check_mode
+
+- name: Seal the profile's key
+  ansible.builtin.command:
+    argv:
+      - "{{ orchestration_agent_systemd_creds }}"
+      - encrypt
+      - --with-key=host
+      - "--name={{ orchestration_agent_credential_name }}"
+      - "-"
+      - "-"
+    stdin: "{{ lookup('hnx_secret', orchestration_agent_profile.gateway_key) }}"
+    stdin_add_newline: false
+  register: orchestration_sealed_new
+  changed_when: false
+  no_log: true
+  when: >-
+    not ansible_check_mode
+    and not (orchestration_sealed_stat.stat.exists
+             and orchestration_sealed_now.rc | default(1) == 0
+             and orchestration_sealed_now.stdout | default('') == lookup('hnx_secret', orchestration_agent_profile.gateway_key))
+
+- name: Refuse an empty sealing
+  ansible.builtin.assert:
+    that: orchestration_sealed_new.stdout | default('') | trim | length > 0
+    fail_msg: >-
+      orchestration: {{ orchestration_agent_systemd_creds }} encrypt returned nothing for profile
+      {{ orchestration_agent_profile.key }}
+  when: orchestration_sealed_new is not skipped
+
+- name: Write the profile's sealed key (root's alone; systemd opens it for the run's unit)
+  ansible.builtin.copy:
+    dest: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_credential_name }}"
+    content: "{{ orchestration_sealed_new.stdout | trim }}\n"
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0600"
+  no_log: true
+  diff: false
+  when: orchestration_sealed_new is not skipped
+
+- name: Hold the sealed key to its owner and mode
+  ansible.builtin.file:
+    path: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_credential_name }}"
+    state: file
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0600"
+  when: not ansible_check_mode

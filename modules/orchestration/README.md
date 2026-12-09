@@ -49,6 +49,8 @@ which is a new pin, never a silent change.
 | `/etc/hnx/orchestration/events.token` | the events forwarder's bearer token (only with a forwarder); the unit's `LoadCredential=` reads it as root and the controller reads the copy under `/run/credentials/<unit>/` at start | root, 0600 |
 | `/var/lib/hnx-modules/orchestration/` | the data root: `controller.db`, `runs/`, `usage/`, `export/` | service user, 0750 / 0700 |
 | `/etc/systemd/system/hnx-<instance>.service` | the unit | root, 0644 |
+| `/etc/credstore.encrypted/hnx-agent-<key>.gateway-key` | with `orchestration_runner_kind: profile`: each agent profile's gateway key, sealed with the host's key | root, 0600 |
+| `/etc/systemd/system/hnx-agent-<key>@.service`, `/etc/hnx-agent/<key>/grants.json`, `/etc/polkit-1/rules.d/50-hnx-agent-runs.rules` | with `orchestration_runner_kind: profile`: what `controller agent-units` renders for the agent profiles | root, 0644; root:`hnx-agent-<key>`, 0640; root, 0644 |
 
 A changed binary, unit, configuration, home, catalog or events token **restarts** the controller
 (it cancels its own running sessions on SIGTERM); a changed token file is **SIGHUP** (`systemctl
@@ -76,6 +78,7 @@ control host). Everything else has a default; the ones that size the service:
 | `orchestration_tasks_max`, `orchestration_memory_max` | the unit's bounds over the controller **and every session together** |
 | `orchestration_runner_argv` (+ `_usage_args`, `_toolsets_args`, `_exit_classes`, `_env_allowlist`) | the exec runner's command; **the default is the smoke session**, a real agent's command is the site's |
 | `orchestration_runner_dispatch`, `orchestration_job_units` | the exec runner's command is the dispatcher, which runs each agent's session as its module's job unit ("Module job units" below) |
+| `orchestration_runner_kind`, `orchestration_agent_profiles`, `orchestration_agent_body` | `profile`: one controller runs the job units on the exec runner and the listed agent profiles on the agent runner's unit launcher ("Agent profiles" below) |
 
 ## Module job units: a job that runs as its module's own unit
 
@@ -230,6 +233,86 @@ those two would still share units: do not declare one set in two services.
 `orchestration_job_run_group`, `orchestration_dispatch_systemctl` and
 `orchestration_dispatch_table_owner_uid` (0) exist for tests.
 
+## Agent profiles: the runner chosen per profile
+
+`orchestration_runner_kind: profile` makes one controller run both runners (ADR-0051 decision
+18): the module job units' agents stay on the exec runner behind the dispatcher, exactly as
+above, and the profiles listed in `orchestration_agent_profiles` run on the agent runner's unit
+launcher, each attempt its own systemd unit `hnx-agent-<key>@<run id>.service` as its own user
+`hnx-agent-<key>`. There is one queue and one admission count: `orchestration_concurrency` and
+each backend's `max_concurrent` and interlock see a job, never which runner runs it. The default,
+`orchestration_runner_kind: exec`, renders what it always did, byte for byte
+(`tests/roles/test_orchestration_runner_kinds.py` holds the configuration and the unit to golden
+files written before this setting existed).
+
+```yaml
+orchestration_runner_kind: profile
+orchestration_runner_dispatch: true          # required: the exec runner's command is the dispatcher
+orchestration_job_units:                     # these agents stay on the exec runner
+  - {name: intel, jobs: {intel-refresh: refresh}}
+orchestration_agent_profiles:                # these run on the agent runner
+  - {key: triage-analyst, gateway_key: "secret:orchestration/agents/triage-analyst-gateway-key"}
+orchestration_agent_body:                    # the agent-runtime provider's body (its own role installs it)
+  - /opt/hnx/agent-runtime/venv/bin/python
+  - -I
+  - /opt/hnx/agent-runtime/tree/runner_body.py
+orchestration_gateway_id: llm-gateway        # required: each backend's role is an agent session's model role
+```
+
+What the role does with it, in order:
+
+1. **Validates.** The selection needs the dispatcher, one or more job units and the gateway. An
+   agent profile's key is a slug of at most 22 characters, listed once, and never a job unit's
+   agent: a profile has one runner. Each profile names its own gateway key reference. No setting
+   takes the dispatcher from a declared job unit's agent: `orchestration_runner_kind: agent` (the
+   agent runner alone) is refused, naming every agent the job units declare, because a run unit
+   is an unprivileged agent user that can start no module's unit and all of their jobs would
+   stop.
+2. **Renders `runner.kind: profile`**: `runner.profiles.exec` is the agent keys of
+   `orchestration_job_units` (derived, never a second list), `runner.profiles.agent` the agent
+   profiles, and no default, so a profile file that is on neither is refused by `controller
+   check` before `controller.yaml` is written. `runner.agent.model_roles` is each backend's
+   `role`; a backend's `home` stays the exec runner's.
+3. **Creates the agent users** with the [`agent_users`](../../ansible/roles/agent_users/README.md)
+   role (one user, group and output root per agent profile; the controller's user joins each
+   group), when `orchestration_manage_accounts` is true. Its own settings (`agent_users_prune`,
+   `agent_users_output_size`, ...) are read from the play as usual.
+4. **Seals each profile's gateway key on the host**: `systemd-creds encrypt --with-key=host
+   --name=gateway-key`, the key on standard input, the result
+   `<credstore>/hnx-agent-<key>.gateway-key` (root's, 0600), which the profile's unit template
+   loads with `LoadCredentialEncrypted=`. The key is in no command line, no other file, no log
+   and no diff. A sealed file differs every time it is made, so the role opens the one on the
+   host and seals again only when the key differs.
+5. **Runs `controller agent-units`** on the configuration it is about to check: each agent
+   profile's unit template and grants file, and the one polkit rule
+   (`50-hnx-agent-runs.rules`) that lets the controller's user start and stop those profiles'
+   run units and nothing else. It asks first (`--check`) and writes only on a difference. A job
+   unit's agent gets no template, no grants file, no user and no name in that rule.
+6. **Checks, then writes** `controller.yaml` and the unit, as always. Under this kind the unit
+   may write under the agent output root and does not set `RestrictSUIDSGID=` (the controller
+   makes each run's output directory setgid, so what the run writes stays in the profile's
+   group).
+
+| Setting | Meaning |
+|---|---|
+| `orchestration_runner_kind` | `exec` (default) or `profile` |
+| `orchestration_agent_profiles` | `[{key, gateway_key}]`: the agent runner's profiles and each one's own gateway key reference |
+| `orchestration_agent_body` | the runner body's command: an absolute program and its arguments (the runtime's interpreter and the body's path in its tree) |
+| `orchestration_agent_exit_classes` | a body's exit status to `backend-fault`, `concurrency-limited` or `turn-failed` (the provider's manifest names them) |
+| `orchestration_agent_memory_max`, `_tasks_max`, `_cpu_quota` | each run unit's bounds (4G, 512, 200%) |
+| `orchestration_agent_resolver_addresses` | addresses a run unit may reach besides the gateway's and its granted servers' (the site's resolvers) |
+| `orchestration_agent_output_root`, `_config_root`, `_credstore` | where the output roots, the grants files and the sealed keys are |
+
+Limits, stated: the host needs systemd 257 or later (`controller check` refuses an older one);
+the gateway's host name must resolve on the host at the render (`IPAddressAllow=` is rendered
+from addresses, and an unresolved name fails closed); the unit template, grants file and sealed
+key of a profile that is no longer listed are left on the host (the polkit rule no longer names
+it, so the controller cannot start it; its user goes only with `agent_users_prune`); the gateway's
+telemetry reader key (`gateway_usage_key_file`) is not set, so a session's own usage claims are
+not corroborated against the gateway's records; and the exec runner's sessions (the dispatcher)
+still run as the controller's user, which is in every agent group, which is why the exec
+runner's command must be the dispatcher under this kind.
+
 ## Sizing a job: min_context and exclusive
 
 A profile sizes its job with `backend_affinity`: `min_context` (a backend is eligible only when
@@ -367,8 +450,9 @@ store needs its backup restored first.
   reading files its user can read**: `controller.db`, other runs' directories, the runner homes (the
   gateway key) and the credential file under `/run/credentials/<unit>/`. `ProtectProc=invisible` is
   not a boundary between them (it hides other users' processes, and sessions share the controller's
-  uid), so it is no longer claimed. A real boundary needs the sessions under another uid (the agent
-  runtime's unit launcher, not built).
+  uid), so it is no longer claimed. A real boundary needs the sessions under another uid: the agent
+  runner's unit launcher, which `orchestration_runner_kind: profile` gives the listed agent profiles
+  ("Agent profiles" above); the exec runner's sessions are as described here.
 * **jsonl is export only.** The neutral copy leaves; the way back is the database copy. Importing
   jsonl into a controller is not built.
 * `deadline` is not claimed: the job API takes no per-run deadline (the runner's job timeout is one

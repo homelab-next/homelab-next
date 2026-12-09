@@ -322,3 +322,17 @@ orchestration_job_group_prefix: "hnx-{{ orchestration_logical_id }}_"
 # this service's run directories: <run root>/<service>/<set>
 orchestration_dispatch_service_run_dir: "{{ orchestration_dispatch_run_root }}/{{ orchestration_logical_id }}"
 orchestration_polkit_rule_prefix: "49-hnx-{{ orchestration_logical_id }}-"
+# The runner chosen per profile (ADR-0051 decision 18). The exec runner's profiles are exactly the
+# agent keys the job units declare: derived, never a second list a site could let drift.
+orchestration_exec_profile_keys: >-
+  {{ orchestration_job_units | map(attribute='jobs') | map('dict2items') | flatten
+     | map(attribute='key') | map('string') | unique | sort | list }}
+orchestration_agent_profile_keys: "{{ orchestration_agent_profiles | map(attribute='key') | map('string') | list }}"
+# a profile's user is hnx-agent-<key>, and a user name is at most 32 characters
+orchestration_agent_key_slug_pattern: '^(?=.{1,22}\Z)[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
+orchestration_agent_exit_class_names: [backend-fault, concurrency-limited, turn-failed]
+# each run's inputs (the spec, the prompt, the run tokens), the controller's alone. Not runs/: the
+# unit launcher clears every entry of its input root when the controller starts
+orchestration_agent_input_root: "{{ orchestration_data_root }}/agent-runs"
+# the credential's name inside the sealed file: what the unit template's LoadCredentialEncrypted= loads
+orchestration_agent_credential_name: gateway-key

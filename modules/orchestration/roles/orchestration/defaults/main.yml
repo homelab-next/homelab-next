@@ -110,6 +110,46 @@ orchestration_dispatch_table_owner_uid: 0
 # the most of a run's log the dispatcher returns as the answer (the end of it)
 orchestration_dispatch_tail_bytes: 16384
 
+# --- the runner chosen per profile (ADR-0051 decision 18; README "Agent profiles") --------------
+# exec (the default): the exec runner alone, as above; nothing else in this block is read.
+# profile: one controller runs both runners, with one queue and one admission count. Every agent
+#   key the job units declare (orchestration_job_units) stays on the exec runner, behind the
+#   dispatcher (orchestration_runner_dispatch must be on). Every profile listed in
+#   orchestration_agent_profiles runs on the agent runner's unit launcher: its own systemd unit, as
+#   its own user hnx-agent-<key>. A profile file that is in neither is refused by the controller's
+#   check, before the configuration is written.
+# The agent runner alone (agent) is not offered: with job units declared it would leave their
+# agents without the dispatcher, and validation refuses it naming them.
+orchestration_runner_kind: exec
+# The agent runner's profiles: [{key, gateway_key}]. key is the profile's agent_key, a slug of at
+# most 22 characters (the user hnx-agent-<key>). gateway_key is the secret: reference of that
+# profile's own gateway key: the role seals it on the host (systemd-creds encrypt --with-key=host)
+# as <credstore>/hnx-agent-<key>.gateway-key, and it reaches no other file, log or diff.
+orchestration_agent_profiles: []
+# The runner body each run unit starts (the agent-runtime provider's, installed by its own role):
+# an absolute interpreter or program and its arguments, e.g. the runtime's interpreter, -I, and the
+# body's path in the runtime's tree. Required with orchestration_runner_kind: profile.
+orchestration_agent_body: []
+# a body's non-zero exit status -> backend-fault, concurrency-limited or turn-failed (the
+# provider's manifest names them); an unmapped status is internal
+orchestration_agent_exit_classes: {}
+# each profile's output root <root>/<key>/ (root's, group hnx-agent-<key>, 2770: role agent_users),
+# its grants file <root>/<key>/grants.json, and its sealed gateway key
+orchestration_agent_output_root: /var/lib/hnx-agent
+orchestration_agent_config_root: /etc/hnx-agent
+orchestration_agent_credstore: /etc/credstore.encrypted
+# each run unit's bounds (an OOM kill under the memory bound is resource-limit)
+orchestration_agent_memory_max: 4G
+orchestration_agent_tasks_max: 512
+orchestration_agent_cpu_quota: "200%"
+# addresses a run unit may reach besides the gateway's and its granted servers', when the body
+# resolves names itself (the site's resolvers); empty: none
+orchestration_agent_resolver_addresses: []
+# where `controller agent-units` writes (as under /: etc/systemd/system, etc/polkit-1/rules.d and
+# the configuration root); / on a host
+orchestration_agent_units_root: /
+orchestration_agent_systemd_creds: /usr/bin/systemd-creds
+
 # --- profiles, scope, grants ----------------------------------------------------------------------
 # the shared tree's zones: every key present, even when empty
 orchestration_scope:

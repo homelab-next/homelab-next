@@ -18,6 +18,10 @@
 - name: Install the dispatcher and the module job units' table, directories, logs and polkit rules
   ansible.builtin.include_tasks: dispatch.yml
 
+- name: Create the agent users, seal their gateway keys and render their units (the runner chosen per profile)
+  ansible.builtin.include_tasks: agents.yml
+  when: orchestration_runner_kind == 'profile'
+
 - name: Have the controller check what was rendered
   ansible.builtin.include_tasks: check.yml
 

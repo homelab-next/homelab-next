@@ -194,6 +194,61 @@ argument_specs:
         type: int
         description: The most of a run's log the dispatcher returns as the answer.
         default: 16384
+      orchestration_runner_kind:
+        type: str
+        description: 'exec (the exec runner alone) or profile (ADR-0051 decision 18: one controller runs both runners; the job units'' agents stay on the exec runner behind the dispatcher, and orchestration_agent_profiles run on the agent runner''s unit launcher). The agent runner alone is refused: with job units declared it would leave their agents without the dispatcher.'
+        default: exec
+      orchestration_agent_profiles:
+        type: list
+        elements: dict
+        description: 'The agent runner''s profiles, a list of {key, gateway_key}: key the profile''s agent_key (a slug of at most 22 characters, its user hnx-agent-<key>), gateway_key the secret: reference of the profile''s own gateway key, sealed on the host with systemd-creds and written nowhere else. Empty unless orchestration_runner_kind is profile.'
+        default: []
+      orchestration_agent_body:
+        type: list
+        elements: str
+        description: The runner body each run unit starts (the agent-runtime provider's), an absolute program and its arguments, e.g. the runtime's interpreter, -I and the body's path in the runtime's tree. Required with orchestration_runner_kind profile.
+        default: []
+      orchestration_agent_exit_classes:
+        type: dict
+        description: A body's non-zero exit status to backend-fault, concurrency-limited or turn-failed; an unmapped status is internal.
+        default: {}
+      orchestration_agent_output_root:
+        type: path
+        description: Where each agent profile's output root is (<root>/<key>, root's, group hnx-agent-<key>, 2770; role agent_users makes it).
+        default: /var/lib/hnx-agent
+      orchestration_agent_config_root:
+        type: path
+        description: Where each agent profile's grants file is (<root>/<key>/grants.json).
+        default: /etc/hnx-agent
+      orchestration_agent_credstore:
+        type: path
+        description: Where each agent profile's sealed gateway key is (<dir>/hnx-agent-<key>.gateway-key, root's, 0600).
+        default: /etc/credstore.encrypted
+      orchestration_agent_memory_max:
+        type: str
+        description: Systemd MemoryMax of each run unit (an OOM kill under it is resource-limit).
+        default: 4G
+      orchestration_agent_tasks_max:
+        type: int
+        description: Systemd TasksMax of each run unit.
+        default: 512
+      orchestration_agent_cpu_quota:
+        type: str
+        description: Systemd CPUQuota of each run unit.
+        default: '200%'
+      orchestration_agent_resolver_addresses:
+        type: list
+        elements: str
+        description: Addresses a run unit may reach besides the gateway's and its granted servers' (the site's resolvers, when the body resolves names itself).
+        default: []
+      orchestration_agent_units_root:
+        type: path
+        description: Where controller agent-units writes, as under / (a test's own directory); / on a host.
+        default: /
+      orchestration_agent_systemd_creds:
+        type: path
+        description: The systemd-creds that seals and opens each profile's gateway key.
+        default: /usr/bin/systemd-creds
       orchestration_scope:
         type: dict
         description: 'The shared tree''s zones: denied_roots, findings_root, shared_write and reserved_names, each present.'
