@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/prompt"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
+	agentrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
 	execrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/exec"
 )
 
@@ -134,7 +136,8 @@ func loadSite(path string) (*site, []error) {
 	for _, name := range secretEnv(cfg) {
 		// a name every facts command or session gets anyway would hand them the secret, and a
 		// session variable would be overwritten in the session by the runner's own value
-		if slices.Contains(profile.BaseFactsEnv, name) || slices.Contains(execrunner.SessionVariables, name) {
+		if slices.Contains(profile.BaseFactsEnv, name) || slices.Contains(execrunner.SessionVariables, name) ||
+			slices.Contains(agentrunner.ContractVariables, name) {
 			problems = append(problems, fmt.Errorf("events.token_env %s is a variable every facts command or session is given: name the forwarder's token in a variable of its own", name))
 		}
 		if e, ok := execrunner.Covers(cfg.Runner.EnvAllowlist, name); ok {
@@ -147,6 +150,9 @@ func loadSite(path string) (*site, []error) {
 				problems = append(problems, fmt.Errorf("facts_commands.%s.env names %s, which holds a secret the controller reads: a facts command's output goes into the prompt", fname, name))
 			}
 		}
+	}
+	if cfg.Runner.Kind == config.RunnerKindAgent {
+		problems = append(problems, agentSiteProblems(cfg)...)
 	}
 	if r, err := newRunner(cfg); err != nil {
 		problems = append(problems, fmt.Errorf("runner: %w", err))
@@ -244,12 +250,75 @@ func secretEnv(cfg config.Config) []string {
 	return out
 }
 
+// agentSiteProblems are the agent runner's rules a configuration's other blocks must meet: every
+// backend's home is a model role (a slug), and a stall timeout outlasts twice the gateway wait and
+// a poll (ADR-0051 decision 10).
+func agentSiteProblems(cfg config.Config) []error {
+	var out []error
+	b := cfg.Backends
+	type slot struct {
+		name string
+		be   config.Backend
+	}
+	slots := []slot{{"local", b.Local}, {"local_fallback", b.LocalFallback}, {"cloud", b.Cloud}}
+	for i, a := range b.Additional {
+		slots = append(slots, slot{fmt.Sprintf("additional[%d]", i), a})
+	}
+	for _, s := range slots {
+		if role := s.be.Home; role != "" && !modelRole.MatchString(role) {
+			out = append(out, fmt.Errorf("backends %s: home %q: under runner.kind agent a backend's home is the model role its sessions ask the gateway for (a slug)", s.name, role))
+		}
+	}
+	wait := time.Duration(cfg.Runner.Agent.GatewayWaitSeconds * float64(time.Second))
+	stall := time.Duration(cfg.Runner.StallTimeoutSeconds) * time.Second
+	if minimum := agentrunner.MinStallTimeout(wait); stall > 0 && stall < minimum {
+		out = append(out, fmt.Errorf("runner.stall_timeout_seconds %d is under %.2f: a stall must outlast twice the gateway wait and a poll, so records that are merely late never stall a run", cfg.Runner.StallTimeoutSeconds, minimum.Seconds()))
+	}
+	return out
+}
+
+var modelRole = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
+
+// productionProblems are what controller check --production refuses: an unisolated launcher, which
+// a production configuration never runs (ADR-0051 decision 9, the overlay's validation).
+func productionProblems(cfg config.Config) []error {
+	a := cfg.Runner.Agent
+	if cfg.Runner.Kind == config.RunnerKindAgent && (a.Unisolated || a.Launcher == agentrunner.LauncherDevelopment) {
+		return []error{errors.New("runner.agent: the development launcher (unisolated: true) runs every session as the controller's own user; a production configuration never runs it")}
+	}
+	return nil
+}
+
 // newRunner is the configured runner; nil with no kind.
 func newRunner(cfg config.Config) (runner.Runner, error) {
 	r := cfg.Runner
 	switch r.Kind {
 	case "":
 		return nil, nil
+	case config.RunnerKindAgent:
+		a := r.Agent
+		classes := map[int]runner.Class{}
+		for code, name := range a.ExitClasses {
+			c, ok := runner.ParseClass(name)
+			if !ok {
+				return nil, fmt.Errorf("agent.exit_classes: exit status %d names no runner class", code)
+			}
+			classes[code] = c
+		}
+		ac := agentrunner.Config{
+			Launcher: a.Launcher, Unisolated: a.Unisolated, Body: a.Body, ExitClasses: classes,
+			GatewayURL: a.GatewayURL, GatewayKeyFile: a.GatewayKeyFile,
+			GatewayWait:   time.Duration(a.GatewayWaitSeconds * float64(time.Second)),
+			MaxUsageBytes: a.MaxUsageBytes, MaxResponseBytes: a.MaxResponseBytes,
+			RunDirBase: r.RunDirBase, EnvAllowlist: r.EnvAllowlist, DenyEnv: secretEnv(cfg),
+		}
+		if a.GatewayUsageKeyFile != "" {
+			if !filepath.IsAbs(a.GatewayUsageKeyFile) {
+				return nil, errors.New("agent.gateway_usage_key_file must be an absolute path")
+			}
+			ac.Gateway = agentrunner.NewHTTPGateway(a.GatewayURL, a.GatewayUsageKeyFile)
+		}
+		return agentrunner.New(ac)
 	case config.RunnerKindExec:
 		classes := map[int]runner.Class{}
 		for code, name := range r.Exec.ExitClasses {

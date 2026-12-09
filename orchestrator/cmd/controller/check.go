@@ -22,6 +22,7 @@ func check(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("controller check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "the controller's configuration (required)")
+	production := fs.Bool("production", false, "refuse what a production configuration never runs: the agent runner's unisolated development launcher (the overlay's validation passes it)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -32,6 +33,9 @@ func check(args []string, stdout, stderr io.Writer) int {
 	s, problems := loadSite(*cfgPath)
 	if s != nil && s.profiles != nil {
 		problems = append(problems, unsatisfiable(s.cfg, s.profiles.All())...)
+	}
+	if s != nil && *production {
+		problems = append(problems, productionProblems(s.cfg)...)
 	}
 	if s != nil {
 		for _, n := range s.notes {

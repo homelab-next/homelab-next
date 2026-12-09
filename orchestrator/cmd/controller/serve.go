@@ -53,6 +53,8 @@ type serveHooks struct {
 	// admissionStopped, when set, is called at a stop once admission has ended, before the API
 	// drains.
 	admissionStopped func()
+	// hostRoot, when set, is where unisolatedServe looks for agent units and users ("" is /).
+	hostRoot string
 }
 
 // serve is `controller serve`: load the site, open the database (refusing a pending migration
@@ -112,6 +114,10 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 	cfg := s.cfg
 	if s.runner == nil && !*migrateOnly {
 		lg.Printf("controller: runner.kind is not set: there is no runner to serve with")
+		return exitProblem
+	}
+	if err := unisolatedServe(cfg, hooks.hostRoot); err != nil {
+		lg.Printf("controller: %v", err)
 		return exitProblem
 	}
 	if cfg.DBPath == "" {

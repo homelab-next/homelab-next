@@ -537,10 +537,41 @@ Run only agents whose output you would let read the controller's state.
   alone, so sessions end as its cancel (`KilledByController`), never as an outside kill that the
   kill retry would answer with a new session.
 
+`runner.kind: agent` selects the agent runner (`orchestrator/internal/runner/agent`, ADR-0051):
+each attempt runs as the agent-runner contract's process. `runner.agent` names the `launcher`,
+the provider's runner `body` (an absolute program and arguments), its `exit_classes` (an exit
+status maps to `backend-fault`, `concurrency-limited` or `turn-failed` only; an unmapped status
+is `internal`, a clean exit with no end record included), the pinned `gateway_url` and the
+`gateway_key_file` the sessions present, an optional `gateway_usage_key_file` (the gateway's
+telemetry reader key: with it the runner corroborates a session's claims and its progress;
+without it a claim the gateway must corroborate is `internal` and progress liveness never stalls
+a run), `gateway_wait_seconds` (2), `max_usage_bytes` and `max_response_bytes` (1 MiB each).
+Under this kind a backend's `home` is the model role its sessions ask the gateway for, and
+`check` holds `stall_timeout_seconds` to at least twice the gateway wait and a poll. The runner
+writes the session spec, the prompt, the gateway key and any run tokens as files under the run's
+`in/` (`$CREDENTIALS_DIRECTORY`), the grants file pinned by `$HNX_GRANTS_SHA256`, and reads the
+usage stream and the answer from `out/` (`$HNX_RUN_DIR`), each bounded; nothing secret is in the
+body's argv or environment. It classes the attempt from how the body ended, its end record and
+the gateway's records (ADR-0051 decisions 6 and 10): `ResourceLimit` only for the stream's bound,
+`BudgetExhausted` only with the gateway's 403 `run_budget_exhausted`, `ContextExceeded` only with
+a 400 `upstream_rejected` later than every answered call, and the stall timer frozen while the
+gateway's records are stale or it has dropped any since the run started.
+
+The only launcher of this step is `development` (decision 9): the body runs as the controller's
+own user under a per-run supervisor, the controller's hidden `agent-supervisor` subcommand
+started as `/proc/self/exe`. The supervisor is a child subreaper, starts the body in a session of
+its own, and when the body exits or the run stops kills every descendant left, a detached one
+included: a runtime that hands its turn to a process of its own session that outlives the caller
+(a per-home gateway) loses that process with the run, and a run that leaves one alive is
+`internal`. It isolates nothing, so it is barred three times: `controller check` refuses it
+unless `runner.agent.unisolated: true` declares it; `serve` refuses it when `http_addr` is
+reachable beyond loopback or the host has a `hnx-agent-*` unit or user (the unit launcher's);
+and `controller check --production`, which a deployment's validation runs, refuses it outright.
+The unit launcher is ADR-0051 step 4.
+
 `runner.kind: exec` selects the subprocess runner (`runner.exec`: `argv`, `usage_args`,
-`toolsets_args`, `exit_classes` by class name, `max_response_bytes`, `kill_grace_seconds`). It is
-the only built-in kind. An agent harness's runner comes with its provider module at stage 3, and
-until then a migrated configuration has no runner and cannot serve. The example unit,
+`toolsets_args`, `exit_classes` by class name, `max_response_bytes`, `kill_grace_seconds`), kept
+for the core's own tests. A migrated configuration has no runner and cannot serve. The example unit,
 `orchestrator/deploy/systemd/orchestrator.service`, is named after the registry row (ADR-0026
 decision 16). It sets `UMask=0077`, `StateDirectoryMode=0700`, `RuntimeDirectory=` for the lock
 file, `KillMode=mixed`, `ExecReload` as SIGHUP, and `controller check` as `ExecStartPre`, with

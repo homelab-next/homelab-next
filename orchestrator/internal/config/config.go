@@ -73,12 +73,15 @@ type Backends struct {
 
 // Runner selects the runner and holds the limits the controller puts on every runner session.
 type Runner struct {
-	// Kind is the runner sessions run on: "exec" (a generic subprocess, configured by Exec) is the
-	// only kind built in; an agent harness's runner comes with its provider module (ADR-0026 stage
-	// 3). Empty: no runner, which loads (a migrated configuration has none) but cannot serve.
+	// Kind is the runner sessions run on: "agent" (the agent-runner contract, ADR-0051: a
+	// provider's runner body behind a launcher, configured by Agent) or "exec" (a generic
+	// subprocess, configured by Exec, kept for the core's tests). Empty: no runner, which loads (a
+	// migrated configuration has none) but cannot serve.
 	Kind string `yaml:"kind"`
 	// Exec configures the exec runner (kind: exec); set only with that kind.
 	Exec ExecRunner `yaml:"exec"`
+	// Agent configures the agent runner (kind: agent); set only with that kind.
+	Agent AgentRunner `yaml:"agent"`
 	// TimeoutSeconds bounds one attempt.
 	TimeoutSeconds int `yaml:"timeout_seconds"`
 	// JobTimeoutSeconds bounds one job's whole attempt chain (every backend tried, the cloud
@@ -104,8 +107,50 @@ type Runner struct {
 	JobHomeRoot string `yaml:"job_home_root"`
 }
 
-// RunnerKindExec is the built-in subprocess runner's kind.
-const RunnerKindExec = "exec"
+// The built-in runner kinds.
+const (
+	RunnerKindExec  = "exec"
+	RunnerKindAgent = "agent"
+)
+
+// AgentRunner configures the agent runner (package runner/agent, ADR-0051). Under it a backend's
+// home is the model role its sessions ask the gateway for (a slug).
+type AgentRunner struct {
+	// Launcher starts each session's body: "development" (the body as the controller's own user,
+	// for CI and the lab-in-a-box; ADR-0051 decision 9). The unit launcher is step 4.
+	Launcher string `yaml:"launcher"`
+	// Unisolated must be true with the development launcher, which isolates nothing: controller
+	// check refuses that launcher without it, serve refuses it beyond loopback or on a host with
+	// agent units or users, and controller check --production refuses it outright.
+	Unisolated bool `yaml:"unisolated"`
+	// Body is the provider's runner body (its manifest's): an absolute program and arguments.
+	Body []string `yaml:"body"`
+	// ExitClasses names the class of a body's exit status (backend-fault, concurrency-limited or
+	// turn-failed); an unmapped status is internal.
+	ExitClasses map[int]string `yaml:"exit_classes"`
+	// GatewayURL is the gateway every session's model calls go to ($HNX_GATEWAY_URL), never an
+	// engine.
+	GatewayURL string `yaml:"gateway_url"`
+	// GatewayKeyFile holds the key sessions present to the gateway (the development launcher's;
+	// the unit launcher loads each profile's sealed key).
+	GatewayKeyFile string `yaml:"gateway_key_file"`
+	// GatewayUsageKeyFile holds the gateway's telemetry reader key: with it the runner reads the
+	// gateway's records to corroborate a session's claims and its progress. Unset: nothing is
+	// corroborated (such a claim is internal) and progress liveness never stalls a session.
+	GatewayUsageKeyFile string `yaml:"gateway_usage_key_file"`
+	// GatewayWaitSeconds bounds the wait for the gateway's records (0: 2 seconds).
+	GatewayWaitSeconds float64 `yaml:"gateway_wait_seconds"`
+	// MaxUsageBytes bounds a session's usage stream and MaxResponseBytes its answer (0: 1 MiB).
+	MaxUsageBytes    int64 `yaml:"max_usage_bytes"`
+	MaxResponseBytes int64 `yaml:"max_response_bytes"`
+}
+
+// IsZero reports whether a sets nothing.
+func (a AgentRunner) IsZero() bool {
+	return a.Launcher == "" && !a.Unisolated && len(a.Body) == 0 && len(a.ExitClasses) == 0 && a.GatewayURL == "" &&
+		a.GatewayKeyFile == "" && a.GatewayUsageKeyFile == "" && a.GatewayWaitSeconds == 0 && a.MaxUsageBytes == 0 &&
+		a.MaxResponseBytes == 0
+}
 
 // ExecRunner configures the exec runner (package runner/exec): the command each session runs, with
 // placeholders such as {prompt}, {usage_path} and {toolsets}, and how its exit statuses are classed.
@@ -420,10 +465,21 @@ func (c Config) check() error {
 	if c.APIAuth.On() && strings.TrimSpace(c.APIAuth.TokensFile) == "" {
 		return errors.New("api_auth: authentication is on (the default) and no api_auth.tokens_file is given: name the tokens file, or set api_auth.enabled: false to serve without a token on a loopback address")
 	}
+	if !c.Runner.Exec.IsZero() && c.Runner.Kind != RunnerKindExec {
+		return errors.New("runner.exec is set but runner.kind is not exec")
+	}
+	if !c.Runner.Agent.IsZero() && c.Runner.Kind != RunnerKindAgent {
+		return errors.New("runner.agent is set but runner.kind is not agent")
+	}
 	switch c.Runner.Kind {
 	case "":
-		if !c.Runner.Exec.IsZero() {
-			return errors.New("runner.exec is set but runner.kind is not exec")
+	case RunnerKindAgent:
+		a := c.Runner.Agent
+		if len(a.Body) == 0 || a.Launcher == "" || a.GatewayURL == "" || a.GatewayKeyFile == "" {
+			return errors.New("runner.kind agent needs runner.agent.launcher, body, gateway_url and gateway_key_file")
+		}
+		if a.GatewayWaitSeconds < 0 || a.MaxUsageBytes < 0 || a.MaxResponseBytes < 0 {
+			return errors.New("runner.agent.gateway_wait_seconds, max_usage_bytes and max_response_bytes must not be negative")
 		}
 	case RunnerKindExec:
 		if len(c.Runner.Exec.Argv) == 0 {
@@ -433,7 +489,7 @@ func (c Config) check() error {
 			return errors.New("runner.exec.max_response_bytes and kill_grace_seconds must not be negative")
 		}
 	default:
-		return fmt.Errorf("runner.kind %q: the only built-in kind is exec", c.Runner.Kind)
+		return fmt.Errorf("runner.kind %q: the built-in kinds are agent and exec", c.Runner.Kind)
 	}
 	if !livenessModes[c.Runner.Liveness] {
 		return fmt.Errorf("runner.liveness %q: want cpu or progress", c.Runner.Liveness)
