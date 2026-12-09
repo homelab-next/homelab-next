@@ -5,7 +5,7 @@
 #   kind: tool
 #   purpose: Run the orchestration conformance suite against the repository's own controller binary on loopback, with process-level fault injection.
 #   owner: maintainers
-#   trigger: [make:orchestration-conformance, ci:ci/orchestration-conformance]
+#   trigger: [make:orchestration-conformance, make:orchestration-conformance-kinds, ci:ci/orchestration-conformance]
 #   inputs: a built orchestrator/cmd/controller; an absolute, empty or missing work directory
 #   outputs: the work directory (controller.yaml, controller.log, the state, the session pids); the suite's verdict
 #   exit:
@@ -20,6 +20,15 @@ unisolated, running ``conformance/fakes/orchestration_session_body.py`` as each 
 body, a profiles directory the adapter writes into), starts ``--controller`` and runs ``hnx
 conform run orchestration --target conformance/targets/orchestration-orchestrator.yml``, with the
 adapter's fault injection wired to real processes:
+
+``--runner`` chooses the configuration's runner: ``agent`` (the default, above), ``exec`` (the
+exec runner alone, the same body with ``--exec``) or ``profile`` (ADR-0051 decision 18: both
+runners in one controller, the runner chosen per profile). Under ``profile`` the suite's own
+profiles, whose names are made per run, run on ``--profile-default`` (``agent`` or ``exec``), and
+after the suite the harness's mixed probe runs: one profile the selection names under ``exec``
+and one it names under ``agent`` are queued together, each must be run by its own runner, and
+with the configuration's concurrency of 1 the two must never have run at the same time (one
+queue, one admission count).
 
 * ``kill(run_id)`` sends SIGKILL to the session: the runner body records its pid in
   ``<work>/pids/<run id>.pid`` (``HNX_CONFORM_PID_DIR``, the one variable the sessions inherit);
@@ -73,36 +82,73 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def write_config(work: Path, port: int) -> Path:
-    """The controller's configuration for a conformance run, in ``work``."""
+#: the configurations ``--runner`` chooses between
+RUNNERS = ("agent", "exec", "profile")
+#: the mixed probe's two profiles (``--runner profile``): the selection names one under each runner
+MIXED_PROFILES = {"exec": "hnxconf-mixed-exec", "agent": "hnxconf-mixed-agent"}
+MIXED_HOLD_S = 1.5
+MIXED_WAIT_S = 60.0
+
+
+def write_config(work: Path, port: int, runner_kind: str = "agent", default: str = "agent") -> Path:
+    """The controller's configuration for a conformance run, in ``work``: ``runner_kind`` is
+    ``agent``, ``exec`` or ``profile`` (both runners, the suite's profiles on ``default``)."""
     for sub in ("profiles", "pids", "state", "runs"):
         (work / sub).mkdir(mode=0o700, exist_ok=True)
     key = work / "gateway.key"
     key.write_text("key-conformance\n", encoding="ascii")
     key.chmod(0o600)
-    runner = {
-        "kind": "agent",
-        "agent": {
-            "launcher": "development",
-            "unisolated": True,
-            "body": [sys.executable, "-I", str(RUNNER_BODY)],
-            "exit_classes": EXIT_CLASSES,
-            "gateway_url": f"http://{LOOPBACK}:{GATEWAY_PORT}",
-            "gateway_key_file": str(key),
-        },
+    agent = {
+        "launcher": "development",
+        "unisolated": True,
+        "body": [sys.executable, "-I", str(RUNNER_BODY)],
+        "exit_classes": EXIT_CLASSES,
+        "gateway_url": f"http://{LOOPBACK}:{GATEWAY_PORT}",
+        "gateway_key_file": str(key),
+    }
+    # the same body under the exec runner: the prompt on stdin, the answer on stdout
+    execr = {
+        "argv": [sys.executable, "-I", str(RUNNER_BODY), "--exec"],
+        "exit_classes": EXIT_CLASSES,
+    }
+    runner: dict = {
+        "kind": runner_kind,
         "timeout_seconds": 120,
         "run_dir_base": str(work / "runs"),
         "env_allowlist": ["HNX_CONFORM_PID_DIR"],
     }
+    # under the agent runner alone a home is the model role a session asks the gateway for; the
+    # exec runner's is its own reference, and under both the role is runner.agent.model_roles'
+    home = "conformance"
+    if runner_kind in ("agent", "profile"):
+        runner["agent"] = agent
+    if runner_kind in ("exec", "profile"):
+        runner["exec"] = execr
+        home = str(work / "home")
+    if runner_kind == "profile":
+        agent["model_roles"] = {"engine-a": "conformance"}
+        runner["profiles"] = {
+            "exec": [MIXED_PROFILES["exec"]],
+            "agent": [MIXED_PROFILES["agent"]],
+            "default": default,
+        }
+        for key_ in MIXED_PROFILES.values():
+            profile = {
+                "id": f"{key_}-v1",
+                "agent_key": key_,
+                "toolsets": {"real": "hnx-conform", "shadow": "hnx-conform"},
+                "local_only": True,
+                "default_task_description": "hnx orchestration conformance mixed probe",
+            }
+            (work / "profiles" / f"{key_}.yaml").write_text(
+                json.dumps(profile, indent=2) + "\n", encoding="utf-8"
+            )
     cfg = {
         "db_path": str(work / "state" / "controller.db"),
         "http_addr": f"{LOOPBACK}:{port}",
         "concurrency": 1,
         "runner": runner,
-        "backends": {
-            # under the agent runner a home is the model role a session asks the gateway for
-            "local": {"name": "engine-a", "home": "conformance", "needs_interlock": False}
-        },
+        "backends": {"local": {"name": "engine-a", "home": home, "needs_interlock": False}},
         "profiles_dir": str(work / "profiles"),
         "lessons_disabled": True,
         "prompt_contracts": [],
@@ -209,14 +255,16 @@ def _proc_file(pid: int, name: str) -> bytes:
 
 def is_session(pid: int, run_id: str) -> bool:
     """Whether ``pid`` is still the session of ``run_id``: its environment's ``HNX_RUN_DIR`` is
-    the run's own (``<run dir base>/<run id>/out``, ADR-0051's process contract). A pid file can
-    outlive its process, and the number can be reused by another."""
+    the run's own (``<run dir base>/<run id>/out``, ADR-0051's process contract), or, for a
+    session of the exec runner, its ``HNX_RUN_ID`` is the run's. A pid file can outlive its
+    process, and the number can be reused by another."""
     if pid <= 1:
         return False
-    for var in _proc_file(pid, "environ").split(b"\0"):
+    env = _proc_file(pid, "environ").split(b"\0")
+    for var in env:
         if var.startswith(b"HNX_RUN_DIR="):
             return var.endswith(f"/{run_id}/out".encode())
-    return False
+    return f"HNX_RUN_ID={run_id}".encode() in env
 
 
 def is_controller(pid: int, work: Path) -> bool:
@@ -289,7 +337,74 @@ def linux_only() -> str | None:
     return f"orchestration-conformance: Linux only (pidfd and /proc), not {sys.platform}"
 
 
-def cmd_run(binary: Path, work: Path, checks: list[str], strict: bool, out: Path | None) -> int:
+def _api(url: str, method: str, path: str, body: dict | None = None) -> dict:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(
+        f"{url}{path}", data=data, method=method, headers={"Content-Type": "application/json"}
+    )
+    with opener.open(req, timeout=10) as resp:
+        doc = json.loads(resp.read())
+    if not isinstance(doc, dict):
+        raise ValueError(f"{method} {path} answered something other than an object")
+    return doc
+
+
+def mixed_probe(url: str, hold_s: float = MIXED_HOLD_S, wait_s: float = MIXED_WAIT_S) -> list[str]:
+    """The mixed run's own check (``--runner profile``), as a list of problems (empty: passed).
+
+    One job for the profile the selection names under ``exec`` and one for the profile it names
+    under ``agent`` are submitted together. Each session holds ``hold_s`` and answers which runner
+    ran it and whether the other was running meanwhile (the body's probe). Passed: both done,
+    each run by its own runner, and never at the same time: the configuration's concurrency is 1,
+    so two runners that each counted their own admissions would have overlapped."""
+    nonce = os.urandom(4).hex()
+    runs = {}
+    for kind, key in MIXED_PROFILES.items():
+        doc = _api(
+            url,
+            "POST",
+            "/jobs",
+            {
+                "agent_key": key,
+                "priority": 50,
+                "idempotency_key": f"hnxconf-mixed-{nonce}-{kind}",
+                "task_description": f"hnx-conform-probe:{hold_s}",
+            },
+        )
+        runs[kind] = doc.get("run_id")
+    problems = []
+    deadline = time.monotonic() + wait_s
+    for kind, run_id in runs.items():
+        doc: dict = {}
+        while time.monotonic() < deadline:
+            doc = _api(url, "GET", f"/jobs/{run_id}")
+            if doc.get("state") in ("done", "failed", "cancelled", "budget_killed"):
+                break
+            time.sleep(0.2)
+        try:
+            result = json.loads(doc.get("response_body") or "")["hnx_result"]
+        except (ValueError, TypeError, KeyError):
+            result = {}
+        if doc.get("state") != "done":
+            why = doc.get("local_failed_reason")
+            problems.append(f"the {kind} profile's job ended {doc.get('state')!r}: {why}")
+        elif result.get("runner") != kind:
+            problems.append(f"the {kind} profile's job was run by {result.get('runner')!r}")
+        elif result.get("overlap") is not False:
+            problems.append(f"the {kind} profile's job ran while the other was running")
+    return problems
+
+
+def cmd_run(
+    binary: Path,
+    work: Path,
+    checks: list[str],
+    strict: bool,
+    out: Path | None,
+    runner_kind: str = "agent",
+    default: str = "agent",
+) -> int:
     if (why := linux_only()) is not None:
         print(why, file=sys.stderr)
         return 2
@@ -309,7 +424,10 @@ def cmd_run(binary: Path, work: Path, checks: list[str], strict: bool, out: Path
         )
         return 2
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
-    write_config(work, free_port())
+    if runner_kind == "agent":
+        write_config(work, free_port())
+    else:
+        write_config(work, free_port(), runner_kind, default)
     (work / "controller.bin").write_text(f"{binary.resolve()}\n", encoding="utf-8")
     rc = 1
     try:
@@ -342,6 +460,20 @@ def cmd_run(binary: Path, work: Path, checks: list[str], strict: bool, out: Path
         if out is not None:
             argv += ["--out", str(out)]
         rc = subprocess.run(argv, cwd=REPO, env=env, check=False).returncode
+        if runner_kind == "profile":
+            try:
+                problems = mixed_probe(url)
+            except (OSError, ValueError) as exc:
+                problems = [f"the controller did not answer: {type(exc).__name__}: {exc}"]
+            for p in problems:
+                print(f"orchestration-conformance: mixed probe: {p}", file=sys.stderr)
+            if problems:
+                rc = rc or 1
+            else:
+                print(
+                    "orchestration-conformance: mixed probe: an exec profile and an agent profile, "
+                    "queued together, each ran on its own runner and never at the same time"
+                )
     finally:
         try:
             stop(work)
@@ -389,6 +521,18 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--check", action="append", default=[])
     r.add_argument("--strict", action="store_true")
     r.add_argument("--out", type=Path)
+    r.add_argument(
+        "--runner",
+        choices=RUNNERS,
+        default="agent",
+        help="the configuration's runner.kind (profile: both runners, and the mixed probe)",
+    )
+    r.add_argument(
+        "--profile-default",
+        choices=("agent", "exec"),
+        default="agent",
+        help="with --runner profile: the runner of the suite's own profiles",
+    )
     s = sub.add_parser(
         "restart",
         help="the adapter's restart: kill the controller and its sessions, start it again",
@@ -404,7 +548,7 @@ def main(argv: list[str] | None = None) -> int:
             print(why, file=sys.stderr)
             return 2
         return cmd_restart(a.work)
-    return cmd_run(a.controller, a.work, a.check, a.strict, a.out)
+    return cmd_run(a.controller, a.work, a.check, a.strict, a.out, a.runner, a.profile_default)
 
 
 if __name__ == "__main__":

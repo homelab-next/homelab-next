@@ -278,6 +278,19 @@ orchestration-conformance:
 	rm -rf build/orchestration-conformance
 	$(PY) tools/orchestration_conformance.py run --controller build/controller --work $(CURDIR)/build/orchestration-conformance --strict
 
+# the same suite, strict, on the controller's other runner configurations (ADR-0051 decision 18):
+# the exec runner alone, then both runners in one controller with the runner chosen per profile
+# (the suite's profiles on the agent runner, then on the exec runner; each mixed run ends with the
+# mixed probe: an exec profile and an agent profile queued together, each run by its own runner,
+# never at the same time). CI's orchestration-conformance job runs the same three.
+.PHONY: orchestration-conformance-kinds
+orchestration-conformance-kinds:
+	cd orchestrator && GOFLAGS=-mod=readonly GOWORK=off go build -o ../build/controller ./cmd/controller
+	rm -rf build/orchestration-conformance-exec build/orchestration-conformance-profile-agent build/orchestration-conformance-profile-exec
+	$(PY) tools/orchestration_conformance.py run --controller build/controller --work $(CURDIR)/build/orchestration-conformance-exec --strict --runner exec
+	$(PY) tools/orchestration_conformance.py run --controller build/controller --work $(CURDIR)/build/orchestration-conformance-profile-agent --strict --runner profile --profile-default agent
+	$(PY) tools/orchestration_conformance.py run --controller build/controller --work $(CURDIR)/build/orchestration-conformance-profile-exec --strict --runner profile --profile-default exec
+
 # the agent-runner suite against the Hermes Agent provider (modules/agent-runtime-hermes; ADR-0051
 # decision 11): the runtime fetched by commit and hash and its wheels by hash (the only step with
 # a network), the patched tree built and held to the manifest's digests, then the suite against

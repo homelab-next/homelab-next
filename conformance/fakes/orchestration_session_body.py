@@ -25,6 +25,15 @@ or query is refused.
   ``exit_classes`` maps to ``turn-failed`` with a bounded excerpt of stderr, which reaches
   ``local_failed_reason``.
 
+With ``--exec`` it is the same session under the controller's exec runner (``runner.kind: exec``,
+or an exec profile under ``runner.kind: profile``): the prompt on stdin, the run id in
+``$HNX_RUN_ID``, the answer on stdout, and no spec, grants file or usage stream (the exec runner
+has none); a failure is still the error on stderr and exit 1.
+
+A prompt with a probe line (``hnx-conform-probe:<seconds>``, :func:`probe`) needs no handler host:
+the session holds for that long and answers which runner ran it and whether another probe session
+was running meanwhile. The harness's mixed run (``--runner profile``) queues one on each runner.
+
 It records its pid for the harness's fault injection (:func:`write_pid_file`). Standard library
 only: it runs under ``python3 -I``, not the repository's environment.
 """
@@ -38,6 +47,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -165,6 +175,62 @@ def write_pid_file(environ: Mapping[str, str], run_id: str, pid: int) -> Path | 
     return path
 
 
+#: the probe line: ``hnx-conform-probe:<seconds to hold>``
+PROBE_MARKER = "hnx-conform-probe:"
+MAX_PROBE_HOLD_S = 10.0
+
+
+def probe(prompt: str, runner: str, environ: Mapping[str, str]) -> tuple[int, str, str] | None:
+    """``(exit status, answer, error)`` for a prompt with a probe line, else ``None``.
+
+    The session takes ``<HNX_CONFORM_PID_DIR>/probe.lock`` exclusively, holds for the line's
+    seconds and answers ``{"hnx_result": {"runner": runner, "overlap": bool}}``: ``overlap`` is
+    whether the lock was already taken, which is another probe session running at the same time
+    (two that the controller admitted together)."""
+    for line in prompt.splitlines():
+        line = line.strip()
+        if not line.startswith(PROBE_MARKER):
+            continue
+        try:
+            hold = float(line[len(PROBE_MARKER) :])
+        except ValueError:
+            return EXIT_FAILED, "", "the probe line names no number of seconds"
+        directory = environ.get(PID_DIR_ENV)
+        if not directory or not 0 <= hold <= MAX_PROBE_HOLD_S:
+            return EXIT_FAILED, "", f"a probe needs {PID_DIR_ENV} and 0 to 10 seconds"
+        lock = Path(directory) / "probe.lock"
+        try:
+            os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            overlap = False
+        except FileExistsError:
+            overlap = True
+        try:
+            time.sleep(hold)
+        finally:
+            if not overlap:
+                lock.unlink(missing_ok=True)
+        doc = {"hnx_result": {"runner": runner, "overlap": overlap}}
+        return 0, json.dumps(doc) + "\n", ""
+    return None
+
+
+def main_exec() -> int:  # pragma: no cover - exercised as a subprocess in the live run
+    """One session under the exec runner: the prompt on stdin, the answer on stdout."""
+    prompt = sys.stdin.read()
+    pid_file = write_pid_file(os.environ, os.environ.get("HNX_RUN_ID", ""), os.getpid())
+    try:
+        probed = probe(prompt, "exec", os.environ)
+        code, text, err = probed if probed is not None else answer(prompt)[:3]
+    finally:
+        if pid_file is not None:
+            pid_file.unlink(missing_ok=True)
+    if code == 0:
+        sys.stdout.write(text)
+    if err:
+        sys.stderr.write(err + "\n")
+    return code
+
+
 def _cred(name: str) -> bytes:
     with open(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], name), "rb") as f:
         return f.read()
@@ -191,7 +257,9 @@ def main() -> int:  # pragma: no cover - exercised as a subprocess in the live r
     out = os.environ["HNX_RUN_DIR"]
     pid_file = write_pid_file(os.environ, spec.get("run_id", ""), os.getpid())
     try:
-        code, text, err, session = answer(_cred(spec["prompt"]["credential"]).decode())
+        prompt = _cred(spec["prompt"]["credential"]).decode()
+        probed = probe(prompt, "agent", os.environ)
+        code, text, err, session = (*probed, "") if probed is not None else answer(prompt)
         end: dict[str, Any] = {"type": "end", "turns": 1}
         if _SESSION_ID.fullmatch(session):
             end["session_id"] = session
@@ -210,4 +278,4 @@ def main() -> int:  # pragma: no cover - exercised as a subprocess in the live r
 
 
 if __name__ == "__main__":  # pragma: no cover
-    sys.exit(main())
+    sys.exit(main_exec() if sys.argv[1:] == ["--exec"] else main())

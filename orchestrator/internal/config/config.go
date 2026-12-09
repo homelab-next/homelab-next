@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -74,13 +75,16 @@ type Backends struct {
 // Runner selects the runner and holds the limits the controller puts on every runner session.
 type Runner struct {
 	// Kind is the runner sessions run on: "agent" (the agent-runner contract, ADR-0051: a
-	// provider's runner body behind a launcher, configured by Agent) or "exec" (a generic
-	// subprocess, configured by Exec, kept for the core's tests). Empty: no runner, which loads (a
+	// provider's runner body behind a launcher, configured by Agent), "exec" (a generic
+	// subprocess, configured by Exec) or "profile" (the runner is chosen per profile, Profiles
+	// naming which of the two runs each; ADR-0051 decision 18). Empty: no runner, which loads (a
 	// migrated configuration has none) but cannot serve.
 	Kind string `yaml:"kind"`
-	// Exec configures the exec runner (kind: exec); set only with that kind.
+	// Profiles names each profile's runner (kind: profile); set only with that kind.
+	Profiles RunnerProfiles `yaml:"profiles"`
+	// Exec configures the exec runner (kind: exec or profile); set only with those kinds.
 	Exec ExecRunner `yaml:"exec"`
-	// Agent configures the agent runner (kind: agent); set only with that kind.
+	// Agent configures the agent runner (kind: agent or profile); set only with those kinds.
 	Agent AgentRunner `yaml:"agent"`
 	// TimeoutSeconds bounds one attempt.
 	TimeoutSeconds int `yaml:"timeout_seconds"`
@@ -111,7 +115,59 @@ type Runner struct {
 const (
 	RunnerKindExec  = "exec"
 	RunnerKindAgent = "agent"
+	// RunnerKindProfile: one controller, one queue and one admission count, the runner chosen per
+	// profile (Runner.Profiles) between the exec runner and the agent runner.
+	RunnerKindProfile = "profile"
 )
+
+// RunnerProfiles is the per-profile runner selection (runner.kind: profile): which runner runs
+// each profile, by agent key. A profile is named by one list at most. One named by neither runs on
+// Default when that is set; with no Default it has no runner, which the controller's check, its
+// start and a profile reload refuse (a new profile never lands on a runner nobody chose for it).
+type RunnerProfiles struct {
+	// Exec are the profiles the exec runner runs (runner.exec): a site's module job units behind
+	// its dispatcher command.
+	Exec []string `yaml:"exec"`
+	// Agent are the profiles the agent runner runs (runner.agent), each in its own run unit under
+	// the unit launcher. `controller agent-units` renders a template, a grants file and the polkit
+	// rule's name for these profiles only.
+	Agent []string `yaml:"agent"`
+	// Default is the runner of a profile neither list names: "exec", "agent", or "" (none: such a
+	// profile is refused).
+	Default string `yaml:"default"`
+}
+
+// IsZero reports whether p sets nothing.
+func (p RunnerProfiles) IsZero() bool {
+	return len(p.Exec) == 0 && len(p.Agent) == 0 && p.Default == ""
+}
+
+// UsesExec reports whether the configuration runs any session on the exec runner.
+func (r Runner) UsesExec() bool { return r.Kind == RunnerKindExec || r.Kind == RunnerKindProfile }
+
+// UsesAgent reports whether the configuration runs any session on the agent runner.
+func (r Runner) UsesAgent() bool { return r.Kind == RunnerKindAgent || r.Kind == RunnerKindProfile }
+
+// RunnerOf is the runner kind (RunnerKindExec or RunnerKindAgent) that runs the profile agentKey,
+// and whether it has one: under kind exec or agent every profile has that one; under kind profile
+// the list that names it, else Profiles.Default.
+func (r Runner) RunnerOf(agentKey string) (string, bool) {
+	switch r.Kind {
+	case RunnerKindExec, RunnerKindAgent:
+		return r.Kind, true
+	case RunnerKindProfile:
+		if slices.Contains(r.Profiles.Exec, agentKey) {
+			return RunnerKindExec, true
+		}
+		if slices.Contains(r.Profiles.Agent, agentKey) {
+			return RunnerKindAgent, true
+		}
+		if r.Profiles.Default != "" {
+			return r.Profiles.Default, true
+		}
+	}
+	return "", false
+}
 
 // AgentRunner configures the agent runner (package runner/agent, ADR-0051). Under it a backend's
 // home is the model role its sessions ask the gateway for (a slug).
@@ -147,6 +203,11 @@ type AgentRunner struct {
 	// Unit configures the unit launcher (launcher: unit) and what `controller agent-units`
 	// renders for it; set only with that launcher.
 	Unit AgentUnit `yaml:"unit"`
+	// ModelRoles gives, per backend name, the model role an agent session on that backend asks the
+	// gateway for (a slug). Under runner.kind profile only, where a backend's home stays the exec
+	// runner's reference: every backend that is dispatched to needs one. Under kind agent a
+	// backend's home is the role, and this is refused.
+	ModelRoles map[string]string `yaml:"model_roles"`
 }
 
 // AgentUnit is the unit launcher's layout and each run unit's limits (ADR-0051 decisions 7 and
@@ -176,7 +237,7 @@ type AgentUnit struct {
 func (a AgentRunner) IsZero() bool {
 	return a.Launcher == "" && !a.Unisolated && len(a.Body) == 0 && len(a.ExitClasses) == 0 && a.GatewayURL == "" &&
 		a.GatewayKeyFile == "" && a.GatewayUsageKeyFile == "" && a.GatewayWaitSeconds == 0 && a.MaxUsageBytes == 0 &&
-		a.MaxResponseBytes == 0 && a.Unit.IsZero()
+		a.MaxResponseBytes == 0 && a.Unit.IsZero() && len(a.ModelRoles) == 0
 }
 
 // IsZero reports whether u sets nothing.
@@ -518,43 +579,8 @@ func (c Config) check() error {
 	if c.APIAuth.On() && strings.TrimSpace(c.APIAuth.TokensFile) == "" {
 		return errors.New("api_auth: authentication is on (the default) and no api_auth.tokens_file is given: name the tokens file, or set api_auth.enabled: false to serve without a token on a loopback address")
 	}
-	if !c.Runner.Exec.IsZero() && c.Runner.Kind != RunnerKindExec {
-		return errors.New("runner.exec is set but runner.kind is not exec")
-	}
-	if !c.Runner.Agent.IsZero() && c.Runner.Kind != RunnerKindAgent {
-		return errors.New("runner.agent is set but runner.kind is not agent")
-	}
-	switch c.Runner.Kind {
-	case "":
-	case RunnerKindAgent:
-		a := c.Runner.Agent
-		if len(a.Body) == 0 || a.Launcher == "" || a.GatewayURL == "" {
-			return errors.New("runner.kind agent needs runner.agent.launcher, body and gateway_url")
-		}
-		if a.Launcher == "unit" {
-			if a.GatewayKeyFile != "" {
-				return errors.New("runner.agent.gateway_key_file: the unit launcher loads each profile's sealed key in its unit; the controller holds no agent key (ADR-0045 decision 6)")
-			}
-		} else {
-			if a.GatewayKeyFile == "" {
-				return errors.New("runner.agent.gateway_key_file: the development launcher needs the key its sessions present")
-			}
-			if !a.Unit.IsZero() {
-				return errors.New("runner.agent.unit is set but runner.agent.launcher is not unit")
-			}
-		}
-		if a.GatewayWaitSeconds < 0 || a.MaxUsageBytes < 0 || a.MaxResponseBytes < 0 {
-			return errors.New("runner.agent.gateway_wait_seconds, max_usage_bytes and max_response_bytes must not be negative")
-		}
-	case RunnerKindExec:
-		if len(c.Runner.Exec.Argv) == 0 {
-			return errors.New("runner.kind exec needs runner.exec.argv")
-		}
-		if c.Runner.Exec.MaxResponseBytes < 0 || c.Runner.Exec.KillGraceSeconds < 0 {
-			return errors.New("runner.exec.max_response_bytes and kill_grace_seconds must not be negative")
-		}
-	default:
-		return fmt.Errorf("runner.kind %q: the built-in kinds are agent and exec", c.Runner.Kind)
+	if err := c.Runner.check(); err != nil {
+		return err
 	}
 	if !livenessModes[c.Runner.Liveness] {
 		return fmt.Errorf("runner.liveness %q: want cpu or progress", c.Runner.Liveness)
@@ -609,6 +635,103 @@ func (c Config) check() error {
 	}
 	if cmd := c.BackendStatusCommand; len(cmd) > 0 && !filepath.IsAbs(cmd[0]) && strings.ContainsRune(cmd[0], '/') {
 		return fmt.Errorf("backend_status_command[0] %q must be an absolute path or a bare program name", cmd[0])
+	}
+	return nil
+}
+
+// check holds the runner selection and each configured runner's block to their rules.
+func (r Runner) check() error {
+	if !r.Exec.IsZero() && !r.UsesExec() {
+		return errors.New("runner.exec is set but runner.kind is neither exec nor profile")
+	}
+	if !r.Agent.IsZero() && !r.UsesAgent() {
+		return errors.New("runner.agent is set but runner.kind is neither agent nor profile")
+	}
+	if !r.Profiles.IsZero() && r.Kind != RunnerKindProfile {
+		return errors.New("runner.profiles is set but runner.kind is not profile")
+	}
+	switch r.Kind {
+	case "":
+		return nil
+	case RunnerKindAgent:
+		if len(r.Agent.ModelRoles) > 0 {
+			return errors.New("runner.agent.model_roles is set but runner.kind is agent: under it a backend's home is the model role")
+		}
+		return r.Agent.check(RunnerKindAgent)
+	case RunnerKindExec:
+		return r.Exec.check(RunnerKindExec)
+	case RunnerKindProfile:
+		if err := r.Exec.check(RunnerKindProfile); err != nil {
+			return err
+		}
+		if err := r.Agent.check(RunnerKindProfile); err != nil {
+			return err
+		}
+		return r.Profiles.check()
+	}
+	return fmt.Errorf("runner.kind %q: the built-in kinds are agent, exec and profile", r.Kind)
+}
+
+func (a AgentRunner) check(kind string) error {
+	if len(a.Body) == 0 || a.Launcher == "" || a.GatewayURL == "" {
+		return fmt.Errorf("runner.kind %s needs runner.agent.launcher, body and gateway_url", kind)
+	}
+	if a.Launcher == "unit" {
+		if a.GatewayKeyFile != "" {
+			return errors.New("runner.agent.gateway_key_file: the unit launcher loads each profile's sealed key in its unit; the controller holds no agent key (ADR-0045 decision 6)")
+		}
+	} else {
+		if a.GatewayKeyFile == "" {
+			return errors.New("runner.agent.gateway_key_file: the development launcher needs the key its sessions present")
+		}
+		if !a.Unit.IsZero() {
+			return errors.New("runner.agent.unit is set but runner.agent.launcher is not unit")
+		}
+	}
+	if a.GatewayWaitSeconds < 0 || a.MaxUsageBytes < 0 || a.MaxResponseBytes < 0 {
+		return errors.New("runner.agent.gateway_wait_seconds, max_usage_bytes and max_response_bytes must not be negative")
+	}
+	return nil
+}
+
+func (e ExecRunner) check(kind string) error {
+	if len(e.Argv) == 0 {
+		return fmt.Errorf("runner.kind %s needs runner.exec.argv", kind)
+	}
+	if e.MaxResponseBytes < 0 || e.KillGraceSeconds < 0 {
+		return errors.New("runner.exec.max_response_bytes and kill_grace_seconds must not be negative")
+	}
+	return nil
+}
+
+// check holds the selection to its form: agent keys, each named once and by one list only, and a
+// default that is a runner.
+func (p RunnerProfiles) check() error {
+	seen := map[string]string{}
+	for _, l := range []struct {
+		kind string
+		keys []string
+	}{{RunnerKindExec, p.Exec}, {RunnerKindAgent, p.Agent}} {
+		for _, k := range l.keys {
+			if k == "" || len(k) > profile.MaxAgentKeyLen || strings.TrimSpace(k) != k {
+				return fmt.Errorf("runner.profiles.%s: %q is not an agent key", l.kind, k)
+			}
+			switch prev, dup := seen[k]; {
+			case dup && prev == l.kind:
+				return fmt.Errorf("runner.profiles.%s names %s twice", l.kind, k)
+			case dup:
+				return fmt.Errorf("runner.profiles: %s is named under both exec and agent: a profile has one runner (a module job unit's profile keeps the exec runner and gets no agent unit)", k)
+			}
+			seen[k] = l.kind
+		}
+	}
+	switch p.Default {
+	case "", RunnerKindExec, RunnerKindAgent:
+	default:
+		return fmt.Errorf("runner.profiles.default %q: want exec, agent, or nothing (a profile neither list names is then refused)", p.Default)
+	}
+	if len(seen) == 0 && p.Default == "" {
+		return errors.New("runner.kind profile needs runner.profiles: name each profile under exec or agent, or set a default")
 	}
 	return nil
 }

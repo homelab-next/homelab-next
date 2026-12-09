@@ -443,3 +443,53 @@ func TestRunner_KindAndExecBlock(t *testing.T) {
 		}
 	}
 }
+
+// runner.kind profile (ADR-0051 decision 18): both runners' blocks, and which runs each profile.
+func TestRunner_KindProfile(t *testing.T) {
+	const blocks = "  exec: {argv: [/opt/dispatch]}\n  agent:\n    launcher: unit\n    body: [/opt/agent/body]\n" +
+		"    gateway_url: 'http://gw.example.internal:4000'\n    model_roles: {engine-a: main-reasoner}\n"
+	cfg := mustParse(t, scopeYAML+"runner:\n  kind: profile\n  profiles:\n    exec: [collect, enrich]\n    agent: [triage]\n"+blocks)
+	r := cfg.Runner
+	if r.Kind != RunnerKindProfile || !r.UsesExec() || !r.UsesAgent() || r.Agent.ModelRoles["engine-a"] != "main-reasoner" {
+		t.Fatalf("runner = %+v", r)
+	}
+	for key, want := range map[string]string{"collect": RunnerKindExec, "enrich": RunnerKindExec, "triage": RunnerKindAgent} {
+		if got, ok := r.RunnerOf(key); !ok || got != want {
+			t.Errorf("RunnerOf(%s) = %q, %v, want %s", key, got, ok, want)
+		}
+	}
+	if got, ok := r.RunnerOf("stranger"); ok {
+		t.Errorf("a profile neither list names runs on %q with no default", got)
+	}
+	withDefault := mustParse(t, scopeYAML+"runner:\n  kind: profile\n  profiles:\n    exec: [collect]\n    default: agent\n"+blocks)
+	if got, ok := withDefault.Runner.RunnerOf("stranger"); !ok || got != RunnerKindAgent {
+		t.Errorf("with a default, RunnerOf = %q, %v", got, ok)
+	}
+	// the single kinds give every profile their one runner, and use only it
+	exec := mustParse(t, scopeYAML+"runner:\n  kind: exec\n  exec: {argv: [agent]}\n").Runner
+	if got, ok := exec.RunnerOf("anything"); !ok || got != RunnerKindExec || exec.UsesAgent() || !exec.UsesExec() {
+		t.Errorf("kind exec: RunnerOf = %q, %v", got, ok)
+	}
+	if got, ok := (Runner{}).RunnerOf("anything"); ok {
+		t.Errorf("no kind: RunnerOf = %q", got)
+	}
+	const exec1, agent1 = "exec: {argv: [/opt/dispatch]}", "agent: {launcher: unit, body: [/opt/agent], gateway_url: 'http://gw.example.internal:4000'}"
+	for name, body := range map[string]string{
+		"no selection":              "runner: {kind: profile, " + exec1 + ", " + agent1 + "}\n",
+		"a profile under both":      "runner: {kind: profile, profiles: {exec: [a, b], agent: [b]}, " + exec1 + ", " + agent1 + "}\n",
+		"a profile twice":           "runner: {kind: profile, profiles: {exec: [a, a]}, " + exec1 + ", " + agent1 + "}\n",
+		"an empty key":              "runner: {kind: profile, profiles: {agent: ['']}, " + exec1 + ", " + agent1 + "}\n",
+		"an unknown default":        "runner: {kind: profile, profiles: {default: harness}, " + exec1 + ", " + agent1 + "}\n",
+		"no exec block":             "runner: {kind: profile, profiles: {agent: [a]}, " + agent1 + "}\n",
+		"no agent block":            "runner: {kind: profile, profiles: {exec: [a]}, " + exec1 + "}\n",
+		"a selection, kind exec":    "runner: {kind: exec, profiles: {exec: [a]}, " + exec1 + "}\n",
+		"a selection, kind agent":   "runner: {kind: agent, profiles: {agent: [a]}, " + agent1 + "}\n",
+		"model roles, kind agent":   "runner: {kind: agent, agent: {launcher: unit, body: [/opt/agent], gateway_url: 'http://gw.example.internal:4000', model_roles: {engine-a: main}}}\n",
+		"an unknown selection key":  "runner: {kind: profile, profiles: {exec: [a], unit: [b]}, " + exec1 + ", " + agent1 + "}\n",
+		"a key file, unit launcher": "runner: {kind: profile, profiles: {agent: [a]}, " + exec1 + ", agent: {launcher: unit, body: [/opt/agent], gateway_url: 'http://gw.example.internal:4000', gateway_key_file: /k}}\n",
+	} {
+		if _, err := Parse([]byte(scopeYAML + body)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

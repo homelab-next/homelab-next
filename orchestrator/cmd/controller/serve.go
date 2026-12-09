@@ -399,6 +399,11 @@ func apiConfig(s *site, st *store.Store, sch *queue.Scheduler, pool *backends.Po
 			if err := reg.CheckGrants(s.catalog); err != nil {
 				return err
 			}
+			// a reloaded set is held to the selection as the first one was: every profile has
+			// a runner (nothing under runner.kind exec or agent, where each has that one)
+			if problems, _ := selectionProblems(cfg, reg.All()); len(problems) > 0 {
+				return errors.Join(problems...)
+			}
 			sch.SetProfiles(reg)
 			lg.Printf("controller: profiles reloaded: %d", len(reg.All()))
 			return nil

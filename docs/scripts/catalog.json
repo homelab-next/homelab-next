@@ -2117,6 +2117,7 @@
       "status": "active",
       "trigger": [
         "make:orchestration-conformance",
+        "make:orchestration-conformance-kinds",
         "ci:ci/orchestration-conformance"
       ]
     },
