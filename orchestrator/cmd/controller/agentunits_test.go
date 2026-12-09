@@ -120,6 +120,91 @@ func TestAgentUnits_Refusals(t *testing.T) {
 	}
 }
 
+// networkSite is unitSite with a network kind in its catalog (declaring addrs, a YAML list's
+// items) that the collector profile is granted in both lanes; the profiles are a copy.
+func networkSite(t *testing.T, addrs string) string {
+	t.Helper()
+	profiles := t.TempDir()
+	raw, err := os.ReadFile(filepath.Join(examples, "mcp/clients/orchestrator/profiles/collector.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, lane := range []string{"  real:\n", "  shadow:\n"} {
+		if strings.Count(text, lane) != 1 {
+			t.Fatalf("the example profile has no single %q", lane)
+		}
+		text = strings.Replace(text, lane, lane+"  - name: search\n    kind: search\n", 1)
+	}
+	writeFile(t, filepath.Join(profiles, "collector.yaml"), text, 0o644)
+	return unitSite(t, func(s string) string {
+		s = replace("profiles_dir: "+examples+"/mcp/clients/orchestrator/profiles", "profiles_dir: "+profiles)(s)
+		at := regexp.MustCompile(`(?m)^grants_catalog: (.+)$`).FindStringSubmatch(s)
+		if at == nil {
+			t.Fatal("no grants_catalog line")
+		}
+		catalog, err := os.ReadFile(at[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind := "  search:\n    url: https://search.example.internal/mcp\n"
+		if addrs != "" {
+			kind += "    addresses: [" + addrs + "]\n"
+		}
+		writeFile(t, at[1], string(catalog)+kind, 0o644)
+		return s
+	})
+}
+
+// ADR-0051 decision 7, from the configuration to the files: a profile granted a network server
+// gets that server's declared addresses in its template beside the gateway's, and its URL in its
+// grants file; a network kind with no declared address, or with a name or a prefix for one, is
+// refused before anything is written.
+func TestAgentUnits_AGrantedNetworkServersDeclaredAddressesReachTheTemplate(t *testing.T) {
+	first, second := netip.AddrFrom4([4]byte{192, 0, 2, 7}), netip.AddrFrom4([4]byte{192, 0, 2, 9})
+	out := t.TempDir()
+	code, stdout, errs := runCmd(t, "agent-units", "--config", networkSite(t, second.String()+", "+first.String()), "--out", out)
+	if code != exitOK {
+		t.Fatalf("agent-units = %d\n%s%s", code, stdout, errs)
+	}
+	tmpl, err := os.ReadFile(filepath.Join(out, "etc/systemd/system/hnx-agent-collector@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\nIPAddressDeny=any\nIPAddressAllow=" + loopback + " " + first.String() + " " + second.String() + "\n"
+	if !strings.Contains(string(tmpl), want) || strings.Count(string(tmpl), "IPAddressAllow=") != 1 {
+		t.Fatalf("the template lacks %q:\n%s", want, tmpl)
+	}
+	grants, err := os.ReadFile(filepath.Join(out, "etc/hnx-agent/collector/grants.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Servers map[string]map[string]any `json:"servers"`
+	}
+	if err := json.Unmarshal(grants, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if s := doc.Servers["search"]; s["transport"] != "http" || s["url"] != "https://search.example.internal/mcp" || len(s) != 4 {
+		t.Fatalf("the network server in the grants file: %v", s)
+	}
+	for name, addrs := range map[string]string{
+		"no declared address": "",
+		"a name":              "search.example.internal",
+		"a prefix":            first.String() + "/24",
+		"a wildcard":          `"*"`,
+	} {
+		dir := t.TempDir()
+		code, _, errs := runCmd(t, "agent-units", "--config", networkSite(t, addrs), "--out", dir)
+		if code != exitProblem || !strings.Contains(errs, "search") {
+			t.Errorf("%s: code %d, %s", name, code, errs)
+		}
+		if left, _ := os.ReadDir(dir); len(left) != 0 {
+			t.Errorf("%s: files were written: %v", name, left)
+		}
+	}
+}
+
 func TestCheck_TheUnitLauncherNeedsSystemd257(t *testing.T) {
 	cfg := unitSite(t, nil)
 	withSystemd(t, 259, nil)

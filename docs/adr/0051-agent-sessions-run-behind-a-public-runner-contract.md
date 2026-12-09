@@ -240,6 +240,18 @@ inputs must not thereby choose what runs as an agent's uid.
      - `MemoryMax=`, `TasksMax=`, `CPUQuota=` and `RuntimeMaxSec=` from the profile's limits, the
        last a backstop a grace past the controller's ceiling.
 
+     *Amended (2026-12-09), as built for network servers.* A granted network MCP server's
+     addresses are **declared**, not resolved at the render: the controller's catalog kind carries
+     `url` and `addresses` (plain addresses only; no name, prefix, zone, unspecified or multicast
+     address), and a network kind with none is refused when the catalog loads, when a profile's
+     grants are rendered and when the units are. The registry does not record a server's addresses,
+     and a name resolved once at deploy would allow whatever the resolver answered that day. The
+     grants file's entry is `transport: http` with the `url`; the addresses are in the profile's
+     template alone (the grants schema is unchanged). Each profile's template allows only the
+     addresses of the servers that profile is granted. The gateway's addresses are still resolved
+     at the render, as above. Not built: the MCP catalog render (`hnx mcp catalog render --client
+     orchestrator`) writes no network kind, so one is written in the controller's catalog by hand.
+
      The template uses `%i` (the escaped instance name), never `%I`, in every path. The instance
      name is the run id: 32 lower-case hex digits from the operating system's generator, which
      also makes it unguessable.

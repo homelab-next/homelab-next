@@ -246,7 +246,7 @@ func (r *Runner) checkDeployed(slug string, servers map[string]runner.Server) er
 		if kind == "" {
 			kind = id
 		}
-		if !ok || d.Kind != kind || d.Command != sv.Command || !slices.Equal(d.Args, sv.Args) || !maps.Equal(d.Env, sv.Env) {
+		if !ok || d.Kind != kind || d.URL != sv.URL || d.Command != sv.Command || !slices.Equal(d.Args, sv.Args) || !maps.Equal(d.Env, sv.Env) {
 			return refuse("server %s is not in the deployed grants file as the profile now grants it: the profile or the catalog changed since the deploy rendered %s (re-render: hnx gen agent-units)", id, path)
 		}
 	}
