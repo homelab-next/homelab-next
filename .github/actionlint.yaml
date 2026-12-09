@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# actionlint's own configuration. Its table of GitHub-hosted runner labels is compiled into each
+# release, and the pinned one (ACTIONLINT_VERSION in ci.yml) predates `ubuntu-26.04`, the hosted
+# image the unit-launcher job needs for systemd 257 or later. The label is declared here so the
+# linter accepts it; drop the entry when the pinned actionlint knows the label.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
