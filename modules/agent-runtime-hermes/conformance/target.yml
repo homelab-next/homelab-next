@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Conformance target (docs/conformance.md, Targets) for this provider: the agent-runner suite runs
+# the module's runner body under the reference launcher (ADR-0051 decision 13), the only adapter a
+# runtime provider's target may name. The body's --python and --tree are where the pinned runtime
+# was installed and built (tools/agent_runtime_hermes.py, `make agent-runtime-hermes-conformance`,
+# does both by hash and then runs this target with no network); the two paths below are the ones
+# that tool prepares.
+#   make agent-runtime-hermes-conformance
+name: agent-runtime-hermes
+capabilities:
+  agent-runner:
+    adapter: conformance.fakes.agent_runner_launcher:make
+    config:
+      body:
+        - /usr/bin/python3
+        - -I
+        - modules/agent-runtime-hermes/runtime/runner_body.py
+        - --python
+        - build/agent-runtime-hermes/venv/bin/python
+        - --tree
+        - build/agent-runtime-hermes/tree
+      exit_classes: {69: BackendFault, 75: ConcurrencyLimited, 1: TurnFailed}
+      # how long the launcher waits for the gateway's usage records: the suite's gateway is a
+      # fake on loopback that answers at once, and its stall checks use sub-second timeouts,
+      # which the launcher refuses under twice this wait (the suite's own figure for its fake)
+      gateway_wait_s: 0.1

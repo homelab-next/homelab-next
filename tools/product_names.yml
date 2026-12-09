@@ -255,3 +255,27 @@ allow:
     reason: "the tests of the chat provider module (modules/openwebui) and of its role (modules/openwebui/roles/openwebui): its manifest, adapter and an overlay that selects it, by the module's id, which is its product's name (a module role is named for the module id, role:<module id>); the compose service and env_file the core role renders carry the product's name"
   - path: "modules/wazuh/registry/services.yml"
     reason: "the wazuh module's status sources use the registry schema's status-source kind poll-prometheus (schemas/platform/service.json), whose enum value is the kind's name; the sources name the metrics row by slot (target.service: metrics), never the product"
+  - path: "orchestrator/internal/config/migrate.go"
+    products: [hermes-agent]
+    reason: "the controller's table of renamed configuration keys: the old key names it still accepts and rewrites carry the runtime's name (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
+  - path: "orchestrator/internal/config/migrate_test.go"
+    products: [hermes-agent]
+    reason: "the tests of that table of renamed configuration keys, which spell the old key names (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
+  - path: "orchestrator/internal/config/siterenames_test.go"
+    products: [hermes-agent]
+    reason: "a site rename that collides with a built-in old key name, which carries the runtime's name (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
+  - path: "examples/llm-orchestrator-gateway/controller.yaml"
+    products: [hermes-agent]
+    reason: "the example configuration of the earlier orchestrator, kept under its old key names for the migration it documents (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
+  - path: "schemas/events/examples/agent.job.finished.controller.json"
+    products: [hermes-agent]
+    reason: "a recorded controller event whose model field is the value the earlier orchestrator wrote (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
+  - path: "tests/orchestration/test_orchestration_store.py"
+    products: [hermes-agent]
+    reason: "the store's tests replay that recorded controller event and its model value (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
+  - path: "tests/conform/test_conform_litellm_turn_source.py"
+    products: [hermes-agent]
+    reason: "a list of model identifiers the turn source must pass through unchanged, one of them the value the earlier orchestrator wrote (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
+  - path: "tests/conform/test_conform_orchestration_controller.py"
+    products: [hermes-agent]
+    reason: "a test that no file under conformance/ cites the private controller's package of that name (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"

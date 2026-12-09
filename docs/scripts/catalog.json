@@ -3,6 +3,81 @@
   "scripts": [
     {
       "exit": {
+        "0": "the step passed",
+        "1": "a digest did not match, a check of the provider did not pass, or upstream as shipped passed a check the module exists for",
+        "2": "usage error"
+      },
+      "id": "agent-runtime-hermes",
+      "inputs": "modules/agent-runtime-hermes (the manifest, runtime/pin.yml, runtime/requirements.txt); a work directory; the network for fetch only",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the work directory (source.tar.gz, venv, tree, stock); the two verdicts",
+      "owner": "maintainers",
+      "path": "tools/agent_runtime_hermes.py",
+      "purpose": "Fetch the pinned agent runtime by hash, build its patched tree, and run the agent-runner suite against the provider's runner body and against upstream as shipped.",
+      "status": "active",
+      "trigger": [
+        "make:agent-runtime-hermes-conformance",
+        "ci:ci/agent-runtime-hermes"
+      ]
+    },
+    {
+      "exit": {
+        "0": "not run as a program; the slot's adapter imports it"
+      },
+      "id": "agent-runtime-hermes-adapter",
+      "inputs": "the runtime's interpreter and unpacked tree, as paths",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the body's argv and its exit-class table",
+      "owner": "platform",
+      "path": "modules/agent-runtime-hermes/python/hnx_modules/agent_runtime_hermes/agent_runtime.py",
+      "purpose": "Give a launcher the argv and exit classes of the agent runtime provider's runner body.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the turn answered",
+        "1": "the turn failed; the end record says how when a typed signal did",
+        "69": "a model call got no HTTP answer from the gateway",
+        "70": "refused before the runtime ran (another gateway, a grants file off its pin, an unlisted server), or the runtime never ran the turn",
+        "75": "the gateway refused for concurrency"
+      },
+      "id": "agent-runtime-hermes-body",
+      "inputs": "$CREDENTIALS_DIRECTORY (spec, prompt, gateway-key, run token), $HNX_GRANTS_FILE and its pin, $HNX_GATEWAY_URL; --python and --tree, the deploy's",
+      "kind": "job",
+      "language": "python",
+      "outputs": "$HNX_RUN_DIR/usage.jsonl and $HNX_RUN_DIR/answer",
+      "owner": "platform",
+      "path": "modules/agent-runtime-hermes/runtime/runner_body.py",
+      "purpose": "Run one agent session's turn on the pinned agent runtime in a home of its own, and write the agent-runner contract's usage stream and answer.",
+      "status": "active",
+      "trigger": [
+        "script:agent-runtime-hermes"
+      ]
+    },
+    {
+      "exit": {
+        "0": "not run as a program; the runtime imports it as a plugin from the run's home"
+      },
+      "id": "agent-runtime-hermes-usage-plugin",
+      "inputs": "the runtime's hook arguments; HNX_RUN_DIR, HNX_RUNNER_STATE, HNX_MODEL_ROLE and HNX_TOOL_MAP from the runner body",
+      "kind": "job",
+      "language": "python",
+      "outputs": "lines appended to $HNX_RUN_DIR/usage.jsonl and to $HNX_RUNNER_STATE",
+      "owner": "platform",
+      "path": "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/__init__.py",
+      "purpose": "Inside the agent runtime's own process, append one usage record per model call and per MCP tool call to the run's usage stream.",
+      "status": "active",
+      "trigger": [
+        "script:agent-runtime-hermes"
+      ]
+    },
+    {
+      "exit": {
         "0": "the run finished (the scanner's own status is in last-run)"
       },
       "id": "aide-scan",
@@ -845,6 +920,7 @@
       "purpose": "Run the inference conformance suite against the repository's own gateway binary and the fake inference server on loopback, holding every check to a pass.",
       "status": "active",
       "trigger": [
+        "ci:ci/agent-runtime-hermes",
         "ci:ci/gateway-conformance",
         "ci:ci/orchestration-conformance"
       ]

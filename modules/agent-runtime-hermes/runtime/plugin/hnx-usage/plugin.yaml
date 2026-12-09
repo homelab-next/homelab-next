@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# The agent-runner provider's usage plugin (see __init__.py). The runner body copies this
+# directory into each run's home and enables it by name; it is never installed from a network.
+name: hnx-usage
+version: 1.0.0
+description: Appends one usage record per model call and per MCP tool call to the run's usage stream.
+author: homelab-next
+provides_hooks:
+  - post_api_request
+  - api_request_error
+  - transform_api_error_classification
+  - post_tool_call
+  - on_session_end
