@@ -88,7 +88,7 @@ def _schema_check(argv: list[str]) -> int:
     return mod.main(argv)
 
 
-GEN_USAGE = """usage: hnx gen {registry,check,fleet-units,gateway,list} ...
+GEN_USAGE = """usage: hnx gen {registry,check,fleet-units,gateway,agent-units,list} ...
 
   registry REGISTRY OUT_DIR [--only NAME]   render every generator from a service registry
   check REGISTRY OUT_DIR [--only NAME]      fail on drift between the registry and OUT_DIR
@@ -96,6 +96,9 @@ GEN_USAGE = """usage: hnx gen {registry,check,fleet-units,gateway,list} ...
   gateway render SPEC OUT_DIR [--check]     LiteLLM config from the model-role table
   gateway provision KEYS_JSON               create LiteLLM virtual keys on a running proxy
   gateway homes --roles ROLES HOME...       no HERMES_HOME names an IP or an engine model id
+  agent-units --config CFG --out DIR [--check]
+                                            the unit launcher's templates, grants files and
+                                            polkit rule, rendered by the controller
   list                                      list generator names
 """
 
@@ -119,6 +122,10 @@ def _gen(argv: list[str]) -> int:
         from homelabnext.generators.llm_gateway import main as gateway_main
 
         return gateway_main(rest)
+    if sub == "agent-units":
+        from homelabnext.generators.agent_units import main as agent_units_main
+
+        return agent_units_main(rest)
     print(f"hnx gen: unknown generator command {sub!r}\n{GEN_USAGE}", file=sys.stderr, end="")
     return 2
 
@@ -130,7 +137,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _registry,
     ),
     "new": ("scaffold a component: hnx new role|capability|detection|schema NAME", _new),
-    "gen": ("run generators: registry|check|fleet-units|gateway|list", _gen),
+    "gen": ("run generators: registry|check|fleet-units|gateway|agent-units|list", _gen),
     "detections": (
         "detections-as-code: lint|run|map|coverage|lint-ids|compile|validate-techniques",
         _detections,

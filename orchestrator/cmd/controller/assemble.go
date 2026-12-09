@@ -312,6 +312,10 @@ func newRunner(cfg config.Config) (runner.Runner, error) {
 			MaxUsageBytes: a.MaxUsageBytes, MaxResponseBytes: a.MaxResponseBytes,
 			RunDirBase: r.RunDirBase, EnvAllowlist: r.EnvAllowlist, DenyEnv: secretEnv(cfg),
 		}
+		if a.Launcher == agentrunner.LauncherUnit {
+			u := a.Unit.WithDefaults()
+			ac.Unit = agentrunner.UnitConfig{InputRoot: u.InputRoot, OutputRoot: u.OutputRoot, ConfigRoot: u.ConfigRoot}
+		}
 		if a.GatewayUsageKeyFile != "" {
 			if !filepath.IsAbs(a.GatewayUsageKeyFile) {
 				return nil, errors.New("agent.gateway_usage_key_file must be an absolute path")

@@ -228,12 +228,72 @@ func (r *Runner) buildSpec(s runner.Session, ceiling time.Duration) (*spec, erro
 		sp.Budgets = sb
 	}
 	// The launcher is trusted and the spec is its own: its gateway is the pinned one by
-	// construction. The check stays, so a change that let a session choose it fails here
+	// construction. The checks stay, so a change that let a session choose it fails here
 	// (ADR-0051 decision 2).
-	if sp.Target.GatewayURL != r.cfg.GatewayURL {
-		return nil, refuse("the session spec names a gateway other than the pinned one")
+	if err := r.checkSpec(sp); err != nil {
+		return nil, err
 	}
 	return sp, nil
+}
+
+// checkSpec holds a session spec to the launcher's rules, whoever wrote it: the launcher's own
+// (buildSpec) or the agent-runner suite's (RunPrepared). The gateway must be the pinned one.
+func (r *Runner) checkSpec(sp *spec) error {
+	switch {
+	case sp.SpecVersion != SpecVersion:
+		return refuse("spec_version %q", sp.SpecVersion)
+	case !runIDRe.MatchString(sp.RunID):
+		return refuse("the run id is not 32 lower-case hex digits")
+	case !slugRe.MatchString(sp.AgentKey) || len(sp.AgentKey) > 64:
+		return refuse("the agent key %q is not a slug", sp.AgentKey)
+	case sp.Lane != runner.LaneReal && sp.Lane != runner.LaneShadow:
+		return refuse("lane %q", sp.Lane)
+	case sp.Prompt.Credential != "prompt":
+		return refuse("the prompt is not the credential named prompt")
+	case len(sp.Toolsets) > 64 || len(sp.Servers) > 64:
+		return refuse("more than 64 toolsets or servers")
+	case sp.Target.GatewayURL != r.cfg.GatewayURL:
+		return refuse("the session spec names a gateway other than the pinned one")
+	case !slugRe.MatchString(sp.Target.ModelRole) || len(sp.Target.ModelRole) > 64:
+		return refuse("model role %q is not a slug", sp.Target.ModelRole)
+	case sp.GatewayTag == "" || !tagRe.MatchString(sp.GatewayTag):
+		return refuse("the gateway tag %q", sp.GatewayTag)
+	case !traceRe.MatchString(sp.Trace) || sp.Trace[3:35] == zeros(32) || sp.Trace[36:52] == zeros(16):
+		return refuse("the trace is not a traceparent")
+	case sp.Limits.Liveness != "cpu" && sp.Limits.Liveness != "progress":
+		return refuse("liveness %q", sp.Limits.Liveness)
+	case sp.Limits.MaxTurns < 0 || sp.Limits.MaxTurns > 10000:
+		return refuse("max_turns %d", sp.Limits.MaxTurns)
+	case !(sp.Limits.TimeoutS > 0) || sp.Limits.TimeoutS > maxSpecSeconds:
+		return refuse("timeout_s %v", sp.Limits.TimeoutS)
+	case sp.Credentials.GatewayKey != runner.CredentialGatewayKey:
+		return refuse("the gateway key is not the credential named %s", runner.CredentialGatewayKey)
+	}
+	for _, x := range append(slices.Clone(sp.Toolsets), sp.Servers...) {
+		if !slugRe.MatchString(x) || len(x) > 64 {
+			return refuse("toolset or server id %q is not a slug", x)
+		}
+	}
+	stall := sp.Limits.StallTimeoutS
+	if stall < 0 || stall > maxSpecSeconds || (stall > 0 && time.Duration(stall*float64(time.Second)) < r.minStall()) {
+		return refuse("stall_timeout_s %.2f: it must be 0 or at least %.2f (twice the gateway wait and a poll)", stall, r.minStall().Seconds())
+	}
+	for k, v := range sp.Credentials.RunTokens {
+		if !slices.Contains(runTokenSet, v) || v != "run-token-"+k {
+			return refuse("run token %q: %q is not one the contract names", k, v)
+		}
+	}
+	if b := sp.Budgets; b != nil {
+		for _, n := range []*int64{b.InputTokens, b.OutputTokens, b.ToolCalls} {
+			if n != nil && *n < 0 {
+				return refuse("a negative budget")
+			}
+		}
+		if c := b.CostUSD; c != nil && (*c < 0 || math.IsNaN(*c) || math.IsInf(*c, 0)) {
+			return refuse("a negative or non-finite budget")
+		}
+	}
+	return nil
 }
 
 // buildGrants is the grants file for s's servers and its pin ("sha256:<hex>"). Each server's
