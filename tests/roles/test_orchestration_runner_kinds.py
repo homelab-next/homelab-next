@@ -214,7 +214,7 @@ def profile_vars(tmp: Path, binary: Path | None = None, **kw) -> dict:
         "orchestration_agent_output_root": str(tmp / "var" / "hnx-agent"),
         "orchestration_agent_config_root": str(tmp / "etc" / "hnx-agent"),
         "orchestration_agent_credstore": str(tmp / "etc" / "credstore.encrypted"),
-        "orchestration_agent_units_root": str(tmp / "out"),
+        "orchestration_agent_units_base": str(tmp / "out"),
         "orchestration_agent_systemd_creds": creds,
         **kw,
     }
@@ -381,7 +381,7 @@ def test_validation_refuses_what_would_leave_a_job_units_profile_without_its_dis
         {"orchestration_agent_exit_classes": {"0": "turn-failed"}},
         {"orchestration_agent_output_root": "/var"},
         {"orchestration_agent_credstore": v["orchestration_agent_config_root"]},
-        {"orchestration_agent_units_root": "relative"},
+        {"orchestration_agent_units_base": "relative"},
         {"orchestration_agent_cpu_quota": "2"},
         {"orchestration_agent_memory_max": "lots"},
     ]  # fmt: skip

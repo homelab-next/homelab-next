@@ -312,12 +312,15 @@
         orchestration_agent_exit_classes.values() | reject('in', orchestration_agent_exit_class_names)
         | list | length == 0
       - >-
-        [orchestration_agent_output_root, orchestration_agent_config_root, orchestration_agent_credstore]
+        [orchestration_agent_output_root, orchestration_agent_config_root]
         | reject('match', orchestration_path_pattern) | list | length == 0
+      - >-
+        orchestration_agent_credstore is match(orchestration_path_pattern)
+        or orchestration_agent_credstore == '/etc/credstore.encrypted'
       - >-
         [orchestration_agent_output_root, orchestration_agent_config_root, orchestration_agent_credstore,
          orchestration_data_root, orchestration_config_dir] | unique | list | length == 5
-      - orchestration_agent_units_root == '/' or orchestration_agent_units_root is match(orchestration_path_pattern)
+      - orchestration_agent_units_base == '/' or orchestration_agent_units_base is match(orchestration_path_pattern)
       - orchestration_agent_systemd_creds is match(orchestration_path_pattern)
       - orchestration_agent_memory_max is match('^[1-9][0-9]{0,5}[KMGT]?\Z')
       - orchestration_agent_tasks_max | int >= 16

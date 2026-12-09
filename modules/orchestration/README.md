@@ -50,7 +50,7 @@ which is a new pin, never a silent change.
 | `/var/lib/hnx-modules/orchestration/` | the data root: `controller.db`, `runs/`, `usage/`, `export/` | service user, 0750 / 0700 |
 | `/etc/systemd/system/hnx-<instance>.service` | the unit | root, 0644 |
 | `/etc/credstore.encrypted/hnx-agent-<key>.gateway-key` | with `orchestration_runner_kind: profile`: each agent profile's gateway key, sealed with the host's key | root, 0600 |
-| `/etc/systemd/system/hnx-agent-<key>@.service`, `/etc/hnx-agent/<key>/grants.json`, `/etc/polkit-1/rules.d/50-hnx-agent-runs.rules` | with `orchestration_runner_kind: profile`: what `controller agent-units` renders for the agent profiles | root, 0644; root:`hnx-agent-<key>`, 0640; root, 0644 |
+| `/etc/systemd/system/hnx-agent-<key>@.service`, `/etc/hnx/agents/<key>/grants.json`, `/etc/polkit-1/rules.d/50-hnx-agent-runs.rules` | with `orchestration_runner_kind: profile`: what `controller agent-units` renders for the agent profiles | root, 0644; root:`hnx-agent-<key>`, 0640; root, 0644 |
 
 A changed binary, unit, configuration, home, catalog or events token **restarts** the controller
 (it cancels its own running sessions on SIGTERM); a changed token file is **SIGHUP** (`systemctl

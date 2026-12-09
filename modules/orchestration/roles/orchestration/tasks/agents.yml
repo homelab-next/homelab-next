@@ -40,7 +40,7 @@
       - --config
       - "{{ orchestration_controller_check_yaml }}"
       - --out
-      - "{{ orchestration_agent_units_root }}"
+      - "{{ orchestration_agent_units_base }}"
       - --check
   register: orchestration_agent_units_check
   changed_when: false
@@ -56,7 +56,7 @@
       - --config
       - "{{ orchestration_controller_check_yaml }}"
       - --out
-      - "{{ orchestration_agent_units_root }}"
+      - "{{ orchestration_agent_units_base }}"
   register: orchestration_agent_units_render
   changed_when: true
   when: not ansible_check_mode and orchestration_agent_units_check.rc != 0

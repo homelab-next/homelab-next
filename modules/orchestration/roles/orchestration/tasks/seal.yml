@@ -7,7 +7,7 @@
 # differs: a converged host is not rewritten.
 - name: Look for the profile's sealed key
   ansible.builtin.stat:
-    path: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_credential_name }}"
+    path: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_cred_label }}"
   register: orchestration_sealed_stat
 
 - name: Open the sealed key on the host
@@ -15,7 +15,7 @@
     argv:
       - "{{ orchestration_agent_systemd_creds }}"
       - decrypt
-      - "--name={{ orchestration_agent_credential_name }}"
+      - "--name={{ orchestration_agent_cred_label }}"
       - "{{ orchestration_sealed_stat.stat.path }}"
       - "-"
   register: orchestration_sealed_now
@@ -31,7 +31,7 @@
       - "{{ orchestration_agent_systemd_creds }}"
       - encrypt
       - --with-key=host
-      - "--name={{ orchestration_agent_credential_name }}"
+      - "--name={{ orchestration_agent_cred_label }}"
       - "-"
       - "-"
     stdin: "{{ lookup('hnx_secret', orchestration_agent_profile.gateway_key) }}"
@@ -55,7 +55,7 @@
 
 - name: Write the profile's sealed key (root's alone; systemd opens it for the run's unit)
   ansible.builtin.copy:
-    dest: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_credential_name }}"
+    dest: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_cred_label }}"
     content: "{{ orchestration_sealed_new.stdout | trim }}\n"
     owner: "{{ orchestration_owner }}"
     group: "{{ orchestration_owner_group }}"
@@ -66,7 +66,7 @@
 
 - name: Hold the sealed key to its owner and mode
   ansible.builtin.file:
-    path: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_credential_name }}"
+    path: "{{ orchestration_agent_credstore }}/hnx-agent-{{ orchestration_agent_profile.key }}.{{ orchestration_agent_cred_label }}"
     state: file
     owner: "{{ orchestration_owner }}"
     group: "{{ orchestration_owner_group }}"

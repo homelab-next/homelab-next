@@ -219,7 +219,7 @@ argument_specs:
       orchestration_agent_config_root:
         type: path
         description: Where each agent profile's grants file is (<root>/<key>/grants.json).
-        default: /etc/hnx-agent
+        default: /etc/hnx/agents
       orchestration_agent_credstore:
         type: path
         description: Where each agent profile's sealed gateway key is (<dir>/hnx-agent-<key>.gateway-key, root's, 0600).
@@ -241,7 +241,7 @@ argument_specs:
         elements: str
         description: Addresses a run unit may reach besides the gateway's and its granted servers' (the site's resolvers, when the body resolves names itself).
         default: []
-      orchestration_agent_units_root:
+      orchestration_agent_units_base:
         type: path
         description: Where controller agent-units writes, as under / (a test's own directory); / on a host.
         default: /

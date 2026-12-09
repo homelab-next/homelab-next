@@ -136,7 +136,7 @@ orchestration_agent_exit_classes: {}
 # each profile's output root <root>/<key>/ (root's, group hnx-agent-<key>, 2770: role agent_users),
 # its grants file <root>/<key>/grants.json, and its sealed gateway key
 orchestration_agent_output_root: /var/lib/hnx-agent
-orchestration_agent_config_root: /etc/hnx-agent
+orchestration_agent_config_root: /etc/hnx/agents
 orchestration_agent_credstore: /etc/credstore.encrypted
 # each run unit's bounds (an OOM kill under the memory bound is resource-limit)
 orchestration_agent_memory_max: 4G
@@ -147,7 +147,7 @@ orchestration_agent_cpu_quota: "200%"
 orchestration_agent_resolver_addresses: []
 # where `controller agent-units` writes (as under /: etc/systemd/system, etc/polkit-1/rules.d and
 # the configuration root); / on a host
-orchestration_agent_units_root: /
+orchestration_agent_units_base: /
 orchestration_agent_systemd_creds: /usr/bin/systemd-creds
 
 # --- profiles, scope, grants ----------------------------------------------------------------------
