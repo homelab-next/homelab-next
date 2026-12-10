@@ -31,6 +31,14 @@ gateway_build_repositories: [localhost/hnx-llm-gateway]
 # guest firewall admits the lab's callers
 gateway_bind: "{{ ansible_host }}"
 gateway_port: 4100
+# Optional, both or neither: pin the gateway's own compose network (an IPv4 CIDR, /16 to /29, judged
+# by compose_app's network_subnet.yml) and the container's address on it (a host address of that
+# network, never its first host: docker's bridge). A caller on this guest reaches the published
+# port through docker's DNAT, which rewrites it to the container's address BEFORE a cgroup address
+# filter (a systemd unit's IPAddressAllow=) sees the packet, so such a caller can be allowed the
+# container's address only if it is fixed. Unset (the default) leaves both to docker.
+gateway_network_subnet: ""
+gateway_container_address: ""
 gateway_dir: /opt/compose/gateway
 gateway_owner: root
 gateway_group: "{{ gateway_gid }}"

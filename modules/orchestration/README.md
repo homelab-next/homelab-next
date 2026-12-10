@@ -301,6 +301,7 @@ What the role does with it, in order:
 | `orchestration_agent_exit_classes` | a body's exit status to `backend-fault`, `concurrency-limited` or `turn-failed` (the provider's manifest names them) |
 | `orchestration_agent_memory_max`, `_tasks_max`, `_cpu_quota` | each run unit's bounds (4G, 512, 200%) |
 | `orchestration_agent_resolver_addresses` | addresses a run unit may reach besides the gateway's and its granted servers' (the site's resolvers) |
+| `orchestration_agent_gateway_container_addresses` | the gateway container's own address(es) on this host, from the gateway module's `gateway_container_address`: docker rewrites a connection to the published port to the container's address before the unit's `IPAddressAllow=` sees it, so a run reaches the gateway only if that fixed address is allowed (one plain address each, nothing wider) |
 | `orchestration_agent_output_root`, `_config_root`, `_credstore` | where the output roots, the grants files and the sealed keys are |
 
 Limits, stated: the host needs systemd 257 or later (`controller check` refuses an older one);

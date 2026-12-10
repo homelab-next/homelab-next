@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# The ONE place a service's pinned address (ipv4_address) is judged: it must be on the pinned
+# network (compose_app_network_subnet, so docker has no say in it), an ordinary host address of
+# that network (not the network address, not the first host, which docker takes for the bridge, and
+# not the broadcast address), a service that has an address of its own (no network_mode), and
+# not another service's. Called once per service that names one (_csa_svc).
+- name: Validate a service's pinned address
+  vars:
+    _csa_addr: "{{ _csa_svc.value.ipv4_address }}"
+    _csa_a: "{{ _csa_addr.split('.') | map('int') | list if _csa_addr is match(compose_app_ipv4_pattern) else [0, 0, 0, 0] }}"
+    _csa_n: "{{ compose_app_network_subnet.split('/')[0].split('.') | map('int') | list if compose_app_network_subnet != '' else [0, 0, 0, 0] }}"
+    _csa_size: "{{ 2 ** (32 - (compose_app_network_subnet.split('/')[1] | int)) if compose_app_network_subnet != '' else 1 }}"
+    _csa_ai: "{{ ((_csa_a[0] * 256 + _csa_a[1]) * 256 + _csa_a[2]) * 256 + _csa_a[3] }}"
+    _csa_ni: "{{ ((_csa_n[0] * 256 + _csa_n[1]) * 256 + _csa_n[2]) * 256 + _csa_n[3] }}"
+  ansible.builtin.assert:
+    that:
+      - compose_app_network_subnet != ''
+      - _csa_addr is string
+      - _csa_addr is match(compose_app_ipv4_pattern)
+      - _csa_svc.value.network_mode is not defined
+      - (_csa_ai | int) >= (_csa_ni | int) + 2
+      - (_csa_ai | int) <= (_csa_ni | int) + (_csa_size | int) - 2
+      - >-
+        compose_app_spec.services.values() | selectattr('ipv4_address', 'defined')
+        | map(attribute='ipv4_address') | select('equalto', _csa_addr) | list | length == 1
+    fail_msg: >-
+      service '{{ _csa_svc.key }}' ipv4_address {{ _csa_addr | string | truncate(40) | to_json }} must be a
+      dotted IPv4 address inside compose_app_network_subnet ({{ compose_app_network_subnet | to_json }}, which
+      must be set), neither its network address, its first host address (docker's bridge) nor its
+      broadcast address, on a service with no network_mode, and no other service's

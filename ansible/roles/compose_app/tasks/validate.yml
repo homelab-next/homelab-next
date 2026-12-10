@@ -155,6 +155,16 @@
   loop_control:
     label: "{{ item.key }}"
 
+# ipv4_address pins a service's address on the project's pinned network, so a rule keyed on the
+# container's own address (a run unit's IPAddressAllow= for a published port that docker rewrites
+# to it) stays valid across recreates. One shared judgement: service_address.yml.
+- name: Validate each service (a pinned address)
+  ansible.builtin.include_tasks: service_address.yml
+  loop: "{{ compose_app_spec.services | dict2items | selectattr('value.ipv4_address', 'defined') | list }}"
+  loop_control:
+    loop_var: _csa_svc
+    label: "{{ _csa_svc.key }}"
+
 - name: Validate each service (volumes)
   ansible.builtin.assert:
     that:

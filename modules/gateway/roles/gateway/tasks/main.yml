@@ -41,6 +41,7 @@
     compose_app_group: "{{ gateway_app.compose_app_group }}"
     compose_app_start: "{{ gateway_app.compose_app_start }}"
     compose_app_validate_with_docker: "{{ gateway_app.compose_app_validate_with_docker }}"
+    compose_app_network_subnet: "{{ gateway_app.compose_app_network_subnet }}"
     compose_app_spec: "{{ gateway_app.compose_app_spec }}"
     compose_app_secret_env: "{{ {'gateway': gateway_secret_values} }}"
   no_log: true

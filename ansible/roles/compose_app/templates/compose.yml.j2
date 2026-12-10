@@ -26,6 +26,11 @@ services:
 {% if svc.network_mode is defined %}
     network_mode: {{ q(svc.network_mode) }}
 {% endif %}
+{% if svc.ipv4_address is defined %}
+    networks:
+      default:
+        ipv4_address: {{ q(svc.ipv4_address) }}
+{% endif %}
 {% if svc.init is defined %}
     init: {{ svc.init | bool | to_json }}
 {% endif %}
