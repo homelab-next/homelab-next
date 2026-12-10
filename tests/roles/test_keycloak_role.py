@@ -548,9 +548,7 @@ def test_creating_the_exempt_flow_sets_every_requirement_and_the_conditions_conf
             "CONDITIONAL") in puts  # fmt: skip
     assert ("/admin/realms/x/authentication/flows/hnx-browser-mfa-exempt-factor/executions",
             "REQUIRED") in puts  # fmt: skip
-    [cfg] = [
-        (p, b) for m, p, b in api.calls if m == "POST" and p.endswith("/config")
-    ]
+    [cfg] = [(p, b) for m, p, b in api.calls if m == "POST" and p.endswith("/config")]
     assert cfg[0].endswith("/authentication/executions/hnx-browser-mfa-exempt-factor-0/config")
     assert cfg[1] == {
         "alias": "hnx-mfa-exempt-condition",
