@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# A post-deploy probe of the agent runner's run units (LL-703): can a unit reach the gateway?
+#
+# The first agent run failed with an empty journal because the unit's address filter (IPAddressDeny=any
+# with IPAddressAllow= the gateway's address) refused a connection docker had already rewritten
+# (DNAT) to the gateway container's address, and CI could not see it: the addresses are the site's.
+# So this asks the host itself, with nothing but the rendered template's own properties. It starts one
+# transient unit under the address, syscall and capability properties of the INSTALLED template of the
+# first agent profile (read back from the file the controller rendered, never restated here) and
+# makes the request a run's runtime makes first: GET /healthz on the gateway's own base URL (a bare
+# connect for https). No key, no model call, no state change; the unit is collected when it ends.
+#   - fails when the address filter refuses the gateway (the typical cause, docker's rewrite to the
+#     container's address, is what orchestration_agent_gateway_container_addresses is for);
+#   - fails when the syscall filter kills or refuses what a TCP client needs.
+- name: Read the installed template of the first agent profile
+  ansible.builtin.slurp:
+    src: "{{ orchestration_agent_units_base | regex_replace('/+$', '') }}/etc/systemd/system/hnx-agent-{{ orchestration_agent_profile_keys | first }}@.service"
+  register: orchestration_probe_template
+
+- name: Name the properties and the gateway the probe uses
+  ansible.builtin.set_fact:
+    orchestration_probe_properties: >-
+      {{ (orchestration_probe_template.content | b64decode).splitlines()
+         | select('match', '^(IPAddressDeny|IPAddressAllow|SystemCallFilter|SystemCallErrorNumber|SystemCallArchitectures|RestrictAddressFamilies|NoNewPrivileges|CapabilityBoundingSet)=')
+         | map('regex_replace', '^', '--property=') | list }}
+    orchestration_probe_scheme: "{{ orchestration_gateway_base_url | urlsplit('scheme') }}"
+    orchestration_probe_host: "{{ orchestration_gateway_base_url | urlsplit('hostname') }}"
+    orchestration_probe_port: "{{ orchestration_gateway_base_url | urlsplit('port') | default(443 if (orchestration_gateway_base_url | urlsplit('scheme')) == 'https' else 80, true) }}"
+
+- name: The template carries the address filter the probe is for
+  ansible.builtin.assert:
+    that:
+      - "'--property=IPAddressDeny=any' in orchestration_probe_properties"
+      - orchestration_probe_properties | select('match', '^--property=IPAddressAllow=.') | list | length == 1
+    fail_msg: >-
+      orchestration: {{ orchestration_agent_units_base }}/etc/systemd/system/hnx-agent-{{ orchestration_agent_profile_keys | first }}@.service
+      has no IPAddressDeny=any with one IPAddressAllow= line: it is not the controller's render (agent-units)
+
+- name: A transient unit with the template's own address and syscall properties reaches the gateway
+  ansible.builtin.command:
+    argv: >-
+      {{ [orchestration_agent_probe_systemd_run, '--quiet', '--wait', '--collect', '--pipe',
+          '--description=hnx agent runner network probe'] + orchestration_probe_properties
+         + [orchestration_agent_probe_python, '-I', '-c', orchestration_agent_probe_script,
+            orchestration_probe_scheme, orchestration_probe_host, orchestration_probe_port | string] }}
+  register: orchestration_probe_result
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The run units' own filter lets a run reach the gateway
+  ansible.builtin.assert:
+    that: orchestration_probe_result.rc == 0
+    fail_msg: >-
+      orchestration: a unit under the installed template's IPAddressDeny/IPAddressAllow and syscall filter could not reach
+      the gateway {{ orchestration_gateway_base_url }} (exit {{ orchestration_probe_result.rc }}:
+      {{ ((orchestration_probe_result.stderr | default('')) ~ ' ' ~ (orchestration_probe_result.stdout | default(''))) | trim | truncate(300) }}).
+      Allowed: {{ orchestration_probe_properties | select('match', '^--property=IPAddressAllow=') | list | first | default('') }}.
+      Docker rewrites a connection to a published port to the container's own address before the unit's filter sees it:
+      set orchestration_agent_gateway_container_addresses to the gateway module's gateway_container_address
+      (a fixed address on its pinned network), so every run is allowed that one address.

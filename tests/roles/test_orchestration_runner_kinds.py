@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import os
 import re
 import subprocess
@@ -437,3 +439,91 @@ def test_the_real_controller_accepts_the_rendered_selection_and_refuses_a_profil
     )  # fmt: skip
     assert done.returncode == 1 and "stray" in done.stdout + done.stderr
     assert "no runner" in done.stdout + done.stderr, done.stdout + done.stderr
+
+
+def _host(last):
+    """An address built from its last octet, so no literal sits in the test."""
+    return str(ipaddress.IPv4Address((10 << 24) | (231 << 16) | (79 << 8) | last))
+
+
+# ------------------------------------------------------------ the post-deploy network probe (LL-703)
+PROBE_TEMPLATE = """[Unit]
+Description=Agent session %i
+[Service]
+User=hnx-agent-triage
+ExecStart="/opt/hnx/body"
+{filter}SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+MemoryMax=4G
+"""
+
+
+def _probe(tmp_path, *, fail=False, filt=True, url="http://gateway-01.example.internal:4100"):
+    units = tmp_path / "units"
+    d = units / "etc" / "systemd" / "system"
+    d.mkdir(parents=True)
+    allow = f"{_host(2)} {_host(9)}"
+    filter_lines = f"IPAddressDeny=any\nIPAddressAllow={allow}\n" if filt else ""
+    (d / "hnx-agent-triage@.service").write_text(PROBE_TEMPLATE.format(filter=filter_lines))
+    log = tmp_path / "run.log"
+    run = fake(
+        tmp_path / "systemd-run",
+        f"import sys, json\nopen({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        f"sys.stderr.write('Connection refused')\nsys.exit({3 if fail else 0})\n",
+    )
+    v = {
+        "orchestration_agent_units_base": str(units),
+        "orchestration_agent_profiles": [{"key": "triage", "gateway_key": key_ref("triage")}],
+        "orchestration_gateway_base_url": url,
+        "orchestration_agent_probe_systemd_run": run,
+    }
+    return run_role(tmp_path, ROLE, "agent_network_probe", v), log, allow
+
+
+def test_the_probe_runs_a_unit_under_the_installed_templates_own_filter_and_asks_the_gateway(
+    tmp_path,
+):
+    r, log, allow = _probe(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    argv = json.loads(log.read_text().splitlines()[0])
+    props = [a for a in argv if a.startswith("--property=")]
+    assert props == [
+        "--property=IPAddressDeny=any",
+        f"--property=IPAddressAllow={allow}",
+        "--property=SystemCallFilter=@system-service",
+        "--property=SystemCallFilter=~@privileged @resources @mount",
+        "--property=SystemCallErrorNumber=EPERM",
+        "--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+        "--property=CapabilityBoundingSet=",
+        "--property=NoNewPrivileges=yes",
+    ]  # nothing of the user, the command or the limits: only what filters a connection
+    assert argv[-3:] == ["http", "gateway-01.example.internal", "4100"]
+    assert "/healthz" in argv[-4]
+
+
+def test_the_probe_defaults_the_port_of_an_https_gateway(tmp_path):
+    r, log, _ = _probe(tmp_path, url="https://gateway-01.example.internal")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads(log.read_text().splitlines()[0])[-3:] == [
+        "https",
+        "gateway-01.example.internal",
+        "443",
+    ]
+
+
+def test_a_unit_that_cannot_reach_the_gateway_fails_the_probe_and_names_the_fix(tmp_path):
+    r, _, allow = _probe(tmp_path, fail=True)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0
+    assert "orchestration_agent_gateway_container_addresses" in out and "exit 3" in out
+    assert "Connection refused" in out
+
+
+def test_a_template_without_the_address_filter_is_not_probed(tmp_path):
+    r, log, _ = _probe(tmp_path, filt=False)
+    assert r.returncode != 0 and "not the controller's render" in r.stdout + r.stderr
+    assert not log.exists()

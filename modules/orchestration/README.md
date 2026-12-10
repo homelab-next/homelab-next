@@ -78,6 +78,7 @@ control host). Everything else has a default; the ones that size the service:
 | `orchestration_tasks_max`, `orchestration_memory_max` | the unit's bounds over the controller **and every session together** |
 | `orchestration_runner_argv` (+ `_usage_args`, `_toolsets_args`, `_exit_classes`, `_env_allowlist`) | the exec runner's command; **the default is the smoke session**, a real agent's command is the site's |
 | `orchestration_runner_dispatch`, `orchestration_job_units` | the exec runner's command is the dispatcher, which runs each agent's session as its module's job unit ("Module job units" below) |
+| `orchestration_agent_probe`, `_probe_systemd_run`, `_probe_python` | health's post-deploy probe of the run units (default on; the host's `systemd-run` and `python3`): a transient unit under the installed template's own `IPAddressDeny=`/`IPAddressAllow=` and syscall properties asks the gateway's `/healthz`, so a unit that cannot reach the gateway is a failed health check, not an empty journal (LL-703) |
 | `orchestration_runner_kind`, `orchestration_agent_profiles`, `orchestration_agent_body` | `profile`: one controller runs the job units on the exec runner and the listed agent profiles on the agent runner's unit launcher ("Agent profiles" below) |
 
 ## Module job units: a job that runs as its module's own unit
