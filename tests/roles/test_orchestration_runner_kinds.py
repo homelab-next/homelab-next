@@ -462,7 +462,7 @@ MemoryMax=4G
 """
 
 
-def _probe(tmp_path, *, fail=False, filt=True, url="http://gateway-01.example.internal:" + "4100"):
+def _probe(tmp_path, *, fail=False, filt=True, scheme="http", port=4100):
     units = tmp_path / "units"
     d = units / "etc" / "systemd" / "system"
     d.mkdir(parents=True)
@@ -478,7 +478,12 @@ def _probe(tmp_path, *, fail=False, filt=True, url="http://gateway-01.example.in
     v = {
         "orchestration_agent_units_base": str(units),
         "orchestration_agent_profiles": [{"key": "triage", "gateway_key": key_ref("triage")}],
-        "orchestration_gateway_base_url": url,
+        # NOT orchestration_gateway_base_url: that fact is config.yml's, and a health run on its own
+        # (--tags health) never has it; the probe derives it from the registry
+        "hnx_registry_file": str(
+            registry(tmp_path, **{"llm-gateway": ("gateway-01.example.internal", port, scheme)})
+        ),
+        "orchestration_gateway_id": "llm-gateway",
         "orchestration_agent_probe_systemd_run": run,
     }
     return run_role(tmp_path, ROLE, "agent_network_probe", v), log, allow
@@ -506,12 +511,25 @@ def test_the_probe_runs_a_unit_under_the_installed_templates_own_filter_and_asks
 
 
 def test_the_probe_defaults_the_port_of_an_https_gateway(tmp_path):
-    r, log, _ = _probe(tmp_path, url="https://gateway-01.example.internal")
+    r, log, _ = _probe(tmp_path, scheme="https", port=443)
     assert r.returncode == 0, r.stdout + r.stderr
     assert json.loads(log.read_text().splitlines()[0])[-3:] == [
         "https",
         "gateway-01.example.internal",
         "443",
+    ]
+
+
+def test_the_health_probe_resolves_the_gateway_url_without_config_yml_having_run(tmp_path):
+    """No orchestration_gateway_base_url is passed (see _probe): a standalone ``--tags health`` run
+    derives it from the registry the way config.yml does, instead of failing as undefined."""
+    r, log, _ = _probe(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "undefined" not in r.stdout + r.stderr
+    assert json.loads(log.read_text().splitlines()[0])[-3:] == [
+        "http",
+        "gateway-01.example.internal",
+        "4100",
     ]
 
 

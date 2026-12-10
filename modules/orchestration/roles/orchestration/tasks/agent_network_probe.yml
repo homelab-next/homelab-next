@@ -12,6 +12,9 @@
 #   - fails when the address filter refuses the gateway (the typical cause, docker's rewrite to the
 #     container's address, is what orchestration_agent_gateway_container_addresses is for);
 #   - fails when the syscall filter kills or refuses what a TCP client needs.
+- name: Resolve the gateway's URL from the registry (a health run on its own has not run config.yml)
+  ansible.builtin.include_tasks: gateway_url.yml
+
 - name: Read the installed template of the first agent profile
   ansible.builtin.slurp:
     src: "{{ orchestration_agent_units_base | regex_replace('/+$', '') }}/etc/systemd/system/hnx-agent-{{ orchestration_agent_profile_keys | first }}@.service"
