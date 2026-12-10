@@ -12,6 +12,7 @@
       - nut_ups_shutdown_charge_percent | int >= 0 and nut_ups_shutdown_charge_percent | int <= 90
       - nut_ups_shutdown_cmd is match("^[A-Za-z0-9 /._:+'-]+\Z")
       - nut_ups_cut_power is boolean
+      - nut_ups_metrics_only | default(false) is boolean
       - nut_ups_textfile_dir is match(nut_ups_path_pattern)
       - nut_ups_state_dir is match(nut_ups_path_pattern)
       - nut_ups_conf_dir is match(nut_ups_path_pattern)

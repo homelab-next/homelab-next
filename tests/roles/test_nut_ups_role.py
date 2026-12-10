@@ -96,8 +96,11 @@ def _render(tmp_path, **kw):
     return out
 
 
-def _run_check(tmp_path, status, charge, monitor="active\n", **kw):
-    fake(tmp_path / "upsc", f"print('ups.status: {status}')\nprint('battery.charge: {charge}')\n")
+def _run_check(tmp_path, status, charge, monitor="active\n", extra="", **kw):
+    fake(
+        tmp_path / "upsc",
+        f"print('ups.status: {status}')\nprint('battery.charge: {charge}')\n{extra}",
+    )
     logging_fake(tmp_path, "upsmon")
     logging_fake(tmp_path, "systemctl", monitor)
     script = _render(tmp_path, **kw)
@@ -167,3 +170,39 @@ def test_validate_refuses_values_that_could_add_a_config_line(tmp_path):
     res = run_cases(tmp_path, "nut_ups", "readiness", base, list(over.values()))
     failed = [r[0] for r in res]
     assert failed[0] is False and all(failed[1:]), res
+
+
+def test_checker_exports_replace_battery_runtime_load_and_status(tmp_path):
+    prom = _run_check(
+        tmp_path,
+        "OL RB",
+        100,
+        extra="print('battery.runtime: 360')\nprint('ups.load: 23')\n",
+    )
+    assert 'nut_ups_replace_battery{ups="pm-ups"} 1' in prom
+    assert 'nut_ups_battery_runtime_seconds{ups="pm-ups"} 360' in prom
+    assert 'nut_ups_load_percent{ups="pm-ups"} 23' in prom
+    assert 'nut_ups_status_info{ups="pm-ups",status="OL RB"} 1' in prom
+    assert not any(c.startswith("upsmon") for c in calls(tmp_path))  # RB alone never shuts down
+
+
+def test_checker_replace_battery_is_zero_and_absent_fields_are_omitted(tmp_path):
+    prom = _run_check(tmp_path, "OL", 100)
+    assert 'nut_ups_replace_battery{ups="pm-ups"} 0' in prom
+    assert "nut_ups_load_percent" not in prom and "battery_runtime_seconds" not in prom
+
+
+def test_checker_metrics_only_never_forces_a_shutdown(tmp_path):
+    _run_check(tmp_path, "OB DISCHRG", 5, nut_ups_metrics_only=True)
+    assert not any(c.startswith("upsmon") for c in calls(tmp_path))
+
+
+def test_metrics_only_config_installs_the_checker_and_touches_no_nut_file(tmp_path):
+    v = _vars(tmp_path, nut_ups_metrics_only=True)
+    r = run_role(tmp_path, "nut_ups", "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "libexec/nut-ups-check").exists()
+    assert (tmp_path / "textfile/nut_ups.prom").exists()
+    assert not list((tmp_path / "nut").iterdir())  # no NUT configuration written
+    assert not (tmp_path / "state/upsmon-password").exists()
+    assert [c for c in calls(tmp_path) if "is-active" not in c] == ["systemctl daemon-reload"]

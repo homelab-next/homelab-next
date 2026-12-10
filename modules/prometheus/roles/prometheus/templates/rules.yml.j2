@@ -75,6 +75,15 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} UPS reports low battery: the host is shutting down"
 {% endraw %}
+      - alert: UpsReplaceBattery
+        expr: nut_ups_replace_battery == 1
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} UPS reports replace battery (RB): its pack no longer holds its rated runtime"
+{% endraw %}
       - alert: UpsMonitorDown
         expr: nut_monitor_active == 0
         for: 5m

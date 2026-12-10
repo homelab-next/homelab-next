@@ -17,7 +17,13 @@ Metrics (the metrics service's alert rules read them):
   nut_ups_up                  1 when upsc answers for the UPS
   nut_ups_on_battery          1 when the UPS status carries OB
   nut_ups_low_battery         1 when the UPS status carries LB
-  nut_ups_battery_charge_percent
+  nut_ups_battery_charge_percent    (battery.charge)
+  nut_ups_battery_runtime_seconds   (battery.runtime, when the UPS reports it; some units, e.g. the
+                                     GoldenMate iDowell-HID ones, report a FIXED NOMINAL while on mains,
+                                     so alert on the slope or on on_battery, never on a low absolute value)
+  nut_ups_load_percent              (ups.load, only when the UPS reports it; many small units do not)
+  nut_ups_replace_battery           1 when the UPS status carries RB (replace battery)
+  nut_ups_status_info               always 1; the label `status` is the raw ups.status string (OL, OB DISCHRG, ...)
   nut_monitor_active          1 when the shutdown monitor (nut-monitor) is active
   nut_ups_check_timestamp_seconds   when this check last ran (a stale value alerts)
 Fallback shutdown: on battery with charge at or under the floor, ask upsmon for a forced shutdown
@@ -32,7 +38,8 @@ UPSC = {{ nut_ups_upsc_cli | to_json }}
 UPSMON = {{ nut_ups_upsmon_cli | to_json }}
 SYSTEMCTL = {{ nut_ups_systemctl_cli | to_json }}
 OUT = os.path.join({{ nut_ups_textfile_dir | to_json }}, "nut_ups.prom")
-FLOOR = {{ nut_ups_shutdown_charge_percent | int }}
+# a metrics-only host (NUT hand-managed, role nut_ups_metrics_only) never has its shutdown decided here
+FLOOR = {{ 0 if (nut_ups_metrics_only | default(false)) else nut_ups_shutdown_charge_percent | int }}
 LBL = '{ups="' + UPS + '"}'
 
 
@@ -42,6 +49,13 @@ def run(argv):
         return r.returncode, r.stdout
     except (OSError, subprocess.TimeoutExpired):
         return 127, ""
+
+
+def num(key, vars_):
+    try:
+        return float(vars_.get(key, "nan"))
+    except ValueError:
+        return float("nan")
 
 
 def main():
@@ -55,10 +69,10 @@ def main():
     flags = vars_.get("ups.status", "").split()
     on_batt = 1 if "OB" in flags else 0
     low = 1 if "LB" in flags else 0
-    try:
-        charge = float(vars_.get("battery.charge", "nan"))
-    except ValueError:
-        charge = float("nan")
+    rb = 1 if "RB" in flags else 0
+    charge = num("battery.charge", vars_)
+    runtime = num("battery.runtime", vars_)
+    load = num("ups.load", vars_)
     mrc, mout = run([SYSTEMCTL, "is-active", "nut-monitor.service"])
     mon = 1 if mrc == 0 and mout.strip() == "active" else 0
     lines = [
@@ -77,6 +91,28 @@ def main():
             "# HELP nut_ups_battery_charge_percent battery charge",
             "# TYPE nut_ups_battery_charge_percent gauge",
             "nut_ups_battery_charge_percent" + LBL + " " + format(charge, "g"),
+        ]
+    if runtime == runtime:
+        lines += [
+            "# HELP nut_ups_battery_runtime_seconds battery.runtime as the UPS reports it (a fixed nominal on some units while on mains)",
+            "# TYPE nut_ups_battery_runtime_seconds gauge",
+            "nut_ups_battery_runtime_seconds" + LBL + " " + format(runtime, "g"),
+        ]
+    if load == load:
+        lines += [
+            "# HELP nut_ups_load_percent ups.load (only UPSes that report it)",
+            "# TYPE nut_ups_load_percent gauge",
+            "nut_ups_load_percent" + LBL + " " + format(load, "g"),
+        ]
+    if up:
+        status = vars_.get("ups.status", "").replace("\\", "").replace('"', "")
+        lines += [
+            "# HELP nut_ups_replace_battery 1 when the UPS reports replace battery (RB)",
+            "# TYPE nut_ups_replace_battery gauge",
+            "nut_ups_replace_battery" + LBL + " " + str(rb),
+            "# HELP nut_ups_status_info the raw ups.status string as a label",
+            "# TYPE nut_ups_status_info gauge",
+            'nut_ups_status_info{ups="' + UPS + '",status="' + status + '"} 1',
         ]
     lines += [
         "# HELP nut_monitor_active 1 when nut-monitor (the shutdown controller) is active",

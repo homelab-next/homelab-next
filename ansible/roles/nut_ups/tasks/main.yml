@@ -9,6 +9,7 @@
   ansible.builtin.include_tasks: validate.yml
 
 - name: Install NUT (server, client and the USB driver; no recommends)
+  when: not nut_ups_metrics_only
   ansible.builtin.apt:
     name: [nut-server, nut-client]
     state: present
@@ -18,6 +19,7 @@
   ansible.builtin.include_tasks: config.yml
 
 - name: Re-trigger udev (a UPS plugged in before the package keeps root-only ownership of its device node)
+  when: not nut_ups_metrics_only
   ansible.builtin.command:
     argv: [udevadm, trigger, --subsystem-match=usb, --action=add]
   changed_when: false
@@ -28,4 +30,4 @@
     name: "{{ item }}"
     enabled: true
     state: started
-  loop: [nut-driver.target, nut-server.service, nut-monitor.service, hnx-nut-ups-check.timer]
+  loop: "{{ ['hnx-nut-ups-check.timer'] if nut_ups_metrics_only else ['nut-driver.target', 'nut-server.service', 'nut-monitor.service', 'hnx-nut-ups-check.timer'] }}"

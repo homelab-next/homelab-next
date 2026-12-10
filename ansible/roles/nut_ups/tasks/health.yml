@@ -19,6 +19,7 @@
       ansible.builtin.command:
         argv: [grep, -c, "^MONITOR {{ nut_ups_name }}@localhost ", "{{ nut_ups_conf_dir }}/upsmon.conf"]
       register: nut_ups_monline
+      when: not nut_ups_metrics_only
       changed_when: false
       check_mode: false
     - name: The metrics file is fresh
@@ -31,7 +32,7 @@
         that:
           - nut_ups_status.stdout | trim != ''
           - nut_ups_mon.stdout | trim == 'active'
-          - nut_ups_monline.stdout | trim | int >= 1
+          - nut_ups_metrics_only or nut_ups_monline.stdout | trim | int >= 1
           - nut_ups_prom.stat.exists
           - (now().timestamp() - nut_ups_prom.stat.mtime) < nut_ups_health_max_age_seconds | int
         fail_msg: "nut_ups: the UPS does not answer, nut-monitor is not active, upsmon.conf has no MONITOR line, or the metrics are stale"
