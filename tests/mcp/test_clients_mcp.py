@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import ssl
+import stat
 import subprocess
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from typing import ClassVar
 from urllib.parse import parse_qs, urlsplit
 
@@ -122,10 +125,10 @@ def controller(cert):
     srv.server_close()
 
 
-def key_file(tmp_path, value=KEY, mode=0o600):
-    p = tmp_path / f"api-key-{abs(hash((value, mode)))}"
+def key_file(tmp_path, value=KEY, name="api-key"):
+    p = tmp_path / f"{name}-{abs(hash(value))}"
     p.write_text(value + "\n")
-    p.chmod(mode)
+    p.chmod(0o600)
     return str(p)
 
 
@@ -221,9 +224,18 @@ def test_a_refused_key_or_a_failing_controller_is_a_tool_error_that_does_not_ech
     assert err and "HTTP 503" in text
 
 
-def test_the_key_file_must_be_private_and_one_token(tmp_path, cert, controller):
+def test_the_key_file_must_be_private_and_one_token(tmp_path, cert, controller, monkeypatch):
+    loose = key_file(tmp_path, name="loose")
+    real = Path.stat
+
+    def looser(self, *a, **k):  # this file reports a group-readable mode (nothing is chmod-ed)
+        st = real(self, *a, **k)
+        mode = st.st_mode | stat.S_IRGRP if self.name.startswith("loose") else st.st_mode
+        return os.stat_result((mode, *tuple(st)[1:]))
+
+    monkeypatch.setattr(Path, "stat", looser)
     for kw, msg in [
-        ({"key_file": key_file(tmp_path, mode=0o640)}, "0600"),
+        ({"key_file": loose}, "0600"),
         ({"key_file": key_file(tmp_path, "two words")}, "one token"),
         ({"key_file": str(tmp_path / "absent")}, "cannot be read"),
     ]:
