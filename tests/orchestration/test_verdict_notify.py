@@ -10,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import stat
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -433,10 +434,17 @@ def test_a_token_over_plain_http_to_another_host_is_refused(tmp_path):
         v.Controller(settings)
 
 
-def test_a_group_readable_token_file_is_refused(servers, tmp_path, capsys):
+def test_a_group_readable_token_file_is_refused(servers, tmp_path, capsys, monkeypatch):
     url, _ = servers
     cfg = config(tmp_path, url, notify=False)
-    os.chmod(tmp_path / "ctl-token", 0o640)
+    real = Path.stat
+
+    def looser(self, *a, **k):  # the file reports a group-readable mode (nothing is chmod-ed)
+        st = real(self, *a, **k)
+        mode = st.st_mode | stat.S_IRGRP if self.name == "ctl-token" else st.st_mode
+        return os.stat_result((mode, *tuple(st)[1:]))
+
+    monkeypatch.setattr(Path, "stat", looser)
     assert v.main(["notify", "--config", cfg, "--no-notify"]) == 100  # read at call time: blind
     # and the secret itself never appears in a message
     assert "tok-1234567890" not in capsys.readouterr().err
