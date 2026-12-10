@@ -53,6 +53,11 @@ Exit statuses (``exit_classes`` in the module's manifest and conformance target)
 could not be reached, 75 the gateway refused for concurrency, 1 a failure the ``end`` record
 classifies or leaves as a failed turn, 70 a refusal or a runtime that did not start.
 
+``--reasoning-effort LEVEL`` (the deploy's, like ``--context-length``) sets the runtime's
+``agent.reasoning_effort`` for every run. Left out, the runtime sends its own default, ``medium``,
+which a model whose chat template does not take that level rejects with a 400 (Qwen4's takes low,
+high and xhigh: the first agent run on the lab's local model, 2026-12-10).
+
 ``--no-usage-plugin`` runs the runtime as upstream ships it. Its only usage report is one total
 per run, written by a one-shot mode that takes the prompt in argv, which the contract forbids; so
 the stream then holds no call record and no typed ending at all. The module's conformance run
@@ -94,6 +99,9 @@ IDLE_EXIT_S = 5
 STOP_WAIT_S = 10.0
 #: the context window assumed when the deploy names none
 CONTEXT_LENGTH = 131072
+#: the runtime's own levels for ``agent.reasoning_effort`` (``--reasoning-effort``); a model's chat
+#: template may take fewer (Qwen4's: low, high, xhigh), which is why the deploy names one
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 #: the runtime's name for an MCP tool is mcp__<server>__<tool>, each part with every character
 #: outside [A-Za-z0-9_] replaced by "_" (a name over 64 characters is cut and hashed, so a very
 #: long tool name reaches the stream cut the same way)
@@ -170,6 +178,7 @@ def render_config(
     plugin: bool,
     run_token: bool,
     context_length: int = CONTEXT_LENGTH,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     """The run's config file (JSON, which the runtime reads as YAML): no secret in it."""
     headers = {TAG_HEADER: spec["gateway_tag"], "traceparent": spec["trace"]}
@@ -193,6 +202,8 @@ def render_config(
         "api_max_retries": 1,
         "auto_recovery_cycles": 0,
     }
+    if reasoning_effort:
+        cfg["agent"]["reasoning_effort"] = reasoning_effort
     cfg["fallback_providers"] = []
     cfg["gateway"] = {"unmanaged_idle_exit_seconds": IDLE_EXIT_S}
     cfg["plugins"] = {
@@ -298,6 +309,10 @@ def main(argv: list[str]) -> int:
     if not context.isdigit() or int(context) < 1:
         return refuse("--context-length is not a positive integer")
 
+    effort = opt("--reasoning-effort")
+    if effort is not None and effort not in REASONING_EFFORTS:
+        return refuse(f"--reasoning-effort is not one of {', '.join(REASONING_EFFORTS)}")
+
     spec = json.loads(_cred("spec"))
     gateway = os.environ.get("HNX_GATEWAY_URL") or ""
     if not gateway or spec["target"]["gateway_url"] != gateway:
@@ -334,6 +349,7 @@ def main(argv: list[str]) -> int:
             plugin=use_plugin,
             run_token=bool(token),
             context_length=int(context),
+            reasoning_effort=effort,
         )
         with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=1)

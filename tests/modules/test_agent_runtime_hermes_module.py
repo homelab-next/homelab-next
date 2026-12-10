@@ -129,6 +129,18 @@ def test_only_the_specs_servers_and_the_trace_only_to_a_local_one():
     assert render(servers=())["platform_toolsets"] == {"cli": ["no_mcp"]}
 
 
+def test_reasoning_effort_is_the_deploys_and_left_out_when_not_named():
+    assert "reasoning_effort" not in render()["agent"]
+    assert render(reasoning_effort="low")["agent"]["reasoning_effort"] == "low"
+    assert set(body.REASONING_EFFORTS) >= {"low", "high", "xhigh"}
+
+
+def test_an_unknown_reasoning_effort_is_refused_before_anything_runs(capsys):
+    argv = ["--python", "/p", "--tree", "/t", "--reasoning-effort", "medum"]
+    assert body.main(argv) == body.EXIT_REFUSED
+    assert "--reasoning-effort" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("path", "value"),
     [
