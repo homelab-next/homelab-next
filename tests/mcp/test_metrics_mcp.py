@@ -265,6 +265,8 @@ def test_check_and_main(store, tmp_path, capsys):
     cfg = write(tmp_path, store_url=store)
     assert metrics_mcp.main(["mcp", "--config", str(cfg), "--check"]) == 0
     assert "answers" in capsys.readouterr().out
+    assert metrics_mcp.main(["mcp", "--help"]) == 0
+    assert "hnx metrics mcp" in capsys.readouterr().out
     assert metrics_mcp.main(["mcp"]) == 2 and metrics_mcp.main(["serve"]) == 2
     assert metrics_mcp.main(["mcp", "--config", str(tmp_path / "nope.yml")]) == 2
     dead = write(tmp_path, store_url=f"http://{LOOP}:9")

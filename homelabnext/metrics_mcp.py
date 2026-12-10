@@ -478,7 +478,7 @@ def main(argv: list[str]) -> int:
     """``hnx metrics mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
     usage or settings, 100 when ``--check`` could not read the store."""
     args = list(argv)
-    if args and args[0] in ("-h", "--help"):
+    if any(a in ("-h", "--help") for a in args):
         print(main.__doc__)
         return 0
     if not args or args[0] != "mcp":
