@@ -178,6 +178,13 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
             "(the Stage 4 proof approver): the idp_realm generator renders a user-profile "
             "validator refusing each, and lists them for the IdP module's health hook",
         )
+        p.add_argument(
+            "--mfa-exempt-group",
+            default=None,
+            metavar="GROUP",
+            help="the IdP realm's one passkey exemption: the members of this group sign in with "
+            "a password alone, every other user still needs the passkey (default: no exemption)",
+        )
     try:
         args = ap.parse_args(argv)
     except SystemExit as exc:
@@ -247,6 +254,7 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
                 {
                     "edge_hosts": args.edge_host,
                     "reserved_usernames": args.reserved_username,
+                    "mfa_exempt_group": args.mfa_exempt_group,
                     "node_targets": node_targets,
                     "probe_targets": probe_targets,
                 },

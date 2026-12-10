@@ -819,9 +819,13 @@ def client_secret_ref(service: str) -> str:
     return f"secret:{IDP_CLIENT_STORE_AREA}/{service}"
 
 
-def _execution(requirement: str, priority: int, *, authenticator: str = "", flow: str = "") -> dict:
+def _execution(
+    requirement: str, priority: int, *, authenticator: str = "", flow: str = "", config: str = ""
+) -> dict:
     out = {"authenticatorFlow": bool(flow), "priority": priority, "requirement": requirement}
     out.update({"flowAlias": flow} if flow else {"authenticator": authenticator})
+    if config:
+        out["authenticatorConfig"] = config
     out["userSetupAllowed"] = False
     return out
 
@@ -883,7 +887,18 @@ WEBAUTHN_POLICY = {
 }
 
 
-def _mfa_flows() -> list[dict]:
+#: the browser flow rendered when the site names an MFA-exempt group (a NEW alias: the role never
+#: edits a flow in place, so a changed flow ships under a new name and the realm is rebound), the
+#: step that tests a role, and the realm role the exempt group carries (named like the group)
+MFA_EXEMPT_BROWSER_FLOW = "hnx-browser-mfa-exempt"
+EXEMPT_CONDITION = "conditional-user-role"
+EXEMPT_CONDITION_CONFIG = "hnx-mfa-exempt-condition"
+#: the realm attribute naming the exempt group (the module's health hook reads it)
+EXEMPT_ATTRIBUTE = "hnx.mfa_exempt_group"
+_EXEMPT_GROUP = re.compile(r"[a-z][a-z0-9-]{0,62}")
+
+
+def _mfa_flows(exempt_group: str | None = None) -> list[dict]:
     """The realm's user sign-in flows: the browser flow (the session cookie, or the
     username/password form AND the WebAuthn form) and the direct grant flow, which refuses every
     user (``deny-access-authenticator``, REQUIRED: a direct grant can carry no passkey, and
@@ -899,7 +914,13 @@ def _mfa_flows() -> list[dict]:
     is made to register one before the sign-in completes, never let through on the password
     alone (and, were the action disabled, refused).  No one-time code is offered (ADR-0034
     decision 2, amended 2026-11-13): an ALTERNATIVE beside the key is skipped when the user has
-    none of it configured, the ambiguity this flow avoids."""
+    none of it configured, the ambiguity this flow avoids.
+
+    ``exempt_group`` (the site's, default none: nothing changes) renders the one deliberate
+    exception, under a new alias (:data:`MFA_EXEMPT_BROWSER_FLOW`): the passkey step moves into a
+    CONDITIONAL subflow whose condition (``conditional-user-role``, negated) is true for every
+    user who does NOT hold the realm role named like the group, so it is still REQUIRED for all
+    of them and skipped only for a member of that group (the role is granted by the group)."""
 
     def flow(alias: str, top: bool, executions: list[dict], what: str) -> dict:
         return {
@@ -911,6 +932,50 @@ def _mfa_flows() -> list[dict]:
             "topLevel": top,
         }
 
+    if exempt_group:
+        top, forms = MFA_EXEMPT_BROWSER_FLOW, f"{MFA_EXEMPT_BROWSER_FLOW}-forms"
+        factor = f"{MFA_EXEMPT_BROWSER_FLOW}-factor"
+        return [
+            flow(
+                top,
+                True,
+                [
+                    _execution("ALTERNATIVE", 10, authenticator="auth-cookie"),
+                    _execution("ALTERNATIVE", 20, flow=forms),
+                ],
+                "browser sign-in: a session, or a password and a passkey, the passkey skipped "
+                "only for the members of the site's MFA-exempt group (ADR-0034)",
+            ),
+            flow(
+                forms,
+                False,
+                [
+                    _execution("REQUIRED", 10, authenticator="auth-username-password-form"),
+                    _execution("CONDITIONAL", 20, flow=factor),
+                ],
+                "username and password, then a passkey unless the user is in the exempt group",
+            ),
+            flow(
+                factor,
+                False,
+                [
+                    _execution(
+                        "REQUIRED",
+                        10,
+                        authenticator=EXEMPT_CONDITION,
+                        config=EXEMPT_CONDITION_CONFIG,
+                    ),
+                    _execution("REQUIRED", 20, authenticator=SECOND_FACTOR),
+                ],
+                "the passkey, required of every user who is not in the exempt group",
+            ),
+            flow(
+                MFA_DIRECT_GRANT_FLOW,
+                True,
+                [_execution("REQUIRED", 10, authenticator=DIRECT_GRANT_REFUSAL)],
+                "direct grant: refused for every user; no passkey can be presented (ADR-0034)",
+            ),
+        ]
     forms = f"{MFA_BROWSER_FLOW}-forms"
     return [
         flow(
@@ -1246,9 +1311,11 @@ def _realm_services(reg: Registry, edge_hosts) -> list[Service]:
     "identity provider (realm import)",
     when_named=require_realm_idp,
     dirs=("idp",),
-    options=("reserved_usernames", "edge_hosts"),
+    options=("reserved_usernames", "edge_hosts", "mfa_exempt_group"),
 )
-def idp_realm(reg: Registry, reserved_usernames=None, edge_hosts=None) -> dict[str, str]:
+def idp_realm(
+    reg: Registry, reserved_usernames=None, edge_hosts=None, mfa_exempt_group=None
+) -> dict[str, str]:
     """The IdP's realm as an importable realm document (ADR-0034): one confidential OIDC client
     per ``auth: idp`` service (redirects under its public hostname) and one for the auth proxy
     (its callback on every site it guards), the client roles each service's ``roles`` names, a
@@ -1265,7 +1332,18 @@ def idp_realm(reg: Registry, reserved_usernames=None, edge_hosts=None) -> dict[s
 
     ``reserved_usernames`` (the site's, a collection) adds to :data:`RESERVED_USERNAMES`: the
     realm's user profile refuses every one of them as a username (a ``pattern`` validator), and
-    the realm attribute :data:`RESERVED_ATTRIBUTE` lists them for the module's health hook."""
+    the realm attribute :data:`RESERVED_ATTRIBUTE` lists them for the module's health hook.
+
+    ``mfa_exempt_group`` (a group name, default none) is the one exception to the passkey: the
+    members of that group sign in with a password alone, everyone else still needs the passkey
+    (see :func:`_mfa_flows`).  The group is rendered with no client role and with the realm role
+    of the same name; who is in it is runtime data (users are never in the realm document)."""
+    if mfa_exempt_group is not None and (
+        not isinstance(mfa_exempt_group, str) or not _EXEMPT_GROUP.fullmatch(mfa_exempt_group)
+    ):
+        raise GeneratorRefusal(
+            "idp_realm: mfa_exempt_group is one lower-case group name (letters, digits, '-')"
+        )
     reserved = reserved_usernames_of(reserved_usernames)
     if realm_idp(reg) is None:
         return {}
@@ -1300,13 +1378,33 @@ def idp_realm(reg: Registry, reserved_usernames=None, edge_hosts=None) -> dict[s
         }
         for g, grants in sorted(grants.items())
     ]
+    realm_roles: list[dict] = []
+    if mfa_exempt_group:
+        if mfa_exempt_group in {g["name"] for g in groups}:
+            raise GeneratorRefusal(
+                f"idp_realm: mfa_exempt_group {mfa_exempt_group!r} is a group the registry's "
+                "roles already name; the exempt group holds no client role"
+            )
+        groups.append(
+            {
+                "clientRoles": {},
+                "name": mfa_exempt_group,
+                "path": f"/{mfa_exempt_group}",
+                "realmRoles": [mfa_exempt_group],
+            }
+        )
+        groups.sort(key=lambda g: g["name"])
+        realm_roles = [
+            {"description": "MFA-exempt: the passkey step is skipped", "name": mfa_exempt_group}
+        ]
     body = {
         "attributes": {
             "hnx.generated": _hdr(reg, "").strip(),
             RESERVED_ATTRIBUTE: ",".join(reserved),
+            **({EXEMPT_ATTRIBUTE: mfa_exempt_group} if mfa_exempt_group else {}),
         },
-        "authenticationFlows": _mfa_flows(),
-        "browserFlow": MFA_BROWSER_FLOW,
+        "authenticationFlows": _mfa_flows(mfa_exempt_group),
+        "browserFlow": MFA_EXEMPT_BROWSER_FLOW if mfa_exempt_group else MFA_BROWSER_FLOW,
         "directGrantFlow": MFA_DIRECT_GRANT_FLOW,
         "bruteForceProtected": True,
         "clients": clients,
@@ -1321,10 +1419,17 @@ def idp_realm(reg: Registry, reserved_usernames=None, edge_hosts=None) -> dict[s
         "registrationAllowed": False,
         "requiredActions": [dict(a) for a in REALM_REQUIRED_ACTIONS],
         "resetPasswordAllowed": False,
-        "roles": {"client": roles},
+        "roles": {"client": roles, **({"realm": realm_roles} if realm_roles else {})},
         "sslRequired": "all",
         **WEBAUTHN_POLICY,
     }
+    if mfa_exempt_group:
+        body["authenticatorConfig"] = [
+            {
+                "alias": EXEMPT_CONDITION_CONFIG,
+                "config": {"condUserRole": mfa_exempt_group, "negate": "true"},
+            }
+        ]
     return {"idp/realm.json": json.dumps(body, indent=2, sort_keys=True) + "\n"}
 
 

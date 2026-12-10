@@ -73,6 +73,10 @@ OTP_AUTHENTICATORS = {
 }
 SECOND_FACTOR = "webauthn-authenticator"
 PASSKEY_ENROLMENT = "webauthn-register"
+#: the realm attribute naming the one group whose members skip the passkey (rendered only when the
+#: site names one), and the step the exempt flow tests the group's role with
+EXEMPT_ATTRIBUTE = "hnx.mfa_exempt_group"
+EXEMPT_CONDITION = "conditional-user-role"
 REFUSAL = "deny-access-authenticator"
 PROFILE_PROVIDER = "org.keycloak.userprofile.UserProfileProvider"
 #: the realm settings ``sync`` converges on an existing realm (the rest of the document is
@@ -451,6 +455,20 @@ def _create_flow(api: Api, base: str, doc: dict, alias: str, top: bool, parent: 
                 {**have, "requirement": want["requirement"]},
                 ok=(202, 204),
             )
+        if want.get("authenticatorConfig"):
+            configs = {c["alias"]: c for c in doc.get("authenticatorConfig") or []}
+            cfg = configs.get(want["authenticatorConfig"])
+            if cfg is None:
+                raise Refused(
+                    f"flow {alias}: the execution names the config "
+                    f"{want['authenticatorConfig']!r}, which the realm does not render"
+                )
+            api.call(
+                "POST",
+                f"{base}/authentication/executions/{_q(have['id'])}/config",
+                {"alias": cfg["alias"], "config": cfg.get("config") or {}},
+                ok=(201,),
+            )
         if want.get("authenticatorFlow"):
             _create_flow(api, base, doc, want["flowAlias"], False, alias)
 
@@ -715,6 +733,36 @@ def health(api: Api, cfg: dict) -> dict:
         if held:
             problems.append(f"a user holds the reserved username {name!r}")
     pending: set[str] = set()
+    exempt_group = str((doc.get("attributes") or {}).get(EXEMPT_ATTRIBUTE, ""))
+    exempt_ids: set[str] = set()
+    if exempt_group:
+        # the one deliberate exception: members of this group sign in on a password alone, so
+        # they hold no passkey and are not a problem.  The condition that grants it must be
+        # exactly the rendered one (the group's role, negated: true for everyone else).
+        wanted = {c["alias"]: c for c in doc.get("authenticatorConfig") or []}
+        listed_groups = _groups(api, base)
+        if exempt_group not in listed_groups:
+            problems.append(f"the MFA-exempt group {exempt_group!r} is missing")
+        else:
+            _, m = api.call(
+                "GET",
+                f"{base}/groups/{_q(listed_groups[exempt_group]['id'])}/members"
+                "?max=1000&briefRepresentation=true",
+            )
+            exempt_ids = {u["id"] for u in m or []}
+        _, listed = api.call(
+            "GET", f"{base}/authentication/flows/{_q(rep.get('browserFlow', ''))}/executions"
+        )
+        for e in listed or []:
+            if e.get("providerId") != EXEMPT_CONDITION:
+                continue
+            cfg_id = e.get("authenticationConfig")
+            live_cfg = {}
+            if cfg_id:
+                _, got = api.call("GET", f"{base}/authentication/config/{_q(cfg_id)}")
+                live_cfg = (got or {}).get("config") or {}
+            if not any(live_cfg == (w.get("config") or {}) for w in wanted.values()):
+                problems.append("the MFA-exempt condition is not the rendered one")
     # 6. every rendered client and group, each group with exactly its rendered roles; no client
     #    (rendered or the IdP's own) overrides a flow binding
     clients = _client_ids(api, base)
@@ -748,6 +796,8 @@ def health(api: Api, cfg: dict) -> dict:
         for u in members or []:
             if not u.get("enabled", True):
                 continue
+            if u["id"] in exempt_ids:
+                continue  # the MFA-exempt group's members sign in on a password alone, by design
             _, creds = api.call("GET", f"{base}/users/{_q(u['id'])}/credentials")
             if any(c.get("type") == "webauthn" for c in creds or []):
                 continue
