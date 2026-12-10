@@ -159,14 +159,11 @@ def load_settings(path: str | Path) -> Settings:
 
     try:
         doc = safe_load(Path(path).read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise SettingsError(f"cannot read {path}: {exc.strerror or exc}") from None
-    except yaml.YAMLError:
-        raise SettingsError(f"{path} is not YAML") from None
+    except (OSError, yaml.YAMLError) as exc:
+        raise SettingsError(f"{path} cannot be read as YAML ({type(exc).__name__})") from None
     if not isinstance(doc, Mapping):
         raise SettingsError(f"{path}: the settings are a mapping")
-    unknown = sorted(set(doc) - set(Settings.__dataclass_fields__))
-    if unknown:
+    if unknown := sorted(set(doc) - set(Settings.__dataclass_fields__)):
         raise SettingsError(f"{path}: unknown setting(s) {unknown}")
     for need in ("store_url", "listen_host", "listen_port"):
         if doc.get(need) in (None, ""):
