@@ -12,6 +12,7 @@
     hnx orchestration report --db FILE [--days N]
     hnx orchestration export --db FILE [--out FILE|-]
     hnx orchestration import --db FILE EXPORT.jsonl|-
+    hnx orchestration verdict notify --config FILE [--no-notify] [--now T]
 
 ``consume`` drains ``homelabnext.agent.job.finished`` from the bus (``HNX_ENDPOINT_EVENTS``) into
 the store, one pass (a timer runs it); ``ingest`` stores events from a JSON-lines file (one event
@@ -554,6 +555,10 @@ def _turns(a, store: TelemetryStore, clock: Callable[[], float]) -> int:
 
 
 def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time.time) -> int:
+    if list(argv or [])[:1] == ["verdict"]:  # reads the controller's job API, not the store
+        from .verdict import main as verdict_main
+
+        return verdict_main(list(argv or [])[1:])
     a = _parser().parse_args(argv)
     try:
         sources = a.source or [
