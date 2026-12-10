@@ -74,6 +74,7 @@ from typing import Any
 from homelabnext._cliargs import iso_when
 from homelabnext._http import check_plaintext, credential_opener
 from homelabnext._secretfile import SecretFileError, read_secret_file
+from homelabnext._settingsdoc import read_settings_mapping
 from homelabnext.notify.core import Message, Notifier, SendError
 from homelabnext.notify.core_pairs import AGENT_UNMEASURED, AGENT_VERDICT_PAGE
 
@@ -156,16 +157,7 @@ def _origin(path: str | Path, url: Any) -> str:
 
 
 def load_settings(path: str | Path) -> Settings:
-    import yaml
-
-    from homelabnext._yaml import safe_load
-
-    try:
-        doc = safe_load(Path(path).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise SettingsError(f"{path} cannot be read as YAML ({type(exc).__name__})") from None
-    if not isinstance(doc, Mapping):
-        raise SettingsError(f"{path}: the settings are a mapping")
+    doc = read_settings_mapping(path, SettingsError)
     allowed = {
         "controller_url",
         "token_file",
