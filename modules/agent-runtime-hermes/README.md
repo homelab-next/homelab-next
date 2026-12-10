@@ -207,6 +207,15 @@ a malformed request; the lab's Qwen4 takes low, high and xhigh). `--reasoning-ef
 runtime's own levels: none, minimal, low, medium, high, xhigh, max, ultra) sets `agent.reasoning_effort`
 for every run of the deploy's body; an unknown level is refused before anything runs.
 
+A turn that does not complete says why. The body writes a bounded diagnostic (the runtime's exit
+status, the gateway's last typed error with the upstream's `type`, `code` and `param` the gateway
+names, and the last 2048 bytes of the runtime's stdout and of its stderr, with the gateway key and
+the run token removed and control characters dropped) to its own stderr and to `$HNX_RUN_DIR/body.log`.
+Under the unit launcher the unit's stderr is only in the journal, which the controller does not
+read, so the launcher reads `body.log` (bounded, without following a link) into the failed run's
+error text: the run record then names the cause instead of "exit status 1". The diagnostic is
+advisory (nothing classifies from it) and a run that completes writes none.
+
 ## Patches
 
 One, listed in `module.yml` and held by `hnx modules check` and `hnx modules patch-build`:

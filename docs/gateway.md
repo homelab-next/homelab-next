@@ -150,7 +150,15 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   again for TLP and its own limit (a refused fallback is skipped; a TLP refusal of the requested
   role never falls back). All failed: 502 `upstream_error`. `X-HNX-Attempted-Fallbacks: n` only
   on a success a fallback role served. Any other upstream 4xx is returned with its status and the
-  gateway's own error envelope, never the upstream body. A deployment that cannot take the request
+  gateway's own error envelope, never the upstream body; the envelope's message adds the upstream's
+  error `type`, `code` and `param` when each is a short token of `[A-Za-z0-9_.-]` (a field name or an
+  enumerated reason, never free text: `upstream rejected the request (status 400, code 400, param
+  reasoning_effort)`). The operator sees the rest: the call's usage record carries `upstream_error`
+  (only on a call the upstream refused: the reply's error `type`, `code`, `param` and `message`, one
+  printable line of at most 240 bytes with credentials, URLs and long opaque runs removed, or the
+  reply's size when it is not JSON), and the log's `upstream rejected the request` line (and the
+  `reason` of a `deployment failed` line for a 429, 5xx or 401/403) carries the same summary. A
+  deployment that cannot take the request
   at all (an Anthropic translation refusal, or a URL part for a local deployment) is skipped
   without being called; when no deployment was called, that refusal (400, usually
   `unsupported_parameter`) is the answer, recorded with `deployment` null.
@@ -219,8 +227,8 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   refused, with the turn-record field names (`turn_id`, `gateway_tag` from `X-HNX-Tag`,
   `model_role`, `served_role`, `deployment`, token counts, `cache_read_tokens`/`cache_hit` null
   when upstream reports none, `cost_usd` (null when the call did not succeed), `ttft_ms`,
-  `duration_ms`, `fallbacks`, the TLP verdict, `count` and `aggregated_overflow`). Names and numbers only, never prompt
-  or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
+  `duration_ms`, `fallbacks`, the TLP verdict, `count` and `aggregated_overflow`; and, on a call the upstream
+  refused, `upstream_error`, above). Names and numbers only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
   - `count` is 1, except on a refusal at admission (scope, TLP, limits): identical refusals, those
     that agree on every field but `ts`, `turn_id`, `duration_ms` and `count` (so the key, tag,
     roles, status, error code and the whole TLP verdict), are merged into at most one record per

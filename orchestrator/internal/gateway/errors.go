@@ -123,9 +123,11 @@ func upstreamExhausted(credsRefused bool) *apiError {
 }
 
 // upstreamRejected is an upstream 4xx (not 401, 403 or 429): its status with the gateway's own
-// envelope, never the upstream body (ADR-0038 d4).
-func upstreamRejected(status int) *apiError {
-	return &apiError{status: status, message: "upstream rejected the request (status " + strconv.Itoa(status) + ")",
+// envelope, never the upstream body (ADR-0038 d4). detail is the upstream's error identifiers
+// (type, code, param), each only when a short token (upstream_error.go): the caller learns which
+// field or reason, never free text.
+func upstreamRejected(status int, detail string) *apiError {
+	return &apiError{status: status, message: "upstream rejected the request (status " + strconv.Itoa(status) + detail + ")",
 		typ: "invalid_request_error", code: "upstream_rejected"}
 }
 

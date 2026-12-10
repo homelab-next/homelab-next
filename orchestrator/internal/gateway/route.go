@@ -92,7 +92,7 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	}
 	if res.answered {
 		cl.status, cl.errorCode, cl.servedRole, cl.deployment = res.status, res.code, role.alias, d.ID
-		cl.usage, cl.ttft = res.usage, res.ttft
+		cl.usage, cl.ttft, cl.upstreamEr = res.usage, res.ttft, res.upstreamErr
 		return true
 	}
 	if res.unsupported != nil && cl.unsupported == nil {
