@@ -78,7 +78,7 @@ func TestUpstreamErrorExcerptHoldsNoRequestContentOrCredential(t *testing.T) {
 	f := newFixture(t)
 	key := "sk-" + strings.Repeat("a1B2c3D4", 6)
 	f.up1.set(rejectingBackend(422, map[string]any{"error": map[string]any{
-		"message": "bad value; Authorization: Bearer " + key + " at https://user:pw@backend.internal/v1?k=" + key +
+		"message": "bad value; Authorization: Bearer " + key + " at https://user:pw@backend.example.internal/v1?k=" + key +
 			" and an opaque run " + strings.Repeat("Z9", 30) + "\x00\x1b[31m then" + strings.Repeat(" very long text", 80),
 		"code": "bad value with spaces and \"quotes\"", "type": "invalid_request_error"}}))
 	r := f.chat(agentKey, "chat-a")
@@ -95,7 +95,7 @@ func TestUpstreamErrorExcerptHoldsNoRequestContentOrCredential(t *testing.T) {
 	if got == "" {
 		t.Fatal("no excerpt recorded")
 	}
-	for _, bad := range []string{key, "user:pw", "backend.internal", "Z9Z9Z9Z9", "\x00", "\x1b"} {
+	for _, bad := range []string{key, "user:pw", "backend.example.internal", "Z9Z9Z9Z9", "\x00", "\x1b"} {
 		if strings.Contains(got, bad) {
 			t.Fatalf("excerpt %q holds %q", got, bad)
 		}
