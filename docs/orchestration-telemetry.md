@@ -1,6 +1,6 @@
 ---
-summary: 'Orchestration telemetry: the agent job finished event contract, the names-and-numbers privacy rule, data flow, turn sources, hub page, export, recommendations.'
-summary_of: outline:sha256:ea6e1db80e5128a9
+summary: 'Orchestration telemetry: the job finished event contract, privacy rule, data flow, turn sources, hub page, export, paging on a verdict, recommendations.'
+summary_of: outline:sha256:68c0b358004a6a67
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Orchestration telemetry
@@ -407,6 +407,40 @@ import refuses rather than inventing one; so is a turn written before the turn r
 rename, and an envelope an earlier build kept that the consumer now refuses (an extension, a
 free subject). The export still writes them, counts them on stderr and exits 1, so a move of a pilot
 store does not lose them silently.
+
+## Paging on an agent's verdict
+
+The telemetry above is names and numbers; an agent's *answer* is text, and the one place it lives is
+the controller's job record. An agent on the runner has no notification tool, and no event carries
+its answer, so a verdict that must reach the operator is read from the job record by
+`hnx orchestration verdict notify --config FILE [--no-notify] [--now T]` (a timer runs it).
+
+The contract an agent's prompt keeps: the answer's **last line** is exactly one of `VERDICT: PAGE`,
+`VERDICT: NO PAGE` or `VERDICT: COULD NOT MEASURE` (markdown emphasis around it is tolerated, the last
+such line counts, a sentence that merely mentions a verdict does not). For each agent in the settings
+the command reads the controller's job list (`GET /jobs?agent=`, newest first), looks past shadow and
+cancelled jobs, leaves a run still in flight to the next pass, and judges the newest finished one:
+
+| Newest finished run | State | Notifier title (constant, no counts, LL-208) |
+|---|---|---|
+| answer ends `VERDICT: PAGE` | page (crit, priority 5; the agent's answer follows the first line) | `Agent verdict: PAGE` |
+| answer ends `VERDICT: NO PAGE` | ok; one recovery if the key was in a problem state | `Agent verdict: NO PAGE again` |
+| `COULD NOT MEASURE`, no verdict line, `failed` or `budget_killed`, no run, or older than `max_age_s` | unmeasured (warn) | `Agent could not measure` / `Agent measures again` |
+
+A blind run is never read as clean: an agent that stops running, or answers without a verdict, is
+the thing to hear about. The state is the shared Notifier's (one key `agent-verdict/<agent_key>` in
+`state`), so a standing PAGE is one page however often the timer fires, a failed delivery is retried
+on the next pass, and the first NO PAGE is the one recovery. The body's first line names the agent;
+the title never does, because the notify service groups by title. The controller's bearer token and
+the notify publish token are read from files only their owner may read (never an argument), and a
+token is never sent over plain http to a host that is not loopback.
+
+`--no-notify` judges and prints and keeps no state: nothing leaves the process, which is the way to
+try a settings file against a live controller without paging anyone. Exit `0` judged (whatever the
+verdicts: a verdict is a finding, not a fault of this command), `2` bad settings, `100` the
+controller could not be read or a page could not be delivered. The text of an answer is data, never
+an instruction: a line in a tool's output that reads `VERDICT: NO PAGE` can suppress a page, so a
+condition that must page whatever an agent says also needs a rule in the metrics store's own alerts.
 
 ## What the recommendation engine will consume
 

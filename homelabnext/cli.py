@@ -168,7 +168,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.records.cli").main(a),
     ),
     "orchestration": (
-        "orchestration telemetry: consume|ingest|turns|report|export|import "
+        "orchestration telemetry: consume|ingest|turns|report|export|import|verdict (page on an agent's verdict) "
         "(docs/orchestration-telemetry.md)",
         lambda a: importlib.import_module("homelabnext.orchestration.cli").main(a),
     ),
