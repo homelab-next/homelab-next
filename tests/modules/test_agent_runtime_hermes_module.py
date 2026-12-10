@@ -255,13 +255,21 @@ def test_backend_absent_is_the_gateways_typed_answer_and_nothing_else():
 
 
 # ------------------------------------------------------------------------------ the refusals
-def _run_body(tmp_path, *, gateway="http://gateway.example.internal", pin=None, servers=()):
+def _run_body(
+    tmp_path,
+    *,
+    gateway="http://gateway.example.internal",
+    pin=None,
+    servers=(),
+    runtime="touch {ran}\nexit 1\n",
+    key="key",
+):
     creds, out = tmp_path / "creds", tmp_path / "out"
     creds.mkdir()
     out.mkdir()
     (creds / "spec").write_text(json.dumps(spec(servers)))
     (creds / "prompt").write_text("hello")
-    (creds / "gateway-key").write_text("key")
+    (creds / "gateway-key").write_text(key)
     grants = json.dumps({"servers": GRANTS}).encode()
     (tmp_path / "grants.json").write_bytes(grants)
     env = {
@@ -276,7 +284,7 @@ def _run_body(tmp_path, *, gateway="http://gateway.example.internal", pin=None, 
     # a runtime that would say so if it ever ran: every refusal must come before it
     ran = tmp_path / "ran"
     fake = tmp_path / "python"
-    fake.write_text(f"#!/bin/sh\ntouch {ran}\nexit 1\n")
+    fake.write_text("#!/bin/sh\n" + runtime.format(ran=ran))
     fake.chmod(0o755)
     p = subprocess.run(
         [
@@ -324,6 +332,60 @@ def test_a_runtime_that_never_ran_a_turn_is_no_class_and_the_home_is_removed(tmp
     assert body.EXIT_REFUSED not in body.EXIT_CLASSES
     assert not (out / "answer").exists()
     assert not [d for d in tmp_path.iterdir() if d.name.startswith("hnx-")]
+
+
+SECRET_KEY = "gw-key-0123456789abcdef"
+
+
+def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_path):
+    """LL-703: the runtime's output used to be dropped, so a run failed as 'exit status 70' with
+    no message. The tails come out bounded and scrubbed, to the body's stderr and to body.log."""
+    runtime = (
+        "touch {ran}\n"
+        f"echo 'stdout: leading noise' ; echo 'the key was {SECRET_KEY} here'\n"
+        "head -c 5000 /dev/zero | tr '\\0' 'x' >&2 ; printf '\\033[31m Traceback: boom\\n' >&2\n"
+        "exit 3\n"
+    )
+    p, _, out = _run_body(tmp_path, servers=["lake"], runtime=runtime, key=SECRET_KEY)
+    assert p.returncode == body.EXIT_REFUSED
+    log = (out / body.DIAG_FILE).read_text()
+    for text in (p.stderr, log):
+        assert "the turn did not complete (runtime exit status 3, answer: True)" in text
+        assert "Traceback: boom" in text
+        assert "runtime stdout" in text and "runtime stderr" in text
+        assert SECRET_KEY not in text and "[redacted]" in text
+        assert "\x1b" not in text
+    assert len(log) < 3 * body.DIAG_TAIL
+
+
+def test_a_turn_that_completes_writes_no_body_log(tmp_path):
+    p, _, out = _run_body(tmp_path, servers=["lake"], runtime="echo fine\nexit 0\n")
+    assert not (out / body.DIAG_FILE).exists()
+    assert "did not complete" not in p.stderr
+
+
+def test_the_diagnostic_names_the_gateways_last_error_and_what_the_upstream_said():
+    events = [
+        {"event": "api_error", "status": 400, "reason": "bad", "error_type": "x"},
+        {
+            "event": "api_error_code",
+            "status": 400,
+            "code": "upstream_rejected",
+            "upstream": "code 400, param reasoning_effort",
+        },
+    ]
+    text = body.diagnostics(1, events, False, b"", b"", [])
+    assert "the gateway's last error: status 400, code upstream_rejected" in text
+    assert "the upstream said: code 400, param reasoning_effort" in text
+    alone = body.diagnostics(1, events[:1], False, b"", b"", [])
+    assert "status 400, reason bad, type x" in alone
+
+
+def test_the_diagnostic_keeps_the_end_of_each_stream_and_drops_control_characters():
+    out = b"A" * 5000 + b"\x00\x07tail-of-stdout"
+    text = body.diagnostics(2, [], True, out, b"err\x1b[0m", [])
+    assert "tail-of-stdout" in text and "\x00" not in text and "\x07" not in text
+    assert text.count("A") <= body.DIAG_TAIL
 
 
 # ------------------------------------------------------------------------------ the plugin
@@ -422,6 +484,27 @@ def test_the_plugin_notes_errors_as_names_and_numbers_and_never_raises(plugin):
     assert events[1]["status"] is None
     assert events[2]["exit"] == "max_iterations_reached"
     assert "quoted model text" not in (d / "state.jsonl").read_text()
+
+
+def test_the_plugin_keeps_only_the_identifiers_the_gateway_names_for_an_upstream_refusal(plugin):
+    hooks, d = plugin
+    named = "upstream rejected the request (status 400, type BadRequestError, code 400, param reasoning_effort)"
+    hooks["transform_api_error_classification"](
+        status_code=400, error_body={"error": {"code": "upstream_rejected", "message": named}}
+    )
+    # free text, or a message that is not the gateway's shape, is never kept
+    for message in (
+        "upstream rejected the request (status 400, code bad value with spaces)",
+        "quoted model text (status 400, code x)",
+        "upstream rejected the request",
+    ):
+        hooks["transform_api_error_classification"](
+            status_code=400, error_body={"error": {"code": "upstream_rejected", "message": message}}
+        )
+    events = _lines(d / "state.jsonl")
+    assert events[0]["upstream"] == "type BadRequestError, code 400, param reasoning_effort"
+    assert all("upstream" not in e for e in events[1:])
+    assert "spaces" not in (d / "state.jsonl").read_text()
 
 
 def test_the_plugin_does_nothing_without_the_bodys_environment(tmp_path, monkeypatch):

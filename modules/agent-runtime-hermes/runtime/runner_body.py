@@ -58,6 +58,17 @@ classifies or leaves as a failed turn, 70 a refusal or a runtime that did not st
 which a model whose chat template does not take that level rejects with a 400 (Qwen4's takes low,
 high and xhigh: the first agent run on the lab's local model, 2026-12-10).
 
+**A failed turn says why.** The runtime's stdout and stderr and the gateway's last typed error used
+to be discarded (stdout) or left to the unit's journal (stderr), so a failed run reached the
+controller as an exit status with no message: a gateway 400 whose cause was a request field, a
+runtime that wrote a traceback and died. When the turn does not complete the body writes a short
+diagnostic (the runtime's exit status, the last gateway error's status, code and the upstream's
+type, code and param that the gateway names, and the last ``DIAG_TAIL`` bytes of the runtime's
+stdout and of its stderr, each with the gateway key and the run token removed and control
+characters dropped) to its own stderr and to ``$HNX_RUN_DIR/body.log``, which the unit launcher
+reads into the run's error text. It is advisory: nothing classifies from it (the ``end`` record is
+still typed signals only), and a run that completes writes none.
+
 ``--no-usage-plugin`` runs the runtime as upstream ships it. Its only usage report is one total
 per run, written by a one-shot mode that takes the prompt in argv, which the contract forbids; so
 the stream then holds no call record and no typed ending at all. The module's conformance run
@@ -99,6 +110,10 @@ IDLE_EXIT_S = 5
 STOP_WAIT_S = 10.0
 #: the context window assumed when the deploy names none
 CONTEXT_LENGTH = 131072
+#: bytes of the runtime's stdout and of its stderr a failed turn's diagnostic keeps (the last ones)
+DIAG_TAIL = 2048
+#: the file in the run directory the launcher reads the diagnostic from
+DIAG_FILE = "body.log"
 #: the runtime's own levels for ``agent.reasoning_effort`` (``--reasoning-effort``); a model's chat
 #: template may take fewer (Qwen4's: low, high, xhigh), which is why the deploy names one
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
@@ -294,6 +309,49 @@ def conclude(
     return end, EXIT_REPORTED
 
 
+def _text(raw: bytes, secrets: list[str]) -> str:
+    """The last ``DIAG_TAIL`` bytes of ``raw`` as text: each secret removed, control characters
+    (but a line break or a tab) dropped."""
+    text = raw[-DIAG_TAIL:].decode("utf-8", "replace")
+    for secret in secrets:
+        if len(secret) >= 8:
+            text = text.replace(secret, "[redacted]")
+    return "".join(c for c in text if c in "\n\t" or (c >= " " and c != "\x7f")).strip()
+
+
+def diagnostics(
+    rc: int,
+    events: list[dict[str, Any]],
+    answered: bool,
+    stdout: bytes,
+    stderr: bytes,
+    secrets: list[str],
+) -> str:
+    """Why a turn did not complete, for the run's error text: the runtime's exit status, the last
+    typed gateway error, and the tails of the runtime's output. Advisory, bounded, no secret."""
+    lines = [
+        f"runner_body: the turn did not complete (runtime exit status {rc}, answer: {answered})"
+    ]
+    codes = [e for e in events if e.get("event") == "api_error_code"]
+    if codes:
+        c = codes[-1]
+        said = f"status {c.get('status')}, code {c.get('code')}"
+        if c.get("upstream"):
+            said += f", the upstream said: {c['upstream']}"
+        lines.append(f"runner_body: the gateway's last error: {said}")
+    elif any(e.get("event") == "api_error" for e in events):
+        e = [e for e in events if e.get("event") == "api_error"][-1]
+        lines.append(
+            f"runner_body: the last model call failed: status {e.get('status')}, "
+            f"reason {e.get('reason')}, type {e.get('error_type')}"
+        )
+    for name, raw in (("stderr", stderr), ("stdout", stdout)):
+        text = _text(raw, secrets)
+        if text:
+            lines.append(f"runner_body: runtime {name} (last {DIAG_TAIL} bytes at most):\n{text}")
+    return "\n".join(lines)
+
+
 def main(argv: list[str]) -> int:
     def opt(name: str) -> str | None:
         return argv[argv.index(name) + 1] if name in argv else None
@@ -383,14 +441,19 @@ def main(argv: list[str]) -> int:
         with open(tool_map, "w", encoding="utf-8") as f:
             json.dump({tool_prefix(s): s for s in wanted}, f)
         argv_runtime = [python, "-m", "hermes_cli.main", "chat", "-Q", "--query-file", "-"]
-        proc = subprocess.run(
-            argv_runtime,
-            input=prompt,
-            stdout=subprocess.PIPE,
-            env=env,
-            cwd=tree,
-            check=False,
-        )
+        # the runtime's stderr goes to a file of the run's home (read back, bounded, below): left
+        # to inherit it, it would only reach the unit's journal, which the controller never reads
+        err_path = os.path.join(home, "runtime.stderr")
+        with open(err_path, "wb") as err_file:
+            proc = subprocess.run(
+                argv_runtime,
+                input=prompt,
+                stdout=subprocess.PIPE,
+                stderr=err_file,
+                env=env,
+                cwd=tree,
+                check=False,
+            )
         _stop_gateway(home)
         answer = proc.stdout.decode("utf-8", "replace").strip()
         events = _events(state)
@@ -404,6 +467,26 @@ def main(argv: list[str]) -> int:
         if status == 0:
             with open(os.path.join(run_dir, "answer"), "w", encoding="utf-8") as f:
                 f.write(answer)
+        else:
+            err_tail = b""
+            with contextlib.suppress(OSError), open(err_path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - DIAG_TAIL))
+                err_tail = f.read()
+            why = diagnostics(
+                proc.returncode,
+                events,
+                bool(answer),
+                proc.stdout[-DIAG_TAIL:],
+                err_tail,
+                [key, token or ""],
+            )
+            print(why, file=sys.stderr)
+            with (
+                contextlib.suppress(OSError),
+                open(os.path.join(run_dir, DIAG_FILE), "w", encoding="utf-8") as f,
+            ):
+                f.write(why + "\n")
         if backend_absent(events):
             with open(stream, "a", encoding="utf-8") as f:
                 f.write('{"type":"signal","signal":"backend_absent"}\n')

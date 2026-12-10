@@ -62,6 +62,9 @@ type result struct {
 	// deployment may, and if none can this is the caller's answer.
 	unsupported *apiError
 	upstreamOK  bool // the upstream answered 2xx (whatever the gateway then did with the reply)
+	// upstreamErr: the bounded, scrubbed summary of the upstream's error reply that ended the
+	// call (upstream_error.go); on the usage record when the upstream's refusal was the answer
+	upstreamErr string
 }
 
 func failed(format string, a ...any) result { return result{reason: fmt.Sprintf(format, a...)} }
@@ -130,17 +133,24 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 		return failed("transport: %v", derr)
 	}
 	defer resp.Body.Close()
+	var uerr upstreamError
+	if resp.StatusCode >= 400 {
+		uerr = readUpstreamError(resp.Body)
+	}
 	switch st := resp.StatusCode; {
 	case st == http.StatusTooManyRequests || st >= 500:
-		return failed("upstream HTTP %d", st)
+		return failed("upstream HTTP %d: %s", st, uerr.excerpt(s.secrets.upstreamKey(d)))
 	case st == http.StatusUnauthorized || st == http.StatusForbidden:
-		res := failed("upstream HTTP %d: the gateway's credentials were refused", st)
+		res := failed("upstream HTTP %d: the gateway's credentials were refused: %s", st, uerr.excerpt(s.secrets.upstreamKey(d)))
 		res.credsRefused = true
 		return res
 	case st >= 400:
-		e := upstreamRejected(st)
+		e := upstreamRejected(st, uerr.identifiers())
+		excerpt := uerr.excerpt(s.secrets.upstreamKey(d))
+		s.log.Warn("upstream rejected the request", "request_id", cl.id, "deployment", d.ID,
+			"upstream_status", st, "upstream_error", excerpt)
 		e.write(w)
-		return result{answered: true, status: st, code: e.code}
+		return result{answered: true, status: st, code: e.code, upstreamErr: excerpt}
 	case st < 200 || st >= 300:
 		return failed("upstream HTTP %d (no redirect is followed)", st)
 	}

@@ -216,6 +216,22 @@ func TestUnit_ExitsMapAsUnderTheDevelopmentLauncher(t *testing.T) {
 	}
 }
 
+// The unit's own output goes to the journal, which the controller does not read: what a failed body
+// wrote to body.log in its run directory is in the run's error, without its control characters.
+func TestUnit_AFailedBodysBodyLogIsInTheRunsError(t *testing.T) {
+	r, _ := newUnitRunner(t, nil, "explain")
+	_, err := r.Run(context.Background(), session())
+	if runner.ClassOf(err) != runner.TurnFailed {
+		t.Fatalf("class %s (%v)", runner.ClassOf(err), err)
+	}
+	if want := "runtime stdout tail: 400 param reasoning_effort[31m"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("the error %q lacks %q", err, want)
+	}
+	if strings.ContainsAny(err.Error(), "\x1b\x00") {
+		t.Fatalf("a control character reached the run's error: %q", err)
+	}
+}
+
 // How the manager reports a unit's end maps to decision 10's classes.
 func TestUnit_TheManagersEndsMap(t *testing.T) {
 	for name, c := range map[string]struct {
