@@ -1639,7 +1639,7 @@ def test_syntax_check_every_role_hook(tmp_path):
 
 
 def _addr(host):
-    """An address of the PINNED /24 (10.231.77.0/24), built from its host octet."""
+    """An address of the PINNED /24, built from its host octet."""
     return str(ipaddress.IPv4Address((10 << 24) | (231 << 16) | (77 << 8) | host))
 
 

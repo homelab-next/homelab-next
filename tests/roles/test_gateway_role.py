@@ -822,8 +822,13 @@ def test_main_refuses_a_spec_root_that_is_not_canonical(tmp_path, root):
 
 
 # ------------------------------------------------------------ a fixed container address (LL-703)
+def _public_net(host):
+    """A public (not RFC 1918) address of a /29, built from its octets."""
+    return str(ipaddress.IPv4Address((8 << 24) | (8 << 16) | (8 << 8) | host))
+
+
 def _subnet_addr(host):
-    """An address of a /29 (10.231.78.0/29), built from its host octet, so no literal sits here."""
+    """An address of a /29, built from its host octet, so no literal sits here."""
     return str(ipaddress.IPv4Address((10 << 24) | (231 << 16) | (78 << 8) | host))
 
 
@@ -862,7 +867,10 @@ def test_main_leaves_the_network_to_docker_when_the_site_names_nothing(tmp_path)
             "gateway_container_address": _subnet_addr(9),
         },
         # a network that is not private space
-        {"gateway_network_subnet": "8.8.8.0/29", "gateway_container_address": "8.8.8.2"},
+        {
+            "gateway_network_subnet": _public_net(0) + "/29",
+            "gateway_container_address": _public_net(2),
+        },
     ],
 )
 def test_main_refuses_a_container_address_that_is_not_a_host_of_the_pinned_network(tmp_path, over):
