@@ -819,3 +819,53 @@ def test_main_refuses_a_spec_root_that_is_not_canonical(tmp_path, root):
     assert r.returncode != 0
     assert "the spec's checkout root" in " ".join((r.stdout + r.stderr).split())
     assert not (tmp_path / "data" / "config" / "gateway.json").exists()
+
+
+# ------------------------------------------------------------ a fixed container address (LL-703)
+def _subnet_addr(host):
+    """An address of a /29 (10.231.78.0/29), built from its host octet, so no literal sits here."""
+    return str(ipaddress.IPv4Address((10 << 24) | (231 << 16) | (78 << 8) | host))
+
+
+def test_main_pins_the_network_and_the_containers_address_when_the_site_names_them(tmp_path):
+    subnet = _subnet_addr(0) + "/29"
+    r, _ = main(tmp_path, gateway_network_subnet=subnet, gateway_container_address=_subnet_addr(2))
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = compose(tmp_path)
+    assert doc["networks"] == {"default": {"ipam": {"config": [{"subnet": subnet}]}}}
+    assert doc["services"]["gateway"]["networks"] == {"default": {"ipv4_address": _subnet_addr(2)}}
+
+
+def test_main_leaves_the_network_to_docker_when_the_site_names_nothing(tmp_path):
+    r, _ = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = compose(tmp_path)
+    assert "networks" not in doc and "networks" not in doc["services"]["gateway"]
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        # an address with no network to be on
+        {"gateway_container_address": _subnet_addr(2)},
+        # an address that is not a host of the network, or is its bridge
+        {
+            "gateway_network_subnet": _subnet_addr(0) + "/29",
+            "gateway_container_address": _subnet_addr(1),
+        },
+        {
+            "gateway_network_subnet": _subnet_addr(0) + "/29",
+            "gateway_container_address": _subnet_addr(7),
+        },
+        {
+            "gateway_network_subnet": _subnet_addr(0) + "/29",
+            "gateway_container_address": _subnet_addr(9),
+        },
+        # a network that is not private space
+        {"gateway_network_subnet": "8.8.8.0/29", "gateway_container_address": "8.8.8.2"},
+    ],
+)
+def test_main_refuses_a_container_address_that_is_not_a_host_of_the_pinned_network(tmp_path, over):
+    r, _ = main(tmp_path, **over)
+    assert r.returncode != 0
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()

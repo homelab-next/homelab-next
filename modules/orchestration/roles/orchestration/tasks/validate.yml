@@ -327,6 +327,12 @@
       - orchestration_agent_cpu_quota is match('^[1-9][0-9]{0,4}%\Z')
       - orchestration_agent_resolver_addresses is sequence and orchestration_agent_resolver_addresses is not string
       - orchestration_agent_resolver_addresses | reject('string') | list | length == 0
+      - orchestration_agent_gateway_container_addresses is sequence and orchestration_agent_gateway_container_addresses is not string
+      - orchestration_agent_gateway_container_addresses | reject('string') | list | length == 0
+      - >-
+        orchestration_agent_gateway_container_addresses
+        | reject('match', '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z')
+        | list | length == 0
       - >-
         (orchestration_agent_body | to_json) is not search(orchestration_forbidden_value_pattern)
     fail_msg: >-

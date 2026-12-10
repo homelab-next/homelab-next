@@ -1636,3 +1636,69 @@ def test_syntax_check_every_role_hook(tmp_path):
                 env=env,
             )
             assert r.returncode == 0, (role, hook, r.stderr)
+
+
+def _addr(host):
+    """An address of the PINNED /24 (10.231.77.0/24), built from its host octet."""
+    return str(ipaddress.IPv4Address((10 << 24) | (231 << 16) | (77 << 8) | host))
+
+
+def _pinned_address(tmp_path):
+    return {
+        "runner": run_role,
+        "role": "compose_app",
+        "tasks_from": "main",
+        "extra_vars": app_vars(
+            tmp_path,
+            spec(ipv4_address=_addr(20)),
+            compose_app_validate_with_docker=False,
+            compose_app_network_subnet=PINNED,
+        ),
+    }
+
+
+@first_run(_pinned_address)
+def test_compose_app_pins_a_services_address_on_the_pinned_network(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
+    assert doc["services"]["web"]["networks"] == {"default": {"ipv4_address": _addr(20)}}
+    assert "networks" not in doc["services"]["db"]
+    assert doc["networks"] == {"default": {"ipam": {"config": [{"subnet": PINNED}]}}}
+
+
+@pytest.mark.parametrize(
+    "case, address, subnet",
+    [
+        ("outside the pinned network", str(ipaddress.IPv4Address(167_000_000)), PINNED),
+        ("the network address", _addr(0), PINNED),
+        ("the first host, docker's bridge", _addr(1), PINNED),
+        ("the broadcast address", _addr(255), PINNED),
+        ("no pinned network", _addr(20), ""),
+        ("not an address", "web.example.internal", PINNED),
+        ("octet out of range", _addr(20).rsplit(".", 1)[0] + ".256", PINNED),
+    ],
+)
+def test_compose_app_refuses_a_pinned_address_that_is_not_a_host_of_the_pinned_network(
+    tmp_path, case, address, subnet
+):
+    ev = app_vars(
+        tmp_path,
+        spec(ipv4_address=address),
+        compose_app_validate_with_docker=False,
+        compose_app_network_subnet=subnet,
+    )
+    r = run_role(tmp_path, "compose_app", "main", ev)
+    assert r.returncode != 0, case
+    assert "ipv4_address" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+def test_compose_app_refuses_one_address_on_two_services(tmp_path):
+    s = spec(ipv4_address=_addr(20))
+    s["services"]["db"]["ipv4_address"] = _addr(20)
+    ev = app_vars(
+        tmp_path, s, compose_app_validate_with_docker=False, compose_app_network_subnet=PINNED
+    )
+    r = run_role(tmp_path, "compose_app", "main", ev)
+    assert r.returncode != 0 and "no other service's" in r.stdout + r.stderr

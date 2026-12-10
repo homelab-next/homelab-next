@@ -262,6 +262,11 @@ first on a `compose_app` module's host.
   `compose_app_allow_privileged`, `compose_app_allow_docker_socket` or
   `compose_app_allow_root` is set. A service with no `user:` runs as its image's default user,
   often root: set `user:` to a non-root id.
+* A service may have a fixed address on the project's pinned network (`ipv4_address`, with
+  `compose_app_network_subnet` set): a host address of that network, not its network address, its first
+  host (docker's bridge) or its broadcast address, on a service with no `network_mode`, and no other
+  service's. A caller on the guest whose address filter is applied after docker's DNAT of a published port
+  (a systemd unit's `IPAddressAllow=`) can then be allowed that one address.
 * A service may share another service's network namespace (`network_mode: service:<name>`, the only
   accepted form, naming a service of the same spec that has no `network_mode` of its own): the sharer must
   list that service in `depends_on` (it starts only once the owner is healthy) and publishes no `ports`

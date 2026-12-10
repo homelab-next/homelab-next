@@ -91,6 +91,15 @@ two), it speaks the OpenAI protocol and Anthropic's only, and the callers must s
   (`gateway_bind`; all interfaces is refused). The listen is plain http with `-allow-plaintext`: the
   callers reach it on a trusted segment behind the guest's firewall, as every internal service of
   the lab (registry `tls: none`); keys cross that segment in clear.
+- **A fixed container address, when a caller's address filter needs one.** A caller on the gateway's own
+  guest that reaches the published port goes through docker's DNAT, which rewrites the destination to the
+  container's address before a cgroup address filter (a systemd unit's `IPAddressAllow=`, the agent runner's
+  run units) sees the packet; allowing the gateway's published address is then not enough, and allowing a
+  docker-assigned one breaks at the next recreate. `gateway_network_subnet` (an RFC 1918 CIDR, /16 to /29)
+  and `gateway_container_address` (a host of it, not its first host) pin both; both empty (the default)
+  leave them to docker. The orchestration module's `orchestration_agent_gateway_container_addresses` takes
+  the address, so a run unit is allowed that one plain address and nothing wider. The site sets both in its
+  overlay: the values are the site's.
 - **A changed config or key restarts it** (`docker compose restart -t 135`: SIGTERM drains calls in
   flight for the upstream timeout plus 5 s). The gateway reads both once, at start. A restart clears
   the rate-limit windows.

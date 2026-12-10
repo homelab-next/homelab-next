@@ -16,6 +16,10 @@
       - gateway_restore_source is not defined or gateway_restore_source is match(gateway_path_pattern)
       - gateway_spec_root == '' or gateway_spec_root is match(gateway_path_pattern)
       - gateway_image_archive == '' or gateway_image_archive is match(gateway_path_pattern)
+      # a pinned network is judged by compose_app (below); a pinned address needs one, and is judged by
+      # compose_app's service_address.yml when the spec is rendered
+      - gateway_network_subnet is string and gateway_container_address is string
+      - gateway_container_address == '' or gateway_network_subnet != ''
       - gateway_hnx_cli is sequence and gateway_hnx_cli is not string and gateway_hnx_cli | length > 0
       - gateway_hnx_cli | reject('string') | list | length == 0
       - gateway_max_inflight | int >= 1 and gateway_max_inflight_per_key | int >= 1
@@ -41,11 +45,21 @@
       - gateway_key_refs_extra | reject('string') | list | length == 0
       - gateway_key_refs_extra | reject('match', gateway_ref_pattern) | list | length == 0
     fail_msg: >-
-      gateway: a registry id, an image pinned by tag and digest (never latest), the guest's IPv4
+      gateway: gateway_container_address needs gateway_network_subnet (the address is a host of it); a registry id, an image pinned by tag and digest (never latest), the guest's IPv4
       address to publish on (not all interfaces), a port, a container uid and gid of 1000 or more,
       absolute canonical directories, an absolute spec path and (when given) the spec's checkout root as one, positive limits (per key at most the
       total), a duration like 120s and a memory limit like 512m, host names for the allowed cloud
       hosts and the refused hosts (no scheme or path), and secret: references
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Judge the pinned network subnet with compose_app's rules
+  ansible.builtin.include_role:
+    name: compose_app
+    tasks_from: network_subnet
+    apply:
+      tags: [health, backup, restore, export, upgrade, readiness]
+  vars:
+    compose_app_network_subnet: "{{ gateway_network_subnet }}"
   tags: [health, backup, restore, export, upgrade, readiness]
 
 - name: The image is the lab's own gateway
