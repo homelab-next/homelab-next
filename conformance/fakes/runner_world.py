@@ -8,6 +8,10 @@
 
 Its refusals follow the gateway's wire format:
 - ``400 upstream_rejected`` is recorded;
+- a request whose ``reasoning_effort`` is not in ``accepted_efforts`` (when that is set) is a
+  ``400 upstream_rejected`` whose message names the field, as the gateway's does for a model whose
+  chat template takes fewer levels than the runtime's default (LL-703); every call also records the
+  ``reasoning_effort`` it carried;
 - ``429 concurrency_limited`` is refused before the model call, so it writes **no** record, as
   the real gateway does;
 - ``403 run_budget_exhausted`` names ``budget``, ``limit`` and ``used`` (ADR-0047 decision 7) and
@@ -102,6 +106,20 @@ class _Server:
         self.httpd.server_close()
 
 
+def _effort(body: bytes) -> str | None:
+    """The ``reasoning_effort`` a chat request carries (top level, or ``reasoning.effort``)."""
+    try:
+        doc = json.loads(body or b"{}")
+    except ValueError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    effort = doc.get("reasoning_effort")
+    if effort is None and isinstance(doc.get("reasoning"), dict):
+        effort = doc["reasoning"].get("effort")
+    return effort if isinstance(effort, str) else None
+
+
 def _request(h: http.server.BaseHTTPRequestHandler) -> bytes:
     return h.rfile.read(int(h.headers.get("Content-Length") or 0))
 
@@ -145,6 +163,8 @@ class FakeGateway(_Fake):
         self.usage: list[dict[str, Any]] = []
         self.lag_s = 0.0
         self.dropped_records = 0
+        #: the reasoning_effort levels the "model" takes, or None for any (and none)
+        self.accepted_efforts: frozenset[str] | None = None
         self._scripts: dict[str, list[dict[str, Any]]] = {}
         self._lock = threading.Lock()
         self.url = self._serve()
@@ -189,11 +209,13 @@ class FakeGateway(_Fake):
         tag = h.headers.get("X-HNX-Tag") or ""
         tp = h.headers.get("traceparent") or ""
         auth = h.headers.get("Authorization") or ""
+        effort = _effort(body)
         call = {
             "tag": tag,
             "bearer": auth.removeprefix("Bearer "),
             "traceparent": tp,
             "run_token": h.headers.get(RUN_TOKEN_HEADER),
+            "reasoning_effort": effort,
         }
         with self._lock:
             self.calls.append(call)
@@ -220,6 +242,29 @@ class FakeGateway(_Fake):
                 )
 
         status = step.get("status")
+        if (
+            self.accepted_efforts is not None
+            and effort is not None
+            and effort not in self.accepted_efforts
+        ):
+            status = "bad-effort"
+        if status == "bad-effort":
+            record(400, "upstream_rejected", None)
+            message = (
+                "upstream rejected the request (status 400, type BadRequestError, code 400, "
+                "param reasoning_effort)"
+            )
+            return _reply(
+                h,
+                400,
+                {
+                    "error": {
+                        "message": message,
+                        "code": "upstream_rejected",
+                        "type": "invalid_request_error",
+                    }
+                },
+            )
         if status == 429:  # refused before the model call: no usage record
             return _reply(
                 h, 429, {"error": {"code": "concurrency_limited", "type": "rate_limit_error"}}

@@ -22,6 +22,9 @@
         status_code: 200
         timeout: "{{ orchestration_health_timeout | int }}"
       changed_when: false
+    - name: A run unit's own address and syscall filter lets a run reach the gateway
+      ansible.builtin.include_tasks: agent_network_probe.yml
+      when: orchestration_runner_kind == 'profile' and orchestration_agent_probe | bool and not ansible_check_mode
     - name: A request without a token is refused
       ansible.builtin.uri:
         url: "{{ orchestration_base_url }}/jobs"

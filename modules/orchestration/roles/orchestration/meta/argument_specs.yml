@@ -241,6 +241,18 @@ argument_specs:
         elements: str
         description: Addresses a run unit may reach besides the gateway's and its granted servers' (the site's resolvers, when the body resolves names itself).
         default: []
+      orchestration_agent_probe:
+        type: bool
+        description: Health starts a transient unit under the installed template's own address and syscall properties and asks the gateway's /healthz (tasks/agent_network_probe.yml), so a run unit that cannot reach the gateway is a failed health check, not an empty journal.
+        default: true
+      orchestration_agent_probe_systemd_run:
+        type: path
+        description: The systemd-run the probe uses.
+        default: /usr/bin/systemd-run
+      orchestration_agent_probe_python:
+        type: path
+        description: The Python the probe's request is made with (standard library only).
+        default: /usr/bin/python3
       orchestration_agent_gateway_container_addresses:
         type: list
         elements: str

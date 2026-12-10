@@ -145,6 +145,12 @@ orchestration_agent_cpu_quota: "200%"
 # addresses a run unit may reach besides the gateway's and its granted servers', when the body
 # resolves names itself (the site's resolvers); empty: none
 orchestration_agent_resolver_addresses: []
+# The post-deploy probe (tasks/agent_network_probe.yml, run by health when the runner is chosen per
+# profile): a transient unit under the installed template's own address and syscall properties asks
+# the gateway's /healthz. On by default; the two commands are the host's (a test names its own).
+orchestration_agent_probe: true
+orchestration_agent_probe_systemd_run: /usr/bin/systemd-run
+orchestration_agent_probe_python: /usr/bin/python3
 # the address(es) of the gateway's own container(s) on this host: a run unit's connection to the
 # gateway's published port is rewritten by docker (DNAT) to the container's address before the
 # unit's IPAddressAllow= sees it, so the unit must be allowed that address as well as the one the

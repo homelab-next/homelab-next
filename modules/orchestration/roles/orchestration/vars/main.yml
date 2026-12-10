@@ -336,3 +336,13 @@ orchestration_agent_exit_class_names: [backend-fault, concurrency-limited, turn-
 orchestration_agent_input_root: "{{ orchestration_data_root }}/agent-runs"
 # the credential's name inside the sealed file: what the unit template's LoadCredentialEncrypted= loads
 orchestration_agent_cred_label: gateway-key
+# The probe's request (tasks/agent_network_probe.yml): standard library only, argv scheme host port.
+orchestration_agent_probe_script: |
+  import http.client, socket, sys
+  scheme, host, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+  if scheme == "https":
+      socket.create_connection((host, port), 5).close()
+      sys.exit(0)
+  conn = http.client.HTTPConnection(host, port, timeout=5)
+  conn.request("GET", "/healthz")
+  sys.exit(0 if conn.getresponse().status == 200 else 3)
