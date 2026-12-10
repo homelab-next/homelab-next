@@ -15,6 +15,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_metrics_only:
+        type: bool
+        description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
+        default: false
       nut_ups_description:
         type: str
         description: "Free-text description in ups.conf."
@@ -110,6 +114,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_metrics_only:
+        type: bool
+        description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
+        default: false
       nut_ups_description:
         type: str
         description: "Free-text description in ups.conf."
@@ -197,6 +205,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_metrics_only:
+        type: bool
+        description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
+        default: false
       nut_ups_description:
         type: str
         description: "Free-text description in ups.conf."
@@ -284,6 +296,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_metrics_only:
+        type: bool
+        description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
+        default: false
       nut_ups_description:
         type: str
         description: "Free-text description in ups.conf."
@@ -371,6 +387,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_metrics_only:
+        type: bool
+        description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
+        default: false
       nut_ups_description:
         type: str
         description: "Free-text description in ups.conf."

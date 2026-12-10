@@ -453,7 +453,7 @@ def test_the_four_default_rules_use_the_settings(tmp_path):
     assert sorted(by) == [
         "DiskAlmostFull", "FilesystemReadOnly", "HostRebootRequired", "MemoryPressure", "NoTargets",
         "TargetDown", "UpsCheckStale", "UpsLowBattery", "UpsMonitorDown", "UpsOnBattery",
-        "UpsUnreadable", "Watchdog",
+        "UpsReplaceBattery", "UpsUnreadable", "Watchdog",
     ]  # fmt: skip
     assert by["TargetDown"]["for"] == "20m" and by["TargetDown"]["expr"] == "up == 0"
     assert "> 85" in by["DiskAlmostFull"]["expr"]
@@ -614,6 +614,20 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, instance: a}
             exp_annotations: {summary: "a nut-monitor (the UPS shutdown controller) is not running: no automatic shutdown on power loss"}
+  - name: replace battery fires only after two hours, and a UPS without the flag never does
+    interval: 1m
+    input_series:
+      - {series: 'nut_ups_replace_battery{instance="a", ups="u"}', values: '0 1x200'}
+      - {series: 'nut_ups_replace_battery{instance="b", ups="u"}', values: '0x200'}
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: UpsReplaceBattery
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: UpsReplaceBattery
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, ups: u}
+            exp_annotations: {summary: "a UPS reports replace battery (RB): its pack no longer holds its rated runtime"}
   - name: low battery fires at once, and a host with no UPS metrics never fires a UPS rule
     interval: 1m
     input_series:

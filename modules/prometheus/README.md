@@ -50,6 +50,7 @@ names a real host, address, VM id or secret value; those live only in the privat
   | `MemoryPressure` | under 10 % of memory available | 10m | warning |
   | `UpsOnBattery` | `nut_ups_on_battery == 1` (a host with a UPS, control ups-protection, lost mains) | 1m | critical |
   | `UpsLowBattery` | `nut_ups_low_battery == 1` (the host is shutting down) | 0 | critical |
+  | `UpsReplaceBattery` | `nut_ups_replace_battery == 1` (the UPS status carries RB: replace the battery) | 2h | warning |
   | `UpsMonitorDown` | `nut_monitor_active == 0` (no automatic shutdown on power loss) | 5m | critical |
   | `UpsUnreadable` | `nut_ups_up == 0` (driver or USB cable) | 5m | warning |
   | `UpsCheckStale` | the UPS check has written no metrics for 5 minutes | 5m | warning |

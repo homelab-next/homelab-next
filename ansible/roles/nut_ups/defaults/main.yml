@@ -38,3 +38,8 @@ nut_ups_conf_group: nut
 # per-host directory the status hub's job-last-run mapping reads, and the group that may read it.
 nut_ups_last_run_dir: /var/lib/homelabnext/last-run
 nut_ups_last_run_group: root
+# Metrics only: for a host whose NUT is configured by hand or by another tool (the old lab's pm200).
+# The role then installs ONLY the checker, its units and the last-run writer: no package, no NUT
+# configuration, no monitor, no driver, no forced shutdown (the floor is forced to 0). The USB ids are still required
+# (validated, unused): pass the UPS's real ones. The UPS must already answer `upsc <nut_ups_name>@localhost`.
+nut_ups_metrics_only: false

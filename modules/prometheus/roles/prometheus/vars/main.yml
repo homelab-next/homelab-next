@@ -15,7 +15,7 @@ prometheus_ref_pattern: '^secret:[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)*\Z'
 prometheus_duration_pattern: '^[1-9][0-9]{0,3}[smhdwy]\Z'
 prometheus_interval_pattern: '^[1-9][0-9]{0,3}[sm]\Z'
 # the rules the role ships, by name (health proves each is loaded)
-prometheus_base_rule_names: [Watchdog, TargetDown, NoTargets, DiskAlmostFull, FilesystemReadOnly, MemoryPressure, UpsOnBattery, UpsLowBattery, UpsMonitorDown, UpsUnreadable, UpsCheckStale]
+prometheus_base_rule_names: [Watchdog, TargetDown, NoTargets, DiskAlmostFull, FilesystemReadOnly, MemoryPressure, UpsOnBattery, UpsLowBattery, UpsReplaceBattery, UpsMonitorDown, UpsUnreadable, UpsCheckStale]
 # the hardware rules (always rendered: a host without the families never fires them)
 prometheus_hardware_rule_names: [CpuTemperatureHigh, CpuTemperatureCritical, NvmeTemperatureHigh, NvmeTemperatureCritical, GpuTemperatureHigh, GpuTemperatureCritical, GpuPowerOverCap, GpuPowerCapNotApplied, GpuLost, GpuCountDropped, GpuDriverError, GpuNotComputing, PoolUnhealthy, PoolDeviceErrors, PoolDataErrors, PoolAlmostFull, BoardSensorCritical, BoardSensorWarning, FanFailed, FanReadingLost, BoardCriticalEvent, GuestDown, HardwareMetricsStale, HardwareCollectorDown]
 prometheus_snmp_rule_names: [NetworkPortDown, NetworkPortErrors, NetworkPortSpeedDropped, NasDiskUnhealthy, NasDiskTemperatureHigh, NasVolumeNotReady, NasVolumeAlmostFull, NasFanStopped]
