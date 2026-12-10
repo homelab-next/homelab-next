@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx prom mcp``: the read-only Prometheus MCP server, against a fake store."""
+"""``hnx metrics mcp``: the read-only metrics MCP server, against a fake store."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from homelabnext import prom_mcp
-from homelabnext.prom_mcp import (
-    Prometheus,
+from homelabnext import metrics_mcp
+from homelabnext.metrics_mcp import (
+    MetricsStore,
     Settings,
     SettingsError,
     handle_message,
@@ -93,7 +93,7 @@ def store():
 
 
 def settings(url: str, **kw) -> Settings:
-    return Settings(prometheus_url=url, listen_host=LOOP, listen_port=0, **kw)
+    return Settings(store_url=url, listen_host=LOOP, listen_port=0, **kw)
 
 
 def rpc(url: str, msg, headers=None, raw: bytes | None = None):
@@ -122,14 +122,14 @@ def call(prom, name, args):
 
 def test_the_tools_are_exactly_these_and_all_read_only(store):
     msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-    tools = handle_message(Prometheus(settings(store)), msg)["result"]["tools"]
+    tools = handle_message(MetricsStore(settings(store)), msg)["result"]["tools"]
     assert sorted(t["name"] for t in tools) == ["list_metrics", "query", "query_range"]
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
 
 
 def test_query_asks_the_store_one_get_and_returns_the_series(store):
     args = {"promql": "nut_ups_on_battery", "time": "2026-12-10T00:00:00Z"}
-    err, data = call(Prometheus(settings(store)), "query", args)
+    err, data = call(MetricsStore(settings(store)), "query", args)
     assert not err
     assert data["resultType"] == "vector" and data["truncated"] is False
     assert len(data["result"]) == 1
@@ -139,13 +139,13 @@ def test_query_asks_the_store_one_get_and_returns_the_series(store):
 
 
 def test_answers_are_cut_at_max_series_and_say_so(store):
-    err, data = call(Prometheus(settings(store, max_series=2)), "query", {"promql": "many"})
+    err, data = call(MetricsStore(settings(store, max_series=2)), "query", {"promql": "many"})
     assert not err and data["truncated"] is True
     assert data["series_total"] == 5 and len(data["result"]) == 2
 
 
 def test_the_stores_refusal_comes_back_as_a_tool_error(store):
-    err, text = call(Prometheus(settings(store)), "query", {"promql": "bad("})
+    err, text = call(MetricsStore(settings(store)), "query", {"promql": "bad("})
     assert err and "parse error" in text
 
 
@@ -161,13 +161,13 @@ def test_the_stores_refusal_comes_back_as_a_tool_error(store):
     ],
 )
 def test_query_range_bounds_are_refused_before_anything_is_sent(store, args):
-    err, _ = call(Prometheus(settings(store)), "query_range", args)
+    err, _ = call(MetricsStore(settings(store)), "query_range", args)
     assert err and FakeStore.seen == []
 
 
 def test_query_range_in_bounds(store):
     args = {"promql": "up", "start": "1700000000", "end": "1700003600", "step": 60}
-    err, _ = call(Prometheus(settings(store)), "query_range", args)
+    err, _ = call(MetricsStore(settings(store)), "query_range", args)
     assert not err
     assert FakeStore.seen[0][1] == "/api/v1/query_range" and FakeStore.seen[0][2]["step"] == [
         "60.0"
@@ -175,13 +175,13 @@ def test_query_range_in_bounds(store):
 
 
 def test_list_metrics_filters_by_prefix_and_refuses_a_bad_one(store):
-    err, data = call(Prometheus(settings(store)), "list_metrics", {"prefix": "nut_ups_"})
+    err, data = call(MetricsStore(settings(store)), "list_metrics", {"prefix": "nut_ups_"})
     assert not err and data["names"] == ["nut_ups_on_battery", "nut_ups_up"]
-    assert call(Prometheus(settings(store)), "list_metrics", {"prefix": "a b"})[0]
+    assert call(MetricsStore(settings(store)), "list_metrics", {"prefix": "a b"})[0]
 
 
 def test_a_long_query_and_extra_arguments_are_refused(store):
-    p = Prometheus(settings(store, max_query_chars=10))
+    p = MetricsStore(settings(store, max_query_chars=10))
     assert call(p, "query", {"promql": "x" * 11})[0]
     assert call(p, "query", {"promql": "up", "url": "http://elsewhere"})[
         0
@@ -202,7 +202,7 @@ def test_the_server_speaks_json_rpc_over_post_and_nothing_else(store):
         }
         code, doc = rpc(url, init)
         assert code == 200 and doc["result"]["protocolVersion"] == "2025-03-26"
-        assert doc["result"]["serverInfo"]["name"] == "hnx-prometheus"
+        assert doc["result"]["serverInfo"]["name"] == "hnx-metrics"
         assert rpc(url, {"jsonrpc": "2.0", "method": "notifications/initialized"}) == (202, None)
         tool = {
             "jsonrpc": "2.0",
@@ -227,7 +227,7 @@ def test_the_server_speaks_json_rpc_over_post_and_nothing_else(store):
 
 def write(tmp_path: Path, **doc) -> Path:
     base = {
-        "prometheus_url": f"http://{STORE}:9090",
+        "store_url": f"http://{STORE}:9090",
         "listen_host": LISTEN,
         "listen_port": 9801,
     }
@@ -238,16 +238,16 @@ def write(tmp_path: Path, **doc) -> Path:
 
 def test_settings_load_and_refuse_the_unsafe(tmp_path):
     s = load_settings(write(tmp_path))
-    assert (s.prometheus_url, s.listen_host, s.path) == (
+    assert (s.store_url, s.listen_host, s.path) == (
         f"http://{STORE}:9090",
         LISTEN,
         "/mcp",
     )
     for bad in (
-        {"prometheus_url": f"http://{STORE}:9090/api"},
-        {"prometheus_url": f"http://u:p@{STORE}:9090"},
-        {"prometheus_url": f"ftp://{STORE}:9090"},
-        {"prometheus_url": f"http://{STORE}"},
+        {"store_url": f"http://{STORE}:9090/api"},
+        {"store_url": f"http://u:p@{STORE}:9090"},
+        {"store_url": f"ftp://{STORE}:9090"},
+        {"store_url": f"http://{STORE}"},
         {"listen_host": "0.0.0.0"},
         {"listen_host": "metrics.example"},
         {"listen_port": 80},
@@ -262,10 +262,10 @@ def test_settings_load_and_refuse_the_unsafe(tmp_path):
 
 
 def test_check_and_main(store, tmp_path, capsys):
-    cfg = write(tmp_path, prometheus_url=store)
-    assert prom_mcp.main(["mcp", "--config", str(cfg), "--check"]) == 0
+    cfg = write(tmp_path, store_url=store)
+    assert metrics_mcp.main(["mcp", "--config", str(cfg), "--check"]) == 0
     assert "answers" in capsys.readouterr().out
-    assert prom_mcp.main(["mcp"]) == 2 and prom_mcp.main(["serve"]) == 2
-    assert prom_mcp.main(["mcp", "--config", str(tmp_path / "nope.yml")]) == 2
-    dead = write(tmp_path, prometheus_url=f"http://{LOOP}:9")
-    assert prom_mcp.main(["mcp", "--config", str(dead), "--check"]) == 100
+    assert metrics_mcp.main(["mcp"]) == 2 and metrics_mcp.main(["serve"]) == 2
+    assert metrics_mcp.main(["mcp", "--config", str(tmp_path / "nope.yml")]) == 2
+    dead = write(tmp_path, store_url=f"http://{LOOP}:9")
+    assert metrics_mcp.main(["mcp", "--config", str(dead), "--check"]) == 100

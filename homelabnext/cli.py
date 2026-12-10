@@ -318,11 +318,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "blue-planner (one case per new threat lead: coverage, a 30-day hunt, a proposal note)",
         lambda a: importlib.import_module("homelabnext.lake.cli").main(a),
     ),
-    "prom": (
-        "mcp (the read-only Prometheus MCP server over streamable HTTP: query, query_range, "
+    "metrics": (
+        "mcp (the read-only metrics MCP server over streamable HTTP: query, query_range, "
         "list_metrics; the store's address is the settings', never a tool argument; --check asks "
         "the store for vector(1))",
-        lambda a: importlib.import_module("homelabnext.prom_mcp").main(a),
+        lambda a: importlib.import_module("homelabnext.metrics_mcp").main(a),
     ),
     "logbursts": (
         "cluster a log's error lines in time into bursts, collapse them to distinct message shapes "
