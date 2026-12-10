@@ -29,10 +29,7 @@
     - "{{ orchestration_homes_dir }}"
 
 - name: Resolve the gateway's URL from the registry
-  ansible.builtin.set_fact:
-    orchestration_gateway_url: "{{ lookup('hnx_registry', orchestration_gateway_id, field='url') ~ orchestration_gateway_path }}"
-    # the agent runner pins the gateway itself (scheme, host, port): its sessions add the API path
-    orchestration_gateway_base_url: "{{ lookup('hnx_registry', orchestration_gateway_id, field='url') }}"
+  ansible.builtin.include_tasks: gateway_url.yml
   when: orchestration_gateway_id != ''
 
 - name: Refuse a gateway that is an address, or plain http without the opt-in

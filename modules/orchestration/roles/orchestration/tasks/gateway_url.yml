@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The gateway's URL, from the registry: the one place it is derived. config.yml (the main apply) and
+# the health hook's network probe (agent_network_probe.yml) both include this, so a health run on its
+# own (--tags health, the post-deploy probe) has the facts without config.yml having run.
+- name: Resolve the gateway's URL from the registry
+  ansible.builtin.set_fact:
+    orchestration_gateway_url: "{{ lookup('hnx_registry', orchestration_gateway_id, field='url') ~ orchestration_gateway_path }}"
+    # the agent runner pins the gateway itself (scheme, host, port): its sessions add the API path
+    orchestration_gateway_base_url: "{{ lookup('hnx_registry', orchestration_gateway_id, field='url') }}"
