@@ -117,6 +117,7 @@ def controller(cert):
     FakeController.sites = [{"id": "site-1", "name": "Default"}]
     srv = HTTPServer((LOOP, 0), FakeController)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(str(cert[0]), str(cert[1]))
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
