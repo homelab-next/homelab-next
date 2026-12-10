@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext._http import _NoRedirect
+from homelabnext._settingsdoc import check_listener, read_settings_mapping
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
 __all__ = [
@@ -157,16 +158,7 @@ class Settings:
 
 
 def load_settings(path: str | Path) -> Settings:
-    import yaml
-
-    from homelabnext._yaml import safe_load
-
-    try:
-        doc = safe_load(Path(path).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise SettingsError(f"{path} cannot be read as YAML ({type(exc).__name__})") from None
-    if not isinstance(doc, Mapping):
-        raise SettingsError(f"{path}: the settings are a mapping")
+    doc = read_settings_mapping(path, SettingsError)
     if unknown := sorted(set(doc) - set(Settings.__dataclass_fields__)):
         raise SettingsError(f"{path}: unknown setting(s) {unknown}")
     for need in ("controller_url", "api_prefix", "key_file", "listen_host", "listen_port"):
@@ -190,18 +182,7 @@ def load_settings(path: str | Path) -> Settings:
     prefix = doc["api_prefix"]
     if not (isinstance(prefix, str) and _PATH.fullmatch(prefix) and ".." not in prefix):
         raise SettingsError(f"{path}: api_prefix is an absolute URL path")
-    try:
-        host = ipaddress.ip_address(str(doc["listen_host"]))
-    except ValueError:
-        raise SettingsError(f"{path}: listen_host is one plain IP address") from None
-    if host.is_unspecified or host.is_multicast:
-        raise SettingsError(f"{path}: listen_host is one plain address, never unspecified")
-    if type(doc["listen_port"]) is not int or not 1024 <= doc["listen_port"] <= 65535:
-        raise SettingsError(f"{path}: listen_port is an integer from 1024 to 65535")
-    if "path" in doc and not (
-        isinstance(doc["path"], str) and _PATH.fullmatch(doc["path"]) and ".." not in doc["path"]
-    ):
-        raise SettingsError(f"{path}: path is an absolute URL path")
+    check_listener(path, doc, SettingsError)
     for key in ("ca_file", "site", "server_name"):
         if key in doc and doc[key] is not None and not isinstance(doc[key], str):
             raise SettingsError(f"{path}: {key} is a string")
@@ -239,7 +220,9 @@ def load_settings(path: str | Path) -> Settings:
         if mac is not None:
             mac = str(mac).lower()
             if not _MAC.fullmatch(mac):
-                raise SettingsError(f"{path}: expect {name}: mac is six hex pairs separated by colons")
+                raise SettingsError(
+                    f"{path}: expect {name}: mac is six hex pairs separated by colons"
+                )
         if ip is None and mac is None:
             raise SettingsError(f"{path}: expect {name} needs an ip or a mac")
         reason = item.get("reason")
@@ -250,7 +233,7 @@ def load_settings(path: str | Path) -> Settings:
         controller_url=f"https://{parts.netloc}",
         api_prefix=prefix.rstrip("/"),
         key_file=str(doc["key_file"]),
-        listen_host=str(host),
+        listen_host=str(ipaddress.ip_address(str(doc["listen_host"]))),
         listen_port=doc["listen_port"],
         expect=tuple(expects),
         **{k: doc[k] for k in ("path", "ca_file", "server_name", "site", *limits) if k in doc},
@@ -505,15 +488,31 @@ def check(settings: Settings) -> int:
     return 0
 
 
+def serve(settings: Settings) -> int:
+    """Answer on the settings' listener until stopped."""
+    server = make_server(settings)
+    print(
+        f"hnx clients mcp: serving {settings.path} on {settings.listen_host}:{settings.listen_port}",
+        file=sys.stderr,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 def main(argv: list[str]) -> int:
     """``hnx clients mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
     usage or settings, 100 when ``--check`` could not read the controller."""
+    usage = "usage: hnx clients mcp --config FILE [--check]"
     args = list(argv)
-    if any(a in ("-h", "--help") for a in args):
+    rest = args[1:]
+    if {"-h", "--help"} & set(args):
         print(main.__doc__)
         return 0
-    usage = "usage: hnx clients mcp --config FILE [--check]"
-    rest = args[1:]
     if (
         not args
         or args[0] != "mcp"
@@ -530,15 +529,4 @@ def main(argv: list[str]) -> int:
         return 2
     if len(rest) == 3:
         return check(settings)
-    server = make_server(settings)
-    print(
-        f"hnx clients mcp: serving {settings.path} on {settings.listen_host}:{settings.listen_port}",
-        file=sys.stderr,
-    )
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-    return 0
+    return serve(settings)
