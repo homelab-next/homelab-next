@@ -527,3 +527,32 @@ def test_a_template_without_the_address_filter_is_not_probed(tmp_path):
     r, log, _ = _probe(tmp_path, filt=False)
     assert r.returncode != 0 and "not the controller's render" in r.stdout + r.stderr
     assert not log.exists()
+
+
+def test_the_gateway_containers_address_joins_the_units_allowed_addresses_once(tmp_path):
+    """LL-703: docker rewrites a run's connection to the gateway's published port to the container's
+    address before the unit's IPAddressAllow= sees it, so the container's fixed address is allowed
+    beside the resolvers, once, and nothing wider."""
+    v = profile_vars(
+        tmp_path,
+        orchestration_agent_resolver_addresses=[_host(5)],
+        orchestration_agent_gateway_container_addresses=[_host(2), _host(5)],
+    )
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env(), verbose=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert cfg["runner"]["agent"]["unit"]["resolver_addresses"] == [_host(5), _host(2)]
+
+
+def test_the_gateway_container_addresses_are_plain_ipv4_addresses_or_refused(tmp_path):
+    v = profile_vars(tmp_path)
+    bad = [
+        [_host(2) + "/32"],  # a range, however narrow
+        [_host(0).rsplit(".", 1)[0] + ".0/24"],
+        ["gateway.example.internal"],  # a name is resolved by nothing here
+        ["0::1"],
+        [7],
+    ]
+    cases = [{}] + [{"orchestration_agent_gateway_container_addresses": b} for b in bad]
+    got = run_cases(tmp_path, ROLE, "validate", v, cases, parallel=True)
+    assert [failed for failed, _ in got] == [False] + [True] * len(bad), got

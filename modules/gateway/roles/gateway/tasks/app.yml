@@ -12,6 +12,7 @@
       compose_app_group: "{{ gateway_group }}"
       compose_app_start: "{{ gateway_start }}"
       compose_app_validate_with_docker: "{{ gateway_validate_with_docker }}"
+      compose_app_network_subnet: "{{ gateway_network_subnet }}"
       compose_app_spec:
         services:
           gateway:
@@ -56,4 +57,12 @@
               timeout: 5s
               retries: 3
               start_period: 10s
+  tags: [health, backup, restore, export, upgrade]
+
+# the container's fixed address, when the site pins one (judged by compose_app against the subnet)
+- name: Pin the container's address
+  ansible.builtin.set_fact:
+    gateway_app: >-
+      {{ gateway_app | combine({'compose_app_spec': {'services': {'gateway': {'ipv4_address': gateway_container_address}}}}, recursive=true) }}
+  when: gateway_container_address | length > 0
   tags: [health, backup, restore, export, upgrade]

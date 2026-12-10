@@ -84,8 +84,9 @@ runner:
       memory_max: {{ orchestration_agent_memory_max | to_json }}
       tasks_max: {{ orchestration_agent_tasks_max | int }}
       cpu_quota: {{ orchestration_agent_cpu_quota | to_json }}
-{% if orchestration_agent_resolver_addresses | length > 0 %}
-      resolver_addresses: {{ orchestration_agent_resolver_addresses | to_json }}
+{% set _unit_extra = (orchestration_agent_resolver_addresses + orchestration_agent_gateway_container_addresses) | unique | list %}
+{% if _unit_extra | length > 0 %}
+      resolver_addresses: {{ _unit_extra | to_json }}
 {% endif %}
 {% endif %}
   timeout_seconds: {{ orchestration_runner_timeout_seconds | int }}

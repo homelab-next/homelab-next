@@ -253,6 +253,11 @@ argument_specs:
         type: path
         description: The Python the probe's request is made with (standard library only).
         default: /usr/bin/python3
+      orchestration_agent_gateway_container_addresses:
+        type: list
+        elements: str
+        description: Addresses of the gateway's own container(s) on this host, allowed to a run unit beside the gateway's (docker rewrites a connection to the published port to the container's address before the unit's address filter sees it). Set from the gateway module's gateway_container_address; each one plain IPv4 address.
+        default: []
       orchestration_agent_units_base:
         type: path
         description: Where controller agent-units writes, as under / (a test's own directory); / on a host.
