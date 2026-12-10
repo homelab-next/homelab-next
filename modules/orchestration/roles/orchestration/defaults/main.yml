@@ -145,6 +145,14 @@ orchestration_agent_cpu_quota: "200%"
 # addresses a run unit may reach besides the gateway's and its granted servers', when the body
 # resolves names itself (the site's resolvers); empty: none
 orchestration_agent_resolver_addresses: []
+# the address(es) of the gateway's own container(s) on this host: a run unit's connection to the
+# gateway's published port is rewritten by docker (DNAT) to the container's address before the
+# unit's IPAddressAllow= sees it, so the unit must be allowed that address as well as the one the
+# gateway's name resolves to. Set it from the gateway module's gateway_container_address (a fixed
+# address on the gateway's pinned network, modules/gateway), never a docker-assigned one. Each is
+# allowed as one plain address, nothing wider; empty: none (the gateway is not behind docker's DNAT
+# on this host, or a run reaches it on another host)
+orchestration_agent_gateway_container_addresses: []
 # where `controller agent-units` writes (as under /: etc/systemd/system, etc/polkit-1/rules.d and
 # the configuration root); / on a host
 orchestration_agent_units_base: /

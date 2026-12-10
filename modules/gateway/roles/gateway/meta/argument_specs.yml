@@ -45,6 +45,14 @@ argument_specs:
         type: int
         description: "Host port (the registry row's port)."
         default: 4100
+      gateway_network_subnet: &subnet
+        type: str
+        description: "Pin the gateway's compose network to this IPv4 CIDR (prefix /16 to /29, RFC 1918; compose_app judges it); empty leaves it to docker. Needed with gateway_container_address."
+        default: ""
+      gateway_container_address: &caddr
+        type: str
+        description: "The container's fixed address on gateway_network_subnet (a host address of it, not its first host). A caller on the guest whose address filter is applied after docker's DNAT (a run unit's IPAddressAllow=) is allowed this address, not a docker-assigned one. Empty leaves it to docker."
+        default: ""
       gateway_dir: &dir
         type: path
         description: "The compose project directory."
