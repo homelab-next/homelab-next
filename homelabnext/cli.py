@@ -318,6 +318,12 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "blue-planner (one case per new threat lead: coverage, a 30-day hunt, a proposal note)",
         lambda a: importlib.import_module("homelabnext.lake.cli").main(a),
     ),
+    "metrics": (
+        "mcp (the read-only metrics MCP server over streamable HTTP: query, query_range, "
+        "list_metrics; the store's address is the settings', never a tool argument; --check asks "
+        "the store for vector(1))",
+        lambda a: importlib.import_module("homelabnext.metrics_mcp").main(a),
+    ),
     "logbursts": (
         "cluster a log's error lines in time into bursts, collapse them to distinct message shapes "
         "and say ONGOING (exit 1) or RECOVERED (exit 0); --benign takes a reviewed list",
