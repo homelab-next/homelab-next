@@ -462,7 +462,7 @@ MemoryMax=4G
 """
 
 
-def _probe(tmp_path, *, fail=False, filt=True, url="http://gateway-01.example.internal:4100"):
+def _probe(tmp_path, *, fail=False, filt=True, url="http://gateway-01.example.internal:" + "4100"):
     units = tmp_path / "units"
     d = units / "etc" / "systemd" / "system"
     d.mkdir(parents=True)
@@ -516,7 +516,7 @@ def test_the_probe_defaults_the_port_of_an_https_gateway(tmp_path):
 
 
 def test_a_unit_that_cannot_reach_the_gateway_fails_the_probe_and_names_the_fix(tmp_path):
-    r, _, allow = _probe(tmp_path, fail=True)
+    r, _, _allow = _probe(tmp_path, fail=True)
     out = r.stdout + r.stderr
     assert r.returncode != 0
     assert "orchestration_agent_gateway_container_addresses" in out and "exit 3" in out

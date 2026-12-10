@@ -20,7 +20,8 @@
         "make:agent-runtime-hermes-conformance",
         "make:agent-runtime-hermes-bundle",
         "ci:ci/agent-runtime-hermes",
-        "ci:ci/agent-runtime-hermes-install"
+        "ci:ci/agent-runtime-hermes-install",
+        "ci:ci/agent-runtime-hermes-unit"
       ]
     },
     {
@@ -980,6 +981,7 @@
       "trigger": [
         "ci:ci/agent-runtime-hermes",
         "ci:ci/agent-runtime-hermes-install",
+        "ci:ci/agent-runtime-hermes-unit",
         "ci:ci/gateway-conformance",
         "ci:ci/orchestration-conformance"
       ]

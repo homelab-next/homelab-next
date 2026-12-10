@@ -5,7 +5,7 @@
 #   kind: tool
 #   purpose: Fetch the pinned agent runtime by hash, build its patched tree, and run the agent-runner suite against the provider's runner body and against upstream as shipped; or build the bundle a guest installs the runtime from.
 #   owner: maintainers
-#   trigger: [make:agent-runtime-hermes-conformance, make:agent-runtime-hermes-bundle, ci:ci/agent-runtime-hermes, ci:ci/agent-runtime-hermes-install]
+#   trigger: [make:agent-runtime-hermes-conformance, make:agent-runtime-hermes-bundle, ci:ci/agent-runtime-hermes, ci:ci/agent-runtime-hermes-install, ci:ci/agent-runtime-hermes-unit]
 #   inputs: modules/agent-runtime-hermes (the manifest, runtime/pin.yml, runtime/requirements.txt); a work directory; the network for fetch and bundle only
 #   outputs: the work directory (source.tar.gz, venv, tree, stock); the two verdicts; or the bundle file and its sha256
 #   exit:
