@@ -136,7 +136,8 @@ def test_reasoning_effort_is_the_deploys_and_left_out_when_not_named():
 
 
 def test_an_unknown_reasoning_effort_is_refused_before_anything_runs(capsys):
-    assert body.main(["--python", "/p", "--tree", "/t", "--reasoning-effort", "medum"]) == body.EXIT_REFUSED
+    argv = ["--python", "/p", "--tree", "/t", "--reasoning-effort", "medum"]
+    assert body.main(argv) == body.EXIT_REFUSED
     assert "--reasoning-effort" in capsys.readouterr().err
 
 
