@@ -43,7 +43,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,8 +57,10 @@ __all__ = [
     "Settings",
     "SettingsError",
     "handle_message",
+    "handle_rpc",
     "load_settings",
     "main",
+    "make_http_server",
     "make_server",
 ]
 
@@ -348,8 +350,17 @@ def _rpc_error(mid: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
-def handle_message(store: MetricsStore, msg: Any) -> dict[str, Any] | None:
-    """One JSON-RPC message: the response object, or None for a notification."""
+def handle_rpc(
+    msg: Any,
+    *,
+    server_name: str,
+    instructions: str,
+    tools: Mapping[str, Mapping[str, Any]],
+    call: Callable[[str, dict[str, Any]], Any],
+) -> dict[str, Any] | None:
+    """One JSON-RPC message of the stateless MCP subset every read-only server of this package
+    speaks (``initialize``, ``ping``, ``tools/list``, ``tools/call``): the response object, or None
+    for a notification. ``call(name, arguments)`` runs a tool and raises :class:`ToolError`."""
     if (
         not isinstance(msg, dict)
         or msg.get("jsonrpc") != "2.0"
@@ -371,44 +382,63 @@ def handle_message(store: MetricsStore, msg: Any) -> dict[str, Any] | None:
             "result": {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": SERVER_NAME, "version": "1"},
-                "instructions": INSTRUCTIONS,
+                "serverInfo": {"name": server_name, "version": "1"},
+                "instructions": instructions,
             },
         }
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
-        tools = [{"name": n, **t, "annotations": {"readOnlyHint": True}} for n, t in TOOLS.items()]
-        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}}
+        listed = [{"name": n, **t, "annotations": {"readOnlyHint": True}} for n, t in tools.items()]
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": listed}}
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
-        if name not in TOOLS:
+        if name not in tools:
             return _rpc_error(mid, -32602, "unknown tool")
-        if not isinstance(args, dict) or set(args) - set(TOOLS[name]["inputSchema"]["properties"]):
+        if not isinstance(args, dict) or set(args) - set(tools[name]["inputSchema"]["properties"]):
             return {
                 "jsonrpc": "2.0",
                 "id": mid,
                 "result": _text("the arguments are not this tool's", True),
             }
         try:
-            result = getattr(store, name)(args)
+            result = call(name, args)
         except ToolError as exc:
             return {"jsonrpc": "2.0", "id": mid, "result": _text(str(exc), True)}
         return {"jsonrpc": "2.0", "id": mid, "result": _text(result)}
     return _rpc_error(mid, -32601, "method not found")
 
 
-def make_server(settings: Settings, store: MetricsStore | None = None) -> ThreadingHTTPServer:
-    """The listener (not started). ``listen_port`` 0 in a test picks a free port; read it from
-    ``server.server_address``."""
-    store = store or MetricsStore(settings)
+def handle_message(store: MetricsStore, msg: Any) -> dict[str, Any] | None:
+    """One JSON-RPC message: the response object, or None for a notification."""
+    return handle_rpc(
+        msg,
+        server_name=SERVER_NAME,
+        instructions=INSTRUCTIONS,
+        tools=TOOLS,
+        call=lambda name, args: getattr(store, name)(args),
+    )
+
+
+def make_http_server(
+    host: str,
+    port: int,
+    path: str,
+    timeout_s: int,
+    handle: Callable[[Any], dict[str, Any] | None],
+    *,
+    name: str,
+) -> ThreadingHTTPServer:
+    """The listener (not started) of a read-only MCP server: one plain address, ``POST`` on one
+    path with a JSON body of at most 64 KiB, no ``Origin`` (a browser), no batch, no session.
+    ``handle`` maps one parsed message to its response, or None for a notification."""
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        server_version = "hnx-metrics-mcp"
+        server_version = name
 
         def log_message(self, fmt: str, *args: Any) -> None:  # one line per request, no body
-            sys.stderr.write(f"hnx-metrics-mcp {self.address_string()} {fmt % args}\n")
+            sys.stderr.write(f"{name} {self.address_string()} {fmt % args}\n")
 
         def _send(self, status: int, body: bytes = b"", ctype: str = "application/json") -> None:
             self.send_response(status)
@@ -426,7 +456,7 @@ def make_server(settings: Settings, store: MetricsStore | None = None) -> Thread
         do_PUT = do_DELETE = do_PATCH = do_GET
 
         def do_POST(self) -> None:
-            if self.path != settings.path:
+            if self.path != path:
                 return self._send(404)
             if "Origin" in self.headers:
                 return self._send(403)  # a browser: this server is for agents
@@ -449,15 +479,29 @@ def make_server(settings: Settings, store: MetricsStore | None = None) -> Thread
                 return self._send(
                     400, json.dumps(_rpc_error(None, -32600, "batches are not accepted")).encode()
                 )
-            out = handle_message(store, msg)
+            out = handle(msg)
             if out is None:
                 return self._send(202)
             self._send(200, json.dumps(out, separators=(",", ":")).encode())
 
-    server = ThreadingHTTPServer((settings.listen_host, settings.listen_port), Handler)
+    server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
-    server.timeout = settings.timeout_s
+    server.timeout = timeout_s
     return server
+
+
+def make_server(settings: Settings, store: MetricsStore | None = None) -> ThreadingHTTPServer:
+    """The listener (not started). ``listen_port`` 0 in a test picks a free port; read it from
+    ``server.server_address``."""
+    store = store or MetricsStore(settings)
+    return make_http_server(
+        settings.listen_host,
+        settings.listen_port,
+        settings.path,
+        settings.timeout_s,
+        lambda msg: handle_message(store, msg),
+        name="hnx-metrics-mcp",
+    )
 
 
 def check(settings: Settings) -> int:
