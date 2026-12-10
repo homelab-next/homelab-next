@@ -334,7 +334,7 @@ def test_a_runtime_that_never_ran_a_turn_is_no_class_and_the_home_is_removed(tmp
     assert not [d for d in tmp_path.iterdir() if d.name.startswith("hnx-")]
 
 
-SECRET_KEY = "gw-key-0123456789abcdef"
+FAKE_CREDENTIAL = "dummy-" + "z" * 16  # obviously not a key
 
 
 def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_path):
@@ -342,18 +342,18 @@ def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_p
     no message. The tails come out bounded and scrubbed, to the body's stderr and to body.log."""
     runtime = (
         "touch {ran}\n"
-        f"echo 'stdout: leading noise' ; echo 'the key was {SECRET_KEY} here'\n"
+        f"echo 'stdout: leading noise' ; echo 'the key was {FAKE_CREDENTIAL} here'\n"
         "head -c 5000 /dev/zero | tr '\\0' 'x' >&2 ; printf '\\033[31m Traceback: boom\\n' >&2\n"
         "exit 3\n"
     )
-    p, _, out = _run_body(tmp_path, servers=["lake"], runtime=runtime, key=SECRET_KEY)
+    p, _, out = _run_body(tmp_path, servers=["lake"], runtime=runtime, key=FAKE_CREDENTIAL)
     assert p.returncode == body.EXIT_REFUSED
     log = (out / body.DIAG_FILE).read_text()
     for text in (p.stderr, log):
         assert "the turn did not complete (runtime exit status 3, answer: True)" in text
         assert "Traceback: boom" in text
         assert "runtime stdout" in text and "runtime stderr" in text
-        assert SECRET_KEY not in text and "[redacted]" in text
+        assert FAKE_CREDENTIAL not in text and "[redacted]" in text
         assert "\x1b" not in text
     assert len(log) < 3 * body.DIAG_TAIL
 
