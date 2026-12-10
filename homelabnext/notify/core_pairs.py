@@ -25,6 +25,8 @@ AGENT_MEMORY_DROPPED = (
     "Agent memory platform updates dropped",
     "Agent memory platform updates applied again",
 )
+AGENT_UNMEASURED = ("Agent could not measure", "Agent measures again")
+AGENT_VERDICT_PAGE = ("Agent verdict: PAGE", "Agent verdict: NO PAGE again")
 AGENT_PACK_QUARANTINED = (
     "Agent pack quarantined a required section",
     "Agent packs render every required section",
@@ -47,6 +49,8 @@ CORE_PAIRS = MappingProxyType(
             AGENT_MEMORY_DENY,
             AGENT_MEMORY_DROPPED,
             AGENT_PACK_QUARANTINED,
+            AGENT_UNMEASURED,
+            AGENT_VERDICT_PAGE,
             BROKER_APPROVAL,
             BROKER_LANE_QUOTA,
             MODEL_CALL_BUDGET,
@@ -65,6 +69,8 @@ __all__ = [
     "AGENT_MEMORY_DENY",
     "AGENT_MEMORY_DROPPED",
     "AGENT_PACK_QUARANTINED",
+    "AGENT_UNMEASURED",
+    "AGENT_VERDICT_PAGE",
     "BROKER_APPROVAL",
     "BROKER_LANE_QUOTA",
     "CORE_PAIRS",

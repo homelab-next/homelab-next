@@ -1,0 +1,4 @@
+---
+group: Added
+---
+`hnx orchestration verdict notify --config FILE [--no-notify]`: page the operator when an agent's answer says `VERDICT: PAGE`. An agent on the runner has no notification tool and no event carries its answer, so the command reads each configured agent's newest finished job from the controller's job API, takes the answer's last `VERDICT:` line (`PAGE`, `NO PAGE`, `COULD NOT MEASURE`) and reports it through the shared state-diffed notifier: one page for a standing PAGE, one recovery for the first NO PAGE, a retry of a failed delivery, constant titles (`Agent verdict: PAGE`, `Agent could not measure` and their recoveries, two new core pairs). A run that failed, answered without a verdict, or (with `max_age_s`) is too old reads as unmeasured, never as clean. Tokens are read from owner-only files; `--no-notify` judges and prints and keeps no state.
