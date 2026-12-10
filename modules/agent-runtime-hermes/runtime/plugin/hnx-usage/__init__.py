@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -110,20 +111,35 @@ def on_error(status_code=None, reason=None, error=None, **_):
     )
 
 
+#: what the gateway adds to its own ``upstream_rejected`` message: the upstream's error type, code
+#: and param, each a short token (modules/gateway, docs/gateway.md). Only text that matches this
+#: is kept, so the model's or the upstream's free text never reaches the state file.
+_UPSTREAM = re.compile(
+    r"upstream rejected the request \(status [0-9]{3}((?:, (?:type|code|param) [A-Za-z0-9_.-]{1,64}){1,3})\)\Z"
+)
+
+
 def on_classify(status_code=None, error_code=None, error_body=None, **_):
     """Notes the gateway's error code; returns nothing, so the runtime's own classifier decides."""
     body = error_body if isinstance(error_body, dict) else {}
     inner = body.get("error") if isinstance(body.get("error"), dict) else body
     code = error_code or inner.get("code")
     budget = inner.get("budget")
-    _state(
-        {
-            "event": "api_error_code",
-            "status": status_code if isinstance(status_code, int) else None,
-            "code": str(code)[:64] if code else None,
-            "budget": budget if budget in _BUDGETS else None,
-        }
+    event = {
+        "event": "api_error_code",
+        "status": status_code if isinstance(status_code, int) else None,
+        "code": str(code)[:64] if code else None,
+        "budget": budget if budget in _BUDGETS else None,
+    }
+    message = inner.get("message")
+    found = (
+        _UPSTREAM.match(message)
+        if code == "upstream_rejected" and isinstance(message, str)
+        else None
     )
+    if found:
+        event["upstream"] = found.group(1)[2:]
+    _state(event)
 
 
 def on_tool(tool_name=None, duration_ms=None, status=None, **_):

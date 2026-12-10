@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+Gateway: an upstream's refusal is no longer opaque. A call the upstream refused with a 4xx (`upstream_rejected`) now has `upstream_error` on its usage record, and the same summary is logged: the reply's error `type`, `code`, `param` and `message` as one printable line of at most 240 bytes, with credentials, URLs and long opaque runs removed (a reply that is not JSON is recorded as its size, never its text). The caller still never gets the upstream body: its error message names only the upstream's `type`, `code` and `param`, each only when a short token. A 429, 5xx or 401/403 that moves the call to the next deployment logs the same summary in the `deployment failed` line. The first agent run on the local model failed as a bare `upstream_rejected` while the backend had said that `reasoning_effort "medium"` is not supported (LL-703); nothing the gateway kept named it.

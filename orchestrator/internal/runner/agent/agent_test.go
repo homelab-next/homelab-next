@@ -59,6 +59,12 @@ func fakeBody(args []string) int {
 	case "no-end":
 		answer("half")
 		return 0
+	case "explain":
+		// a failed turn that says why in body.log, as the Hermes body does (with a control character
+		// the run record must not carry)
+		_ = os.WriteFile(filepath.Join(out, "body.log"), []byte("runtime stdout tail: 400 param reasoning_effort\x1b[31m\x00"), 0o660)
+		stream(`{"type":"end","turns":1}`)
+		return 1
 	case "claim":
 		stream(`{"type":"end","turns":1,"class":"` + args[1] + `"}`)
 		return 1

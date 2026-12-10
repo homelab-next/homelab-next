@@ -22,19 +22,24 @@ import (
 // numbers only, never prompt or reply text. Its field names are the neutral turn record's where
 // the two overlap (conformance/protocols/inference.py TURN_FIELDS).
 type UsageRecord struct {
-	TS              string     `json:"ts"`
-	TurnID          string     `json:"turn_id"`
-	GatewayTag      *string    `json:"gateway_tag"`
-	Key             string     `json:"key"`
-	Owner           string     `json:"owner"`
-	ModelRole       string     `json:"model_role"`
-	ServedRole      *string    `json:"served_role"`
-	Model           string     `json:"model"`
-	Deployment      *string    `json:"deployment"`
-	CallType        string     `json:"call_type"`
-	Stream          bool       `json:"stream"`
-	Status          int        `json:"status"`
-	ErrorCode       *string    `json:"error_code"`
+	TS         string  `json:"ts"`
+	TurnID     string  `json:"turn_id"`
+	GatewayTag *string `json:"gateway_tag"`
+	Key        string  `json:"key"`
+	Owner      string  `json:"owner"`
+	ModelRole  string  `json:"model_role"`
+	ServedRole *string `json:"served_role"`
+	Model      string  `json:"model"`
+	Deployment *string `json:"deployment"`
+	CallType   string  `json:"call_type"`
+	Stream     bool    `json:"stream"`
+	Status     int     `json:"status"`
+	ErrorCode  *string `json:"error_code"`
+	// UpstreamError is, on a call the upstream refused (error_code upstream_rejected), the
+	// upstream's own error fields, bounded and scrubbed (upstream_error.go): type, code, param and
+	// a message, at most 240 bytes in all, one line, no credential, URL or long opaque value.
+	// Absent from every other record, so the usual record is byte-for-byte what it was.
+	UpstreamError   *string    `json:"upstream_error,omitempty"`
 	InputTokens     *int       `json:"input_tokens"`
 	OutputTokens    *int       `json:"output_tokens"`
 	CacheReadTokens *int       `json:"cache_read_tokens"`
