@@ -737,6 +737,13 @@ func tailFile(path string) string {
 }
 
 func excerpt(s string) string {
+	// the text was written by a session's body: no control character but a line break or a tab
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || r >= ' ' && r != 0x7f {
+			return r
+		}
+		return -1
+	}, s)
 	s = strings.TrimSpace(s)
 	if len(s) > maxErrorExcerpt {
 		s = "..." + s[len(s)-maxErrorExcerpt:]

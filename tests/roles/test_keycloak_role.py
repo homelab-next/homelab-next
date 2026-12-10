@@ -501,3 +501,65 @@ def test_upgrade_refuses_an_unpinned_target_and_records_a_pinned_one(tmp_path, p
     minor = "docker.io/library/postgres:17.11@sha256:" + "b" * 64
     ok = run_role(tmp_path, ROLE, "upgrade", {**v, "keycloak_target_postgres_image": minor})
     assert ok.returncode == 0, ok.stdout
+
+
+class _RecordingApi:
+    """Enough of the admin API for the flow creator: it records every call and answers a flow's
+    executions list the way the IdP would (each execution gets an id, level 0 for its own)."""
+
+    def __init__(self, doc):
+        self.doc = doc
+        self.calls = []
+        self.made = {}
+
+    def call(self, method, path, body=None, *, ok=(200,), **kw):
+        self.calls.append((method, path, body))
+        if method == "POST" and path.endswith("/executions/execution"):
+            alias = path.split("/flows/")[1].split("/")[0]
+            self.made.setdefault(alias, []).append({"providerId": body["provider"]})
+        if method == "POST" and path.endswith("/executions/flow"):
+            alias = path.split("/flows/")[1].split("/")[0]
+            self.made.setdefault(alias, []).append({"displayName": body["alias"]})
+        if method == "GET" and path.endswith("/executions"):
+            alias = path.split("/flows/")[1].split("/")[0]
+            return 200, [
+                {"id": f"{alias}-{i}", "level": 0, **e, "requirement": "DISABLED"}
+                for i, e in enumerate(self.made.get(alias, []))
+            ]
+        return ok[0], None
+
+
+def test_creating_the_exempt_flow_sets_every_requirement_and_the_conditions_config():
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import keycloak_api as ka
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
+    reg = load(ROOT / "examples" / "services.yml")
+    doc = json.loads(
+        generate(reg, ["idp_realm"], {"mfa_exempt_group": "mfa-exempt"})["idp_realm"][
+            "idp/realm.json"
+        ]
+    )
+    api = _RecordingApi(doc)
+    ka._create_flow(api, "/admin/realms/x", doc, "hnx-browser-mfa-exempt", True)
+    puts = [(p, b["requirement"]) for m, p, b in api.calls if m == "PUT"]
+    assert ("/admin/realms/x/authentication/flows/hnx-browser-mfa-exempt-forms/executions",
+            "CONDITIONAL") in puts  # fmt: skip
+    assert ("/admin/realms/x/authentication/flows/hnx-browser-mfa-exempt-factor/executions",
+            "REQUIRED") in puts  # fmt: skip
+    [cfg] = [(p, b) for m, p, b in api.calls if m == "POST" and p.endswith("/config")]
+    assert cfg[0].endswith("/authentication/executions/hnx-browser-mfa-exempt-factor-0/config")
+    assert cfg[1] == {
+        "alias": "hnx-mfa-exempt-condition",
+        "config": {"condUserRole": "mfa-exempt", "negate": "true"},
+    }
+    # the executions the flow ends up with match the rendered ones (what sync's drift check reads)
+    assert ka.expected_executions(doc, "hnx-browser-mfa-exempt") == [
+        (0, "step", "auth-cookie", "ALTERNATIVE"),
+        (0, "flow", "hnx-browser-mfa-exempt-forms", "ALTERNATIVE"),
+        (1, "step", "auth-username-password-form", "REQUIRED"),
+        (1, "flow", "hnx-browser-mfa-exempt-factor", "CONDITIONAL"),
+        (2, "step", "conditional-user-role", "REQUIRED"),
+        (2, "step", "webauthn-authenticator", "REQUIRED"),
+    ]

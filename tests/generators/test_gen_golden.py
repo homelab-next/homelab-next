@@ -791,3 +791,55 @@ def test_the_edge_publishes_only_the_realms_paths_for_the_realm_idp():
     head, _, rest = site.partition("handle @hnx_published {")
     assert "reverse_proxy" not in head and "reverse_proxy" in rest.split("handle {")[0]
     assert "/realms/master" not in site and "/admin" not in site
+
+
+def _exempt_realm(group="mfa-exempt"):
+    out = generate(REG, ["idp_realm"], {"mfa_exempt_group": group})
+    return json.loads(out["idp_realm"]["idp/realm.json"])
+
+
+def test_idp_realm_mfa_exempt_group_skips_only_the_passkey_and_only_for_that_group():
+    """The exemption is opt-in and narrow: a new alias (the role never edits a bound flow), the
+    passkey still REQUIRED inside a CONDITIONAL subflow whose negated role condition is true for
+    everyone outside the group, the password still REQUIRED for all, the direct grant still
+    refused, and the group carrying the role and no client role."""
+    realm = _exempt_realm()
+    flows = {f["alias"]: f for f in realm["authenticationFlows"]}
+    assert realm["browserFlow"] == "hnx-browser-mfa-exempt" and "hnx-browser-mfa" not in flows
+    forms = {
+        e.get("authenticator") or e["flowAlias"]: e
+        for e in flows["hnx-browser-mfa-exempt-forms"]["authenticationExecutions"]
+    }
+    assert forms["auth-username-password-form"]["requirement"] == "REQUIRED"
+    assert forms["hnx-browser-mfa-exempt-factor"]["requirement"] == "CONDITIONAL"
+    factor = {
+        e["authenticator"]: e
+        for e in flows["hnx-browser-mfa-exempt-factor"]["authenticationExecutions"]
+    }
+    assert factor["webauthn-authenticator"]["requirement"] == "REQUIRED"
+    assert factor["conditional-user-role"]["requirement"] == "REQUIRED"
+    [cfg] = realm["authenticatorConfig"]
+    assert cfg["alias"] == factor["conditional-user-role"]["authenticatorConfig"]
+    assert cfg["config"] == {"condUserRole": "mfa-exempt", "negate": "true"}
+    group = next(g for g in realm["groups"] if g["name"] == "mfa-exempt")
+    assert group["realmRoles"] == ["mfa-exempt"] and group["clientRoles"] == {}
+    assert [r["name"] for r in realm["roles"]["realm"]] == ["mfa-exempt"]
+    assert realm["attributes"]["hnx.mfa_exempt_group"] == "mfa-exempt"
+    refusal = flows["hnx-direct-grant-refused"]["authenticationExecutions"]
+    assert [e.get("authenticator") for e in refusal] == ["deny-access-authenticator"]
+    for f in flows.values():
+        for e in f["authenticationExecutions"]:
+            assert e.get("authenticator") not in OTP_STEPS, e
+
+
+def test_idp_realm_without_an_exempt_group_renders_no_exemption():
+    realm = _realm()
+    assert "authenticatorConfig" not in realm and "realm" not in realm["roles"]
+    assert "hnx.mfa_exempt_group" not in realm["attributes"]
+    assert realm["browserFlow"] == "hnx-browser-mfa"
+
+
+@pytest.mark.parametrize("bad", ["", "Admins", "a b", "x" * 80, 5])
+def test_idp_realm_refuses_a_bad_exempt_group(bad):
+    with pytest.raises(Exception, match="mfa_exempt_group"):
+        _exempt_realm(bad)

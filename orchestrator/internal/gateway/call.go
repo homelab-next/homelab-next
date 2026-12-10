@@ -41,6 +41,7 @@ type call struct {
 	// outcome, for the usage record
 	status     int
 	errorCode  string
+	upstreamEr string // the upstream's error summary, when its refusal was the answer
 	servedRole string
 	deployment string
 	usage      tokenUsage
@@ -608,6 +609,9 @@ func (s *Server) record(cl *call) {
 	}
 	if cl.errorCode != "" {
 		rec.ErrorCode = &cl.errorCode
+	}
+	if cl.upstreamEr != "" {
+		rec.UpstreamError = &cl.upstreamEr
 	}
 	if cl.ttft != nil {
 		ms := cl.ttft.Milliseconds()

@@ -37,6 +37,13 @@ deployment as before. The same option scopes the edge's Caddy output.
   `REQUIRED`, nothing beside them. The WebAuthn policy requires **user verification** on the key
   (a PIN or biometric: a passkey, not bare possession). A user with no key registers one at their
   first sign-in (`webauthn-register`, a default action) before the sign-in completes.
+- **One opt-in exception, a named group.** When the site renders the realm with
+  `--mfa-exempt-group GROUP`, the passkey step sits in a CONDITIONAL subflow whose negated
+  `conditional-user-role` test is true for everyone outside GROUP, so the passkey stays REQUIRED
+  for every other user and is skipped only for a member (GROUP carries the realm role of its
+  name). The flow is a new alias (`hnx-browser-mfa-exempt`: the role creates it and rebinds, see
+  "Flow drift"). Without the option nothing is rendered of it. Health leaves members of the
+  group out of the passkey check and fails if the live condition differs from the rendered one.
 - **No one-time code.** The operator declined code-based MFA fleet-wide: no OTP step is in any
   flow, and `CONFIGURE_TOTP` (and the passwordless key's action) are rendered **disabled**, so the
   account console offers neither.

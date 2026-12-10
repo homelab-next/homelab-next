@@ -188,6 +188,11 @@ func (r *Runner) runUnit(ctx context.Context, sp *spec, inputs map[string][]byte
 	}
 	close(monitorDone)
 	<-watched // nothing of the run's watch acts after the run
+	// The unit's own stdout and stderr go to the journal, which the controller does not read. A body
+	// that has something to say about why a turn failed writes it to body.log in its run directory
+	// (bounded and scrubbed by the body; read here bounded again, without following a link), and it
+	// ends up in the run's error text, so the run record says why and not only "exit status 1".
+	res.Stderr = tailFile(filepath.Join(outDir, "body.log"))
 	return r.conclude(ctx, h, sp, unitRecord(ue, seen, h.why()), time.Now(), usagePath, res, records)
 }
 
