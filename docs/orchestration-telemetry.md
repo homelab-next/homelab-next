@@ -1,6 +1,6 @@
 ---
-summary: 'Orchestration telemetry: the agent job finished event contract, the names-and-numbers privacy rule, data flow, turn sources, hub page, export, recommendations.'
-summary_of: outline:sha256:ea6e1db80e5128a9
+summary: 'Orchestration telemetry: the job finished event contract, privacy rule, data flow, turn sources, hub page, export, paging on a verdict, recommendations.'
+summary_of: outline:sha256:68c0b358004a6a67
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Orchestration telemetry

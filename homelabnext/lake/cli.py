@@ -66,7 +66,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import stat
 import sys
 import traceback
 from collections.abc import Callable, Mapping, Sequence
@@ -75,6 +74,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext._cliargs import iso_when, load_doc
+from homelabnext._secretfile import SecretFileError, read_secret_file
 
 from .census import CensusConfig, CensusError, census, config_from, dark
 from .errors import LakeError
@@ -113,19 +113,10 @@ def _load(path: str) -> Any:
 
 
 def _secret_from_file(path: str, what: str) -> str:
-    p = Path(path)
     try:
-        mode = p.stat().st_mode
-        text = p.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise _Usage(f"{what}: cannot read {p}: {exc.strerror or exc}") from exc
-    if mode & (stat.S_IRWXG | stat.S_IRWXO):
-        raise _Usage(
-            f"{what}: {p} is readable by group or others (mode {stat.S_IMODE(mode):04o}); it must be 0600"
-        )
-    if not text:
-        raise _Usage(f"{what}: {p} is empty")
-    return text
+        return read_secret_file(path, what)
+    except SecretFileError as exc:
+        raise _Usage(str(exc)) from exc
 
 
 def _lake(

@@ -61,7 +61,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import stat
 import sys
 import urllib.error
 import urllib.parse
@@ -74,6 +73,7 @@ from typing import Any
 
 from homelabnext._cliargs import iso_when
 from homelabnext._http import check_plaintext, credential_opener
+from homelabnext._secretfile import SecretFileError, read_secret_file
 from homelabnext.notify.core import Message, Notifier, SendError
 from homelabnext.notify.core_pairs import AGENT_UNMEASURED, AGENT_VERDICT_PAGE
 
@@ -134,19 +134,25 @@ class Settings:
 
 
 def _secret_from_file(path: str, what: str) -> str:
-    p = Path(path)
     try:
-        mode = p.stat().st_mode
-        text = p.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise SettingsError(f"{what}: cannot read {p}: {exc.strerror or exc}") from None
-    if mode & (stat.S_IRWXG | stat.S_IRWXO):
+        return read_secret_file(path, what, one_token=True)
+    except SecretFileError as exc:
+        raise SettingsError(str(exc)) from None
+
+
+def _origin(path: str | Path, url: Any) -> str:
+    """``scheme://host[:port]`` of a controller URL that carries nothing else."""
+    parts = urllib.parse.urlsplit(str(url))
+    try:
+        parts.port  # noqa: B018  (raises on a bad port)
+    except ValueError:
+        raise SettingsError(f"{path}: controller_url has a bad port") from None
+    extras = (parts.path.strip("/"), parts.query, parts.fragment, parts.username, parts.password)
+    if parts.scheme not in ("http", "https") or not parts.hostname or any(extras):
         raise SettingsError(
-            f"{what}: {p} is readable by group or others (mode {stat.S_IMODE(mode):04o}); it must be 0600"
+            f"{path}: controller_url is scheme://host[:port], no path, query or login"
         )
-    if not text or any(c.isspace() or ord(c) < 33 for c in text):
-        raise SettingsError(f"{what}: {p} is empty or is not one token")
-    return text
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 def load_settings(path: str | Path) -> Settings:
@@ -174,23 +180,7 @@ def load_settings(path: str | Path) -> Settings:
     for need in ("controller_url", "token_file", "state", "agents"):
         if doc.get(need) in (None, "", []):
             raise SettingsError(f"{path}: {need} is required")
-    parts = urllib.parse.urlsplit(str(doc["controller_url"]))
-    try:
-        parts.port  # noqa: B018  (raises on a bad port)
-    except ValueError:
-        raise SettingsError(f"{path}: controller_url has a bad port") from None
-    if (
-        parts.scheme not in ("http", "https")
-        or not parts.hostname
-        or parts.path not in ("", "/")
-        or parts.query
-        or parts.fragment
-        or parts.username
-        or parts.password
-    ):
-        raise SettingsError(
-            f"{path}: controller_url is scheme://host[:port], no path, query or login"
-        )
+    origin = _origin(path, doc["controller_url"])
     allow_plain = doc.get("allow_plaintext", False)
     if not isinstance(allow_plain, bool):  # "false" is truthy: never a guess about a token
         raise SettingsError(f"{path}: allow_plaintext is true or false")
@@ -215,7 +205,7 @@ def load_settings(path: str | Path) -> Settings:
     if (ca := doc.get("ca_file")) and not isinstance(ca, str):
         raise SettingsError(f"{path}: ca_file is a path")
     return Settings(
-        controller_url=f"{parts.scheme}://{parts.netloc}",
+        controller_url=origin,
         token_file=str(doc["token_file"]),
         state=str(doc["state"]),
         agents=tuple(agents),
