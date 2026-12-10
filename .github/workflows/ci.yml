@@ -527,6 +527,134 @@ jobs:
         if: failure() && steps.decide.outputs.affected == 'true'
         run: sudo journalctl --no-pager -n 400 -u polkit -u 'hnx-agent-*' || true
 
+  # The REAL Hermes provider under the REAL rendered run unit, against a stub gateway (LL-703).
+  # unit-launcher above runs the launcher with a fake body, and agent-runtime-hermes runs the
+  # provider with no unit around it, so the combination was first exercised by a production-shaped
+  # run, where three faults in a row (the unit's seccomp kill, its address filter, a request field
+  # the model rejects) each showed as the same unlabelled exit. This job builds the pinned runtime
+  # (by hash, as agent-runtime-hermes does), then starts the module's runner body as the
+  # controller's unit launcher does: the unit the controller's renderer writes, on a systemd 257
+  # host with polkit and an agent_users account, and holds it to completing one turn
+  # (conformance/agent-runner/test_conformance_agent_runner_unit_hermes.py). It cannot reproduce the
+  # site's own addresses (docker's rewrite of the gateway's published port to the container's
+  # address): the orchestration role's post-deploy probe covers that class on the real host.
+  agent-runtime-hermes-unit:
+    needs: precheck
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      GOWORK: "off"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the base commit
+      - name: decide whether the change touches the runtime provider, the runner or the unit launcher
+        id: decide
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PUSH_BEFORE: ${{ github.event.before }}
+          HERMES_UNIT_PATHS: '^(modules/agent-runtime-hermes/|tools/agent_runtime_hermes\.py$|orchestrator/internal/runner/|orchestrator/cmd/controller/|orchestrator/go\.(mod|sum)$|conformance/(fakes/(agent_runner|runner_)|suites/agent_runner|protocols/agent_runner\.py|agent-runner/)|ansible/roles/agent_users/|schemas/runner/|\.github/workflows/ci\.yml$)'
+        run: |
+          set -euo pipefail
+          base=$(python3 -m homelabnext.gitbase)
+          if git diff --name-only "$base" HEAD | grep -Eq "$HERMES_UNIT_PATHS"; then
+            echo "affected=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "affected=false" >> "$GITHUB_OUTPUT"
+            echo "nothing the provider under its unit reads changed: the check is not run"
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: steps.decide.outputs.affected == 'true'
+        with:
+          go-version-file: orchestrator/go.mod
+          cache-dependency-path: orchestrator/go.sum
+      # the runtime's interpreter (runtime/pin.yml: its wheels are for this version) makes the
+      # build venv; the test itself runs under the suite's own Python afterwards
+      - id: python
+        if: steps.decide.outputs.affected == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: the build venv (hash-pinned constraints, nothing unpinned)
+        if: steps.decide.outputs.affected == 'true'
+        env:
+          HNX_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: HNX_VENV="$RUNNER_TEMP/hnx-venv" tools/gateway_conformance.sh deps
+      - name: the pinned runtime archive, cached by its pin
+        if: steps.decide.outputs.affected == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/agent-runtime-hermes/source.tar.gz
+          key: agent-runtime-source-${{ hashFiles('modules/agent-runtime-hermes/runtime/pin.yml') }}
+      - name: fetch the pinned runtime by hash and its wheels by hash, and build the patched tree
+        if: steps.decide.outputs.affected == 'true'
+        run: |
+          set -euo pipefail
+          py="$RUNNER_TEMP/hnx-venv/bin/python"
+          "$py" -I tools/agent_runtime_hermes.py fetch --work "$RUNNER_TEMP/agent-runtime-hermes"
+          "$py" -I tools/agent_runtime_hermes.py build --work "$RUNNER_TEMP/agent-runtime-hermes"
+      - uses: ./.github/actions/python-deps
+        if: steps.decide.outputs.affected == 'true'
+        with:
+          python-version: "3.13"
+          extras: test,ansible,core
+      - name: polkit, at and cron (the runner image has systemd 257 or later, not these)
+        if: steps.decide.outputs.affected == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends polkitd at cron
+          systemctl --version | head -1
+      - name: build the suite's driver of the controller's unit launcher
+        if: steps.decide.outputs.affected == 'true'
+        working-directory: orchestrator
+        run: |
+          go build -o "$RUNNER_TEMP/hnx-unitdriver" ./internal/runner/agent/unitdriver
+          sudo install -m 0755 "$RUNNER_TEMP/hnx-unitdriver" /usr/local/bin/hnx-unitdriver
+      # outside /home and /tmp, which a run's unit hides: the checkout and the built runtime
+      - name: the host (agent_users), the checkout and the built runtime outside /home
+        if: steps.decide.outputs.affected == 'true'
+        run: |
+          set -euo pipefail
+          sudo cp -a . /opt/hnx-src
+          sudo chmod -R a+rX /opt/hnx-src
+          sudo mkdir -p /opt/hnx-hermes
+          sudo cp -a "$RUNNER_TEMP/agent-runtime-hermes/venv" "$RUNNER_TEMP/agent-runtime-hermes/tree" /opt/hnx-hermes/
+          sudo chmod -R a+rX /opt/hnx-hermes
+          sudo env "PATH=$PATH" ANSIBLE_ROLES_PATH="$PWD/ansible/roles" \
+            ansible-playbook -i localhost, -c local conformance/agent-runner/unit-host.yml
+      - name: the real provider completes a turn under the rendered unit; a rejected request says why; may not skip
+        if: steps.decide.outputs.affected == 'true'
+        env:
+          HNX_REQUIRE_TOOLS: systemctl
+          HNX_THROWAWAY_HOST: "1"
+          HNX_UNIT_DRIVER: /usr/local/bin/hnx-unitdriver
+          HNX_CONFORM_WORLD_DIR: /var/lib/hnx-conform-world
+          HNX_HERMES_WORK: /opt/hnx-hermes
+          UNIT_TESTS: conformance/agent-runner/test_conformance_agent_runner_unit_hermes.py
+        # each variable by name: the runner's sudo ignores -E. The report is read back, so a skip
+        # fails this step whatever happened to the variables.
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/agent-runtime-hermes-unit.xml"
+          cd /opt/hnx-src
+          sudo env "PATH=$PATH" "HOME=$HOME" \
+            "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" "HNX_THROWAWAY_HOST=$HNX_THROWAWAY_HOST" \
+            "HNX_UNIT_DRIVER=$HNX_UNIT_DRIVER" "HNX_CONFORM_WORLD_DIR=$HNX_CONFORM_WORLD_DIR" \
+            "HNX_HERMES_WORK=$HNX_HERMES_WORK" \
+            python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "$UNIT_TESTS"
+          grep -Eq 'errors="0" failures="0" skipped="0" tests="[1-9][0-9]*"' "$report" ||
+            { echo "::error::the provider under its unit did not run whole"; exit 1; }
+      - name: what the service manager and polkit said, when a check failed
+        if: failure() && steps.decide.outputs.affected == 'true'
+        run: sudo journalctl --no-pager -n 400 -u polkit -u 'hnx-agent-*' || true
+
   # The security-critical units (tools/coverage_floor.py UNITS, the one list): each keeps >= 80%
   # line coverage from its own tests (pytest-cov from the test extra).
   coverage:
