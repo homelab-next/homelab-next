@@ -324,6 +324,12 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "the store for vector(1))",
         lambda a: importlib.import_module("homelabnext.metrics_mcp").main(a),
     ),
+    "clients": (
+        "mcp (the read-only network client-table MCP server over streamable HTTP: list_clients, "
+        "check_expected; the controller's address, the API paths and the key file are the "
+        "settings'; --check reads the site list and the table)",
+        lambda a: importlib.import_module("homelabnext.clients_mcp").main(a),
+    ),
     "logbursts": (
         "cluster a log's error lines in time into bursts, collapse them to distinct message shapes "
         "and say ONGOING (exit 1) or RECOVERED (exit 0); --benign takes a reviewed list",
