@@ -201,6 +201,12 @@ The context window is always set (`--context-length`, default 131072). A runtime
 out probes the model endpoint, and a probe is a gateway call that no usage record accounts for;
 a prompt that is in fact too long is the gateway's refusal, reported as `ContextExceeded`.
 
+The runtime sends `reasoning_effort: medium` unless told otherwise, and a model whose chat template
+does not take that level answers 400 (the gateway's `upstream_rejected`, which the runtime reports as
+a malformed request; the lab's Qwen4 takes low, high and xhigh). `--reasoning-effort LEVEL` (the
+runtime's own levels: none, minimal, low, medium, high, xhigh, max, ultra) sets `agent.reasoning_effort`
+for every run of the deploy's body; an unknown level is refused before anything runs.
+
 ## Patches
 
 One, listed in `module.yml` and held by `hnx modules check` and `hnx modules patch-build`:
