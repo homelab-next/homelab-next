@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:563b9ca73a05c094
+summary_of: outline:sha256:75de53b4921e103c
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers
@@ -211,6 +211,43 @@ $ hnx mcp call section --args '{"id_or_path": "lesson:<uid>", "heading": "root-c
 
 The server loads the checkout's sources on first use and keeps them for its lifetime: restart it
 to see later edits.
+
+## The resolver-statistics server (`hnx dns mcp`)
+
+`hnx dns mcp --config FILE [--check]` serves what a DNS resolver itself counted, so an agent can
+set the resolver's own totals against what the log pipeline saw (two vantage points: a standing
+gap is expected, a change in the ratio is the finding). It speaks streamable HTTP like
+`hnx metrics mcp` and `hnx clients mcp` (standard library only; `POST` on one path, default
+`/mcp`, JSON body of at most 64 KiB, a request carrying `Origin` refused, no batch, no session;
+one explicit bind address, never `0.0.0.0` or `::`), because an agent runner granted network MCP
+servers only cannot start one over SSH.
+
+* `technitium_query_stats(node, type?, start?, end?)`: one `GET` of the Technitium dashboard
+  statistics (`/api/dashboard/stats/get`) for a configured node: the totals, the main chart's
+  series and the top clients, domains and blocked domains, trimmed and capped (`max_list`,
+  default 25, and `max_points`, default 400). `node` is an enum of the configured names.
+  `type` is `LastHour` (default), `LastDay`, `LastWeek`, `LastMonth` or `Custom`; `Custom`
+  needs `start` and `end` in ISO-8601 UTC, `end` after `start` and not in the future, and a span
+  of at most `max_window_hours` (default 168, seven days). Anything else is refused before a
+  request is made.
+* `list_nodes()`: the configured names only.
+
+The settings (YAML) hold `nodes` (`{name, url, token_file, ca_file?, server_name?,
+allow_plain_http?}`: `name` is `a-z0-9-`, up to 32 characters; `url` is `https://host[:port]`;
+plain `http://<address>[:port]` only with `allow_plain_http: true` on a literal private address and
+no `ca_file` or `server_name`, a LAN-only opt-in for a resolver whose web service has no TLS, where
+the token crosses the LAN in clear), `listen_host`, `listen_port`, `path`, `timeout_s`, `max_window_hours`, `max_list`,
+`max_points` and `max_bytes`. A tool call picks a node name, a window and a type; never a URL, a
+path or a token. Each token is read once at start from an owner-only file (mode `0600`) and is
+never printed: it is sent in an `Authorization: Bearer` header, never in the URL, and no error
+carries the URL. No
+redirect is followed and no proxy is used; TLS is verified (system roots, or `ca_file` plus
+`server_name`). Technitium answers HTTP 200 for a refused token, so only JSON `status: ok` is
+success. Give each token to a dedicated user whose only permission is *Dashboard: view*.
+
+`--check` makes one `LastHour` read per node and prints one `ok` line each: exit 0 when all
+answer, 100 when a node could not be read (the others are still reported), 2 for bad settings
+or a token file that is missing or readable by others.
 
 ## The broker's tool server (`hnx-broker`)
 
