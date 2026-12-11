@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# The exit copy (object-tree, docs/modules/data.md): the data directory as one archive,
-# <data root>/export/research.tar.gz (compose_app's export). The accounts' databases are encrypted
+# The exit copy (object-tree, docs/modules/data.md): the state directory (data/, the caches) as one
+# archive, <data root>/export/research.tar.gz (compose_app's export). The accounts' databases are encrypted
 # with the account's password, so the copy is useless without it and holds the instance's session key
 # beside them: the export directory is root's alone (0750 on a 0750 data root). The archive is taken
 # while the service runs, so it is crash-consistent; stop the container first for a copy that must

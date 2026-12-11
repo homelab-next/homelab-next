@@ -9,7 +9,7 @@
     research_app:
       compose_app_name: research
       compose_app_dir: "{{ research_dir }}"
-      compose_app_data_dir: "{{ research_data_root }}/data"
+      compose_app_data_dir: "{{ research_data_root }}/state"
       compose_app_export_dir: "{{ research_data_root }}/export"
       compose_app_owner: "{{ research_owner }}"
       compose_app_group: "{{ research_group }}"
@@ -34,9 +34,9 @@
             cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
             ports: ["{{ research_bind }}:{{ research_port | int }}:{{ research_container_port }}"]
             volumes:
-              - "{{ research_data_root }}/data:{{ research_container_data }}"
-              - "{{ research_data_root }}/hf-cache:{{ research_container_hf_cache }}"
-              - "{{ research_data_root }}/nltk-data:{{ research_container_nltk }}"
+              - "{{ research_data_root }}/state/data:{{ research_container_data }}"
+              - "{{ research_data_root }}/state/hf-cache:{{ research_container_hf_cache }}"
+              - "{{ research_data_root }}/state/nltk-data:{{ research_container_nltk }}"
             mem_limit: "{{ research_mem_limit }}"
             healthcheck:
               test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://{{ research_container_probe_host }}:{{ research_container_port }}/api/v1/health', timeout=8)"]

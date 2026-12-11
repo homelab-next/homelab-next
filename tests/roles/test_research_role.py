@@ -114,9 +114,9 @@ def test_main_renders_one_container_wired_to_the_rows_with_the_key_only_in_the_e
     assert app["security_opt"] == ["no-new-privileges:true"] and "privileged" not in app
     assert app["ports"] == [f"{LOOPBACK}:8087:5000"]
     assert app["volumes"] == [
-        f"{tmp_path}/data/data:/data",
-        f"{tmp_path}/data/hf-cache:/home/ldruser/.cache/huggingface",
-        f"{tmp_path}/data/nltk-data:/home/ldruser/nltk_data",
+        f"{tmp_path}/data/state/data:/data",
+        f"{tmp_path}/data/state/hf-cache:/home/ldruser/.cache/huggingface",
+        f"{tmp_path}/data/state/nltk-data:/home/ldruser/nltk_data",
     ]
     env = app["environment"]
     # the model is the gateway row's URL and the search the search row's, from the registry
@@ -150,7 +150,8 @@ def test_the_data_directories_belong_to_the_product_account_and_export_to_root(t
     v = dv(tmp_path)
     assert run_role(tmp_path, ROLE, "main", v, env=ENV).returncode == 0
     root = tmp_path / "data"
-    assert sorted(p.name for p in root.iterdir()) == ["data", "export", "hf-cache", "nltk-data"]
+    assert sorted(p.name for p in root.iterdir()) == ["export", "state"]
+    assert sorted(p.name for p in (root / "state").iterdir()) == ["data", "hf-cache", "nltk-data"]
     assert oct(root.stat().st_mode & 0o777) == "0o750"
     assert oct((root / "export").stat().st_mode & 0o777) == "0o750"
 
@@ -426,7 +427,7 @@ def test_upgrade_records_a_pinned_newer_target_and_refuses_the_rest(tmp_path):
 def test_export_writes_the_data_directory_as_one_archive_and_restore_puts_it_back(tmp_path):
     v = dv(tmp_path)
     assert run_role(tmp_path, ROLE, "main", v, env=ENV).returncode == 0
-    data = tmp_path / "data" / "data"
+    data = tmp_path / "data" / "state" / "data"
     (data / "encrypted_databases").mkdir()
     (data / "encrypted_databases" / "ldr_user_x.db").write_bytes(b"opaque")
     (data / "ldr_auth.db").write_bytes(b"registry")
@@ -438,11 +439,11 @@ def test_export_writes_the_data_directory_as_one_archive_and_restore_puts_it_bac
 
     with tarfile.open(archive) as t:
         names = sorted(n.lstrip("./") for n in t.getnames())
-    assert "ldr_auth.db" in names and "encrypted_databases/ldr_user_x.db" in names
+    assert "data/ldr_auth.db" in names and "data/encrypted_databases/ldr_user_x.db" in names
     # restore from a copied tree
     src = tmp_path / "copy"
-    (src / "encrypted_databases").mkdir(parents=True)
-    (src / "encrypted_databases" / "ldr_user_y.db").write_bytes(b"restored")
+    (src / "data" / "encrypted_databases").mkdir(parents=True)
+    (src / "data" / "encrypted_databases" / "ldr_user_y.db").write_bytes(b"restored")
     r = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": str(src)}, env=ENV)
     assert r.returncode == 0, r.stdout + r.stderr
     assert (data / "encrypted_databases" / "ldr_user_y.db").read_bytes() == b"restored"

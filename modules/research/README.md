@@ -70,12 +70,11 @@ sign in once each.
   session the product reports as signed in (`/auth/check`). A refusal says which: 401 a wrong name or
   password, 429 a locked account or the rate limit, 503 a database the product could not open.
 - **backup**: writes the backup manifest naming the data root.
-- **export**: the data directory as one archive, `<data root>/export/research.tar.gz` (object-tree).
+- **export**: the `state/` directory (the data and the caches) as one archive, `<data root>/export/research.tar.gz` (object-tree).
   The accounts' databases are encrypted, but the archive also holds the instance's session key, so the
   export directory is root's alone. It is taken while the service runs (crash-consistent); stop the
   container first for a copy that must not depend on recovery.
-- **restore**: copies a tree (`research_restore_source`, an unpacked export) back into the data
-  directory; the container must be stopped, and the product's entrypoint fixes the ownership at the
+- **restore**: copies a tree (`research_restore_source`, an unpacked export) back into `state/`; the container must be stopped, and the product's entrypoint fixes the ownership at the
   next start.
 - **upgrade**: refuses a target that is not pinned by tag **and** digest, is another repository or is
   an **older** version (the product migrates the databases forward on first start; they cannot go
@@ -89,9 +88,9 @@ Everything is under `research_data_root` (default `/var/lib/hnx-modules/research
 
 | Directory | Holds | Size on the old instance |
 |---|---|---|
-| `data/` | the product's `/data`: `encrypted_databases/` (one `ldr_user_<id>.db` and its `.salt` per account, plus `backups/`), `ldr_auth.db` (the account registry), `.secret_key` (the instance's session key, 0600), `journal_data/`, `cache/rag_indices/`, `library/`, `research_outputs/`, `logs/`, `models/` | about 3.4 GB (3.2 GB of it the encrypted databases) |
-| `hf-cache/`, `nltk-data/` | the embedding model (`all-MiniLM-L6-v2`) and language data, downloaded once, so a recreated container does not fetch them again | about 90 MB and 17 MB (they are re-downloaded when absent; the first embedding needs the internet) |
-| `export/` | the exit copy | |
+| `state/data/` | the product's `/data`: `encrypted_databases/` (one `ldr_user_<id>.db` and its `.salt` per account, plus `backups/`), `ldr_auth.db` (the account registry), `.secret_key` (the instance's session key, 0600), `journal_data/`, `cache/rag_indices/`, `library/`, `research_outputs/`, `logs/`, `models/` | about 3.4 GB (3.2 GB of it the encrypted databases) |
+| `state/hf-cache/`, `state/nltk-data/` | the embedding model (`all-MiniLM-L6-v2`) and language data, downloaded once, so a recreated container does not fetch them again | about 90 MB and 17 MB (they are re-downloaded when absent; the first embedding needs the internet) |
+| `export/` | the exit copy (`research.tar.gz`) | |
 
 The container starts as root only for the product's entrypoint (it fixes the ownership of `/data` to
 the product's own account, uid 1000, group 999, then drops to it), so it runs with every capability
@@ -100,7 +99,7 @@ dropped but `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID` and `SETGID`, and `no-ne
 ### Moving an existing instance
 
 1. Stop the old service so the databases are closed (they are opened while it runs).
-2. Copy its data volume's tree into `<data root>/data/` on the new guest, keeping modes (`rsync -a`);
+2. Copy its data volume's tree into `<data root>/state/data/` on the new guest, keeping modes (`rsync -a`);
    the ownership is fixed at the container's first start. The embedding caches need not be copied.
 3. Put the account's real name and password where `research_username_ref` and `research_passphrase_ref`
    read them, leave `research_allow_registrations: false`, run the install twice (the second

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Restore the data directory (every account's encrypted database, the registry, the session key)
-# from a directory holding the tree of a copy (an unpacked export, or CT/guest files copied as they
+# Restore the state directory (data/ with every account's encrypted database, the registry and the
+# session key, and the caches) from a directory holding the tree of a copy (an unpacked export, or CT/guest files copied as they
 # are); the settings are the site's variables and are not in it. Run with the container stopped: the
 # product opens the databases at start and keeps them open. The product's entrypoint fixes the
 # ownership of everything under the data directory at the next start.

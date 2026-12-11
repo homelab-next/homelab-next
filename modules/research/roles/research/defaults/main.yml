@@ -24,9 +24,10 @@ research_port: 8087
 research_dir: /opt/compose/research
 research_owner: root
 research_group: root
-# the module's data root on its host: data/ (the product's /data: every account's encrypted
-# database, the account registry, the reports), hf-cache/ and nltk-data/ (the embedding model and
-# language data, downloaded once, so a recreated container does not fetch them again) and export/
+# the module's data root on its host: state/ (what the exit copy archives and the restore fills) holds
+# data/ (the product's /data: every account's encrypted database, the account registry, the reports),
+# hf-cache/ and nltk-data/ (the embedding model and language data, downloaded once, so a recreated
+# container does not fetch them again); export/ holds the exit copy
 research_data_root: /var/lib/hnx-modules/research
 # sign-up: closed. true only for the first run of a fresh install, so the role can create the account
 # from the secrets; the role then signs in as it, and the site sets it back to false
