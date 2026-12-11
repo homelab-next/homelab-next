@@ -81,7 +81,8 @@ class FakeTechnitium(BaseHTTPRequestHandler):
             return None
         if u.path != "/api/dashboard/stats/get":
             return self._reply(404)
-        if q.get("token", [None])[0] not in (TOK_A, TOK_B):
+        auth = self.headers.get("Authorization", "")
+        if "token" in q or auth.removeprefix("Bearer ") not in (TOK_A, TOK_B):
             return self._reply(200, json.dumps({"status": "invalid-token"}).encode())
         doc = dict(FakeTechnitium.doc)
         if FakeTechnitium.pad:
@@ -183,7 +184,8 @@ def test_a_default_call_asks_lasthour_with_get_only_over_verified_tls(tmp_path, 
     assert len(FakeTechnitium.seen) == 1
     method, path, q = FakeTechnitium.seen[0]
     assert (method, path) == ("GET", "/api/dashboard/stats/get")
-    assert q == {"token": [TOK_B], "type": ["LastHour"]}
+    # the token rides in the Authorization header (the fake answers invalid-token otherwise), never the URL
+    assert q == {"type": ["LastHour"]}
 
 
 def test_results_are_trimmed_and_capped(tmp_path, cert, resolver):

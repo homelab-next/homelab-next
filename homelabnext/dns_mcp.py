@@ -23,8 +23,9 @@ Why it cannot write or reach anything else:
   no redirect is followed and no proxy is used; TLS is verified (system roots, or ``ca_file`` plus
   ``server_name`` for a private CA or a self-signed certificate);
 * each node's token is read once at start from ``token_file`` (a file only its owner may read) and
-  is never in the settings, a tool argument, a log line, an error message or a result: Technitium
-  takes it as a query parameter, so every failure is reported without the URL. Give each token to a
+  is never in the settings, a tool argument, a log line, an error message, a result or the URL: it is
+  sent in an ``Authorization: Bearer`` header (as the server this ports did), and every failure is
+  still reported without the URL. Give each token to a
   dedicated user whose only permission is *Dashboard: view*;
 * Technitium answers HTTP 200 even for a refused token, so the JSON ``status`` is the success
   signal; anything but ``ok`` is an error, never a zero count;
@@ -304,9 +305,14 @@ class DnsStats:
         return kind, {"type": "Custom", **window, "utcFormat": "true"}, window
 
     def _get(self, node: Node, params: Mapping[str, str]) -> Any:
-        query = urllib.parse.urlencode({"token": self._tokens[node.name], **params})
+        query = urllib.parse.urlencode(params)
         req = urllib.request.Request(
-            f"{node.url}{_STATS_PATH}?{query}", method="GET", headers={"Accept": "application/json"}
+            f"{node.url}{_STATS_PATH}?{query}",
+            method="GET",
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {self._tokens[node.name]}",
+            },
         )
         who = f"node {node.name}"
         try:
