@@ -332,7 +332,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "dns": (
         "mcp (the read-only DNS-resolver statistics MCP server over streamable HTTP: "
-        "technitium_query_stats, list_nodes; the nodes' addresses and token files are the "
+        "the resolver's query statistics and its node list; the nodes' addresses and token files are the "
         "settings'; --check reads one LastHour window per node)",
         lambda a: importlib.import_module("homelabnext.dns_mcp").main(a),
     ),
