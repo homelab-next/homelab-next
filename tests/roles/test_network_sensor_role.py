@@ -116,6 +116,7 @@ def test_main_renders_the_sensor_and_a_second_run_changes_nothing(first):
     conf = yaml.safe_load((tmp / "etc" / f"{MID}.yaml").read_text())
     assert [a["interface"] for a in conf["af-packet"]] == ["mirror0", "gre-guests"]
     assert len({a["cluster-id"] for a in conf["af-packet"]}) == 2
+    assert not any("bpf-filter" in a for a in conf["af-packet"])  # no filter unless the site names one
     assert conf["vars"]["address-groups"] == {"include": "hnx-address-groups.yaml"}
     eve = [o["eve-log"] for o in conf["outputs"]]
     assert [e["filename"] for e in eve] == ["eve.json", "eve-alert.json"]
@@ -163,12 +164,27 @@ def test_main_writes_the_rotation_rule_and_starts_nothing(first):
         {"eve_max_age_seconds": 30, "stats_interval": 60},
         {"package_version": "latest*"},
         {"log_dir": "relative/dir"},
+        {"capture_bpf_filter": 'host "a"'},
+        {"capture_bpf_filter": "port 445; reboot"},
+        {"capture_bpf_filter": "port 445\\n"},
+        {"capture_bpf_filter": "x" * 2049},
     ],
 )
 def test_main_refuses_bad_inputs_before_anything_is_written(tmp_path, bad):
     r = run_role(tmp_path, ROLE, "main", sv(tmp_path, **bad), env=setup_fakes(tmp_path))
     assert r.returncode != 0 and f"{MID}:" in r.stdout
     assert not (tmp_path / "etc" / f"{MID}.yaml").exists()
+
+
+def test_a_capture_filter_reaches_every_capture_interface(tmp_path):
+    # bulk flows the sensor cannot inspect usefully (backup traffic to a NAS crossing the mirrored
+    # uplink) are kept off the capture path by host pair and port; the filter is quoted as one YAML string
+    flt = f"not (host {_A} and host {_B} and (port 445 or port 8007))"
+    prepare(tmp_path)
+    r = run_role(tmp_path, ROLE, "main", sv(tmp_path, capture_bpf_filter=flt), env=setup_fakes(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    conf = yaml.safe_load((tmp_path / "etc" / f"{MID}.yaml").read_text())
+    assert [a.get("bpf-filter") for a in conf["af-packet"]] == [flt, flt]
 
 
 def test_main_refuses_an_empty_guest_list(tmp_path):
