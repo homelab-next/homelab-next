@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the research service on the guests the site placed the module's `server`
+# role on. The apply path (docs/modules/apply.md) renders its own modules.yml from the selection and
+# does not import this file; it is the module's own entry point, for a lab that runs one module by
+# hand:
+#   ansible-playbook -i <inventory with --selection> modules/research/playbooks/install.yml
+# docker_engine is applied to the guest first (a compose_app module's host); the role's readiness
+# hook refuses to go on without it, without the gateway and the search service in the registry and
+# without the secrets.
+- name: Install the research service (Local Deep Research)
+  hosts: mod_research_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: research
+        tasks_from: readiness
+      tags: [mod_research]
+  roles:
+    - role: research
+      tags: [mod_research]

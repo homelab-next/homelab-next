@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# The provider's dependencies are the container engine (docker_engine, applied to the guest before
+# this module), the gateway and the search service it is wired to (accepting connections), and its
+# credentials in the secret store.
+- block:
+    - name: The container engine is ready (docker_engine readiness)
+      ansible.builtin.include_role:
+        name: docker_engine
+        tasks_from: readiness
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The gateway and the search service accept connections
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: readiness
+      vars:
+        compose_app_name: research
+        compose_app_dependencies: ["{{ research_gateway_id }}", "{{ research_search_id }}"]
+    - name: Every credential resolves in its form
+      ansible.builtin.include_tasks: credentials.yml
+  tags: [readiness]

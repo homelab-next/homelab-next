@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The data root and state/ (compose_app's data directory, which the export archives and the restore
+# fills) are the project owner's (root); under state/, data/ is the image's own account's (the
+# entrypoint fixes the ownership of everything under it again at every start) and the two cache
+# directories are its home's, so the embedding model and the language data survive a recreated
+# container; export/ belongs to root alone (the exit copy holds the instance's session key and every
+# account's database).
+- name: Create the data root and the directories under it
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ research_data_root }}", owner: "{{ research_owner }}", group: "{{ research_group }}", mode: "0750"}
+    - {path: "{{ research_data_root }}/state", owner: "{{ research_owner }}", group: "{{ research_group }}", mode: "0750"}
+    - {path: "{{ research_data_root }}/state/data", owner: "{{ research_app_uid | int }}", group: "{{ research_app_gid | int }}", mode: "0750"}
+    - {path: "{{ research_data_root }}/state/hf-cache", owner: "{{ research_app_uid | int }}", group: "{{ research_app_gid | int }}", mode: "0750"}
+    - {path: "{{ research_data_root }}/state/nltk-data", owner: "{{ research_app_uid | int }}", group: "{{ research_app_gid | int }}", mode: "0750"}
+    - {path: "{{ research_data_root }}/export", owner: "{{ research_owner }}", group: "{{ research_group }}", mode: "0750"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [backup, export, restore]

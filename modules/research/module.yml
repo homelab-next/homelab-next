@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# The research provider on Local Deep Research (docs/modules.md; README.md beside this file): an
+# iterative, cited web-research service (a research question is searched, read and summarised in
+# rounds, the report and its sources are kept in the account's own encrypted database) run as one
+# compose_app container from a pinned image. Its model is the lab's own gateway (an OpenAI-compatible
+# endpoint under a key of its own) and its web search is the lab's metasearch service, both reached
+# by registry id, never by address. One local account, created from secrets, is the identity the
+# lab's jobs sign in as. Egress is the point of a research service: it fetches the pages it cites.
+# No public route. Every real value (the guest, its address, the gateway and search ids, the secret
+# values, which callers may reach it) is the site's: the overlay's lab/modules.yml, lab/services.yml,
+# group variables, the guest's firewall file and the secret store.
+manifest_version: "1.0"
+id: research
+kind: provider
+title: Web research on Local Deep Research
+description: Fills the research slot with Local Deep Research, one compose_app container whose model
+  is the lab's gateway and whose search is the lab's metasearch service, one local account from
+  secrets, sign-up closed, the sign-in rate limit set from a variable, the account's encrypted data
+  and the embedding-model cache on directories the role owns; its health hook reads the container and the health path (it never signs in, as sign-ins count toward the login limit); the deploy-time account step does.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+product:
+  name: local-deep-research
+  version: 1.10.7
+licence:
+  kind: open-source
+  spdx: MIT
+credentials:
+  - secret: secret:research/username
+    identity: key-id
+    holder: provider
+    purpose: the account's sign-in name (1 to 64 of letters, digits and . _ -), the one the lab's jobs and the account step signs in as; a site that holds it under another name sets research_username_ref
+  - secret: secret:research/password
+    identity: password
+    holder: provider
+    purpose: the account's password (12 to 128 characters) and the key of its encrypted database, so never rotated by editing the store alone; a site that holds it under another name sets research_passphrase_ref
+identifiers:
+  - {kind: secret-name, name: research, on_remove: keep}
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the account's name and password and this service's gateway key (gateway/key-research) are read by name at deploy time
+    - cap: cap:inference
+      version: "1.0"
+      purpose: the lab's gateway, the service's only source of models (no engine and no provider is called directly); the gateway key is the service's own, scoped by the gateway's spec
+    - cap: cap:web-search
+      provisional: true
+      purpose: the lab's metasearch service, the service's only search engine (queried by its registry id)
+  hosts:
+    - role: server
+      kind: vm
+      footprint: {cpu: 2, memory_mb: 4096, disk_gb: 20}
+      guest:
+        baselines: [base]
+      roles: [role:research]
+      purpose: runs the Local Deep Research container (docker_engine applied first, compose_app renders it); every account's encrypted database, the reports and the embedding-model cache live on this guest's disk
+provides:
+  slots:
+    research:
+      adapter: homelabnext.conform.adapters.research:make
+      provisional: true
+      reason: research has no contract yet; the obvious standard is the service answering its health path and accepting the account's sign-in, which is what the role's health hook and a consumer's first call read
+      migration: {formats: [object-tree], export: role:research, import: role:research}
+egress:
+  - host: server
+    to: [internet]
+    purpose: the pages a research cites are fetched by the service itself, and the embedding model and language data it needs are downloaded on first use
+contributes:
+  roles:
+    - file: roles/research
+  services:
+    - file: registry/services.yml
+  preflight:
+    - {role: role:research, hook: readiness}
+  docs:
+    - file: README.md
+data:
+  - id: accounts
+    kind: database
+    description: Every account's encrypted database (research history, reports, settings, the document library and its search index), the account registry, the instance's session key and the journal-quality data, as the data directory's own tree.
+    export: {formats: [object-tree], via: role:research}
+    import: {formats: [object-tree], via: role:research}
+    retention: {keep: forever}
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest) of the same or a newer version: validated and recorded, the data directory exported, then converged; the application migrates its own databases on first start and an older image cannot open them"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: true
+    audit: [inventory, playbooks, live-refs, monitoring, secret-names, dns, contributions]

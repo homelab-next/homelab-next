@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Validate and record an image bump (compose_app upgrade). Only the same or a NEWER version of the
+# same repository: the application migrates its databases forward on first start and cannot be taken
+# back, so an older tag is refused. The playbook exports first, then converges.
+- block:
+    - name: Refuse a target that is not pinned by tag and digest, is another repository or is older
+      ansible.builtin.assert:
+        that:
+          - research_target_image is match(research_pinned_ref_pattern)
+          - research_target_image.split('@')[0].rsplit(':', 1)[0] == research_repository
+          - research_target_image.split('@')[0].rsplit(':', 1)[1] is match(research_version_tag_pattern)
+          - >-
+            research_target_image.split('@')[0].rsplit(':', 1)[1].split('.') | map('int') | list
+            >= research_tag.split('.') | map('int') | list
+        fail_msg: >-
+          research: the target must be {{ research_repository }}:<version>@sha256:<64 hex>, a version
+          equal to or newer than {{ research_tag }} (the databases are migrated forward on first
+          start and cannot go back)
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Validate and record the bump (compose_app upgrade)
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: upgrade
+      vars:
+        compose_app_name: research
+        compose_app_dir: "{{ research_app.compose_app_dir }}"
+        compose_app_owner: "{{ research_app.compose_app_owner }}"
+        compose_app_group: "{{ research_app.compose_app_group }}"
+        compose_app_spec: "{{ research_app.compose_app_spec }}"
+        compose_app_upgrade_service: app
+        compose_app_upgrade_tag: "{{ research_target_image.split('@')[0].rsplit(':', 1)[1] }}"
+        compose_app_upgrade_digest: "{{ research_target_image.split('@')[1] }}"
+  tags: [upgrade]

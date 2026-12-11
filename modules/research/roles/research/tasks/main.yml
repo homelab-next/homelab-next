@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Refuse a missing or malformed credential before a container sees it
+  ansible.builtin.include_tasks: credentials.yml
+
+- name: Build the application spec
+  ansible.builtin.include_tasks: app.yml
+
+- name: Create the data directories
+  ansible.builtin.include_tasks: dirs.yml
+
+# the gateway key is this service's own (the gateway scopes and limits it); only the 0600 env_file
+# holds it
+- name: Read the gateway key
+  ansible.builtin.set_fact:
+    research_secret_env:
+      app:
+        LDR_LLM_OPENAI_ENDPOINT_API_KEY: "{{ lookup('hnx_secret', research_gateway_key_ref) }}"
+  no_log: true
+
+- name: Render and start the research service
+  ansible.builtin.include_role:
+    name: compose_app
+  vars:
+    compose_app_name: "{{ research_app.compose_app_name }}"
+    compose_app_dir: "{{ research_app.compose_app_dir }}"
+    compose_app_data_dir: "{{ research_app.compose_app_data_dir }}"
+    compose_app_export_dir: "{{ research_app.compose_app_export_dir }}"
+    compose_app_owner: "{{ research_app.compose_app_owner }}"
+    compose_app_group: "{{ research_app.compose_app_group }}"
+    compose_app_start: "{{ research_app.compose_app_start }}"
+    compose_app_validate_with_docker: "{{ research_app.compose_app_validate_with_docker }}"
+    compose_app_spec: "{{ research_app.compose_app_spec }}"
+    compose_app_secret_env: "{{ research_secret_env }}"
+    compose_app_dependencies: ["{{ research_gateway_id }}", "{{ research_search_id }}"]
+    compose_app_bind_roots: ["{{ research_dir }}", "{{ research_data_root }}"]
+  no_log: true
+
+- name: Wait for the service to answer its health path (the first start opens the databases)
+  ansible.builtin.uri:
+    url: "http://{{ research_bind }}:{{ research_port | int }}/api/v1/health"
+    status_code: 200
+    timeout: "{{ research_health_timeout | int }}"
+  register: research_up
+  until: research_up.status | default(0) == 200
+  retries: "{{ ((research_ready_timeout | int) / 5) | int }}"
+  delay: 5
+  changed_when: false
+  when: research_start | bool
+
+- name: The account exists (created from the secrets only while sign-up is open)
+  ansible.builtin.include_tasks: account.yml
+  when: research_start | bool
