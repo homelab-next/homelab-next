@@ -78,7 +78,7 @@ private sources, so bringing that generic code in needs an amendment to it (deci
    - `cmd/gateway` and `internal/gateway` now; the controller's `cmd/` and `internal/` packages
      later (decision 8, stage 2). `internal/` is private to the module, as Go enforces: no other
      module imports it.
-   - The `go` line of `orchestrator/go.mod` is the Go of CI's `GO_VERSION` (1.27.4 today), raised
+   - The `go` line of `orchestrator/go.mod` is the Go of CI's `GO_VERSION` (1.27.5 today), raised
      with it, by hand, to a release past the 14-day cooldown (CONTRIBUTING.md, "Keeping pins
      current"), or at once when the release fixes an advisory `govulncheck` reports as reachable
      and that fails the required `go-ok` check: digest and checksum verified, the advisory id in
