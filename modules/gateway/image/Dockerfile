@@ -11,7 +11,7 @@
 # built here from a few lines of Go: the runtime has no shell and no curl) and the certificate bundle the build image carries,
 # which the calls to a cloud provider's API verify against. It runs as an unprivileged numeric
 # user and the module's compose service makes its root filesystem read-only.
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0
 WORKDIR /src/orchestrator
 COPY orchestrator/go.mod orchestrator/go.sum /src/orchestrator/
