@@ -46,6 +46,8 @@ def role_vars(tmp_path: Path, **kw) -> dict:
         "lake_mcp_ssh_from": ["2001:db8::10"],
         "lake_mcp_ca_ref": "secret:pki/internal-ca",
         "lake_mcp_check_as_user": False,
+        "lake_mcp_systemd_manage": False,
+        "lake_mcp_unit_dir": str(tmp_path / "units"),
     }
     v.update(kw)
     return v
@@ -53,12 +55,13 @@ def role_vars(tmp_path: Path, **kw) -> dict:
 
 def converge(tmp_path: Path, **kw):
     """The role's main without ``dirs.yml`` (a system account needs root, and CI has none)."""
-    for d, mode in (("home/.ssh", 0o700), ("etc/credentials", 0o700)):
+    for d, mode in (("home/.ssh", 0o700), ("etc/credentials", 0o700), ("units", 0o755)):
         (tmp_path / d).mkdir(parents=True, exist_ok=True)
         (tmp_path / d).chmod(mode)
     v = role_vars(tmp_path, **kw)
     out = [
-        run_role(tmp_path, ROLE, hook, v, env=ENV) for hook in ("credentials", "config", "access")
+        run_role(tmp_path, ROLE, hook, v, env=ENV)
+        for hook in ("credentials", "config", "access", "http")
     ]
     return v, out
 
@@ -174,3 +177,113 @@ def test_readiness_needs_the_command_and_the_secret(tmp_path):
     r = run_role(tmp_path, ROLE, "readiness", v, env={"HNX_SECRET_PKI_INTERNAL_CA": CA})
     assert r.returncode != 0 and "lake-mcp/reader-password" in r.stdout
     assert PASSWORD not in r.stdout + r.stderr
+
+
+# ------------------------------------------------------------ the optional network form
+HTTP = {
+    "lake_mcp_http_enable": True,
+    "lake_mcp_http_listen_host": "192.0.2.11",
+    "lake_mcp_http_listen_port": 9811,
+    "lake_mcp_http_clients": ["192.0.2.50", "198.51.100.0/24", "2001:db8::50"],
+}
+
+
+def _unit(tmp_path: Path, name: str) -> str:
+    return (tmp_path / "units" / name).read_text()
+
+
+def test_the_network_form_is_off_by_default_and_writes_nothing(tmp_path):
+    _v, results = converge(tmp_path)
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    assert list((tmp_path / "units").iterdir()) == []
+    assert not (tmp_path / "etc" / "lake-mcp-http.nft").exists()
+    s = load_settings(tmp_path / "etc" / "lake-mcp.yml")
+    assert s.listen_host is None and s.listen_port is None  # no default address or port
+
+
+def test_enabled_it_writes_the_settings_the_unit_and_the_admission_table(tmp_path):
+    v, results = converge(tmp_path, **HTTP)
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    s = load_settings(
+        tmp_path / "etc" / "lake-mcp.yml"
+    )  # the very loader `hnx lake mcp --http` uses
+    assert (s.listen_host, s.listen_port, s.path) == ("192.0.2.11", 9811, "/mcp")
+    unit = _unit(tmp_path, "lake-mcp-http-lake-mcp.service")
+    cmd = f"ExecStart={v['lake_mcp_hnx_bin']} lake mcp --config {tmp_path / 'etc' / 'lake-mcp.yml'} --http"
+    assert cmd in unit.splitlines()
+    assert f"User={USER}" in unit
+    for hardening in (
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "ProtectHome=yes",
+        "PrivateTmp=yes",
+        "PrivateDevices=yes",
+        "CapabilityBoundingSet=",
+        "RestrictAddressFamilies=AF_INET AF_INET6",
+        "SystemCallFilter=@system-service",
+    ):
+        assert hardening in unit.splitlines(), hardening
+    assert "Requires=lake-mcp-http-lake-mcp-firewall.service" in unit
+    fw = _unit(tmp_path, "lake-mcp-http-lake-mcp-firewall.service")
+    assert f"ExecStart=/usr/sbin/nft -f {tmp_path / 'etc' / 'lake-mcp-http.nft'}" in fw
+    nft = (tmp_path / "etc" / "lake-mcp-http.nft").read_text()
+    rules = [ln.strip() for ln in nft.splitlines() if "dport" in ln and not ln.startswith("#")]
+    assert rules == [
+        'ip saddr 192.0.2.50 tcp dport 9811 accept comment "hnx-lake-mcp-client"',
+        'ip saddr 198.51.100.0/24 tcp dport 9811 accept comment "hnx-lake-mcp-client"',
+        'ip6 saddr 2001:db8::50 tcp dport 9811 accept comment "hnx-lake-mcp-client"',
+        'tcp dport 9811 counter drop comment "hnx-lake-mcp-other-sources"',
+    ]  # the drop is last: every source but the declared clients
+    assert PASSWORD not in nft + unit + fw
+
+
+def test_the_ssh_stdio_path_is_unchanged_with_the_network_form_enabled(tmp_path):
+    v, results = converge(tmp_path, **HTTP)
+    assert all(r.returncode == 0 for r in results)
+    keys = tmp_path / "home" / ".ssh" / "authorized_keys"
+    command = f"{v['lake_mcp_hnx_bin']} lake mcp --config {tmp_path / 'etc' / 'lake-mcp.yml'}"
+    lines = [ln for ln in keys.read_text().splitlines() if ln and not ln.startswith("#")]
+    assert lines == [f'restrict,command="{command}",from="2001:db8::10" {KEY}']  # no --http
+
+
+def test_disabling_it_again_removes_the_units_and_the_table(tmp_path):
+    _v, results = converge(tmp_path, **HTTP)
+    assert all(r.returncode == 0 for r in results)
+    _v, results = converge(tmp_path)
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    assert list((tmp_path / "units").iterdir()) == []
+    assert not (tmp_path / "etc" / "lake-mcp-http.nft").exists()
+    assert load_settings(tmp_path / "etc" / "lake-mcp.yml").listen_host is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"lake_mcp_http_listen_host": ""},
+        {"lake_mcp_http_listen_host": "0.0.0.0"},
+        {"lake_mcp_http_listen_host": "::"},
+        {"lake_mcp_http_listen_host": "lake.example.internal"},
+        {"lake_mcp_http_listen_port": 0},
+        {"lake_mcp_http_listen_port": 80},
+        {"lake_mcp_http_listen_port": 70000},
+        {"lake_mcp_http_clients": []},  # the port would be dropped for everyone
+        {"lake_mcp_http_clients": ["any"]},
+        {"lake_mcp_http_clients": ["192.0.2.1 accept; drop"]},
+        {"lake_mcp_http_clients": "192.0.2.50"},
+        {"lake_mcp_http_path": "/a/../b"},
+        {"lake_mcp_http_path": "mcp"},
+    ],
+)
+def test_an_enabled_network_form_that_cannot_be_honoured_is_refused(tmp_path, over):
+    r = run_role(tmp_path, ROLE, "validate", {**role_vars(tmp_path), **HTTP, **over})
+    assert r.returncode != 0, r.stdout
+
+
+def test_health_needs_the_network_forms_files_when_it_is_enabled(tmp_path):
+    _fake_hnx(tmp_path)
+    v, results = converge(tmp_path, **HTTP)
+    assert all(r.returncode == 0 for r in results)
+    assert run_role(tmp_path, ROLE, "health", v, env=ENV).returncode == 0
+    (tmp_path / "etc" / "lake-mcp-http.nft").unlink()
+    r = run_role(tmp_path, ROLE, "health", v, env=ENV)
+    assert r.returncode != 0 and "lake-mcp-http.nft is missing" in r.stdout

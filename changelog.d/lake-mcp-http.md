@@ -1,0 +1,4 @@
+---
+group: Added
+---
+`hnx lake mcp --config FILE --http`: the read-only lake MCP server over streamable HTTP, beside the stdio form, for an agent runner that is granted network MCP servers only (ADR-0051 decision 7). The same three tools over the same `LakeReader`, so the SELECT-only gate, the server's own reader account (password from an owner-only file) and the read-only catalog apply unchanged; the listener is the shared stdlib one of `hnx metrics mcp` (one plain address from the settings' `listen_host`/`listen_port`, no default; `Origin` refused; 64 KiB request bound; reads serialised). `modules/lake-mcp` gains an optional, off-by-default systemd unit (`lake_mcp_http_enable`, `lake_mcp_http_listen_host`, `lake_mcp_http_listen_port`, `lake_mcp_http_clients`) with sandboxing and an nftables table that admits only the declared clients; the SSH stdio path is unchanged.

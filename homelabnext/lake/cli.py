@@ -27,14 +27,19 @@ Exit: 0 every criterion passes (a warning included), 1 one failed, 2 usage or se
 100 could not measure (an undelivered page and an unexpected error included: 1 only ever means
 findings, so the daily unit counts it as a successful run).
 
-``hnx lake mcp --config FILE [--check]``
+``hnx lake mcp --config FILE [--check] [--http]``
 
 serves the read-only lake MCP server over stdio (:mod:`homelabnext.lake.mcp_tools`, catalog id
 ``hnx-lake``): ``list_tables``, ``describe_table`` and ``query`` (one SELECT, bound ``:name``
 parameters, row and time limits), signed in to the engine as the settings' own reader.  ``--check``
 serves nothing: it loads the settings, signs in and lists the allowed schemas' tables, prints one
 line and exits 0, 2 on bad settings, 100 when the engine could not be read (a deploy's health
-hook).  The MCP SDK is the ``mcp`` extra (``pip install 'homelabnext[mcp]'``).
+hook).  The MCP SDK is the ``mcp`` extra (``pip install 'homelabnext[mcp]'``).  ``--http`` serves the
+same three tools over streamable HTTP instead (:mod:`homelabnext.lake.mcp_http`, standard library
+only, no SDK): on the settings' ``listen_host`` and ``listen_port`` (both required, no default
+address; ``path`` defaults to ``/mcp``), ``POST`` only, a request carrying ``Origin`` refused; the
+reader, the SELECT-only gate and the read-only catalog are the stdio form's, unchanged.  With
+``--check`` it also reports the address it would listen on.
 
 ``hnx lake defence-graph {build | fresh} --config FILE [--dry-run] [--out DIR] [--now T]``
 
@@ -305,8 +310,15 @@ def _parser() -> argparse.ArgumentParser:
     pl.add_argument(
         "--now", type=iso_when, help="the clock (ISO 8601 with offset); default the real time"
     )
-    mc = sub.add_parser("mcp", help="the read-only lake MCP server over stdio")
+    mc = sub.add_parser(
+        "mcp", help="the read-only lake MCP server (stdio; --http: streamable HTTP)"
+    )
     mc.add_argument("--config", required=True, help="the settings file (YAML)")
+    mc.add_argument(
+        "--http",
+        action="store_true",
+        help="serve over streamable HTTP on the settings' listen_host:listen_port instead of stdio",
+    )
     mc.add_argument(
         "--check",
         action="store_true",
@@ -322,6 +334,8 @@ def _mcp(ns: argparse.Namespace) -> int:
         settings = load_settings(ns.config)
     except SettingsError as exc:
         raise _Usage(str(exc)) from None
+    if ns.http and (settings.listen_host is None or settings.listen_port is None):
+        raise _Usage("--http needs listen_host and listen_port in the settings")
     if ns.check:
         from homelabnext.mcp.server import sdk_missing
 
@@ -330,12 +344,23 @@ def _mcp(ns: argparse.Namespace) -> int:
         except LakeError as exc:
             print(f"hnx lake mcp: could not read the lake: {exc}", file=sys.stderr)
             return 100
+        # the network form is standard library only: the SDK is the stdio form's
         sdk = "missing (pip install 'homelabnext[mcp]')" if sdk_missing() else "present"
+        where = (
+            f"; will listen on {settings.listen_host}:{settings.listen_port}"
+            if ns.http
+            else f"; MCP SDK {sdk}"
+        )
         print(
             f"hnx lake mcp: ok, signed in as {settings.user}, {len(got['tables'])} table(s) in "
-            f"{settings.catalog}.{{{','.join(settings.schemas)}}}; MCP SDK {sdk}"
+            f"{settings.catalog}.{{{','.join(settings.schemas)}}}{where}"
         )
-        return 0 if sdk == "present" else 2
+        return 0 if (ns.http or sdk == "present") else 2
+    if ns.http:
+        from .mcp_http import serve as serve_http
+
+        serve_http(settings, LakeReader(engine_for(settings), settings))
+        return 0
     from homelabnext.mcp.server import sdk_missing
 
     if sdk_missing():

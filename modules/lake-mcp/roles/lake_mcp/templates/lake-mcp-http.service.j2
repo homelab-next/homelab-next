@@ -1,0 +1,44 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module lake-mcp, instance {{ lake_mcp_logical_id }}); local changes are overwritten.
+# The read-only lake MCP server over streamable HTTP: the same three tools and the same reader account as the
+# SSH stdio form, on one address. Who may connect is the firewall table's ({{ lake_mcp_http_firewall_unit }}).
+[Unit]
+Description=Read-only lake MCP server (streamable HTTP, {{ lake_mcp_logical_id }})
+Wants=network-online.target
+After=network-online.target {{ lake_mcp_http_firewall_unit }}
+Requires={{ lake_mcp_http_firewall_unit }}
+
+[Service]
+Type=simple
+User={{ lake_mcp_user }}
+Group={{ lake_mcp_group }}
+ExecStart={{ lake_mcp_hnx_bin }} lake mcp --config {{ lake_mcp_config_file }} --http
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# it reads its settings and its password and writes nothing
+ReadOnlyPaths={{ lake_mcp_config_dir }}
+
+[Install]
+WantedBy=multi-user.target

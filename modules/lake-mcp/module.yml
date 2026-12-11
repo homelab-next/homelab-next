@@ -4,7 +4,9 @@
 # examples/mcp/hnx-lake.yml) runs on a guest the site picks, as its own service account, and signs in to
 # the lake-query slot as its own engine reader; a client starts it over SSH stdio with a key restricted to
 # that one command (no pty, no forwarding), so the agent's machine needs no route to the query engine and
-# never holds the reader's password. Every real value (the guest, the catalog, the keys, the secret) is
+# never holds the reader's password. Optionally (lake_mcp_http_enable, off by default) the same server also
+# runs as a systemd unit over streamable HTTP (`hnx lake mcp --http`) for an agent runner that is granted
+# network MCP servers only; a firewall table admits just the declared clients. Every real value (the guest, the catalog, the keys, the secret) is
 # the site's: the overlay's lab/modules.yml and secret store.
 manifest_version: "1.0"
 id: lake-mcp
@@ -12,7 +14,8 @@ kind: feature
 title: Read-only lake MCP server
 description: The first-party read-only MCP server over the lake-query slot (list_tables, describe_table,
   query, one SELECT with bound parameters under row and time limits), signed in to the engine as its own
-  reader and started over SSH stdio by restricted keys whose forced command is the server.
+  reader and started over SSH stdio by restricted keys whose forced command is the server; optionally also
+  served over streamable HTTP (off by default) to the declared clients.
 owner: data-team
 author: agent:claude
 status: draft

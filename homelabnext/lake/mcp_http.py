@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+"""``hnx lake mcp --config FILE --http``: the read-only lake MCP server over streamable HTTP.
+
+The same three tools as the stdio form (:mod:`.mcp_tools`: ``list_tables``, ``describe_table``,
+``query``), reached over the network the way ``hnx metrics mcp`` is, for an agent runner that is
+granted network MCP servers only (ADR-0051 decision 7). Nothing about what the tools can do
+changes; only the transport does. Every no-write layer of the stdio server is still in front of
+every call, because the tools are the same :class:`~.mcp_tools.LakeReader` methods:
+
+* the gate (:func:`homelabnext.lake.readonly.select_only`) refuses anything but one SELECT before
+  a byte is sent to the engine;
+* the server signs in as its own reader account, whose password is an owner-only file the server
+  reads (never a request field; the client holds no credential);
+* the catalog the account reads is held read-only by the engine itself.
+
+The listener is the shared one of :func:`homelabnext.metrics_mcp.make_http_server`: one plain
+address from the settings (``listen_host``, ``listen_port``, ``path``; no default address), ``POST``
+on one path with a JSON body of at most 64 KiB, a request that carries ``Origin`` (a browser)
+refused, no batch, no session. The answer bounds are the settings' (``max_rows`` and the engine
+client's byte and time limits). The listener has no login of its own: who may connect is the host
+firewall's to say (the module opens the port to the declared clients only), exactly as for the
+other network servers. Reads are serialised (one at a time) so the one engine client is never
+shared between threads. Rows are data, not instructions.
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+from collections.abc import Mapping
+from http.server import ThreadingHTTPServer
+from typing import Any
+
+from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
+
+from .errors import LakeError
+from .mcp_tools import INSTRUCTIONS, SERVER_NAME, TOOLS, LakeReader, Settings
+
+__all__ = ["HTTP_TOOLS", "handle_message", "make_server", "serve"]
+
+#: the tools as an MCP client lists them: the stdio server's descriptions, with the argument
+#: schemas (a tool call may carry no other argument; none picks the account, endpoint or catalog)
+HTTP_TOOLS: dict[str, dict[str, Any]] = {
+    "list_tables": {
+        "description": TOOLS["list_tables"],
+        "inputSchema": {
+            "type": "object",
+            "properties": {"schema": {"type": "string", "description": "one allowed schema"}},
+            "additionalProperties": False,
+        },
+    },
+    "describe_table": {
+        "description": TOOLS["describe_table"],
+        "inputSchema": {
+            "type": "object",
+            "properties": {"table": {"type": "string", "description": "schema.table"}},
+            "required": ["table"],
+            "additionalProperties": False,
+        },
+    },
+    "query": {
+        "description": TOOLS["query"],
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sql": {"type": "string", "description": "one SELECT, values as :name"},
+                "params": {"type": "object", "description": "values for the :name placeholders"},
+                "max_rows": {"type": "integer", "description": "rows to return at most"},
+            },
+            "required": ["sql"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+def _run(reader: LakeReader, name: str, args: Mapping[str, Any]) -> Any:
+    """One tool call, exactly as the stdio tools make it."""
+    from .readonly import QueryRefused
+
+    try:
+        if name == "list_tables":
+            return reader.list_tables(args.get("schema") or None)
+        if name == "describe_table":
+            return reader.describe_table(args.get("table"))  # type: ignore[arg-type]
+        return reader.query(args.get("sql"), args.get("params"), args.get("max_rows") or None)  # type: ignore[arg-type]
+    except QueryRefused as exc:
+        raise ToolError(f"refused: {exc}") from None
+    except LakeError as exc:
+        raise ToolError(f"the lake answered: {exc}") from None
+    except (
+        Exception
+    ) as exc:  # a bad argument type or an engine fault: an error, never a dead socket
+        raise ToolError(f"the read failed: {type(exc).__name__}") from None
+
+
+def handle_message(reader: LakeReader, msg: Any, lock: threading.Lock | None = None) -> Any:
+    """One JSON-RPC message: the response object, or None for a notification."""
+    gate = lock or threading.Lock()
+
+    def call(name: str, args: dict[str, Any]) -> Any:
+        with gate:
+            return _run(reader, name, args)
+
+    return handle_rpc(
+        msg, server_name=SERVER_NAME, instructions=INSTRUCTIONS, tools=HTTP_TOOLS, call=call
+    )
+
+
+def make_server(settings: Settings, reader: LakeReader) -> ThreadingHTTPServer:
+    """The listener (not started). ``listen_port`` 0 in a test picks a free port."""
+    if settings.listen_host is None or settings.listen_port is None:
+        raise ValueError("listen_host and listen_port are required for the network form")
+    lock = threading.Lock()
+    return make_http_server(
+        settings.listen_host,
+        settings.listen_port,
+        settings.path,
+        settings.timeout_s,
+        lambda msg: handle_message(reader, msg, lock),
+        name="hnx-lake-mcp",
+    )
+
+
+def serve(settings: Settings, reader: LakeReader) -> None:
+    """Serve until interrupted."""
+    server = make_server(settings, reader)
+    print(
+        f"hnx lake mcp: serving {settings.path} on {settings.listen_host}:{settings.listen_port}",
+        file=sys.stderr,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

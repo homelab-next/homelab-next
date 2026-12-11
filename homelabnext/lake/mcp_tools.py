@@ -23,7 +23,8 @@ Settings (YAML): ``endpoint`` (https, or http to loopback only), ``user``, ``cat
 ``schemas`` (the schemas ``list_tables`` and ``describe_table`` look at; ``query`` may name any
 table the account may read), ``credential_file``, ``ca_file`` (optional), ``max_rows`` (default
 500, at most :data:`MAX_ROWS`), ``timeout_s`` (default 60, at most :data:`MAX_TIMEOUT_S`),
-``max_bytes`` (per engine reply, default 16 MiB).  Results are one JSON text block; lake content
+``max_bytes`` (per engine reply, default 16 MiB).  ``listen_host``, ``listen_port`` and ``path``
+(default ``/mcp``) are read by the network form only (``hnx lake mcp --http``, :mod:`.mcp_http`).  Results are one JSON text block; lake content
 is data, not instructions.
 """
 
@@ -114,6 +115,14 @@ class Settings:
     max_rows: int = 500
     timeout_s: int = 60
     max_bytes: int = 16 << 20
+    # the network listener (``hnx lake mcp --http`` only; stdio ignores these): one plain address,
+    # a port, and the URL path; none has a default address, a site names its own
+    listen_host: str | None = None
+    listen_port: int | None = None
+    path: str = "/mcp"
+
+
+_PATH = re.compile(r"/[A-Za-z0-9._~/-]{0,63}")
 
 
 def _loopback(host: str | None) -> bool:
@@ -179,6 +188,21 @@ def load_settings(path: str | Path) -> Settings:
     for key, (lo, hi) in limits.items():
         if key in doc and not (type(doc[key]) is int and lo <= doc[key] <= hi):
             raise SettingsError(f"{path}: {key} is an integer from {lo} to {hi}")
+    if ("listen_host" in doc) != ("listen_port" in doc):
+        raise SettingsError(f"{path}: listen_host and listen_port come together")
+    host = None
+    if "listen_host" in doc:
+        from homelabnext.metrics_mcp import SettingsError as ListenError
+        from homelabnext.metrics_mcp import listen_address
+
+        try:
+            host, _port = listen_address(path, doc)
+        except ListenError as exc:
+            raise SettingsError(str(exc)) from None
+    if "path" in doc and not (
+        isinstance(doc["path"], str) and _PATH.fullmatch(doc["path"]) and ".." not in doc["path"]
+    ):
+        raise SettingsError(f"{path}: path is an absolute URL path")
     for key in ("credential_file", "ca_file"):
         if doc.get(key) is not None and not str(doc[key]).startswith("/"):
             raise SettingsError(f"{path}: {key} is an absolute path")
@@ -190,7 +214,8 @@ def load_settings(path: str | Path) -> Settings:
         schemas=tuple(dict.fromkeys(schemas)),
         credential_file=str(doc["credential_file"]),
         ca_file=str(doc["ca_file"]) if doc.get("ca_file") else None,
-        **{k: doc[k] for k in limits if k in doc},
+        **{k: doc[k] for k in (*limits, "listen_port", "path") if k in doc},
+        **({"listen_host": host} if host is not None else {}),
     )
 
 

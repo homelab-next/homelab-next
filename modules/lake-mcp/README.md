@@ -49,6 +49,48 @@ restrict,command="/opt/hnx/bin/hnx lake mcp --config /etc/hnx-modules/lake-mcp/l
 ignores whatever the client asks to run. So the client's machine needs a route to the guest's SSH
 port only, not to the query engine, and the key opens nothing but the server.
 
+## The optional network form (streamable HTTP)
+
+An agent runner that is granted network MCP servers only (ADR-0051 decision 7) cannot start a
+server over SSH. `hnx lake mcp --config <settings> --http` serves the very same three tools over
+streamable HTTP, the way `hnx metrics mcp` and `hnx clients mcp` do: standard library only (no
+`mcp` extra), `POST` on one path (default `/mcp`) with a JSON body of at most 64 KiB, a request
+carrying `Origin` (a browser) refused, no batch, no session. It is **off by default**.
+
+All three no-write layers are unchanged, because the tools are the same code: the gate refuses
+anything but one `SELECT` through HTTP exactly as through stdio, the server signs in as the same
+reader account from the same owner-only password file (an HTTP client never holds a credential
+and cannot pick the account, endpoint or catalog), and the catalog is the engine's read-only one.
+Rows are bounded by `max_rows`, the engine client's byte and time limits and the 64 KiB request.
+Reads are served one at a time. The listener has no login of its own, so **who may connect is the
+firewall's**: the role writes an nftables table that accepts the declared clients to the port and
+drops every other source, and the server binds one plain address, never `0.0.0.0` or `::`.
+
+The settings file gains `listen_host`, `listen_port` and `path` (the stdio form ignores them;
+`--http` without `listen_host` and `listen_port` is a usage error, exit 2). `--check --http` also
+reports the address it would listen on.
+
+To enable it the overlay sets, in `group_vars/mod_lake_mcp_server.yml`:
+
+| Variable | Meaning |
+|---|---|
+| `lake_mcp_http_enable` | `true` to install the network form (default `false`) |
+| `lake_mcp_http_listen_host` | the one address of this host the server binds (required; no default) |
+| `lake_mcp_http_listen_port` | the TCP port, 1024-65535 (required; no default) |
+| `lake_mcp_http_clients` | the client addresses or CIDRs admitted to the port (required, at least one) |
+| `lake_mcp_http_path` | the URL path (default `/mcp`) |
+
+The role then writes `lake-mcp-http-<id>.service` (the restricted reader account; no new
+privilege, private `/tmp`, read-only system and home, no devices or kernel access, IP sockets
+only, a syscall filter) and `lake-mcp-http-<id>-firewall.service` (loads the admission table,
+and the server unit requires it), and health checks both units' files and that the server is
+active. Setting `lake_mcp_http_enable` back to `false` stops and removes the units and the table.
+The SSH stdio path (keys, forced command) is unchanged and independent.
+
+The catalog entry an agent runner is granted is a network kind (a URL and the declared address
+of this listener), declared in the overlay's controller catalog; this module only provides the
+server.
+
 ## What the overlay adds
 
 - a placement: `slots`/`features` selection of `lake-mcp` with its `server` role on a guest that

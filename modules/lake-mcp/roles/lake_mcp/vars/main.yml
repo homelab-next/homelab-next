@@ -14,6 +14,15 @@ lake_mcp_key_pattern: '^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed2551
 lake_mcp_from_pattern: '^[0-9a-f.:]+(/[0-9]{1,3})?\Z'
 lake_mcp_key_options: >-
   restrict,command="{{ lake_mcp_command }}"{{ (',from="' ~ (lake_mcp_ssh_from | join(',')) ~ '"') if lake_mcp_ssh_from | length > 0 else '' }}
+lake_mcp_http_unit: "lake-mcp-http-{{ lake_mcp_logical_id }}.service"
+lake_mcp_http_firewall_unit: "lake-mcp-http-{{ lake_mcp_logical_id }}-firewall.service"
+lake_mcp_http_nft_file: "{{ lake_mcp_config_dir }}/lake-mcp-http.nft"
+lake_mcp_http_nft_table: "hnx_lake_mcp_{{ lake_mcp_logical_id | replace('-', '_') }}"
+lake_mcp_http_host_pattern: '^([0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9a-f:]*:[0-9a-f:]*)\Z'
+lake_mcp_http_url_path_pattern: '^/[A-Za-z0-9._~/-]{0,63}\Z'
+lake_mcp_http_settings: >-
+  {{ {'listen_host': lake_mcp_http_listen_host, 'listen_port': lake_mcp_http_listen_port | int, 'path': lake_mcp_http_path}
+     if lake_mcp_http_enable | bool else {} }}
 lake_mcp_settings:
   endpoint: "{{ lake_mcp_endpoint if lake_mcp_endpoint != '' else lookup('hnx_registry', lake_mcp_lake_query_id, field='url') }}"
   user: "{{ lake_mcp_lake_user }}"

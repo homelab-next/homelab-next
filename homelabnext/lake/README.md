@@ -151,6 +151,11 @@ One writer per `(table, source)` is assumed.
   `query_max_execution_time`. It signs in as its own reader, so the engine's access rules (and, for
   a lake, a catalog the engine holds read-only) are the control and the gate only the first line.
   It reads at `red`: its reader is the operator's, through a key only the operator holds.
+  `hnx lake mcp --config F --http` (`mcp_http.py`) serves the same three tools over streamable HTTP
+  (standard library only, one plain `listen_host:listen_port` from the settings, `Origin` refused,
+  64 KiB request bound, reads serialised) for a runner that is granted network servers only; the gate,
+  the reader account and the read-only catalog are the stdio form's, unchanged, and who may connect is
+  the host firewall's (`modules/lake-mcp`, off by default).
 * An existing table that differs from the generated schema raises `SchemaMismatch`; nothing is written.
 * Endpoints come from `homelabnext.registry`; an unset endpoint raises `EndpointNotConfigured`.
   There is no literal default.

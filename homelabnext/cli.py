@@ -313,7 +313,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     "lake": (
         "commands over the lake: source-census (every source against its own cadence, and all "
         "classes dark; pages a newly flagged set only; the source-census module's criteria) | mcp "
-        "(the read-only lake MCP server over stdio, signed in as its own reader) | defence-graph "
+        "(the read-only lake MCP server, signed in as its own reader: stdio, or --http for streamable HTTP) | defence-graph "
         "(rebuild the blue exposure, telemetry, rule-coverage and gap tables; the freshness check) | "
         "blue-planner (one case per new threat lead: coverage, a 30-day hunt, a proposal note)",
         lambda a: importlib.import_module("homelabnext.lake.cli").main(a),

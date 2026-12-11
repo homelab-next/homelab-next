@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module lake-mcp, instance {{ lake_mcp_logical_id }}); local changes are overwritten.
+# Loads the table that admits the declared clients to the server's port and drops everyone else. Re-applied
+# whenever nftables.service (re)loads. No ExecStop: stopping this unit never opens the port.
+[Unit]
+Description=Read-only lake MCP server ({{ lake_mcp_logical_id }}) client admission table
+After=nftables.service
+PartOf=nftables.service
+Before=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ lake_mcp_nft_bin }} -f {{ lake_mcp_http_nft_file }}
+ExecReload={{ lake_mcp_nft_bin }} -f {{ lake_mcp_http_nft_file }}
+
+[Install]
+WantedBy=multi-user.target nftables.service

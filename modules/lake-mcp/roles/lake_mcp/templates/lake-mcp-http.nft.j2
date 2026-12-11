@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module lake-mcp, instance {{ lake_mcp_logical_id }}); local changes are overwritten.
+# Only the declared clients reach TCP port {{ lake_mcp_http_listen_port }}; any other source is dropped before the server sees it.
+# Only this table is replaced.
+table inet {{ lake_mcp_http_nft_table }}
+delete table inet {{ lake_mcp_http_nft_table }}
+table inet {{ lake_mcp_http_nft_table }} {
+	chain input {
+		type filter hook input priority filter - 5; policy accept;
+{% for client in lake_mcp_http_clients %}
+		{{ 'ip6' if ':' in client else 'ip' }} saddr {{ client }} tcp dport {{ lake_mcp_http_listen_port }} accept comment "hnx-lake-mcp-client"
+{% endfor %}
+		tcp dport {{ lake_mcp_http_listen_port }} counter drop comment "hnx-lake-mcp-other-sources"
+	}
+}

@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# The OPTIONAL network form (`hnx lake mcp --config ... --http`): off unless lake_mcp_http_enable. Enabled, it writes the
+# client admission table (only the declared clients reach the port), the firewall unit and the server's own unit, and
+# starts them. Disabled, it stops and removes them. The SSH stdio form (access.yml) is untouched either way.
+- name: The units of the network form
+  ansible.builtin.stat:
+    path: "{{ lake_mcp_unit_dir }}/{{ lake_mcp_http_unit }}"
+  register: lake_mcp_http_unit_stat
+
+- name: Write the client admission table
+  ansible.builtin.template:
+    src: lake-mcp-http.nft.j2
+    dest: "{{ lake_mcp_http_nft_file }}"
+    owner: "{{ lake_mcp_root_owner }}"
+    group: "{{ lake_mcp_group }}"
+    mode: "0644"
+    validate: "{{ (lake_mcp_nft_bin ~ ' -c -f %s') if lake_mcp_systemd_manage | bool else omit }}"
+  register: lake_mcp_http_nft_written
+  when: lake_mcp_http_enable | bool
+
+- name: Write the units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ lake_mcp_unit_dir }}/{{ item.dest }}"
+    owner: "{{ lake_mcp_root_owner }}"
+    group: "{{ lake_mcp_group }}"
+    mode: "0644"
+  loop:
+    - {src: lake-mcp-http-firewall.service.j2, dest: "{{ lake_mcp_http_firewall_unit }}"}
+    - {src: lake-mcp-http.service.j2, dest: "{{ lake_mcp_http_unit }}"}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: lake_mcp_http_units
+  when: lake_mcp_http_enable | bool
+
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: lake_mcp_http_enable | bool and lake_mcp_http_units is changed and lake_mcp_systemd_manage | bool
+
+# the file replaces the table in one transaction (the port is never open between two tables)
+- name: Load a changed admission table
+  ansible.builtin.command:
+    argv: ["{{ lake_mcp_nft_bin }}", -f, "{{ lake_mcp_http_nft_file }}"]
+  changed_when: true
+  when: lake_mcp_http_enable | bool and lake_mcp_http_nft_written is changed and lake_mcp_systemd_manage | bool and not ansible_check_mode
+
+- name: Enable the admission table's unit (it loads before the server starts)
+  ansible.builtin.systemd_service:
+    name: "{{ lake_mcp_http_firewall_unit }}"
+    state: started
+    enabled: true
+  when: lake_mcp_http_enable | bool and lake_mcp_systemd_manage | bool and not ansible_check_mode
+
+- name: Enable and start the server (restart when its unit or its settings changed)
+  ansible.builtin.systemd_service:
+    name: "{{ lake_mcp_http_unit }}"
+    state: "{{ 'restarted' if (lake_mcp_http_units is changed or lake_mcp_settings_written | default({}) is changed) else 'started' }}"
+    enabled: true
+  when: lake_mcp_http_enable | bool and lake_mcp_systemd_manage | bool and not ansible_check_mode
+
+# Disabled: nothing of the network form stays installed or listening
+- name: Stop and disable the network form
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: ["{{ lake_mcp_http_unit }}", "{{ lake_mcp_http_firewall_unit }}"]
+  when: not (lake_mcp_http_enable | bool) and lake_mcp_http_unit_stat.stat.exists and lake_mcp_systemd_manage | bool and not ansible_check_mode
+
+- name: Remove the network form's files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ lake_mcp_unit_dir }}/{{ lake_mcp_http_unit }}"
+    - "{{ lake_mcp_unit_dir }}/{{ lake_mcp_http_firewall_unit }}"
+    - "{{ lake_mcp_http_nft_file }}"
+  when: not (lake_mcp_http_enable | bool)
+
+- name: Drop the admission table of a disabled network form
+  ansible.builtin.command:
+    argv: ["{{ lake_mcp_nft_bin }}", delete, table, inet, "{{ lake_mcp_http_nft_table }}"]
+  changed_when: true
+  failed_when: false
+  when: not (lake_mcp_http_enable | bool) and lake_mcp_http_unit_stat.stat.exists and lake_mcp_systemd_manage | bool and not ansible_check_mode
+
+- name: Reload systemd after removing the units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not (lake_mcp_http_enable | bool) and lake_mcp_http_unit_stat.stat.exists and lake_mcp_systemd_manage | bool and not ansible_check_mode

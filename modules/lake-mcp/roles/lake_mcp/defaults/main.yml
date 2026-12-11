@@ -24,6 +24,22 @@ lake_mcp_timeout_s: 60
 lake_mcp_authorized_keys: []
 # the client addresses each key is accepted from (sshd `from=`; empty: any address the firewall admits)
 lake_mcp_ssh_from: []
+# The OPTIONAL network form: `hnx lake mcp --config <settings> --http` as a systemd unit, so an agent runner that is
+# granted network MCP servers only can read the lake. OFF by default; the SSH stdio form above is unaffected. The same
+# restricted reader account and owner-only password file; the listener has no login, so the host firewall admits only
+# the declared clients to the port. There is no default address or port: a site names its own.
+lake_mcp_http_enable: false
+# the one address the server binds (an address of this host; never 0.0.0.0 or ::)
+lake_mcp_http_listen_host: ""
+# the TCP port (1024-65535)
+lake_mcp_http_listen_port: 0
+lake_mcp_http_path: /mcp
+# the client addresses or CIDRs admitted to the port (at least one when enabled; everyone else is dropped)
+lake_mcp_http_clients: []
+# the unit directory, and whether the role starts units and loads the table (a role test sets false)
+lake_mcp_unit_dir: /etc/systemd/system
+lake_mcp_systemd_manage: true
+lake_mcp_nft_bin: /usr/sbin/nft
 # the owner of what only root may write (a role test runs unprivileged and sets its own)
 lake_mcp_root_owner: root
 # health runs the server's --check as the service account (a role test sets false)
