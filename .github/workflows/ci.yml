@@ -27,7 +27,7 @@ env:
   # the version its go.mod names): the Python tools' Go tests and fix_has_test's Go proofs.  There
   # may be no go.mod at all yet, so it is pinned here, exactly; Dependabot does not raise it: bump
   # it by hand to a supported release (https://go.dev/doc/devel/release).
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
 
 # Where jobs run (operator 2026-11-22 22:41, "use both local and cloud"): the jobs whose runs-on is the POOL expression below
 # go to the lab's ephemeral pool (modules/ci-runner: one throwaway VM per job, public egress only) while the test shards,
