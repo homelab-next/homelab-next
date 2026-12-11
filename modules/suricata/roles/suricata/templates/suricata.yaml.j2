@@ -71,6 +71,9 @@ af-packet:
     tpacket-v3: yes
     buffer-size: 32768
     ring-size: 4096
+{% if suricata_capture_bpf_filter %}
+    bpf-filter: {{ suricata_capture_bpf_filter | to_json }}
+{% endif %}
 {% endfor %}
 
 app-layer:

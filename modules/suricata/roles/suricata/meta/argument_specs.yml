@@ -81,6 +81,10 @@ argument_specs:
         type: int
         description: Af packet buffer bytes.
         default: 536870912
+      suricata_capture_bpf_filter: &idbpf
+        type: str
+        description: BPF capture filter for every af-packet interface (empty captures everything); excluded traffic is not inspected.
+        default: ''
       suricata_rule_sources: &id008
         type: list
         description: Upstream rule sources to enable once (suricata-update source names).
@@ -178,6 +182,7 @@ argument_specs:
       suricata_max_drop_ratio: *id010
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
+      suricata_capture_bpf_filter: *idbpf
       suricata_logrotate_max_size: *id013
       suricata_logrotate_keep: *id014
       suricata_config_dir: *id015
@@ -203,6 +208,7 @@ argument_specs:
       suricata_max_drop_ratio: *id010
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
+      suricata_capture_bpf_filter: *idbpf
       suricata_logrotate_max_size: *id013
       suricata_logrotate_keep: *id014
       suricata_config_dir: *id015
@@ -226,6 +232,7 @@ argument_specs:
       suricata_max_drop_ratio: *id010
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
+      suricata_capture_bpf_filter: *idbpf
       suricata_logrotate_max_size: *id013
       suricata_logrotate_keep: *id014
       suricata_config_dir: *id015

@@ -19,6 +19,9 @@
       - suricata_max_drop_ratio | float > 0 and suricata_max_drop_ratio | float <= 1
       - suricata_eve_max_age_seconds | int > suricata_stats_interval | int
       - suricata_af_packet_buffer_bytes | int >= 1048576
+      - suricata_capture_bpf_filter is string
+      - suricata_capture_bpf_filter | length <= 2048
+      - suricata_capture_bpf_filter is match('^[A-Za-z0-9 .:/()!&|<>=-]*\Z')
       - suricata_logrotate_max_size is match('^[1-9][0-9]{0,3}[MG]\Z')
       - suricata_logrotate_keep | int >= 1
       - >-
@@ -29,5 +32,6 @@
       15 characters), a package version, plain file names for the eve logs (two different ones), known
       eve event types, rule sources like et/open, a stats interval of 10 to 3600 seconds, a kernel
       drop bound above 0 and at most 1, an eve age bound longer than the stats interval, a capture
-      buffer of at least 1 MiB, a logrotate size like 2G and absolute canonical paths
+      buffer of at least 1 MiB, a capture filter in plain tcpdump syntax (no quotes, semicolons or
+      backslashes, at most 2048 characters), a logrotate size like 2G and absolute canonical paths
   tags: [health, backup, restore, export, upgrade, readiness]

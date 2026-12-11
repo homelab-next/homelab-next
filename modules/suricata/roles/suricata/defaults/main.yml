@@ -23,6 +23,13 @@ suricata_stats_interval: 60
 # a capture NIC that is a bond or bridge port, or holds an IPv4 address, would be a path for traffic
 suricata_cluster_id_base: 99
 suricata_af_packet_buffer_bytes: 536870912
+# a BPF capture filter applied to every af-packet interface (empty: capture everything). Its job is to
+# keep known bulk flows the sensor cannot inspect usefully off the capture path: a long, fast flow whose
+# segments the capture drops desynchronises the engine and costs CPU and ring space for nothing (backup
+# traffic to a NAS crossing the mirrored uplink, 2026-12-06). Excluded traffic is NOT inspected: name
+# only flows you would not alert on, as narrowly as host pair and port. tcpdump syntax; quotes, `;`,
+# backslashes and newlines are refused.
+suricata_capture_bpf_filter: ""
 # ruleset: sources are enabled once (suricata-update lists none by default; LL: a rule feed that was
 # never enabled loads only the bundled decoder rules), fetched at install
 suricata_rule_sources: [et/open]
