@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# The exit copy (object-tree, docs/modules/data.md): the data directory as one archive,
+# <data root>/export/research.tar.gz (compose_app's export). The accounts' databases are encrypted
+# with the account's password, so the copy is useless without it and holds the instance's session key
+# beside them: the export directory is root's alone (0750 on a 0750 data root). The archive is taken
+# while the service runs, so it is crash-consistent; stop the container first for a copy that must
+# not depend on recovery. A snapshot: every run writes a new archive (the hook reports changed).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Delegate to compose_app (export)
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: export
+      vars:
+        compose_app_name: research
+        compose_app_dir: "{{ research_app.compose_app_dir }}"
+        compose_app_data_dir: "{{ research_app.compose_app_data_dir }}"
+        compose_app_export_dir: "{{ research_app.compose_app_export_dir }}"
+        compose_app_owner: "{{ research_app.compose_app_owner }}"
+        compose_app_group: "{{ research_app.compose_app_group }}"
+        compose_app_spec: "{{ research_app.compose_app_spec }}"
+  tags: [export]

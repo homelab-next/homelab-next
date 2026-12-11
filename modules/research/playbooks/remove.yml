@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: export the data directory first (export_first), then stop and remove the container. The
+# data root (with the export in it) and the compose project are kept for the operator to archive or
+# delete. The decommission audit (module.yml lifecycle.remove.audit) checks nothing still names the
+# service.
+- name: Remove the research service
+  hosts: mod_research_server
+  become: true
+  tasks:
+    - name: Export the data directory first
+      ansible.builtin.include_role:
+        name: research
+        tasks_from: export
+    - name: Stop and remove the container
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ research_dir | default('/opt/compose/research') }}/docker-compose.yml", down]
+      changed_when: true

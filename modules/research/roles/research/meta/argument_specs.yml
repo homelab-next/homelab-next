@@ -1,0 +1,704 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: 'Run Local Deep Research as a compose_app: the lab''s gateway as its model, the lab''s search service, one account from secrets, sign-up closed, encrypted data on a directory the
+      role owns.'
+    options:
+      research_logical_id:
+        type: str
+        required: true
+        description: The instance's registry id (the service row the site binds, e.g. research).
+      research_gateway_id:
+        type: str
+        required: true
+        description: The registry id of the lab's gateway (capability inference, one of research_gateway_impls); the service's only source of models.
+      research_search_id:
+        type: str
+        required: true
+        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+      research_image:
+        type: str
+        default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
+        description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_gateway_impls:
+        type: list
+        required: true
+        description: The products the gateway row may name (the gateway and an engine behind it both answer as inference; only the gateway is allowed).
+      research_gateway_model:
+        type: str
+        default: main-reasoner
+        description: The model role the service asks the gateway for (a role of the gateway's spec, never an engine's name).
+      research_gateway_key_ref:
+        type: str
+        default: secret:gateway/key-research
+        description: secret:<name> of this service's own gateway key (the gateway spec's keys entry for it); read only into the 0600 env_file.
+      research_username_ref:
+        type: str
+        default: secret:research/username
+        description: secret:<name> of the account's sign-in name (1 to 64 of letters, digits and . _ -).
+      research_passphrase_ref:
+        type: str
+        default: secret:research/password
+        description: secret:<name> of the account's password (12 to 128 characters). It is also the key of the account's encrypted database.
+      research_bind:
+        type: str
+        default: '{{ ansible_host }}'
+        description: The guest's own IPv4 address the port is published on (never all interfaces).
+      research_port:
+        type: int
+        default: 8087
+        description: Host port (the registry row's port).
+      research_dir:
+        type: path
+        default: /opt/compose/research
+        description: The compose project directory.
+      research_owner:
+        type: str
+        default: root
+        description: Owner of the compose project and the data root.
+      research_group:
+        type: str
+        default: root
+        description: Group of the compose project and the data root.
+      research_data_root:
+        type: path
+        default: /var/lib/hnx-modules/research
+        description: 'The module''s data root on the host: data/ (the product''s data directory), hf-cache/ and nltk-data/ (downloaded models and language data) and export/.'
+      research_allow_registrations:
+        type: bool
+        default: false
+        description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_login_rate_limit:
+        type: str
+        default: 5 per 15 minutes
+        description: The product's limit on sign-in attempts per address (flask-limiter syntax).
+      research_app_uid:
+        type: int
+        default: 1000
+        description: The image's own account's user id (ldruser); owns data/ and the cache directories.
+      research_app_gid:
+        type: int
+        default: 999
+        description: The image's own account's group id.
+      research_mem_limit:
+        type: str
+        default: 3g
+        description: Container memory limit.
+      research_start:
+        type: bool
+        default: true
+        description: Run docker compose up after rendering.
+      research_validate_with_docker:
+        type: bool
+        default: true
+        description: Run docker compose config on the rendered file.
+      research_health_timeout:
+        type: int
+        default: 20
+        description: Seconds for each health request.
+      research_ready_timeout:
+        type: int
+        default: 300
+        description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+  readiness:
+    short_description: Fail unless the container engine is ready, the gateway and the search service accept connections and every credential resolves in its form.
+    options:
+      research_logical_id:
+        type: str
+        required: true
+        description: The instance's registry id (the service row the site binds, e.g. research).
+      research_gateway_id:
+        type: str
+        required: true
+        description: The registry id of the lab's gateway (capability inference, one of research_gateway_impls); the service's only source of models.
+      research_search_id:
+        type: str
+        required: true
+        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+      research_image:
+        type: str
+        default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
+        description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_gateway_impls:
+        type: list
+        required: true
+        description: The products the gateway row may name (the gateway and an engine behind it both answer as inference; only the gateway is allowed).
+      research_gateway_model:
+        type: str
+        default: main-reasoner
+        description: The model role the service asks the gateway for (a role of the gateway's spec, never an engine's name).
+      research_gateway_key_ref:
+        type: str
+        default: secret:gateway/key-research
+        description: secret:<name> of this service's own gateway key (the gateway spec's keys entry for it); read only into the 0600 env_file.
+      research_username_ref:
+        type: str
+        default: secret:research/username
+        description: secret:<name> of the account's sign-in name (1 to 64 of letters, digits and . _ -).
+      research_passphrase_ref:
+        type: str
+        default: secret:research/password
+        description: secret:<name> of the account's password (12 to 128 characters). It is also the key of the account's encrypted database.
+      research_bind:
+        type: str
+        default: '{{ ansible_host }}'
+        description: The guest's own IPv4 address the port is published on (never all interfaces).
+      research_port:
+        type: int
+        default: 8087
+        description: Host port (the registry row's port).
+      research_dir:
+        type: path
+        default: /opt/compose/research
+        description: The compose project directory.
+      research_owner:
+        type: str
+        default: root
+        description: Owner of the compose project and the data root.
+      research_group:
+        type: str
+        default: root
+        description: Group of the compose project and the data root.
+      research_data_root:
+        type: path
+        default: /var/lib/hnx-modules/research
+        description: 'The module''s data root on the host: data/ (the product''s data directory), hf-cache/ and nltk-data/ (downloaded models and language data) and export/.'
+      research_allow_registrations:
+        type: bool
+        default: false
+        description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_login_rate_limit:
+        type: str
+        default: 5 per 15 minutes
+        description: The product's limit on sign-in attempts per address (flask-limiter syntax).
+      research_app_uid:
+        type: int
+        default: 1000
+        description: The image's own account's user id (ldruser); owns data/ and the cache directories.
+      research_app_gid:
+        type: int
+        default: 999
+        description: The image's own account's group id.
+      research_mem_limit:
+        type: str
+        default: 3g
+        description: Container memory limit.
+      research_start:
+        type: bool
+        default: true
+        description: Run docker compose up after rendering.
+      research_validate_with_docker:
+        type: bool
+        default: true
+        description: Run docker compose config on the rendered file.
+      research_health_timeout:
+        type: int
+        default: 20
+        description: Seconds for each health request.
+      research_ready_timeout:
+        type: int
+        default: 300
+        description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+  health:
+    short_description: Fail unless the container is healthy, the health path answers and the account signs in (a session the product reports as signed in).
+    options:
+      research_logical_id:
+        type: str
+        required: true
+        description: The instance's registry id (the service row the site binds, e.g. research).
+      research_gateway_id:
+        type: str
+        required: true
+        description: The registry id of the lab's gateway (capability inference, one of research_gateway_impls); the service's only source of models.
+      research_search_id:
+        type: str
+        required: true
+        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+      research_image:
+        type: str
+        default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
+        description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_gateway_impls:
+        type: list
+        required: true
+        description: The products the gateway row may name (the gateway and an engine behind it both answer as inference; only the gateway is allowed).
+      research_gateway_model:
+        type: str
+        default: main-reasoner
+        description: The model role the service asks the gateway for (a role of the gateway's spec, never an engine's name).
+      research_gateway_key_ref:
+        type: str
+        default: secret:gateway/key-research
+        description: secret:<name> of this service's own gateway key (the gateway spec's keys entry for it); read only into the 0600 env_file.
+      research_username_ref:
+        type: str
+        default: secret:research/username
+        description: secret:<name> of the account's sign-in name (1 to 64 of letters, digits and . _ -).
+      research_passphrase_ref:
+        type: str
+        default: secret:research/password
+        description: secret:<name> of the account's password (12 to 128 characters). It is also the key of the account's encrypted database.
+      research_bind:
+        type: str
+        default: '{{ ansible_host }}'
+        description: The guest's own IPv4 address the port is published on (never all interfaces).
+      research_port:
+        type: int
+        default: 8087
+        description: Host port (the registry row's port).
+      research_dir:
+        type: path
+        default: /opt/compose/research
+        description: The compose project directory.
+      research_owner:
+        type: str
+        default: root
+        description: Owner of the compose project and the data root.
+      research_group:
+        type: str
+        default: root
+        description: Group of the compose project and the data root.
+      research_data_root:
+        type: path
+        default: /var/lib/hnx-modules/research
+        description: 'The module''s data root on the host: data/ (the product''s data directory), hf-cache/ and nltk-data/ (downloaded models and language data) and export/.'
+      research_allow_registrations:
+        type: bool
+        default: false
+        description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_login_rate_limit:
+        type: str
+        default: 5 per 15 minutes
+        description: The product's limit on sign-in attempts per address (flask-limiter syntax).
+      research_app_uid:
+        type: int
+        default: 1000
+        description: The image's own account's user id (ldruser); owns data/ and the cache directories.
+      research_app_gid:
+        type: int
+        default: 999
+        description: The image's own account's group id.
+      research_mem_limit:
+        type: str
+        default: 3g
+        description: Container memory limit.
+      research_start:
+        type: bool
+        default: true
+        description: Run docker compose up after rendering.
+      research_validate_with_docker:
+        type: bool
+        default: true
+        description: Run docker compose config on the rendered file.
+      research_health_timeout:
+        type: int
+        default: 20
+        description: Seconds for each health request.
+      research_ready_timeout:
+        type: int
+        default: 300
+        description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+  backup:
+    short_description: Write the backup manifest naming the data root (the guest's backup takes the files; export/ is the consistent copy).
+    options:
+      research_logical_id:
+        type: str
+        required: true
+        description: The instance's registry id (the service row the site binds, e.g. research).
+      research_gateway_id:
+        type: str
+        required: true
+        description: The registry id of the lab's gateway (capability inference, one of research_gateway_impls); the service's only source of models.
+      research_search_id:
+        type: str
+        required: true
+        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+      research_image:
+        type: str
+        default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
+        description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_gateway_impls:
+        type: list
+        required: true
+        description: The products the gateway row may name (the gateway and an engine behind it both answer as inference; only the gateway is allowed).
+      research_gateway_model:
+        type: str
+        default: main-reasoner
+        description: The model role the service asks the gateway for (a role of the gateway's spec, never an engine's name).
+      research_gateway_key_ref:
+        type: str
+        default: secret:gateway/key-research
+        description: secret:<name> of this service's own gateway key (the gateway spec's keys entry for it); read only into the 0600 env_file.
+      research_username_ref:
+        type: str
+        default: secret:research/username
+        description: secret:<name> of the account's sign-in name (1 to 64 of letters, digits and . _ -).
+      research_passphrase_ref:
+        type: str
+        default: secret:research/password
+        description: secret:<name> of the account's password (12 to 128 characters). It is also the key of the account's encrypted database.
+      research_bind:
+        type: str
+        default: '{{ ansible_host }}'
+        description: The guest's own IPv4 address the port is published on (never all interfaces).
+      research_port:
+        type: int
+        default: 8087
+        description: Host port (the registry row's port).
+      research_dir:
+        type: path
+        default: /opt/compose/research
+        description: The compose project directory.
+      research_owner:
+        type: str
+        default: root
+        description: Owner of the compose project and the data root.
+      research_group:
+        type: str
+        default: root
+        description: Group of the compose project and the data root.
+      research_data_root:
+        type: path
+        default: /var/lib/hnx-modules/research
+        description: 'The module''s data root on the host: data/ (the product''s data directory), hf-cache/ and nltk-data/ (downloaded models and language data) and export/.'
+      research_allow_registrations:
+        type: bool
+        default: false
+        description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_login_rate_limit:
+        type: str
+        default: 5 per 15 minutes
+        description: The product's limit on sign-in attempts per address (flask-limiter syntax).
+      research_app_uid:
+        type: int
+        default: 1000
+        description: The image's own account's user id (ldruser); owns data/ and the cache directories.
+      research_app_gid:
+        type: int
+        default: 999
+        description: The image's own account's group id.
+      research_mem_limit:
+        type: str
+        default: 3g
+        description: Container memory limit.
+      research_start:
+        type: bool
+        default: true
+        description: Run docker compose up after rendering.
+      research_validate_with_docker:
+        type: bool
+        default: true
+        description: Run docker compose config on the rendered file.
+      research_health_timeout:
+        type: int
+        default: 20
+        description: Seconds for each health request.
+      research_ready_timeout:
+        type: int
+        default: 300
+        description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+  export:
+    short_description: Write the data directory as one archive under export/ (the exit copy of every account's encrypted database).
+    options:
+      research_logical_id:
+        type: str
+        required: true
+        description: The instance's registry id (the service row the site binds, e.g. research).
+      research_gateway_id:
+        type: str
+        required: true
+        description: The registry id of the lab's gateway (capability inference, one of research_gateway_impls); the service's only source of models.
+      research_search_id:
+        type: str
+        required: true
+        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+      research_image:
+        type: str
+        default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
+        description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_gateway_impls:
+        type: list
+        required: true
+        description: The products the gateway row may name (the gateway and an engine behind it both answer as inference; only the gateway is allowed).
+      research_gateway_model:
+        type: str
+        default: main-reasoner
+        description: The model role the service asks the gateway for (a role of the gateway's spec, never an engine's name).
+      research_gateway_key_ref:
+        type: str
+        default: secret:gateway/key-research
+        description: secret:<name> of this service's own gateway key (the gateway spec's keys entry for it); read only into the 0600 env_file.
+      research_username_ref:
+        type: str
+        default: secret:research/username
+        description: secret:<name> of the account's sign-in name (1 to 64 of letters, digits and . _ -).
+      research_passphrase_ref:
+        type: str
+        default: secret:research/password
+        description: secret:<name> of the account's password (12 to 128 characters). It is also the key of the account's encrypted database.
+      research_bind:
+        type: str
+        default: '{{ ansible_host }}'
+        description: The guest's own IPv4 address the port is published on (never all interfaces).
+      research_port:
+        type: int
+        default: 8087
+        description: Host port (the registry row's port).
+      research_dir:
+        type: path
+        default: /opt/compose/research
+        description: The compose project directory.
+      research_owner:
+        type: str
+        default: root
+        description: Owner of the compose project and the data root.
+      research_group:
+        type: str
+        default: root
+        description: Group of the compose project and the data root.
+      research_data_root:
+        type: path
+        default: /var/lib/hnx-modules/research
+        description: 'The module''s data root on the host: data/ (the product''s data directory), hf-cache/ and nltk-data/ (downloaded models and language data) and export/.'
+      research_allow_registrations:
+        type: bool
+        default: false
+        description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_login_rate_limit:
+        type: str
+        default: 5 per 15 minutes
+        description: The product's limit on sign-in attempts per address (flask-limiter syntax).
+      research_app_uid:
+        type: int
+        default: 1000
+        description: The image's own account's user id (ldruser); owns data/ and the cache directories.
+      research_app_gid:
+        type: int
+        default: 999
+        description: The image's own account's group id.
+      research_mem_limit:
+        type: str
+        default: 3g
+        description: Container memory limit.
+      research_start:
+        type: bool
+        default: true
+        description: Run docker compose up after rendering.
+      research_validate_with_docker:
+        type: bool
+        default: true
+        description: Run docker compose config on the rendered file.
+      research_health_timeout:
+        type: int
+        default: 20
+        description: Seconds for each health request.
+      research_ready_timeout:
+        type: int
+        default: 300
+        description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+  restore:
+    short_description: Restore the data directory from the tree of a copy (the container stopped).
+    options:
+      research_logical_id:
+        type: str
+        required: true
+        description: The instance's registry id (the service row the site binds, e.g. research).
+      research_gateway_id:
+        type: str
+        required: true
+        description: The registry id of the lab's gateway (capability inference, one of research_gateway_impls); the service's only source of models.
+      research_search_id:
+        type: str
+        required: true
+        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+      research_image:
+        type: str
+        default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
+        description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_gateway_impls:
+        type: list
+        required: true
+        description: The products the gateway row may name (the gateway and an engine behind it both answer as inference; only the gateway is allowed).
+      research_gateway_model:
+        type: str
+        default: main-reasoner
+        description: The model role the service asks the gateway for (a role of the gateway's spec, never an engine's name).
+      research_gateway_key_ref:
+        type: str
+        default: secret:gateway/key-research
+        description: secret:<name> of this service's own gateway key (the gateway spec's keys entry for it); read only into the 0600 env_file.
+      research_username_ref:
+        type: str
+        default: secret:research/username
+        description: secret:<name> of the account's sign-in name (1 to 64 of letters, digits and . _ -).
+      research_passphrase_ref:
+        type: str
+        default: secret:research/password
+        description: secret:<name> of the account's password (12 to 128 characters). It is also the key of the account's encrypted database.
+      research_bind:
+        type: str
+        default: '{{ ansible_host }}'
+        description: The guest's own IPv4 address the port is published on (never all interfaces).
+      research_port:
+        type: int
+        default: 8087
+        description: Host port (the registry row's port).
+      research_dir:
+        type: path
+        default: /opt/compose/research
+        description: The compose project directory.
+      research_owner:
+        type: str
+        default: root
+        description: Owner of the compose project and the data root.
+      research_group:
+        type: str
+        default: root
+        description: Group of the compose project and the data root.
+      research_data_root:
+        type: path
+        default: /var/lib/hnx-modules/research
+        description: 'The module''s data root on the host: data/ (the product''s data directory), hf-cache/ and nltk-data/ (downloaded models and language data) and export/.'
+      research_allow_registrations:
+        type: bool
+        default: false
+        description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_login_rate_limit:
+        type: str
+        default: 5 per 15 minutes
+        description: The product's limit on sign-in attempts per address (flask-limiter syntax).
+      research_app_uid:
+        type: int
+        default: 1000
+        description: The image's own account's user id (ldruser); owns data/ and the cache directories.
+      research_app_gid:
+        type: int
+        default: 999
+        description: The image's own account's group id.
+      research_mem_limit:
+        type: str
+        default: 3g
+        description: Container memory limit.
+      research_start:
+        type: bool
+        default: true
+        description: Run docker compose up after rendering.
+      research_validate_with_docker:
+        type: bool
+        default: true
+        description: Run docker compose config on the rendered file.
+      research_health_timeout:
+        type: int
+        default: 20
+        description: Seconds for each health request.
+      research_ready_timeout:
+        type: int
+        default: 300
+        description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_restore_source:
+        type: path
+        required: true
+        description: The directory holding the tree of the copy to restore (an unpacked export); the container must be stopped.
+  upgrade:
+    short_description: Validate an image bump (tag and digest, the same or a newer version) and record it as pending.
+    options:
+      research_logical_id:
+        type: str
+        required: true
+        description: The instance's registry id (the service row the site binds, e.g. research).
+      research_gateway_id:
+        type: str
+        required: true
+        description: The registry id of the lab's gateway (capability inference, one of research_gateway_impls); the service's only source of models.
+      research_search_id:
+        type: str
+        required: true
+        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+      research_image:
+        type: str
+        default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
+        description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_gateway_impls:
+        type: list
+        required: true
+        description: The products the gateway row may name (the gateway and an engine behind it both answer as inference; only the gateway is allowed).
+      research_gateway_model:
+        type: str
+        default: main-reasoner
+        description: The model role the service asks the gateway for (a role of the gateway's spec, never an engine's name).
+      research_gateway_key_ref:
+        type: str
+        default: secret:gateway/key-research
+        description: secret:<name> of this service's own gateway key (the gateway spec's keys entry for it); read only into the 0600 env_file.
+      research_username_ref:
+        type: str
+        default: secret:research/username
+        description: secret:<name> of the account's sign-in name (1 to 64 of letters, digits and . _ -).
+      research_passphrase_ref:
+        type: str
+        default: secret:research/password
+        description: secret:<name> of the account's password (12 to 128 characters). It is also the key of the account's encrypted database.
+      research_bind:
+        type: str
+        default: '{{ ansible_host }}'
+        description: The guest's own IPv4 address the port is published on (never all interfaces).
+      research_port:
+        type: int
+        default: 8087
+        description: Host port (the registry row's port).
+      research_dir:
+        type: path
+        default: /opt/compose/research
+        description: The compose project directory.
+      research_owner:
+        type: str
+        default: root
+        description: Owner of the compose project and the data root.
+      research_group:
+        type: str
+        default: root
+        description: Group of the compose project and the data root.
+      research_data_root:
+        type: path
+        default: /var/lib/hnx-modules/research
+        description: 'The module''s data root on the host: data/ (the product''s data directory), hf-cache/ and nltk-data/ (downloaded models and language data) and export/.'
+      research_allow_registrations:
+        type: bool
+        default: false
+        description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_login_rate_limit:
+        type: str
+        default: 5 per 15 minutes
+        description: The product's limit on sign-in attempts per address (flask-limiter syntax).
+      research_app_uid:
+        type: int
+        default: 1000
+        description: The image's own account's user id (ldruser); owns data/ and the cache directories.
+      research_app_gid:
+        type: int
+        default: 999
+        description: The image's own account's group id.
+      research_mem_limit:
+        type: str
+        default: 3g
+        description: Container memory limit.
+      research_start:
+        type: bool
+        default: true
+        description: Run docker compose up after rendering.
+      research_validate_with_docker:
+        type: bool
+        default: true
+        description: Run docker compose config on the rendered file.
+      research_health_timeout:
+        type: int
+        default: 20
+        description: Seconds for each health request.
+      research_ready_timeout:
+        type: int
+        default: 300
+        description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_target_image:
+        type: str
+        required: true
+        description: repository:tag@sha256:<digest> to move to (the same repository, the same or a newer version).

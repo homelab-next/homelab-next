@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+research_container_port: 5000
+research_container_data: /data
+research_container_hf_cache: /home/ldruser/.cache/huggingface
+research_container_nltk: /home/ldruser/nltk_data
+research_repository: "{{ research_image.split('@')[0].rsplit(':', 1)[0] }}"
+research_tag: "{{ research_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
+research_digest: "{{ research_image.split('@')[1] | default('') }}"
+research_gateway_capabilities: [inference]
+research_search_capabilities: [web-search]
+research_ipv4_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z'
+research_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z'
+research_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
+research_id_pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
+# the account's name: letters, digits and . _ - (it is a form field and a file name's stem)
+research_user_pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z'
+# the account's password: 12 to 128 characters of one safe alphabet (it is a form field and an
+# environment-free value, never a shell)
+research_passphrase_pattern: '^[A-Za-z0-9._~+=-]{12,128}\Z'
+# the gateway key: the gateway's own keys are 32 or more characters of this alphabet
+research_key_pattern: '^[A-Za-z0-9._~+=-]{32,256}\Z'
+research_model_pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z'
+# a flask-limiter rate: "<n> per <n> <unit>", one or more joined by ;
+research_rate_pattern: '^[1-9][0-9]{0,5} per ([1-9][0-9]{0,3} )?(second|minute|hour|day)s?(;[1-9][0-9]{0,5} per ([1-9][0-9]{0,3} )?(second|minute|hour|day)s?)*\Z'
+research_pinned_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z'
+research_version_tag_pattern: '^[0-9]+(\.[0-9]+){1,3}\Z'
+# the container probes its own health path on its own loopback name
+research_container_probe_host: localhost

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# The account exists and its password is the secret's. A first run on a fresh data directory has no
+# account: with sign-up open (research_allow_registrations true, the first run only) the role creates
+# it from the secrets and signs in as it. An account that is already there (a migrated data
+# directory, or an earlier run) signs in and nothing is written, so a second run changes nothing.
+# With sign-up closed a failed sign-in is not an error here: the health hook names it.
+- name: Sign in as the account
+  ansible.builtin.include_tasks: session.yml
+
+- name: Create the account from the secrets (sign-up is open for this run)
+  when:
+    - research_allow_registrations | bool
+    - research_login_status | int != 302
+  block:
+    - name: Register
+      ansible.builtin.uri:
+        url: "http://{{ research_bind }}:{{ research_port | int }}/auth/register"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          csrf_token: "{{ research_csrf.json.csrf_token }}"
+          username: "{{ lookup('hnx_secret', research_username_ref) }}"
+          password: "{{ lookup('hnx_secret', research_passphrase_ref) }}"
+          confirm_password: "{{ lookup('hnx_secret', research_passphrase_ref) }}"
+          acknowledge: "true"
+        headers:
+          Cookie: "{{ research_csrf.cookies_string }}"
+        follow_redirects: none
+        status_code: [302]
+        timeout: "{{ research_health_timeout | int }}"
+      register: research_registered
+      changed_when: true
+      no_log: true
+      ignore_errors: true
+    - name: Refuse a registration the product did not accept
+      ansible.builtin.assert:
+        that: not (research_registered.failed | default(false))
+        fail_msg: >-
+          research: the product refused to create the account (a malformed request or sign-up
+          closed); the values are not printed
+    - name: Sign in as the account just created
+      ansible.builtin.include_tasks: session.yml
+    - name: Refuse an account that cannot sign in (the product redirects a refused sign-up too)
+      ansible.builtin.assert:
+        that: research_login_status | int == 302
+        fail_msg: >-
+          research: the account was not created (its name may be taken under another password, its
+          password too weak, or the product closed sign-up): sign-in status {{ research_login_status }}

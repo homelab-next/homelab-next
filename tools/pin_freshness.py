@@ -145,6 +145,7 @@ SOURCES: dict[str, tuple[str, str]] = {
         "release page by hand, within the pinned major version (the broker holds only queued tasks)",
     ),
     "role:freshrss/freshrss_image": ("github", "FreshRSS/FreshRSS"),
+    "role:research/research_image": ("github", "LearningCircuit/local-deep-research"),
     "role:gitea/gitea_image": ("github", "go-gitea/gitea"),
     "role:searxng/searxng_image": (
         "none",
@@ -488,6 +489,12 @@ NOTES: dict[str, str] = {
         "modules/freshrss/module.yml and the lab registry's version; the same or a newer version only "
         "(the application migrates its database forward on first start and cannot go back; the role "
         "refuses an older target), so export every account first (the upgrade playbook does)"
+    ),
+    "role:research/research_image": (
+        "an image (modules/research): bump the tag and its digest together, with product.version in "
+        "modules/research/module.yml; the same or a newer version only (the application migrates every "
+        "account's encrypted database forward on first start and cannot go back; the role refuses an older "
+        "target), so export the data directory first (the upgrade playbook does)"
     ),
     "role:misp/misp_core_image": (
         "an image (modules/misp): bump the tag and its digest together with role:misp/misp_modules_image, "

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore the data directory (every account's encrypted database, the registry, the session key)
+# from a directory holding the tree of a copy (an unpacked export, or CT/guest files copied as they
+# are); the settings are the site's variables and are not in it. Run with the container stopped: the
+# product opens the databases at start and keeps them open. The product's entrypoint fixes the
+# ownership of everything under the data directory at the next start.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Refuse a restore source that is not an absolute, canonical directory
+      ansible.builtin.assert:
+        that: research_restore_source is match(research_path_pattern)
+        fail_msg: "research: research_restore_source must be an absolute, canonical directory (the tree of the copy)"
+    - name: Restore the data directory from the source
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: restore
+      vars:
+        compose_app_name: research
+        compose_app_data_dir: "{{ research_app.compose_app_data_dir }}"
+        compose_app_restore_source: "{{ research_restore_source }}"
+  tags: [restore]

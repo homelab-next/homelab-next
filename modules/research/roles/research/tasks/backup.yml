@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# The backup manifest names the data root: every account's encrypted database, the account
+# registry, the session key, the caches and the last export. The databases are written while the
+# service runs, so the backup of the guest is crash-consistent; the consistent copy is export/, which
+# the upgrade and remove playbooks refresh and which an operator refreshes before a copy that must
+# not depend on recovery (README, "Backup and restore").
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Create the compose project directory
+      ansible.builtin.file:
+        path: "{{ research_dir }}"
+        state: directory
+        owner: "{{ research_owner }}"
+        group: "{{ research_group }}"
+        mode: "0750"
+    - name: Write the backup manifest (the data root)
+      ansible.builtin.copy:
+        dest: "{{ research_dir }}/backup-manifest.json"
+        content: "{{ {'app': 'research', 'paths': [research_data_root]} | to_nice_json }}\n"
+        owner: "{{ research_owner }}"
+        group: "{{ research_group }}"
+        mode: "0640"
+  tags: [backup]

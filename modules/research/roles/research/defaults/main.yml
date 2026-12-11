@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Local Deep Research, the research provider (modules/research): one container. Its model is the
+# lab's gateway and its search is the lab's metasearch service, both named by registry id (never an
+# address); the one account's name and password and the gateway key are read by name at deploy time.
+# research_logical_id (required): the instance's registry id, e.g. research
+# research_gateway_id (required): the registry id of the lab's gateway (capability inference)
+# research_search_id (required): the registry id of the lab's metasearch service (capability web-search)
+# research_gateway_impls (required): the product(s) the gateway row names (the gateway and an engine behind it
+# both answer as 'inference', and this service may reach the gateway only)
+research_image: "docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0"
+# the model role the service asks the gateway for (a role of the gateway's spec, never an engine's name)
+research_gateway_model: main-reasoner
+# the gateway key of this service (the gateway spec's `keys:` entry for it), read by name
+research_gateway_key_ref: secret:gateway/key-research
+# the account the lab's jobs sign in as: its name and password, read by name. The password is the key
+# of the account's encrypted database, so a site that already has the account points these at the
+# secrets it holds (the account's data was made with that password)
+research_username_ref: secret:research/username
+research_passphrase_ref: secret:research/password
+# published on the guest's own address (the inventory's ansible_host), never all interfaces; the
+# guest firewall admits only the named callers
+research_bind: "{{ ansible_host }}"
+research_port: 8087
+research_dir: /opt/compose/research
+research_owner: root
+research_group: root
+# the module's data root on its host: data/ (the product's /data: every account's encrypted
+# database, the account registry, the reports), hf-cache/ and nltk-data/ (the embedding model and
+# language data, downloaded once, so a recreated container does not fetch them again) and export/
+research_data_root: /var/lib/hnx-modules/research
+# sign-up: closed. true only for the first run of a fresh install, so the role can create the account
+# from the secrets; the role then signs in as it, and the site sets it back to false
+research_allow_registrations: false
+# the product's limit on sign-in attempts per address (flask-limiter syntax); a wrong password counts
+# toward it and toward the account's lockout, so the role and the health hook sign in once each
+research_login_rate_limit: "5 per 15 minutes"
+# the image's own account (ldruser): the container's entrypoint starts as root, fixes the ownership of
+# /data and then drops to it; the directories the role mounts are that account's
+research_app_uid: 1000
+research_app_gid: 999
+research_mem_limit: 3g
+research_start: true
+research_validate_with_docker: true
+research_health_timeout: 20
+# seconds the first start may take to answer (it opens the migrated databases)
+research_ready_timeout: 300

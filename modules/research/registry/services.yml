@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# The registry row (platform/service) this provider contributes, keyed by the slot and renamed to
+# the instance the site selects; version is product.version (never repeated here), host is the
+# module's host role. The lab registry (lab/services.yml) must carry it exactly as bound
+# (hnx modules check, docs/modules/registry-rows.md). auth: own - the product's local accounts (a
+# caller signs in with a session, then calls the API). Internal only: no public_hostname and no
+# public route (a site that wants an edge route adds one with the public_hostname and the grant).
+# The health path is the product's own and answers without signing in.
+services:
+  research:
+    capability: research
+    impl: local-deep-research
+    host: server
+    protocol: http
+    port: 8087
+    health: {kind: http, path: /api/v1/health, expect_status: 200}
+    owner: operator
+    tls: none
+    auth: own
+    tags: [research]
+    description: The research service; callers sign in (/auth/login) and start a research (/api/start_research). Its model is the lab's gateway, its search the lab's metasearch service. Internal only, no public route.

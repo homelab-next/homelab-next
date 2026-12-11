@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - research_logical_id is match(research_id_pattern)
+      - research_gateway_id is match(research_id_pattern)
+      - research_search_id is match(research_id_pattern)
+      - research_gateway_id != research_search_id
+      - research_gateway_impls is sequence and research_gateway_impls is not string
+      - research_gateway_impls | length > 0
+      - research_gateway_impls | reject('string') | list | length == 0
+      - research_gateway_model is string and research_gateway_model is match(research_model_pattern)
+      - research_image is match(research_pinned_ref_pattern)
+      - research_tag != 'latest'
+      # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
+      - research_bind is match(research_ipv4_pattern)
+      - research_bind != '0.0.0.0'
+      - research_port is integer and research_port is not boolean
+      - research_port | int >= 1 and research_port | int <= 65535
+      - research_app_uid | int >= 1 and research_app_gid | int >= 1
+      # absolute, canonical paths of two or more components (no //, no . or .. component, no trailing /)
+      - >-
+        [research_dir, research_data_root] | reject('match', research_path_pattern) | list | length == 0
+      - >-
+        [research_gateway_key_ref, research_username_ref, research_passphrase_ref] | reject('match', research_ref_pattern) | list | length == 0
+      - >-
+        [research_gateway_key_ref, research_username_ref, research_passphrase_ref] | unique | list | length == 3
+      - research_allow_registrations is boolean
+      - research_login_rate_limit is string and research_login_rate_limit is match(research_rate_pattern)
+      - research_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
+      - research_health_timeout | int >= 1 and research_health_timeout | int <= 300
+      - research_ready_timeout | int >= 30 and research_ready_timeout | int <= 3600
+    fail_msg: >-
+      research: a registry id for the instance, one for the gateway and another for the search service,
+      the gateway's products (a list), a model role of 1 to 128 printable characters, an image pinned
+      by tag and digest, the guest's IPv4 address to publish on (not all interfaces), a port, an account
+      uid and gid of 1 or more (never root), absolute canonical directories, three distinct secret: references (the gateway key, the account's name,
+      its password), sign-up true or false, a sign-in rate limit like "5 per 15 minutes", a memory
+      limit like 3g and positive timeouts
+  tags: [health, backup, restore, export, upgrade]
+
+# The registry rows the service is wired to: the gateway is the lab's own and no engine, the search
+# service is a web-search row. A wrong id would send every research to the wrong place.
+- name: The gateway is the lab's gateway and the search service is a web-search row
+  ansible.builtin.assert:
+    that:
+      - lookup('hnx_registry', research_gateway_id, field='capability') in research_gateway_capabilities
+      - lookup('hnx_registry', research_gateway_id, field='impl') in research_gateway_impls
+      - lookup('hnx_registry', research_search_id, field='capability') in research_search_capabilities
+    fail_msg: >-
+      research: {{ research_gateway_id }} must be a registry service with capability
+      {{ research_gateway_capabilities | join(' or ') }} of product {{ research_gateway_impls | join(' or ') }}
+      (never an engine: models come only through the lab's gateway) and {{ research_search_id }} one with
+      capability {{ research_search_capabilities | join(' or ') }}
+  tags: [health, backup, restore, export, upgrade]
