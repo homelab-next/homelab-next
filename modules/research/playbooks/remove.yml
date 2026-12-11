@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: stop and remove the container FIRST (the product keeps its encrypted databases open and
+# writes them while it runs), then export the data directory, so the last archive is of a quiet
+# directory and consistent. The data root (with the export in it) and the compose project are kept
+# for the operator to archive or delete. The decommission audit (module.yml lifecycle.remove.audit) checks nothing still names the
+# service.
+- name: Remove the research service
+  hosts: mod_research_server
+  become: true
+  tasks:
+    - name: Stop and remove the container (nothing writes the data directory after this)
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ research_dir | default('/opt/compose/research') }}/docker-compose.yml", down]
+        removes: "{{ research_dir | default('/opt/compose/research') }}/docker-compose.yml"
+      changed_when: true
+    - name: Export the data directory from the stopped service
+      ansible.builtin.include_role:
+        name: research
+        tasks_from: export

@@ -274,6 +274,7 @@ MIGRATION_PROOF = {
     "object-store": "reference: the object_store protocol has no export/import_ yet",
     "orchestration": "reference: the orchestration protocol has no export/import_ yet",
     "projects": "adapter: PortableProjectStore (conformance.fakes.portable) — projects-slot object-tree",
+    "research": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "records": "adapter: PortableRecordsTarget (conformance.fakes.portable) — markdown-tree lane copy",
     "secrets": "reference: the secrets protocol has no export/import_ yet",
     "tts": "reference: the slot is provisional (no contract), so nothing can add export/import_",

@@ -535,6 +535,7 @@ PRODUCT_SECRET_NAMES = frozenset(
     {
         "VLLM_API_KEY",  # vLLM's server key, written by the vllm_server role
         "IMAGES_OPENAI_API_KEY",  # an Open WebUI setting the open_webui role reserves
+        "LDR_LLM_OPENAI_ENDPOINT_API_KEY",  # the model endpoint's key in Local Deep Research, set by the research role
     }
 )
 

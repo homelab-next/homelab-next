@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Sign in as the account, once: a session (the page's CSRF token and its cookie), then the sign-in
+# form. Leaves research_login_status (302 is a sign-in; 401 a wrong name or password; 429 a locked
+# account or the rate limit; 400 and 503 the product's own refusals) and research_session_cookie (the
+# signed-in session's cookie header). The password is read here and is on no command line and in no
+# log: every task that carries it logs nothing. A sign-in counts toward the product's limit
+# (research_login_rate_limit), so callers sign in once.
+- name: Get a session and its CSRF token
+  ansible.builtin.uri:
+    url: "http://{{ research_bind }}:{{ research_port | int }}/auth/csrf-token"
+    return_content: true
+    status_code: 200
+    timeout: "{{ research_health_timeout | int }}"
+  register: research_csrf
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Sign in
+  ansible.builtin.uri:
+    url: "http://{{ research_bind }}:{{ research_port | int }}/auth/login"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      csrf_token: "{{ research_csrf.json.csrf_token }}"
+      username: "{{ lookup('hnx_secret', research_username_ref) }}"
+      password: "{{ lookup('hnx_secret', research_passphrase_ref) }}"
+    headers:
+      Cookie: "{{ research_csrf.cookies_string }}"
+    follow_redirects: none
+    status_code: [302, 400, 401, 429, 503]
+    timeout: "{{ research_health_timeout | int }}"
+  register: research_login
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Keep the verdict and the signed-in session
+  ansible.builtin.set_fact:
+    research_login_status: "{{ research_login.status }}"
+    # a sign-in answers 302 and the module does not follow it, so the new session is in the Set-Cookie header
+    research_session_cookie: "{{ (research_login.set_cookie | default('') | regex_search('session=[^;, ]+')) or research_csrf.cookies_string }}"
+  no_log: true

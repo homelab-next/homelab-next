@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the container runs and is healthy, and the unauthenticated health path answers 200
+# {"status": "ok"}. That is all the frequent poll does: a sign-in per poll counts toward the
+# product's login limit (research_login_rate_limit, 5 per 15 minutes by default) and a wrong
+# password toward the account's lockout, so a poller would lock the jobs' account out. The proof
+# that the account signs in (the CSRF token, the form, a 302 and a session the product reports as
+# signed in as the account) is made at deploy time, by the account step of main, and on demand here
+# with research_health_signin=true (once, by an operator, never from a timer). Read-only: the
+# sign-in leaves nothing behind.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Every container of the spec is running and healthy
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: health
+      vars:
+        compose_app_name: research
+        compose_app_dir: "{{ research_app.compose_app_dir }}"
+        compose_app_spec: "{{ research_app.compose_app_spec }}"
+    - name: The health path answers
+      ansible.builtin.uri:
+        url: "http://{{ research_bind }}:{{ research_port | int }}/api/v1/health"
+        status_code: 200
+        return_content: true
+        timeout: "{{ research_health_timeout | int }}"
+      register: research_health
+      changed_when: false
+      check_mode: false
+    - name: It says it is running
+      ansible.builtin.assert:
+        that:
+          - research_health.json is mapping
+          - research_health.json.status | default('') == 'ok'
+        fail_msg: "research: the health path answered 200 but not {\"status\": \"ok\"}"
+    - name: The account signs in (on demand only, it counts toward the login limit)
+      when: research_health_signin | bool
+      block:
+        - name: Sign in as the account
+          ansible.builtin.include_tasks: session.yml
+        - name: The sign-in was accepted
+          ansible.builtin.assert:
+            that: research_login_status | int == 302
+            fail_msg: >-
+              research: the account's sign-in was refused (status {{ research_login_status }}): 401 is a
+              wrong name or password (the account's database was made with another password than
+              {{ research_passphrase_ref }}), 429 a locked account or the sign-in rate limit
+              ({{ research_login_rate_limit }}), 503 a database the product could not open
+        - name: The session is signed in
+          ansible.builtin.uri:
+            url: "http://{{ research_bind }}:{{ research_port | int }}/auth/check"
+            headers:
+              Cookie: "{{ research_session_cookie }}"
+            return_content: true
+            status_code: [200, 401]
+            timeout: "{{ research_health_timeout | int }}"
+          register: research_check
+          changed_when: false
+          check_mode: false
+          no_log: true
+        - name: The product reports the session as signed in
+          ansible.builtin.assert:
+            that:
+              - research_check.status | int == 200
+              - research_check.json.authenticated | default(false) | bool
+            fail_msg: "research: the sign-in was accepted but the session is not signed in (/auth/check answered {{ research_check.status }})"
+  tags: [health]

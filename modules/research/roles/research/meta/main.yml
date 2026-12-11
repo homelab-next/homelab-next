@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The research provider on Local Deep Research: one compose_app container, the lab's gateway as its model and the lab's metasearch service as its search, one account from secrets, sign-up closed, encrypted data on a directory the role owns."
+  license: Apache-2.0
+  min_ansible_version: "2.16"
+dependencies: []
