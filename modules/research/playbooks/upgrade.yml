@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Upgrade: validate and record a pinned image bump (research_target_image, tag and digest; the same
 # or a newer version, never an older one: the encrypted databases are migrated forward on first
-# start and cannot go back), export the data directory first, then converge with the new pin (set
-# research_image to the target in the overlay).
+# start and cannot go back), stop the container, export the data directory from the stopped service
+# (a consistent copy, the only way back), then converge with the new pin (set research_image to the
+# target in the overlay; the converge starts it again).
 #   ansible-playbook -i <inventory> modules/research/playbooks/upgrade.yml -e research_target_image=<ref>
 - name: Upgrade the research service
   hosts: mod_research_server
@@ -12,6 +13,11 @@
       ansible.builtin.include_role:
         name: research
         tasks_from: upgrade
+    - name: Stop the container so nothing writes the data directory during the export
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ research_dir | default('/opt/compose/research') }}/docker-compose.yml", stop]
+        removes: "{{ research_dir | default('/opt/compose/research') }}/docker-compose.yml"
+      changed_when: true
     - name: Export the data directory before the new image opens the databases
       ansible.builtin.include_role:
         name: research

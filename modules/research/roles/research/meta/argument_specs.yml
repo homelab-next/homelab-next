@@ -100,6 +100,14 @@ argument_specs:
         type: int
         default: 300
         description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_health_signin:
+        type: bool
+        default: false
+        description: Also sign in as the account in the health hook (once, on demand). Off for a poll - every sign-in counts toward the product's login limit and can lock the account out; the deploy-time proof is main's account step.
+      research_restore_force:
+        type: bool
+        default: false
+        description: Let a restore overwrite a data directory that already holds files (the live state); the current state is exported first. The container must be stopped either way.
   readiness:
     short_description: Fail unless the container engine is ready, the gateway and the search service accept connections and every credential resolves in its form.
     options:
@@ -199,6 +207,14 @@ argument_specs:
         type: int
         default: 300
         description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_health_signin:
+        type: bool
+        default: false
+        description: Also sign in as the account in the health hook (once, on demand). Off for a poll - every sign-in counts toward the product's login limit and can lock the account out; the deploy-time proof is main's account step.
+      research_restore_force:
+        type: bool
+        default: false
+        description: Let a restore overwrite a data directory that already holds files (the live state); the current state is exported first. The container must be stopped either way.
   health:
     short_description: Fail unless the container is healthy, the health path answers and the account signs in (a session the product reports as signed in).
     options:
@@ -298,6 +314,14 @@ argument_specs:
         type: int
         default: 300
         description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_health_signin:
+        type: bool
+        default: false
+        description: Also sign in as the account in the health hook (once, on demand). Off for a poll - every sign-in counts toward the product's login limit and can lock the account out; the deploy-time proof is main's account step.
+      research_restore_force:
+        type: bool
+        default: false
+        description: Let a restore overwrite a data directory that already holds files (the live state); the current state is exported first. The container must be stopped either way.
   backup:
     short_description: Write the backup manifest naming the data root (the guest's backup takes the files; export/ is the consistent copy).
     options:
@@ -397,6 +421,14 @@ argument_specs:
         type: int
         default: 300
         description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_health_signin:
+        type: bool
+        default: false
+        description: Also sign in as the account in the health hook (once, on demand). Off for a poll - every sign-in counts toward the product's login limit and can lock the account out; the deploy-time proof is main's account step.
+      research_restore_force:
+        type: bool
+        default: false
+        description: Let a restore overwrite a data directory that already holds files (the live state); the current state is exported first. The container must be stopped either way.
   export:
     short_description: Write the data directory as one archive under export/ (the exit copy of every account's encrypted database).
     options:
@@ -496,6 +528,14 @@ argument_specs:
         type: int
         default: 300
         description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_health_signin:
+        type: bool
+        default: false
+        description: Also sign in as the account in the health hook (once, on demand). Off for a poll - every sign-in counts toward the product's login limit and can lock the account out; the deploy-time proof is main's account step.
+      research_restore_force:
+        type: bool
+        default: false
+        description: Let a restore overwrite a data directory that already holds files (the live state); the current state is exported first. The container must be stopped either way.
   restore:
     short_description: Restore the data directory from the tree of a copy (the container stopped).
     options:
@@ -595,6 +635,14 @@ argument_specs:
         type: int
         default: 300
         description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_health_signin:
+        type: bool
+        default: false
+        description: Also sign in as the account in the health hook (once, on demand). Off for a poll - every sign-in counts toward the product's login limit and can lock the account out; the deploy-time proof is main's account step.
+      research_restore_force:
+        type: bool
+        default: false
+        description: Let a restore overwrite a data directory that already holds files (the live state); the current state is exported first. The container must be stopped either way.
       research_restore_source:
         type: path
         required: true
@@ -698,6 +746,14 @@ argument_specs:
         type: int
         default: 300
         description: Seconds the first start may take to answer its health path (it opens the migrated databases).
+      research_health_signin:
+        type: bool
+        default: false
+        description: Also sign in as the account in the health hook (once, on demand). Off for a poll - every sign-in counts toward the product's login limit and can lock the account out; the deploy-time proof is main's account step.
+      research_restore_force:
+        type: bool
+        default: false
+        description: Let a restore overwrite a data directory that already holds files (the live state); the current state is exported first. The container must be stopped either way.
       research_target_image:
         type: str
         required: true

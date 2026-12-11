@@ -21,7 +21,7 @@ counts:
   no-raw-endpoint-markers: 393
   rl009-floating-markers: 7
 digests:
-  product-names-allow: sha256:812824d52072646c1f5e3bcfbd671c9e5d22b8851de59f19a54c4a8a5fc49114
+  product-names-allow: sha256:1b657565e59fd552129d03a26e956e99f5a8d67da33450ac359d71291e4dde4f
   no-raw-endpoints-allow: sha256:0c6862c63cad46b4d67a338d909c5071f0aa4bb4fc55135d819b145f40106e89
   scripts-allow: sha256:96322bf0605854a48e91831c1b33dea03746cccdcd684266311348ad9d1bd6e9
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8

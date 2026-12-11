@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Restore the state directory (data/ with every account's encrypted database, the registry and the
 # session key, and the caches) from a directory holding the tree of a copy (an unpacked export, or CT/guest files copied as they
-# are); the settings are the site's variables and are not in it. Run with the container stopped: the
-# product opens the databases at start and keeps them open. The product's entrypoint fixes the
-# ownership of everything under the data directory at the next start.
+# are); the settings are the site's variables and are not in it. The container must be stopped: the
+# product opens the databases at start and keeps them open, so a copy over a running service
+# corrupts them; a running container is refused. A data directory that already holds files is the
+# live state: it is refused unless research_restore_force is true, and then the current state is
+# exported first (<data root>/export/research.tar.gz) so the way back exists. The product's
+# entrypoint fixes the ownership of everything under the data directory at the next start.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -15,6 +18,37 @@
       ansible.builtin.assert:
         that: research_restore_source is match(research_path_pattern)
         fail_msg: "research: research_restore_source must be an absolute, canonical directory (the tree of the copy)"
+    - name: Is the container running
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ research_app.compose_app_dir }}/docker-compose.yml", ps, --status, running, --format, json]
+        removes: "{{ research_app.compose_app_dir }}/docker-compose.yml"
+      register: research_restore_ps
+      changed_when: false
+      check_mode: false
+    - name: Refuse a restore over a running container
+      ansible.builtin.assert:
+        that: (research_restore_ps.stdout | default('') | trim | length) == 0
+        fail_msg: >-
+          research: the container is running; stop it first (docker compose -f
+          {{ research_app.compose_app_dir }}/docker-compose.yml stop): the product keeps its
+          databases open and a copy over them corrupts them
+    - name: Look for state already in the data directory
+      ansible.builtin.find:
+        paths: ["{{ research_app.compose_app_data_dir }}/data"]
+        file_type: file
+        recurse: true
+      register: research_restore_existing
+      check_mode: false
+    - name: Refuse to overwrite existing state unless it is forced
+      ansible.builtin.assert:
+        that: (research_restore_existing.matched | int == 0) or (research_restore_force | bool)
+        fail_msg: >-
+          research: the data directory already holds {{ research_restore_existing.matched }} files
+          (the live state); a restore overwrites it. Set research_restore_force=true to go on: the
+          current state is exported first
+    - name: Export the current state first
+      ansible.builtin.include_tasks: export.yml
+      when: research_restore_existing.matched | int > 0
     - name: Restore the data directory from the source
       ansible.builtin.include_role:
         name: compose_app

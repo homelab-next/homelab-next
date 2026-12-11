@@ -27,3 +27,14 @@ research_pinned_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127
 research_version_tag_pattern: '^[0-9]+(\.[0-9]+){1,3}\Z'
 # the container probes its own health path on its own loopback name
 research_container_probe_host: localhost
+# the product's other engines the research agent may be given as tools (default_settings.json of the
+# pinned release: search.engine.web.<name>.agent_enabled); each is switched off so searxng, the lab's
+# metasearch service, is the only engine. The egress policy (strict, see app.yml) refuses anything but
+# the primary engine as well; this keeps them out of the agent's tool list.
+research_other_engines: [pubmed, arxiv, github, wikipedia, wikinews, brave, google_pse, serpapi, wayback, tavily, mojeek, exa]
+# the ones the product also uses in its automatic engine choice
+research_auto_search_engines: [pubmed, arxiv, github, wikipedia, wikinews]
+research_engines_off_env: >-
+  {% set out = {} %}{% for e in research_other_engines %}{% set _ = out.update({'LDR_SEARCH_ENGINE_WEB_' ~ (e | upper) ~ '_AGENT_ENABLED': 'false'}) %}{% endfor %}{{ out }}
+research_auto_engines_off_env: >-
+  {% set out = {} %}{% for e in research_auto_search_engines %}{% set _ = out.update({'LDR_SEARCH_ENGINE_WEB_' ~ (e | upper) ~ '_USE_IN_AUTO_SEARCH': 'false'}) %}{% endfor %}{{ out }}

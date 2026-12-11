@@ -3,14 +3,38 @@
 # account: with sign-up open (research_allow_registrations true, the first run only) the role creates
 # it from the secrets and signs in as it. An account that is already there (a migrated data
 # directory, or an earlier run) signs in and nothing is written, so a second run changes nothing.
-# With sign-up closed a failed sign-in is not an error here: the health hook names it.
+# This is the deploy-time proof that the account signs in (the frequent health hook does not sign in:
+# every sign-in counts toward the product's login limit). The product answers a sign-in 302 (in),
+# 401 (no such account, or a wrong password: it is the same answer), 429 (locked, or over the
+# limit), 503 (a database it could not open) or 400 (a malformed request). Only a 401 means "no such
+# account", so only a 401 with sign-up open registers; any other refusal stops the run, naming it,
+# and creates nothing. A 401 with sign-up closed stops it too: the service would be up with no
+# account the jobs can use.
 - name: Sign in as the account
   ansible.builtin.include_tasks: session.yml
+
+- name: Refuse a sign-in refusal that is not "no such account" (nothing is created)
+  ansible.builtin.assert:
+    that: research_login_status | int in [302, 401]
+    fail_msg: >-
+      research: the sign-in was refused with status {{ research_login_status }} (429 a locked
+      account or the sign-in rate limit {{ research_login_rate_limit }}, 503 a database the product
+      could not open, 400 a malformed request), not with 401 (no such account): no account was
+      created; wait out the limit or read the product's log, then run again
+
+- name: Refuse a missing account when sign-up is closed
+  ansible.builtin.assert:
+    that: (research_login_status | int == 302) or (research_allow_registrations | bool)
+    fail_msg: >-
+      research: the account cannot sign in (status 401: it does not exist, or its database was made
+      with another password than {{ research_passphrase_ref }}) and sign-up is closed
+      (research_allow_registrations is false): nothing was created; set it true for the first run of
+      a fresh install
 
 - name: Create the account from the secrets (sign-up is open for this run)
   when:
     - research_allow_registrations | bool
-    - research_login_status | int != 302
+    - research_login_status | int == 401
   block:
     - name: Register
       ansible.builtin.uri:

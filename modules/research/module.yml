@@ -16,7 +16,7 @@ title: Web research on Local Deep Research
 description: Fills the research slot with Local Deep Research, one compose_app container whose model
   is the lab's gateway and whose search is the lab's metasearch service, one local account from
   secrets, sign-up closed, the sign-in rate limit set from a variable, the account's encrypted data
-  and the embedding-model cache on directories the role owns; its health hook signs in as the account.
+  and the embedding-model cache on directories the role owns; its health hook reads the container and the health path (it never signs in, as sign-ins count toward the login limit); the deploy-time account step does.
 owner: operator
 author: agent:claude
 status: draft
@@ -32,7 +32,7 @@ credentials:
   - secret: secret:research/username
     identity: key-id
     holder: provider
-    purpose: the account's sign-in name (1 to 64 of letters, digits and . _ -), the one the lab's jobs and the health hook sign in as; a site that holds it under another name sets research_username_ref
+    purpose: the account's sign-in name (1 to 64 of letters, digits and . _ -), the one the lab's jobs and the account step signs in as; a site that holds it under another name sets research_username_ref
   - secret: secret:research/password
     identity: password
     holder: provider

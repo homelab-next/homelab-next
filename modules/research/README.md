@@ -32,7 +32,10 @@ overlay.
   The product locks a setting that is set by environment (the web UI cannot change it): the model is
   the site's variable, not a UI choice.
 - **Search: the metasearch service, by registry id.** `research_search_id` names the web-search row
-  (capability `web-search`); its URL is the product's SearXNG instance URL.
+  (capability `web-search`); its URL is the product's SearXNG instance URL. It is also the product's
+  **selected** engine (`LDR_SEARCH_TOOL=searxng`) under a strict egress policy
+  (`LDR_POLICY_EGRESS_SCOPE=strict`: only the primary engine), with every other engine off as an
+  agent tool and in the automatic choice, so there is no fall-back to an open-internet engine.
 - **Nothing is an address.** Both URLs come from the registry (`lookup('hnx_registry', id, field='url')`),
   so moving the gateway or the search service is a registry change.
 
@@ -65,22 +68,33 @@ sign in once each.
 - **readiness**: the container engine is ready, the inputs are valid, the gateway and the search
   service accept connections, and the three secrets resolve in their forms (a missing reference is
   named, never a value).
-- **health** (read-only): the container is healthy; `/api/v1/health` answers `{"status": "ok"}`; and
-  **the account signs in**: the CSRF token (`/auth/csrf-token`), the form (`/auth/login`, a 302) and a
-  session the product reports as signed in (`/auth/check`). A refusal says which: 401 a wrong name or
-  password, 429 a locked account or the rate limit, 503 a database the product could not open.
+- **health** (read-only, safe to poll): the container is healthy and `/api/v1/health` (the product's
+  unauthenticated readiness path) answers `{"status": "ok"}`. It does **not** sign in: every sign-in
+  counts toward the product's login limit (`5 per 15 minutes` per address by default) and a wrong
+  password toward the account's lockout, so a poller would lock the jobs' account out. The sign-in
+  proof is made at deploy time by the role's account step (main fails if the account cannot sign in:
+  401 with sign-up closed, or any 429, 503 or 400), and on demand with `research_health_signin: true`
+  (once, by an operator, never from a timer): the CSRF token (`/auth/csrf-token`), the form
+  (`/auth/login`, a 302) and a session the product reports as signed in (`/auth/check`). A refusal
+  says which: 401 a wrong name or password, 429 a locked account or the rate limit, 503 a database
+  the product could not open.
 - **backup**: writes the backup manifest naming the data root.
 - **export**: the `state/` directory (the data and the caches) as one archive, `<data root>/export/research.tar.gz` (object-tree).
   The accounts' databases are encrypted, but the archive also holds the instance's session key, so the
   export directory is root's alone. It is taken while the service runs (crash-consistent); stop the
   container first for a copy that must not depend on recovery.
-- **restore**: copies a tree (`research_restore_source`, an unpacked export) back into `state/`; the container must be stopped, and the product's entrypoint fixes the ownership at the
-  next start.
+- **restore**: copies a tree (`research_restore_source`, an unpacked export) back into `state/`. It
+  **refuses a running container** (stop it first: the product keeps its databases open), and
+  **refuses a data directory that already holds files** unless `research_restore_force: true` (default
+  false), in which case the current state is exported first. The product's entrypoint fixes the
+  ownership at the next start.
 - **upgrade**: refuses a target that is not pinned by tag **and** digest, is another repository or is
   an **older** version (the product migrates the databases forward on first start; they cannot go
-  back), records the bump, exports the data directory, then the playbook converges on it.
-- **remove**: exports the data directory, then takes the container down. The data root and the
-  compose project stay for the operator.
+  back), records the bump, **stops the container**, exports the data directory from the stopped
+  service, then the playbook converges on the new pin (which starts it again).
+- **remove**: takes the container down **first**, then exports the data directory (so the last
+  archive is of a stopped service and consistent). The data root and the compose project stay for
+  the operator.
 
 ## Data
 

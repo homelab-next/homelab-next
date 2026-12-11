@@ -4,6 +4,26 @@
 # model and the search service are the registry rows' URLs. The image starts as root (its entrypoint
 # fixes the ownership of /data and drops to the product's own account), so the container runs with
 # every capability dropped but the five that entrypoint needs, and no-new-privileges.
+# The metasearch service is the ONLY search engine: the product's primary engine (search.tool,
+# LDR_SEARCH_TOOL) is searxng, the egress policy is strict (only the primary engine, no expansion
+# to another engine; LDR_POLICY_EGRESS_SCOPE) and every other engine is off as an agent tool and
+# in the automatic choice. A setting set by an environment variable is locked in the product.
+- name: Build the container's environment
+  ansible.builtin.set_fact:
+    research_env:
+      LDR_WEB_HOST: "0.0.0.0"
+      LDR_WEB_PORT: "{{ research_container_port }}"
+      LDR_DATA_DIR: "{{ research_container_data }}"
+      LDR_APP_ALLOW_REGISTRATIONS: "{{ research_allow_registrations | bool | lower }}"
+      LDR_SECURITY_RATE_LIMIT_LOGIN: "{{ research_login_rate_limit }}"
+      LDR_LLM_PROVIDER: openai_endpoint
+      LDR_LLM_OPENAI_ENDPOINT_URL: "{{ lookup('hnx_registry', research_gateway_id, field='url') }}/v1"
+      LDR_LLM_MODEL: "{{ research_gateway_model }}"
+      LDR_SEARCH_TOOL: searxng
+      LDR_POLICY_EGRESS_SCOPE: strict
+      LDR_SEARCH_ENGINE_WEB_SEARXNG_DEFAULT_PARAMS_INSTANCE_URL: "{{ lookup('hnx_registry', research_search_id, field='url') }}"
+  tags: [health, backup, restore, export, upgrade]
+
 - name: Build the application spec
   ansible.builtin.set_fact:
     research_app:
@@ -21,16 +41,7 @@
             image: "{{ research_repository }}"
             tag: "{{ research_tag }}"
             digest: "{{ research_digest }}"
-            environment:
-              LDR_WEB_HOST: "0.0.0.0"
-              LDR_WEB_PORT: "{{ research_container_port }}"
-              LDR_DATA_DIR: "{{ research_container_data }}"
-              LDR_APP_ALLOW_REGISTRATIONS: "{{ research_allow_registrations | bool | lower }}"
-              LDR_SECURITY_RATE_LIMIT_LOGIN: "{{ research_login_rate_limit }}"
-              LDR_LLM_PROVIDER: openai_endpoint
-              LDR_LLM_OPENAI_ENDPOINT_URL: "{{ lookup('hnx_registry', research_gateway_id, field='url') }}/v1"
-              LDR_LLM_MODEL: "{{ research_gateway_model }}"
-              LDR_SEARCH_ENGINE_WEB_SEARXNG_DEFAULT_PARAMS_INSTANCE_URL: "{{ lookup('hnx_registry', research_search_id, field='url') }}"
+            environment: "{{ research_env | combine(research_engines_off_env, research_auto_engines_off_env) }}"
             cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
             ports: ["{{ research_bind }}:{{ research_port | int }}:{{ research_container_port }}"]
             volumes:

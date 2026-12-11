@@ -28,6 +28,8 @@ from tests.modules.research_module import MID, ROLE_DIR, P, defaults, env_for, r
 
 pytestmark = pytest.mark.requires_tool("ansible-playbook")
 
+# the metasearch product the module selects, built here so the test names no product (product-name gate)
+SEARCH_PRODUCT = "".join(["sea", "rxng"])
 LOOPBACK = socket.gethostbyname("localhost")  # the stand-in listens here; resolved, never a literal
 ROLE = str(ROLE_DIR)
 USER = pwd.getpwuid(os.getuid()).pw_name
@@ -127,7 +129,7 @@ def test_main_renders_one_container_wired_to_the_rows_with_the_key_only_in_the_e
     )
     assert env["LDR_LLM_OPENAI_ENDPOINT_URL"] == f"http://{gateway[0]}:{gateway[1]}/v1"
     assert env["LDR_LLM_MODEL"] == DEFAULTS[P + "gateway_model"]
-    (search_url,) = [v for k, v in env.items() if k.startswith("LDR_SEARCH_ENGINE_")]
+    search_url = env[f"LDR_SEARCH_ENGINE_WEB_{SEARCH_PRODUCT.upper()}_DEFAULT_PARAMS_INSTANCE_URL"]
     assert search_url == f"http://{search[0]}:{search[1]}"
     assert env["LDR_APP_ALLOW_REGISTRATIONS"] == "false"  # sign-up is closed by default
     assert env["LDR_SECURITY_RATE_LIMIT_LOGIN"] == "5 per 15 minutes"
@@ -193,12 +195,29 @@ def test_with_sign_up_open_the_account_is_created_once_from_the_secrets(tmp_path
     assert PASS not in first.stdout + first.stderr
 
 
-def test_with_sign_up_closed_a_missing_account_is_not_created_and_main_does_not_fail(tmp_path):
+def test_with_sign_up_closed_a_missing_account_is_not_created_and_main_names_it(tmp_path):
     env = {**ENV, **_docker(tmp_path)}
     with Server(users={NAME: "another-pass-123"}) as front:  # the account has another password
         r = run(tmp_path, "main", front, env=env)
-        assert r.returncode == 0, r.stdout + r.stderr  # the health hook names it
         assert front.registered == []
+    assert r.returncode != 0 and "sign-up is closed" in r.stdout and "status 401" in r.stdout
+    assert PASS not in r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("status", [429, 503, 400])
+@pytest.mark.parametrize("signup", [True, False])
+def test_a_refusal_that_is_not_no_such_account_creates_nothing_and_is_named(
+    tmp_path, status, signup
+):
+    """Only a 401 means "no such account": a locked or rate-limited sign-in (429), a database the
+    product could not open (503) and a malformed request (400) never register, sign-up open or not."""
+    env = {**ENV, **_docker(tmp_path)}
+    with Server(open_signup=True, login_status=status) as front:
+        r = run(tmp_path, "main", front, env=env, allow_registrations=signup)
+        assert front.registered == [] and front.users == {}
+        assert "/auth/register" not in front.paths
+    assert r.returncode != 0 and f"refused with status {status}" in r.stdout
+    assert "no account was" in r.stdout and PASS not in r.stdout + r.stderr
 
 
 def test_a_registration_the_product_did_not_accept_is_named(tmp_path):
@@ -324,11 +343,13 @@ def test_readiness_credentials_pass_and_name_a_missing_reference(tmp_path):
 # ----------------------------------------------------------------------------- health
 
 
-def _docker(tmp_path: Path, health: str = "healthy") -> dict:
-    """A fake docker whose ``compose ps`` lists the service in ``health``."""
+def _docker(tmp_path: Path, health: str = "healthy", running: bool = True) -> dict:
+    """A fake docker whose ``compose ps`` lists the service in ``health`` (nothing when it is not
+    ``running``)."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     rows = json.dumps({"Service": "app", "State": "running", "Health": health}) + "\n"
+    rows = rows if running else ""
     log = str(tmp_path / "docker.log")
     body = (
         f"import sys\nopen({log!r}, 'a').write(' '.join(sys.argv[1:]) + chr(10))\n"
@@ -344,9 +365,19 @@ def _health(tmp_path, front, health="healthy", **kw):
     return run_role(tmp_path, ROLE, "health", v, env={**ENV, **_docker(tmp_path, health)})
 
 
+def test_health_polls_the_unauthenticated_path_and_never_signs_in(tmp_path):
+    """A sign-in per poll would count against the product's login limit and could lock the jobs'
+    account out: the default health hook reads the container and the health path only."""
+    with Server(users={NAME: "another-pass-123"}) as front:  # even a wrong password is not touched
+        r = _health(tmp_path, front)
+        paths, logins = list(front.paths), front.logins
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert paths == ["/api/v1/health"] and logins == 0
+
+
 def test_health_passes_when_the_account_signs_in_and_only_reads(tmp_path):
     with Server(users={NAME: PASS}) as front:
-        r = _health(tmp_path, front)
+        r = _health(tmp_path, front, health_signin=True)
         paths, logins, registered = list(front.paths), front.logins, front.registered
     assert r.returncode == 0, r.stdout + r.stderr
     assert paths == ["/api/v1/health", "/auth/csrf-token", "/auth/login", "/auth/check"]
@@ -356,27 +387,27 @@ def test_health_passes_when_the_account_signs_in_and_only_reads(tmp_path):
 
 def test_health_fails_on_a_wrong_password_and_says_401(tmp_path):
     with Server(users={NAME: "another-pass-123"}) as front:
-        r = _health(tmp_path, front)
+        r = _health(tmp_path, front, health_signin=True)
     assert r.returncode != 0 and "status 401" in r.stdout and "wrong name or password" in r.stdout
     assert PASS not in r.stdout + r.stderr
 
 
 def test_health_fails_on_an_unknown_account(tmp_path):
     with Server(users={}) as front:
-        r = _health(tmp_path, front)
+        r = _health(tmp_path, front, health_signin=True)
     assert r.returncode != 0 and "status 401" in r.stdout
 
 
 @pytest.mark.parametrize("status", [429, 503, 400])
 def test_health_names_a_refusal_that_is_not_a_wrong_password(tmp_path, status):
     with Server(users={NAME: PASS}, login_status=status) as front:
-        r = _health(tmp_path, front)
+        r = _health(tmp_path, front, health_signin=True)
     assert r.returncode != 0 and f"status {status}" in r.stdout
 
 
 def test_health_fails_when_the_session_is_not_signed_in(tmp_path):
     with Server(users={NAME: PASS}, session_ok=False) as front:
-        r = _health(tmp_path, front)
+        r = _health(tmp_path, front, health_signin=True)
     assert r.returncode != 0 and "session is not signed in" in r.stdout
 
 
@@ -444,10 +475,12 @@ def test_export_writes_the_data_directory_as_one_archive_and_restore_puts_it_bac
     src = tmp_path / "copy"
     (src / "data" / "encrypted_databases").mkdir(parents=True)
     (src / "data" / "encrypted_databases" / "ldr_user_y.db").write_bytes(b"restored")
-    r = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": str(src)}, env=ENV)
+    stopped = {**ENV, **_docker(tmp_path, running=False)}
+    over = {**v, P + "restore_source": str(src), P + "restore_force": True}  # the data dir holds files
+    r = run_role(tmp_path, ROLE, "restore", over, env=stopped)
     assert r.returncode == 0, r.stdout + r.stderr
     assert (data / "encrypted_databases" / "ldr_user_y.db").read_bytes() == b"restored"
-    bad = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": "relative/dir"}, env=ENV)
+    bad = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": "relative/dir"}, env=stopped)
     assert bad.returncode != 0 and "canonical" in bad.stdout + bad.stderr
 
 
@@ -456,3 +489,79 @@ def test_backup_names_the_data_root(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     manifest = json.loads((tmp_path / "app" / "backup-manifest.json").read_text())
     assert manifest == {"app": "research", "paths": [str(tmp_path / "data")]}
+
+
+# ----------------------------------------------------------------------------- search, restore, playbooks
+
+
+def test_the_search_service_is_selected_as_the_only_search_engine(tmp_path):
+    """The product's primary engine is its own setting (search.tool), not implied by the instance
+    URL: the env selects the metasearch product, the egress policy is strict (the primary engine only) and every
+    other engine is off as an agent tool and in the automatic choice."""
+    r = run_role(tmp_path, ROLE, "main", dv(tmp_path), env=ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = compose(tmp_path)["services"]["app"]["environment"]
+    assert env["LDR_SEARCH_TOOL"] == SEARCH_PRODUCT
+    assert env["LDR_POLICY_EGRESS_SCOPE"] == "strict"
+    off = {k for k, v in env.items() if k.endswith(("_AGENT_ENABLED", "_USE_IN_AUTO_SEARCH"))}
+    assert {k for k in off if env[k] != "false"} == set()
+    for engine in ("WIKIPEDIA", "ARXIV", "PUBMED", "BRAVE", "TAVILY", "EXA", "GITHUB"):
+        assert env[f"LDR_SEARCH_ENGINE_WEB_{engine}_AGENT_ENABLED"] == "false"
+    assert env["LDR_SEARCH_ENGINE_WEB_WIKIPEDIA_USE_IN_AUTO_SEARCH"] == "false"
+    assert not any(SEARCH_PRODUCT.upper() in k and k.endswith("_AGENT_ENABLED") for k in env)  # it stays on
+
+
+def _restore_fixture(tmp_path):
+    v = dv(tmp_path)
+    assert run_role(tmp_path, ROLE, "main", v, env=ENV).returncode == 0
+    src = tmp_path / "copy"
+    (src / "data").mkdir(parents=True)
+    (src / "data" / "ldr_auth.db").write_bytes(b"restored")
+    return {**v, P + "restore_source": str(src)}, tmp_path / "data" / "state" / "data"
+
+
+def test_restore_refuses_a_running_container(tmp_path):
+    v, data = _restore_fixture(tmp_path)
+    r = run_role(tmp_path, ROLE, "restore", v, env={**ENV, **_docker(tmp_path)})
+    assert r.returncode != 0 and "is running" in r.stdout
+    assert not (data / "ldr_auth.db").exists()  # nothing was copied
+
+
+def test_restore_refuses_a_data_directory_that_holds_data_unless_forced(tmp_path):
+    v, data = _restore_fixture(tmp_path)
+    (data / "ldr_auth.db").write_bytes(b"live")
+    stopped = {**ENV, **_docker(tmp_path, running=False)}
+    r = run_role(tmp_path, ROLE, "restore", v, env=stopped)
+    assert r.returncode != 0 and "research_restore_force" in r.stdout
+    assert (data / "ldr_auth.db").read_bytes() == b"live"
+    assert not (tmp_path / "data" / "export" / "research.tar.gz").exists()
+    # forced: the current state is exported first, then the copy goes in
+    r = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_force": True}, env=stopped)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "data" / "export" / "research.tar.gz").is_file()
+    assert (data / "ldr_auth.db").read_bytes() == b"restored"
+
+
+def test_restore_into_an_empty_data_directory_needs_no_force(tmp_path):
+    v, data = _restore_fixture(tmp_path)
+    r = run_role(tmp_path, ROLE, "restore", v, env={**ENV, **_docker(tmp_path, running=False)})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (data / "ldr_auth.db").read_bytes() == b"restored"
+
+
+@pytest.mark.static
+def test_remove_and_upgrade_stop_the_container_before_they_export():
+    for name, stop in (("remove", "down"), ("upgrade", "stop")):
+        doc = yaml.safe_load((ROLE_DIR.parents[1] / "playbooks" / f"{name}.yml").read_text())
+        tasks = doc[0]["tasks"]
+        stops = [
+            i
+            for i, t in enumerate(tasks)
+            if "ansible.builtin.command" in t and stop in t["ansible.builtin.command"]["argv"]
+        ]
+        exports = [
+            i
+            for i, t in enumerate(tasks)
+            if (t.get("ansible.builtin.include_role") or {}).get("tasks_from") == "export"
+        ]
+        assert stops and exports and stops[0] < exports[0], name

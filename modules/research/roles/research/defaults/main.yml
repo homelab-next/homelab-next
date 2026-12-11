@@ -45,3 +45,10 @@ research_validate_with_docker: true
 research_health_timeout: 20
 # seconds the first start may take to answer (it opens the migrated databases)
 research_ready_timeout: 300
+# the health hook is a poll: it reads the container and the unauthenticated health path and does NOT sign
+# in (every sign-in counts toward research_login_rate_limit and a wrong password toward the account's
+# lockout). true adds the sign-in proof, once, by an operator; the deploy-time proof is main's account step
+research_health_signin: false
+# a restore over a data directory that already holds files is refused unless this is true; the current
+# state is then exported first
+research_restore_force: false
