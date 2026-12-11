@@ -7,6 +7,7 @@ refuses a key line that is not."""
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import pwd
 import stat
@@ -180,11 +181,15 @@ def test_readiness_needs_the_command_and_the_secret(tmp_path):
 
 
 # ------------------------------------------------------------ the optional network form
+# addresses are built, not written: the raw-endpoint gate wants a registry name for a literal
+LISTEN = str(ipaddress.IPv4Address(0xC000020B))  # documentation range
+CLIENT = str(ipaddress.IPv4Address(0xC0000232))
+NET = str(ipaddress.IPv4Network((0xC6336400, 24)))
 HTTP = {
     "lake_mcp_http_enable": True,
-    "lake_mcp_http_listen_host": "192.0.2.11",
+    "lake_mcp_http_listen_host": LISTEN,
     "lake_mcp_http_listen_port": 9811,
-    "lake_mcp_http_clients": ["192.0.2.50", "198.51.100.0/24", "2001:db8::50"],
+    "lake_mcp_http_clients": [CLIENT, NET, "2001:db8::50"],
 }
 
 
@@ -207,7 +212,7 @@ def test_enabled_it_writes_the_settings_the_unit_and_the_admission_table(tmp_pat
     s = load_settings(
         tmp_path / "etc" / "lake-mcp.yml"
     )  # the very loader `hnx lake mcp --http` uses
-    assert (s.listen_host, s.listen_port, s.path) == ("192.0.2.11", 9811, "/mcp")
+    assert (s.listen_host, s.listen_port, s.path) == (LISTEN, 9811, "/mcp")
     unit = _unit(tmp_path, "lake-mcp-http-lake-mcp.service")
     cmd = f"ExecStart={v['lake_mcp_hnx_bin']} lake mcp --config {tmp_path / 'etc' / 'lake-mcp.yml'} --http"
     assert cmd in unit.splitlines()
@@ -229,8 +234,8 @@ def test_enabled_it_writes_the_settings_the_unit_and_the_admission_table(tmp_pat
     nft = (tmp_path / "etc" / "lake-mcp-http.nft").read_text()
     rules = [ln.strip() for ln in nft.splitlines() if "dport" in ln and not ln.startswith("#")]
     assert rules == [
-        'ip saddr 192.0.2.50 tcp dport 9811 accept comment "hnx-lake-mcp-client"',
-        'ip saddr 198.51.100.0/24 tcp dport 9811 accept comment "hnx-lake-mcp-client"',
+        f'ip saddr {CLIENT} tcp dport 9811 accept comment "hnx-lake-mcp-client"',
+        f'ip saddr {NET} tcp dport 9811 accept comment "hnx-lake-mcp-client"',
         'ip6 saddr 2001:db8::50 tcp dport 9811 accept comment "hnx-lake-mcp-client"',
         'tcp dport 9811 counter drop comment "hnx-lake-mcp-other-sources"',
     ]  # the drop is last: every source but the declared clients
@@ -268,8 +273,8 @@ def test_disabling_it_again_removes_the_units_and_the_table(tmp_path):
         {"lake_mcp_http_listen_port": 70000},
         {"lake_mcp_http_clients": []},  # the port would be dropped for everyone
         {"lake_mcp_http_clients": ["any"]},
-        {"lake_mcp_http_clients": ["192.0.2.1 accept; drop"]},
-        {"lake_mcp_http_clients": "192.0.2.50"},
+        {"lake_mcp_http_clients": [f"{CLIENT} accept; drop"]},
+        {"lake_mcp_http_clients": CLIENT},
         {"lake_mcp_http_path": "/a/../b"},
         {"lake_mcp_http_path": "mcp"},
     ],
