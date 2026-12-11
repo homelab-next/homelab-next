@@ -330,6 +330,12 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "settings'; --check reads the site list and the table)",
         lambda a: importlib.import_module("homelabnext.clients_mcp").main(a),
     ),
+    "dns": (
+        "mcp (the read-only DNS-resolver statistics MCP server over streamable HTTP: "
+        "technitium_query_stats, list_nodes; the nodes' addresses and token files are the "
+        "settings'; --check reads one LastHour window per node)",
+        lambda a: importlib.import_module("homelabnext.dns_mcp").main(a),
+    ),
     "logbursts": (
         "cluster a log's error lines in time into bursts, collapse them to distinct message shapes "
         "and say ONGOING (exit 1) or RECOVERED (exit 0); --benign takes a reviewed list",
