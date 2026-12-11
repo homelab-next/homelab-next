@@ -392,6 +392,19 @@ def _n(**kw):
         ({"nodes": []}, "nodes is required"),
         ({"nodes": "alpha"}, "nodes is a list"),
         ({"nodes": [_n(url=f"http://{HOST}:5380")]}, "https"),
+        (
+            {"nodes": [_n(url=f"http://{NAME}:5380", allow_plain_http=True)]},
+            "private address",
+        ),
+        (
+            {
+                "nodes": [
+                    _n(url=f"http://{HOST}:5380", allow_plain_http=True, server_name="a.example")
+                ]
+            },
+            "private address",
+        ),
+        ({"nodes": [_n(url=f"http://{HOST}:5380", allow_plain_http="yes")]}, "true or false"),
         ({"nodes": [_n(url=f"https://u:p@{HOST}")]}, "https"),
         ({"nodes": [_n(url=f"https://{HOST}/x")]}, "https"),
         ({"nodes": [_n(url=f"https://{HOST}:99999")]}, "bad port"),
@@ -444,3 +457,23 @@ def test_help_usage_and_check_exit_codes(tmp_path, cert, resolver, capsys):
     (tmp_path / "alpha.token").chmod(0o644)
     assert dns_mcp.main(["mcp", "--config", str(s), "--check"]) == 2
     assert TOK_A not in capsys.readouterr().err
+
+
+def test_plain_http_is_an_opt_in_for_a_private_literal_and_still_sends_the_token_in_a_header(
+    tmp_path,
+):
+    FakeTechnitium.seen, FakeTechnitium.doc = [], OK_DOC
+    FakeTechnitium.status, FakeTechnitium.pad = 200, 0
+    srv = HTTPServer((LOOP, 0), FakeTechnitium)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        n = {"name": "alpha", "url": f"http://{LOOP}:{srv.server_address[1]}",
+             "token_file": token_file(tmp_path, TOK_A, "p.token"), "allow_plain_http": True}  # fmt: skip
+        s = load_settings(write(tmp_path, nodes=[n]))
+        assert s.nodes[0].allow_plain_http and s.nodes[0].url.startswith("http://")
+        err, out = call(DnsStats(s, now=lambda: NOW), "technitium_query_stats", {"node": "alpha"})
+        assert not err and out["node"] == "alpha"
+        assert FakeTechnitium.seen[0][2] == {"type": ["LastHour"]}
+    finally:
+        srv.shutdown()
+        srv.server_close()

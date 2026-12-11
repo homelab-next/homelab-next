@@ -33,7 +33,8 @@ Why it cannot write or reach anything else:
   a browser (``Origin``), as every read-only server of this package does (``hnx metrics mcp``).
 
 Settings (YAML, :func:`load_settings`): ``nodes`` (a list of ``{name, url, token_file, ca_file?,
-server_name?}``; ``url`` is ``https://host[:port]``), ``listen_host``, ``listen_port``, ``path``
+server_name?, allow_plain_http?}``; ``url`` is ``https://host[:port]``, or ``http://`` on a literal
+private address with ``allow_plain_http: true``), ``listen_host``, ``listen_port``, ``path``
 (default ``/mcp``), ``timeout_s`` (default 20), ``max_window_hours`` (default 168), ``max_list``
 (entries kept per top list, default 25), ``max_points`` (chart points kept, default 400),
 ``max_bytes`` (largest answer read, default 4 MiB).
@@ -105,6 +106,7 @@ class Node:
     token_file: str
     ca_file: str | None = None
     server_name: str | None = None
+    allow_plain_http: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,9 +128,11 @@ _LIMITS = {"timeout_s": (1, 120), "max_window_hours": (1, 744), "max_list": (1, 
 
 def _node(path: str | Path, raw: Any, seen: set[str]) -> Node:
     if not isinstance(raw, Mapping) or set(raw) - {
-        "name", "url", "token_file", "ca_file", "server_name",
+        "name", "url", "token_file", "ca_file", "server_name", "allow_plain_http",
     } or not {"name", "url", "token_file"} <= set(raw):  # fmt: skip
-        raise SettingsError(f"{path}: a node is {{name, url, token_file, ca_file?, server_name?}}")
+        raise SettingsError(
+            f"{path}: a node is {{name, url, token_file, ca_file?, server_name?, allow_plain_http?}}"
+        )
     name = raw["name"]
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise SettingsError(f"{path}: a node name is 1-32 characters of a-z, 0-9 and '-'")
@@ -142,9 +146,12 @@ def _node(path: str | Path, raw: Any, seen: set[str]) -> Node:
             parts.port  # noqa: B018  (raises on a bad port)
     except ValueError:
         raise SettingsError(f"{path}: node {name}: url has a bad port") from None
+    plain = raw.get("allow_plain_http", False)
+    if not isinstance(plain, bool):
+        raise SettingsError(f"{path}: node {name}: allow_plain_http is true or false")
     if (
         parts is None
-        or parts.scheme != "https"
+        or parts.scheme not in ("https", "http")
         or not parts.hostname
         or parts.path not in ("", "/")
         or parts.query
@@ -153,13 +160,25 @@ def _node(path: str | Path, raw: Any, seen: set[str]) -> Node:
         or parts.password
     ):
         raise SettingsError(f"{path}: node {name}: url is https://host[:port], no path or login")
+    if parts.scheme == "http":
+        # a LAN-only opt-in for a resolver whose web service has no TLS: a literal private address
+        # only (never a name, which DNS could point elsewhere), and no TLS settings to ignore
+        try:
+            private = ipaddress.ip_address(parts.hostname).is_private
+        except ValueError:
+            private = False
+        if not plain or not private or raw.get("ca_file") or raw.get("server_name"):
+            raise SettingsError(
+                f"{path}: node {name}: url is https://host[:port]; plain http needs "
+                "allow_plain_http: true, a literal private address and no ca_file or server_name"
+            )
     for key in ("token_file", "ca_file", "server_name"):
         if raw.get(key) is not None and not (isinstance(raw[key], str) and raw[key]):
             raise SettingsError(f"{path}: node {name}: {key} is a non-empty string")
     if raw.get("server_name") and not _HOSTNAME.fullmatch(raw["server_name"]):
         raise SettingsError(f"{path}: node {name}: server_name is a host name")
-    return Node(name, f"https://{parts.netloc}", raw["token_file"], raw.get("ca_file"),
-                raw.get("server_name"))  # fmt: skip
+    return Node(name, f"{parts.scheme}://{parts.netloc}", raw["token_file"], raw.get("ca_file"),
+                raw.get("server_name"), parts.scheme == "http")  # fmt: skip
 
 
 def load_settings(path: str | Path) -> Settings:
@@ -204,6 +223,9 @@ def _token(path: str) -> str:
 
 
 def _opener(node: Node) -> urllib.request.OpenerDirector:
+    if node.allow_plain_http and node.url.startswith("http://"):
+        # the opt-in plain form (settings refuse it unless the address is a private literal)
+        return urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
     ctx = ssl.create_default_context(cafile=node.ca_file)
     if node.ca_file:
         # a self-signed certificate as the anchor has no CA flag: Python's strict check refuses it;

@@ -232,12 +232,15 @@ servers only cannot start one over SSH.
   request is made.
 * `list_nodes()`: the configured names only.
 
-The settings (YAML) hold `nodes` (`{name, url, token_file, ca_file?, server_name?}`: `name` is
-`a-z0-9-`, up to 32 characters; `url` is `https://host[:port]` and nothing else, plain `http` is
-refused), `listen_host`, `listen_port`, `path`, `timeout_s`, `max_window_hours`, `max_list`,
+The settings (YAML) hold `nodes` (`{name, url, token_file, ca_file?, server_name?,
+allow_plain_http?}`: `name` is `a-z0-9-`, up to 32 characters; `url` is `https://host[:port]`;
+plain `http://<address>[:port]` only with `allow_plain_http: true` on a literal private address and
+no `ca_file` or `server_name`, a LAN-only opt-in for a resolver whose web service has no TLS, where
+the token crosses the LAN in clear), `listen_host`, `listen_port`, `path`, `timeout_s`, `max_window_hours`, `max_list`,
 `max_points` and `max_bytes`. A tool call picks a node name, a window and a type; never a URL, a
 path or a token. Each token is read once at start from an owner-only file (mode `0600`) and is
-never printed: Technitium takes it as a query parameter, so no error ever carries the URL. No
+never printed: it is sent in an `Authorization: Bearer` header, never in the URL, and no error
+carries the URL. No
 redirect is followed and no proxy is used; TLS is verified (system roots, or `ca_file` plus
 `server_name`). Technitium answers HTTP 200 for a refused token, so only JSON `status: ok` is
 success. Give each token to a dedicated user whose only permission is *Dashboard: view*.
