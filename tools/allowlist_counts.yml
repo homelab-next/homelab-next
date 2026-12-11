@@ -7,7 +7,7 @@
 # digests: the sha256 of each entry list's sorted entries, so an entry edited in place (a glob
 # widened, a path swapped) changes this file too; `make allowlist-counts` records it.
 counts:
-  product-names-allow: 114
+  product-names-allow: 113
   no-raw-endpoints-allow: 77
   scripts-allow: 32
   caddy-lint-allow: 4
@@ -21,7 +21,7 @@ counts:
   no-raw-endpoint-markers: 393
   rl009-floating-markers: 7
 digests:
-  product-names-allow: sha256:1b657565e59fd552129d03a26e956e99f5a8d67da33450ac359d71291e4dde4f
+  product-names-allow: sha256:d5803908ef6891b81c2f49a621fd0bf6e1d5759c7aa3d3f38316d7338372a93e
   no-raw-endpoints-allow: sha256:0c6862c63cad46b4d67a338d909c5071f0aa4bb4fc55135d819b145f40106e89
   scripts-allow: sha256:96322bf0605854a48e91831c1b33dea03746cccdcd684266311348ad9d1bd6e9
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8

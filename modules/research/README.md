@@ -33,7 +33,7 @@ overlay.
   the site's variable, not a UI choice.
 - **Search: the metasearch service, by registry id.** `research_search_id` names the web-search row
   (capability `web-search`); its URL is the product's SearXNG instance URL. It is also the product's
-  **selected** engine (`LDR_SEARCH_TOOL=searxng`) under a strict egress policy
+  **selected** engine (`LDR_SEARCH_TOOL`, the search row's `impl`, which must be the product's own engine key: `searxng` for the metasearch module) under a strict egress policy
   (`LDR_POLICY_EGRESS_SCOPE=strict`: only the primary engine), with every other engine off as an
   agent tool and in the automatic choice, so there is no fall-back to an open-internet engine.
 - **Nothing is an address.** Both URLs come from the registry (`lookup('hnx_registry', id, field='url')`),

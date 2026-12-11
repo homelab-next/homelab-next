@@ -28,8 +28,8 @@ from tests.modules.research_module import MID, ROLE_DIR, P, defaults, env_for, r
 
 pytestmark = pytest.mark.requires_tool("ansible-playbook")
 
-# the metasearch product the module selects, built here so the test names no product (product-name gate)
-SEARCH_PRODUCT = "".join(["sea", "rxng"])
+# the search row's impl in REGISTRY: the engine key the module selects and fills
+SEARCH_ENGINE = "metasearch"
 LOOPBACK = socket.gethostbyname("localhost")  # the stand-in listens here; resolved, never a literal
 ROLE = str(ROLE_DIR)
 USER = pwd.getpwuid(os.getuid()).pw_name
@@ -129,7 +129,8 @@ def test_main_renders_one_container_wired_to_the_rows_with_the_key_only_in_the_e
     )
     assert env["LDR_LLM_OPENAI_ENDPOINT_URL"] == f"http://{gateway[0]}:{gateway[1]}/v1"
     assert env["LDR_LLM_MODEL"] == DEFAULTS[P + "gateway_model"]
-    search_url = env[f"LDR_SEARCH_ENGINE_WEB_{SEARCH_PRODUCT.upper()}_DEFAULT_PARAMS_INSTANCE_URL"]
+    instance_key = f"LDR_SEARCH_ENGINE_WEB_{SEARCH_ENGINE.upper()}_DEFAULT_PARAMS_INSTANCE_URL"
+    search_url = env[instance_key]
     assert search_url == f"http://{search[0]}:{search[1]}"
     assert env["LDR_APP_ALLOW_REGISTRATIONS"] == "false"  # sign-up is closed by default
     assert env["LDR_SECURITY_RATE_LIMIT_LOGIN"] == "5 per 15 minutes"
@@ -476,11 +477,13 @@ def test_export_writes_the_data_directory_as_one_archive_and_restore_puts_it_bac
     (src / "data" / "encrypted_databases").mkdir(parents=True)
     (src / "data" / "encrypted_databases" / "ldr_user_y.db").write_bytes(b"restored")
     stopped = {**ENV, **_docker(tmp_path, running=False)}
-    over = {**v, P + "restore_source": str(src), P + "restore_force": True}  # the data dir holds files
+    # the data directory holds files, so the restore is forced
+    over = {**v, P + "restore_source": str(src), P + "restore_force": True}
     r = run_role(tmp_path, ROLE, "restore", over, env=stopped)
     assert r.returncode == 0, r.stdout + r.stderr
     assert (data / "encrypted_databases" / "ldr_user_y.db").read_bytes() == b"restored"
-    bad = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": "relative/dir"}, env=stopped)
+    relative = {**v, P + "restore_source": "relative/dir"}
+    bad = run_role(tmp_path, ROLE, "restore", relative, env=stopped)
     assert bad.returncode != 0 and "canonical" in bad.stdout + bad.stderr
 
 
@@ -496,19 +499,20 @@ def test_backup_names_the_data_root(tmp_path):
 
 def test_the_search_service_is_selected_as_the_only_search_engine(tmp_path):
     """The product's primary engine is its own setting (search.tool), not implied by the instance
-    URL: the env selects the metasearch product, the egress policy is strict (the primary engine only) and every
+    URL: the env selects the search row's engine (its impl), the egress policy is strict (the primary engine only) and every
     other engine is off as an agent tool and in the automatic choice."""
     r = run_role(tmp_path, ROLE, "main", dv(tmp_path), env=ENV)
     assert r.returncode == 0, r.stdout + r.stderr
     env = compose(tmp_path)["services"]["app"]["environment"]
-    assert env["LDR_SEARCH_TOOL"] == SEARCH_PRODUCT
+    assert env["LDR_SEARCH_TOOL"] == SEARCH_ENGINE
     assert env["LDR_POLICY_EGRESS_SCOPE"] == "strict"
     off = {k for k, v in env.items() if k.endswith(("_AGENT_ENABLED", "_USE_IN_AUTO_SEARCH"))}
     assert {k for k in off if env[k] != "false"} == set()
     for engine in ("WIKIPEDIA", "ARXIV", "PUBMED", "BRAVE", "TAVILY", "EXA", "GITHUB"):
         assert env[f"LDR_SEARCH_ENGINE_WEB_{engine}_AGENT_ENABLED"] == "false"
     assert env["LDR_SEARCH_ENGINE_WEB_WIKIPEDIA_USE_IN_AUTO_SEARCH"] == "false"
-    assert not any(SEARCH_PRODUCT.upper() in k and k.endswith("_AGENT_ENABLED") for k in env)  # it stays on
+    # the selected engine stays on as a tool
+    assert not any(SEARCH_ENGINE.upper() in k and k.endswith("_AGENT_ENABLED") for k in env)
 
 
 def _restore_fixture(tmp_path):

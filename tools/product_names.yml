@@ -191,9 +191,6 @@ allow:
   - path: "tests/roles/test_serving_roles.py"
     products: [searxng]
     reason: "a refused extra setting of the open_webui role named for the product, proving the reserved-name pattern (the web-search provider module modules/searxng makes the name a linted product; this file was counted debt before it)"
-  - path: "modules/research/roles/research/tasks/app.yml"
-    products: [searxng]
-    reason: "the research module's own setting for the lab's metasearch service: the product it runs names the setting that carries the search instance's URL for the metasearch product (LDR_SEARCH_ENGINE_WEB_<product>_DEFAULT_PARAMS_INSTANCE_URL), so the name is the product's own spelling of an environment variable, not a choice of the module"
   - path: "schemas/platform/**"
     products: [lakekeeper]
     reason: "the registry row schema's examples and negative fixtures name the lake's catalog as the impl of a lake-catalog row (the lakekeeper provider module makes the name a linted product; these files were counted debt before it)"

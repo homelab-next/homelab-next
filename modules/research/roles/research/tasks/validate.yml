@@ -47,9 +47,11 @@
       - lookup('hnx_registry', research_gateway_id, field='capability') in research_gateway_capabilities
       - lookup('hnx_registry', research_gateway_id, field='impl') in research_gateway_impls
       - lookup('hnx_registry', research_search_id, field='capability') in research_search_capabilities
+      - research_search_engine is match(research_search_engine_pattern)
     fail_msg: >-
       research: {{ research_gateway_id }} must be a registry service with capability
       {{ research_gateway_capabilities | join(' or ') }} of product {{ research_gateway_impls | join(' or ') }}
       (never an engine: models come only through the lab's gateway) and {{ research_search_id }} one with
       capability {{ research_search_capabilities | join(' or ') }}
+      whose impl is the product's own engine key (lower case letters, digits and _)
   tags: [health, backup, restore, export, upgrade]
