@@ -116,7 +116,9 @@ def test_main_renders_the_sensor_and_a_second_run_changes_nothing(first):
     conf = yaml.safe_load((tmp / "etc" / f"{MID}.yaml").read_text())
     assert [a["interface"] for a in conf["af-packet"]] == ["mirror0", "gre-guests"]
     assert len({a["cluster-id"] for a in conf["af-packet"]}) == 2
-    assert not any("bpf-filter" in a for a in conf["af-packet"])  # no filter unless the site names one
+    assert not any(
+        "bpf-filter" in a for a in conf["af-packet"]
+    )  # no filter unless the site names one
     assert conf["vars"]["address-groups"] == {"include": "hnx-address-groups.yaml"}
     eve = [o["eve-log"] for o in conf["outputs"]]
     assert [e["filename"] for e in eve] == ["eve.json", "eve-alert.json"]
@@ -181,7 +183,9 @@ def test_a_capture_filter_reaches_every_capture_interface(tmp_path):
     # uplink) are kept off the capture path by host pair and port; the filter is quoted as one YAML string
     flt = f"not (host {_A} and host {_B} and (port 445 or port 8007))"
     prepare(tmp_path)
-    r = run_role(tmp_path, ROLE, "main", sv(tmp_path, capture_bpf_filter=flt), env=setup_fakes(tmp_path))
+    r = run_role(
+        tmp_path, ROLE, "main", sv(tmp_path, capture_bpf_filter=flt), env=setup_fakes(tmp_path)
+    )
     assert r.returncode == 0, r.stdout + r.stderr
     conf = yaml.safe_load((tmp_path / "etc" / f"{MID}.yaml").read_text())
     assert [a.get("bpf-filter") for a in conf["af-packet"]] == [flt, flt]
