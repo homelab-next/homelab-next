@@ -152,6 +152,23 @@ class Settings:
     max_query_chars: int = 2000
 
 
+def listen_address(path: str | Path, doc: Mapping[str, Any]) -> tuple[str, int]:
+    """``doc``'s ``listen_host`` (one plain IP address, never unspecified or multicast) and
+    ``listen_port`` (1024 to 65535), checked; the one rule every network MCP server of this
+    package binds by."""
+    try:
+        host = ipaddress.ip_address(str(doc["listen_host"]))
+    except ValueError:
+        raise SettingsError(f"{path}: listen_host is one plain IP address") from None
+    if host.is_unspecified or host.is_multicast:
+        raise SettingsError(
+            f"{path}: listen_host is one plain address, never unspecified or multicast"
+        )
+    if type(doc["listen_port"]) is not int or not 1024 <= doc["listen_port"] <= 65535:
+        raise SettingsError(f"{path}: listen_port is an integer from 1024 to 65535")
+    return str(host), doc["listen_port"]
+
+
 def load_settings(path: str | Path) -> Settings:
     """The settings at ``path``, checked: a store URL with no path, one plain listen address, and
     every limit inside its ceiling."""
@@ -188,16 +205,7 @@ def load_settings(path: str | Path) -> Settings:
         raise SettingsError(
             f"{path}: store_url is an http(s)://host:port URL, no path, query or login"
         )
-    try:
-        host = ipaddress.ip_address(str(doc["listen_host"]))
-    except ValueError:
-        raise SettingsError(f"{path}: listen_host is one plain IP address") from None
-    if host.is_unspecified or host.is_multicast:
-        raise SettingsError(
-            f"{path}: listen_host is one plain address, never unspecified or multicast"
-        )
-    if type(doc["listen_port"]) is not int or not 1024 <= doc["listen_port"] <= 65535:
-        raise SettingsError(f"{path}: listen_port is an integer from 1024 to 65535")
+    host, _port = listen_address(path, doc)
     if "path" in doc and not (
         isinstance(doc["path"], str) and _PATH.fullmatch(doc["path"]) and ".." not in doc["path"]
     ):
@@ -215,7 +223,7 @@ def load_settings(path: str | Path) -> Settings:
             raise SettingsError(f"{path}: {key} is an integer from {lo} to {hi}")
     return Settings(
         store_url=f"{parts.scheme}://{parts.netloc}",
-        listen_host=str(host),
+        listen_host=host,
         listen_port=doc["listen_port"],
         **{k: doc[k] for k in ("path", *limits) if k in doc},
     )

@@ -13,3 +13,6 @@
 
 - name: Install the restricted keys
   ansible.builtin.include_tasks: access.yml
+
+- name: The optional network form (off unless lake_mcp_http_enable)
+  ansible.builtin.include_tasks: http.yml

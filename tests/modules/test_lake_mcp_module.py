@@ -79,3 +79,37 @@ def test_the_readme_names_the_layers_and_the_placement():
     text = (MODULE / "README.md").read_text()
     for needle in ("restrict,command=", "select_only", "read-only", "--check", "mcp` extra"):
         assert needle in text, needle
+
+
+def test_the_network_form_is_off_by_default_with_no_lab_address_or_port():
+    v = _vars()
+    assert v["lake_mcp_http_enable"] is False
+    assert v["lake_mcp_http_listen_host"] == "" and v["lake_mcp_http_listen_port"] == 0
+    assert v["lake_mcp_http_clients"] == []
+    unit = (ROLE / "templates" / "lake-mcp-http.service.j2").read_text()
+    # the same restricted reader account, and the server command is the module's own with --http
+    assert (
+        "User={{ lake_mcp_user }}" in unit
+        and "lake mcp --config {{ lake_mcp_config_file }} --http" in unit
+    )
+    for needle in (
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "RestrictAddressFamilies=AF_INET AF_INET6",
+    ):
+        assert needle in unit
+    ns = lake_cli._parser().parse_args(["mcp", "--config", "/x.yml", "--http"])
+    assert ns.cmd == "mcp" and ns.http
+
+
+@pytest.mark.static
+def test_the_readme_documents_the_network_form():
+    text = (MODULE / "README.md").read_text()
+    for needle in (
+        "--http",
+        "lake_mcp_http_enable",
+        "lake_mcp_http_clients",
+        "Origin",
+        "off by default",
+    ):
+        assert needle in text, needle

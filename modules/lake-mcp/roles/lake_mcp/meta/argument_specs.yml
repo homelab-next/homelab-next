@@ -86,6 +86,39 @@ argument_specs:
         type: bool
         description: Health runs the server's --check as the service account (a role test sets false).
         default: true
+      lake_mcp_http_enable:
+        type: bool
+        description: Also serve the same read-only tools over streamable HTTP (a systemd unit running `hnx lake mcp --http`, with a firewall table that admits only lake_mcp_http_clients). The SSH stdio form is unaffected either way.
+        default: false
+      lake_mcp_http_listen_host:
+        type: str
+        description: The one address the HTTP server binds (an address of this host; never 0.0.0.0 or ::). Required when lake_mcp_http_enable; there is no default.
+        default: ""
+      lake_mcp_http_listen_port:
+        type: int
+        description: The TCP port the HTTP server listens on (1024-65535). Required when lake_mcp_http_enable; there is no default.
+        default: 0
+      lake_mcp_http_path:
+        type: str
+        description: The URL path the HTTP server answers on.
+        default: /mcp
+      lake_mcp_http_clients:
+        type: list
+        elements: str
+        description: The client addresses or CIDRs admitted to the HTTP port; every other source is dropped. At least one when lake_mcp_http_enable.
+        default: []
+      lake_mcp_unit_dir:
+        type: str
+        description: Where the systemd units are written.
+        default: /etc/systemd/system
+      lake_mcp_systemd_manage:
+        type: bool
+        description: The role starts and enables the units and loads the firewall table (a role test sets false).
+        default: true
+      lake_mcp_nft_bin:
+        type: str
+        description: The nft command that validates and loads the admission table.
+        default: /usr/sbin/nft
   health:
     short_description: Fail unless the files and keys are in place and restricted, and the server signs in and lists the allowed tables.
     options: *opts

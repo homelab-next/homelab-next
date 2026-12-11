@@ -48,6 +48,30 @@
       register: lake_mcp_check
       changed_when: false
       check_mode: false
+    - name: The network form is in place and running (only when enabled)
+      when: lake_mcp_http_enable | bool
+      block:
+        - name: Stat the network form's files
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ lake_mcp_unit_dir }}/{{ lake_mcp_http_unit }}"
+            - "{{ lake_mcp_unit_dir }}/{{ lake_mcp_http_firewall_unit }}"
+            - "{{ lake_mcp_http_nft_file }}"
+          register: lake_mcp_http_stats
+        - name: They exist
+          ansible.builtin.assert:
+            that: item.stat.exists
+            fail_msg: "lake-mcp: {{ item.item }} is missing (lake_mcp_http_enable is set)"
+          loop: "{{ lake_mcp_http_stats.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+        - name: The server is active
+          ansible.builtin.command:
+            argv: [systemctl, is-active, "{{ lake_mcp_http_unit }}"]
+          changed_when: false
+          check_mode: false
+          when: lake_mcp_systemd_manage | bool
     - name: Report
       ansible.builtin.debug:
         msg: "{{ lake_mcp_check.stdout | trim }}"
