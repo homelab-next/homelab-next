@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:563b9ca73a05c094
+summary_of: outline:sha256:75de53b4921e103c
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers

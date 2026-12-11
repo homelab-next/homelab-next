@@ -202,6 +202,15 @@ allow:
     reason: "a generator injection fixture's service row names the lake's catalog as its impl (the lakekeeper provider module makes the name a linted product; this file was counted debt before it)"
   - path: "modules/trino/**"
     reason: "the lake-query provider module (modules/trino) names the catalog name the lake fixes (iceberg: the lake's writers say iceberg.<schema>.<table>), the object store and the catalog it talks to, and the retention procedures the engine's Iceberg connector defines"
+  - path: "homelabnext/dns_mcp.py"
+    products: [technitium]
+    reason: "the resolver-statistics MCP server reads the dns slot's reference product's dashboard statistics API (its path, parameters and response keys) and names its tool for it, as the agents' existing prompts and the origin cross-check call it"
+  - path: "tests/mcp/test_dns_mcp.py"
+    products: [technitium]
+    reason: "the tests of homelabnext/dns_mcp.py against a stand-in for the product's dashboard statistics API"
+  - path: "homelabnext/cli.py"
+    products: [technitium]
+    reason: "the help line of `hnx dns mcp` names the tool technitium_query_stats"
   - path: "tests/modules/test_lake_modules.py"
     reason: "the tests of the three lake provider modules (modules/garage, modules/iceberg-rest, modules/trino): their manifests, conformance targets and an overlay that selects them, by the modules' ids, which are their products' names"
   - path: "tests/roles/test_lake_roles.py"

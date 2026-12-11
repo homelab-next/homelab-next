@@ -446,31 +446,32 @@ def serve(settings: Settings, dns: DnsStats) -> int:
     return 0
 
 
+def _parse(argv: list[str]) -> tuple[str, bool] | None:
+    """``(config path, check?)`` for ``mcp --config FILE [--check]``, or None for a usage error."""
+    match argv:
+        case ["mcp", "--config", config]:
+            return config, False
+        case ["mcp", "--config", config, "--check"]:
+            return config, True
+    return None
+
+
 def main(argv: list[str]) -> int:
     """``hnx dns mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
     usage or settings (a token file that is missing or not owner-only included), 100 when
     ``--check`` could not read a node."""
-    usage = "usage: hnx dns mcp --config FILE [--check]"
-    args = list(argv)
-    rest = args[1:]
-    if {"-h", "--help"} & set(args):
+    if {"-h", "--help"} & set(argv):
         print(main.__doc__)
         return 0
-    if (
-        not args
-        or args[0] != "mcp"
-        or len(rest) not in (2, 3)
-        or rest[0] != "--config"
-        or (len(rest) == 3 and rest[2] != "--check")
-    ):
-        print(usage, file=sys.stderr)
+    parsed = _parse(list(argv))
+    if parsed is None:
+        print("usage: hnx dns mcp --config FILE [--check]", file=sys.stderr)
         return 2
+    config, checking = parsed
     try:
-        settings = load_settings(rest[1])
+        settings = load_settings(config)
         dns = DnsStats(settings)
     except SettingsError as exc:
         print(f"hnx dns mcp: {exc}", file=sys.stderr)
         return 2
-    if len(rest) == 3:
-        return check(settings, dns)
-    return serve(settings, dns)
+    return check(settings, dns) if checking else serve(settings, dns)
