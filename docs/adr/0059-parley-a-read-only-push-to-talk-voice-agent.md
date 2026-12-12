@@ -1,6 +1,6 @@
 ---
 summary: PARLEY is a read-only push-to-talk voice page; tools only over read-only MCP, a code gate between model and speech, details to a screen, every call logged.
-summary_of: outline:sha256:8cef176245bafd22
+summary_of: outline:sha256:2f59b2936147291a
 ---
 # ADR-0059: PARLEY, a read-only push-to-talk voice agent
 
