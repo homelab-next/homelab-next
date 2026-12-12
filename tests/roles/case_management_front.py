@@ -166,7 +166,8 @@ class Front:
             self.case_access.append((int(path.split("/")[3]), data))
             return self._ok({})
         if path == "/manage/users/add":
-            if "user_password" not in data:  # the product: User() requires password (TypeError, HTTP 500)
+            # the product: User() requires password (TypeError, HTTP 500)
+            if "user_password" not in data:
                 return None
             uid = max([u["id"] for u in self.users.values()] + [1]) + 1
             self.users[data["user_login"]] = {
