@@ -16,9 +16,9 @@ ghidra_zip_url: "{{ ghidra_release_repository }}/Ghidra_{{ ghidra_version }}_bui
 ghidra_tree: "{{ ghidra_install_root }}/versions/ghidra_{{ ghidra_version }}_PUBLIC"
 ghidra_current: "{{ ghidra_install_root }}/current"
 ghidra_marker: "{{ ghidra_tree }}/.hnx-sha256"
-ghidra_bin_dir: "{{ ghidra_install_root }}/bin"
+ghidra_bin_dir: /usr/local/libexec/homelabnext
 ghidra_scripts_dir: "{{ ghidra_install_root }}/scripts"
-ghidra_script: "{{ ghidra_bin_dir }}/hnx_ghidra_analyze.py"
+ghidra_script: "{{ ghidra_bin_dir }}/hnx-ghidra-analyze"
 ghidra_inbox: "{{ ghidra_data_root }}/inbox"
 ghidra_projects: "{{ ghidra_data_root }}/projects"
 ghidra_results: "{{ ghidra_data_root }}/results"

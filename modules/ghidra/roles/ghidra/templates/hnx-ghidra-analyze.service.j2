@@ -12,7 +12,7 @@ User={{ ghidra_user }}
 Group={{ ghidra_group }}
 # the runs are reported to the shared last-run record (the writer runs privileged: +)
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ ghidra_last_run_dir }} --group {{ ghidra_last_run_group }} --job timer:ghidra/hnx-ghidra-analyze --unit %n --calendar "{{ ghidra_sweep_calendar }}" --delay 0
-ExecStart=/usr/bin/python3 -I {{ ghidra_script }} run \
+ExecStart=/usr/local/libexec/homelabnext/hnx-ghidra-analyze run \
   --inbox {{ ghidra_inbox }} --projects {{ ghidra_projects }} --results {{ ghidra_results }} \
   --rejected {{ ghidra_rejected }} --ghidra-dir {{ ghidra_current }} \
   --scripts-dir {{ ghidra_scripts_dir }} --home {{ ghidra_home }} --java-home {{ ghidra_java_home }} \

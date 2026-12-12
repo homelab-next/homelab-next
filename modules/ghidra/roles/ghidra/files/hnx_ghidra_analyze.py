@@ -1,12 +1,13 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
 # hnx-script:
 #   id: ghidra-analyze
 #   kind: tool
 #   purpose: Run Ghidra headless static analysis on each new file in the inbox (named by its sha256), write a JSON summary per file, and export, check and restore the results as an object tree.
 #   owner: operator
-#   trigger: [role:ghidra]
+#   trigger: [role:ghidra, timer:ghidra/hnx-ghidra-analyze]
 #   inputs: the inbox directory (run), the results and projects directories (export), a snapshot directory (check, restore)
+#   installs_to: /usr/local/libexec/homelabnext/hnx-ghidra-analyze
 #   outputs: results/<sha256>.json and results/<sha256>/ (run), a snapshot directory with listing.jsonl (export), a restored tree (restore), a reason on stderr when something is refused
 #   exit:
 #     "0": done (a file whose analysis failed is an outcome in its summary, not a failure of the run)
@@ -252,24 +253,16 @@ def export(data_root: Path, export_root: Path) -> int:
     for dataset, sub in DATASETS.items():
         for key, path in walk(data_root / sub):
             dest = stage / "files" / dataset / key
-            dest.parent.mkdir(
-                parents=True, exist_ok=True
-            )  # run-output: allow a deployed tool: every path derives from its arguments, none is a repository path
-            shutil.copyfile(
-                path, dest
-            )  # run-output: allow a deployed tool: every path derives from its arguments, none is a repository path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, dest)
             rows.append({"key": f"{dataset}/{key}", "size": dest.stat().st_size,
                          "sha256": sha256_of(dest), "dataset": dataset})  # fmt: skip
     if not rows:
         shutil.rmtree(stage, ignore_errors=True)
         print("ghidra: nothing to export (no results and no projects yet)")
         return 0
-    (stage / "listing.jsonl").write_text(
-        "".join(json.dumps(r) + "\n" for r in rows)
-    )  # run-output: allow a deployed tool: every path derives from its arguments, none is a repository path
-    os.replace(
-        stage, final
-    )  # run-output: allow a deployed tool: every path derives from its arguments, none is a repository path
+    (stage / "listing.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    os.replace(stage, final)
     print(f"ghidra: exported {len(rows)} file(s) to {final}")
     return 0
 
@@ -309,14 +302,10 @@ def restore(snapshot: Path, data_root: Path) -> int:
     for r in rows:
         dataset, _, rest = r["key"].partition("/")
         dest = data_root / DATASETS[dataset] / rest
-        dest.parent.mkdir(
-            parents=True, exist_ok=True
-        )  # run-output: allow a deployed tool: every path derives from its arguments, none is a repository path
+        dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(f".{dest.name}.tmp")
         shutil.copyfile(snapshot / "files" / r["key"], tmp)
-        os.replace(
-            tmp, dest
-        )  # run-output: allow a deployed tool: every path derives from its arguments, none is a repository path
+        os.replace(tmp, dest)
     print(f"ghidra: restored {len(rows)} file(s)")
     return 0
 

@@ -993,6 +993,7 @@
       },
       "id": "ghidra-analyze",
       "inputs": "the inbox directory (run), the results and projects directories (export), a snapshot directory (check, restore)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-ghidra-analyze",
       "kind": "tool",
       "language": "python",
       "outputs": "results/<sha256>.json and results/<sha256>/ (run), a snapshot directory with listing.jsonl (export), a restored tree (restore), a reason on stderr when something is refused",
@@ -1001,7 +1002,8 @@
       "purpose": "Run Ghidra headless static analysis on each new file in the inbox (named by its sha256), write a JSON summary per file, and export, check and restore the results as an object tree.",
       "status": "active",
       "trigger": [
-        "role:ghidra"
+        "role:ghidra",
+        "timer:ghidra/hnx-ghidra-analyze"
       ]
     },
     {
@@ -1639,6 +1641,7 @@
         "timer:clamav/scan",
         "timer:compose_app/export",
         "timer:context/reindex",
+        "timer:ghidra/hnx-ghidra-analyze",
         "timer:hardware_metrics/hnx-hardware-metrics",
         "timer:honeypot/lake",
         "timer:honeypot/report",

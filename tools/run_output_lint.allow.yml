@@ -3,4 +3,6 @@
 # outside build/ and its run directory (homelabnext.runs.run_dir). Each entry names a path glob,
 # optionally a `match` regex limiting it to the lines it excuses, and why. An entry that excuses
 # nothing fails the gate. Empty on purpose: every script writes under build/ or where it is told.
-allow: []
+allow:
+  - path: modules/ghidra/roles/ghidra/files/hnx_ghidra_analyze.py
+    reason: a tool deployed to the analysis guest, not run in the repository; the export and restore write only under the data root and export root the unit or the operator passes as arguments, never a repository path
