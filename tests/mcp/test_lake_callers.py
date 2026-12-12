@@ -230,6 +230,8 @@ def test_callers_settings_refusals(tmp_path, callers, needle):
 def test_callers_without_http_is_a_usage_error_and_check_names_them(tmp_path, monkeypatch, capsys):
     cfg = doc(tmp_path)
     monkeypatch.setattr("homelabnext.lake.mcp_tools.engine_for", lambda s, **k: Engine())
+    # not an import of the SDK under capsys: a later test would keep this test's stderr
+    monkeypatch.setattr("homelabnext.mcp.server.sdk_missing", lambda: True)
     assert lake_cli.main(["mcp", "--config", str(cfg)]) == 2
     assert "callers" in capsys.readouterr().err
     assert lake_cli.main(["mcp", "--config", str(cfg), "--check"]) == 2
