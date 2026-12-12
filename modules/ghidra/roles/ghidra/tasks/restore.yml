@@ -36,6 +36,7 @@
             owner: "{{ ghidra_user }}"
             group: "{{ ghidra_group }}"
             recurse: true
+            follow: false
           loop: ["{{ ghidra_projects }}", "{{ ghidra_results }}"]
       always:
         - name: Start the path and the timer again

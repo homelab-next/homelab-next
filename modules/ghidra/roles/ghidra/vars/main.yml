@@ -31,3 +31,4 @@ ghidra_unit_dir: /etc/systemd/system
 ghidra_systemctl: /usr/bin/systemctl
 ghidra_delivery_home: "{{ ghidra_data_root }}/delivery"
 ghidra_rrsync: /usr/bin/rrsync
+ghidra_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

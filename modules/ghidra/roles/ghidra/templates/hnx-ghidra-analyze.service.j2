@@ -10,6 +10,8 @@ ConditionPathExists={{ ghidra_current }}/support/analyzeHeadless
 Type=oneshot
 User={{ ghidra_user }}
 Group={{ ghidra_group }}
+# the runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ ghidra_last_run_dir }} --group {{ ghidra_last_run_group }} --job timer:ghidra/hnx-ghidra-analyze --unit %n --calendar "{{ ghidra_sweep_calendar }}" --delay 0
 ExecStart=/usr/bin/python3 -I {{ ghidra_script }} run \
   --inbox {{ ghidra_inbox }} --projects {{ ghidra_projects }} --results {{ ghidra_results }} \
   --rejected {{ ghidra_rejected }} --ghidra-dir {{ ghidra_current }} \
@@ -20,6 +22,7 @@ ExecStart=/usr/bin/python3 -I {{ ghidra_script }} run \
   --settle-s {{ ghidra_settle_s }} --max-file-bytes {{ ghidra_max_file_bytes }}{% if ghidra_keep_analysed | bool %} \
   --keep-dir {{ ghidra_analysed }}{% endif %}
 
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ ghidra_last_run_dir }} --group {{ ghidra_last_run_group }} --job timer:ghidra/hnx-ghidra-analyze --unit %n --calendar "{{ ghidra_sweep_calendar }}" --delay 0
 TimeoutStartSec=86400
 {% if hnx_module_slice | default('') %}
 Slice={{ hnx_module_slice }}

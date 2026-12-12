@@ -121,6 +121,14 @@ argument_specs:
         elements: str
         description: "ssh-ed25519 public keys allowed to deliver as that account, each installed with a forced rrsync -wo command for the inbox."
         default: []
+      ghidra_last_run_dir: &a29
+        type: str
+        description: "The shared last-run record directory (role last_run) the analysis unit reports its runs to."
+        default: "/var/lib/homelabnext/last-run"
+      ghidra_last_run_group: &a30
+        type: str
+        description: "The group that may read the last-run records."
+        default: "root"
   health:
     short_description: "Fail unless the pinned release is installed, the units run without network and the inbox drains."
     options:
@@ -153,6 +161,8 @@ argument_specs:
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
       ghidra_delivery_public_keys: *a28
+      ghidra_last_run_dir: *a29
+      ghidra_last_run_group: *a30
   readiness:
     short_description: "Preflight: a Debian-family guest running systemd and well-formed inputs."
     options:
@@ -185,6 +195,8 @@ argument_specs:
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
       ghidra_delivery_public_keys: *a28
+      ghidra_last_run_dir: *a29
+      ghidra_last_run_group: *a30
   backup:
     short_description: "Write a fresh exit copy, then the guest backs up the data root."
     options:
@@ -217,6 +229,8 @@ argument_specs:
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
       ghidra_delivery_public_keys: *a28
+      ghidra_last_run_dir: *a29
+      ghidra_last_run_group: *a30
   restore:
     short_description: "Check an export snapshot, stop the path and timer, stage and rename its files into place, start them again."
     options:
@@ -249,6 +263,8 @@ argument_specs:
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
       ghidra_delivery_public_keys: *a28
+      ghidra_last_run_dir: *a29
+      ghidra_last_run_group: *a30
       ghidra_restore_source:
         type: path
         description: "A snapshot directory (<export root>/<stamp>) holding listing.jsonl and files/."
@@ -285,6 +301,8 @@ argument_specs:
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
       ghidra_delivery_public_keys: *a28
+      ghidra_last_run_dir: *a29
+      ghidra_last_run_group: *a30
       ghidra_target_version:
         type: str
         description: "The release to move to (newer than ghidra_version)."
@@ -329,3 +347,5 @@ argument_specs:
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
       ghidra_delivery_public_keys: *a28
+      ghidra_last_run_dir: *a29
+      ghidra_last_run_group: *a30

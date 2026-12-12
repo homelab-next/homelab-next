@@ -51,3 +51,7 @@ ghidra_stuck_minutes: 120
 # confined to the inbox, no shell, no forwarding). The sending side is the site's.
 ghidra_delivery_user: ""
 ghidra_delivery_public_keys: []
+# the shared last-run record directory (role last_run) and the group that may read it: each run of
+# the analysis unit is reported there for the status hub
+ghidra_last_run_dir: /var/lib/homelabnext/last-run
+ghidra_last_run_group: root

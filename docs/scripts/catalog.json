@@ -988,6 +988,24 @@
     },
     {
       "exit": {
+        "0": "done (a file whose analysis failed is an outcome in its summary, not a failure of the run)",
+        "2": "a refusal (bad arguments, a snapshot that does not check, a missing Ghidra install)"
+      },
+      "id": "ghidra-analyze",
+      "inputs": "the inbox directory (run), the results and projects directories (export), a snapshot directory (check, restore)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "results/<sha256>.json and results/<sha256>/ (run), a snapshot directory with listing.jsonl (export), a restored tree (restore), a reason on stderr when something is refused",
+      "owner": "operator",
+      "path": "modules/ghidra/roles/ghidra/files/hnx_ghidra_analyze.py",
+      "purpose": "Run Ghidra headless static analysis on each new file in the inbox (named by its sha256), write a JSON summary per file, and export, check and restore the results as an object tree.",
+      "status": "active",
+      "trigger": [
+        "role:ghidra"
+      ]
+    },
+    {
+      "exit": {
         "0": "the modules are listed",
         "1": "Go outside every module or inside a linters' module, a go.work, a go.mod that is not a regular file, or a linters' module without its go.mod",
         "2": "the tracked files could not be read"
