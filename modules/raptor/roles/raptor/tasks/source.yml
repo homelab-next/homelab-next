@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The pinned upstream tag, shallow. The code is root's: the service user can read and run it, not edit it.
+- name: Clone the source at the pinned release tag (force resets drift in tracked files)
+  ansible.builtin.git:
+    repo: "{{ raptor_source_repository }}"
+    dest: "{{ raptor_src }}"
+    version: "{{ raptor_version }}"
+    depth: 1
+    force: true
+  register: raptor_clone
+
+- name: Read the commit that was checked out
+  ansible.builtin.command:
+    argv: [git, -C, "{{ raptor_src }}", rev-parse, "HEAD"]
+  register: raptor_head
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a tag that no longer points at the pinned commit
+  ansible.builtin.assert:
+    that: raptor_head.stdout | trim == raptor_source_commit
+    fail_msg: >-
+      raptor: release {{ raptor_version }} is at {{ raptor_head.stdout | trim }}, not the pinned
+      {{ raptor_source_commit }}: the tag moved or the pin is wrong; nothing was installed from it

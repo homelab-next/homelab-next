@@ -242,23 +242,8 @@ class OpenAICompat:
         """POST ``body`` to ``path`` over :mod:`http.client` with ``fields`` added as header
         fields; no redirect is followed (a 3xx is an error), the reply is read bounded."""
         parts = urllib.parse.urlsplit(self._base + path)
-        for name, value in fields:
-            if not (name.isascii() and name.replace("-", "").isalnum()):
-                raise ValueError(f"header field name {name!r} is not a token")
-            if any(c in value for c in "\r\n\0"):
-                raise ValueError(f"header field {name} carries a line break")
-        conn: http.client.HTTPConnection
-        if parts.scheme == "https":
-            conn = http.client.HTTPSConnection(
-                parts.hostname or "",
-                parts.port,
-                timeout=self._timeout,
-                context=ssl.create_default_context(),
-            )
-        else:
-            conn = http.client.HTTPConnection(
-                parts.hostname or "", parts.port, timeout=self._timeout
-            )
+        check_header_fields(fields)
+        conn = open_connection(parts, self._timeout)
         data = json.dumps(body).encode("utf-8")
         try:
             conn.putrequest("POST", parts.path, skip_accept_encoding=True)
@@ -334,6 +319,25 @@ class OpenAICompat:
             return [list(map(float, d["embedding"])) for d in doc["data"]]
         except (KeyError, TypeError, ValueError) as exc:
             raise InferenceError("embeddings: unexpected shape") from exc
+
+
+def check_header_fields(fields: Sequence[tuple[str, str]]) -> None:
+    """ValueError unless every ``(name, value)`` can be sent as a header field of its own: a token
+    for a name, no line break in a value."""
+    for name, value in fields:
+        if not (name.isascii() and name.replace("-", "").isalnum()):
+            raise ValueError(f"header field name {name!r} is not a token")
+        if any(c in value for c in "\r\n\0"):
+            raise ValueError(f"header field {name} carries a line break")
+
+
+def open_connection(parts: urllib.parse.SplitResult, timeout: float) -> http.client.HTTPConnection:
+    """A connection straight to ``parts``' host (TLS verified for https), no proxy."""
+    if parts.scheme == "https":
+        return http.client.HTTPSConnection(
+            parts.hostname or "", parts.port, timeout=timeout, context=ssl.create_default_context()
+        )
+    return http.client.HTTPConnection(parts.hostname or "", parts.port, timeout=timeout)
 
 
 def _reply_doc(raw: bytes, path: str) -> dict[str, Any]:

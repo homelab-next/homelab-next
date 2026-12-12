@@ -15,6 +15,11 @@ ALL = [*CAPABILITIES, *EXTENDED]
 #: clause of a Protocol docstring with room to grow, so a suite stays one readable file and a run
 #: against a real service stays short (a contract with more clauses than that is two capabilities)
 MIN_CHECKS, MAX_CHECKS = 6, 24
+#: suites that hold more, each with the reason: ``inference`` carries the gateway's Anthropic
+#: Messages caller route (ADR-0058) as the features ``anthropic-messages`` and ``anthropic-tools``
+#: beside the chat route's; splitting that into a capability of its own is a change to the
+#: capability list (docs/interfaces.md section 3) that this decision did not make
+MAX_CHECKS_EXCEPTIONS = {"inference": 33}
 
 
 @pytest.mark.static
@@ -47,7 +52,7 @@ def test_suite_shape(cap):
     assert suite.name == cap
     assert suite.tier == ("core" if cap in CAPABILITIES else "extended")
     n = len(suite.specs)
-    assert MIN_CHECKS <= n <= MAX_CHECKS, f"{cap} has {n} checks"
+    assert MIN_CHECKS <= n <= MAX_CHECKS_EXCEPTIONS.get(cap, MAX_CHECKS), f"{cap} has {n} checks"
     assert sum(s.severity == "must" for s in suite.specs) >= 6, "too few MUST checks"
     assert all(s.summary.strip() for s in suite.specs)
     assert suite.protocol and ":" in suite.protocol

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
 
@@ -12,8 +13,11 @@ from conformance.fakes.inference_target import (
     FakeInferenceClient,
     LabelOnlyClient,
     LenientLabelClient,
+    NoXApiKeyClient,
+    OpenAIErrorsClient,
     TlpSubstituteClient,
     WrongModelClient,
+    WrongStopReasonClient,
 )
 from conformance.protocols.inference import TLP_REASONS, TURN_FIELDS, InferenceError, turn_problems
 from homelabnext.conform.core import Mutant, Skip, Suite
@@ -350,6 +354,301 @@ def _(c):
     )
 
 
+# --- features ``anthropic-messages`` and ``anthropic-tools``: POST /v1/messages (ADR-0058) ------
+MESSAGES = "/v1/messages"
+STOP_REASONS = ("end_turn", "max_tokens", "stop_sequence", "tool_use", "refusal", "pause_turn")
+WEATHER_TOOL = {
+    "name": "get_weather",
+    "description": "The current weather in a city.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"city": {"type": "string"}},
+        "required": ["city"],
+    },
+}
+
+
+def _msg_body(model, text="Say hello in one short sentence.", **extra):
+    return {
+        "model": model,
+        "max_tokens": 64,
+        "messages": [{"role": "user", "content": text}],
+        **extra,
+    }
+
+
+def _text_of(content):
+    return "".join(b.get("text", "") for b in content if b.get("type") == "text")
+
+
+def _message_problems(doc, model):
+    """What is wrong with ``doc`` as a Messages reply to a request for ``model`` (empty: nothing)."""
+    probs = []
+    if doc.get("type") != "message" or doc.get("role") != "assistant":
+        probs.append(f"type/role {doc.get('type')!r}/{doc.get('role')!r}, not message/assistant")
+    if doc.get("model") != model:
+        probs.append(f"model {doc.get('model')!r}, asked for {model!r}")
+    if not (isinstance(doc.get("id"), str) and doc["id"]):
+        probs.append("no id")
+    content = doc.get("content")
+    if not (isinstance(content, list) and all(isinstance(b, dict) for b in content)):
+        probs.append("content is not a list of blocks")
+    if doc.get("stop_reason") not in STOP_REASONS:
+        probs.append(f"stop_reason {doc.get('stop_reason')!r}")
+    usage = doc.get("usage")
+    ints = isinstance(usage, dict) and all(
+        isinstance(usage.get(k), int) and not isinstance(usage.get(k), bool) and usage[k] >= 0
+        for k in ("input_tokens", "output_tokens")
+    )
+    if not ints:
+        probs.append(f"usage {usage!r} has no input_tokens and output_tokens")
+    return probs
+
+
+def _error_problems(reply, status, etype):
+    """What is wrong with ``reply`` as a Messages error of ``status`` and error type ``etype``."""
+    if reply.status != status:
+        return [f"HTTP {reply.status} ({reply.body[:160]!r}), expected {status}"]
+    doc = reply.json()
+    err = doc.get("error")
+    probs = []
+    if doc.get("type") != "error" or not isinstance(err, dict):
+        return [f"not a Messages error envelope: {reply.body[:160]!r}"]
+    if err.get("type") != etype:
+        probs.append(f"error.type {err.get('type')!r}, expected {etype!r}")
+    if not (isinstance(err.get("message"), str) and err["message"]):
+        probs.append("error.message is empty")
+    return probs
+
+
+@SUITE.check(
+    "messages-returns-message",
+    "POST /v1/messages with a role alias as model answers a Messages message: type message, "
+    "role assistant, the model asked for, text content, a stop_reason, and input and output tokens",
+    requires=["anthropic-messages"],
+)
+def _(c):
+    model = _model(c)
+    reply = c.messages_client().post(_msg_body(model))
+    assert reply.status == 200, f"HTTP {reply.status}: {reply.body[:200]!r}"
+    doc = reply.json()
+    probs = _message_problems(doc, model)
+    assert not probs, f"{probs}: {reply.body[:300]!r}"
+    assert _text_of(doc["content"]).strip(), f"no text in {doc['content']!r}"
+
+
+@SUITE.check(
+    "messages-accepts-both-key-headers",
+    "the same per-caller key is accepted as x-api-key and as Authorization: Bearer",
+    requires=["anthropic-messages"],
+)
+def _(c):
+    model = _model(c)
+    for auth in ("key", "bearer"):
+        reply = c.messages_client().post(_msg_body(model), auth=auth)
+        assert reply.status == 200, f"{auth}: HTTP {reply.status}: {reply.body[:200]!r}"
+
+
+@SUITE.check(
+    "messages-system-and-sampling-accepted",
+    "a request with a system prompt (string or text blocks), stop_sequences, temperature and "
+    "top_p is served, not refused for fields the protocol defines",
+    requires=["anthropic-messages"],
+)
+def _(c):
+    model = _model(c)
+    for system in ("Answer briefly.", [{"type": "text", "text": "Answer briefly."}]):
+        body = _msg_body(
+            model, system=system, stop_sequences=["END"], temperature=0.0, top_p=1.0, top_k=5
+        )
+        reply = c.messages_client().post(body)
+        assert reply.status == 200, f"system={system!r}: HTTP {reply.status}: {reply.body[:200]!r}"
+
+
+@SUITE.check(
+    "messages-stream-event-sequence",
+    "stream: true answers the Messages event sequence: message_start, then each content block "
+    "as start, deltas and stop, then message_delta with the stop_reason and the output tokens, "
+    "then message_stop; every event named as its type",
+    requires=["anthropic-messages"],
+)
+def _(c):
+    model = _model(c)
+    reply = c.messages_client().post(_msg_body(model, stream=True))
+    assert reply.status == 200, f"HTTP {reply.status}: {reply.body[:200]!r}"
+    ctype = reply.headers.get("content-type", "")
+    assert ctype.startswith("text/event-stream"), f"content-type {ctype!r}"
+    events = reply.events()
+    names = [n for n, _ in events if n != "ping"]
+    assert names[0] == "message_start" and names[-1] == "message_stop", f"events {names}"
+    assert names[-2] == "message_delta", f"message_delta is not the last but one event: {names}"
+    start = events[0][1]["message"]
+    assert start.get("role") == "assistant" and start.get("model") == model, f"start {start}"
+    open_block, expect, text = None, 0, ""
+    for name, doc in events:
+        if name == "content_block_start":
+            assert open_block is None, f"block {doc['index']} started inside block {open_block}"
+            assert doc["index"] == expect, f"block index {doc['index']}, expected {expect}"
+            open_block, expect = doc["index"], expect + 1
+        elif name == "content_block_delta":
+            assert doc["index"] == open_block, f"delta for block {doc['index']}, open {open_block}"
+            text += doc["delta"].get("text", "")
+        elif name == "content_block_stop":
+            assert doc["index"] == open_block, f"stop for block {doc['index']}, open {open_block}"
+            open_block = None
+    assert open_block is None, f"block {open_block} never stopped"
+    assert text.strip(), "the stream carried no text"
+    final = events[-2][1]
+    assert final["delta"].get("stop_reason") in STOP_REASONS, f"message_delta {final}"
+    out = final.get("usage", {}).get("output_tokens")
+    assert isinstance(out, int) and out >= 0, f"message_delta usage {final.get('usage')}"
+
+
+@SUITE.check(
+    "messages-error-envelope",
+    "refusals are Messages errors ({type: error, error: {type, message}}): an unknown model is a "
+    "404 not_found_error, a request with no max_tokens a 400 invalid_request_error",
+    requires=["anthropic-messages"],
+)
+def _(c):
+    client, model = c.messages_client(), _model(c)
+    probs = _error_problems(client.post(_msg_body("no-such-model-zz")), 404, "not_found_error")
+    assert not probs, f"unknown model: {probs}"
+    body = _msg_body(model)
+    del body["max_tokens"]
+    probs = _error_problems(client.post(body), 400, "invalid_request_error")
+    assert not probs, f"no max_tokens: {probs}"
+    probs = _error_problems(client.post(b"not json"), 400, "invalid_request_error")
+    assert not probs, f"not JSON: {probs}"
+
+
+@SUITE.check(
+    "messages-rejects-bad-key",
+    "a wrong key and no key are each a 401 authentication_error in the Messages envelope",
+    requires=["anthropic-messages"],
+)
+def _(c):
+    client, model = c.messages_client(), _model(c)
+    for auth in ("bad", "none"):
+        probs = _error_problems(
+            client.post(_msg_body(model), auth=auth), 401, "authentication_error"
+        )
+        assert not probs, f"{auth}: {probs}"
+
+
+@SUITE.check(
+    "messages-tlp-refused-as-chat",
+    "TLP admission holds on the Messages route as on chat: no X-HNX-TLP field to a role that "
+    "leaves the lab is a 403 permission_error tlp_refused (unlabelled), a label above its "
+    "ceiling too (above-ceiling), a label within it is served, and a role that stays in the lab "
+    "is served unlabelled",
+    requires=["anthropic-messages", "tlp-admit"],
+)
+def _(c):
+    sender, leaving, local = c.messages_tlp()
+    reply = sender.post(_msg_body(local))
+    assert reply.status == 200, (
+        f"unlabelled to {local!r}: HTTP {reply.status}: {reply.body[:200]!r}"
+    )
+    for fields, reason in (
+        ([], "unlabelled"),
+        ([(TLP, "amber")], "above-ceiling"),
+        ([(TLP, "red")], "above-ceiling"),
+    ):
+        reply = sender.post(_msg_body(leaving), fields=fields)
+        probs = _error_problems(reply, 403, "permission_error")
+        assert not probs, f"{fields} to {leaving!r}: {probs}"
+        err = reply.json()["error"]
+        assert reason in err["message"], (
+            f"{fields}: refused, but not as {reason}: {err['message'][:160]!r}"
+        )
+    reply = sender.post(_msg_body(leaving), fields=[(TLP, "clear")])
+    assert reply.status == 200, f"clear to {leaving!r}: HTTP {reply.status}: {reply.body[:200]!r}"
+
+
+@SUITE.check(
+    "messages-tool-use-round-trip",
+    "a request with a tool is answered with a tool_use block (id, name, input object) and "
+    "stop_reason tool_use; the tool_result sent back is answered with text",
+    requires=["anthropic-messages", "anthropic-tools"],
+)
+def _(c):
+    client, model = c.messages_client(), _model(c)
+    ask = "What is the weather in Paris? Use the tool."
+    reply = client.post(_msg_body(model, ask, tools=[WEATHER_TOOL]))
+    assert reply.status == 200, f"HTTP {reply.status}: {reply.body[:200]!r}"
+    doc = reply.json()
+    probs = _message_problems(doc, model)
+    assert not probs, f"{probs}: {reply.body[:300]!r}"
+    assert doc["stop_reason"] == "tool_use", f"stop_reason {doc['stop_reason']!r}"
+    calls = [b for b in doc["content"] if b.get("type") == "tool_use"]
+    assert calls, f"no tool_use block in {doc['content']!r}"
+    call = calls[0]
+    assert call.get("name") == "get_weather", f"tool {call.get('name')!r}"
+    assert isinstance(call.get("id"), str) and call["id"], "the tool_use has no id"
+    assert isinstance(call.get("input"), dict), f"input {call.get('input')!r} is not an object"
+    follow = {
+        "model": model,
+        "max_tokens": 64,
+        "tools": [WEATHER_TOOL],
+        "messages": [
+            {"role": "user", "content": ask},
+            {"role": "assistant", "content": doc["content"]},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": call["id"], "content": "12 C, rain"}
+                ],
+            },
+        ],
+    }
+    reply = client.post(follow)
+    assert reply.status == 200, f"tool_result: HTTP {reply.status}: {reply.body[:200]!r}"
+    doc = reply.json()
+    assert doc.get("stop_reason") == "end_turn", f"after the result: {doc.get('stop_reason')!r}"
+    assert _text_of(doc["content"]).strip(), f"no text after the result: {doc['content']!r}"
+
+
+@SUITE.check(
+    "messages-tool-use-stream",
+    "streamed, a tool call is a tool_use content block whose input arrives as input_json_delta "
+    "pieces that join to a JSON object, and message_delta says stop_reason tool_use",
+    requires=["anthropic-messages", "anthropic-tools"],
+)
+def _(c):
+    model = _model(c)
+    ask = "What is the weather in Paris? Use the tool."
+    reply = c.messages_client().post(_msg_body(model, ask, tools=[WEATHER_TOOL], stream=True))
+    assert reply.status == 200, f"HTTP {reply.status}: {reply.body[:200]!r}"
+    events = reply.events()
+    starts = [
+        d
+        for n, d in events
+        if n == "content_block_start" and d["content_block"].get("type") == "tool_use"
+    ]
+    assert starts, f"no tool_use block started: {[n for n, _ in events]}"
+    block = starts[0]
+    assert block["content_block"].get("name") == "get_weather" and block["content_block"].get(
+        "id"
+    ), block
+    pieces = "".join(
+        d["delta"]["partial_json"]
+        for n, d in events
+        if n == "content_block_delta"
+        and d["index"] == block["index"]
+        and d["delta"].get("type") == "input_json_delta"
+    )
+    try:
+        args = json.loads(pieces or "{}")
+    except ValueError:
+        raise AssertionError(
+            f"the input_json_delta pieces do not join to JSON: {pieces!r}"
+        ) from None
+    assert isinstance(args, dict), f"the tool input {args!r} is not an object"
+    final = [d for n, d in events if n == "message_delta"]
+    assert final and final[-1]["delta"].get("stop_reason") == "tool_use", f"message_delta {final}"
+
+
 # --- feature ``turn-records``: the gateway's per-call log as neutral turn records --------------
 #: a tag no request carries
 NO_SUCH_TAG = "conformance-no-such-tag-zz"
@@ -457,5 +756,23 @@ MUTANTS = {
         "tlp-admit-unlabelled-refused",
         "a TLP refusal of the requested role falls back to a role that stays in the lab",
         features=frozenset({"gateway", "tlp-admit"}),
+    ),
+    "messages-stop-reason-unmapped": Mutant(
+        WrongStopReasonClient,
+        "messages-returns-message",
+        "the Messages route answers an OpenAI finish_reason as its stop_reason",
+        features=frozenset({"anthropic-messages"}),
+    ),
+    "messages-openai-error-envelope": Mutant(
+        OpenAIErrorsClient,
+        "messages-error-envelope",
+        "the Messages route refuses in the OpenAI error envelope",
+        features=frozenset({"anthropic-messages"}),
+    ),
+    "messages-x-api-key-ignored": Mutant(
+        NoXApiKeyClient,
+        "messages-returns-message",
+        "the Messages route reads only Authorization, never x-api-key",
+        features=frozenset({"anthropic-messages"}),
     ),
 }

@@ -13,7 +13,11 @@
 """A fake OpenAI-compatible inference server (stdlib only, deterministic).
 
 Serves ``GET /v1/models``, ``POST /v1/chat/completions`` (optionally streamed),
-``/v1/completions`` and ``/v1/embeddings``, plus ``GET /health``.  Replies are canned or
+``/v1/completions`` and ``/v1/embeddings``, plus ``GET /health``, and ``POST /v1/messages`` (the
+Anthropic Messages protocol, optionally streamed, text and tool use; errors in the Messages
+envelope; the key as ``x-api-key`` or ``Authorization: Bearer``).  A chat request that carries
+``tools`` is answered with one tool call to the first tool until a ``tool`` message is in the
+conversation.  Replies are canned or
 rule-based: the first rule whose regex matches the last user message wins, otherwise the default
 reply is used.  Latency and faults are configurable and can change while the server runs, so a
 test can make a backend slow, erroring, malformed or hung.
@@ -122,7 +126,32 @@ def embed_vector(text: str, dim: int) -> list[float]:
     return [round(v / norm, 6) for v in vec]
 
 
+#: the Messages error type of an HTTP status (ADR-0058)
+MESSAGES_ERROR_TYPES = {
+    400: "invalid_request_error", 401: "authentication_error", 403: "permission_error",
+    404: "not_found_error", 413: "request_too_large", 429: "rate_limit_error",
+    503: "overloaded_error",
+}  # fmt: skip
+#: what the fake's single tool call carries
+TOOL_ARGUMENTS = {"city": "Paris"}
+
+
+def _tool_turn(req: dict) -> str | None:
+    """The name of the tool a chat request makes the fake call, or None: the first tool, once, while
+    the conversation holds no tool result."""
+    tools = req.get("tools") or []
+    if not tools or any(m.get("role") == "tool" for m in req.get("messages") or []):
+        return None
+    first = tools[0]
+    return str((first.get("function") or first).get("name") or "tool")
+
+
 class FakeOpenAIServer:
+    #: Messages-route behaviour a test subclass breaks on purpose (the conformance mutants)
+    messages_stop_reason = "end_turn"
+    messages_error_envelope = True
+    messages_x_api_key = True
+
     def __init__(
         self,
         models: list[str] | None = None,
@@ -262,7 +291,26 @@ class FakeOpenAIServer:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def _on_messages(self) -> bool:
+                return self.path.split("?")[0].startswith("/v1/messages")
+
+            def _auth_value(self) -> str | None:
+                """The ``Authorization`` value the call carries; on the Messages route a key in
+                ``x-api-key`` is the same as a bearer one."""
+                value = self.headers.get("Authorization")
+                if value is None and self._on_messages() and server.messages_x_api_key:
+                    key = self.headers.get("x-api-key")
+                    return f"Bearer {key}" if key else None
+                return value
+
             def _error(self, status: int, message: str, etype: str) -> None:
+                if self._on_messages() and server.messages_error_envelope:
+                    err = {
+                        "type": MESSAGES_ERROR_TYPES.get(status, "api_error"),
+                        "message": message,
+                    }
+                    self._send(status, {"type": "error", "error": {**err, "code": etype}})
+                    return
                 self._send(status, {"error": {"message": message, "type": etype}})
 
             def do_GET(self) -> None:
@@ -294,7 +342,7 @@ class FakeOpenAIServer:
                     self._error(404, f"no route {path}", "not_found")
 
             def _refused(self) -> bool:
-                verdict = server.admit(self.headers.get("Authorization"), self.path.split("?")[0])
+                verdict = server.admit(self._auth_value(), self.path.split("?")[0])
                 if verdict is None:
                     return False
                 status, message = verdict
@@ -303,7 +351,7 @@ class FakeOpenAIServer:
                 return True
 
             def _out_of_scope(self, model: Any) -> bool:
-                verdict = server.scope(self.headers.get("Authorization"), model)
+                verdict = server.scope(self._auth_value(), model)
                 if verdict is None:
                     return False
                 self._error(*verdict, "key_model_access_denied")
@@ -363,6 +411,7 @@ class FakeOpenAIServer:
                 if self._refused() or self._out_of_scope(model) or self._gated(path, model):
                     return
                 if path not in (
+                    "/v1/messages",
                     "/v1/chat/completions",
                     "/v1/completions",
                     "/v1/embeddings",
@@ -372,6 +421,9 @@ class FakeOpenAIServer:
                     return
                 if model not in server.models:
                     self._error(404, f"model {model!r} not served", "model_not_found")
+                    return
+                if path == "/v1/messages":
+                    self._messages(req, model)
                     return
                 if (path == "/v1/systemone") != (model in server.decision_models):
                     # a decision model answers /v1/systemone only; a chat model has no such route
@@ -439,14 +491,23 @@ class FakeOpenAIServer:
                     "",
                 )
                 text, lp = server.reply_for(last_user, req)
+                tool = _tool_turn(req)
                 if req.get("stream"):
-                    self._stream(model, text)
+                    self._stream(model, text, tool)
                     return
                 choice: dict[str, Any] = {
                     "index": 0,
                     "message": {"role": "assistant", "content": text},
                     "finish_reason": "stop",
                 }
+                if tool:
+                    call = {
+                        "id": "call_fake_1",
+                        "type": "function",
+                        "function": {"name": tool, "arguments": json.dumps(TOOL_ARGUMENTS)},
+                    }
+                    choice["message"] = {"role": "assistant", "content": None, "tool_calls": [call]}
+                    choice["finish_reason"] = "tool_calls"
                 if req.get("logprobs") and lp is not None:
                     toks = text.split() or [text]
                     choice["logprobs"] = {
@@ -463,15 +524,99 @@ class FakeOpenAIServer:
                     },
                 )
 
-            def _stream(self, model: str, text: str) -> None:
+            def _messages(self, req: dict, model: str) -> None:
+                """``POST /v1/messages``: the Messages protocol over the same canned replies."""
+                msgs = req.get("messages")
+                if not isinstance(req.get("max_tokens"), int) or isinstance(
+                    req.get("max_tokens"), bool
+                ):
+                    self._error(400, "max_tokens is required", "invalid_request")
+                    return
+                if not isinstance(msgs, list) or not msgs:
+                    self._error(400, "messages must be a non-empty list", "invalid_request")
+                    return
+
+                def text_of(content: Any) -> str:
+                    if isinstance(content, str):
+                        return content
+                    return " ".join(
+                        str(b.get("text", "")) for b in content or [] if b.get("type") == "text"
+                    )
+
+                last_user = next(
+                    (text_of(m.get("content")) for m in reversed(msgs) if m.get("role") == "user"),
+                    "",
+                )
+                has_result = any(
+                    isinstance(m.get("content"), list)
+                    and any(b.get("type") == "tool_result" for b in m["content"])
+                    for m in msgs
+                )
+                tools = req.get("tools") or []
+                tool = None if has_result or not tools else str(tools[0].get("name") or "tool")
+                text, _ = server.reply_for(last_user, req)
+                usage = {"input_tokens": len(last_user.split()), "output_tokens": len(text.split())}
+                stop = "tool_use" if tool else server.messages_stop_reason
+                blocks: list[dict[str, Any]] = [{"type": "text", "text": text}]
+                if tool:
+                    blocks = [{"type": "tool_use", "id": "toolu_fake_1", "name": tool,
+                               "input": TOOL_ARGUMENTS}]  # fmt: skip
+                head = {"id": "msg_fake", "type": "message", "role": "assistant", "model": model}
+                if not req.get("stream"):
+                    self._send(200, {**head, "content": blocks, "stop_reason": stop,
+                                     "stop_sequence": None, "usage": usage})  # fmt: skip
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Connection", "close")
                 self.end_headers()
-                for piece in text.split(" ") or [text]:
+
+                def emit(doc: dict[str, Any]) -> None:
+                    self.wfile.write(f"event: {doc['type']}\ndata: {json.dumps(doc)}\n\n".encode())
+
+                emit({"type": "message_start", "message": {**head, "content": [], "stop_reason": None,
+                                                          "stop_sequence": None,
+                                                          "usage": {"input_tokens": usage["input_tokens"],
+                                                                    "output_tokens": 1}}})  # fmt: skip
+                if tool:
+                    start = {"type": "tool_use", "id": "toolu_fake_1", "name": tool, "input": {}}
+                    emit({"type": "content_block_start", "index": 0, "content_block": start})
+                    args = json.dumps(TOOL_ARGUMENTS)
+                    for part in (args[:6], args[6:]):
+                        emit({"type": "content_block_delta", "index": 0,
+                              "delta": {"type": "input_json_delta", "partial_json": part}})  # fmt: skip
+                else:
+                    emit({"type": "content_block_start", "index": 0,
+                          "content_block": {"type": "text", "text": ""}})  # fmt: skip
+                    for piece in text.split(" ") or [text]:
+                        emit({"type": "content_block_delta", "index": 0,
+                              "delta": {"type": "text_delta", "text": piece + " "}})  # fmt: skip
+                emit({"type": "content_block_stop", "index": 0})
+                emit({"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+                      "usage": {"output_tokens": usage["output_tokens"]}})  # fmt: skip
+                emit({"type": "message_stop"})
+                self.close_connection = True
+
+            def _stream(self, model: str, text: str, tool: str | None = None) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if tool:
+                    args = json.dumps(TOOL_ARGUMENTS)
+                    first = {"index": 0, "id": "call_fake_1", "type": "function",
+                             "function": {"name": tool, "arguments": ""}}  # fmt: skip
+                    for part in (
+                        first,
+                        *({"index": 0, "function": {"arguments": a}} for a in (args[:6], args[6:])),
+                    ):
+                        ch = {"choices": [{"index": 0, "delta": {"tool_calls": [part]}}]}
+                        self.wfile.write(f"data: {json.dumps(ch)}\n\n".encode())
+                for piece in [] if tool else text.split(" ") or [text]:
                     ch = {"choices": [{"index": 0, "delta": {"content": piece + " "}}]}
                     self.wfile.write(f"data: {json.dumps(ch)}\n\n".encode())
-                done = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+                stop = "tool_calls" if tool else "stop"
+                done = {"choices": [{"index": 0, "delta": {}, "finish_reason": stop}]}
                 self.wfile.write(f"data: {json.dumps(done)}\n\ndata: [DONE]\n\n".encode())
                 self.close_connection = True
 

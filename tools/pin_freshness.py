@@ -84,6 +84,8 @@ SOURCES: dict[str, tuple[str, str]] = {
     "role:prowler/prowler_version": ("pypi", "prowler"),
     "role:caldera/caldera_version": ("github", "apache/caldera"),
     "role:stratus/stratus_version": ("github", "DataDog/stratus-red-team"),
+    "role:raptor/raptor_version": ("github", "gadievron/raptor"),
+    "role:raptor/raptor_semgrep_version": ("pypi", "semgrep"),
     "role:caddy/caddy_image": ("github", "caddyserver/caddy"),
     "role:caddy/caddy_lego_version": ("github", "go-acme/lego"),
     "role:caddy_auth_proxy/caddy_auth_proxy_image": ("github", "oauth2-proxy/oauth2-proxy"),
