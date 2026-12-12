@@ -1,6 +1,6 @@
 ---
-summary: "The scoped vault server's reads by line, section and search, and whole-file state writes by compare-and-swap with the outbox record the sync applies."
-summary_of: outline:sha256:8f132af3940b72e7
+summary: "The scoped vault server: reads by line, section and search, newest-first paged listing, and compare-and-swap state writes with the sync's outbox record."
+summary_of: outline:sha256:620201a4904fc409
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -40,6 +40,18 @@ most `max_hits` lines (default 20, up to 100), each with `line` (1-based), `text
 
 Both read exactly what `read_vault_file` would: the same scope check, the caller's own outbox copy
 (and a pending state update, below) before the snapshot.
+
+## Listing a large directory: `list_vault_files(prefix, order?, offset?, limit?)`
+
+Notes are named with a leading date or time, so name descending is newest first. `order` is
+`newest` (the default: name descending) or `name` (ascending). In both, `dir/` entries come first
+and files after them, each group in the chosen order. `limit` is 1 to `list_max` (default and cap:
+`list_max`, 200 unless configured) and `offset` is an integer >= 0; anything else, or another
+`order`, is refused with a plain message. The answer has `entries`, `total` (every entry the caller
+may see under that prefix, outbox and snapshot together), `offset`, `next_offset` (the offset for
+the next page, `null` when done) and `truncated` (more entries follow). To reach the oldest,
+page on `next_offset`; the newest are on the first page. Scope is the same as before: a prefix
+outside the caller's readable prefixes is refused, and pending outbox notes are listed.
 
 ## State files: `write_state_file(path, body, expected_revision)`
 
