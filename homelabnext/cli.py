@@ -336,6 +336,13 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "settings'; --check reads one LastHour window per node)",
         lambda a: importlib.import_module("homelabnext.dns_mcp").main(a),
     ),
+    "vault": (
+        "mcp (the scoped notes-vault MCP server over streamable HTTP: read_vault_file, "
+        "list_vault_files, write_finding, write_proposal; the caller is the OS user that owns the "
+        "connecting socket, read from the kernel's table, and its scope is the settings'; "
+        "--check verifies the snapshot and outbox trees)",
+        lambda a: importlib.import_module("homelabnext.notevault_mcp").main(a),
+    ),
     "cases": (
         "mcp (the read-only case-management MCP server over streamable HTTP: alerts, cases, "
         "IOCs, assets, timeline and notes; no write tool; the origin and token file are the "
