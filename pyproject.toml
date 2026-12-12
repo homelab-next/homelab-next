@@ -230,7 +230,10 @@ suite_budgets = [
   # cutover wave-1 modules joined: 3.12 measured 152.2 s (#424, red over 150), about 1.3x
   # 300 since the wave-2 modules joined: main measured 206s on 3.12 (7a21c99b, red over 200), the stackstorm pull
   # request 222s; 300 is about 1.3x that with two module test files still to land
-  "tests/modules = 525",  # 1.4x 340 s
+  # 740 since the section-H module PRs (2026-12-12: ghidra #910 measured 920.2 s summed over the shards under the
+  # 1.75 xdist scale, i.e. 525.8 s against 525; main 853.2 s and 862.5 s, so 0.94x of the scaled budget with no test
+  # added): 740 is 1.4x 525.8 s, the 2026-11-23 rule
+  "tests/modules = 740",
   "tests/packaging = 120",  # builds and installs the wheel and the sdist
   # each test builds the whole repository graph (about 2s a build), so the suite grows with the docs;
   # 100 since CI measured 91s with 30 ADRs; 130 since CI measured 100.8s with 32 ADRs and the
@@ -239,7 +242,10 @@ suite_budgets = [
   "tests/graph = 195",  # 1.4x 127 s
   # the read-only server starts the MCP SDK over stdio and builds the repository graph, and the
   # catalog's file-level rules (record files, locks, renders, imports) each copy the catalog
-  "tests/mcp = 115",
+  # 165 since the vault listing fix and the section-H modules (2026-12-12: ghidra #910 measured 203.5 s and
+  # stratus #904 201.4 s summed under the 1.75 xdist scale against 201.2 s, i.e. 116.3 s against 115; main 193.2 s
+  # and 176.9 s): 165 is about 1.4x 116.3 s, the 2026-11-23 rule
+  "tests/mcp = 165",
   # 80 since the shard-report tests (subprocess pytest runs) joined: 50.5 s and 54.9 s on 3.11/3.12
   # (2026-11-17, twelve shards) against 57.8 s and 61.9 s (over the 60 s default) with the tests
   # of this change before they were trimmed; 80 is about 1.3x the slower figure
