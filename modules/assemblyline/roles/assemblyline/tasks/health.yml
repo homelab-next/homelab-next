@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: every container of the spec runs and is healthy; the front answers on the guest's own
+# address and an anonymous API call is refused; the administrator signs in with the password in the
+# secret store; the CAPE service is enabled exactly when a CAPE backend is configured; and, when the
+# handoff is configured, its key, pinned host key and timer are in place. Read-only: a sign-in opens
+# a session and changes nothing else.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Every container of the spec is running and healthy
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: health
+      vars:
+        compose_app_name: "{{ assemblyline_project }}"
+        compose_app_dir: "{{ assemblyline_app.compose_app_dir }}"
+        compose_app_spec: "{{ assemblyline_app.compose_app_spec }}"
+    - name: The front answers its page
+      ansible.builtin.uri:
+        url: "https://{{ assemblyline_bind }}:{{ assemblyline_port | int }}/"
+        ca_path: "{{ assemblyline_health_ca }}"
+        status_code: 200
+        timeout: "{{ assemblyline_health_timeout | int }}"
+      changed_when: false
+      check_mode: false
+    - name: An anonymous call to the API is refused
+      ansible.builtin.uri:
+        url: "https://{{ assemblyline_bind }}:{{ assemblyline_port | int }}/api/v4/user/whoami/"
+        ca_path: "{{ assemblyline_health_ca }}"
+        status_code: [401, 403]
+        timeout: "{{ assemblyline_health_timeout | int }}"
+      changed_when: false
+      check_mode: false
+    - name: The administrator signs in with the password in the secret store
+      ansible.builtin.uri:
+        url: "https://{{ assemblyline_bind }}:{{ assemblyline_port | int }}/api/v4/auth/login/"
+        method: POST
+        body_format: json
+        body:
+          user: "{{ assemblyline_admin_user }}"
+          password: "{{ lookup('hnx_secret', assemblyline_admin_login_ref) }}"
+        ca_path: "{{ assemblyline_health_ca }}"
+        status_code: 200
+        timeout: "{{ assemblyline_health_timeout | int }}"
+      changed_when: false
+      check_mode: false
+      no_log: true
+    - name: Ask which services are installed and enabled
+      ansible.builtin.include_tasks: exec.yml
+      vars:
+        assemblyline_exec_label: SERVICES
+        assemblyline_exec_hide: false
+        assemblyline_exec_env: {HNX_MODE: report}
+    - name: CAPE is enabled exactly when a backend is configured, and the configured services are installed
+      vars:
+        assemblyline_enabled: "{{ (assemblyline_exec_out.stdout | regex_search('HNX-SERVICES (.*)', '\\1') | first) | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - (assemblyline_enabled.get('CAPE', false) | bool) == (assemblyline_cape_backend | length > 0)
+          - assemblyline_services | map(attribute='name') | reject('in', assemblyline_enabled.keys() | list) | list | length == 0
+        fail_msg: >-
+          assemblyline: services {{ assemblyline_enabled }}; CAPE must be enabled exactly when a CAPE
+          backend is configured ({{ assemblyline_cape_backend | length > 0 }}) and every configured
+          service must be installed (the updater installs them after the first start)
+  tags: [health]
