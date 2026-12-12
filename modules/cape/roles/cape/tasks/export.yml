@@ -11,12 +11,12 @@
       ansible.builtin.include_tasks: results.yml
     - name: Export every finished report as a result
       ansible.builtin.command:
-        argv: [python3, -I, "{{ cape_script_dir }}/cape_results.py", export, "{{ cape_root }}/storage/analyses", "{{ cape_results_dir }}"]
+        argv: [python3, -I, "{{ cape_results_script }}", export, "{{ cape_root }}/storage/analyses", "{{ cape_results_dir }}"]
       become_user: "{{ cape_user }}"
       changed_when: true
     - name: Write the snapshot (a snapshot is never overwritten)
       ansible.builtin.command:
-        argv: [python3, -I, "{{ cape_script_dir }}/cape_results.py", snapshot, "{{ cape_results_dir }}", "{{ cape_export_dir }}"]
+        argv: [python3, -I, "{{ cape_results_script }}", snapshot, "{{ cape_results_dir }}", "{{ cape_export_dir }}"]
       register: cape_snapshot
       changed_when: true
       failed_when: cape_snapshot.rc != 0 and 'nothing to snapshot' not in cape_snapshot.stderr

@@ -11,11 +11,11 @@
       ansible.builtin.include_tasks: results.yml
     - name: Check the snapshot before changing anything
       ansible.builtin.command:
-        argv: [python3, -I, "{{ cape_script_dir }}/cape_results.py", check, "{{ cape_restore_source }}"]
+        argv: [python3, -I, "{{ cape_results_script }}", check, "{{ cape_restore_source }}"]
       changed_when: false
     - name: Restore it into the results tree
       ansible.builtin.command:
-        argv: [python3, -I, "{{ cape_script_dir }}/cape_results.py", restore, "{{ cape_restore_source }}", "{{ cape_results_dir }}"]
+        argv: [python3, -I, "{{ cape_results_script }}", restore, "{{ cape_restore_source }}", "{{ cape_results_dir }}"]
       become_user: "{{ cape_user }}"
       changed_when: true
   tags: [restore]

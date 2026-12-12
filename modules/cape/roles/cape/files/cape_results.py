@@ -5,7 +5,8 @@
 #   kind: job
 #   purpose: Turn each finished sample-analysis task's JSON report into a results tree and one summary record per task (task id, sha256, start and end in UTC, score, signature count), and snapshot, check and restore that tree.
 #   owner: operator
-#   trigger: [role:cape]
+#   trigger: [role:cape, timer:cape/cape-results]
+#   installs_to: /usr/local/libexec/homelabnext/hnx-cape-results
 #   inputs: the sandbox's analyses directory (storage/analyses/<task id>/reports/report.json), or a results snapshot
 #   outputs: results/<task id>/report.json, results/summary/<task id>.json, results/summary.jsonl, and snapshots with a sha256 listing
 #   exit:
