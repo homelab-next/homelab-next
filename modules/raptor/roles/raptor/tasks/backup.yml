@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# The backup takes the data root (the guest's backup job, or a file backup of the manifest's paths):
+# the results, the export and the pinned source. The configuration directory is NOT in the manifest:
+# it holds the gateway key and is re-rendered from the role's variables and the secret store by the
+# install. The export runs first, so a restore never depends on a run being caught mid-write.
+- block:
+    - name: Write the exit copy
+      ansible.builtin.include_tasks: export.yml
+    - name: Write the backup manifest
+      ansible.builtin.copy:
+        dest: "{{ raptor_data_root }}/backup-manifest.json"
+        content: "{{ {'service': raptor_logical_id,
+                      'paths': [raptor_results, raptor_export_dir],
+                      'restore_from': raptor_export_dir,
+                      'note': 'the configuration directory (the gateway key) is not listed: the install re-renders it from the secret store; the source and environment are rebuilt from the pin'} | to_nice_json }}\n"
+        owner: root
+        group: "{{ raptor_group }}"
+        mode: "0640"
+  tags: [backup]

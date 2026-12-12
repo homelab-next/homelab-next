@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# The allowlist and paths (config.json, no secret) and the wrapper: all the export needs, no key.
+- name: Write the wrapper's configuration (the allowlist and paths; no secret)
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: "{{ raptor_config_file }}"
+    owner: root
+    group: "{{ raptor_group }}"
+    mode: "0640"
+  tags: [export]
+
+- name: Install the wrapper
+  ansible.builtin.copy:
+    src: hnx_raptor.py
+    dest: "{{ raptor_wrapper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [export]

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The module's dependencies are the secret store (the gateway key, by name) and the gateway itself;
+# the first converge also needs the install-time egress, which a readiness check cannot prove
+# without making the connection: the clone and the pip install say so.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The gateway key resolves in its form
+      ansible.builtin.include_tasks: credentials.yml
+  tags: [readiness]
