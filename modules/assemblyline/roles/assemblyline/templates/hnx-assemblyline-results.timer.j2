@@ -1,0 +1,10 @@
+# Managed by Ansible (module assemblyline). Do not edit.
+[Unit]
+Description=Results export for the file-triage appliance
+
+[Timer]
+OnCalendar={{ assemblyline_results_calendar }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

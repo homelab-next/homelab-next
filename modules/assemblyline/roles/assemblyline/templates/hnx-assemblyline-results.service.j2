@@ -1,0 +1,8 @@
+# Managed by Ansible (module assemblyline). Do not edit.
+[Unit]
+Description=Write one JSON summary per completed AssemblyLine submission
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I {{ assemblyline_data_root }}/hnx-al-export.py results --config {{ assemblyline_data_root }}/export.json

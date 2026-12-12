@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+# File triage for the lab's self-audit (modules/assemblyline): AssemblyLine 4's compose appliance
+# (profile "minimal") as one compose_app project. The UI and API are one TLS front published on the
+# guest's own address; nothing else is published.
+# assemblyline_logical_id (required): the instance's id, e.g. triage
+#
+# The release and every image pinned by tag AND digest. The five AssemblyLine images carry the release
+# tag (checked); the datastore, the broker, the filestore and the TLS front are upstream's own
+# choices. cccs/nginx-ssl-frontend (and the filestore image, in vars/main.yml) publish only a moving "latest" tag,
+# which compose_app refuses: the digest is the pin and the tag below is a label (docker ignores a tag given with a digest).
+assemblyline_release: "4.8.0.stable4"
+assemblyline_core_image: "docker.io/cccs/assemblyline-core:4.8.0.stable4@sha256:4c309a7aa82792966c0cce8fbb7db436301b979525d3de351dd37f550c5f8a86"
+assemblyline_rust_image: "docker.io/cccs/assemblyline-rust:4.8.0.stable4@sha256:e2107f53d0ee2e08bb497202ced436cd6384981fbf3f9421891f8d1694a23f6e"
+assemblyline_ui_image: "docker.io/cccs/assemblyline-ui:4.8.0.stable4@sha256:8134f772e07ac81d044c65419e0b59f953b6fa15e4cc50392524bbf5926cb3c3"
+assemblyline_socketio_image: "docker.io/cccs/assemblyline-socketio:4.8.0.stable4@sha256:9c4ba43fa3e8c45771627ddae8878e2d839a00e0718114150abc21f3033b3409"
+assemblyline_frontend_image: "docker.io/cccs/assemblyline-ui-frontend:4.8.0.stable4@sha256:8db2759242bfd12cc88b414b58d50c9014d2e8b3a4e7761a30a679e263af6437"
+assemblyline_elasticsearch_image: "docker.elastic.co/elasticsearch/elasticsearch:8.10.2@sha256:d118fc05cfa714a4577731384ec8b08fe7e70c203a6949b0581e0f6ebe54b0af"
+assemblyline_redis_image: "docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3"
+assemblyline_nginx_image: "docker.io/cccs/nginx-ssl-frontend:pinned-20261212@sha256:59ca2acd02619dcdbd7bc9559c728b06be91d1a83cb5bc426eed1bfd3fb47a51"
+# the REGISTRY value upstream's service images are templated with (an offline mirror prefix): empty, or ending in "/"; the core images' own mirror is set in the image pins
+assemblyline_registry_prefix: ""
+# the name the TLS front's certificate and the UI carry (the inventory's name for the guest; a site sets its own)
+assemblyline_domain: "{{ inventory_hostname }}"
+# published on the guest's own address (the inventory's ansible_host), never all interfaces
+assemblyline_bind: "{{ ansible_host }}"
+assemblyline_port: 443
+assemblyline_dir: /opt/compose/assemblyline
+assemblyline_owner: root
+assemblyline_group: root
+# the module's data root on its host: es/ (datastore), filestore/, redis/, config/ (generated
+# configuration and the front's certificate), service_config/, results/, export/, handoff/
+assemblyline_data_root: /var/lib/hnx-modules/assemblyline
+# create a self-signed certificate for the front when none is in config/; a site that brings its own
+# certificate places nginx.crt and nginx.key there first
+assemblyline_tls_self_signed: true
+# the numeric users the datastore's and the broker's containers run as (their images' own ids; no account
+# on the host has them)
+assemblyline_es_uid: 1000
+assemblyline_redis_uid: 999
+assemblyline_elastic_heap_mb: 2048
+assemblyline_elastic_mem_limit: 4g
+assemblyline_core_mem_limit: 1g
+assemblyline_filestore_mem_limit: 1g
+assemblyline_broker_mem_limit: 1g
+# a CA bundle (or the self-signed certificate itself) the health check trusts for the front
+assemblyline_health_ca: "{{ assemblyline_data_root }}/config/nginx.crt"
+# services the scaler keeps ready (upstream's service_defaults.min_instances): 0 starts on demand
+assemblyline_service_min_instances: 0
+# credentials (secret store references; the values are never printed)
+assemblyline_admin_user: admin
+assemblyline_admin_login_ref: secret:assemblyline/admin-password
+assemblyline_elastic_login_ref: secret:assemblyline/elastic-password
+assemblyline_filestore_login_ref: secret:assemblyline/filestore-password
+assemblyline_service_api_ref: secret:assemblyline/service-api-key
+# the analysis services to install, each {name, repository} (the updater installs them from the stable
+# channel). A small static
+# set that needs no external account; CAPE is NOT in it and is added only by assemblyline_cape_backend.
+assemblyline_services:
+  - {name: Extract, repository: cccs/assemblyline-service-extract}
+  - {name: Characterize, repository: cccs/assemblyline-service-characterize}
+  - {name: PE, repository: cccs/assemblyline-service-pe}
+  - {name: ELF, repository: cccs/assemblyline-service-elf}
+  - {name: Oletools, repository: cccs/assemblyline-service-oletools}
+  - {name: PDFId, repository: cccs/assemblyline-service-pdfid}
+  - {name: Frankenstrings, repository: cccs/assemblyline-service-frankenstrings}
+  - {name: Yara, repository: cccs/assemblyline-service-yara}
+  - {name: Safelist, repository: cccs/assemblyline-service-safelist}
+  - {name: Badlist, repository: cccs/assemblyline-service-badlist}
+# The dynamic-analysis backend (module `cape`). Empty: the CAPE service is not installed and any
+# installed copy is set disabled. When set: {url, api_token_secret_name}. The upstream CAPE service
+# speaks plain http to the REST API and has no TLS or CA setting, so url must be http://host[:port]
+# (a hostname or an address of the cape guest inside the contained zone) and https:// is refused.
+# api_token_secret_name is the secret store name (with or without the secret: prefix) of the API token.
+assemblyline_cape_backend: {}
+# Static-analysis handoff to the ghidra guest's inbox (module `ghidra`), default OFF. When enabled:
+# {host, user, inbox_path, ssh_key_secret_name, host_key} plus optional port (22), file_types,
+# min_score, max_file_mb. Files named <sha256> and a sidecar <sha256>.json are pushed by rsync over ssh.
+assemblyline_ghidra_handoff: {}
+# the handoff's selection when enabled: AssemblyLine file types, and the lowest submission score
+assemblyline_ghidra_handoff_file_types:
+  - executable/windows/pe32
+  - executable/windows/pe64
+  - executable/windows/dll32
+  - executable/windows/dll64
+  - executable/linux/elf32
+  - executable/linux/elf64
+assemblyline_ghidra_handoff_min_score: 500
+assemblyline_ghidra_handoff_max_file_mb: 64
+# the results export: one JSON per completed submission in results/, written by a timer
+assemblyline_results_export_timer: true
+assemblyline_results_calendar: "*:0/15"
+assemblyline_results_lookback_days: 7
+# the verdict bands applied to a submission's max score (this lab's mapping)
+assemblyline_verdict_suspicious: 100
+assemblyline_verdict_highly_suspicious: 500
+assemblyline_verdict_malicious: 1000
+# the account that owns what ROOT executes as a unit: the export script, its configuration and the units
+# (never the application owner); only an unprivileged test sets these
+assemblyline_root_owner: root
+assemblyline_root_group: root
+assemblyline_unit_dir: /etc/systemd/system
+assemblyline_start: true
+assemblyline_validate_with_docker: true
+assemblyline_health_timeout: 15
+assemblyline_ready_timeout: 900

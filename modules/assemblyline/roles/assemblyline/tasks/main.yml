@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Refuse a missing or malformed credential before anything is rendered
+  ansible.builtin.include_tasks: credentials.yml
+
+- name: Create the data directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Prepare the guest (kernel limit, certificate, service configuration volume)
+  ansible.builtin.include_tasks: host.yml
+
+- name: Write the appliance configuration
+  ansible.builtin.include_tasks: config.yml
+
+- name: Build the application spec and the credentials
+  ansible.builtin.include_tasks: app.yml
+
+- name: Render and start the appliance
+  ansible.builtin.include_role:
+    name: compose_app
+  vars:
+    compose_app_name: "{{ assemblyline_app.compose_app_name }}"
+    compose_app_dir: "{{ assemblyline_app.compose_app_dir }}"
+    compose_app_data_dir: "{{ assemblyline_app.compose_app_data_dir }}"
+    compose_app_export_dir: "{{ assemblyline_app.compose_app_export_dir }}"
+    compose_app_owner: "{{ assemblyline_app.compose_app_owner }}"
+    compose_app_group: "{{ assemblyline_app.compose_app_group }}"
+    compose_app_start: "{{ assemblyline_app.compose_app_start }}"
+    compose_app_validate_with_docker: "{{ assemblyline_app.compose_app_validate_with_docker }}"
+    compose_app_spec: "{{ assemblyline_app.compose_app_spec }}"
+    compose_app_secret_env: "{{ assemblyline_secret_env }}"
+    compose_app_bind_roots: ["{{ assemblyline_dir }}", "{{ assemblyline_data_root }}"]
+    # the scaler and updater start and update the analysis services' containers through the docker
+    # socket and run as root to use it (upstream runs them privileged: this deviates by dropping that);
+    # no other service gets either
+    compose_app_allow_docker_socket: true
+    compose_app_allow_root: true
+  no_log: true
+
+# The components read their configuration and credentials once, at start: a changed file or env file
+# reaches them by a restart (compose's up -d does not see a changed mount).
+- name: Restart the components that read a changed configuration
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ assemblyline_dir }}/docker-compose.yml", restart]
+  changed_when: true
+  when: assemblyline_start | bool and (assemblyline_config is changed or assemblyline_es_config is changed)
+
+- name: Wait for the front to answer (a refusal of an anonymous call is an answer)
+  ansible.builtin.uri:
+    url: "https://{{ assemblyline_bind }}:{{ assemblyline_port | int }}/api/v4/auth/login/"
+    ca_path: "{{ assemblyline_health_ca }}"
+    status_code: [200, 400, 401, 403, 405]
+    timeout: "{{ assemblyline_health_timeout | int }}"
+  register: assemblyline_up
+  until: assemblyline_up.status | default(0) in [200, 400, 401, 403, 405]
+  retries: "{{ ((assemblyline_ready_timeout | int) / 10) | int }}"
+  delay: 10
+  changed_when: false
+  when: assemblyline_start | bool
+
+- name: Create the first administrator on an empty datastore
+  ansible.builtin.include_tasks: exec.yml
+  vars:
+    assemblyline_exec_label: ADMIN
+    assemblyline_exec_env:
+      HNX_MODE: admin
+      HNX_ADMIN_USER: "{{ assemblyline_admin_user }}"
+      HNX_ADMIN_PASSWORD: "{{ lookup('hnx_secret', assemblyline_admin_login_ref) }}"
+  when: assemblyline_start | bool
+
+# The CAPE service is installed by the updater only with a backend. With one, wait for the install
+# (the updater pulls the image), then point it at the backend and enable it; without one, make sure
+# an installed copy is disabled. Exit 3 from the script means "not installed yet".
+- name: Configure the CAPE service (enabled with a backend, disabled without)
+  ansible.builtin.command:
+    argv: "{{ ['docker', 'compose', '-f', assemblyline_dir ~ '/docker-compose.yml', 'exec', '-T']
+             + ((['-e'] * (assemblyline_cape_env | length)) | zip(assemblyline_cape_env.keys() | sort) | flatten)
+             + ['ui', 'python3', '-'] }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'hnx-al-configure.py') }}"
+  environment: "{{ assemblyline_cape_env }}"
+  vars:
+    assemblyline_cape_env: >-
+      {{ {'HNX_MODE': 'cape'} | combine(
+           {'HNX_CAPE_BACKEND': {'host': assemblyline_cape_host, 'port': assemblyline_cape_port | int} | to_json} if assemblyline_cape_backend | length > 0 else {}) }}
+  register: assemblyline_cape_cfg
+  until: "assemblyline_cape_cfg.rc == 0 and 'HNX-CAPE ' in assemblyline_cape_cfg.stdout"
+  retries: "{{ ((assemblyline_ready_timeout | int) / 20) | int }}"
+  delay: 20
+  changed_when: "'enabled' in assemblyline_cape_cfg.stdout or ('disabled' in assemblyline_cape_cfg.stdout and 'unchanged' not in assemblyline_cape_cfg.stdout)"
+  when: assemblyline_start | bool
+
+- name: Install the export script and its configuration
+  ansible.builtin.include_tasks: scripts.yml
+
+- name: Install the timers
+  ansible.builtin.include_tasks: units.yml

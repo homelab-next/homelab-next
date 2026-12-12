@@ -1,0 +1,9 @@
+# Managed by Ansible (module assemblyline). Do not edit.
+# The settings upstream passes the datastore as environment variables, as a file: a settings name with
+# dots cannot be a compose_app environment key.
+cluster.name: assemblyline
+network.host: 0.0.0.0
+discovery.type: single-node
+xpack.security.enabled: true
+ingest.geoip.downloader.enabled: false
+logger.level: WARN

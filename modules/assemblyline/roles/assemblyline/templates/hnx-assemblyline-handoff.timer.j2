@@ -1,0 +1,10 @@
+# Managed by Ansible (module assemblyline). Do not edit.
+[Unit]
+Description=Static-analysis handoff for the file-triage appliance
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

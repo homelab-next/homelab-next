@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Validate a release bump and record it as pending. A bump is a change of every AssemblyLine image's
+# tag and digest together (the core, rust, UI, socket and front-end images share one release tag):
+# the new pins are given as variables of this run (assemblyline_*_image), the target release names the
+# tag they must all carry. The converge that follows (the playbook exports first) renders them.
+- block:
+    - name: Refuse a target that is not a newer release carried by all five images
+      ansible.builtin.assert:
+        that:
+          - assemblyline_target_release is match(assemblyline_release_pattern)
+          - assemblyline_target_release is version(assemblyline_release, '>')
+          - "[assemblyline_core_tag, assemblyline_rust_tag, assemblyline_ui_tag, assemblyline_socketio_tag, assemblyline_frontend_tag]
+              | reject('eq', assemblyline_target_release) | list | length == 0"
+        fail_msg: >-
+          assemblyline: the target must be a release like 4.8.0.stable5 newer than {{ assemblyline_release }}
+          and the five AssemblyLine images (core, rust, ui, socketio, frontend) must be given with that tag
+          and their own digests; got {{ assemblyline_target_release | default('?') }}
+    - name: Validate the inputs (the new pins, once the release is the target)
+      ansible.builtin.include_tasks: validate.yml
+      vars:
+        assemblyline_release: "{{ assemblyline_target_release }}"
+    - name: Record the pending bump
+      ansible.builtin.copy:
+        dest: "{{ assemblyline_dir }}/upgrade-pending.json"
+        content: "{{ {'from': assemblyline_release, 'to': assemblyline_target_release} | to_nice_json }}\n"
+        owner: "{{ assemblyline_owner }}"
+        group: "{{ assemblyline_group }}"
+        mode: "0644"
+  tags: [upgrade]

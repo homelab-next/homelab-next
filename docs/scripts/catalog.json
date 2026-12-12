@@ -197,6 +197,43 @@
     },
     {
       "exit": {
+        "0": "done",
+        "3": "the CAPE service is not installed yet and a backend is configured (the role retries)"
+      },
+      "id": "assemblyline-configure",
+      "inputs": "the mode and its settings in the environment (HNX_MODE and the others named below), the appliance's datastore",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one HNX-<label> line on stdout",
+      "owner": "operator",
+      "path": "modules/assemblyline/roles/assemblyline/files/hnx-al-configure.py",
+      "purpose": "Inside the file-triage appliance's ui container, create the first account, point the CAPE service at its backend and enable it (or disable it), and report which services are enabled.",
+      "status": "active",
+      "trigger": [
+        "role:assemblyline"
+      ]
+    },
+    {
+      "exit": {
+        "0": "done",
+        "1": "the push to the inbox failed",
+        "2": "a refusal (an empty or mismatching snapshot, or the query in the appliance failed)"
+      },
+      "id": "assemblyline-export",
+      "inputs": "the appliance's datastore (one query through its ui container), the script's JSON configuration, a snapshot directory (restore)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "results/<sid>.json files, files and sidecars pushed by rsync over ssh, export/<stamp>/ with a listing, a line on stdout",
+      "owner": "operator",
+      "path": "modules/assemblyline/roles/assemblyline/files/hnx-al-export.py",
+      "purpose": "On the file-triage guest, write one JSON summary per completed submission, hand selected files to the static-analysis inbox, and write and restore the results' exit copy.",
+      "status": "active",
+      "trigger": [
+        "role:assemblyline"
+      ]
+    },
+    {
+      "exit": {
         "0": "reported"
       },
       "id": "broker-example-dhcp-leases",

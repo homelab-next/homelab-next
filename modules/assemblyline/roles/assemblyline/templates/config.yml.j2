@@ -1,0 +1,51 @@
+# Managed by Ansible (module assemblyline). Do not edit.
+# Upstream's appliance configuration (assemblyline-docker-compose, profile "minimal"), with the
+# `${NAME}` settings read by the components from their environment, which holds the credentials; no
+# credential is written in this file. Metrics, the archive and the optional MCP front are not enabled.
+core:
+  alerter:
+    delay: 0
+  metrics:
+    redis:
+      host: redis
+      port: 6379
+  scaler:
+    cpu_overallocation: 8
+    service_defaults:
+      backlog: 10
+      shrink: 20
+      min_instances: {{ assemblyline_service_min_instances | int }}
+  redis:
+    nonpersistent:
+      host: redis
+      port: 6379
+    persistent:
+      host: redis
+      port: 6379
+  updater:
+    # the services installed when the updater starts: the module's list (CAPE only with a backend)
+    auto_install:
+{% for s in assemblyline_install_services %}
+      - {name: {{ s.name | to_json }}, image: {{ ('${REGISTRY}' ~ s.repository) | to_json }}}
+{% endfor %}
+
+datastore:
+  hosts: ["http://elastic:${ELASTIC_PASSWORD}@elasticsearch:9200"]
+
+filestore:
+  archive: ["s3://al_storage_key:${FILESTORE_PASSWORD}@filestore:9000?s3_bucket=al-archive&use_ssl=False"]
+  cache: ["s3://al_storage_key:${FILESTORE_PASSWORD}@filestore:9000?s3_bucket=al-cache&use_ssl=False"]
+  storage: ["s3://al_storage_key:${FILESTORE_PASSWORD}@filestore:9000?s3_bucket=al-storage&use_ssl=False"]
+
+logging:
+  log_level: WARNING
+  log_to_console: true
+  log_to_file: false
+  log_to_syslog: false
+
+services:
+  image_variables:
+    REGISTRY: ${REGISTRY}
+
+ui:
+  fqdn: {{ assemblyline_domain | to_json }}

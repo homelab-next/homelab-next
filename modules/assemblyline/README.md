@@ -1,0 +1,196 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Module `assemblyline`: file triage for the lab's self-audit on a contained guest
+
+A feature module ([module manifest](../../docs/modules.md)) that runs
+[AssemblyLine 4](https://github.com/CybercentreCanada/assemblyline) (CCCS, MIT licence) as the **file
+triage** front of the lab's self-audit platform: it ingests files the lab's own defences collected,
+runs its analysis services on them, and calls a separate CAPEv2 guest (module `cape`) as its
+dynamic-analysis backend. It is **not a slot provider**: `docs/modules/slots.md` lists no file-analysis
+slot, so the module has no slot, no conformance target and no registry row. It packages the tool;
+which files are submitted, and when, is the operator's.
+
+**Scope:** lab-owned files and lab-internal self-validation of the lab's own defences. Use outside
+the lab needs explicit permission. AssemblyLine is MIT licensed (its
+[repository](https://github.com/CybercentreCanada/assemblyline/blob/master/LICENCE.md) and its
+[compose appliance](https://github.com/CybercentreCanada/assemblyline-docker-compose/blob/master/LICENSE));
+the analysis services it installs carry their own licences, which are the site's to review.
+
+| | |
+|---|---|
+| Kind | feature, no slot, no registry row, no public route, no SSO, no reverse proxy |
+| Product release | 4.8.0.stable4 (`assemblyline_release`); every image pinned by tag and digest |
+| Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 4 vCPU, 12 GB, 100 GB |
+| Role | `assemblyline` (role interface v1), a wrapper of the core `compose_app` |
+| Requires | `cap:secrets` (every credential, read by name at deploy time) |
+| Egress | install and upgrade only, optional (see Egress) |
+
+## Architecture
+
+The module follows upstream's documented **Docker Compose appliance**
+([`assemblyline-docker-compose`](https://github.com/CybercentreCanada/assemblyline-docker-compose),
+profile `minimal`), not its Kubernetes route, as one compose_app project of 18 containers:
+
+| Group | Containers |
+|---|---|
+| Stores | `elasticsearch` (datastore), `minio` (filestore), `redis` (broker) |
+| Front | `nginx` (TLS, the one published port), `frontend`, `ui` (UI and API), `socketio` |
+| Core | `dispatcher`, `ingester`, `plumber`, `service_server` (rust image); `alerter`, `expiry`, `heartbeat`, `statistics`, `workflow` (core image) |
+| Service control | `scaler` (starts the analysis services' containers), `updater` (installs and updates services) |
+
+Upstream's minimum for the appliance is **4 CPUs and 8 GB of RAM**; the manifest asks for 4 vCPU,
+12 GB and 100 GB (the extra memory is headroom for the analysis service containers the scaler starts,
+which run beside the compose project, and the disk is this module's own choice: upstream states none).
+
+* **Bind.** The UI and API are one TLS front on `assemblyline_bind` (the guest's own address, never all
+  interfaces) and `assemblyline_port` (443). The datastore, filestore, broker and service API publish
+  nothing. A self-signed certificate is created for `assemblyline_domain` when `config/nginx.crt` is
+  absent; a site brings its own by placing it there first.
+* **Ingestion** is AssemblyLine's own API and UI (its ingest and submit endpoints, its Python client);
+  the module adds no ingestion path.
+* **Credentials** (`cap:secrets`, read by name, never printed): the administrator
+  (`assemblyline_admin_login_ref`, used to create the first account on an empty datastore and by the
+  health sign-in), the datastore superuser, the filestore root and the service-API key. They are
+  written only to per-container env files (0600), never into the compose file or the configuration.
+* **Services.** `assemblyline_services` is a list of `{name, image}`; the default is a small static
+  set that needs no external account (Extract, Characterize, PE, ELF, Oletools, PDFId, Frankenstrings,
+  Yara, Safelist, Badlist). The updater installs them on its first start from upstream's `stable`
+  channel.
+* **Results.** `hnx-al-export.py results` (a timer, every 15 minutes) writes one JSON per completed
+  submission to `<data root>/results/<sid>.json`: `sid`, `sha256` (and `files`), `max_score`, `verdict`,
+  `services_run`, `started_utc`, `ended_utc`. The verdict bands are this lab's mapping of the score
+  (`assemblyline_verdict_*`: 100 suspicious, 500 highly suspicious, 1000 malicious). The lab's lake
+  and vault take these files from there; **the files themselves never leave the guest** unless the
+  handoff below is turned on.
+* **Remove.** The final results pass and the exit copy (`export/<stamp>/results/` with a
+  `listing.jsonl` of key, size and sha256) are written first (`export_first`), then the containers are
+  removed and the generated env files and the handoff key deleted. The data root and the secret
+  store's values are kept.
+
+## Pipeline: static (ghidra) and dynamic (cape) stages
+
+AssemblyLine is the front of a holistic pipeline; two sibling modules are its stages. Each interface is
+deliberately narrow and off by default.
+
+### Dynamic stage: the CAPE backend (module `cape`)
+
+`assemblyline_cape_backend` is empty by default: the CAPE service is **not installed** (it is not in the
+auto-install list) and, if a copy exists, it is set **disabled**. Set it to point the stage at the
+cape guest's REST API:
+
+```yaml
+assemblyline_cape_backend:
+  url: http://cape.example.org        # the cape guest's REST API (APIv2), inside the contained zone; add :<port> when it is not port 80
+  api_token_secret_name: secret:cape/api-token   # the secret store name of the API token
+```
+
+Then the module adds CAPE to the auto-install list, waits for the updater to install it, writes
+`remote_host_details.hosts` (`ip`, `port`, `token`, `internet_connected: false`,
+`inetsim_connected: false`) into the service's configuration in the datastore, and enables it. The
+token is read by name and reaches the `ui` container only as an env file value (the configuration
+script reads it there); it is never printed.
+
+What the **cape guest must provide** (upstream's CAPE service documentation): CAPEv2's REST API (APIv2)
+reachable from this guest, with `token_auth_enabled = yes` and the rate limits disabled in `api.conf`
+(the service makes more than five requests a minute), and the analysis VM images the site wants listed
+in the service's own settings. The calls the service makes are `GET /apiv2/cuckoo/status/`,
+`/machines/list/`, `/tasks/search/sha256/<sha256>/`, `POST /tasks/create/file/`, polling
+`/tasks/view/<id>/`, `GET /tasks/get/report/<id>/lite/zip/` and deleting the task.
+
+**`https://` is refused.** The upstream CAPE service builds its URL as `http://<ip>:<port>/apiv2` and has
+no TLS or CA setting, so a `verify_tls` or `ca` option cannot be honoured; the path between the two
+guests is a contained-zone link the site secures (its firewall allows this guest to the cape guest's API
+port and nothing else). A TLS-terminating proxy in front of the cape API is a site choice that does not
+change this interface.
+
+### Static stage: the ghidra handoff (module `ghidra`)
+
+`assemblyline_ghidra_handoff` is empty by default (off). Set it to push selected files to the ghidra
+guest's inbox:
+
+```yaml
+assemblyline_ghidra_handoff:
+  host: ghidra.example.org
+  user: inbox
+  inbox_path: /srv/ghidra/inbox
+  ssh_key_secret_name: secret:assemblyline/ghidra-handoff-key   # a dedicated key
+  host_key: "ghidra.example.org ssh-ed25519 AAAA..."            # the guest's pinned host key
+```
+
+Contract (the ghidra side is built to match it):
+
+* **Files** are named by their sha256 (`<sha256>`), and each has a sidecar `<sha256>.json`:
+  `{"sid": ..., "sha256": ..., "submitted_utc": ..., "source": "assemblyline"}`.
+* **Transport** is `rsync` over `ssh` with the dedicated key read by name from the secret store (written
+  0600 on this guest, never printed) to `user@host:inbox_path`. The file is pushed first and its sidecar
+  second, so the sidecar's arrival says the file is complete. The host key is pinned (no trust on first
+  use). A file already sent is recorded (`handoff/sent.json`) and not sent again.
+* **Which files go** is `assemblyline_ghidra_handoff_file_types` (AssemblyLine file types; default the
+  Windows PE/DLL and Linux ELF types) and `assemblyline_ghidra_handoff_min_score` (default 500, so only
+  files of a highly suspicious or worse submission; a conservative default), at most
+  `assemblyline_ghidra_handoff_max_file_mb` (64) each. A timer runs it every 15 minutes.
+* **Results come back** through the ghidra guest's own results directory. **Reading them back into
+  AssemblyLine is deferred**; until then they sit beside the lab's other results.
+
+## What the site must provide
+
+* The guest (kind `vm`, marked `isolated: true`), its address, and `docker_engine` applied first.
+* The secret store values: `assemblyline/admin-password`, `elastic-password`, `filestore-password` and
+  `service-api-key` (16 or more of letters, digits and `. _ ~ -`, all different); for the backend the
+  CAPE API token; for the handoff an OpenSSH private key.
+* Docker address pools wide enough for the networks the scaler creates (upstream's
+  [setup requirements](https://cybercentrecanada.github.io/assemblyline4_docs/installation/appliance/docker/)
+  set `default-address-pools` in `/etc/docker/daemon.json`; this module does not edit the daemon).
+* The network rules inside the contained zone: from this guest to the cape guest's API port and the
+  ghidra guest's ssh port, and from whatever submits files to this guest's front. Nothing else.
+* A signature and service **update-feed choice** (below), and the lab's decision about which analysis
+  services beyond the default set to install.
+
+## Egress
+
+Install and upgrade only, declared optional: the pinned images (large), the updater's installation of the
+configured services from Docker Hub's `stable` channel, and `rsync` and `openssh-client` when the handoff
+is on. **At run time the appliance opens nothing by default** except the configured CAPE backend and
+handoff target, which the site's contained-zone rules allow. Upstream's sample configuration also lists a
+MalwareBazaar file source and several services pull signature feeds (Yara, Suricata and others); this
+module enables **none** of them. Whether any signature or service update feed is allowed, from where and
+how often, is a site choice, made by granting the internet egress for the window and adding the service.
+
+The platform's generated egress policy does **not** filter containers on a compose bridge network (`hnx
+modules check` warns that internet egress for this role "is NOT enforced", docs/modules/apply.md). So the
+containment of this guest, including the analysis services' containers the scaler starts, rests on the
+site's network rules for the contained zone, not on the module's egress declaration.
+
+## Deviations from upstream's compose, on purpose
+
+* One project network instead of an `internal` core network plus an external one (compose_app declares one).
+  Containment is the isolated guest and the site's rules, not the network split.
+* `scaler` and `updater` run from the pinned core image (no local build) as root with the docker socket,
+  because starting and updating service containers needs it (it is root-equivalent on the guest, which is
+  why the guest is isolated); upstream also sets `privileged`, which this module does **not**
+  (`PYTHONUSERBASE` replaces the one symlink its build adds). The compose_app flags
+  (`compose_app_allow_root`, `compose_app_allow_docker_socket`) are set by the role and nowhere else.
+* The scaler's service-configuration volume is a local docker volume bound to the data root, created by the
+  role, because compose_app declares no named volumes.
+* Metrics, kibana, the archive and the optional MCP front (upstream's `full`, `archive` and `mcp` profiles)
+  are off; nothing is logged beyond the containers' own logs.
+
+## What is deferred
+
+This is a first draft, **not yet converged on a guest**; nothing here was deployed or run against a live
+appliance. Specifically:
+
+* Every container's behaviour under compose_app's `cap_drop: ALL`, the user choices and the healthchecks is
+  unproven. The healthchecks other than the datastore, broker, and the heartbeat ones are liveness probes
+  of a port or a file, and the rust and front images' shells are assumed. The first converge decides.
+* The configuration script (`files/hnx-al-configure.py`) writes the CAPE service's settings through the
+  datastore's `service_delta` the way upstream's bootstrap writes its first user; its API use is read from
+  upstream's models, not exercised.
+* Individual **service images float** on upstream's `stable` channel (the updater installs by channel); only
+  the core and store images are pinned by digest. Pinning each service is deferred.
+* **Backup of the datastore.** Only the results summaries are exported and restorable; a consistent
+  datastore and filestore backup (an Elasticsearch snapshot and a bucket copy) and a restore hook are
+  deferred, so the data root is named for the guest's backup but a live copy of it is not a claimed recovery.
+* Reading the ghidra results back into AssemblyLine, a lake table for the results summaries, and the
+  `cape` module's own side (the VM images and routing) are other work.
+* Metrics and kibana; per-service tuning (`min_instances`, classification, safelists); users beyond the first.
+* The footprint's disk is a choice, not upstream's number; size it from the volume of files expected.

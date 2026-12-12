@@ -83,6 +83,42 @@ SOURCES: dict[str, tuple[str, str]] = {
     ),
     "role:prowler/prowler_version": ("pypi", "prowler"),
     "role:caldera/caldera_version": ("github", "apache/caldera"),
+    "role:assemblyline/assemblyline_core_image": (
+        "none",
+        "the file-triage appliance's release tags read x.y.z.stableN, which the github source does not parse: "
+        "compare with the project's releases page (github.com/CybercentreCanada/assemblyline-docker-compose, .env) by hand",
+    ),
+    "role:assemblyline/assemblyline_rust_image": (
+        "none",
+        "one of the five images of the file-triage appliance's release: moves with assemblyline_core_image",
+    ),
+    "role:assemblyline/assemblyline_ui_image": (
+        "none",
+        "one of the five images of the file-triage appliance's release: moves with assemblyline_core_image",
+    ),
+    "role:assemblyline/assemblyline_socketio_image": (
+        "none",
+        "one of the five images of the file-triage appliance's release: moves with assemblyline_core_image",
+    ),
+    "role:assemblyline/assemblyline_frontend_image": (
+        "none",
+        "one of the five images of the file-triage appliance's release: moves with assemblyline_core_image",
+    ),
+    "role:assemblyline/assemblyline_elasticsearch_image": (
+        "none",
+        "the datastore image upstream's compose pins (docker.elastic.co): follow upstream's compose file by hand, "
+        "a patch version only (the appliance's own release decides a minor one)",
+    ),
+    "role:assemblyline/assemblyline_redis_image": (
+        "none",
+        "the Docker official image (docker.io/library/redis): compare its tags with the Redis release page by hand, "
+        "within the pinned major version",
+    ),
+    "role:assemblyline/assemblyline_nginx_image": (
+        "none",
+        "the appliance's TLS front (docker.io/cccs/nginx-ssl-frontend), published by its project under a moving tag only: "
+        "re-read the digest from the registry by hand and bump the label with it",
+    ),
     "role:caddy/caddy_image": ("github", "caddyserver/caddy"),
     "role:caddy/caddy_lego_version": ("github", "go-acme/lego"),
     "role:caddy_auth_proxy/caddy_auth_proxy_image": ("github", "oauth2-proxy/oauth2-proxy"),
@@ -401,6 +437,37 @@ NOTES: dict[str, str] = {
     "role:keycloak/keycloak_image": (
         "an image (modules/keycloak): bump the tag and its digest together, with product.version "
         "in modules/keycloak/module.yml and the lab registry's version"
+    ),
+    "role:assemblyline/assemblyline_core_image": (
+        "an image (modules/assemblyline): bump the five AssemblyLine images (core, rust, ui, socketio, frontend) together "
+        "to one release tag, each with its digest, through the upgrade playbook (the results are exported first; the "
+        "components migrate their own datastore on first start and cannot go back)"
+    ),
+    "role:assemblyline/assemblyline_rust_image": (
+        "an image (modules/assemblyline): the tag and its digest together with assemblyline_core_image, the same release tag "
+        "(the upgrade hook refuses a set that differs)"
+    ),
+    "role:assemblyline/assemblyline_ui_image": (
+        "an image (modules/assemblyline): the tag and its digest together with assemblyline_core_image, the same release tag "
+        "(the upgrade hook refuses a set that differs)"
+    ),
+    "role:assemblyline/assemblyline_socketio_image": (
+        "an image (modules/assemblyline): the tag and its digest together with assemblyline_core_image, the same release tag "
+        "(the upgrade hook refuses a set that differs)"
+    ),
+    "role:assemblyline/assemblyline_frontend_image": (
+        "an image (modules/assemblyline): the tag and its digest together with assemblyline_core_image, the same release tag "
+        "(the upgrade hook refuses a set that differs)"
+    ),
+    "role:assemblyline/assemblyline_elasticsearch_image": (
+        "an image (modules/assemblyline): the tag and its digest together, a patch version only; the appliance release "
+        "names the datastore version it supports"
+    ),
+    "role:assemblyline/assemblyline_redis_image": (
+        "an image (modules/assemblyline): the tag and its digest together, within the pinned major version"
+    ),
+    "role:assemblyline/assemblyline_nginx_image": (
+        "an image (modules/assemblyline): the digest read from the registry again and the label bumped with it"
     ),
     "role:intelowl/intelowl_image": (
         "an image (modules/intelowl): bump the tag and its digest together with intelowl_nginx_image "

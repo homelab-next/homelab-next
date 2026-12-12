@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+assemblyline_pinned_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z'
+assemblyline_release_pattern: '^[0-9]+\.[0-9]+\.[0-9]+\.stable[0-9]+\Z'
+assemblyline_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+assemblyline_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
+assemblyline_account_pattern: '^[a-z][a-z0-9_-]{0,31}\Z'
+assemblyline_domain_pattern: '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\Z'
+assemblyline_ipv4_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z'
+assemblyline_host_pattern: '^([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\Z'
+assemblyline_service_name_pattern: '^[A-Za-z][A-Za-z0-9_]{0,63}\Z'
+assemblyline_service_repo_pattern: '^cccs/assemblyline-service-[a-z0-9-]+\Z'
+assemblyline_filetype_pattern: '^[a-z0-9]+(/[a-z0-9._+-]+)+\Z'
+# a password safe in an env_file and in a URL userinfo (config.yml carries two of them in URLs)
+assemblyline_cred_form_pattern: '^[A-Za-z0-9._~-]{16,128}\Z'
+assemblyline_cape_url_pattern: '^http://(?P<host>[a-z0-9]([a-z0-9.-]*[a-z0-9])?)(:(?P<port>[0-9]{1,5}))?/?\Z'
+assemblyline_handoff_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+/?\Z'
+assemblyline_hostkey_pattern: '^[a-z0-9.-]+(:[0-9]+)? (ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+\Z'
+# the compose project and the network its name makes: the scaler starts the analysis services' containers
+# on <project>_default, and reads their configuration from the docker volume named below
+assemblyline_project: assemblyline
+assemblyline_core_network: assemblyline_default
+assemblyline_service_config_volume: assemblyline_service_config
+assemblyline_container_service_config: /mount/service_config
+assemblyline_sysctl_file: /etc/sysctl.d/90-hnx-assemblyline.conf
+assemblyline_data_dirs: [es, filestore, redis, config, service_config, results, export, handoff]
+# components of the core image that are named in the compose project
+assemblyline_core_components:
+  alerter: python -m assemblyline_core.alerter.run_alerter
+  heartbeat: python -m assemblyline_core.metrics.run_heartbeat_manager
+  statistics: python -m assemblyline_core.metrics.run_statistics_aggregator
+  expiry: python -m assemblyline_core.expiry.run_expiry
+  workflow: python -m assemblyline_core.workflow.run_workflow
+assemblyline_rust_components:
+  dispatcher: assemblyline-server dispatcher
+  ingester: assemblyline-server ingester
+  plumber: assemblyline-server plumber
+# the components that write /tmp/heartbeat (upstream's own healthcheck for them)
+assemblyline_heartbeat_test: [CMD, bash, -c, "if [[ ! `find /tmp/heartbeat -newermt '-30 seconds'` ]]; then false; fi"]
+# the pinned references split for compose_app: repository (with the registry prefix), tag, digest
+assemblyline_core_repository: "{{ assemblyline_core_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_core_tag: "{{ assemblyline_core_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_core_digest: "{{ assemblyline_core_image.split('@')[1] }}"
+assemblyline_rust_repository: "{{ assemblyline_rust_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_rust_tag: "{{ assemblyline_rust_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_rust_digest: "{{ assemblyline_rust_image.split('@')[1] }}"
+assemblyline_ui_repository: "{{ assemblyline_ui_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_ui_tag: "{{ assemblyline_ui_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_ui_digest: "{{ assemblyline_ui_image.split('@')[1] }}"
+assemblyline_socketio_repository: "{{ assemblyline_socketio_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_socketio_tag: "{{ assemblyline_socketio_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_socketio_digest: "{{ assemblyline_socketio_image.split('@')[1] }}"
+assemblyline_frontend_repository: "{{ assemblyline_frontend_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_frontend_tag: "{{ assemblyline_frontend_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_frontend_digest: "{{ assemblyline_frontend_image.split('@')[1] }}"
+assemblyline_elasticsearch_repository: "{{ assemblyline_elasticsearch_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_elasticsearch_tag: "{{ assemblyline_elasticsearch_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_elasticsearch_digest: "{{ assemblyline_elasticsearch_image.split('@')[1] }}"
+assemblyline_redis_repository: "{{ assemblyline_redis_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_redis_tag: "{{ assemblyline_redis_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_redis_digest: "{{ assemblyline_redis_image.split('@')[1] }}"
+assemblyline_filestore_repository: "{{ assemblyline_filestore_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_filestore_tag: "{{ assemblyline_filestore_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_filestore_digest: "{{ assemblyline_filestore_image.split('@')[1] }}"
+assemblyline_nginx_repository: "{{ assemblyline_nginx_image.split('@')[0].rsplit(':', 1)[0] }}"
+assemblyline_nginx_tag: "{{ assemblyline_nginx_image.split('@')[0].rsplit(':', 1)[1] }}"
+assemblyline_nginx_digest: "{{ assemblyline_nginx_image.split('@')[1] }}"
+# the references this run reads (the CAPE token and the handoff key only when those are configured)
+assemblyline_cape_token_ref: "{{ ('' if assemblyline_cape_backend | length == 0 else (assemblyline_cape_backend.api_token_secret_name if assemblyline_cape_backend.api_token_secret_name.startswith('secret:') else 'secret:' ~ assemblyline_cape_backend.api_token_secret_name)) }}"
+assemblyline_handoff_key_ref: "{{ ('' if assemblyline_ghidra_handoff | length == 0 else (assemblyline_ghidra_handoff.ssh_key_secret_name if assemblyline_ghidra_handoff.ssh_key_secret_name.startswith('secret:') else 'secret:' ~ assemblyline_ghidra_handoff.ssh_key_secret_name)) }}"
+assemblyline_refs: >-
+  {{ [assemblyline_admin_login_ref, assemblyline_elastic_login_ref, assemblyline_filestore_login_ref, assemblyline_service_api_ref]
+     + ([assemblyline_cape_token_ref] if assemblyline_cape_backend | length > 0 else [])
+     + ([assemblyline_handoff_key_ref] if assemblyline_ghidra_handoff | length > 0 else []) }}
+# the CAPE host and port the service is configured with, taken from the backend url
+assemblyline_cape_host: "{{ assemblyline_cape_backend.url | regex_replace('^http://([^:/]+).*$', '\\1') if assemblyline_cape_backend | length > 0 else '' }}"
+assemblyline_cape_port: "{{ (assemblyline_cape_backend.url | regex_replace('^http://[^:/]+(:([0-9]+))?/?$', '\\2') or '80') if assemblyline_cape_backend | length > 0 else '' }}"
+# the services the updater installs: the configured set, plus CAPE only with a backend
+assemblyline_install_services: >-
+  {{ assemblyline_services + ([{'name': 'CAPE', 'repository': 'cccs/assemblyline-service-cape'}] if assemblyline_cape_backend | length > 0 else []) }}
+# the export script's configuration (paths and numbers; the credential stays in its 0600 file)
+assemblyline_export_cfg:
+  compose: "{{ assemblyline_dir }}/docker-compose.yml"
+  results_dir: "{{ assemblyline_data_root }}/results"
+  export_dir: "{{ assemblyline_data_root }}/export"
+  stage_dir: "{{ assemblyline_data_root }}/handoff"
+  lookback_days: "{{ assemblyline_results_lookback_days | int }}"
+  verdict:
+    suspicious: "{{ assemblyline_verdict_suspicious | int }}"
+    highly_suspicious: "{{ assemblyline_verdict_highly_suspicious | int }}"
+    malicious: "{{ assemblyline_verdict_malicious | int }}"
+  state_file: "{{ assemblyline_data_root }}/handoff/sent.json"
+  min_score: "{{ assemblyline_ghidra_handoff_min_score | int }}"
+  max_file_mb: "{{ assemblyline_ghidra_handoff_max_file_mb | int }}"
+  file_types: "{{ assemblyline_ghidra_handoff_file_types }}"
+  host: "{{ assemblyline_ghidra_handoff.host | default('') }}"
+  user: "{{ assemblyline_ghidra_handoff.user | default('') }}"
+  inbox: "{{ assemblyline_ghidra_handoff.inbox_path | default('') }}"
+  port: "{{ assemblyline_ghidra_handoff.port | default(22) | int }}"
+  key_file: "{{ assemblyline_data_root }}/handoff/handoff-key"
+  known_hosts: "{{ assemblyline_data_root }}/handoff/known_hosts"
+# The filestore's image and the names its container reads its root account from: the product defines
+# them (they are not settings of this module), so they sit in this one file. Upstream publishes only a
+# moving latest tag, which compose_app refuses: the digest is the pin and the tag is a label.
+assemblyline_filestore_image: "docker.io/cccs/minio:pinned-20261212@sha256:68eefa6a5ccd82178a872b2d1012687d0ac9b1afa848a1e56f55fa5f1efcb081"
+assemblyline_filestore_user_var: MINIO_ROOT_USER
+assemblyline_filestore_root_env: MINIO_ROOT_PASSWORD
+# the name the service API key reaches the service API, the scaler and the updater under
+assemblyline_service_api_var: SERVICE_API_KEY
+# the datastore's and the service API's own ports, and the address the services reach the service API at
+assemblyline_es_port: 9200
+assemblyline_service_api_port: 5003
+assemblyline_service_api_url: "http://service_server:{{ assemblyline_service_api_port }}"

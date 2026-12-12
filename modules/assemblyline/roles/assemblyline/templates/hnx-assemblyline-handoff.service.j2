@@ -1,0 +1,8 @@
+# Managed by Ansible (module assemblyline). Do not edit.
+[Unit]
+Description=Hand selected files to the static-analysis guest's inbox
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I {{ assemblyline_data_root }}/hnx-al-export.py handoff --config {{ assemblyline_data_root }}/export.json

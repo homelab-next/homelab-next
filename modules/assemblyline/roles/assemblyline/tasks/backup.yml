@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# The backup names the data root for the guest's backup job after writing a fresh exit copy. The
+# datastore's directory is a live Elasticsearch data path: a file-level copy of it is NOT consistent
+# while the appliance runs, which is why only the results (the export) are claimed as recoverable
+# here; a snapshot-based datastore backup is deferred (README).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Write the exit copy
+      ansible.builtin.include_tasks: export.yml
+    - name: Delegate to compose_app (the backup manifest names the data root)
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: backup
+      vars:
+        compose_app_name: "{{ assemblyline_project }}"
+        compose_app_dir: "{{ assemblyline_app.compose_app_dir }}"
+        compose_app_data_dir: "{{ assemblyline_app.compose_app_data_dir }}"
+        compose_app_export_dir: "{{ assemblyline_app.compose_app_export_dir }}"
+        compose_app_owner: "{{ assemblyline_app.compose_app_owner }}"
+        compose_app_group: "{{ assemblyline_app.compose_app_group }}"
+        compose_app_spec: "{{ assemblyline_app.compose_app_spec }}"
+  tags: [backup]

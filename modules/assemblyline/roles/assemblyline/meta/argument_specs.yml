@@ -1,0 +1,377 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Render and start upstream's compose appliance at pinned digests, configure the services, install the
+      export timers.
+    options: &id001
+      assemblyline_logical_id: &id002
+        type: str
+        description: The instance's id (e.g. triage).
+        required: true
+      assemblyline_release: &id003
+        type: str
+        description: The pinned upstream release tag (x.y.z.stableN) the five AssemblyLine images carry.
+        default: 4.8.0.stable4
+      assemblyline_core_image: &id004
+        type: str
+        description: repository:tag@sha256:<digest> of the core image (the components, the scaler and the updater).
+        default: docker.io/cccs/assemblyline-core:4.8.0.stable4@sha256:4c309a7aa82792966c0cce8fbb7db436301b979525d3de351dd37f550c5f8a86
+      assemblyline_rust_image: &id005
+        type: str
+        description: repository:tag@sha256:<digest> of the dispatcher, ingester, plumber and service API image.
+        default: docker.io/cccs/assemblyline-rust:4.8.0.stable4@sha256:e2107f53d0ee2e08bb497202ced436cd6384981fbf3f9421891f8d1694a23f6e
+      assemblyline_ui_image: &id006
+        type: str
+        description: repository:tag@sha256:<digest> of the UI and API image.
+        default: docker.io/cccs/assemblyline-ui:4.8.0.stable4@sha256:8134f772e07ac81d044c65419e0b59f953b6fa15e4cc50392524bbf5926cb3c3
+      assemblyline_socketio_image: &id007
+        type: str
+        description: repository:tag@sha256:<digest> of the socket server image.
+        default: docker.io/cccs/assemblyline-socketio:4.8.0.stable4@sha256:9c4ba43fa3e8c45771627ddae8878e2d839a00e0718114150abc21f3033b3409
+      assemblyline_frontend_image: &id008
+        type: str
+        description: repository:tag@sha256:<digest> of the web front-end image.
+        default: docker.io/cccs/assemblyline-ui-frontend:4.8.0.stable4@sha256:8db2759242bfd12cc88b414b58d50c9014d2e8b3a4e7761a30a679e263af6437
+      assemblyline_elasticsearch_image: &id009
+        type: str
+        description: repository:tag@sha256:<digest> of the datastore image.
+        default: docker.elastic.co/elasticsearch/elasticsearch:8.10.2@sha256:d118fc05cfa714a4577731384ec8b08fe7e70c203a6949b0581e0f6ebe54b0af
+      assemblyline_redis_image: &id010
+        type: str
+        description: repository:tag@sha256:<digest> of the broker image.
+        default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
+      assemblyline_nginx_image: &id011
+        type: str
+        description: 'repository:tag@sha256:<digest> of the TLS front image (the tag is a label: upstream publishes only latest).'
+        default: docker.io/cccs/nginx-ssl-frontend:pinned-20261212@sha256:59ca2acd02619dcdbd7bc9559c728b06be91d1a83cb5bc426eed1bfd3fb47a51
+      assemblyline_registry_prefix: &id012
+        type: str
+        description: 'The REGISTRY prefix the service images are templated with (an offline mirror): empty, or ending in /.'
+        default: ''
+      assemblyline_domain: &id013
+        type: str
+        description: 'The name the front''s certificate and the UI carry (default: the inventory''s name for the guest).'
+        default: '{{ inventory_hostname }}'
+      assemblyline_bind: &id014
+        type: str
+        description: The guest's own IPv4 address the front is published on (never all interfaces).
+        default: '{{ ansible_host }}'
+      assemblyline_port: &id015
+        type: int
+        description: Host port of the TLS front (UI and API).
+        default: 443
+      assemblyline_dir: &id016
+        type: path
+        description: The compose project directory.
+        default: /opt/compose/assemblyline
+      assemblyline_data_root: &id017
+        type: path
+        description: The module's data root on the host (datastore, filestore, broker, configuration, results, export, handoff).
+        default: /var/lib/hnx-modules/assemblyline
+      assemblyline_owner: &id018
+        type: str
+        description: Owner of the compose project and the data root.
+        default: root
+      assemblyline_group: &id019
+        type: str
+        description: Group of the compose project and the data root.
+        default: root
+      assemblyline_tls_self_signed: &id020
+        type: bool
+        description: Create a self-signed certificate for the front when config/ holds none.
+        default: true
+      assemblyline_elastic_heap_mb: &id021
+        type: int
+        description: The datastore's JVM heap in MB (at least 1024).
+        default: 2048
+      assemblyline_elastic_mem_limit: &id022
+        type: str
+        description: The datastore container's memory limit.
+        default: 4g
+      assemblyline_core_mem_limit: &id023
+        type: str
+        description: Memory limit of each core component.
+        default: 1g
+      assemblyline_filestore_mem_limit: &id024
+        type: str
+        description: The filestore container's memory limit.
+        default: 1g
+      assemblyline_broker_mem_limit: &id025
+        type: str
+        description: The broker container's memory limit.
+        default: 1g
+      assemblyline_service_min_instances: &id026
+        type: int
+        description: 'Instances of each service the scaler keeps ready (0: start on demand).'
+        default: 0
+      assemblyline_admin_user: &id027
+        type: str
+        description: The first administrator's account name.
+        default: admin
+      assemblyline_admin_login_ref: &id028
+        type: str
+        description: secret:<name> of the administrator's password (created on an empty datastore, used by the health sign-in).
+        default: secret:assemblyline/admin-password
+      assemblyline_elastic_login_ref: &id029
+        type: str
+        description: secret:<name> of the datastore superuser's password.
+        default: secret:assemblyline/elastic-password
+      assemblyline_filestore_login_ref: &id030
+        type: str
+        description: secret:<name> of the filestore root password.
+        default: secret:assemblyline/filestore-password
+      assemblyline_service_api_ref: &id031
+        type: str
+        description: secret:<name> of the key the analysis services present to the service API.
+        default: secret:assemblyline/service-api-key
+      assemblyline_services: &id032
+        type: list
+        elements: dict
+        description: Analysis services to install, each {name, repository} (repository cccs/assemblyline-service-<x>, installed
+          from the stable channel); CAPE is never listed, a CAPE backend adds it.
+        default:
+        - name: Extract
+          repository: cccs/assemblyline-service-extract
+        - name: Characterize
+          repository: cccs/assemblyline-service-characterize
+        - name: PE
+          repository: cccs/assemblyline-service-pe
+        - name: ELF
+          repository: cccs/assemblyline-service-elf
+        - name: Oletools
+          repository: cccs/assemblyline-service-oletools
+        - name: PDFId
+          repository: cccs/assemblyline-service-pdfid
+        - name: Frankenstrings
+          repository: cccs/assemblyline-service-frankenstrings
+        - name: Yara
+          repository: cccs/assemblyline-service-yara
+        - name: Safelist
+          repository: cccs/assemblyline-service-safelist
+        - name: Badlist
+          repository: cccs/assemblyline-service-badlist
+      assemblyline_cape_backend: &id033
+        type: dict
+        description: 'The dynamic-analysis backend: empty (CAPE service not installed, any copy disabled) or exactly {url:
+          http://host[:port], api_token_secret_name}; https is refused because the upstream CAPE service speaks plain http.'
+        default: {}
+      assemblyline_ghidra_handoff: &id034
+        type: dict
+        description: 'The static-analysis handoff, default off: empty or {host, user, inbox_path, ssh_key_secret_name, host_key,
+          port (optional, 22)}.'
+        default: {}
+      assemblyline_ghidra_handoff_file_types: &id035
+        type: list
+        elements: str
+        description: AssemblyLine file types the handoff sends.
+        default:
+        - executable/windows/pe32
+        - executable/windows/pe64
+        - executable/windows/dll32
+        - executable/windows/dll64
+        - executable/linux/elf32
+        - executable/linux/elf64
+      assemblyline_ghidra_handoff_min_score: &id036
+        type: int
+        description: The lowest submission max score whose files are handed off.
+        default: 500
+      assemblyline_ghidra_handoff_max_file_mb: &id037
+        type: int
+        description: The largest file handed off, in MB.
+        default: 64
+      assemblyline_results_export_timer: &id038
+        type: bool
+        description: Run the results export on a timer.
+        default: true
+      assemblyline_results_calendar: &id039
+        type: str
+        description: The results timer's OnCalendar.
+        default: '*:0/15'
+      assemblyline_results_lookback_days: &id040
+        type: int
+        description: How many days of completed submissions each export pass reads.
+        default: 7
+      assemblyline_verdict_suspicious: &id041
+        type: int
+        description: Lowest max score read as suspicious.
+        default: 100
+      assemblyline_verdict_highly_suspicious: &id042
+        type: int
+        description: Lowest max score read as highly suspicious.
+        default: 500
+      assemblyline_verdict_malicious: &id043
+        type: int
+        description: Lowest max score read as malicious.
+        default: 1000
+      assemblyline_unit_dir: &id044
+        type: path
+        description: Where the timers' units are written.
+        default: /etc/systemd/system
+      assemblyline_start: &id045
+        type: bool
+        description: Run docker compose up after rendering.
+        default: true
+      assemblyline_validate_with_docker: &id046
+        type: bool
+        description: Run docker compose config on the rendered file.
+        default: true
+      assemblyline_health_timeout: &id047
+        type: int
+        description: Seconds for each health request.
+        default: 15
+      assemblyline_ready_timeout: &id048
+        type: int
+        description: Seconds to wait for the front, and for the CAPE service's install, after a start.
+        default: 900
+      assemblyline_health_ca: &id049
+        type: path
+        description: The CA bundle (or the self-signed certificate itself) the health check trusts for the front.
+        default: '{{ assemblyline_data_root }}/config/nginx.crt'
+      assemblyline_root_owner: &id050
+        type: str
+        description: Owner of what root executes as a unit (the export script, its configuration, the units); never the application
+          owner.
+        default: root
+      assemblyline_root_group: &id051
+        type: str
+        description: Group of what root executes as a unit.
+        default: root
+      assemblyline_es_uid: &id052
+        type: int
+        description: The numeric user the datastore's container runs as (its image's own id).
+        default: 1000
+      assemblyline_redis_uid: &id053
+        type: int
+        description: The numeric user the broker's container runs as (its image's own id).
+        default: 999
+  readiness:
+    short_description: Fail unless the container engine is ready and every credential resolves in its form.
+    options: *id001
+  health:
+    short_description: Fail unless every container is healthy, the front answers, the administrator signs in and CAPE is enabled
+      exactly when a backend is configured.
+    options: *id001
+  export:
+    short_description: Write the results summaries and the exit copy (an object tree) to <data root>/export/<stamp>.
+    options: *id001
+  backup:
+    short_description: Write a fresh exit copy, then name the data root for the backup.
+    options: *id001
+  restore:
+    short_description: Check an export snapshot and write the results summaries it holds that are missing.
+    options:
+      assemblyline_logical_id: *id002
+      assemblyline_release: *id003
+      assemblyline_core_image: *id004
+      assemblyline_rust_image: *id005
+      assemblyline_ui_image: *id006
+      assemblyline_socketio_image: *id007
+      assemblyline_frontend_image: *id008
+      assemblyline_elasticsearch_image: *id009
+      assemblyline_redis_image: *id010
+      assemblyline_nginx_image: *id011
+      assemblyline_registry_prefix: *id012
+      assemblyline_domain: *id013
+      assemblyline_bind: *id014
+      assemblyline_port: *id015
+      assemblyline_dir: *id016
+      assemblyline_data_root: *id017
+      assemblyline_owner: *id018
+      assemblyline_group: *id019
+      assemblyline_tls_self_signed: *id020
+      assemblyline_elastic_heap_mb: *id021
+      assemblyline_elastic_mem_limit: *id022
+      assemblyline_core_mem_limit: *id023
+      assemblyline_filestore_mem_limit: *id024
+      assemblyline_broker_mem_limit: *id025
+      assemblyline_service_min_instances: *id026
+      assemblyline_admin_user: *id027
+      assemblyline_admin_login_ref: *id028
+      assemblyline_elastic_login_ref: *id029
+      assemblyline_filestore_login_ref: *id030
+      assemblyline_service_api_ref: *id031
+      assemblyline_services: *id032
+      assemblyline_cape_backend: *id033
+      assemblyline_ghidra_handoff: *id034
+      assemblyline_ghidra_handoff_file_types: *id035
+      assemblyline_ghidra_handoff_min_score: *id036
+      assemblyline_ghidra_handoff_max_file_mb: *id037
+      assemblyline_results_export_timer: *id038
+      assemblyline_results_calendar: *id039
+      assemblyline_results_lookback_days: *id040
+      assemblyline_verdict_suspicious: *id041
+      assemblyline_verdict_highly_suspicious: *id042
+      assemblyline_verdict_malicious: *id043
+      assemblyline_unit_dir: *id044
+      assemblyline_start: *id045
+      assemblyline_validate_with_docker: *id046
+      assemblyline_health_timeout: *id047
+      assemblyline_ready_timeout: *id048
+      assemblyline_health_ca: *id049
+      assemblyline_restore_source:
+        type: path
+        description: A snapshot directory (<export root>/<stamp>) holding listing.jsonl and results/.
+        required: true
+      assemblyline_root_owner: *id050
+      assemblyline_root_group: *id051
+      assemblyline_es_uid: *id052
+      assemblyline_redis_uid: *id053
+  upgrade:
+    short_description: Validate a release bump (the target release and its five image pins) and record it as pending.
+    options:
+      assemblyline_logical_id: *id002
+      assemblyline_release: *id003
+      assemblyline_core_image: *id004
+      assemblyline_rust_image: *id005
+      assemblyline_ui_image: *id006
+      assemblyline_socketio_image: *id007
+      assemblyline_frontend_image: *id008
+      assemblyline_elasticsearch_image: *id009
+      assemblyline_redis_image: *id010
+      assemblyline_nginx_image: *id011
+      assemblyline_registry_prefix: *id012
+      assemblyline_domain: *id013
+      assemblyline_bind: *id014
+      assemblyline_port: *id015
+      assemblyline_dir: *id016
+      assemblyline_data_root: *id017
+      assemblyline_owner: *id018
+      assemblyline_group: *id019
+      assemblyline_tls_self_signed: *id020
+      assemblyline_elastic_heap_mb: *id021
+      assemblyline_elastic_mem_limit: *id022
+      assemblyline_core_mem_limit: *id023
+      assemblyline_filestore_mem_limit: *id024
+      assemblyline_broker_mem_limit: *id025
+      assemblyline_service_min_instances: *id026
+      assemblyline_admin_user: *id027
+      assemblyline_admin_login_ref: *id028
+      assemblyline_elastic_login_ref: *id029
+      assemblyline_filestore_login_ref: *id030
+      assemblyline_service_api_ref: *id031
+      assemblyline_services: *id032
+      assemblyline_cape_backend: *id033
+      assemblyline_ghidra_handoff: *id034
+      assemblyline_ghidra_handoff_file_types: *id035
+      assemblyline_ghidra_handoff_min_score: *id036
+      assemblyline_ghidra_handoff_max_file_mb: *id037
+      assemblyline_results_export_timer: *id038
+      assemblyline_results_calendar: *id039
+      assemblyline_results_lookback_days: *id040
+      assemblyline_verdict_suspicious: *id041
+      assemblyline_verdict_highly_suspicious: *id042
+      assemblyline_verdict_malicious: *id043
+      assemblyline_unit_dir: *id044
+      assemblyline_start: *id045
+      assemblyline_validate_with_docker: *id046
+      assemblyline_health_timeout: *id047
+      assemblyline_ready_timeout: *id048
+      assemblyline_health_ca: *id049
+      assemblyline_target_release:
+        type: str
+        description: The release (x.y.z.stableN) to move to, newer than assemblyline_release.
+        required: true
+      assemblyline_root_owner: *id050
+      assemblyline_root_group: *id051
+      assemblyline_es_uid: *id052
+      assemblyline_redis_uid: *id053

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# The appliance's configuration, mounted read-only into the containers. No credential is in it.
+- name: Write the appliance configuration
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: "{{ assemblyline_data_root }}/config/config.yml"
+    owner: "{{ assemblyline_owner }}"
+    group: "{{ assemblyline_group }}"
+    mode: "0644"
+  register: assemblyline_config
+  tags: [backup, export]
+
+- name: Write the datastore's settings
+  ansible.builtin.template:
+    src: elasticsearch.yml.j2
+    dest: "{{ assemblyline_data_root }}/config/elasticsearch.yml"
+    owner: "{{ assemblyline_owner }}"
+    group: "{{ assemblyline_group }}"
+    mode: "0644"
+  register: assemblyline_es_config
+  tags: [backup, export]

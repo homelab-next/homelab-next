@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# The export script and its configuration (paths and numbers; no credential), shared by the timers and
+# the exit copy.
+- name: Install the export script
+  ansible.builtin.copy:
+    src: hnx-al-export.py
+    dest: "{{ assemblyline_data_root }}/hnx-al-export.py"
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0750"
+  tags: [backup, export]
+
+- name: Write the export script's configuration (paths and numbers; no credential)
+  ansible.builtin.copy:
+    dest: "{{ assemblyline_data_root }}/export.json"
+    content: "{{ assemblyline_export_cfg | to_nice_json }}\n"
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0640"
+  tags: [backup, export]
