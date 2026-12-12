@@ -5,7 +5,8 @@
 #   kind: tool
 #   purpose: On the file-triage guest, write one JSON summary per completed submission, hand selected files to the static-analysis inbox, and write and restore the results' exit copy.
 #   owner: operator
-#   trigger: [role:assemblyline]
+#   installs_to: /usr/local/libexec/homelabnext/hnx-al-export
+#   trigger: [role:assemblyline, timer:assemblyline/hnx-assemblyline-handoff, timer:assemblyline/hnx-assemblyline-results]
 #   inputs: the appliance's datastore (one query through its ui container), the script's JSON configuration, a snapshot directory (restore)
 #   outputs: results/<sid>.json files, files and sidecars pushed by rsync over ssh, export/<stamp>/ with a listing, a line on stdout
 #   exit:

@@ -12,7 +12,7 @@
       ansible.builtin.include_tasks: scripts.yml
     - name: Check the snapshot and write the summaries that are missing
       ansible.builtin.command:
-        argv: [python3, -I, "{{ assemblyline_data_root }}/hnx-al-export.py", restore, --config, "{{ assemblyline_data_root }}/export.json",
+        argv: [python3, -I, "{{ assemblyline_export_script }}", restore, --config, "{{ assemblyline_data_root }}/export.json",
                --source, "{{ assemblyline_restore_source }}"]
       changed_when: true
   tags: [restore]

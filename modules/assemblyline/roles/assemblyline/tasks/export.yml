@@ -11,7 +11,7 @@
       ansible.builtin.include_tasks: scripts.yml
     - name: Write the results of every completed submission still in the datastore
       ansible.builtin.command:
-        argv: [python3, -I, "{{ assemblyline_data_root }}/hnx-al-export.py", results, --config, "{{ assemblyline_data_root }}/export.json"]
+        argv: [python3, -I, "{{ assemblyline_export_script }}", results, --config, "{{ assemblyline_data_root }}/export.json"]
       register: assemblyline_results_pass
       changed_when: true
       failed_when: false
@@ -21,6 +21,6 @@
       when: assemblyline_results_pass.rc != 0
     - name: Write the exit copy
       ansible.builtin.command:
-        argv: [python3, -I, "{{ assemblyline_data_root }}/hnx-al-export.py", copy-out, --config, "{{ assemblyline_data_root }}/export.json"]
+        argv: [python3, -I, "{{ assemblyline_export_script }}", copy-out, --config, "{{ assemblyline_data_root }}/export.json"]
       changed_when: true
   tags: [export]

@@ -55,7 +55,7 @@ which run beside the compose project, and the disk is this module's own choice: 
   set that needs no external account (Extract, Characterize, PE, ELF, Oletools, PDFId, Frankenstrings,
   Yara, Safelist, Badlist). The updater installs them on its first start from upstream's `stable`
   channel.
-* **Results.** `hnx-al-export.py results` (a timer, every 15 minutes) writes one JSON per completed
+* **Results.** `hnx-al-export results` (a timer, every 15 minutes, reporting its runs through the shared last-run writer) writes one JSON per completed
   submission to `<data root>/results/<sid>.json`: `sid`, `sha256` (and `files`), `max_score`, `verdict`,
   `services_run`, `started_utc`, `ended_utc`. The verdict bands are this lab's mapping of the score
   (`assemblyline_verdict_*`: 100 suspicious, 500 highly suspicious, 1000 malicious). The lab's lake

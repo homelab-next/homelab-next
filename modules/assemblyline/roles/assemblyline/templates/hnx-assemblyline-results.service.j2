@@ -6,4 +6,6 @@ After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I {{ assemblyline_data_root }}/hnx-al-export.py results --config {{ assemblyline_data_root }}/export.json
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir /var/lib/homelabnext/last-run --group root --job timer:assemblyline/hnx-assemblyline-results --unit %n --calendar "*-*-* *:0/15:00 UTC" --delay 30
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/homelabnext/hnx-al-export results --config {{ assemblyline_data_root }}/export.json
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir /var/lib/homelabnext/last-run --group root --job timer:assemblyline/hnx-assemblyline-results --unit %n --calendar "*-*-* *:0/15:00 UTC" --delay 30

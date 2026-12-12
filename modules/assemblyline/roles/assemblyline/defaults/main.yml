@@ -88,7 +88,6 @@ assemblyline_ghidra_handoff_min_score: 500
 assemblyline_ghidra_handoff_max_file_mb: 64
 # the results export: one JSON per completed submission in results/, written by a timer
 assemblyline_results_export_timer: true
-assemblyline_results_calendar: "*:0/15"
 assemblyline_results_lookback_days: 7
 # the verdict bands applied to a submission's max score (this lab's mapping)
 assemblyline_verdict_suspicious: 100

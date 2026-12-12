@@ -183,64 +183,60 @@ argument_specs:
         type: bool
         description: Run the results export on a timer.
         default: true
-      assemblyline_results_calendar: &id039
-        type: str
-        description: The results timer's OnCalendar.
-        default: '*:0/15'
-      assemblyline_results_lookback_days: &id040
+      assemblyline_results_lookback_days: &id039
         type: int
         description: How many days of completed submissions each export pass reads.
         default: 7
-      assemblyline_verdict_suspicious: &id041
+      assemblyline_verdict_suspicious: &id040
         type: int
         description: Lowest max score read as suspicious.
         default: 100
-      assemblyline_verdict_highly_suspicious: &id042
+      assemblyline_verdict_highly_suspicious: &id041
         type: int
         description: Lowest max score read as highly suspicious.
         default: 500
-      assemblyline_verdict_malicious: &id043
+      assemblyline_verdict_malicious: &id042
         type: int
         description: Lowest max score read as malicious.
         default: 1000
-      assemblyline_unit_dir: &id044
+      assemblyline_unit_dir: &id043
         type: path
         description: Where the timers' units are written.
         default: /etc/systemd/system
-      assemblyline_start: &id045
+      assemblyline_start: &id044
         type: bool
         description: Run docker compose up after rendering.
         default: true
-      assemblyline_validate_with_docker: &id046
+      assemblyline_validate_with_docker: &id045
         type: bool
         description: Run docker compose config on the rendered file.
         default: true
-      assemblyline_health_timeout: &id047
+      assemblyline_health_timeout: &id046
         type: int
         description: Seconds for each health request.
         default: 15
-      assemblyline_ready_timeout: &id048
+      assemblyline_ready_timeout: &id047
         type: int
         description: Seconds to wait for the front, and for the CAPE service's install, after a start.
         default: 900
-      assemblyline_health_ca: &id049
+      assemblyline_health_ca: &id048
         type: path
         description: The CA bundle (or the self-signed certificate itself) the health check trusts for the front.
         default: '{{ assemblyline_data_root }}/config/nginx.crt'
-      assemblyline_root_owner: &id050
+      assemblyline_root_owner: &id049
         type: str
         description: Owner of what root executes as a unit (the export script, its configuration, the units); never the application
           owner.
         default: root
-      assemblyline_root_group: &id051
+      assemblyline_root_group: &id050
         type: str
         description: Group of what root executes as a unit.
         default: root
-      assemblyline_es_uid: &id052
+      assemblyline_es_uid: &id051
         type: int
         description: The numeric user the datastore's container runs as (its image's own id).
         default: 1000
-      assemblyline_redis_uid: &id053
+      assemblyline_redis_uid: &id052
         type: int
         description: The numeric user the broker's container runs as (its image's own id).
         default: 999
@@ -297,25 +293,24 @@ argument_specs:
       assemblyline_ghidra_handoff_min_score: *id036
       assemblyline_ghidra_handoff_max_file_mb: *id037
       assemblyline_results_export_timer: *id038
-      assemblyline_results_calendar: *id039
-      assemblyline_results_lookback_days: *id040
-      assemblyline_verdict_suspicious: *id041
-      assemblyline_verdict_highly_suspicious: *id042
-      assemblyline_verdict_malicious: *id043
-      assemblyline_unit_dir: *id044
-      assemblyline_start: *id045
-      assemblyline_validate_with_docker: *id046
-      assemblyline_health_timeout: *id047
-      assemblyline_ready_timeout: *id048
-      assemblyline_health_ca: *id049
+      assemblyline_results_lookback_days: *id039
+      assemblyline_verdict_suspicious: *id040
+      assemblyline_verdict_highly_suspicious: *id041
+      assemblyline_verdict_malicious: *id042
+      assemblyline_unit_dir: *id043
+      assemblyline_start: *id044
+      assemblyline_validate_with_docker: *id045
+      assemblyline_health_timeout: *id046
+      assemblyline_ready_timeout: *id047
+      assemblyline_health_ca: *id048
       assemblyline_restore_source:
         type: path
         description: A snapshot directory (<export root>/<stamp>) holding listing.jsonl and results/.
         required: true
-      assemblyline_root_owner: *id050
-      assemblyline_root_group: *id051
-      assemblyline_es_uid: *id052
-      assemblyline_redis_uid: *id053
+      assemblyline_root_owner: *id049
+      assemblyline_root_group: *id050
+      assemblyline_es_uid: *id051
+      assemblyline_redis_uid: *id052
   upgrade:
     short_description: Validate a release bump (the target release and its five image pins) and record it as pending.
     options:
@@ -356,22 +351,21 @@ argument_specs:
       assemblyline_ghidra_handoff_min_score: *id036
       assemblyline_ghidra_handoff_max_file_mb: *id037
       assemblyline_results_export_timer: *id038
-      assemblyline_results_calendar: *id039
-      assemblyline_results_lookback_days: *id040
-      assemblyline_verdict_suspicious: *id041
-      assemblyline_verdict_highly_suspicious: *id042
-      assemblyline_verdict_malicious: *id043
-      assemblyline_unit_dir: *id044
-      assemblyline_start: *id045
-      assemblyline_validate_with_docker: *id046
-      assemblyline_health_timeout: *id047
-      assemblyline_ready_timeout: *id048
-      assemblyline_health_ca: *id049
+      assemblyline_results_lookback_days: *id039
+      assemblyline_verdict_suspicious: *id040
+      assemblyline_verdict_highly_suspicious: *id041
+      assemblyline_verdict_malicious: *id042
+      assemblyline_unit_dir: *id043
+      assemblyline_start: *id044
+      assemblyline_validate_with_docker: *id045
+      assemblyline_health_timeout: *id046
+      assemblyline_ready_timeout: *id047
+      assemblyline_health_ca: *id048
       assemblyline_target_release:
         type: str
         description: The release (x.y.z.stableN) to move to, newer than assemblyline_release.
         required: true
-      assemblyline_root_owner: *id050
-      assemblyline_root_group: *id051
-      assemblyline_es_uid: *id052
-      assemblyline_redis_uid: *id053
+      assemblyline_root_owner: *id049
+      assemblyline_root_group: *id050
+      assemblyline_es_uid: *id051
+      assemblyline_redis_uid: *id052

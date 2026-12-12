@@ -291,6 +291,8 @@ def _ansible(tmp: Path, tasks: list[dict], extra: dict) -> subprocess.CompletedP
         "assemblyline_group": grp.getgrgid(os.getgid()).gr_name,
         "assemblyline_es_uid": os.getuid(),
         "assemblyline_redis_uid": os.getuid(),
+        "assemblyline_scripts_dir": str(tmp / "libexec"),
+        "assemblyline_install_last_run": False,
         "assemblyline_root_owner": me,
         "assemblyline_root_group": grp.getgrgid(os.getgid()).gr_name,
         "ansible_python_interpreter": sys.executable,

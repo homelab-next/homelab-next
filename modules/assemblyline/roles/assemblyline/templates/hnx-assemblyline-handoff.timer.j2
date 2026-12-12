@@ -4,7 +4,8 @@
 Description=Static-analysis handoff for the file-triage appliance
 
 [Timer]
-OnCalendar=*:0/15
+OnCalendar=*-*-* *:5/15:00 UTC
+RandomizedDelaySec=30
 Persistent=true
 
 [Install]
