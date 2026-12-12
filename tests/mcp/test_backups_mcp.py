@@ -90,6 +90,7 @@ def pve_routes(**over):
             {"id": "j2", "enabled": 1, "pool": "p1", "storage": "pbs"},
             {"id": "j3", "enabled": 0, "vmid": "104"},
         ],
+        "/api2/json/access/permissions": {"/": {"Datastore.Allocate": 1, "Sys.Audit": 1}},
         "/api2/json/nodes/alpha/storage": [
             {"storage": "pbs", "active": 1},
             {"storage": "local", "active": 1},
@@ -680,3 +681,319 @@ def test_help_usage_and_check_exit_codes(tmp_path, pve, pbs, capsys):
     assert backups_mcp.main(["mcp", "--config", str(tmp_path / "missing.yml"), "--check"]) == 2
     (tmp_path / "a.tok").chmod(0o644)
     assert backups_mcp.main(["mcp", "--config", str(s), "--check"]) == 2
+
+
+# ---- recovery points come from the backup server; an audit token cannot list PVE backup volumes
+
+
+def snap(kind, vmid, ago_h):
+    return {"backup-type": kind, "backup-id": str(vmid), "backup-time": NOW_S - ago_h * H}
+
+
+PBS_SNAPS = "/api2/json/admin/datastore/main/snapshots"
+AUDIT_ONLY = {"/": {"Sys.Audit": 1, "Datastore.Audit": 1}}
+
+
+def hidden_pve(storages, perms=None, jobs=None, **over):
+    """A PVE whose backup volumes are hidden from the audit token: every listing is 200 and empty."""
+    routes = pve_routes(
+        **{
+            "/api2/json/access/permissions": AUDIT_ONLY if perms is None else perms,
+            "/api2/json/nodes/alpha/storage": storages,
+            "/api2/json/cluster/resources": [guest(100), guest(101), guest(102)],
+            "/api2/json/cluster/backup": jobs
+            or [{"id": "j1", "enabled": 1, "vmid": "100,101,102", "storage": "pbs"}],
+            "/api2/json/nodes/alpha/tasks": [],
+            **{f"/api2/json/nodes/alpha/storage/{s['storage']}/content": [] for s in storages},
+            **over,
+        }
+    )
+    return routes
+
+
+def pbs_routes(**over):
+    return {
+        "/api2/json/status/datastore-usage": [{"store": "main", "total": 1000, "used": 10}],
+        "/api2/json/nodes/localhost/tasks": [],
+        PBS_SNAPS: [
+            snap("vm", 100, 5),
+            snap("vm", 100, 30),
+            snap("vm", 101, 100),
+            snap("host", 102, 1),  # not a guest
+            {"backup-type": "vm", "backup-id": "abc", "backup-time": NOW_S},
+        ],
+        **over,
+    }
+
+
+def both(tmp_path, pve_routes_, pbs_routes_, spaces=(("alpha", "ns-a"),), **kw):
+    ps, pc = start(pve_routes_, f"PVEAPIToken={PVE_TOK}")
+    bs, bc = start(pbs_routes_, f"PBSAPIToken={PBS_TOK}")
+    node = ep(tmp_path, ps.server_address[1], "alpha", PVE_TOK)
+    srv = ep(tmp_path, bs.server_address[1], "vault", PBS_TOK)
+    srv = Endpoint(**{**srv.__dict__, "namespaces": tuple(spaces)})
+    b = BackupOutcomes(Settings((node,), (srv,), LOOP, 9300, **kw), now=lambda: NOW)
+    return b, Settings((node,), (srv,), LOOP, 9300), (pc, bc), (ps, bs)
+
+
+def stop(*servers):
+    for s_ in servers:
+        s_.shutdown()
+        s_.server_close()
+
+
+def test_empty_pve_listing_under_an_audit_token_is_not_never(tmp_path):
+    """The live failure: PVE lists no backup volume to the audit token, the backup server has them."""
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs", "active": 1}])
+    b, _, (pc, bc), servers = both(tmp_path, pve_r, pbs_routes())
+    try:
+        out = call(b, "backup_outcomes")[1]
+        v = verdicts(out)
+        assert v[100] == "protected" and v[101] == "stale"
+        assert v[102] == "never"  # the namespace WAS read in full, and holds nothing for 102
+        assert out["measurement"]["complete"] is True
+        row = next(g for g in out["guests"] if g["vmid"] == 100)
+        assert row["age_hours"] == 5.0
+        assert row["copies"] == [{"where": "vault/main", "newest": "2027-01-10T07:00:00Z"}]
+        assert out["backup_servers"][0]["namespaces"] == [
+            {"datastore": "main", "namespace": "ns-a", "node": "alpha", "ok": True, "snapshots": 3}
+        ]
+        # a pbs-type storage is never listed on PVE
+        assert not any(p.endswith("/content") for _, p, *_ in pc.seen)
+        assert {m for m, *_ in pc.seen + bc.seen} == {"GET"}
+        assert any(q.get("ns") == ["ns-a"] for _, p, q, _a in bc.seen if p == PBS_SNAPS)
+    finally:
+        stop(*servers)
+
+
+def test_newest_snapshot_wins_across_datastores_and_copies_are_per_datastore(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    pbs_r = pbs_routes(
+        **{
+            "/api2/json/status/datastore-usage": [
+                {"store": "main", "total": 1000, "used": 10},
+                {"store": "spare", "total": 1000, "used": 10},
+            ],
+            "/api2/json/admin/datastore/spare/snapshots": [snap("vm", 100, 2), snap("ct", 101, 3)],
+        }
+    )
+    b, _, _, servers = both(tmp_path, pve_r, pbs_r)
+    try:
+        out = call(b, "backup_outcomes")[1]
+        v = {g["vmid"]: g for g in out["guests"]}
+        assert v[100]["newest_recovery_point"] == "2027-01-10T10:00:00Z"
+        assert [c["where"] for c in v[100]["copies"]] == ["vault/spare", "vault/main"]
+        assert v[101]["verdict"] == "protected"  # a ct snapshot on the second datastore
+    finally:
+        stop(*servers)
+
+
+def test_a_dir_storage_without_the_listing_privilege_is_could_not_measure(tmp_path):
+    pve_r = hidden_pve(
+        [{"storage": "bk", "type": "dir", "active": 1}],
+        jobs=[{"id": "j1", "enabled": 1, "vmid": "100,101,102", "storage": "bk"}],
+    )
+    srv, cls = start(pve_r, f"PVEAPIToken={PVE_TOK}")
+    try:
+        b, _ = svc(tmp_path, srv.server_address[1])
+        out = call(b, "backup_outcomes")[1]
+        assert set(verdicts(out).values()) == {"unknown"}  # not never: emptiness proves nothing
+        (gap,) = out["measurement"]["could_not_measure"]
+        assert gap["what"] == "storage bk"
+        assert gap["reason"] == (
+            "the audit token cannot list backup volumes on bk: "
+            "PVE requires write privileges to list them"
+        )
+        assert out["measurement"]["complete"] is False
+        assert out["overall"] == "incomplete"  # never "attention" from an unmeasurable source
+        assert not any(p.endswith("/content") for _, p, *_ in cls.seen)
+        assert [p for _, p, *_ in cls.seen].count("/api2/json/access/permissions") == 1
+    finally:
+        stop(srv)
+
+
+def test_allocate_space_alone_says_vm_backup_is_missing_for_the_guests(tmp_path):
+    perms = {"/storage/bk": {"Datastore.AllocateSpace": 1}}
+    pve_r = hidden_pve(
+        [{"storage": "bk", "type": "dir"}],
+        perms=perms,
+        jobs=[{"id": "j1", "enabled": 1, "all": 1, "storage": "bk"}],
+    )
+    srv, _ = start(pve_r, f"PVEAPIToken={PVE_TOK}")
+    try:
+        b, _ = svc(tmp_path, srv.server_address[1])
+        (gap,) = call(b, "backup_outcomes")[1]["measurement"]["could_not_measure"]
+        assert "VM.Backup is missing for the guests" in gap["reason"]
+    finally:
+        stop(srv)
+
+
+def test_a_listable_storage_is_trusted_and_a_guest_on_another_storage_is_still_judged(tmp_path):
+    perms = {"/": {"Datastore.Allocate": 1}}
+    pve_r = hidden_pve(
+        [{"storage": "bk", "type": "dir"}, {"storage": "ro", "type": "dir"}],
+        perms={"/storage/bk": {"Datastore.Allocate": 0}, **perms},
+        jobs=[{"id": "j1", "enabled": 1, "all": 1, "storage": "bk"}],
+        **{"/api2/json/nodes/alpha/storage/bk/content": [point(100, 2)]},
+    )
+    srv, _ = start(pve_r, f"PVEAPIToken={PVE_TOK}")
+    try:
+        b, _ = svc(tmp_path, srv.server_address[1])
+        out = call(b, "backup_outcomes")[1]
+        assert verdicts(out) == {100: "protected", 101: "never", 102: "never"}
+        assert out["measurement"]["complete"] is True
+    finally:
+        stop(srv)
+
+
+def test_permissions_that_cannot_be_read_distrust_every_empty_listing(tmp_path):
+    routes = hidden_pve(
+        [{"storage": "bk", "type": "dir"}],
+        jobs=[{"id": "j1", "enabled": 1, "all": 1, "storage": "bk"}],
+    )
+    del routes["/api2/json/access/permissions"]
+    srv, _ = start(routes, f"PVEAPIToken={PVE_TOK}")
+    try:
+        b, _ = svc(tmp_path, srv.server_address[1])
+        out = call(b, "backup_outcomes")[1]
+        assert "never" not in verdicts(out).values()
+        assert "could not be verified" in out["measurement"]["could_not_measure"][0]["reason"]
+    finally:
+        stop(srv)
+
+
+def test_a_namespace_that_cannot_be_read_makes_guests_unknown_not_never(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    pbs_r = pbs_routes()
+    del pbs_r[PBS_SNAPS]  # 404
+    b, _, _, servers = both(tmp_path, pve_r, pbs_r)
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert set(verdicts(out).values()) == {"unknown"}
+        (gap,) = out["measurement"]["could_not_measure"]
+        assert gap["kind"] == "backup-server-read" and gap["what"] == "namespace main/ns-a"
+        assert out["measurement"]["complete"] is False and out["overall"] == "incomplete"
+        assert out["summary"]["bad"] == 0
+    finally:
+        stop(*servers)
+
+
+def test_an_unreachable_backup_server_with_namespaces_makes_guests_unknown(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    ps, _ = start(pve_r, f"PVEAPIToken={PVE_TOK}")
+    try:
+        node = ep(tmp_path, ps.server_address[1], "alpha", PVE_TOK)
+        dead = Endpoint(
+            **{
+                **ep(tmp_path, dead_port(), "vault", PBS_TOK).__dict__,
+                "namespaces": (("alpha", "ns-a"),),
+            }
+        )
+        b = BackupOutcomes(Settings((node,), (dead,), LOOP, 9300, timeout_s=2), now=lambda: NOW)
+        out = call(b, "backup_outcomes")[1]
+        assert set(verdicts(out).values()) == {"unknown"}
+        assert out["overall"] == "incomplete"
+    finally:
+        stop(ps)
+
+
+def test_a_pbs_storage_without_a_namespace_mapping_is_could_not_measure_never_empty(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    b, _, (pc, _bc), servers = both(tmp_path, pve_r, pbs_routes(), spaces=())
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert set(verdicts(out).values()) == {"unknown"}
+        gap = next(
+            g for g in out["measurement"]["could_not_measure"] if g["kind"] == "hypervisor-read"
+        )
+        assert gap["what"] == "storage pbs" and "namespaces" in gap["reason"]
+        assert out["backup_servers"][0]["namespaces"] == []
+        assert not any("snapshots" in p for _, p, *_ in _bc.seen)
+        assert not any(p.endswith("/content") for _, p, *_ in pc.seen)
+    finally:
+        stop(*servers)
+
+
+def test_a_fresh_point_is_protected_even_when_another_source_was_unreadable(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}, {"storage": "bk", "type": "dir"}])
+    pve_r["/api2/json/cluster/backup"] = [{"id": "j1", "enabled": 1, "all": 1}]
+    b, _, _, servers = both(tmp_path, pve_r, pbs_routes())
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert verdicts(out) == {100: "protected", 101: "unknown", 102: "unknown"}
+        assert out["measurement"]["complete"] is False
+    finally:
+        stop(*servers)
+
+
+def test_effective_privileges_are_read_from_the_permissions_map():
+    held = backups_mcp._held
+    perms = {
+        "/": {"Sys.Audit": 1, "VM.Backup": 0},
+        "/storage": {"Datastore.Allocate": 1},
+        "/storage/x": {"Datastore.AllocateSpace": 0},
+    }
+    assert held(perms, "/storage/x", "Datastore.AllocateSpace")  # set on the path itself
+    assert held(perms, "/storage/x", "Datastore.Allocate")  # propagated from /storage
+    assert held(perms, "/storage/x", "Sys.Audit")  # propagated from /
+    assert not held(perms, "/storage/x", "VM.Backup")  # a parent grant that does not propagate
+    assert not held(perms, "/vms", "Datastore.Allocate")
+    assert backups_mcp._cannot_list(perms, "x") is None
+    assert backups_mcp._cannot_list({"/": {"Sys.Audit": 1}}, "x").startswith(
+        "the audit token cannot list backup volumes on x:"
+    )
+    both_ = {"/storage/x": {"Datastore.AllocateSpace": 1}, "/vms": {"VM.Backup": 1}}
+    assert backups_mcp._cannot_list(both_, "x") is None
+
+
+def test_recovery_points_of_a_guest_include_the_backup_server_namespaces(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}, {"storage": "bk", "type": "dir"}])
+    b, _, _, servers = both(tmp_path, pve_r, pbs_routes())
+    try:
+        err, out = call(b, "list_recovery_points", {"node": "alpha", "vmid": 100})
+        assert not err
+        assert [p["storage"] for p in out["recovery_points"]] == ["vault/main/ns-a"] * 2
+        assert out["recovery_points"][0]["created"] == "2027-01-10T07:00:00Z"
+        assert [g["storage"] for g in out["could_not_read"]] == ["bk"]
+    finally:
+        stop(*servers)
+
+
+def test_check_prints_one_line_per_namespace_and_exits_100_when_one_fails(
+    tmp_path, capsys, monkeypatch
+):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    b, s, _, servers = both(tmp_path, pve_r, pbs_routes())
+    try:
+        assert backups_mcp.check(s, b) == 0
+        out = capsys.readouterr().out
+        assert "hnx backups mcp: vault main/ns-a ok (3 snapshots)" in out
+        servers[1].RequestHandlerClass.routes = pbs_routes() | {}
+        del servers[1].RequestHandlerClass.routes[PBS_SNAPS]
+        assert backups_mcp.check(s, b) == 100
+        cap = capsys.readouterr()
+        assert "main/ns-a ok" not in cap.out and "vault could not be measured" in cap.err
+        assert "b" * 24 not in cap.out + cap.err
+    finally:
+        stop(*servers)
+
+
+def test_namespaces_settings_are_optional_validated_and_backup_servers_only(tmp_path):
+    plain = load_settings(write(tmp_path))
+    assert plain.backup_servers[0].namespaces == ()  # backward compatible
+    spaces = {"namespaces": {"alpha": "ns-a/sub"}}
+    doc = [{"name": "vault", "url": f"https://{HOST2}:8007", "token_file": "/x/u", **spaces}]
+    got = load_settings(write(tmp_path, backup_servers=doc)).backup_servers[0]
+    assert got.namespaces == (("alpha", "ns-a/sub"),)
+    for bad, msg in (
+        ({"namespaces": {"zeta": "ns"}}, "not a pve_nodes entry"),
+        ({"namespaces": {"alpha": "../x"}}, "namespaces maps"),
+        ({"namespaces": {"alpha": ""}}, "namespaces maps"),
+        ({"namespaces": ["alpha"]}, "namespaces maps"),
+    ):
+        entry = [{**doc[0], **bad}]
+        with pytest.raises(SettingsError, match=msg):
+            load_settings(write(tmp_path, backup_servers=entry))
+    node = [{"name": "alpha", "url": f"https://{HOST}:8006", "token_file": "/x/t", **spaces}]
+    with pytest.raises(SettingsError, match="a pve node is"):
+        load_settings(write(tmp_path, pve_nodes=node))
