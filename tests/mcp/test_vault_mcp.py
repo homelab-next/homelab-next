@@ -101,7 +101,9 @@ def make_vault(tmp_path, root, uid=ME, **over):
 class Srv:
     def __init__(self, s, v):
         self.srv = make_server(s, v)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        ).start()
         self.base = f"{LOOP}:{self.srv.server_address[1]}"
 
     def post(self, path, msg):

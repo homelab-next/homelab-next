@@ -104,7 +104,9 @@ class Served:
             lookup=lambda peer, local: self.uid,
             user_of=USERS.get,
         )
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        ).start()
         self.url = f"http://{LOOP}:{self.srv.server_address[1]}/mcp"
 
     def post(self, msg):
@@ -163,7 +165,7 @@ def test_settings_without_callers_have_none_and_the_http_server_has_no_login(tmp
     assert s.callers is None
     engine = Engine()
     srv = mcp_http.make_server(s, LakeReader(engine, s), lookup=lambda p, lo: pytest.fail("lookup"))
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     try:
         req = urllib.request.Request(
             f"http://{LOOP}:{srv.server_address[1]}/mcp",
@@ -388,20 +390,37 @@ REFUSED_FOR_SOC = [
 ]
 
 
+def direct(tmp_path):
+    """A reader and engine with no listener: the same checks `query` makes behind the HTTP call
+    (the HTTP path itself is covered by the tests above and below)."""
+    settings = load_settings(doc(tmp_path))
+    engine = Engine()
+    return LakeReader(engine, settings), engine, settings.callers[0].allow
+
+
 @pytest.mark.parametrize("sql", ALLOWED_FOR_SOC)
-def test_query_allows_what_names_only_the_callers_tables(served, sql):
-    s = served()
-    err, out = s.call("query", {"sql": sql}, uid=1001)
-    assert not err, (sql, out)
-    assert s.engine.reads() == [sql.strip()]
+def test_query_allows_what_names_only_the_callers_tables(tmp_path, sql):
+    reader, engine, allow = direct(tmp_path)
+    reader.query(sql, None, None, allow)
+    assert engine.reads() == [sql.strip()]
 
 
 @pytest.mark.parametrize("sql", REFUSED_FOR_SOC)
-def test_query_refuses_a_table_outside_the_callers_list_before_the_engine(served, sql):
+def test_query_refuses_a_table_outside_the_callers_list_before_the_engine(tmp_path, sql):
+    reader, engine, allow = direct(tmp_path)
+    with pytest.raises(QueryRefused):
+        reader.query(sql, None, None, allow)
+    assert engine.sent == [], sql
+
+
+def test_the_http_call_refuses_the_same_way(served):
     s = served()
-    err, text = s.call("query", {"sql": sql}, uid=1001)
-    assert err and text.startswith("refused:"), (sql, text)
-    assert s.engine.sent == [], sql
+    for sql in (REFUSED_FOR_SOC[1], REFUSED_FOR_SOC[5], REFUSED_FOR_SOC[9], REFUSED_FOR_SOC[17]):
+        err, text = s.call("query", {"sql": sql}, uid=1001)
+        assert err and text.startswith("refused:"), (sql, text)
+    assert s.engine.sent == []
+    for sql in ALLOWED_FOR_SOC[:3]:
+        assert not s.call("query", {"sql": sql}, uid=1001)[0]
 
 
 def test_each_caller_has_its_own_list(served):
