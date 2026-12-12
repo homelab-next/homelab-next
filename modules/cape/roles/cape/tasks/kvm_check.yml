@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Nested virtualization is a capability of the HOST this guest runs on (ADR-0012: the hypervisor is
+# not modular): the module requires it and checks it, and never configures a hypervisor. A guest
+# sees it as the CPU's virtualization flag plus a /dev/kvm device; either missing is a refusal that
+# names what to ask of the host's owner.
+- name: Look for the KVM device
+  ansible.builtin.stat:
+    path: "{{ cape_kvm_device }}"
+  register: cape_kvm_stat
+  tags: [readiness]
+
+- name: Read the CPU flags
+  ansible.builtin.slurp:
+    src: "{{ cape_cpuinfo_path }}"
+  register: cape_cpuinfo
+  failed_when: false
+  tags: [readiness]
+
+- name: Note whether the CPU flag is there
+  ansible.builtin.set_fact:
+    cape_cpu_flag: "{{ (cape_cpuinfo.content is defined) and ((cape_cpuinfo.content | b64decode) is search(cape_cpu_flag_pattern)) }}"
+  tags: [readiness]
+
+- name: Refuse a guest that cannot run a KVM analysis guest
+  ansible.builtin.assert:
+    that:
+      - cape_kvm_stat.stat.exists
+      - cape_cpu_flag | bool
+    fail_msg: >-
+      cape: this guest cannot run a KVM analysis guest. {{ cape_kvm_device }} exists:
+      {{ cape_kvm_stat.stat.exists }}; the CPU virtualization flag (vmx or svm) in
+      {{ cape_cpuinfo_path }}: {{ cape_cpu_flag }}.
+      Nested virtualization is a capability of the host this guest runs on, not something this
+      module configures: ask the host's owner to expose it (the guest's CPU type passes the host's
+      virtualization flag through) and place the module on a guest that has it (ADR-0012).
+  tags: [readiness]

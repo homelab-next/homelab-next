@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "CAPEv2 sample analysis: a pinned commit installed with upstream's own installers, one KVM analysis guest on a network with no route out, the web UI and API on the guest's own address."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Settings, not secrets: the two secrets are secret: references resolved at run time. Every real
+# value (the analysis network's addresses, the image path) is the site's.
+cape_source_repository: https://github.com/kevoreilly/CAPEv2.git
+cape_source_ref: c99e12b0e9ceaf7297bf1038c310b410bc2ffad6
+cape_kvm_commands:
+- all
+- libvirt
+cape_bind: '{{ ansible_host }}'
+cape_web_port: 8000
+cape_data_root: /var/lib/hnx-modules/cape
+cape_admin_user: admin
+cape_admin_login_ref: secret:cape/admin-password
+cape_db_login_ref: secret:cape/db-password
+cape_api_allowed_sources: []
+cape_api_user: assemblyline
+cape_api_client_login_ref: secret:cape/api-token
+cape_api_ratelimit: 60/m
+cape_analysis_network_name: cape-analysis
+cape_analysis_bridge: virbr1
+cape_analysis_prefix: 24
+cape_analysis_egress: none
+cape_analysis_domain: cape-win1
+cape_analysis_disk_bus: sata
+cape_analysis_nic_model: e1000
+cape_analysis_vcpus: 2
+cape_analysis_memory_mb: 4096
+cape_analysis_arch: x64
+cape_analysis_snapshot_name: hnx-clean
+cape_analysis_create_snapshot: true
+cape_analysis_agent_port: 8000
+cape_analysis_agent_wait: 600
+cape_results_timer: true
+cape_installer_timeout: 14400
+cape_health_timeout: 10
+cape_kvm_device: /dev/kvm
+cape_cpuinfo_path: /proc/cpuinfo
+cape_start: true

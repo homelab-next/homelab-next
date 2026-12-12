@@ -9,6 +9,7 @@
 #     - role:last_run
 #     - timer:aide/scan
 #     - timer:caddy/acme-renew
+#     - timer:cape/cape-results
 #     - timer:clamav/scan
 #     - timer:compose_app/export
 #     - timer:context/reindex

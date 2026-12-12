@@ -1,0 +1,419 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install CAPEv2 at a pinned commit with upstream's own installers, define one analysis guest on a network with no route out, and bind the web UI and API to the guest's own address.
+    options:
+      cape_logical_id: &id001
+        type: str
+        description: The instance's id (e.g. sample-analysis).
+        required: true
+      cape_source_repository: &id002
+        type: str
+        description: https clone address of CAPEv2 (ending .git).
+        default: https://github.com/kevoreilly/CAPEv2.git
+      cape_source_ref: &id003
+        type: str
+        description: The 40-hex CAPEv2 commit that is installed; a checkout that is not at exactly this commit is refused.
+        default: c99e12b0e9ceaf7297bf1038c310b410bc2ffad6
+      cape_kvm_commands: &id004
+        type: list
+        description: The upstream kvm-qemu.sh commands run, in order, on a first install (see the README, upstream's own KVM/libvirt installer).
+        elements: str
+        default:
+        - all
+        - libvirt
+      cape_bind: &id005
+        type: str
+        description: The guest's own IPv4 address the web UI and REST API listen on (never all interfaces).
+        default: '{{ ansible_host }}'
+      cape_web_port: &id006
+        type: int
+        description: Port of the web UI and the REST API (one server).
+        default: 8000
+      cape_data_root: &id007
+        type: path
+        description: 'The module''s data root on the host: results/, export/ and the install stamp.'
+        default: /var/lib/hnx-modules/cape
+      cape_admin_user: &id008
+        type: str
+        description: The web UI and API administrator's name.
+        default: admin
+      cape_admin_login_ref: &id009
+        type: str
+        description: 'secret: reference of the administrator''s password, set at every converge.'
+        default: secret:cape/admin-password
+      cape_db_login_ref: &id010
+        type: str
+        description: 'secret: reference of the sandbox database''s password, given to upstream''s installer.'
+        default: secret:cape/db-password
+      cape_api_allowed_sources: &id011
+        type: list
+        description: IPv4 addresses of the clients (e.g. the AssemblyLine CAPE service) allowed to reach the web UI and REST API; empty means the guest itself only.
+        elements: str
+        default: []
+      cape_api_user: &id012
+        type: str
+        description: The REST API client's account name (its token is the one in api_client_login_ref).
+        default: assemblyline
+      cape_api_client_login_ref: &id013
+        type: str
+        description: 'secret: reference of the REST API client''s token (40 hex), installed for api_user at every converge.'
+        default: secret:cape/api-token
+      cape_api_ratelimit: &id014
+        type: str
+        description: Per-user REST API rate limit (<n>/<s|m|h|d>); upstream's default of 5/m is too low for a pipeline client.
+        default: 60/m
+      cape_analysis_network_name: &id015
+        type: str
+        description: Name of the libvirt network the analysis guest sits on.
+        default: cape-analysis
+      cape_analysis_bridge: &id016
+        type: str
+        description: Name of that network's bridge (the sandbox captures traffic on it).
+        default: virbr1
+      cape_analysis_gateway: &id017
+        type: str
+        description: The IPv4 address of the host on the analysis network (the result server listens here).
+        required: true
+      cape_analysis_prefix: &id018
+        type: int
+        description: Prefix length of the analysis network.
+        default: 24
+      cape_analysis_egress: &id019
+        type: str
+        description: 'What the analysis network may reach: none (an isolated network, no route out) or nat (libvirt NAT to the host''s uplink, a site choice).'
+        choices:
+        - none
+        - nat
+        default: none
+      cape_analysis_guest_ip: &id020
+        type: str
+        description: The static IPv4 address the prepared image's own network configuration uses on the analysis network.
+        required: true
+      cape_analysis_domain: &id021
+        type: str
+        description: Name of the analysis guest (libvirt domain and the sandbox's machine label).
+        default: cape-win1
+      cape_analysis_disk_path: &id022
+        type: path
+        description: Absolute path of the site's prepared qcow2 image of the analysis OS (with the sandbox agent installed); used in place, never downloaded or copied.
+        required: true
+      cape_analysis_disk_bus: &id023
+        type: str
+        description: Bus the image's disk is attached on.
+        choices:
+        - sata
+        - virtio
+        - ide
+        default: sata
+      cape_analysis_nic_model: &id024
+        type: str
+        description: The analysis guest's network card model.
+        choices:
+        - e1000
+        - rtl8139
+        - virtio
+        default: e1000
+      cape_analysis_vcpus: &id025
+        type: int
+        description: vCPUs of the analysis guest.
+        default: 2
+      cape_analysis_memory_mb: &id026
+        type: int
+        description: Memory of the analysis guest in MiB.
+        default: 4096
+      cape_analysis_arch: &id027
+        type: str
+        description: Architecture of the analysis OS, as the sandbox names it.
+        choices:
+        - x64
+        - x86
+        default: x64
+      cape_analysis_snapshot_name: &id028
+        type: str
+        description: Name of the running-state snapshot the sandbox reverts to for every task.
+        default: hnx-clean
+      cape_analysis_create_snapshot: &id029
+        type: bool
+        description: Boot the guest and take that snapshot when it has none (otherwise the site provides one).
+        default: true
+      cape_analysis_agent_port: &id030
+        type: int
+        description: Port the sandbox agent listens on inside the analysis guest.
+        default: 8000
+      cape_analysis_agent_wait: &id031
+        type: int
+        description: Seconds to wait for the agent before the snapshot is taken.
+        default: 600
+      cape_results_timer: &id032
+        type: bool
+        description: Install the timer that exports finished reports every five minutes.
+        default: true
+      cape_installer_timeout: &id033
+        type: int
+        description: Seconds each upstream installer command may run (they build packages from source).
+        default: 14400
+      cape_health_timeout: &id034
+        type: int
+        description: Seconds for each health request.
+        default: 10
+      cape_kvm_device: &id035
+        type: path
+        description: The device that proves nested virtualization is available (a test may point it at a fake).
+        default: /dev/kvm
+      cape_cpuinfo_path: &id036
+        type: path
+        description: Where the CPU flags are read (a test may point it at a fake).
+        default: /proc/cpuinfo
+      cape_start: &id037
+        type: bool
+        description: Start the services after the converge.
+        default: true
+  health:
+    short_description: Fail unless the services run, the analysis network has no route out (when none), the guest is defined and the web UI answers on the bind address only.
+    options:
+      cape_logical_id: *id001
+      cape_source_repository: *id002
+      cape_source_ref: *id003
+      cape_kvm_commands: *id004
+      cape_bind: *id005
+      cape_web_port: *id006
+      cape_data_root: *id007
+      cape_admin_user: *id008
+      cape_admin_login_ref: *id009
+      cape_db_login_ref: *id010
+      cape_api_allowed_sources: *id011
+      cape_api_user: *id012
+      cape_api_client_login_ref: *id013
+      cape_api_ratelimit: *id014
+      cape_analysis_network_name: *id015
+      cape_analysis_bridge: *id016
+      cape_analysis_gateway: *id017
+      cape_analysis_prefix: *id018
+      cape_analysis_egress: *id019
+      cape_analysis_guest_ip: *id020
+      cape_analysis_domain: *id021
+      cape_analysis_disk_path: *id022
+      cape_analysis_disk_bus: *id023
+      cape_analysis_nic_model: *id024
+      cape_analysis_vcpus: *id025
+      cape_analysis_memory_mb: *id026
+      cape_analysis_arch: *id027
+      cape_analysis_snapshot_name: *id028
+      cape_analysis_create_snapshot: *id029
+      cape_analysis_agent_port: *id030
+      cape_analysis_agent_wait: *id031
+      cape_results_timer: *id032
+      cape_installer_timeout: *id033
+      cape_health_timeout: *id034
+      cape_kvm_device: *id035
+      cape_cpuinfo_path: *id036
+      cape_start: *id037
+  readiness:
+    short_description: Fail unless /dev/kvm and the CPU virtualization flag exist, the credentials resolve in their form and the site's image is there.
+    options:
+      cape_logical_id: *id001
+      cape_source_repository: *id002
+      cape_source_ref: *id003
+      cape_kvm_commands: *id004
+      cape_bind: *id005
+      cape_web_port: *id006
+      cape_data_root: *id007
+      cape_admin_user: *id008
+      cape_admin_login_ref: *id009
+      cape_db_login_ref: *id010
+      cape_api_allowed_sources: *id011
+      cape_api_user: *id012
+      cape_api_client_login_ref: *id013
+      cape_api_ratelimit: *id014
+      cape_analysis_network_name: *id015
+      cape_analysis_bridge: *id016
+      cape_analysis_gateway: *id017
+      cape_analysis_prefix: *id018
+      cape_analysis_egress: *id019
+      cape_analysis_guest_ip: *id020
+      cape_analysis_domain: *id021
+      cape_analysis_disk_path: *id022
+      cape_analysis_disk_bus: *id023
+      cape_analysis_nic_model: *id024
+      cape_analysis_vcpus: *id025
+      cape_analysis_memory_mb: *id026
+      cape_analysis_arch: *id027
+      cape_analysis_snapshot_name: *id028
+      cape_analysis_create_snapshot: *id029
+      cape_analysis_agent_port: *id030
+      cape_analysis_agent_wait: *id031
+      cape_results_timer: *id032
+      cape_installer_timeout: *id033
+      cape_health_timeout: *id034
+      cape_kvm_device: *id035
+      cape_cpuinfo_path: *id036
+      cape_start: *id037
+  backup:
+    short_description: Write the results snapshot that the guest's backup job takes with the data root.
+    options:
+      cape_logical_id: *id001
+      cape_source_repository: *id002
+      cape_source_ref: *id003
+      cape_kvm_commands: *id004
+      cape_bind: *id005
+      cape_web_port: *id006
+      cape_data_root: *id007
+      cape_admin_user: *id008
+      cape_admin_login_ref: *id009
+      cape_db_login_ref: *id010
+      cape_api_allowed_sources: *id011
+      cape_api_user: *id012
+      cape_api_client_login_ref: *id013
+      cape_api_ratelimit: *id014
+      cape_analysis_network_name: *id015
+      cape_analysis_bridge: *id016
+      cape_analysis_gateway: *id017
+      cape_analysis_prefix: *id018
+      cape_analysis_egress: *id019
+      cape_analysis_guest_ip: *id020
+      cape_analysis_domain: *id021
+      cape_analysis_disk_path: *id022
+      cape_analysis_disk_bus: *id023
+      cape_analysis_nic_model: *id024
+      cape_analysis_vcpus: *id025
+      cape_analysis_memory_mb: *id026
+      cape_analysis_arch: *id027
+      cape_analysis_snapshot_name: *id028
+      cape_analysis_create_snapshot: *id029
+      cape_analysis_agent_port: *id030
+      cape_analysis_agent_wait: *id031
+      cape_results_timer: *id032
+      cape_installer_timeout: *id033
+      cape_health_timeout: *id034
+      cape_kvm_device: *id035
+      cape_cpuinfo_path: *id036
+      cape_start: *id037
+  restore:
+    short_description: Restore the results tree from a checked snapshot.
+    options:
+      cape_logical_id: *id001
+      cape_source_repository: *id002
+      cape_source_ref: *id003
+      cape_kvm_commands: *id004
+      cape_bind: *id005
+      cape_web_port: *id006
+      cape_data_root: *id007
+      cape_admin_user: *id008
+      cape_admin_login_ref: *id009
+      cape_db_login_ref: *id010
+      cape_api_allowed_sources: *id011
+      cape_api_user: *id012
+      cape_api_client_login_ref: *id013
+      cape_api_ratelimit: *id014
+      cape_analysis_network_name: *id015
+      cape_analysis_bridge: *id016
+      cape_analysis_gateway: *id017
+      cape_analysis_prefix: *id018
+      cape_analysis_egress: *id019
+      cape_analysis_guest_ip: *id020
+      cape_analysis_domain: *id021
+      cape_analysis_disk_path: *id022
+      cape_analysis_disk_bus: *id023
+      cape_analysis_nic_model: *id024
+      cape_analysis_vcpus: *id025
+      cape_analysis_memory_mb: *id026
+      cape_analysis_arch: *id027
+      cape_analysis_snapshot_name: *id028
+      cape_analysis_create_snapshot: *id029
+      cape_analysis_agent_port: *id030
+      cape_analysis_agent_wait: *id031
+      cape_results_timer: *id032
+      cape_installer_timeout: *id033
+      cape_health_timeout: *id034
+      cape_kvm_device: *id035
+      cape_cpuinfo_path: *id036
+      cape_start: *id037
+      cape_restore_source:
+        type: path
+        description: A results snapshot directory (<export root>/<stamp>) to restore into the results tree.
+        required: true
+  upgrade:
+    short_description: Validate a pinned commit bump and record it as pending.
+    options:
+      cape_logical_id: *id001
+      cape_source_repository: *id002
+      cape_source_ref: *id003
+      cape_kvm_commands: *id004
+      cape_bind: *id005
+      cape_web_port: *id006
+      cape_data_root: *id007
+      cape_admin_user: *id008
+      cape_admin_login_ref: *id009
+      cape_db_login_ref: *id010
+      cape_api_allowed_sources: *id011
+      cape_api_user: *id012
+      cape_api_client_login_ref: *id013
+      cape_api_ratelimit: *id014
+      cape_analysis_network_name: *id015
+      cape_analysis_bridge: *id016
+      cape_analysis_gateway: *id017
+      cape_analysis_prefix: *id018
+      cape_analysis_egress: *id019
+      cape_analysis_guest_ip: *id020
+      cape_analysis_domain: *id021
+      cape_analysis_disk_path: *id022
+      cape_analysis_disk_bus: *id023
+      cape_analysis_nic_model: *id024
+      cape_analysis_vcpus: *id025
+      cape_analysis_memory_mb: *id026
+      cape_analysis_arch: *id027
+      cape_analysis_snapshot_name: *id028
+      cape_analysis_create_snapshot: *id029
+      cape_analysis_agent_port: *id030
+      cape_analysis_agent_wait: *id031
+      cape_results_timer: *id032
+      cape_installer_timeout: *id033
+      cape_health_timeout: *id034
+      cape_kvm_device: *id035
+      cape_cpuinfo_path: *id036
+      cape_start: *id037
+      cape_target_ref:
+        type: str
+        description: The 40-hex commit to move to.
+        required: true
+  export:
+    short_description: Write the results snapshot (reports and summary records, never samples).
+    options:
+      cape_logical_id: *id001
+      cape_source_repository: *id002
+      cape_source_ref: *id003
+      cape_kvm_commands: *id004
+      cape_bind: *id005
+      cape_web_port: *id006
+      cape_data_root: *id007
+      cape_admin_user: *id008
+      cape_admin_login_ref: *id009
+      cape_db_login_ref: *id010
+      cape_api_allowed_sources: *id011
+      cape_api_user: *id012
+      cape_api_client_login_ref: *id013
+      cape_api_ratelimit: *id014
+      cape_analysis_network_name: *id015
+      cape_analysis_bridge: *id016
+      cape_analysis_gateway: *id017
+      cape_analysis_prefix: *id018
+      cape_analysis_egress: *id019
+      cape_analysis_guest_ip: *id020
+      cape_analysis_domain: *id021
+      cape_analysis_disk_path: *id022
+      cape_analysis_disk_bus: *id023
+      cape_analysis_nic_model: *id024
+      cape_analysis_vcpus: *id025
+      cape_analysis_memory_mb: *id026
+      cape_analysis_arch: *id027
+      cape_analysis_snapshot_name: *id028
+      cape_analysis_create_snapshot: *id029
+      cape_analysis_agent_port: *id030
+      cape_analysis_agent_wait: *id031
+      cape_results_timer: *id032
+      cape_installer_timeout: *id033
+      cape_health_timeout: *id034
+      cape_kvm_device: *id035
+      cape_cpuinfo_path: *id036
+      cape_start: *id037
