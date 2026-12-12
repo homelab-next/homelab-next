@@ -336,6 +336,12 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "settings'; --check reads one LastHour window per node)",
         lambda a: importlib.import_module("homelabnext.dns_mcp").main(a),
     ),
+    "cases": (
+        "mcp (the read-only case-management MCP server over streamable HTTP: alerts, cases, "
+        "IOCs, assets, timeline and notes; no write tool; the origin and token file are the "
+        "settings'; --check reads one alert)",
+        lambda a: importlib.import_module("homelabnext.cases_mcp").main(a),
+    ),
     "logbursts": (
         "cluster a log's error lines in time into bursts, collapse them to distinct message shapes "
         "and say ONGOING (exit 1) or RECOVERED (exit 0); --benign takes a reviewed list",
