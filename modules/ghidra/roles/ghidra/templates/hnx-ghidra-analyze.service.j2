@@ -1,0 +1,52 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by the ghidra module (instance {{ ghidra_logical_id }}); local changes are overwritten.
+# Ghidra headless static analysis of each new inbox file. Ghidra parses the file, it never runs it.
+# No network at run time: the unit's own address families are AF_UNIX only.
+[Unit]
+Description=ghidra {{ ghidra_logical_id }}: static analysis of the files in the inbox
+ConditionPathExists={{ ghidra_current }}/support/analyzeHeadless
+
+[Service]
+Type=oneshot
+User={{ ghidra_user }}
+Group={{ ghidra_group }}
+ExecStart=/usr/bin/python3 -I {{ ghidra_script }} run \
+  --inbox {{ ghidra_inbox }} --projects {{ ghidra_projects }} --results {{ ghidra_results }} \
+  --rejected {{ ghidra_rejected }} --ghidra-dir {{ ghidra_current }} \
+  --scripts-dir {{ ghidra_scripts_dir }} --home {{ ghidra_home }} --java-home {{ ghidra_java_home }} \
+  --timeout-s {{ ghidra_analysis_timeout_s }} --ghidra-timeout-s {{ ghidra_per_file_timeout_s }} \
+  --max-decompiled {{ ghidra_max_decompiled }} --decompile-timeout-s {{ ghidra_decompile_timeout_s }} \
+  --max-strings {{ ghidra_max_strings }} --max-cpu {{ ghidra_max_cpu }} \
+  --settle-s {{ ghidra_settle_s }} --max-file-bytes {{ ghidra_max_file_bytes }}{% if ghidra_keep_analysed | bool %} \
+  --keep-dir {{ ghidra_analysed }}{% endif %}
+
+TimeoutStartSec=86400
+{% if hnx_module_slice | default('') %}
+Slice={{ hnx_module_slice }}
+{% endif %}
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths={{ ghidra_data_root }}
+MemoryMax={{ ghidra_memory_max }}
+TasksMax=1024

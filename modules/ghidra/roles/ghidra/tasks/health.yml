@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the pinned release is installed (its marker holds the pinned sha256), the JDK is
+# the pinned major, the scripts and directories are in place, the path and the timer are active,
+# the analysis unit is not failed and has no network (PrivateNetwork), and no file has sat in the
+# inbox longer than ghidra_stuck_minutes (an inbox that does not drain is a blind spot). Read-only.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for the files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: ghidra_files
+      loop:
+        - "{{ ghidra_tree }}/support/analyzeHeadless"
+        - "{{ ghidra_marker }}"
+        - "{{ ghidra_script }}"
+        - "{{ ghidra_scripts_dir }}/HnxExport.java"
+        - "{{ ghidra_inbox }}"
+        - "{{ ghidra_results }}"
+        - "{{ ghidra_projects }}"
+    - name: They are all there
+      ansible.builtin.assert:
+        that: ghidra_files.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: "ghidra: missing {{ ghidra_files.results | rejectattr('stat.exists') | map(attribute='item') | list }} (run the install)"
+    - name: Read the install marker
+      ansible.builtin.slurp:
+        src: "{{ ghidra_marker }}"
+      register: ghidra_marker_read
+    - name: The installed release is the pinned one
+      ansible.builtin.assert:
+        that: (ghidra_marker_read.content | b64decode | trim) == ghidra_sha256
+        fail_msg: "ghidra: the installed tree was not verified against the pinned sha256 (run the install)"
+    - name: Ask systemd about the units
+      ansible.builtin.command:
+        argv: ["{{ ghidra_systemctl }}", "{{ item.verb }}", "{{ ghidra_unit }}.{{ item.unit }}"]
+      register: ghidra_state
+      changed_when: false
+      failed_when: false
+      loop:
+        - {verb: is-active, unit: path}
+        - {verb: is-active, unit: timer}
+        - {verb: is-failed, unit: service}
+      loop_control:
+        label: "{{ item.unit }}"
+    - name: The path and the timer are active and the analysis unit has not failed
+      ansible.builtin.assert:
+        that:
+          - ghidra_state.results[0].rc == 0 or not (ghidra_start | bool)
+          - ghidra_state.results[1].rc == 0 or not (ghidra_start | bool)
+          - ghidra_state.results[2].rc != 0
+        fail_msg: "ghidra: the path or timer is not active, or {{ ghidra_unit }}.service is failed (journalctl -u {{ ghidra_unit }})"
+    - name: Ask what the analysis unit may reach
+      ansible.builtin.command:
+        argv: ["{{ ghidra_systemctl }}", show, -p, PrivateNetwork, "{{ ghidra_unit }}.service"]
+      register: ghidra_net
+      changed_when: false
+    - name: It has no network at run time
+      ansible.builtin.assert:
+        that: ghidra_net.stdout | trim == 'PrivateNetwork=yes'
+        fail_msg: "ghidra: the analysis unit is not network-isolated (PrivateNetwork)"
+    - name: Look for files stuck in the inbox
+      ansible.builtin.find:
+        paths: ["{{ ghidra_inbox }}"]
+        file_type: any
+        age: "{{ ghidra_stuck_minutes | int }}m"
+        hidden: true
+      register: ghidra_stuck
+    - name: The inbox drains
+      ansible.builtin.assert:
+        that: ghidra_stuck.matched == 0
+        fail_msg: "ghidra: {{ ghidra_stuck.matched }} inbox entr(y|ies) older than {{ ghidra_stuck_minutes }} minutes (journalctl -u {{ ghidra_unit }})"
+    - name: The delivery account's keys are forced to the write-only inbox command
+      ansible.builtin.slurp:
+        src: "{{ ghidra_delivery_home }}/.ssh/authorized_keys"
+      register: ghidra_delivery_keys
+      when: ghidra_delivery_user != ''
+    - name: Every line is restricted and runs only rrsync into the inbox
+      ansible.builtin.assert:
+        that:
+          - >-
+            (ghidra_delivery_keys.content | b64decode).splitlines()
+            | reject('match', '^restrict,command="' ~ ghidra_rrsync ~ ' -wo ' ~ ghidra_inbox ~ '" ssh-ed25519 ')
+            | list | length == 0
+        fail_msg: "ghidra: the delivery account has an authorized key that is not the forced write-only rrsync command"
+      when: ghidra_delivery_user != ''
+  tags: [health]

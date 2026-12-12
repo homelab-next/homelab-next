@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore from an export snapshot (ghidra_restore_source, a <stamp> directory): the snapshot is
+# checked first without writing (listing, regular single-link files, sizes, sha256, keys inside
+# the two datasets), then the path and timer are stopped, each file staged beside its target and
+# renamed into place, and the path and timer are started again whatever happened.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Install the scripts
+      ansible.builtin.copy:
+        src: hnx_ghidra_analyze.py
+        dest: "{{ ghidra_script }}"
+        owner: "{{ ghidra_owner }}"
+        group: "{{ ghidra_owner }}"
+        mode: "0755"
+    - name: Check the snapshot before changing anything
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ ghidra_script }}", check, "{{ ghidra_restore_source }}"]
+      changed_when: false
+    - name: Replace the data with the units stopped
+      block:
+        - name: Stop the path and the timer
+          ansible.builtin.systemd:
+            name: "{{ ghidra_unit }}.{{ item }}"
+            state: stopped
+          loop: [path, timer]
+        - name: Stage and rename each listed file into place
+          ansible.builtin.command:
+            argv: [python3, -I, "{{ ghidra_script }}", restore, "{{ ghidra_restore_source }}", "{{ ghidra_data_root }}"]
+          changed_when: true
+        - name: Give the restored files back to the module's user
+          ansible.builtin.file:
+            path: "{{ item }}"
+            owner: "{{ ghidra_user }}"
+            group: "{{ ghidra_group }}"
+            recurse: true
+          loop: ["{{ ghidra_projects }}", "{{ ghidra_results }}"]
+      always:
+        - name: Start the path and the timer again
+          ansible.builtin.systemd:
+            name: "{{ ghidra_unit }}.{{ item }}"
+            state: "{{ 'started' if ghidra_start | bool else 'stopped' }}"
+          loop: [path, timer]
+  tags: [restore]

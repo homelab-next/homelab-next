@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+# The static-analysis stage of the lab's AssemblyLine self-audit pipeline (usable alone): Ghidra headless
+# static analysis, as a feature module (docs/modules.md;
+# README.md beside this file): a pinned release and JDK on a CONTAINED guest, an inbox that files
+# are delivered to, a oneshot analysis unit that writes a JSON summary and per-file results, and a
+# read-only MCP server (`hnx ghidra mcp`, docs/mcp-ghidra.md) over them. It is not a slot provider.
+# Ghidra parses and analyses the files; it never executes them. Every real value (the guest, its
+# address, who delivers files, who may read the results) is the site's: the overlay's
+# lab/modules.yml, lab/guests and the MCP server's settings.
+manifest_version: "1.0"
+id: ghidra
+kind: feature
+title: Ghidra static analysis on a contained guest
+description: The static-analysis stage of the lab's AssemblyLine self-audit pipeline (usable alone). Runs
+  Ghidra headless (pinned release verified by sha256, pinned JDK) on a contained guest. Files delivered to its
+  inbox by sha256 name, with an optional sidecar carrying the submission id, are analysed once each, never
+  executed; a JSON summary and per-file results are written for a read-only MCP server. Results are exported
+  before a removal.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  hosts:
+    - role: server
+      kind: vm
+      exposure: isolated
+      footprint: {cpu: 8, memory_mb: 32768, disk_gb: 200}
+      guest:
+        baselines: [base]
+      roles: [role:ghidra]
+      purpose: installs and runs the analysis; lands only on a host the site marks isolated (its contained zone)
+egress:
+  - host: server
+    to: [internet]
+    purpose: install and upgrade only - the pinned release zip from its public release page and the JDK package; the running unit has no network at all and the module never fetches the files it analyses
+    optional: true
+contributes:
+  roles:
+    - file: roles/ghidra
+  preflight:
+    - {role: role:ghidra, hook: readiness}
+  docs:
+    - file: README.md
+data:
+  - id: results
+    kind: state
+    description: The per-file summaries (sha256, format, arch, function, import and string counts, analysis start and end, outcome) and the function, import, string and decompiled-text files the post-script wrote; never the analysed files themselves.
+    export: {formats: [object-tree], via: role:ghidra}
+    import: {formats: [object-tree], via: role:ghidra}
+    retention: {keep: forever}
+  - id: projects
+    kind: state
+    description: The Ghidra projects, one per analysed file, so an analysis can be reopened and extended in Ghidra itself.
+    export: {formats: [object-tree], via: role:ghidra}
+    import: {formats: [object-tree], via: role:ghidra}
+    retention: {keep: forever}
+config:
+  ghidra_version:
+    type: string
+    description: the pinned upstream release (ghidra_version); its asset date (ghidra_release_date) and the sha256 of its zip (ghidra_sha256) are pinned with it
+    default: "12.2"
+    overlay: optional
+  ghidra_sha256:
+    type: string
+    description: the sha256 of the release zip; the download is refused unless it matches
+    default: "2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67"
+    overlay: optional
+  ghidra_jdk_package:
+    type: string
+    description: the distribution JDK package; the role refuses to go on unless it provides the pinned major version (ghidra_jdk_major)
+    default: openjdk-21-jdk-headless
+    overlay: optional
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "downloads the pinned release zip (about 570 MB) and installs the JDK package: the egress needed is install-time only"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned release bump (version, asset date and sha256): the role's upgrade hook validates and records it, the data is exported, then it converges and moves the current link"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: true
+    audit: [inventory, playbooks, live-refs, monitoring, dns, contributions]

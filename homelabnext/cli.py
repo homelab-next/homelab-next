@@ -363,6 +363,14 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "file grants are the settings'; --check resolves the ref)",
         lambda a: importlib.import_module("homelabnext.repo_mcp").main(a),
     ),
+    "ghidra": (
+        "mcp (the read-only static-analysis MCP server over streamable HTTP: list_analyses, "
+        "get_summary, list_functions, get_decompiled, list_imports, list_strings over the results "
+        "the ghidra module's headless post-script wrote; it never runs Ghidra and never returns "
+        "file bytes; everything it returns is untrusted content; the caller is the OS user that "
+        "owns the connecting socket; --check reads the results directory)",
+        lambda a: importlib.import_module("homelabnext.ghidra_mcp").main(a),
+    ),
     "logbursts": (
         "cluster a log's error lines in time into bursts, collapse them to distinct message shapes "
         "and say ONGOING (exit 1) or RECOVERED (exit 0); --benign takes a reviewed list",

@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# The account, then the directories. The install tree and the scripts are the owner's (root): the
+# analysing user can run them and cannot change them. The inbox is group-writable with the setgid
+# bit so the sample-analysis guest's delivery account (added to the group by the site) can deliver;
+# the results are the user's, group-readable, for the read-only results server's account.
+- name: Create the module's group
+  ansible.builtin.group:
+    name: "{{ ghidra_group }}"
+    system: true
+  when: ghidra_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the module's user (no shell, home under the data root)
+  ansible.builtin.user:
+    name: "{{ ghidra_user }}"
+    group: "{{ ghidra_group }}"
+    system: true
+    create_home: false
+    home: "{{ ghidra_home }}"
+    shell: /usr/sbin/nologin
+  when: ghidra_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the data root and the export directory (the owner's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ ghidra_owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ ghidra_data_root }}", group: "{{ ghidra_group }}", mode: "0750"}
+    - {path: "{{ ghidra_export_dir }}", group: "{{ ghidra_owner }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the inbox, the projects, the results, the rejected files and the home (the user's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ ghidra_user }}"
+    group: "{{ ghidra_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ ghidra_inbox }}", mode: "2770"}
+    - {path: "{{ ghidra_projects }}", mode: "0750"}
+    - {path: "{{ ghidra_results }}", mode: "2750"}
+    - {path: "{{ ghidra_rejected }}", mode: "0700"}
+    - {path: "{{ ghidra_home }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the directory of kept analysed files
+  ansible.builtin.file:
+    path: "{{ ghidra_analysed }}"
+    state: directory
+    owner: "{{ ghidra_user }}"
+    group: "{{ ghidra_group }}"
+    mode: "0700"
+  when: ghidra_keep_analysed | bool
+  tags: [backup, export, restore, upgrade]

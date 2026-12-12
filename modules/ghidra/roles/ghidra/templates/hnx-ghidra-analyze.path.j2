@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by the ghidra module (instance {{ ghidra_logical_id }}); local changes are overwritten.
+# A file delivered to the inbox starts one analysis run; the timer's sweep catches what this misses.
+[Unit]
+Description=ghidra {{ ghidra_logical_id }}: watch the inbox
+
+[Path]
+PathChanged={{ ghidra_inbox }}
+Unit={{ ghidra_unit }}.service
+
+[Install]
+WantedBy=multi-user.target

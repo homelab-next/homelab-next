@@ -1,0 +1,331 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every entry point lists the same options: the role reads one set of variables.
+argument_specs:
+  main:
+    short_description: "Install a pinned Ghidra release and JDK, the inbox, the analysis unit and its path and timer."
+    options:
+      ghidra_logical_id: &a0
+        type: str
+        description: "The instance's id (e.g. static-analysis)."
+        required: true
+      ghidra_version: &a1
+        type: str
+        description: "The pinned Ghidra release (x.y or x.y.z)."
+        default: "12.2"
+      ghidra_release_date: &a2
+        type: str
+        description: "The YYYYMMDD date in the release asset name."
+        default: "20261016"
+      ghidra_sha256: &a3
+        type: str
+        description: "The 64-hex sha256 of the release zip; the download is refused unless it matches."
+        default: "2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67"
+      ghidra_release_repository: &a4
+        type: str
+        description: "The https base of the release downloads."
+        default: "https://github.com/NationalSecurityAgency/ghidra/releases/download"
+      ghidra_jdk_package: &a5
+        type: str
+        description: "The distribution JDK package (openjdk-N-jdk-headless)."
+        default: "openjdk-21-jdk-headless"
+      ghidra_jdk_major: &a6
+        type: int
+        description: "The JDK major version the package must provide (21 or later)."
+        default: 21
+      ghidra_install_root: &a7
+        type: str
+        description: "Where releases, the scripts and the current link live (the owner's, read-only to the user)."
+        default: "/opt/hnx-ghidra"
+      ghidra_data_root: &a8
+        type: str
+        description: "The module's data root: inbox, projects, results, rejected, analysed, home, export."
+        default: "/var/lib/hnx-modules/ghidra"
+      ghidra_owner: &a9
+        type: str
+        description: "The owner of the install tree and the export directory."
+        default: "root"
+      ghidra_user: &a10
+        type: str
+        description: "The system user the analysis runs as."
+        default: "hnx-ghidra"
+      ghidra_group: &a11
+        type: str
+        description: "The user's group; the site adds the delivery and the results-reader accounts to it."
+        default: "hnx-ghidra"
+      ghidra_manage_accounts: &a12
+        type: bool
+        description: "Create the group and the user."
+        default: true
+      ghidra_analysis_timeout_s: &a13
+        type: int
+        description: "Seconds before one analysis is killed (its process group)."
+        default: 3600
+      ghidra_per_file_timeout_s: &a14
+        type: int
+        description: "Ghidra's own per-file analysis limit in seconds (below the overall one)."
+        default: 1800
+      ghidra_max_decompiled: &a15
+        type: int
+        description: "The most functions the post-script decompiles per file."
+        default: 2000
+      ghidra_decompile_timeout_s: &a16
+        type: int
+        description: "Seconds allowed to decompile one function."
+        default: 30
+      ghidra_max_strings: &a17
+        type: int
+        description: "The most strings the post-script keeps per file."
+        default: 50000
+      ghidra_max_file_bytes: &a18
+        type: int
+        description: "An inbox file larger than this is rejected and never opened by Ghidra."
+        default: 268435456
+      ghidra_max_cpu: &a19
+        type: int
+        description: "The most CPUs one analysis uses."
+        default: 6
+      ghidra_max_heap: &a20
+        type: str
+        description: "The JVM heap (Ghidra MAXMEM), for example 16G."
+        default: "16G"
+      ghidra_memory_max: &a21
+        type: str
+        description: "The analysis unit's memory ceiling, for example 28G."
+        default: "28G"
+      ghidra_settle_s: &a22
+        type: int
+        description: "A file modified more recently than this many seconds is left for the next run."
+        default: 5
+      ghidra_sweep_calendar: &a23
+        type: str
+        description: "The timer's OnCalendar expression for the inbox sweep."
+        default: "*:0/15"
+      ghidra_keep_analysed: &a24
+        type: bool
+        description: "Keep each analysed file (0400) in analysed/ instead of deleting it."
+        default: false
+      ghidra_start: &a25
+        type: bool
+        description: "Start the path and the timer (false leaves them stopped)."
+        default: true
+      ghidra_stuck_minutes: &a26
+        type: int
+        description: "Health fails when an inbox entry is older than this many minutes."
+        default: 120
+      ghidra_delivery_user: &a27
+        type: str
+        description: "The account the sender pushes files into the inbox as (rsync over ssh, forced write-only command); empty makes none."
+        default: ""
+      ghidra_delivery_public_keys: &a28
+        type: list
+        elements: str
+        description: "ssh-ed25519 public keys allowed to deliver as that account, each installed with a forced rrsync -wo command for the inbox."
+        default: []
+  health:
+    short_description: "Fail unless the pinned release is installed, the units run without network and the inbox drains."
+    options:
+      ghidra_logical_id: *a0
+      ghidra_version: *a1
+      ghidra_release_date: *a2
+      ghidra_sha256: *a3
+      ghidra_release_repository: *a4
+      ghidra_jdk_package: *a5
+      ghidra_jdk_major: *a6
+      ghidra_install_root: *a7
+      ghidra_data_root: *a8
+      ghidra_owner: *a9
+      ghidra_user: *a10
+      ghidra_group: *a11
+      ghidra_manage_accounts: *a12
+      ghidra_analysis_timeout_s: *a13
+      ghidra_per_file_timeout_s: *a14
+      ghidra_max_decompiled: *a15
+      ghidra_decompile_timeout_s: *a16
+      ghidra_max_strings: *a17
+      ghidra_max_file_bytes: *a18
+      ghidra_max_cpu: *a19
+      ghidra_max_heap: *a20
+      ghidra_memory_max: *a21
+      ghidra_settle_s: *a22
+      ghidra_sweep_calendar: *a23
+      ghidra_keep_analysed: *a24
+      ghidra_start: *a25
+      ghidra_stuck_minutes: *a26
+      ghidra_delivery_user: *a27
+      ghidra_delivery_public_keys: *a28
+  readiness:
+    short_description: "Preflight: a Debian-family guest running systemd and well-formed inputs."
+    options:
+      ghidra_logical_id: *a0
+      ghidra_version: *a1
+      ghidra_release_date: *a2
+      ghidra_sha256: *a3
+      ghidra_release_repository: *a4
+      ghidra_jdk_package: *a5
+      ghidra_jdk_major: *a6
+      ghidra_install_root: *a7
+      ghidra_data_root: *a8
+      ghidra_owner: *a9
+      ghidra_user: *a10
+      ghidra_group: *a11
+      ghidra_manage_accounts: *a12
+      ghidra_analysis_timeout_s: *a13
+      ghidra_per_file_timeout_s: *a14
+      ghidra_max_decompiled: *a15
+      ghidra_decompile_timeout_s: *a16
+      ghidra_max_strings: *a17
+      ghidra_max_file_bytes: *a18
+      ghidra_max_cpu: *a19
+      ghidra_max_heap: *a20
+      ghidra_memory_max: *a21
+      ghidra_settle_s: *a22
+      ghidra_sweep_calendar: *a23
+      ghidra_keep_analysed: *a24
+      ghidra_start: *a25
+      ghidra_stuck_minutes: *a26
+      ghidra_delivery_user: *a27
+      ghidra_delivery_public_keys: *a28
+  backup:
+    short_description: "Write a fresh exit copy, then the guest backs up the data root."
+    options:
+      ghidra_logical_id: *a0
+      ghidra_version: *a1
+      ghidra_release_date: *a2
+      ghidra_sha256: *a3
+      ghidra_release_repository: *a4
+      ghidra_jdk_package: *a5
+      ghidra_jdk_major: *a6
+      ghidra_install_root: *a7
+      ghidra_data_root: *a8
+      ghidra_owner: *a9
+      ghidra_user: *a10
+      ghidra_group: *a11
+      ghidra_manage_accounts: *a12
+      ghidra_analysis_timeout_s: *a13
+      ghidra_per_file_timeout_s: *a14
+      ghidra_max_decompiled: *a15
+      ghidra_decompile_timeout_s: *a16
+      ghidra_max_strings: *a17
+      ghidra_max_file_bytes: *a18
+      ghidra_max_cpu: *a19
+      ghidra_max_heap: *a20
+      ghidra_memory_max: *a21
+      ghidra_settle_s: *a22
+      ghidra_sweep_calendar: *a23
+      ghidra_keep_analysed: *a24
+      ghidra_start: *a25
+      ghidra_stuck_minutes: *a26
+      ghidra_delivery_user: *a27
+      ghidra_delivery_public_keys: *a28
+  restore:
+    short_description: "Check an export snapshot, stop the path and timer, stage and rename its files into place, start them again."
+    options:
+      ghidra_logical_id: *a0
+      ghidra_version: *a1
+      ghidra_release_date: *a2
+      ghidra_sha256: *a3
+      ghidra_release_repository: *a4
+      ghidra_jdk_package: *a5
+      ghidra_jdk_major: *a6
+      ghidra_install_root: *a7
+      ghidra_data_root: *a8
+      ghidra_owner: *a9
+      ghidra_user: *a10
+      ghidra_group: *a11
+      ghidra_manage_accounts: *a12
+      ghidra_analysis_timeout_s: *a13
+      ghidra_per_file_timeout_s: *a14
+      ghidra_max_decompiled: *a15
+      ghidra_decompile_timeout_s: *a16
+      ghidra_max_strings: *a17
+      ghidra_max_file_bytes: *a18
+      ghidra_max_cpu: *a19
+      ghidra_max_heap: *a20
+      ghidra_memory_max: *a21
+      ghidra_settle_s: *a22
+      ghidra_sweep_calendar: *a23
+      ghidra_keep_analysed: *a24
+      ghidra_start: *a25
+      ghidra_stuck_minutes: *a26
+      ghidra_delivery_user: *a27
+      ghidra_delivery_public_keys: *a28
+      ghidra_restore_source:
+        type: path
+        description: "A snapshot directory (<export root>/<stamp>) holding listing.jsonl and files/."
+        required: true
+  upgrade:
+    short_description: "Validate a release bump (release, date and sha256) and record it as pending."
+    options:
+      ghidra_logical_id: *a0
+      ghidra_version: *a1
+      ghidra_release_date: *a2
+      ghidra_sha256: *a3
+      ghidra_release_repository: *a4
+      ghidra_jdk_package: *a5
+      ghidra_jdk_major: *a6
+      ghidra_install_root: *a7
+      ghidra_data_root: *a8
+      ghidra_owner: *a9
+      ghidra_user: *a10
+      ghidra_group: *a11
+      ghidra_manage_accounts: *a12
+      ghidra_analysis_timeout_s: *a13
+      ghidra_per_file_timeout_s: *a14
+      ghidra_max_decompiled: *a15
+      ghidra_decompile_timeout_s: *a16
+      ghidra_max_strings: *a17
+      ghidra_max_file_bytes: *a18
+      ghidra_max_cpu: *a19
+      ghidra_max_heap: *a20
+      ghidra_memory_max: *a21
+      ghidra_settle_s: *a22
+      ghidra_sweep_calendar: *a23
+      ghidra_keep_analysed: *a24
+      ghidra_start: *a25
+      ghidra_stuck_minutes: *a26
+      ghidra_delivery_user: *a27
+      ghidra_delivery_public_keys: *a28
+      ghidra_target_version:
+        type: str
+        description: "The release to move to (newer than ghidra_version)."
+        required: true
+      ghidra_target_date:
+        type: str
+        description: "The YYYYMMDD date in that release's asset name."
+        required: true
+      ghidra_target_sha256:
+        type: str
+        description: "The 64-hex sha256 of that release's zip."
+        required: true
+  export:
+    short_description: "Write the open-format exit copy (object tree) of the results and projects to <data root>/export/<stamp>."
+    options:
+      ghidra_logical_id: *a0
+      ghidra_version: *a1
+      ghidra_release_date: *a2
+      ghidra_sha256: *a3
+      ghidra_release_repository: *a4
+      ghidra_jdk_package: *a5
+      ghidra_jdk_major: *a6
+      ghidra_install_root: *a7
+      ghidra_data_root: *a8
+      ghidra_owner: *a9
+      ghidra_user: *a10
+      ghidra_group: *a11
+      ghidra_manage_accounts: *a12
+      ghidra_analysis_timeout_s: *a13
+      ghidra_per_file_timeout_s: *a14
+      ghidra_max_decompiled: *a15
+      ghidra_decompile_timeout_s: *a16
+      ghidra_max_strings: *a17
+      ghidra_max_file_bytes: *a18
+      ghidra_max_cpu: *a19
+      ghidra_max_heap: *a20
+      ghidra_memory_max: *a21
+      ghidra_settle_s: *a22
+      ghidra_sweep_calendar: *a23
+      ghidra_keep_analysed: *a24
+      ghidra_start: *a25
+      ghidra_stuck_minutes: *a26
+      ghidra_delivery_user: *a27
+      ghidra_delivery_public_keys: *a28
