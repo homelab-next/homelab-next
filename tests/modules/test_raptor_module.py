@@ -135,7 +135,7 @@ def _env():
         undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=True
     )
     e.filters["to_nice_json"] = lambda v: Markup(json.dumps(v, indent=2, sort_keys=True))
-    e.globals["lookup"] = lambda _plugin, ref: f"key-for-{ref.split('/')[-1]}-0123456789"
+    e.globals["lookup"] = lambda _plugin, ref: f"placeholder-for-{ref.split('/')[-1]}"
     return e
 
 
@@ -156,10 +156,10 @@ def test_no_provider_key_is_in_the_rendered_configuration_or_the_role():
     assert names == {"HNX_GATEWAY_BASE_URL", "HNX_GATEWAY_KEY"}
     assert not PROVIDER_KEY.search(env), env
     # the key variable carries the gateway key and the URL variable the gateway's address, nothing else
-    assert "HNX_GATEWAY_KEY=key-for-gateway-key-" in env
+    assert "HNX_GATEWAY_KEY=placeholder-for-gateway-key" in env
     assert "HNX_GATEWAY_BASE_URL=https://gateway.example.org" in env
     cfg = json.loads(_render("config.json.j2"))
-    assert "key-for" not in json.dumps(cfg) and cfg["targets"] == [
+    assert "placeholder-for" not in json.dumps(cfg) and cfg["targets"] == [
         "repo:/srv/example/code",
         "host:app.example.org",
     ]
