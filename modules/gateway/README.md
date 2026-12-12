@@ -12,7 +12,7 @@ overlay.
 | | |
 |---|---|
 | Slot | `inference` (contract `conformance/protocols/inference.py`), stateless |
-| Adapter | the shared `homelabnext.conform.adapters.llm_gateway:make`, features `streaming`, `gateway`, `turn-records` |
+| Adapter | the shared `homelabnext.conform.adapters.llm_gateway:make`, features `streaming`, `gateway`, `turn-records`, `anthropic-messages` |
 | Product | the lab's own gateway, `orchestrator/cmd/gateway`, as the image `image/Dockerfile` builds |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 512 MB, 10 GB |
 | Role | `gateway` (role interface v1), a wrapper of the core `compose_app` |
@@ -55,7 +55,7 @@ What it does not do, and the cost of choosing it: ADR-0038 decision 7 asks that 
 served the lab beside LiteLLM" before cutover, and a **new lab has no LiteLLM beside it**, so that
 clause is met by the CI job and by the gateway being new, not by a side-by-side run; the operator
 may want to record that. Its limits are in memory (a restart clears the windows; one gateway, not
-two), it speaks the OpenAI protocol and Anthropic's only, and the callers must send `X-HNX-TLP`
+two), it speaks the OpenAI protocol and Anthropic's Messages protocol (to callers on `/v1/messages`, ADR-0058, as well as to its Claude failover) only, and the callers must send `X-HNX-TLP`
 (and `X-HNX-Tag` for usage tagging) or a role that leaves the lab refuses them (docs/gateway.md,
 "Cutover note: the callers' headers").
 
@@ -191,7 +191,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 ## Conformance
 
 `conformance/target.yml` is the `inference` suite through the shared gateway adapter, with the features
-that call only **local** roles (`streaming`, `gateway`, `turn-records`): a run against the
+that call only **local** roles (`streaming`, `gateway`, `turn-records`, `anthropic-messages`): a run against the
 lab's instance spends nothing at the cloud provider. It needs, in a copy of the file, `allow_plaintext:
 true` (the lab's http), the lab's role table path, a chat role, and in the spec a
 `conformance-throttle` key (local-only, `window_s: 60`, `max_requests: 3`) and the telemetry reader. The

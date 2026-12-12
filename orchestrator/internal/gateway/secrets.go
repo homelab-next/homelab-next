@@ -128,12 +128,24 @@ func LoadSecrets(c *Config, lookup func(string) (string, bool)) (*Secrets, error
 // authenticate finds the caller whose key is the request's bearer token. Every digest is
 // compared, in constant time, whatever matches.
 func (s *Secrets) authenticate(r *http.Request) *caller {
-	h := r.Header.Get("Authorization")
-	scheme, token, ok := strings.Cut(h, " ")
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return nil
 	}
-	token = strings.TrimSpace(token)
+	return s.byToken(strings.TrimSpace(token))
+}
+
+// authenticateAnthropic is authenticate for the Messages routes: the key is the bearer token, or,
+// when the request has no Authorization header, its x-api-key (what the Anthropic SDKs send). A
+// request that has an Authorization header is judged on it alone.
+func (s *Secrets) authenticateAnthropic(r *http.Request) *caller {
+	if r.Header.Get("Authorization") != "" {
+		return s.authenticate(r)
+	}
+	return s.byToken(strings.TrimSpace(r.Header.Get("X-Api-Key")))
+}
+
+func (s *Secrets) byToken(token string) *caller {
 	if token == "" {
 		return nil
 	}

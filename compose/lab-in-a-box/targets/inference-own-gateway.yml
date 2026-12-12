@@ -15,7 +15,7 @@ name: lab-inference-own-gateway
 capabilities:
   inference:
     adapter: homelabnext.conform.adapters.llm_gateway:make
-    features: [streaming, embeddings, gateway, tlp-ceiling, tlp-admit, turn-records]
+    features: [streaming, embeddings, gateway, tlp-ceiling, tlp-admit, turn-records, anthropic-messages, anthropic-tools]
     config:
       roles: compose/lab-in-a-box/config/llm-gateway-conformance/model_roles.json
       model: fast-classifier

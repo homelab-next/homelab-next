@@ -28,6 +28,10 @@ admin key, plus the three methods of feature ``gateway``
   :mod:`homelabnext.conform.adapters.gateway_usage` with the telemetry reader's key
   (``telemetry_key``).
 
+* ``messages_client()`` and ``messages_tlp()`` (features ``anthropic-messages`` and
+  ``anthropic-tools``, ADR-0058) - a :class:`~.anthropic_messages.MessagesClient` on the gateway's
+  own key, and on the ``tlp_sender_key`` key with the two roles of ``tlp_admit()``;
+
 ``embed_model`` names the embedding role the embeddings checks call (default: ``model``).
 
 Keys are ``secret:`` references, read from ``HNX_SECRET_<NAME>`` at every call (never held).
@@ -46,6 +50,7 @@ from homelabnext.registry.model import secret_env_name
 from homelabnext.registry.models import RoleTable
 
 from ._env import AdapterConfigError, env_secret, resolve, run_token
+from .anthropic_messages import MessagesClient
 from .openai_compat import InferenceError, OpenAICompat
 
 __all__ = ["GatewayTarget", "make"]
@@ -143,6 +148,25 @@ class GatewayTarget(OpenAICompat):
             return None
         served = self._failover_served if self._telemetry is not None else None
         return self._keyed(self._key_env), self._failover, served
+
+    def messages_client(self) -> MessagesClient:
+        return self._messages(self._key_env)
+
+    def messages_tlp(self) -> tuple[MessagesClient, str, str]:
+        if self._tlp is None:
+            raise AdapterConfigError(
+                "feature tlp-admit needs tlp_sender_key, tlp_model and tlp_local_model"
+            )
+        env, leaving, local = self._tlp
+        return self._messages(env), leaving, local
+
+    def _messages(self, env: str) -> MessagesClient:
+        return MessagesClient(
+            self._url,
+            key=env_secret(env),
+            timeout=self._timeout,
+            allow_plaintext=self._plaintext,
+        )
 
     def turn_records(self):
         """Tagged calls of this run, then the usage log's turn source over their window.  The

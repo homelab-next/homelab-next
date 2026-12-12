@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The RAPTOR self-assessment framework from a pinned upstream commit under its own system user, run only by the operator against an allowlist, with models only through the site's gateway."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

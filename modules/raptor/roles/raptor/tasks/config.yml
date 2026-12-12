@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The gateway env file (0600, the service user's, exactly the gateway URL and key).
+# No other provider credential is written anywhere.
+- name: Write the gateway env file (the base URL and this instance's own key)
+  ansible.builtin.template:
+    src: gateway.env.j2
+    dest: "{{ raptor_env_file }}"
+    owner: "{{ raptor_user }}"
+    group: "{{ raptor_group }}"
+    mode: "0600"
+  no_log: true

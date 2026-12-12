@@ -1,6 +1,6 @@
 ---
 summary: 'The lab''s own LLM gateway, orchestrator/cmd/gateway (ADR-0038, ADR-0026): routes, flags, behaviour, limits, usage records, conformance in CI and cutover.'
-summary_of: outline:sha256:5dcfa94e8e34c540
+summary_of: outline:sha256:7d1d42a9ffff95e8
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The lab's own LLM gateway (`orchestrator/cmd/gateway`)
@@ -20,8 +20,10 @@ It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
 | Route | Who | What |
 | --- | --- | --- |
 | `GET /healthz` | anyone | `{"status":"ok", "usage_records_dropped": n, "usage_lines_skipped": n, "replies_overloaded": n}` (status is always `ok` while it serves) |
-| `GET /v1/models` | any key (telemetry: 403) | the role aliases the key may call (admin: all) |
+| `GET /v1/models` | any key (telemetry: 403) | the role aliases the key may call (admin: all); in the Messages listing's shape (chat roles) when the request carries `anthropic-version` |
 | `POST /v1/chat/completions` | any key (telemetry: 403) | chat, `stream: true` included |
+| `POST /v1/messages` | any key (telemetry: 403) | chat in the Anthropic Messages protocol, `stream: true` included (below, ADR-0058) |
+| `POST /v1/messages/count_tokens` | any key | 501 `not_implemented`, in the Messages error shape |
 | `POST /v1/embeddings` | any key (telemetry: 403) | embeddings |
 | `POST /v1/systemone` | any key (telemetry: 403) | a decision model's noul questions (role kind `decision`, below) |
 | `GET /v1/usage?start=&end=[&tag=]` | admin, telemetry | usage records in a time range |
@@ -252,11 +254,53 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
     and de-duplicate by `turn_id` where pages meet. A malformed or over-1-MiB line is skipped and
     logged, never an error; `usage_lines_skipped` on `/healthz` counts them (once per read).
 
+## The Anthropic Messages caller route (`/v1/messages`)
+
+[ADR-0058](adr/0058-the-gateway-answers-the-anthropic-messages-protocol-to-callers.md) (proposed). A
+tool that speaks only Anthropic's protocol (an Anthropic SDK, RAPTOR's Anthropic provider, Claude Code)
+is answered by the lab's roles. The route is a translation at both ends of the chat path
+(`orchestrator/internal/gateway/messages.go`), not a second path: the same in-flight caps, body and
+reply budgets, key scope, TLP admission, token and cost limits, deployments, fallbacks, `X-HNX-Tag` and
+usage record apply, and the usage record is a `chat` call under the caller's key.
+
+- **Keys.** The same per-caller keys, as `x-api-key` or `Authorization: Bearer` (a request with an
+  `Authorization` header is judged on it alone). The OpenAI routes still read only the bearer.
+- **Request.** `model` is a role alias (unknown: 404 `not_found_error`; not a chat role: 400),
+  `max_tokens` is required, `system` is a string or text blocks, message content is a string or blocks of
+  type `text`, `tool_use` and `tool_result` (earlier `thinking` blocks are dropped), plus `temperature`,
+  `top_p`, `stop_sequences`, `stream`, `tools` (custom tools) and `tool_choice`. Images, documents,
+  server-side tools and other block types are refused with 400 `unsupported_parameter`. `metadata`,
+  `top_k`, `thinking`, `cache_control` and `service_tier` are ignored. A tool's `input_schema` is exempt
+  from the URL-part scan as a chat tool's `parameters` are.
+- **Reply.** A `message` with `content` blocks (`text`, `tool_use`), `stop_reason` (`stop` is
+  `end_turn`, `length` `max_tokens`, `tool_calls` `tool_use`, `content_filter` `refusal`) and `usage`
+  (`input_tokens`, `output_tokens`, `cache_read_input_tokens` when reported; estimated from the request's
+  size when the backend reports none). Streamed: `message_start`, `content_block_start`,
+  `content_block_delta` (`text_delta`, `input_json_delta`), `content_block_stop`, `message_delta`,
+  `message_stop`; a stream that breaks after it began ends with an `error` event. The reply's `model` is
+  the alias asked for.
+- **Errors** are `{"type": "error", "error": {"type", "message", "code"}, "request_id"}`: the type comes
+  from the status (`invalid_request_error`, `authentication_error`, `permission_error`,
+  `not_found_error`, `request_too_large`, `rate_limit_error`, `overloaded_error`, `api_error`), `code`
+  is the gateway's own code (`tlp_refused`, `model_not_allowed`, ...), and `Retry-After` is kept.
+- **TLP and failover are the chat route's.** A request above a role's ceiling, or unlabelled to a role
+  that leaves the lab, is a 403 `tlp_refused` before any backend is called, and a fallback TLP does not
+  admit is skipped: a request labelled amber or red never reaches a cloud deployment (tests
+  `TestMessagesTLPNeverFailsOverToTheCloud`, conformance check `messages-tlp-refused-as-chat`). A request
+  with tools is not sent to an Anthropic deployment (see below).
+- **Pointing a caller at it.** the tool's Anthropic base-URL setting is the gateway's address and port (no `/v1`);
+  its API-key setting (for Claude Code, its auth-token setting, which sends a bearer) is the
+  principal's own gateway key; the model is a role alias the key may call. Send `X-HNX-TLP` and
+  `X-HNX-Tag` where the tool allows (Claude Code: its custom-headers setting).
+- **Not carried.** `count_tokens` (501), images and documents, extended thinking, prompt caching, and
+  server-side tools.
+
 ## What it does not do
 
 - No other provider protocols (Gemini, Bedrock, ...): the renderer refuses them for this target.
 - No tool calls, images, `n > 1` or `response_format` through an Anthropic deployment (refused with
-  400 `unsupported_parameter`, never silently dropped). OpenAI-compatible deployments pass the body
+  400 `unsupported_parameter`, never silently dropped; on `/v1/messages` that deployment is skipped,
+  so a request with tools falls to the next deployment or ends in a 502). OpenAI-compatible deployments pass the body
   through, so they support whatever the backend does.
 - No `/v1/completions`, no admin API, no key provisioning: keys are config.
 - No scheduling, queuing or session admission (that is the serving engine's and the controller's).
@@ -289,7 +333,8 @@ amends it) runs the `inference` suite against this binary on every pull request 
    that wrongly calls it is caught by the fallback check), and the gateway with `-conformance` on
    loopback port 4100; wait for `/healthz`; run `hnx conform run inference --target
    compose/lab-in-a-box/targets/inference-own-gateway.yml --strict -v` (features `streaming`,
-   `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit`, `turn-records`).
+   `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit`, `turn-records`, `anthropic-messages`,
+   `anthropic-tools`: the fake backend calls a tool when a request carries one).
 
 The job fails on a non-zero exit and on any check that did not pass, skipped and untested ones
 included. Because the suite, the renderer, the spec and the fake are Python, a change on the Python
