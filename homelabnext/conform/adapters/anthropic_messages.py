@@ -7,7 +7,7 @@ can look at the status and the error envelope of a refusal as closely as at a su
 is read at request time from ``key`` (a callable), never held; ``auth`` says how it is sent:
 
 * ``key``: the ``x-api-key`` header (what an Anthropic SDK sends),
-* ``bearer``: ``Authorization: Bearer`` (what Claude Code sends with ``ANTHROPIC_AUTH_TOKEN``),
+* ``bearer``: ``Authorization: Bearer`` (what Claude Code sends when it is given an auth token),
 * ``bad``: ``x-api-key`` with a value that is no key,
 * ``none``: no key at all.
 
@@ -21,13 +21,14 @@ from __future__ import annotations
 
 import http.client
 import json
-import ssl
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from homelabnext._http import DEFAULT_MAX_BYTES, ResponseTooLarge, check_plaintext, read_bounded
+
+from .openai_compat import check_header_fields, open_connection
 
 __all__ = ["BAD_KEY", "MessagesClient", "MessagesError", "MessagesReply"]
 
@@ -115,11 +116,7 @@ class MessagesClient:
         says and ``fields`` as extra header fields (each its own field)."""
         if auth not in AUTH_STYLES:
             raise ValueError(f"auth is one of {AUTH_STYLES}")
-        for name, value in fields:
-            if not (name.isascii() and name.replace("-", "").isalnum()):
-                raise ValueError(f"header field name {name!r} is not a token")
-            if any(c in value for c in "\r\n\0"):
-                raise ValueError(f"header field {name} carries a line break")
+        check_header_fields(fields)
         head = [("Content-Type", "application/json"), ("anthropic-version", "2023-06-01")]
         token = self._key() if self._key is not None else None
         if auth == "key" and token:
@@ -130,16 +127,7 @@ class MessagesClient:
             head.append(("x-api-key", BAD_KEY))
         data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
         parts = urllib.parse.urlsplit(self._base + path)
-        conn: http.client.HTTPConnection
-        if parts.scheme == "https":
-            conn = http.client.HTTPSConnection(
-                parts.hostname or "", parts.port, timeout=self._timeout,
-                context=ssl.create_default_context(),
-            )  # fmt: skip
-        else:
-            conn = http.client.HTTPConnection(
-                parts.hostname or "", parts.port, timeout=self._timeout
-            )
+        conn = open_connection(parts, self._timeout)
         try:
             conn.putrequest("POST", parts.path, skip_accept_encoding=True)
             for name, value in [*head, ("Content-Length", str(len(data))), *fields]:

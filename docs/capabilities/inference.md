@@ -981,7 +981,7 @@ The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP
 - Target file: [`compose/lab-in-a-box/targets/inference-own-gateway.yml`](../../compose/lab-in-a-box/targets/inference-own-gateway.yml) (target `lab-inference-own-gateway`)
 - Factory: `make(*, roles: str, key: str='secret:llm-gateway/master-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
 - Config in the target: `{roles: compose/lab-in-a-box/config/llm-gateway-conformance/model_roles.json, model: fast-classifier, embed_model: embedder, capability: llm-gateway, throttle_key: 'secret:llm-gateway/key-conformance-throttle', throttle_model: fast-classifier, throttle_requests: 3, over_ceiling_key: 'secret:llm-gateway/key-conformance-red', over_ceiling_model: cloud-reasoner, over_ceiling_served: fast-classifier, tlp_sender_key: 'secret:llm-gateway/key-conformance-clear', tlp_model: cloud-reasoner, tlp_local_model: fast-classifier, failover_model: failover, failover_served: fast-classifier-1, telemetry_key: 'secret:llm-gateway/key-telemetry-reader'}`
-- Features declared: `streaming`, `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit`, `turn-records`
+- Features declared: `streaming`, `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit`, `turn-records`, `anthropic-messages`, `anthropic-tools`
 
 <details><summary>Full adapter notes</summary>
 
@@ -1043,7 +1043,7 @@ can look at the status and the error envelope of a refusal as closely as at a su
 is read at request time from `key` (a callable), never held; `auth` says how it is sent:
 
 * `key`: the `x-api-key` header (what an Anthropic SDK sends),
-* `bearer`: `Authorization: Bearer` (what Claude Code sends with `ANTHROPIC_AUTH_TOKEN`),
+* `bearer`: `Authorization: Bearer` (what Claude Code sends when it is given an auth token),
 * `bad`: `x-api-key` with a value that is no key,
 * `none`: no key at all.
 

@@ -288,10 +288,10 @@ usage record apply, and the usage record is a `chat` call under the caller's key
   admit is skipped: a request labelled amber or red never reaches a cloud deployment (tests
   `TestMessagesTLPNeverFailsOverToTheCloud`, conformance check `messages-tlp-refused-as-chat`). A request
   with tools is not sent to an Anthropic deployment (see below).
-- **Pointing a caller at it.** `ANTHROPIC_BASE_URL` is the gateway's address and port (no `/v1`);
-  `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN` for Claude Code, which sends a bearer) is the
+- **Pointing a caller at it.** the tool's Anthropic base-URL setting is the gateway's address and port (no `/v1`);
+  its API-key setting (for Claude Code, its auth-token setting, which sends a bearer) is the
   principal's own gateway key; the model is a role alias the key may call. Send `X-HNX-TLP` and
-  `X-HNX-Tag` where the tool allows (Claude Code: `ANTHROPIC_CUSTOM_HEADERS`).
+  `X-HNX-Tag` where the tool allows (Claude Code: its custom-headers setting).
 - **Not carried.** `count_tokens` (501), images and documents, extended thinking, prompt caching, and
   server-side tools.
 

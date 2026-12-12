@@ -48,7 +48,7 @@ second protocol would let the two drift; the safe design is one path with two sk
    record. The role is resolved exactly as for chat: an unknown alias is a 404 (a Messages `not_found_error`), a role that is not a
    chat role is a 400. The reply is translated back by one writer that sits in front of the connection.
 3. **Keys.** The same per-caller keys, presented as `x-api-key` (what the Anthropic SDKs send) or `Authorization: Bearer` (what
-   Claude Code sends with `ANTHROPIC_AUTH_TOKEN`). A request with an `Authorization` header is judged on it alone. The OpenAI routes
+   Claude Code sends when it is given an auth token). A request with an `Authorization` header is judged on it alone. The OpenAI routes
    keep accepting only the bearer form. No new key kind and no new scope exist: a key that may call a role may call it on either route.
 4. **TLP and failover are unchanged and tested on this route.** A request above a role's ceiling, or unlabelled to a role that
    leaves the lab, is a 403 `permission_error` with code `tlp_refused` before any backend is called; a fallback that TLP does not admit
@@ -71,11 +71,11 @@ second protocol would let the two drift; the safe design is one path with two sk
    `created_at`, `has_more`; chat roles only) for a caller that sends the `anthropic-version` header, which every Anthropic SDK sends
    and no OpenAI client does; any other caller gets the OpenAI listing as before. `POST /v1/messages/count_tokens` answers 501: the
    gateway holds no tokenizer for a local model, and a wrong count is worse than none.
-8. **How a caller points at it.** A Messages-only tool is given the gateway's base URL (`ANTHROPIC_BASE_URL`, the gateway's own
-   address and port, no `/v1`) and its own gateway key (`ANTHROPIC_API_KEY` for a tool that sends `x-api-key`, or
-   `ANTHROPIC_AUTH_TOKEN` for Claude Code, which sends a bearer), and names a role alias as its model (Claude Code:
-   `ANTHROPIC_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL`, or `--model`). The key is that principal's own (ADR-0045), scoped to the
-   roles it may call, never the admin key. The tool also sends `X-HNX-TLP` (Claude Code: `ANTHROPIC_CUSTOM_HEADERS`) and `X-HNX-Tag`
+8. **How a caller points at it.** A Messages-only tool is given the gateway's base URL (its Anthropic base-URL setting: the gateway's own
+   address and port, no `/v1`) and its own gateway key (its API-key setting for a tool that sends `x-api-key`, or
+   its auth-token setting for Claude Code, which sends a bearer), and names a role alias as its model (Claude Code: its model
+   and small-fast-model settings, or `--model`). The key is that principal's own (ADR-0045), scoped to the
+   roles it may call, never the admin key. The tool also sends `X-HNX-TLP` (Claude Code: its custom-headers setting) and `X-HNX-Tag`
    where it can; one that cannot is unlabelled, which a role that stays in the lab accepts and a role that leaves the lab refuses.
    Example (fictional values): the base URL is the gateway's own address and port at `gateway.example.org`, the key is the tool's
    gateway key, and the model is the role `lab-reasoner`.
