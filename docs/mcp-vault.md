@@ -1,5 +1,5 @@
 ---
-summary: "The scoped vault server's reads by line, section and search, and whole-file state writes by compare-and-swap with the outbox record the sync applies."
+summary: "The scoped vault server's reads by line, section and search, newest-first paged listing, and whole-file state writes by compare-and-swap with the outbox record the sync applies."
 summary_of: outline:sha256:8f132af3940b72e7
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
