@@ -1070,11 +1070,11 @@
       "exit": {
         "0": "done (a run that ended succeeded, a target that is on the allowlist, an export written)",
         "1": "the run ended failed or timed-out",
-        "2": "a refusal (a target not on the allowlist or not in a known form, an unusable config or env file, a snapshot that fails its checks)",
+        "2": "a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)",
         "3": "run by the wrong user"
       },
       "id": "hnx-raptor",
-      "inputs": "a target spec (repo:<absolute path>, repo:<https git url> or host:<lab-owned name>), the role's config file (the allowlist, paths, mode) and the gateway env file",
+      "inputs": "a target spec (repo:<absolute path>, repo:<https git url> or host:<lab-owned name>), the role's config file (the allowlist and paths)",
       "kind": "tool",
       "language": "python",
       "outputs": "results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, and export snapshots (files and listing.jsonl)",

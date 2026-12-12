@@ -51,62 +51,53 @@ module. The module declares what it needs (below); it does not open it.
 - **Environment.** A virtualenv at `<data root>/venv` built with upstream's own documented
   prerequisites for the standalone CLI: Python 3.13 or newer (checked), the release's pinned
   `requirements.txt`, and Semgrep at `raptor_semgrep_version` (upstream: "Semgrep is needed for
-  default source scans"). The Anthropic SDK is added only when `raptor_llm_route` is `anthropic`.
-  **Claude Code is not installed**, see "Models".
+  default source scans"). **Claude Code is not installed**, see "Models".
 - **Configuration.** `/etc/hnx-raptor/config.json` (root:group 0640, no secret: the allowlist and the
   paths) and `/etc/hnx-raptor/gateway.env` (the service user's, **0600**, written in a `no_log` task).
 - **The wrapper** `/usr/local/bin/hnx-raptor` (`files/hnx_raptor.py`, standard library only).
 
 ## Models: only through the site's gateway
 
-The module installs **no provider credential**. `/etc/hnx-raptor/gateway.env` holds the gateway's base
-URL (`raptor_gateway_base_url`, the overlay's, no default is shipped) and **this instance's own gateway
-key**, read by name from the secret store (`raptor_gateway_key_ref`, default `secret:raptor/gateway-key`;
-the role refuses a reference outside the `raptor/` namespace, and the key is a per-principal
-key in the gateway's own spec, ADR-0045, never the gateway's admin key). The wrapper reads the file
-itself, refuses it unless it is the service user's with mode 0600 and names only the four variables
-below, and passes it to a run **only in `agentic` mode**; a `scan` run gets no credential at all.
+The module installs **no provider credential**. `/etc/hnx-raptor/gateway.env` holds exactly two
+variables: the gateway's base URL (`raptor_gateway_base_url`, the overlay's, no default is shipped) and
+**this instance's own gateway key**, read by name from the secret store (`raptor_gateway_key_ref`,
+default `secret:raptor/gateway-key`; the role refuses a reference outside the `raptor/` namespace, and
+the key is a per-principal key in the gateway's own spec, ADR-0045, never the gateway's admin key).
+The file is the service user's, mode 0600, written in a `no_log` task; the health hook refuses it if it
+names anything else, and uses the key once, to ask the gateway for its model list (`GET /v1/models`:
+read-only, no model is called), which proves the key is accepted and scoped.
 
-| Variable | Set when | Value |
-|---|---|---|
-| `HNX_GATEWAY_BASE_URL`, `HNX_GATEWAY_KEY` | always | the gateway base URL and this instance's key (neutral names; nothing reads them but the wrapper and the health hook) |
-| `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | `raptor_llm_route: anthropic` | the same two values, under the names the Anthropic SDK reads. `ANTHROPIC_API_KEY` holds the gateway key, not an Anthropic key |
+### Can RAPTOR and Claude Code be pointed at the lab gateway? No, not at this pin
 
-### The honest answer to "can RAPTOR and Claude Code be pointed at the lab gateway?"
-
-Read against upstream `v3.1.0` (`docs/llm.md`, `core/llm/*`) and this repository's gateway
-(`docs/gateway.md`, ADR-0022, ADR-0038):
+Read against upstream `v3.1.0` (`docs/llm.md`, `docs/installation.md`, `core/llm/*`) and this
+repository's gateway (`docs/gateway.md`, ADR-0022, ADR-0038). Nothing is patched, shimmed or proxied to
+get around it:
 
 1. **The lab's gateway has no Anthropic-compatible route for callers.** It serves
    `POST /v1/chat/completions`, `/v1/embeddings` and `/v1/systemone` (OpenAI protocol) and `GET /v1/models`
-   and `/v1/usage`. Anthropic's protocol appears only as an **upstream** translation (a deployment
-   behind a role can be an Anthropic model; a caller still speaks the OpenAI protocol). There is no
+   and `/v1/usage`. Anthropic's protocol appears only as an **upstream** translation (a deployment behind
+   a role can be an Anthropic model; the caller still speaks the OpenAI protocol). There is no
    `POST /v1/messages` for a client to call.
-2. **Claude Code cannot use it.** Claude Code speaks the Anthropic Messages protocol to
-   `ANTHROPIC_BASE_URL`, so it cannot be pointed at this gateway, and its other mode is a
-   subscription login (a provider credential on the guest, which this module forbids). It is therefore
-   not installed, and RAPTOR's `claudecode` provider is not available. Upstream treats Claude Code as
-   optional for the standalone CLI (`docs/installation.md`: "optional if you only need the standalone
-   CLIs").
-3. **RAPTOR's OpenAI-compatible providers do not take a custom endpoint at this pin.** Its `openai`
-   provider builds its client from a fixed provider table (`PROVIDER_ENDPOINTS`), `models.json`
-   `api_base` is read only on a narrow fallback path, and the `ollama` provider takes `OLLAMA_HOST`
-   but sends no key (the gateway would refuse it). No workaround is attempted: nothing is patched, and
-   no shim stands between RAPTOR and the gateway.
-4. **RAPTOR's Anthropic provider does honour `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`**, because
-   it builds the SDK client without a fixed base URL, and `raptor_llm_route: anthropic` sets exactly
-   those two. **That route works only once a gateway serves Anthropic's Messages protocol to callers**
-   (a gateway change, with its own ADR and conformance suite, that this module does not make). Until
-   then the route stays `none`, and `agentic` mode is refused by the role's validation, so the lab gets
-   the mechanical self-assessment (Semgrep scans, `sca` with no model) and a gateway-only guest.
-   When a role is set to use it, calls go through the gateway like any other caller's: key scope, TLP
-   admission (a caller that cannot send `X-HNX-TLP` reads as red, so the role must be a local-only
-   one) and usage records apply.
+2. **Claude Code cannot use it.** Claude Code speaks the Anthropic Messages protocol to its base-URL
+   setting, so it cannot be pointed at this gateway, and its other mode is a subscription login (a
+   provider credential on the guest, which this module forbids). It is therefore not installed. Upstream
+   treats it as optional for the standalone CLI (`docs/installation.md`: "optional if you only need the
+   standalone CLIs").
+3. **RAPTOR's OpenAI-compatible providers take no custom endpoint here.** Its `openai` provider builds
+   the client from a fixed provider table (`PROVIDER_ENDPOINTS`), a `models.json` `api_base` is read only
+   on a narrow fallback path, and the `ollama` provider takes a host but sends no key (the gateway would
+   refuse it).
+4. **RAPTOR's Anthropic provider does read its SDK's base-URL and key variables**, so it could be pointed
+   at a gateway that serves Anthropic's Messages protocol to callers. The lab gateway is not that today
+   (point 1), and adding the route is a gateway change with its own ADR and conformance suite, so this
+   module does not set those variables.
 
-So: **models only through the gateway is enforced** (no other credential or endpoint is installed),
-**LLM-assisted analysis is not usable at this pin** until the gateway grows the Anthropic caller route
-or upstream accepts a custom OpenAI-compatible endpoint with a key. This is reported rather than
-patched around.
+So **models only through the gateway is enforced** (no other credential or endpoint exists on the
+guest), and **LLM-assisted analysis is not offered**: the module delivers the mechanical self-assessment
+(`scan` of a repository with Semgrep and upstream's own checks, `web` against a listed lab-owned host),
+which calls no model. The wrapper passes no credential to a run at all. When the gateway serves an
+Anthropic caller route (or upstream accepts a custom OpenAI-compatible endpoint with a key), a model mode
+is a small, reviewed addition: the env file and its health check are already in place for it.
 
 ## Targets: the allowlist
 
@@ -115,7 +106,7 @@ is runnable**. Each entry is one of:
 
 | Entry | Meaning | What runs |
 |---|---|---|
-| `repo:/srv/example/code` | an absolute path on the guest | `raptor.py scan --repo <path>` (or `agentic`) |
+| `repo:/srv/example/code` | an absolute path on the guest | `raptor.py scan --repo <path>` |
 | `repo:https://git.example.org/team/project.git` | an https git URL, no credentials | shallow-cloned into the workspace for the run, scanned, removed |
 | `host:app.example.org` | a lab-owned DNS name (no address, no port) | `raptor.py web --url https://app.example.org` |
 
@@ -133,7 +124,7 @@ hnx-raptor runs                       # one summary line per past run
 
 Runs are **operator-started only**: there is no timer, unit or cron entry, and a test holds that. A run
 as any user but the service user is refused (exit 3). The child gets a minimal environment (no inherited
-variables), runs in the workspace, and is stopped at `raptor_run_timeout_s` and recorded `timed-out`.
+variables, no credential), runs in the workspace, and is stopped at `raptor_run_timeout_s` and recorded `timed-out`.
 RAPTOR's own sandbox (Linux namespaces, Landlock, seccomp) is upstream's and unchanged.
 
 ## Results and the summary record
@@ -148,7 +139,7 @@ through `RAPTOR_OUT_DIR`), `run.log` and **`summary.json`**, and appends the sam
  "outcome": "succeeded", "exit_code": 0, "report_path": "<data root>/results/<run id>/report", "detail": ""}
 ```
 
-`outcome` is `succeeded`, `failed` or `timed-out`; the wrapper exits 0, 1 or 1 accordingly. Reports
+`mode` is `scan` (a repository) or `web` (a host); `outcome` is `succeeded`, `failed` or `timed-out`, and the wrapper exits 0, 1 and 1 accordingly. Reports
 are for human review.
 
 ## The secret
@@ -177,7 +168,7 @@ same targets as `raptor_targets`.
 |---|---|
 | `main` | validates, checks the key's form, creates the user and directories, installs the packages, clones the pinned source, builds the environment, writes the env file and the configuration, installs the wrapper |
 | `readiness` | the inputs are valid and the gateway key resolves in its form (preflight) |
-| `health` | the checkout is the pinned commit, the environment imports upstream's runtime and Semgrep is at the pin, the env file is 0600 and the service user's and holds only the gateway variables, the wrapper lists exactly the configured allowlist, the gateway answers `/healthz` (read-only; `raptor_probe_gateway: false` skips it) |
+| `health` | the checkout is the pinned commit, the environment imports upstream's runtime and Semgrep is at the pin, the env file is 0600 and the service user's and holds only the gateway variables, the wrapper lists exactly the configured allowlist, the gateway accepts this instance's key for its model list (read-only; `raptor_probe_gateway: false` skips it) |
 | `backup` | writes a fresh export, then a manifest naming the results and export directories (not the configuration directory, which holds the key) |
 | `restore` | `-e raptor_restore_source=<snapshot>`: checks the snapshot, then adds its files to the results; an existing run is never overwritten |
 | `upgrade` | validates a newer release and its 40-hex commit and records it as pending; the playbook exports, then converges (re-clone, commit check, reinstall) |
@@ -211,8 +202,9 @@ the allowlist are never in a snapshot.
 
 ## Known limits
 
-- LLM-assisted modes cannot reach the lab gateway at this pin (see "Models"); only mechanical
-  self-assessment is usable until the gateway serves an Anthropic caller route.
+- LLM-assisted modes are not offered: neither Claude Code nor RAPTOR's providers can reach the lab
+  gateway at this pin (see "Models"); only mechanical self-assessment is usable until the gateway serves
+  an Anthropic caller route or upstream accepts a custom OpenAI-compatible endpoint with a key.
 - Upstream says of itself that it is "not polished software" and mostly AI-generated; its
   `requirements.txt` pins versions but not hashes, so the environment is as reproducible as the
   pinned versions are, not byte for byte; the pin is the source commit.

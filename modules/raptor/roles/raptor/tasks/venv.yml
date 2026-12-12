@@ -17,9 +17,3 @@
   ansible.builtin.pip:
     name: "semgrep=={{ raptor_semgrep_version }}"
     virtualenv: "{{ raptor_venv }}"
-
-- name: Install the Anthropic SDK at the pinned version (only when the route is on)
-  ansible.builtin.pip:
-    name: "anthropic=={{ raptor_anthropic_sdk_version }}"
-    virtualenv: "{{ raptor_venv }}"
-  when: raptor_llm_route == 'anthropic'

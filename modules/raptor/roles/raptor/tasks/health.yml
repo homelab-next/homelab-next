@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Healthy means: the checkout is at the pinned commit, the environment imports upstream's own
 # runtime, the env file is the service user's 0600 and names only the gateway variables, nothing
-# is scheduled to start a run, and (when probed) the gateway answers its health endpoint.
+# is scheduled to start a run, and (when probed) the gateway accepts this instance's key.
 # Read-only: no run is started and no model is called.
 - block:
     - name: Validate the inputs
@@ -25,9 +25,9 @@
       ansible.builtin.stat:
         path: "{{ raptor_env_file }}"
       register: raptor_health_env
-    - name: The env file holds only the gateway variables
+    - name: The env file holds only the two gateway variables
       ansible.builtin.command:
-        argv: [grep, -Evc, '^(#.*|HNX_GATEWAY_BASE_URL=.*|HNX_GATEWAY_KEY=.*|ANTHROPIC_BASE_URL=.*|ANTHROPIC_API_KEY=.*|)$', "{{ raptor_env_file }}"]
+        argv: [grep, -Evc, '^(#.*|HNX_GATEWAY_BASE_URL=.*|HNX_GATEWAY_KEY=.*|)$', "{{ raptor_env_file }}"]
       register: raptor_health_other
       changed_when: false
       failed_when: raptor_health_other.stdout | trim != '0'
@@ -46,11 +46,14 @@
       failed_when: >-
         raptor_health_list.rc != 0 or
         (raptor_health_list.stdout_lines | sort) != (raptor_targets | sort)
-    - name: The gateway answers its health endpoint
+    - name: The gateway accepts this instance's key (the model list, read-only; no model is called)
       ansible.builtin.uri:
-        url: "{{ raptor_gateway_base_url }}/healthz"
+        url: "{{ raptor_gateway_base_url }}/v1/models"
+        headers:
+          Authorization: "Bearer {{ lookup('hnx_secret', raptor_gateway_key_ref) }}"
         status_code: 200
         timeout: "{{ raptor_health_timeout | int }}"
       changed_when: false
+      no_log: true
       when: raptor_probe_gateway | bool
   tags: [health]

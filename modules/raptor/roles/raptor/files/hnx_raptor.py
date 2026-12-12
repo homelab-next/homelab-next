@@ -6,12 +6,12 @@
 #   purpose: Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist, writes each run's report with a JSON summary record, and exports the results as an object tree.
 #   owner: operator
 #   trigger: [role:raptor]
-#   inputs: a target spec (repo:<absolute path>, repo:<https git url> or host:<lab-owned name>), the role's config file (the allowlist, paths, mode) and the gateway env file
+#   inputs: a target spec (repo:<absolute path>, repo:<https git url> or host:<lab-owned name>), the role's config file (the allowlist and paths)
 #   outputs: results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, and export snapshots (files and listing.jsonl)
 #   exit:
 #     "0": done (a run that ended succeeded, a target that is on the allowlist, an export written)
 #     "1": the run ended failed or timed-out
-#     "2": a refusal (a target not on the allowlist or not in a known form, an unusable config or env file, a snapshot that fails its checks)
+#     "2": a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)
 #     "3": run by the wrong user
 """The operator-started wrapper for the RAPTOR self-assessment framework (modules/raptor README).
 
@@ -25,10 +25,9 @@
 A target spec is one of ``repo:<absolute path>``, ``repo:<https git url>`` or ``host:<name>``. It is
 canonicalised and must equal an allowlist entry; anything else is refused before any file is
 written or process started. There is no timer: a run exists only because an operator started it.
-The child process gets a minimal environment; the gateway env file (a 0600 file of exactly the
-gateway base URL and per-principal key) is read only for a mode that calls a model, and no other
-credential variable is ever passed on. Standard library only: it runs on a guest with no repository
-checkout.
+The child process gets a minimal environment and **no credential**: the gateway env file is not
+read by the wrapper (README, "Models": no mode of this release can use the gateway). Standard
+library only: it runs on a guest with no repository checkout.
 """
 
 from __future__ import annotations
@@ -48,7 +47,6 @@ import urllib.parse
 
 CONFIG_ENV = "HNX_RAPTOR_CONFIG"
 DEFAULT_CONFIG = "/etc/hnx-raptor/config.json"
-ENV_KEYS = {"HNX_GATEWAY_BASE_URL", "HNX_GATEWAY_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"}
 HOST_RE = re.compile(
     r"^(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\Z"
 )
@@ -99,10 +97,10 @@ def load_config(path: str | None = None) -> dict:
             cfg = json.load(f)
     except (OSError, ValueError) as e:
         raise Refused(f"config {path} unusable: {e}") from e
-    need = ("user", "targets", "results", "workspace", "home", "launcher", "mode", "timeout_s")
+    need = ("user", "targets", "results", "workspace", "home", "launcher", "timeout_s")
     missing = [k for k in need if k not in cfg]
-    if missing or cfg["mode"] not in ("scan", "agentic") or not isinstance(cfg["targets"], list):
-        raise Refused(f"config {path} is missing {missing} or has a bad mode or targets")
+    if missing or not isinstance(cfg["targets"], list):
+        raise Refused(f"config {path} is missing {missing} or has no target list")
     cfg["_allow"] = sorted({canonical(t) for t in cfg["targets"]})
     return cfg
 
@@ -120,27 +118,9 @@ def now() -> str:
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def read_env_file(path: str) -> dict[str, str]:
-    st = os.stat(path)
-    if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o600:
-        raise Refused(f"{path} must be owned by the service user with mode 0600")
-    out: dict[str, str] = {}
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line or line.startswith("#"):
-                continue
-            key, _, val = line.partition("=")
-            if key not in ENV_KEYS:
-                raise Refused(
-                    f"{path} may set only the gateway variables; refused a line naming {key!r}"
-                )
-            out[key] = val
-    return out
-
-
 def child_env(cfg: dict, out_dir: str) -> dict[str, str]:
-    env = {
+    """A minimal environment: nothing is inherited and no credential is passed."""
+    return {
         "PATH": f"{cfg['venv']}/bin:/usr/bin:/bin" if cfg.get("venv") else "/usr/bin:/bin",
         "HOME": cfg["home"],
         "LANG": "C.UTF-8",
@@ -148,9 +128,6 @@ def child_env(cfg: dict, out_dir: str) -> dict[str, str]:
         "PYTHONNOUSERSITE": "1",
         "RAPTOR_OUT_DIR": out_dir,
     }
-    if cfg["mode"] == "agentic":
-        env.update(read_env_file(cfg["env_file"]))
-    return env
 
 
 def argv_for(cfg: dict, target: str, repo_dir: str | None) -> list[str]:
@@ -158,15 +135,6 @@ def argv_for(cfg: dict, target: str, repo_dir: str | None) -> list[str]:
     cmd = list(cfg["launcher"])
     if kind == "host":
         return [*cmd, "web", "--url", f"https://{rest}"]
-    if cfg["mode"] == "agentic":
-        return [
-            *cmd,
-            "agentic",
-            "--repo",
-            repo_dir or rest,
-            "--max-cost-usd",
-            str(cfg.get("max_cost_usd", 5)),
-        ]
     return [*cmd, "scan", "--repo", repo_dir or rest]
 
 
@@ -239,7 +207,7 @@ def run(cfg: dict, spec: str) -> int:
         "schema": "hnx-raptor-run/1",
         "run_id": run_id,
         "target": target,
-        "mode": cfg["mode"],
+        "mode": "web" if kind == "host" else "scan",
         "started_utc": started,
         "ended_utc": now(),
         "outcome": outcome,

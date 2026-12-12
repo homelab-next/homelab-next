@@ -1,3 +1,4 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
 {{ {
   'user': raptor_user,
   'targets': raptor_targets,
@@ -5,9 +6,6 @@
   'workspace': raptor_workspace,
   'home': raptor_home,
   'venv': raptor_venv,
-  'env_file': raptor_env_file,
   'launcher': [raptor_venv ~ '/bin/python', raptor_src ~ '/raptor.py'],
-  'mode': raptor_run_mode,
-  'max_cost_usd': raptor_max_cost_usd,
   'timeout_s': raptor_run_timeout_s | int
 } | to_nice_json }}

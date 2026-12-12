@@ -17,7 +17,7 @@
 - name: Build the virtual environment from the pinned requirements
   ansible.builtin.include_tasks: venv.yml
 
-- name: Write the gateway env file and the model name
+- name: Write the gateway env file
   ansible.builtin.include_tasks: config.yml
 
 - name: Write the allowlist and install the wrapper

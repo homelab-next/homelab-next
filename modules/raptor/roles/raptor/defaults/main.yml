@@ -12,8 +12,6 @@ raptor_source_repository: https://github.com/gadievron/raptor.git
 # scans, Python 3.13 or newer (its README). Claude Code is NOT installed (see the README, "Models")
 raptor_python_min: "3.13"
 raptor_semgrep_version: "1.189.0"
-# only installed when raptor_llm_route is anthropic (upstream ships it commented out of requirements.txt)
-raptor_anthropic_sdk_version: "0.103.1"
 raptor_user: hnx-raptor
 raptor_group: hnx-raptor
 raptor_data_root: /var/lib/hnx-modules/raptor
@@ -21,17 +19,9 @@ raptor_config_dir: /etc/hnx-raptor
 raptor_wrapper_path: /usr/local/bin/hnx-raptor
 # the gateway's per-principal key for this instance (ADR-0045), read by name; the only credential here
 raptor_gateway_key_ref: secret:raptor/gateway-key
-# the model name the site's gateway serves to this key (a role alias); only used when the route is on
-raptor_gateway_model: ""
-# none: no model is called; scan runs only (Semgrep and the mechanical checks).
-# anthropic: RAPTOR's Anthropic provider is pointed at the gateway base URL with the gateway key; it
-# needs a gateway that serves the Anthropic Messages protocol to callers (README, "Models")
-raptor_llm_route: none
-# scan: mechanical static analysis of the target; agentic: LLM-assisted analysis (needs the route)
-raptor_run_mode: scan
-raptor_max_cost_usd: 5
 raptor_run_timeout_s: 7200
 # the allowlist: repo:<absolute path>, repo:<https git url>, host:<lab-owned name>. Empty: nothing runs
 raptor_targets: []
+# the health hook asks the gateway for its model list with this instance's key (read-only; no model is called)
 raptor_probe_gateway: true
 raptor_health_timeout: 10

@@ -48,16 +48,11 @@ def site(tmp_path, monkeypatch):
         (tmp_path / d).mkdir(mode=0o750)
     stub = tmp_path / "stub.py"
     stub.write_text(STUB)
-    env_file = tmp_path / "gateway.env"
-    env_file.write_text(
-        "HNX_GATEWAY_BASE_URL=https://gateway.example.org\nHNX_GATEWAY_KEY=k-0123456789abcdef\n"
-    )
-    env_file.chmod(0o600)
     cfg = {
         "user": ME, "targets": LISTED, "results": str(tmp_path / "results"),
         "workspace": str(tmp_path / "workspace"), "home": str(tmp_path / "home"),
-        "env_file": str(env_file), "launcher": [sys.executable, str(stub)],
-        "mode": "scan", "max_cost_usd": 5, "timeout_s": 20,
+        "launcher": [sys.executable, str(stub)],
+        "timeout_s": 20,
     }  # fmt: skip
     path = tmp_path / "config.json"
     path.write_text(json.dumps(cfg))
@@ -68,7 +63,6 @@ def site(tmp_path, monkeypatch):
         path.write_text(json.dumps(cfg))
 
     rewrite.root = tmp_path
-    rewrite.env_file = env_file
     return rewrite
 
 
@@ -100,9 +94,9 @@ def test_an_empty_allowlist_runs_nothing(site, capsys):
 
 
 def test_a_broken_config_is_refused_not_guessed(site, capsys):
-    site(mode="everything")
+    site(targets="repo:/srv/example/code")  # a string, not a list
     assert raptor.main(["hnx-raptor", "run", "repo:/srv/example/code"]) == 2
-    site(mode="scan", targets=["repo:../relative"])
+    site(targets=["repo:../relative"])
     assert raptor.main(["hnx-raptor", "list"]) == 2
     assert runs(site) == []
 
@@ -124,11 +118,6 @@ def test_a_scan_run_writes_the_report_and_the_summary_and_passes_no_credential(s
     assert report == site.root / "results" / run_id / "report"
     assert "scan --repo /srv/example/code" in (report / "report.md").read_text()
     env = json.loads((report / "env.json").read_text())
-    assert (
-        "HNX_GATEWAY_KEY" not in env
-        and "ANTHROPIC_API_KEY" not in env
-        and "OPENAI_API_KEY" not in env
-    )
     assert "RAPTOR_OUT_DIR" in env and not [k for k in env if "KEY" in k or "TOKEN" in k]
     index = [
         json.loads(ln) for ln in (site.root / "results" / "index.jsonl").read_text().splitlines()
@@ -155,30 +144,12 @@ def test_a_failed_and_a_timed_out_run_are_recorded_with_a_nonzero_exit(site):
     assert outcomes == ["failed", "timed-out"]
 
 
-def test_an_agentic_run_gets_only_the_gateway_variables_from_a_0600_env_file(site):
-    site(mode="agentic")
-    assert raptor.main(["hnx-raptor", "run", "repo:/srv/example/code"]) == 0
+def test_a_run_gets_a_minimal_environment_and_never_the_gateway_credentials(site):
+    # even with an env file beside it, the wrapper reads none and passes none
+    assert raptor.main(["hnx-raptor", "run", "host:app.example.org"]) == 0
     report = next((site.root / "results").glob("*/report"))
     env = json.loads((report / "env.json").read_text())
-    assert {"HNX_GATEWAY_BASE_URL", "HNX_GATEWAY_KEY"} <= set(env)
-    assert not [k for k in env if k.startswith(("OPENAI", "GEMINI", "MISTRAL", "AWS_", "AZURE"))]
-    assert "--max-cost-usd 5" in (report / "report.md").read_text()
-
-
-def test_an_env_file_with_another_provider_key_or_loose_mode_stops_the_run(site):
-    site(mode="agentic")
-    site.env_file.write_text("HNX_GATEWAY_KEY=k\nOPENAI_API_KEY=sk-example\n")
-    assert raptor.main(["hnx-raptor", "run", "repo:/srv/example/code"]) == 1
-    rec = json.loads((site.root / "results" / "index.jsonl").read_text().splitlines()[-1])
-    assert (
-        rec["outcome"] == "failed"
-        and "OPENAI_API_KEY" in rec["detail"]
-        and "sk-example" not in json.dumps(rec)
-    )
-    site.env_file.write_text("HNX_GATEWAY_KEY=k\n")
-    site.env_file.chmod(0o644)
-    assert raptor.main(["hnx-raptor", "run", "repo:/srv/example/code"]) == 1
-    assert not list((site.root / "results").glob("*/report/report.md"))  # the stub never ran
+    assert sorted(env) == ["HOME", "LANG", "PATH", "PYTHONNOUSERSITE", "RAPTOR_OUT_DIR", "TZ"]
 
 
 def test_a_run_by_another_user_is_refused_after_the_allowlist_check(site):

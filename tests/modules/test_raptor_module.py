@@ -32,6 +32,7 @@ from homelabnext.modules import loader as ld
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 MODULE = ROOT / "modules" / "raptor"
+SCRIPT = MODULE / "roles" / "raptor" / "files" / "hnx_raptor.py"
 ROLE = MODULE / "roles" / "raptor"
 GUEST = ld.load_yaml(ROOT / "examples" / "services.yml")["hosts"]["dns-core"]["address"]
 SLOTS = ld.load_yaml(ROOT / "examples" / "modules" / "slots.yml")["slots"]
@@ -41,7 +42,7 @@ DEFAULTS = ld.load_yaml(ROLE / "defaults" / "main.yml")
 VARS = ld.load_yaml(ROLE / "vars" / "main.yml")
 SPEC = yaml.safe_load((ROLE / "meta" / "argument_specs.yml").read_text())["argument_specs"]
 PROVIDER_KEY = re.compile(
-    r"OPENAI|GEMINI|MISTRAL|GOOGLE_API|AWS_|AZURE|BEDROCK|COHERE|GROQ|HF_TOKEN|CLAUDE_CODE_OAUTH"
+    r"OPENAI|GEMINI|MISTRAL|GOOGLE_API|AWS_|AZURE|BEDROCK|COHERE|GROQ|HF_TOKEN|CLAUDE_CODE_OAUTH|ANTHROPIC"
     r"|api\.openai|api\.anthropic|generativelanguage|amazonaws"
 )  # case-sensitive: variable names, not the openai package upstream itself imports
 
@@ -103,8 +104,7 @@ def test_the_pin_is_a_tag_with_its_commit_and_the_source_is_the_upstream_reposit
     assert DEFAULTS["raptor_source_repository"] == "https://github.com/gadievron/raptor.git"
     source = (ROLE / "tasks" / "source.yml").read_text()
     assert "HEAD" in source and "raptor_source_commit" in source and "depth: 1" in source
-    for name in ("raptor_semgrep_version", "raptor_anthropic_sdk_version"):
-        assert re.fullmatch(VARS["raptor_pypi_version_pattern"], DEFAULTS[name])
+    assert re.fullmatch(VARS["raptor_pypi_version_pattern"], DEFAULTS["raptor_semgrep_version"])
     venv = (ROLE / "tasks" / "venv.yml").read_text()
     assert "requirements.txt" in venv and "semgrep==" in venv
     assert "claude-code" not in venv.lower()  # no Claude Code login or CLI: see the README
@@ -117,7 +117,9 @@ def test_the_defaults_hold_no_address_no_lab_name_and_nothing_runnable():
     assert not re.search(r"\.(casa|local|lan)\b", code)
     assert not re.search(r"https?://(?!github\.com/gadievron/raptor\.git)", code)
     assert DEFAULTS["raptor_targets"] == []  # empty by default: nothing is runnable
-    assert DEFAULTS["raptor_llm_route"] == "none" and DEFAULTS["raptor_run_mode"] == "scan"
+    assert not [
+        k for k in DEFAULTS if re.search(r"route|model|mode|cost", k)
+    ]  # no model is offered
     assert re.fullmatch(VARS["raptor_ref_pattern"], DEFAULTS["raptor_gateway_key_ref"])
     secretish = [
         k for k in DEFAULTS if re.search(r"pass|token|key|salt", k) and not k.endswith("_ref")
@@ -136,45 +138,45 @@ def _render(name: str, **over) -> str:
     ctx = {
         "raptor_user": "hnx-raptor", "raptor_targets": ["repo:/srv/example/code", "host:app.example.org"],
         "raptor_results": "/r", "raptor_workspace": "/w", "raptor_home": "/h", "raptor_venv": "/v",
-        "raptor_env_file": "/e", "raptor_src": "/s", "raptor_run_mode": "scan", "raptor_max_cost_usd": 5,
-        "raptor_run_timeout_s": 60, "raptor_gateway_base_url": "https://gateway.example.org",
-        "raptor_gateway_key_ref": "secret:raptor/gateway-key", "raptor_llm_route": "none",
-        "raptor_gateway_model": "analysis",
+        "raptor_src": "/s", "raptor_run_timeout_s": 60, "raptor_gateway_base_url": "https://gateway.example.org",
+        "raptor_gateway_key_ref": "secret:raptor/gateway-key",
     }  # fmt: skip
     ctx.update(over)
     return _env().from_string((ROLE / "templates" / name).read_text()).render(**ctx)
 
 
 def test_no_provider_key_is_in_the_rendered_configuration_or_the_role():
-    for route in ("none", "anthropic"):
-        env = _render("gateway.env.j2", raptor_llm_route=route)
-        names = {ln.split("=")[0] for ln in env.splitlines() if ln and not ln.startswith("#")}
-        expected = {"HNX_GATEWAY_BASE_URL", "HNX_GATEWAY_KEY"}
-        if route == "anthropic":
-            expected |= {"ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"}
-        assert names == expected
-        assert not PROVIDER_KEY.search(env.replace("ANTHROPIC_API_KEY", "")), env
-        # every key variable carries the gateway key and every URL is the gateway's, nothing else
-        assert all("gateway-key" in ln for ln in env.splitlines() if "KEY" in ln and "=" in ln)
-        assert all(
-            "gateway.example.org" in ln for ln in env.splitlines() if "URL" in ln and "=" in ln
-        )
+    env = _render("gateway.env.j2")
+    names = {ln.split("=")[0] for ln in env.splitlines() if ln and not ln.startswith("#")}
+    assert names == {"HNX_GATEWAY_BASE_URL", "HNX_GATEWAY_KEY"}
+    assert not PROVIDER_KEY.search(env), env
+    # the key variable carries the gateway key and the URL variable the gateway's address, nothing else
+    assert "HNX_GATEWAY_KEY=key-for-gateway-key-" in env
+    assert "HNX_GATEWAY_BASE_URL=https://gateway.example.org" in env
     cfg = json.loads(_render("config.json.j2"))
     assert "key-for" not in json.dumps(cfg) and cfg["targets"] == [
         "repo:/srv/example/code",
         "host:app.example.org",
     ]
-    models = _render("models.json.j2")
-    assert "api_key" not in models and json.loads(models)["models"][0]["provider"] == "anthropic"
+    assert not [k for k in cfg if re.search(r"key|token|secret|env_file", k)]
+    assert sorted(p.name for p in (ROLE / "templates").iterdir()) == [
+        "config.json.j2", "gateway.env.j2",
+    ]  # fmt: skip  # no model configuration file: no model is offered
     for p in ROLE.rglob("*"):
         if p.is_file() and p.suffix in (".yml", ".j2", ".py"):
-            body = p.read_text()
-            assert not PROVIDER_KEY.search(
-                re.sub(r"ANTHROPIC_(API_KEY|BASE_URL)|api\.anthropic", "", body)
-            ), p.name
+            assert not PROVIDER_KEY.search(p.read_text()), p.name
     # the env file is the service user's, 0600, written without logging
     config = (ROLE / "tasks" / "config.yml").read_text()
     assert 'mode: "0600"' in config and "no_log: true" in config
+    assert 'owner: "{{ raptor_user }}"' in config
+
+
+def test_the_wrapper_never_reads_the_env_file_and_the_health_check_polices_it():
+    script = SCRIPT.read_text()
+    assert "gateway.env" not in script and "env_file" not in script
+    health = (ROLE / "tasks" / "health.yml").read_text()
+    assert "HNX_GATEWAY_BASE_URL=.*|HNX_GATEWAY_KEY=.*" in health and "/v1/models" in health
+    assert "chat/completions" not in health  # the probe lists models; it never calls one
 
 
 def test_the_state_changing_tasks_run_as_root_and_the_service_user_owns_only_its_directories():
