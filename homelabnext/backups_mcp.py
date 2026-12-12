@@ -147,6 +147,14 @@ _LIMITS = {
 }
 
 
+def _private_literal(host: str) -> bool:
+    """Is ``host`` a literal private address? (Never a name, which DNS could point elsewhere.)"""
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
+
+
 def _endpoint(path: str | Path, raw: Any, kind: str, seen: set[str]) -> Endpoint:
     if (
         not isinstance(raw, Mapping)
@@ -181,16 +189,12 @@ def _endpoint(path: str | Path, raw: Any, kind: str, seen: set[str]) -> Endpoint
         or parts.password
     ):
         raise SettingsError(f"{path}: {kind} {name}: url is https://host[:port], no path or login")
-    if parts.scheme == "http":
-        try:  # a literal private address only (never a name, which DNS could point elsewhere)
-            private = ipaddress.ip_address(parts.hostname).is_private
-        except ValueError:
-            private = False
-        if not plain or not private or raw.get("ca_file") or raw.get("server_name"):
-            raise SettingsError(
-                f"{path}: {kind} {name}: url is https://host[:port]; plain http needs "
-                "allow_plain_http: true, a literal private address and no ca_file or server_name"
-            )
+    tls_keys = bool(raw.get("ca_file") or raw.get("server_name"))
+    if parts.scheme == "http" and not (plain and _private_literal(parts.hostname) and not tls_keys):
+        raise SettingsError(
+            f"{path}: {kind} {name}: url is https://host[:port]; plain http needs "
+            "allow_plain_http: true, a literal private address and no ca_file or server_name"
+        )
     for key in ("token_file", "ca_file", "server_name"):
         if raw.get(key) is not None and not (isinstance(raw[key], str) and raw[key]):
             raise SettingsError(f"{path}: {kind} {name}: {key} is a non-empty string")
