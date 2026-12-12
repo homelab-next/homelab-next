@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **OpenAI-compatible /v1 chat, streaming and embeddings behind a role alias.**
 
 - Contract: [`conformance.protocols.inference`](../../conformance/protocols/inference.py) (`conformance.protocols.inference:InferenceClient`)
-- Conformance suite: [`conformance.suites.inference`](../../conformance/suites/inference.py) (24 checks: 22 MUST, 2 SHOULD)
+- Conformance suite: [`conformance.suites.inference`](../../conformance/suites/inference.py) (33 checks: 31 MUST, 2 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## What it does
@@ -327,6 +327,149 @@ Inherited from `InferenceClient`.
 **Returns:** `Iterator[str]`
 
 #### `LabelledClient.embed`
+
+```python
+def embed(model: str, texts: Sequence[str]) -> list[list[float]]
+```
+
+Inherited from `InferenceClient`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `model` | `str` | required | positional or keyword |
+| `texts` | `Sequence[str]` | required | positional or keyword |
+
+**Returns:** `list[list[float]]`
+
+### `MessagesGateway` (Protocol)
+
+Defined in [`conformance.protocols.inference`](../../conformance/protocols/inference.py).
+
+Feature `anthropic-messages`: the gateway also answers the Anthropic Messages protocol
+on `POST /v1/messages` (ADR-0058), for a caller that speaks only that protocol.  The same
+per-caller keys (`x-api-key` or `Authorization: Bearer`), the same role aliases as
+`model`, the same limits, TLP admission and fallbacks as the chat route; the reply is a
+Messages reply, an event stream when `stream` is true, and every refusal is a Messages error
+envelope (`{"type": "error", "error": {"type", "message"}}`).  Feature `anthropic-tools`
+adds tool use: the chat role the checks call must be served by a backend that can call tools.
+
+#### `MessagesGateway.messages_client`
+
+```python
+def messages_client() -> MessagesClient
+```
+
+**Returns:** `MessagesClient`
+
+A client on the gateway's own (admin) key.
+
+#### `MessagesGateway.messages_tlp`
+
+```python
+def messages_tlp() -> tuple[MessagesClient, str, str]
+```
+
+**Returns:** `tuple[MessagesClient, str, str]`
+
+`(sender, leaving, local)` as `TlpAdmitGateway.tlp_admit` names them (feature
+`tlp-admit` too): `sender` is a Messages client on the key whose sending ceiling is
+`clear`.
+
+#### `MessagesGateway.declared_models`
+
+```python
+def declared_models() -> list[str]
+```
+
+Inherited from `GatewayClient`.
+
+**Returns:** `list[str]`
+
+The model names the gateway is configured to serve (the role aliases).
+
+#### `MessagesGateway.with_key`
+
+```python
+def with_key(token: str | None) -> InferenceClient
+```
+
+Inherited from `GatewayClient`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `token` | `str \| None` | required | positional or keyword |
+
+**Returns:** `InferenceClient`
+
+The same endpoint called with `token` as the bearer key (`None`: no key at all).
+
+#### `MessagesGateway.throttled`
+
+```python
+def throttled() -> tuple[InferenceClient, str, int]
+```
+
+Inherited from `GatewayClient`.
+
+**Returns:** `tuple[InferenceClient, str, int]`
+
+`(client, model, n)`: calls by `client` to `model` are limited to `n` per window.
+
+#### `MessagesGateway.models`
+
+```python
+def models() -> list[str]
+```
+
+Inherited from `InferenceClient`.
+
+**Returns:** `list[str]`
+
+#### `MessagesGateway.chat`
+
+```python
+def chat(
+    model: str,
+    messages: Sequence[dict[str, str]],
+    *,
+    max_tokens: int = 64,
+    temperature: float = 0.0,
+) -> ChatResult
+```
+
+Inherited from `InferenceClient`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `model` | `str` | required | positional or keyword |
+| `messages` | `Sequence[dict[str, str]]` | required | positional or keyword |
+| `max_tokens` | `int` | `64` | keyword-only |
+| `temperature` | `float` | `0.0` | keyword-only |
+
+**Returns:** `ChatResult`
+
+#### `MessagesGateway.chat_stream`
+
+```python
+def chat_stream(
+    model: str,
+    messages: Sequence[dict[str, str]],
+    *,
+    max_tokens: int = 64,
+) -> Iterator[str]
+```
+
+Inherited from `InferenceClient`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `model` | `str` | required | positional or keyword |
+| `messages` | `Sequence[dict[str, str]]` | required | positional or keyword |
+| `max_tokens` | `int` | `64` | keyword-only |
+
+**Returns:** `Iterator[str]`
+
+#### `MessagesGateway.embed`
 
 ```python
 def embed(model: str, texts: Sequence[str]) -> list[list[float]]
@@ -726,6 +869,15 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `tlp-admit-empty-field-is-red` | MUST | an empty X-HNX-TLP field is a label that reads as red: refused as above-ceiling, not as unlabelled (one field differs from no field) | `gateway`, `tlp-admit` |
 | `tlp-admit-two-fields-are-red` | MUST | two X-HNX-TLP fields read as red, even when each is within the ceiling: refused as above-ceiling | `gateway`, `tlp-admit` |
 | `fallback-refused-at-admission-skipped` | MUST | when every deployment of a role fails, a fallback refused at admission (by its own limit: no rendered config can make one TLP-refused) is skipped, never called, and a later fallback serves the call under the requested alias; with the target's turn records, the call's turn names the deployment that must have served it | `gateway`, `tlp-admit` |
+| `messages-returns-message` | MUST | POST /v1/messages with a role alias as model answers a Messages message: type message, role assistant, the model asked for, text content, a stop_reason, and input and output tokens | `anthropic-messages` |
+| `messages-accepts-both-key-headers` | MUST | the same per-caller key is accepted as x-api-key and as Authorization: Bearer | `anthropic-messages` |
+| `messages-system-and-sampling-accepted` | MUST | a request with a system prompt (string or text blocks), stop_sequences, temperature and top_p is served, not refused for fields the protocol defines | `anthropic-messages` |
+| `messages-stream-event-sequence` | MUST | stream: true answers the Messages event sequence: message_start, then each content block as start, deltas and stop, then message_delta with the stop_reason and the output tokens, then message_stop; every event named as its type | `anthropic-messages` |
+| `messages-error-envelope` | MUST | refusals are Messages errors ({type: error, error: {type, message}}): an unknown model is a 404 not_found_error, a request with no max_tokens a 400 invalid_request_error | `anthropic-messages` |
+| `messages-rejects-bad-key` | MUST | a wrong key and no key are each a 401 authentication_error in the Messages envelope | `anthropic-messages` |
+| `messages-tlp-refused-as-chat` | MUST | TLP admission holds on the Messages route as on chat: no X-HNX-TLP field to a role that leaves the lab is a 403 permission_error tlp_refused (unlabelled), a label above its ceiling too (above-ceiling), a label within it is served, and a role that stays in the lab is served unlabelled | `anthropic-messages`, `tlp-admit` |
+| `messages-tool-use-round-trip` | MUST | a request with a tool is answered with a tool_use block (id, name, input object) and stop_reason tool_use; the tool_result sent back is answered with text | `anthropic-messages`, `anthropic-tools` |
+| `messages-tool-use-stream` | MUST | streamed, a tool call is a tool_use content block whose input arrives as input_json_delta pieces that join to a JSON object, and message_delta says stop_reason tool_use | `anthropic-messages`, `anthropic-tools` |
 | `turn-records-are-neutral` | MUST | every turn of a window known to hold some is exactly the neutral turn record (15 fields, each of its kind): nothing else of the gateway's log | `turn-records` |
 | `turn-records-only-the-asked-tags` | MUST | every turn carries one of the tags asked for; a tag no request used gives no turns, and each tag alone gives exactly that tag's turns | `turn-records` |
 | `turn-records-in-the-window` | MUST | every turn started inside the window asked for (whole seconds), and a window before any gives none | `turn-records` |
@@ -735,10 +887,12 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 
 | Feature | Kind | Checks that need it |
 |---|---|---|
+| `anthropic-messages` | product feature (checks skip without it) | `messages-returns-message`, `messages-accepts-both-key-headers`, `messages-system-and-sampling-accepted`, `messages-stream-event-sequence`, `messages-error-envelope`, `messages-rejects-bad-key`, `messages-tlp-refused-as-chat`, `messages-tool-use-round-trip`, `messages-tool-use-stream` |
+| `anthropic-tools` | product feature (checks skip without it) | `messages-tool-use-round-trip`, `messages-tool-use-stream` |
 | `embeddings` | product feature (checks skip without it) | `embeddings-fixed-dimension`, `embeddings-deterministic-and-distinct` |
 | `gateway` | product feature (checks skip without it) | `gateway-rejects-bad-key`, `gateway-limit-throttles`, `gateway-models-match-roles`, `gateway-refuses-role-above-key-ceiling`, `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped` |
 | `streaming` | product feature (checks skip without it) | `stream-matches-completion` |
-| `tlp-admit` | product feature (checks skip without it) | `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped` |
+| `tlp-admit` | product feature (checks skip without it) | `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped`, `messages-tlp-refused-as-chat` |
 | `tlp-ceiling` | product feature (checks skip without it) | `gateway-refuses-role-above-key-ceiling` |
 | `turn-records` | product feature (checks skip without it) | `turn-records-are-neutral`, `turn-records-only-the-asked-tags`, `turn-records-in-the-window`, `turn-records-stable-ids` |
 
@@ -750,6 +904,9 @@ Each is a deliberately broken fake (`hnx conform run inference --target broken:<
 |---|---|---|
 | `alias-swap` | `chat-echoes-requested-model` | replies come from a different model |
 | `ceiling-ignored` | `gateway-refuses-role-above-key-ceiling` | a key above a cloud role's TLP ceiling is scoped to it |
+| `messages-openai-error-envelope` | `messages-error-envelope` | the Messages route refuses in the OpenAI error envelope |
+| `messages-stop-reason-unmapped` | `messages-returns-message` | the Messages route answers an OpenAI finish_reason as its stop_reason |
+| `messages-x-api-key-ignored` | `messages-returns-message` | the Messages route reads only Authorization, never x-api-key |
 | `tlp-empty-field-unlabelled` | `tlp-admit-empty-field-is-red` | an empty X-HNX-TLP field is read as no field (unlabelled) |
 | `tlp-label-only` | `tlp-admit-judged-at-key-ceiling` | a role that leaves the lab judges a request at its label alone, below the key's ceiling |
 | `tlp-refusal-substitutes` | `tlp-admit-unlabelled-refused` | a TLP refusal of the requested role falls back to a role that stays in the lab |
@@ -805,6 +962,10 @@ admin key, plus the three methods of feature `gateway`
   `homelabnext.conform.adapters.gateway_usage` with the telemetry reader's key
   (`telemetry_key`).
 
+* `messages_client()` and `messages_tlp()` (features `anthropic-messages` and
+  `anthropic-tools`, ADR-0058) - a `~.anthropic_messages.MessagesClient` on the gateway's
+  own key, and on the `tlp_sender_key` key with the two roles of `tlp_admit()`;
+
 `embed_model` names the embedding role the embeddings checks call (default: `model`).
 
 Keys are `secret:` references, read from `HNX_SECRET_<NAME>` at every call (never held).
@@ -853,11 +1014,43 @@ admin key, plus the three methods of feature `gateway`
   `homelabnext.conform.adapters.gateway_usage` with the telemetry reader's key
   (`telemetry_key`).
 
+* `messages_client()` and `messages_tlp()` (features `anthropic-messages` and
+  `anthropic-tools`, ADR-0058) - a `~.anthropic_messages.MessagesClient` on the gateway's
+  own key, and on the `tlp_sender_key` key with the two roles of `tlp_admit()`;
+
 `embed_model` names the embedding role the embeddings checks call (default: `model`).
 
 Keys are `secret:` references, read from `HNX_SECRET_<NAME>` at every call (never held).
 Nothing here is product specific: the target file shape is the gateway contract, so a gateway
 swap (ADR-0022 names the documented exit) is a target file plus this suite (docs/llm-gateway.md).
+
+</details>
+
+#### [`homelabnext.conform.adapters.anthropic_messages:MessagesClient`](../../homelabnext/conform/adapters/anthropic_messages.py)
+
+A small stdlib client for the Anthropic Messages caller route of an LLM gateway (ADR-0058).
+
+- Target file: none in the repository (the contract module imports this client; it is driven by the fake's server in the suite)
+- Factory: `MessagesClient(base_url: str, *, key: Callable[[], str | None] | None=None, timeout: float=30.0, allow_plaintext: bool=False, max_bytes: int=16 * DEFAULT_MAX_BYTES)`
+
+<details><summary>Full adapter notes</summary>
+
+A small stdlib client for the Anthropic Messages caller route of an LLM gateway (ADR-0058).
+
+`MessagesClient(base_url, key=...)` posts one `/v1/messages` request and returns the raw
+answer (`MessagesReply`: status, headers, body) without judging it, so a conformance check
+can look at the status and the error envelope of a refusal as closely as at a success.  The key
+is read at request time from `key` (a callable), never held; `auth` says how it is sent:
+
+* `key`: the `x-api-key` header (what an Anthropic SDK sends),
+* `bearer`: `Authorization: Bearer` (what Claude Code sends with `ANTHROPIC_AUTH_TOKEN`),
+* `bad`: `x-api-key` with a value that is no key,
+* `none`: no key at all.
+
+Plain `http` to a host that is not loopback is refused unless `allow_plaintext=True` (the
+lab's gateway speaks http on its own segment); a request goes over `http.client` straight to
+the endpoint, follows no redirect and reads no proxy from the environment; the answer is read up
+to `max_bytes`.
 
 </details>
 
@@ -928,6 +1121,8 @@ Depended on by: [llm-gateway](../systems/llm-gateway.md) ([[systems/llm-gateway|
        adapter: my_adapters.my_product:make
        config: {}
        features:
+       - anthropic-messages
+       - anthropic-tools
        - embeddings
        - gateway
        - streaming
@@ -943,4 +1138,4 @@ Depended on by: [llm-gateway](../systems/llm-gateway.md) ([[systems/llm-gateway|
    hnx conform run inference --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (22) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (31) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

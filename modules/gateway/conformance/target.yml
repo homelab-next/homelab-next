@@ -2,7 +2,9 @@
 # Conformance target (docs/conformance.md, Targets) for this provider: the `inference` suite
 # through the shared gateway adapter, which resolves the endpoint from HNX_ENDPOINT_INFERENCE
 # (never a URL here) and reads every key from HNX_SECRET_<NAME> at each call. The features are the
-# ones the gateway proves with local roles only: no check below calls a role that leaves the lab,
+# ones the gateway proves with local roles only (`anthropic-messages` is the /v1/messages caller route,
+# ADR-0058; `anthropic-tools` and its tool-call checks need a backend that calls tools, add it when the
+# lab's chat role has one): no check below calls a role that leaves the lab,
 # so a run spends nothing at the cloud provider. (The cloud-facing checks, `tlp-ceiling` and
 # `tlp-admit`, run in this repository's CI against the fake inference server; to run them against
 # a lab, add the keys and roles they name, docs/llm-gateway.md "Running the suite against the
@@ -22,7 +24,7 @@ name: gateway
 capabilities:
   inference:
     adapter: homelabnext.conform.adapters.llm_gateway:make
-    features: [streaming, gateway, turn-records]
+    features: [streaming, gateway, turn-records, anthropic-messages]
     config:
       roles: lab/model_roles.json
       key: secret:gateway/master-key

@@ -115,13 +115,14 @@ def test_the_lab_targets_pass_every_check_against_a_conforming_gateway(monkeypat
         # nothing skipped but the turn-records checks (the lab targets name no window known to
         # hold turns yet; follow-up: a recorded call per lab run, docs/orchestration-telemetry.md),
         # the tlp-ceiling check (the lab's gateway has no role that leaves the lab) and the
-        # tlp-admit checks (LiteLLM cannot read a request's X-HNX-TLP label)
+        # tlp-admit checks (LiteLLM cannot read a request's X-HNX-TLP label), and the Messages
+        # route's (anthropic-messages, anthropic-tools: only the lab's own gateway serves it)
         skipped = {r.check for r in run.results if r.status != "pass"}
         assert {r.status for r in run.results if r.check in skipped} <= {"skip"}
         assert skipped == {
             s.id
             for s in SUITE.specs
-            if {"turn-records", "tlp-ceiling", "tlp-admit"} & set(s.requires)
+            if {"turn-records", "tlp-ceiling", "tlp-admit", "anthropic-messages"} & set(s.requires)
         }
     finally:
         srv.stop()
@@ -324,7 +325,11 @@ def test_the_ceiling_check_needs_its_configuration(monkeypatch):
 CONFORMANCE = ROOT / "compose" / "lab-in-a-box" / "config" / "llm-gateway-conformance"
 OWN_TARGET = TARGETS / "inference-own-gateway.yml"
 CLEAR_KEY = "sk-fake-clear-sender-0000"
-TLP_CHECKS = [s.id for s in SUITE.specs if "tlp-admit" in s.requires]
+TLP_CHECKS = [
+    s.id
+    for s in SUITE.specs
+    if "tlp-admit" in s.requires and "anthropic-messages" not in s.requires
+]
 
 
 class HeaderRecorder(FakeOpenAIServer):
