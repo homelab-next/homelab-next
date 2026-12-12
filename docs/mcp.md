@@ -353,48 +353,7 @@ readable by others.
 
 ## The backup-recoverability server (`hnx backups mcp`)
 
-`hnx backups mcp --config FILE [--check]` answers "can I restore this guest" without a shell on a
-hypervisor. It correlates what the products themselves say: the guests that exist, the enabled
-jobs that name them and the recovery points that actually exist, over read-only API tokens.
-Streamable HTTP like `hnx cases mcp` (standard library only; the same listener rules). **It is
-read-only: every call is a `GET`.**
-
-* `backup_outcomes(hours?)`: per guest one verdict: `protected`, `stale` (newest recovery point
-  older than `max_age_hours`), `never` (in an enabled job, no recovery point), `unprotected` (in no
-  enabled job: it raises no error and no failed task, so nothing that watches outcomes ever sees
-  it), `unknown` (a storage it depends on could not be read, so absence proves nothing),
-  `template` or `ignored`. Also each hypervisor's failed job runs with `later_success`, each backup
-  server's failed verify, prune, garbage-collection, sync and backup tasks and its datastore fill,
-  `known_offline`, `unreachable_hosts`, `unreachable_backup_servers` and
-  `measurement.could_not_measure`. `overall` is `attention`, `incomplete`, `no_data` or `ok`.
-  `hours` (1 to `max_window_hours`) bounds the run and task look-back.
-* `list_recovery_points(node, vmid)`: one guest's points across the node's backup storages,
-  newest first, capped.
-* `list_targets()`: the configured and known-offline hosts.
-
-**No data is not healthy.** A host that cannot be read is listed as unreachable and under
-`measurement.could_not_measure`, never counted in a healthy bucket, and a guest it would have
-reported is absent rather than assumed fine. A host named under `known_offline` is never polled and
-never a failure; it is shown with its reason.
-
-A job names a guest through `vmid`, `all` less `exclude`, or a `pool`, and only on its `node` if it
-has one. Per hypervisor the server reads the guest list, the jobs, the backup storages' contents and
-the `vzdump` tasks; per backup server the datastore usage and the tasks.
-
-The settings (YAML) hold `pve_nodes` and `backup_servers` (each `{name, url, token_file, ca_file?,
-server_name?, allow_plain_http?}`; for a hypervisor `name` is its Proxmox VE node name and the
-entry reports the guests on that node), `known_offline` (`{name, reason}`), `max_age_hours` (48),
-`job_run_hours` (36), `max_window_hours` (168), `datastore_full_pct` (90), `ignore_vmids`,
-the listener keys, `timeout_s` (20), `max_bytes` (4 MiB) and `max_items` (500). A hypervisor token file holds `USER@REALM!TOKENID=SECRET` and a
-backup server's `USER@REALM!TOKENID:SECRET`, each read once at start from an owner-only file (mode
-`0600`) and sent only in an `Authorization` header, never in a URL, log, error or result. Give each
-token an audit-only role. No redirect is followed, no proxy is used, and TLS is verified (system
-roots, or `ca_file` plus `server_name`); plain `http://` only on a literal private address with
-`allow_plain_http: true`.
-
-`--check` runs one `backup_outcomes` read and prints one `ok` line per host: exit 0 when every
-configured host answered, 100 when one could not be read, 2 for bad settings or a token file that
-is missing, readable by others or not the right shape.
+Read-only backup recoverability over the Proxmox VE and Proxmox Backup Server APIs: [mcp-backups](mcp-backups.md).
 
 `hnx repo mcp` (read-only git mirror, per-caller file grants): [mcp-repo](mcp-repo.md).
 

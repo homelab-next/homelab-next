@@ -33,13 +33,22 @@ Why it cannot write or reach anything else:
 
 Settings (YAML, :func:`load_settings`): ``pve_nodes`` (list of ``{name, url, token_file, ca_file?,
 server_name?, allow_plain_http?}``; ``name`` is the Proxmox VE node name and each entry reports the
-guests on that node), ``backup_servers`` (same shape, a Proxmox Backup Server each), ``known_offline``
+guests on that node), ``backup_servers`` (same shape plus an optional ``namespaces`` mapping of Proxmox VE node name to
+backup-server namespace, a Proxmox Backup Server each), ``known_offline``
 (list of ``{name, reason}``), ``max_age_hours`` (a newest recovery point older than this is stale,
 default 48), ``job_run_hours`` (default window, 36), ``max_window_hours`` (largest ``hours``, 168),
 ``datastore_full_pct`` (default 90), ``ignore_vmids`` (guests intentionally unprotected), ``listen_host``,
 ``listen_port``, ``path`` (``/mcp``), ``timeout_s`` (20), ``max_bytes`` (4 MiB), ``max_items`` (rows
 kept per list, 500). A Proxmox VE token file holds ``USER@REALM!TOKENID=SECRET`` and a backup
 server's ``USER@REALM!TOKENID:SECRET``; give each token a read-only audit role.
+
+Where the recovery points come from: a read-only Proxmox VE token cannot list backup volumes (PVE
+hides a backup volume unless the caller holds ``Datastore.Allocate`` on the storage, or
+``Datastore.AllocateSpace`` there plus ``VM.Backup`` on the guest), so the content listing of a
+storage answers an EMPTY list with HTTP 200 and reads as "never backed up". The points therefore
+come from the backup servers' snapshot lists (each datastore, each mapped namespace), and a Proxmox
+VE storage is read only when ``GET /access/permissions`` shows the token may list it. What cannot be
+read is ``measurement.could_not_measure`` and makes the guests it would have answered ``unknown``.
 """
 
 from __future__ import annotations
@@ -91,6 +100,7 @@ _PVE_TOKEN = re.compile(r"[^\s!=:]+@[^\s!=:]+![^\s!=:]+=\S+")
 _PBS_TOKEN = re.compile(r"[^\s!=:]+@[^\s!=:]+![^\s!=:]+:\S+")
 _API = "/api2/json"
 _ENDPOINT_KEYS = {"name", "url", "token_file", "ca_file", "server_name", "allow_plain_http"}
+_NAMESPACE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,31}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,31}){0,7}")
 _DAY = 86400.0
 
 INSTRUCTIONS = (
@@ -115,6 +125,7 @@ class Endpoint:
     ca_file: str | None = None
     server_name: str | None = None
     allow_plain_http: bool = False
+    namespaces: tuple[tuple[str, str], ...] = ()  # backup servers: (PVE node name, namespace)
 
 
 @dataclass(frozen=True)
@@ -156,13 +167,16 @@ def _private_literal(host: str) -> bool:
 
 
 def _endpoint(path: str | Path, raw: Any, kind: str, seen: set[str]) -> Endpoint:
+    extra = {"namespaces"} if kind == "backup server" else set()
     if (
         not isinstance(raw, Mapping)
-        or set(raw) - _ENDPOINT_KEYS
+        or set(raw) - _ENDPOINT_KEYS - extra
         or not {"name", "url", "token_file"} <= set(raw)
     ):
+        more = ", namespaces?" if extra else ""
         raise SettingsError(
-            f"{path}: a {kind} is {{name, url, token_file, ca_file?, server_name?, allow_plain_http?}}"
+            f"{path}: a {kind} is "
+            f"{{name, url, token_file, ca_file?, server_name?, allow_plain_http?{more}}}"
         )
     name = raw["name"]
     if not isinstance(name, str) or not _NAME.fullmatch(name):
@@ -200,6 +214,15 @@ def _endpoint(path: str | Path, raw: Any, kind: str, seen: set[str]) -> Endpoint
             raise SettingsError(f"{path}: {kind} {name}: {key} is a non-empty string")
     if raw.get("server_name") and not _HOSTNAME.fullmatch(raw["server_name"]):
         raise SettingsError(f"{path}: {kind} {name}: server_name is a host name")
+    spaces = raw.get("namespaces") or {}
+    if not isinstance(spaces, Mapping) or not all(
+        isinstance(k, str) and _NAME.fullmatch(k) and isinstance(v, str) and _NAMESPACE.fullmatch(v)
+        for k, v in spaces.items()
+    ):
+        raise SettingsError(
+            f"{path}: {kind} {name}: namespaces maps a PVE node name to a namespace "
+            "(a-z, 0-9, '.', '_', '-' and '/' between levels)"
+        )
     return Endpoint(
         name,
         f"{parts.scheme}://{parts.netloc}",
@@ -207,6 +230,7 @@ def _endpoint(path: str | Path, raw: Any, kind: str, seen: set[str]) -> Endpoint
         raw.get("ca_file"),
         raw.get("server_name"),
         parts.scheme == "http",
+        tuple(sorted(spaces.items())),
     )
 
 
@@ -261,6 +285,11 @@ def load_settings(path: str | Path) -> Settings:
     offline = tuple(_offline(path, r, seen) for r in lists["known_offline"])
     if not all(type(v) is int and 1 <= v <= 999_999_999 for v in lists["ignore_vmids"]):
         raise SettingsError(f"{path}: ignore_vmids are positive whole numbers")
+    for e in pbs:
+        if unknown_nodes := sorted({n for n, _ in e.namespaces} - {p.name for p in pve}):
+            raise SettingsError(
+                f"{path}: backup server {e.name}: namespaces name {unknown_nodes}, not a pve_nodes entry"
+            )
     for key, (lo, hi) in _LIMITS.items():
         if key in doc and not (type(doc[key]) is int and lo <= doc[key] <= hi):
             raise SettingsError(f"{path}: {key} is an integer from {lo} to {hi}")
@@ -304,8 +333,8 @@ def tools_for(nodes: list[str]) -> dict[str, dict[str, Any]]:
         },
         "list_recovery_points": {
             "description": (
-                "One guest's recovery points across the node's backup storages, newest first, "
-                f"capped. Configured nodes: {', '.join(nodes) or '(none)'}."
+                "One guest's recovery points across the node's backup storages and the backup servers' "
+                f"namespaces for it, newest first, capped. Configured nodes: {', '.join(nodes) or '(none)'}."
             ),
             "inputSchema": {
                 "type": "object",
@@ -409,6 +438,48 @@ def _job_runs(tasks: Any, cap: int) -> dict[str, Any]:
     }
 
 
+def _held(perms: Mapping[str, Any], path: str, priv: str) -> bool:
+    """Does the token hold ``priv`` on ``path``: set there, or propagated from a parent path?"""
+    parts = [p for p in path.split("/") if p]
+    for depth in range(len(parts), -1, -1):
+        have = perms.get("/" + "/".join(parts[:depth]))
+        if isinstance(have, Mapping) and priv in have and (depth == len(parts) or have[priv]):
+            return True
+    return False
+
+
+def _cannot_list(perms: Mapping[str, Any], store: str) -> str | None:
+    """Why the token's content listing of ``store`` cannot be trusted, or None when it can.
+    PVE::Storage::check_volume_access shows a backup volume only to a caller with
+    ``Datastore.Allocate`` on the storage, or ``Datastore.AllocateSpace`` there and ``VM.Backup`` on
+    the owning guest."""
+    base = f"/storage/{store}"
+    if _held(perms, base, "Datastore.Allocate"):
+        return None
+    if _held(perms, base, "Datastore.AllocateSpace") and _held(perms, "/vms", "VM.Backup"):
+        return None
+    why = f"the audit token cannot list backup volumes on {store}: PVE requires write privileges to list them"
+    if _held(perms, base, "Datastore.AllocateSpace"):
+        why += " (Datastore.AllocateSpace is held, but VM.Backup is missing for the guests)"
+    return why
+
+
+def _applies(
+    scope: tuple[str, ...], jobs: list[Mapping[str, Any]], pbs_ids: set[str] | None
+) -> bool:
+    """Could a guest's enabled ``jobs`` have written to the source a gap names? A job without a
+    storage (or storage types that were never listed) cannot rule it out."""
+    dest = {j.get("storage") for j in jobs}
+    unspecified = any(not isinstance(d, str) or not d for d in dest)
+    if scope[0] == "none":
+        return False
+    if scope[0] == "all" or unspecified:
+        return True
+    if scope[0] == "storage":
+        return scope[1] in dest
+    return pbs_ids is None or bool(dest & pbs_ids)  # "pbs"
+
+
 class BackupOutcomes:
     """Hypervisors and backup servers read through their own APIs, one bounded GET at a time.
     Nothing a tool call carries picks the address, the path, the method or the token."""
@@ -491,6 +562,54 @@ class BackupOutcomes:
             if isinstance(r, dict) and r.get("content", "backup") == "backup"
         ]
 
+    def _listable_storages(self, e: Endpoint) -> tuple[list[str], set[str], list[dict[str, Any]]]:
+        """The node's backup storages split three ways: those whose content listing the token may
+        trust, the ids of ``pbs``-type storages (their points come from the backup server) and a gap
+        for every other storage the token cannot list. PVE answers an EMPTY list (HTTP 200) for a
+        backup volume the caller may not see, so an empty listing proves nothing unless
+        ``GET /access/permissions`` shows the privileges ``check_volume_access`` asks for."""
+        node = urllib.parse.quote(e.name, safe="")
+        rows = [
+            r
+            for r in self._list(e, f"/nodes/{node}/storage", {"content": "backup"})
+            if isinstance(r, dict)
+            and isinstance(r.get("storage"), str)
+            and _STORE.fullmatch(r["storage"])
+        ]
+        pbs_ids = {r["storage"] for r in rows if r.get("type") == "pbs"}
+        plain = [
+            r["storage"]
+            for r in rows
+            if r["storage"] not in pbs_ids and r.get("active", 1) in (1, True)
+        ]
+        if not plain:
+            return [], pbs_ids, []
+        perms: Any = None
+        why = ""
+        try:
+            perms = self._get(e, "/access/permissions")
+            if not isinstance(perms, dict):
+                raise ToolError(f"{e.name}: the permissions answer is not a map")
+        except ToolError as exc:
+            perms, why = None, str(exc)
+        listable: list[str] = []
+        gaps: list[dict[str, Any]] = []
+        for store in plain:
+            if perms is None:
+                reason = (
+                    f"the privileges of the audit token on {store} could not be verified ({why}), "
+                    "so an empty listing proves nothing"
+                )
+            else:
+                reason = _cannot_list(perms, store)
+            if reason is None:
+                listable.append(store)
+            else:
+                gaps.append(
+                    {"what": f"storage {store}", "reason": reason, "scope": ("storage", store)}
+                )
+        return listable, pbs_ids, gaps
+
     def _read_pve(self, e: Endpoint, since: float) -> dict[str, Any]:
         """Everything one hypervisor says. Guests and jobs are essential (a failure is a ToolError,
         which the caller turns into NO DATA); storages and runs degrade into ``gaps``."""
@@ -500,30 +619,23 @@ class BackupOutcomes:
             if isinstance(g, dict) and _vmid(g.get("vmid")) and g.get("node") == e.name
         ]
         jobs = [j for j in self._list(e, "/cluster/backup") if isinstance(j, dict)]
-        gaps: list[dict[str, str]] = []
-        newest: dict[int, tuple[float, str]] = {}
+        gaps: list[dict[str, Any]] = []
+        copies: dict[int, dict[str, float]] = {}
         stores: list[str] = []
+        pbs_ids: set[str] | None = None
         try:
-            node = urllib.parse.quote(e.name, safe="")
-            rows = self._list(e, f"/nodes/{node}/storage", {"content": "backup"})
-            stores = [
-                r["storage"]
-                for r in rows
-                if isinstance(r, dict)
-                and isinstance(r.get("storage"), str)
-                and _STORE.fullmatch(r["storage"])
-                and r.get("active", 1) in (1, True)
-            ]
+            stores, pbs_ids, denied = self._listable_storages(e)
+            gaps += denied
         except ToolError as exc:
-            gaps.append({"what": "storage list", "reason": str(exc)})
+            gaps.append({"what": "storage list", "reason": str(exc), "scope": ("all",)})
         for store in stores:
             try:
                 for r in self._points(e, store):
                     vmid, ct = _vmid(r.get("vmid")), _num(r.get("ctime"))
-                    if vmid and ct and ct > newest.get(vmid, (0.0, ""))[0]:
-                        newest[vmid] = (float(ct), store)
+                    if vmid and ct and ct > copies.setdefault(vmid, {}).get(f"storage {store}", 0):
+                        copies[vmid][f"storage {store}"] = float(ct)
             except ToolError as exc:
-                gaps.append({"what": f"storage {store}", "reason": str(exc)})
+                gaps.append({"what": f"storage {store}", "reason": str(exc), "scope": ("all",)})
         try:
             tasks = self._list(
                 e,
@@ -533,12 +645,25 @@ class BackupOutcomes:
             runs = _job_runs(tasks, self.s.max_items)
         except ToolError as exc:
             runs = None
-            gaps.append({"what": "job runs", "reason": str(exc)})
-        return {"guests": guests, "jobs": jobs, "newest": newest, "runs": runs, "gaps": gaps}
+            gaps.append({"what": "job runs", "reason": str(exc), "scope": ("none",)})
+        return {
+            "guests": guests,
+            "jobs": jobs,
+            "copies": copies,
+            "pbs_ids": pbs_ids,
+            "runs": runs,
+            "gaps": gaps,
+        }
 
-    def _verdicts(self, e: Endpoint, r: Mapping[str, Any], now: float) -> list[dict[str, Any]]:
+    def _verdicts(
+        self, e: Endpoint, r: Mapping[str, Any], now: float, pbs: Mapping[str, Any]
+    ) -> list[dict[str, Any]]:
+        """One row per guest. ``pbs`` is what the backup servers say about this node: ``copies``
+        (vmid -> where -> time) and ``gaps`` (reads that failed). A point seen anywhere that is
+        fresh proves protection; anything else is judged only when every source the guest's jobs
+        could write to was actually read, otherwise the verdict is ``unknown``."""
         out = []
-        measured_points = not any(g["what"].startswith("storage") for g in r["gaps"])
+        gaps = [*r["gaps"], *pbs["gaps"]]
         for g in sorted(r["guests"], key=lambda g: _vmid(g["vmid"]) or 0):
             vmid = _vmid(g["vmid"])
             row: dict[str, Any] = {
@@ -551,11 +676,17 @@ class BackupOutcomes:
                 j for j in r["jobs"] if _in_job(j, {"vmid": vmid, "pool": g.get("pool")}, e.name)
             ]
             enabled = [j for j in hit if j.get("enabled", 1) in (1, True, "1")]
-            point = r["newest"].get(vmid)
+            copies = {**r["copies"].get(vmid, {}), **pbs["copies"].get(vmid, {})}
+            point = max(copies.values()) if copies else None
             row["jobs"] = [str(j.get("id"))[:64] for j in enabled]
             if point:
-                row["newest_recovery_point"] = _iso(point[0])
-                row["age_hours"] = round(max(0.0, now - point[0]) / 3600, 1)
+                row["newest_recovery_point"] = _iso(point)
+                row["age_hours"] = round(max(0.0, now - point) / 3600, 1)
+                row["copies"] = [
+                    {"where": w, "newest": _iso(t)}
+                    for w, t in sorted(copies.items(), key=lambda kv: -kv[1])
+                ]
+            blind = [x for x in gaps if _applies(x["scope"], enabled, r["pbs_ids"])]
             if vmid in self.s.ignore_vmids:
                 row["verdict"] = "ignored"
             elif g.get("template") in (1, True, "1"):
@@ -563,16 +694,16 @@ class BackupOutcomes:
             elif not enabled:
                 row["verdict"] = "unprotected"
                 row["note"] = "named only by a disabled job" if hit else "in no enabled backup job"
-            elif point and now - point[0] > self.s.max_age_hours * 3600:
-                row["verdict"] = "stale"
-            elif point:
+            elif point and now - point <= self.s.max_age_hours * 3600:
                 row["verdict"] = "protected"
-            else:  # in a job, no point seen: only "never" when every storage was actually read
-                row["verdict"] = (
-                    "never" if measured_points and r["newest"] is not None else "unknown"
+            elif blind:
+                row["verdict"] = "unknown"
+                row["note"] = (
+                    "a source its jobs may write to could not be read, so "
+                    f"{'age' if point else 'absence'} proves nothing"
                 )
-                if row["verdict"] == "unknown":
-                    row["note"] = "a backup storage could not be read, so absence proves nothing"
+            else:
+                row["verdict"] = "stale" if point else "never"
             out.append(row)
         return out
 
@@ -599,6 +730,15 @@ class BackupOutcomes:
                 row["error"] = _txt(d["error"], 160)
             stores.append(row)
         gaps: list[dict[str, str]] = []
+        read, node_copies, node_gaps = self._read_namespaces(e, [d["datastore"] for d in stores])
+        for item in read:
+            if not item["ok"]:
+                gaps.append(
+                    {
+                        "what": f"namespace {item['datastore']}/{item['namespace']}",
+                        "reason": item["reason"],
+                    }
+                )
         outcomes: dict[str, dict[str, int]] = {}
         failed: list[dict[str, Any]] = []
         try:
@@ -627,8 +767,55 @@ class BackupOutcomes:
             "task_outcomes": outcomes,
             "failed_tasks_total": len(failed),
             "failed_tasks": failed[: self.s.max_items],
+            "namespaces": read,
             "gaps": gaps,
+            "_copies": node_copies,
+            "_node_gaps": node_gaps,
         }
+
+    def _snapshots(
+        self, e: Endpoint, store: str, ns: str, vmid: int | None = None
+    ) -> list[tuple[str, int, float]]:
+        """One namespace's guest snapshots as ``(type, vmid, time)``; a failure is a ToolError."""
+        q = {"ns": ns, **({"backup-id": str(vmid)} if vmid else {})}
+        base = f"/admin/datastore/{urllib.parse.quote(store, safe='')}/snapshots"
+        out = []
+        for r in self._list(e, base, q):
+            if not isinstance(r, dict) or r.get("backup-type") not in ("vm", "ct"):
+                continue
+            guest, when = _vmid(r.get("backup-id")), _num(r.get("backup-time"))
+            if guest and when and _iso(when):
+                out.append((r["backup-type"], guest, float(when)))
+        return out
+
+    def _read_namespaces(
+        self, e: Endpoint, stores: list[str]
+    ) -> tuple[list[dict[str, Any]], dict[str, dict[int, dict[str, float]]], dict[str, list[str]]]:
+        """Every mapped namespace of every datastore: what was read, the newest snapshot per guest
+        per datastore for each node, and for each node the reasons a read failed."""
+        read: list[dict[str, Any]] = []
+        copies: dict[str, dict[int, dict[str, float]]] = {}
+        node_gaps: dict[str, list[str]] = {}
+        for node, ns in e.namespaces:
+            if not stores:
+                node_gaps.setdefault(node, []).append(
+                    f"{e.name} lists no datastore, so namespace {ns} was not read"
+                )
+            for store in stores:
+                item: dict[str, Any] = {"datastore": store[:64], "namespace": ns, "node": node}
+                try:
+                    snaps = self._snapshots(e, store, ns)
+                except ToolError as exc:
+                    item |= {"ok": False, "reason": str(exc)}
+                    node_gaps.setdefault(node, []).append(str(exc))
+                else:
+                    item |= {"ok": True, "snapshots": len(snaps)}
+                    for _kind, guest, when in snaps:
+                        slot = copies.setdefault(node, {}).setdefault(guest, {})
+                        where = f"{e.name}/{store}"
+                        slot[where] = max(when, slot.get(where, 0.0))
+                read.append(item)
+        return read, copies, node_gaps
 
     # ------------------------------------------------------------ the tools
 
@@ -659,6 +846,25 @@ class BackupOutcomes:
         servers: list[dict[str, Any]] = []
         cannot: list[dict[str, str]] = []
         measured_nodes: list[str] = []
+        by_node = {
+            e.name: {"copies": {}, "gaps": []} for e in self.s.pve_nodes
+        }  # what the backup servers say about each node
+        for b in self.s.backup_servers:
+            r = done[f"pbs:{b.name}"]
+            for node, _ns in b.namespaces:
+                if node not in by_node:
+                    continue
+                if isinstance(r, ToolError):
+                    why = [str(r)]
+                    copies: dict[int, dict[str, float]] = {}
+                else:
+                    why, copies = r["_node_gaps"].get(node, []), r["_copies"].get(node, {})
+                for vmid, where in copies.items():
+                    by_node[node]["copies"].setdefault(vmid, {}).update(where)
+                by_node[node]["gaps"] += [
+                    {"what": f"backup server {b.name}", "reason": w, "scope": ("pbs",)} for w in why
+                ]
+        mapped = {n for b in self.s.backup_servers for n, _ in b.namespaces}
         for e in self.s.pve_nodes:
             r = done[e.name]
             if isinstance(r, ToolError):
@@ -666,7 +872,15 @@ class BackupOutcomes:
                 cannot.append({"kind": "hypervisor", "name": e.name, "reason": str(r)})
                 continue
             measured_nodes.append(e.name)
-            guests += self._verdicts(e, r, now)
+            if r["pbs_ids"] and e.name not in mapped:
+                gap = {
+                    "what": f"storage {sorted(r['pbs_ids'])[0]}",
+                    "reason": "its recovery points come from the backup server, and no "
+                    f"namespaces entry maps node {e.name} to a namespace",
+                    "scope": ("pbs",),
+                }
+                r["gaps"].append(gap)
+            guests += self._verdicts(e, r, now, by_node[e.name])
             if r["runs"] is not None:
                 job_runs[e.name] = r["runs"]
             cannot += [
@@ -686,7 +900,7 @@ class BackupOutcomes:
                 cannot.append({"kind": "backup-server", "name": e.name, "reason": str(r)})
                 continue
             measured_pbs.append(e.name)
-            servers.append(r)
+            servers.append({k: v for k, v in r.items() if not k.startswith("_")})
             cannot += [
                 {
                     "kind": "backup-server-read",
@@ -755,14 +969,13 @@ class BackupOutcomes:
         if _vmid(vmid) is None or type(vmid) is not int:
             raise ToolError("vmid is a positive whole number")
         e = self._ep[name]
-        node = urllib.parse.quote(e.name, safe="")
-        rows = self._list(e, f"/nodes/{node}/storage", {"content": "backup"})
-        points, gaps = [], []
-        for store in (
-            r["storage"]
-            for r in rows
-            if isinstance(r, dict) and _STORE.fullmatch(str(r.get("storage")))
-        ):
+        points: list[dict[str, Any]] = []
+        gaps: list[dict[str, str]] = []
+        stores, _pbs_ids, denied = self._listable_storages(e)
+        gaps += [
+            {"storage": g["what"].removeprefix("storage "), "reason": g["reason"]} for g in denied
+        ]
+        for store in stores:
             try:
                 for r in self._points(e, store, vmid):
                     if _vmid(r.get("vmid")) == vmid:
@@ -784,6 +997,34 @@ class BackupOutcomes:
                         )
             except ToolError as exc:
                 gaps.append({"storage": store, "reason": str(exc)})
+        for b in self.s.backup_servers:
+            for ns in (ns for n, ns in b.namespaces if n == name):
+                try:
+                    stores_b = [
+                        d["store"]
+                        for d in self._list(b, "/status/datastore-usage")
+                        if isinstance(d, dict) and isinstance(d.get("store"), str)
+                    ]
+                except ToolError as exc:
+                    gaps.append({"storage": f"{b.name}/{ns}", "reason": str(exc)})
+                    continue
+                for store in stores_b:
+                    try:
+                        for kind, guest, when in self._snapshots(b, store, ns, vmid):
+                            if guest == vmid:
+                                points.append(
+                                    {
+                                        "storage": f"{b.name}/{store}/{ns}",
+                                        "created": _iso(when),
+                                        "ctime": when,
+                                        "size": None,
+                                        "format": kind,
+                                        "verified": None,
+                                        "protected": False,
+                                    }
+                                )
+                    except ToolError as exc:
+                        gaps.append({"storage": f"{b.name}/{store}/{ns}", "reason": str(exc)})
         points.sort(key=lambda p: p["ctime"] or 0, reverse=True)
         cap = self.s.max_items
         return {
@@ -825,14 +1066,22 @@ def make_server(settings: Settings, svc: BackupOutcomes | None = None) -> Thread
 
 
 def check(settings: Settings, svc: BackupOutcomes | None = None) -> int:
-    """The health hook: one ``backup_outcomes`` run. 0 when every configured host answered, 100
-    when one could not be read (it is reported by name, never as healthy)."""
+    """The health hook: one ``backup_outcomes`` run. 0 when every configured host answered and
+    every backup-server namespace was read, 100 when one could not be read (it is reported by name,
+    never as healthy)."""
     svc = svc or BackupOutcomes(settings)
     out = svc.backup_outcomes({})
     for name in (
         out["measurement"]["measured_hosts"] + out["measurement"]["measured_backup_servers"]
     ):
         print(f"hnx backups mcp: {name} ok")
+    for srv in out["backup_servers"]:
+        for ns in srv["namespaces"]:
+            if ns["ok"]:
+                print(
+                    f"hnx backups mcp: {srv['name']} {ns['datastore']}/{ns['namespace']} ok "
+                    f"({ns['snapshots']} snapshots)"
+                )
     for item in out["measurement"]["could_not_measure"]:
         print(
             f"hnx backups mcp: {item['name']} could not be measured: {item['reason']}",
