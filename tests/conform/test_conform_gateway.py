@@ -444,7 +444,9 @@ def test_the_own_gateway_target_agrees_with_the_conformance_gateway_config():
         "tlp-ceiling",
         "tlp-admit",
         "turn-records",
-    }  # fmt: skip  (ADR-0038 decision 7's acceptance run)
+        "anthropic-messages",
+        "anthropic-tools",
+    }  # fmt: skip  (ADR-0038 decision 7's acceptance run, and ADR-0058's Messages route)
     cfg = t.config
     doc = json.loads((CONFORMANCE / "gateway" / "gateway.json").read_text())
     table = json.loads((ROOT / cfg["roles"]).read_text())["roles"]

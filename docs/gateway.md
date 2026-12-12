@@ -1,6 +1,6 @@
 ---
 summary: 'The lab''s own LLM gateway, orchestrator/cmd/gateway (ADR-0038, ADR-0026): routes, flags, behaviour, limits, usage records, conformance in CI and cutover.'
-summary_of: outline:sha256:5dcfa94e8e34c540
+summary_of: outline:sha256:7d1d42a9ffff95e8
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The lab's own LLM gateway (`orchestrator/cmd/gateway`)

@@ -77,8 +77,8 @@ second protocol would let the two drift; the safe design is one path with two sk
    `ANTHROPIC_MODEL` and `ANTHROPIC_SMALL_FAST_MODEL`, or `--model`). The key is that principal's own (ADR-0045), scoped to the
    roles it may call, never the admin key. The tool also sends `X-HNX-TLP` (Claude Code: `ANTHROPIC_CUSTOM_HEADERS`) and `X-HNX-Tag`
    where it can; one that cannot is unlabelled, which a role that stays in the lab accepts and a role that leaves the lab refuses.
-   Example (fictional values): `ANTHROPIC_BASE_URL=http://gateway.example.org:4100`, `ANTHROPIC_API_KEY=<the tool's gateway key>`,
-   model `lab-reasoner`.
+   Example (fictional values): the base URL is the gateway's own address and port at `gateway.example.org`, the key is the tool's
+   gateway key, and the model is the role `lab-reasoner`.
 9. **Conformance.** The `inference` suite gains the features `anthropic-messages` and `anthropic-tools`: a message and its shape,
    both key headers, system and sampling fields, the stream's event sequence, error envelopes and the 401 refusals, TLP refusal on this
    route (feature `tlp-admit` too), and the tool round trip and its stream (a chat backend that can call tools). CI's gateway
