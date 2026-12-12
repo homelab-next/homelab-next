@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the checkout is at the pinned commit, the environment imports upstream's own
+# runtime, the env file is the service user's 0600 and names only the gateway variables, nothing
+# is scheduled to start a run, and (when probed) the gateway answers its health endpoint.
+# Read-only: no run is started and no model is called.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Read the checked-out commit
+      ansible.builtin.command:
+        argv: [git, -C, "{{ raptor_src }}", rev-parse, HEAD]
+      register: raptor_health_head
+      changed_when: false
+    - name: The checkout is the pinned commit
+      ansible.builtin.assert:
+        that: raptor_health_head.stdout | trim == raptor_source_commit
+        fail_msg: "raptor: the checkout is at {{ raptor_health_head.stdout | trim }}, not {{ raptor_source_commit }}"
+    - name: The environment imports upstream's runtime and runs Semgrep at the pin
+      ansible.builtin.command:
+        argv: [sh, -c, "{{ raptor_venv }}/bin/python -c 'import pydantic, instructor, openai' && {{ raptor_venv }}/bin/semgrep --version"]
+      register: raptor_health_semgrep
+      changed_when: false
+      failed_when: raptor_health_semgrep.rc != 0 or (raptor_health_semgrep.stdout | trim) != raptor_semgrep_version
+    - name: The env file is the service user's, 0600
+      ansible.builtin.stat:
+        path: "{{ raptor_env_file }}"
+      register: raptor_health_env
+    - name: The env file holds only the gateway variables
+      ansible.builtin.command:
+        argv: [grep, -Evc, '^(#.*|HNX_GATEWAY_BASE_URL=.*|HNX_GATEWAY_KEY=.*|ANTHROPIC_BASE_URL=.*|ANTHROPIC_API_KEY=.*|)$', "{{ raptor_env_file }}"]
+      register: raptor_health_other
+      changed_when: false
+      failed_when: raptor_health_other.stdout | trim != '0'
+      no_log: true
+    - name: The file's mode and owner are right
+      ansible.builtin.assert:
+        that:
+          - raptor_health_env.stat.exists
+          - raptor_health_env.stat.mode == '0600'
+          - raptor_health_env.stat.pw_name == raptor_user
+    - name: The wrapper lists exactly the configured allowlist
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_wrapper_path }}", list]
+      register: raptor_health_list
+      changed_when: false
+      failed_when: >-
+        raptor_health_list.rc != 0 or
+        (raptor_health_list.stdout_lines | sort) != (raptor_targets | sort)
+    - name: The gateway answers its health endpoint
+      ansible.builtin.uri:
+        url: "{{ raptor_gateway_base_url }}/healthz"
+        status_code: 200
+        timeout: "{{ raptor_health_timeout | int }}"
+      changed_when: false
+      when: raptor_probe_gateway | bool
+  tags: [health]

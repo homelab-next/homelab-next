@@ -1,0 +1,421 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the pinned RAPTOR self-assessment framework under its own user, with the allowlist,
+      the gateway env file and the operator wrapper.
+    options:
+      raptor_logical_id: &id001
+        type: str
+        description: The instance's id (e.g. self-assessment).
+        required: true
+      raptor_gateway_base_url: &id002
+        type: str
+        description: The site's gateway base URL (http or https, no credentials). The only model endpoint; no default
+          is shipped.
+        required: true
+      raptor_version: &id003
+        type: str
+        description: The pinned upstream release tag (vX.Y.Z) installed.
+        default: v3.1.0
+      raptor_source_commit: &id004
+        type: str
+        description: The 40-hex commit the release tag points at; a clone at any other commit is refused.
+        default: 7787ec5da81786c898b69a4e34a970cbc37ec417
+      raptor_source_repository: &id005
+        type: str
+        description: https clone address of the source (ending .git).
+        default: https://github.com/gadievron/raptor.git
+      raptor_python_min: &id006
+        type: str
+        description: The minimum Python the release's own prerequisites name (3.N).
+        default: '3.13'
+      raptor_semgrep_version: &id007
+        type: str
+        description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
+        default: 1.189.0
+      raptor_anthropic_sdk_version: &id008
+        type: str
+        description: The Anthropic SDK, pinned (x.y.z); installed only when raptor_llm_route is anthropic.
+        default: 0.103.1
+      raptor_user: &id009
+        type: str
+        description: The dedicated system user the runs execute as (never root).
+        default: hnx-raptor
+      raptor_group: &id010
+        type: str
+        description: The service user's group.
+        default: hnx-raptor
+      raptor_data_root: &id011
+        type: path
+        description: 'The module''s data root: src/, venv/, home/, workspace/, results/ and export/.'
+        default: /var/lib/hnx-modules/raptor
+      raptor_config_dir: &id012
+        type: path
+        description: Holds config.json (the allowlist) and gateway.env (0600).
+        default: /etc/hnx-raptor
+      raptor_wrapper_path: &id013
+        type: path
+        description: Where the hnx-raptor wrapper is installed.
+        default: /usr/local/bin/hnx-raptor
+      raptor_gateway_key_ref: &id014
+        type: str
+        description: 'secret:raptor/<name>: this instance''s own gateway key (ADR-0045), read by name; the only
+          credential installed.'
+        default: secret:raptor/gateway-key
+      raptor_gateway_model: &id015
+        type: str
+        description: The model name (role alias) the gateway serves to this key; needed only when the route is on.
+        default: ''
+      raptor_llm_route: &id016
+        type: str
+        description: none (no model is called; scan only) or anthropic (RAPTOR's Anthropic provider pointed at the
+          gateway base URL with the gateway key).
+        choices:
+        - none
+        - anthropic
+        default: none
+      raptor_run_mode: &id017
+        type: str
+        description: scan (mechanical static analysis) or agentic (model-assisted; needs the route and a model name).
+        choices:
+        - scan
+        - agentic
+        default: scan
+      raptor_max_cost_usd: &id018
+        type: float
+        description: Spend ceiling passed to an agentic run (upstream's --max-cost-usd).
+        default: 5
+      raptor_run_timeout_s: &id019
+        type: int
+        description: Seconds after which a run is stopped and recorded timed-out.
+        default: 7200
+      raptor_targets: &id020
+        type: list
+        description: 'The allowlist: repo:<absolute path>, repo:<https git url> or host:<lab-owned name>. Empty:
+          nothing is runnable.'
+        elements: str
+        default: []
+      raptor_probe_gateway: &id021
+        type: bool
+        description: The health hook asks the gateway's /healthz (read-only, no key sent).
+        default: true
+      raptor_health_timeout: &id022
+        type: int
+        description: Seconds the health probe waits.
+        default: 10
+  readiness:
+    short_description: Check the inputs and that the gateway key resolves in its form.
+    options:
+      raptor_logical_id: *id001
+      raptor_gateway_base_url: *id002
+      raptor_version: *id003
+      raptor_source_commit: *id004
+      raptor_source_repository: *id005
+      raptor_python_min: *id006
+      raptor_semgrep_version: *id007
+      raptor_anthropic_sdk_version: *id008
+      raptor_user: *id009
+      raptor_group: *id010
+      raptor_data_root: *id011
+      raptor_config_dir: *id012
+      raptor_wrapper_path: *id013
+      raptor_gateway_key_ref: *id014
+      raptor_gateway_model: *id015
+      raptor_llm_route: *id016
+      raptor_run_mode: *id017
+      raptor_max_cost_usd: *id018
+      raptor_run_timeout_s: *id019
+      raptor_targets: *id020
+      raptor_probe_gateway: *id021
+      raptor_health_timeout: *id022
+  health:
+    short_description: Check the pin, the environment, the env file, the allowlist the wrapper reports and the gateway.
+    options:
+      raptor_logical_id: *id001
+      raptor_gateway_base_url: *id002
+      raptor_version: *id003
+      raptor_source_commit: *id004
+      raptor_source_repository: *id005
+      raptor_python_min: *id006
+      raptor_semgrep_version: *id007
+      raptor_anthropic_sdk_version: *id008
+      raptor_user: *id009
+      raptor_group: *id010
+      raptor_data_root: *id011
+      raptor_config_dir: *id012
+      raptor_wrapper_path: *id013
+      raptor_gateway_key_ref: *id014
+      raptor_gateway_model: *id015
+      raptor_llm_route: *id016
+      raptor_run_mode: *id017
+      raptor_max_cost_usd: *id018
+      raptor_run_timeout_s: *id019
+      raptor_targets: *id020
+      raptor_probe_gateway: *id021
+      raptor_health_timeout: *id022
+  export:
+    short_description: Write the object-tree exit copy of the results.
+    options:
+      raptor_logical_id: *id001
+      raptor_gateway_base_url: *id002
+      raptor_version: *id003
+      raptor_source_commit: *id004
+      raptor_source_repository: *id005
+      raptor_python_min: *id006
+      raptor_semgrep_version: *id007
+      raptor_anthropic_sdk_version: *id008
+      raptor_user: *id009
+      raptor_group: *id010
+      raptor_data_root: *id011
+      raptor_config_dir: *id012
+      raptor_wrapper_path: *id013
+      raptor_gateway_key_ref: *id014
+      raptor_gateway_model: *id015
+      raptor_llm_route: *id016
+      raptor_run_mode: *id017
+      raptor_max_cost_usd: *id018
+      raptor_run_timeout_s: *id019
+      raptor_targets: *id020
+      raptor_probe_gateway: *id021
+      raptor_health_timeout: *id022
+  upgrade:
+    short_description: Validate a newer release and its commit and record it as pending.
+    options:
+      raptor_logical_id: *id001
+      raptor_gateway_base_url: *id002
+      raptor_version: *id003
+      raptor_source_commit: *id004
+      raptor_source_repository: *id005
+      raptor_python_min: *id006
+      raptor_semgrep_version: *id007
+      raptor_anthropic_sdk_version: *id008
+      raptor_user: *id009
+      raptor_group: *id010
+      raptor_data_root: *id011
+      raptor_config_dir: *id012
+      raptor_wrapper_path: *id013
+      raptor_gateway_key_ref: *id014
+      raptor_gateway_model: *id015
+      raptor_llm_route: *id016
+      raptor_run_mode: *id017
+      raptor_max_cost_usd: *id018
+      raptor_run_timeout_s: *id019
+      raptor_targets: *id020
+      raptor_probe_gateway: *id021
+      raptor_health_timeout: *id022
+      raptor_target_version:
+        type: str
+        description: The release tag (vX.Y.Z) to move to; must be newer.
+        required: true
+      raptor_target_commit:
+        type: str
+        description: The 40-hex commit of that tag.
+        required: true
+  backup:
+    short_description: Write the exit copy, then name the data the guest's backup takes.
+    options:
+      raptor_logical_id:
+        type: str
+        description: The instance's id (e.g. self-assessment).
+        required: true
+      raptor_gateway_base_url:
+        type: str
+        description: The site's gateway base URL (http or https, no credentials). The only model endpoint; no default
+          is shipped.
+        required: true
+      raptor_version:
+        type: str
+        description: The pinned upstream release tag (vX.Y.Z) installed.
+        default: v3.1.0
+      raptor_source_commit:
+        type: str
+        description: The 40-hex commit the release tag points at; a clone at any other commit is refused.
+        default: 7787ec5da81786c898b69a4e34a970cbc37ec417
+      raptor_source_repository:
+        type: str
+        description: https clone address of the source (ending .git).
+        default: https://github.com/gadievron/raptor.git
+      raptor_python_min:
+        type: str
+        description: The minimum Python the release's own prerequisites name (3.N).
+        default: '3.13'
+      raptor_semgrep_version:
+        type: str
+        description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
+        default: 1.189.0
+      raptor_anthropic_sdk_version:
+        type: str
+        description: The Anthropic SDK, pinned (x.y.z); installed only when raptor_llm_route is anthropic.
+        default: 0.103.1
+      raptor_user:
+        type: str
+        description: The dedicated system user the runs execute as (never root).
+        default: hnx-raptor
+      raptor_group:
+        type: str
+        description: The service user's group.
+        default: hnx-raptor
+      raptor_data_root:
+        type: path
+        description: 'The module''s data root: src/, venv/, home/, workspace/, results/ and export/.'
+        default: /var/lib/hnx-modules/raptor
+      raptor_config_dir:
+        type: path
+        description: Holds config.json (the allowlist) and gateway.env (0600).
+        default: /etc/hnx-raptor
+      raptor_wrapper_path:
+        type: path
+        description: Where the hnx-raptor wrapper is installed.
+        default: /usr/local/bin/hnx-raptor
+      raptor_gateway_key_ref:
+        type: str
+        description: 'secret:raptor/<name>: this instance''s own gateway key (ADR-0045), read by name; the only
+          credential installed.'
+        default: secret:raptor/gateway-key
+      raptor_gateway_model:
+        type: str
+        description: The model name (role alias) the gateway serves to this key; needed only when the route is on.
+        default: ''
+      raptor_llm_route:
+        type: str
+        description: none (no model is called; scan only) or anthropic (RAPTOR's Anthropic provider pointed at the
+          gateway base URL with the gateway key).
+        choices:
+        - none
+        - anthropic
+        default: none
+      raptor_run_mode:
+        type: str
+        description: scan (mechanical static analysis) or agentic (model-assisted; needs the route and a model name).
+        choices:
+        - scan
+        - agentic
+        default: scan
+      raptor_max_cost_usd:
+        type: float
+        description: Spend ceiling passed to an agentic run (upstream's --max-cost-usd).
+        default: 5
+      raptor_run_timeout_s:
+        type: int
+        description: Seconds after which a run is stopped and recorded timed-out.
+        default: 7200
+      raptor_targets:
+        type: list
+        description: 'The allowlist: repo:<absolute path>, repo:<https git url> or host:<lab-owned name>. Empty:
+          nothing is runnable.'
+        elements: str
+        default: []
+      raptor_probe_gateway:
+        type: bool
+        description: The health hook asks the gateway's /healthz (read-only, no key sent).
+        default: true
+      raptor_health_timeout:
+        type: int
+        description: Seconds the health probe waits.
+        default: 10
+  restore:
+    short_description: Check an export snapshot, then add its files to the results; never overwrites a run.
+    options:
+      raptor_logical_id:
+        type: str
+        description: The instance's id (e.g. self-assessment).
+        required: true
+      raptor_gateway_base_url:
+        type: str
+        description: The site's gateway base URL (http or https, no credentials). The only model endpoint; no default
+          is shipped.
+        required: true
+      raptor_version:
+        type: str
+        description: The pinned upstream release tag (vX.Y.Z) installed.
+        default: v3.1.0
+      raptor_source_commit:
+        type: str
+        description: The 40-hex commit the release tag points at; a clone at any other commit is refused.
+        default: 7787ec5da81786c898b69a4e34a970cbc37ec417
+      raptor_source_repository:
+        type: str
+        description: https clone address of the source (ending .git).
+        default: https://github.com/gadievron/raptor.git
+      raptor_python_min:
+        type: str
+        description: The minimum Python the release's own prerequisites name (3.N).
+        default: '3.13'
+      raptor_semgrep_version:
+        type: str
+        description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
+        default: 1.189.0
+      raptor_anthropic_sdk_version:
+        type: str
+        description: The Anthropic SDK, pinned (x.y.z); installed only when raptor_llm_route is anthropic.
+        default: 0.103.1
+      raptor_user:
+        type: str
+        description: The dedicated system user the runs execute as (never root).
+        default: hnx-raptor
+      raptor_group:
+        type: str
+        description: The service user's group.
+        default: hnx-raptor
+      raptor_data_root:
+        type: path
+        description: 'The module''s data root: src/, venv/, home/, workspace/, results/ and export/.'
+        default: /var/lib/hnx-modules/raptor
+      raptor_config_dir:
+        type: path
+        description: Holds config.json (the allowlist) and gateway.env (0600).
+        default: /etc/hnx-raptor
+      raptor_wrapper_path:
+        type: path
+        description: Where the hnx-raptor wrapper is installed.
+        default: /usr/local/bin/hnx-raptor
+      raptor_gateway_key_ref:
+        type: str
+        description: 'secret:raptor/<name>: this instance''s own gateway key (ADR-0045), read by name; the only
+          credential installed.'
+        default: secret:raptor/gateway-key
+      raptor_gateway_model:
+        type: str
+        description: The model name (role alias) the gateway serves to this key; needed only when the route is on.
+        default: ''
+      raptor_llm_route:
+        type: str
+        description: none (no model is called; scan only) or anthropic (RAPTOR's Anthropic provider pointed at the
+          gateway base URL with the gateway key).
+        choices:
+        - none
+        - anthropic
+        default: none
+      raptor_run_mode:
+        type: str
+        description: scan (mechanical static analysis) or agentic (model-assisted; needs the route and a model name).
+        choices:
+        - scan
+        - agentic
+        default: scan
+      raptor_max_cost_usd:
+        type: float
+        description: Spend ceiling passed to an agentic run (upstream's --max-cost-usd).
+        default: 5
+      raptor_run_timeout_s:
+        type: int
+        description: Seconds after which a run is stopped and recorded timed-out.
+        default: 7200
+      raptor_targets:
+        type: list
+        description: 'The allowlist: repo:<absolute path>, repo:<https git url> or host:<lab-owned name>. Empty:
+          nothing is runnable.'
+        elements: str
+        default: []
+      raptor_probe_gateway:
+        type: bool
+        description: The health hook asks the gateway's /healthz (read-only, no key sent).
+        default: true
+      raptor_health_timeout:
+        type: int
+        description: Seconds the health probe waits.
+        default: 10
+      raptor_restore_source:
+        type: path
+        description: An export snapshot directory (<export root>/<stamp>) to add to the results.
+        required: true

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# The gateway env file (0600, the service user's, exactly the gateway URL and key) and the model name.
+# No other provider credential is written anywhere.
+- name: Write the gateway env file (the base URL and this instance's own key)
+  ansible.builtin.template:
+    src: gateway.env.j2
+    dest: "{{ raptor_env_file }}"
+    owner: "{{ raptor_user }}"
+    group: "{{ raptor_group }}"
+    mode: "0600"
+  no_log: true
+
+- name: Create the service user's model configuration directory
+  ansible.builtin.file:
+    path: "{{ raptor_home }}/.config/raptor"
+    state: directory
+    owner: "{{ raptor_user }}"
+    group: "{{ raptor_group }}"
+    mode: "0700"
+  when: raptor_llm_route == 'anthropic'
+
+- name: Name the model (no key in this file; the key is in the env file)
+  ansible.builtin.template:
+    src: models.json.j2
+    dest: "{{ raptor_home }}/.config/raptor/models.json"
+    owner: "{{ raptor_user }}"
+    group: "{{ raptor_group }}"
+    mode: "0600"
+  when: raptor_llm_route == 'anthropic'

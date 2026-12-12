@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Refuse a gateway key that is not in its form before anything is installed
+  ansible.builtin.include_tasks: credentials.yml
+
+- name: Install the system packages
+  ansible.builtin.include_tasks: packages.yml
+
+- name: Create the service user and the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Clone the pinned source
+  ansible.builtin.include_tasks: source.yml
+
+- name: Build the virtual environment from the pinned requirements
+  ansible.builtin.include_tasks: venv.yml
+
+- name: Write the gateway env file and the model name
+  ansible.builtin.include_tasks: config.yml
+
+- name: Write the allowlist and install the wrapper
+  ansible.builtin.include_tasks: wrapper.yml

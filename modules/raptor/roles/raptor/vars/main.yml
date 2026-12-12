@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+raptor_version_pattern: '^v[0-9]+\.[0-9]+\.[0-9]+\Z'
+raptor_commit_pattern: '^[0-9a-f]{40}\Z'
+raptor_pypi_version_pattern: '^[0-9]+\.[0-9]+\.[0-9]+\Z'
+raptor_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+raptor_ref_pattern: '^secret:raptor/[a-z0-9][a-z0-9_.-]*\Z'
+raptor_account_pattern: '^[a-z][a-z0-9_-]{0,31}\Z'
+raptor_url_pattern: '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)*\Z'
+raptor_model_pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}\Z'
+raptor_target_pattern: '^(repo:(/[A-Za-z0-9_.@+-]+)+|repo:https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_.@+~-]+)+|host:[a-z0-9]([a-z0-9.-]*[a-z0-9])?)\Z'
+raptor_src: "{{ raptor_data_root }}/src"
+raptor_venv: "{{ raptor_data_root }}/venv"
+raptor_home: "{{ raptor_data_root }}/home"
+raptor_workspace: "{{ raptor_data_root }}/workspace"
+raptor_results: "{{ raptor_data_root }}/results"
+raptor_export_dir: "{{ raptor_data_root }}/export"
+raptor_env_file: "{{ raptor_config_dir }}/gateway.env"
+raptor_config_file: "{{ raptor_config_dir }}/config.json"

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upstream's own prerequisites for the standalone CLI: Python 3.13+, its pinned requirements.txt and
+# Semgrep. The environment is root's; the service user only runs it.
+- name: The interpreter is new enough for the release
+  ansible.builtin.command:
+    argv: [python3, -c, "import sys; sys.exit(0 if sys.version_info >= tuple(map(int, '{{ raptor_python_min }}'.split('.'))) else 1)"]
+  changed_when: false
+  check_mode: false
+
+- name: Install upstream's pinned requirements into the environment
+  ansible.builtin.pip:
+    requirements: "{{ raptor_src }}/requirements.txt"
+    virtualenv: "{{ raptor_venv }}"
+    virtualenv_command: python3 -m venv
+
+- name: Install Semgrep at the pinned version
+  ansible.builtin.pip:
+    name: "semgrep=={{ raptor_semgrep_version }}"
+    virtualenv: "{{ raptor_venv }}"
+
+- name: Install the Anthropic SDK at the pinned version (only when the route is on)
+  ansible.builtin.pip:
+    name: "anthropic=={{ raptor_anthropic_sdk_version }}"
+    virtualenv: "{{ raptor_venv }}"
+  when: raptor_llm_route == 'anthropic'
