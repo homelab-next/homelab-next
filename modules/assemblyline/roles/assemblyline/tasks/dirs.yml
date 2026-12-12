@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# The data root and its parts. The datastore's and the broker's directories belong to the numeric
+# user their containers run as (an id no account on the host has); the rest is root's. Nothing here is
+# ever removed by the role (a bind-mounted directory taken away under a running container breaks it).
+- name: Create the data root and its directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ assemblyline_dir }}", owner: "{{ assemblyline_owner }}", group: "{{ assemblyline_group }}", mode: "0750"}
+    - {path: "{{ assemblyline_data_root }}", owner: "{{ assemblyline_owner }}", group: "{{ assemblyline_group }}", mode: "0750"}
+    - {path: "{{ assemblyline_data_root }}/es", owner: "{{ assemblyline_es_uid | int }}", group: "{{ assemblyline_es_uid | int }}", mode: "0700"}
+    - {path: "{{ assemblyline_data_root }}/redis", owner: "{{ assemblyline_redis_uid | int }}", group: "{{ assemblyline_redis_uid | int }}", mode: "0700"}
+    - {path: "{{ assemblyline_data_root }}/filestore", owner: "{{ assemblyline_owner }}", group: "{{ assemblyline_group }}", mode: "0700"}
+    - {path: "{{ assemblyline_data_root }}/config", owner: "{{ assemblyline_owner }}", group: "{{ assemblyline_group }}", mode: "0755"}
+    - {path: "{{ assemblyline_data_root }}/service_config", owner: "{{ assemblyline_owner }}", group: "{{ assemblyline_group }}", mode: "0755"}
+    - {path: "{{ assemblyline_data_root }}/results", owner: "{{ assemblyline_owner }}", group: "{{ assemblyline_group }}", mode: "0750"}
+    - {path: "{{ assemblyline_data_root }}/export", owner: "{{ assemblyline_owner }}", group: "{{ assemblyline_group }}", mode: "0700"}
+    - {path: "{{ assemblyline_data_root }}/handoff", owner: "{{ assemblyline_owner }}", group: "{{ assemblyline_group }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [backup, export]

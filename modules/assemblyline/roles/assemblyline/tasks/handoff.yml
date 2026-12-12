@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# The static-analysis handoff (module `ghidra`'s inbox): off unless assemblyline_ghidra_handoff is set.
+# The dedicated key is read by name from the secret store and written 0600 on the guest; the receiving
+# guest's host key is pinned (no trust on first use). Disabled: the timer is stopped and removed.
+- name: Install rsync and the ssh client (the handoff's transport)
+  ansible.builtin.package:
+    name: [rsync, openssh-client]
+    state: present
+  when: assemblyline_ghidra_handoff | length > 0
+
+- name: Write the dedicated ssh key
+  ansible.builtin.copy:
+    dest: "{{ assemblyline_data_root }}/handoff/handoff-key"
+    content: "{{ lookup('hnx_secret', assemblyline_handoff_key_ref) | trim }}\n"
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0600"
+  no_log: true
+  when: assemblyline_ghidra_handoff | length > 0
+
+- name: Pin the receiving guest's host key
+  ansible.builtin.copy:
+    dest: "{{ assemblyline_data_root }}/handoff/known_hosts"
+    content: "{{ assemblyline_ghidra_handoff.host_key }}\n"
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0644"
+  when: assemblyline_ghidra_handoff | length > 0
+
+- name: Write the handoff units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ assemblyline_unit_dir }}/{{ item }}"
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0644"
+  loop:
+    - hnx-assemblyline-handoff.service
+    - hnx-assemblyline-handoff.timer
+  register: assemblyline_handoff_units
+  when: assemblyline_ghidra_handoff | length > 0
+
+- name: Enable the handoff timer
+  ansible.builtin.systemd:
+    name: hnx-assemblyline-handoff.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ assemblyline_handoff_units is changed }}"
+  when: assemblyline_ghidra_handoff | length > 0
+
+- name: Stop the handoff timer when the handoff is not configured
+  ansible.builtin.systemd:
+    name: hnx-assemblyline-handoff.timer
+    enabled: false
+    state: stopped
+  failed_when: false
+  when: assemblyline_ghidra_handoff | length == 0
+
+- name: Remove the handoff's units and key when it is not configured
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ assemblyline_unit_dir }}/hnx-assemblyline-handoff.service"
+    - "{{ assemblyline_unit_dir }}/hnx-assemblyline-handoff.timer"
+    - "{{ assemblyline_data_root }}/handoff/handoff-key"
+  when: assemblyline_ghidra_handoff | length == 0

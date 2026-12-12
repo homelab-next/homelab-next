@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: write the final results summaries and the exit copy (export_first), stop the timers, stop and
+# remove the containers, and delete the generated env files (they hold the credentials) and the
+# handoff's ssh key. The data root (datastore, filestore, results, export) and the compose project are
+# kept for the operator to archive or delete, and the secret store's values are kept; the
+# decommission audit (module.yml lifecycle.remove.audit) checks nothing still names the service.
+- name: Remove the file-triage appliance
+  hosts: mod_assemblyline_server
+  become: true
+  tasks:
+    - name: Export the results first
+      ansible.builtin.include_role:
+        name: assemblyline
+        tasks_from: export
+    - name: Stop and disable the export timers
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [hnx-assemblyline-results.timer, hnx-assemblyline-handoff.timer]
+      failed_when: false
+    - name: Stop and remove the containers
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ assemblyline_dir | default('/opt/compose/assemblyline') }}/docker-compose.yml", down]
+      changed_when: true
+    - name: Delete the generated env files the containers were given (the credentials)
+      ansible.builtin.file:
+        path: "{{ assemblyline_dir | default('/opt/compose/assemblyline') }}/secrets"
+        state: absent
+    - name: Delete the handoff's ssh key
+      ansible.builtin.file:
+        path: "{{ assemblyline_data_root | default('/var/lib/hnx-modules/assemblyline') }}/handoff/handoff-key"
+        state: absent

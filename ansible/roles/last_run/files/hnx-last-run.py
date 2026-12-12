@@ -8,6 +8,8 @@
 #   trigger:
 #     - role:last_run
 #     - timer:aide/scan
+#     - timer:assemblyline/hnx-assemblyline-handoff
+#     - timer:assemblyline/hnx-assemblyline-results
 #     - timer:caddy/acme-renew
 #     - timer:cape/cape-results
 #     - timer:clamav/scan

@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: Apache-2.0
+# The compose_app inputs (shared by main and the hooks that delegate to compose_app): upstream's
+# "minimal" profile, one service per upstream container. No environment holds a secret: the datastore,
+# filestore and service-API credentials go in compose_app_secret_env (env files, 0600).
+# Deviations from upstream's compose, all deliberate and listed in the README: one project network
+# (not an internal core network plus an external one), the front's port bound to the guest's own
+# address, the scaler and updater run from the pinned core image (no local build) as root with the
+# docker socket but without `privileged`, and the metrics, kibana, archive and mcp profiles are off.
+- name: The settings every AssemblyLine component shares
+  ansible.builtin.set_fact:
+    assemblyline_common_env:
+      REGISTRY: "{{ assemblyline_registry_prefix }}"
+    assemblyline_cfg_mount: "{{ assemblyline_data_root }}/config/config.yml:/etc/assemblyline/config.yml:ro"
+    assemblyline_core_hc: [CMD-SHELL, "python3 -c \"import os,sys; sys.exit(0 if os.path.exists('/etc/assemblyline/config.yml') else 1)\""]
+  tags: [health, backup, export]
+
+- name: Build the application spec
+  ansible.builtin.set_fact:
+    assemblyline_app:
+      compose_app_name: "{{ assemblyline_project }}"
+      compose_app_dir: "{{ assemblyline_dir }}"
+      compose_app_data_dir: "{{ assemblyline_data_root }}"
+      compose_app_export_dir: "{{ assemblyline_data_root }}/export"
+      compose_app_owner: "{{ assemblyline_owner }}"
+      compose_app_group: "{{ assemblyline_group }}"
+      compose_app_start: "{{ assemblyline_start }}"
+      compose_app_validate_with_docker: "{{ assemblyline_validate_with_docker }}"
+      compose_app_spec:
+        services:
+          elasticsearch:
+            image: "{{ assemblyline_elasticsearch_repository }}"
+            tag: "{{ assemblyline_elasticsearch_tag }}"
+            digest: "{{ assemblyline_elasticsearch_digest }}"
+            user: "{{ assemblyline_es_uid | int }}:{{ assemblyline_es_uid | int }}"
+            environment:
+              ES_JAVA_OPTS: "-Xms{{ assemblyline_elastic_heap_mb | int }}m -Xmx{{ assemblyline_elastic_heap_mb | int }}m -Dlog4j2.formatMsgNoLookups=true"
+            volumes:
+              - "{{ assemblyline_data_root }}/es:/usr/share/elasticsearch/data"
+              - "{{ assemblyline_data_root }}/config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro"
+            ulimits: {memlock: -1}
+            mem_limit: "{{ assemblyline_elastic_mem_limit }}"
+            healthcheck:
+              test: [CMD-SHELL, "curl --silent --fail -u elastic:$ELASTIC_PASSWORD http://localhost:{{ assemblyline_es_port }}/_cluster/health || exit 1"]
+              interval: 30s
+              timeout: 30s
+              retries: 5
+              start_period: 90s
+          filestore:
+            image: "{{ assemblyline_filestore_repository }}"
+            tag: "{{ assemblyline_filestore_tag }}"
+            digest: "{{ assemblyline_filestore_digest }}"
+            command: [server, /data]
+            environment: "{{ {assemblyline_filestore_user_var: 'al_storage_key'} }}"
+            volumes:
+              - "{{ assemblyline_data_root }}/filestore:/data"
+            mem_limit: "{{ assemblyline_filestore_mem_limit }}"
+            healthcheck:
+              test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/localhost/9000'"]
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 20s
+          redis:
+            image: "{{ assemblyline_redis_repository }}"
+            tag: "{{ assemblyline_redis_tag }}"
+            digest: "{{ assemblyline_redis_digest }}"
+            user: "{{ assemblyline_redis_uid | int }}:{{ assemblyline_redis_uid | int }}"
+            command: [redis-server, --io-threads, "2"]
+            volumes:
+              - "{{ assemblyline_data_root }}/redis:/data"
+            mem_limit: "{{ assemblyline_broker_mem_limit }}"
+            healthcheck:
+              test: [CMD, redis-cli, ping]
+              interval: 30s
+              timeout: 10s
+              retries: 3
+              start_period: 5s
+          service_server:
+            image: "{{ assemblyline_rust_repository }}"
+            tag: "{{ assemblyline_rust_tag }}"
+            digest: "{{ assemblyline_rust_digest }}"
+            command: [assemblyline-server, service-api, --allow-http-mode]
+            environment: "{{ assemblyline_common_env | combine({'BIND_ADDRESS': '0.0.0.0:' ~ assemblyline_service_api_port}) }}"
+            volumes: ["{{ assemblyline_cfg_mount }}"]
+            depends_on: [elasticsearch, redis]
+            mem_limit: "{{ assemblyline_core_mem_limit }}"
+            healthcheck:
+              test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/localhost/{{ assemblyline_service_api_port }}'"]
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 60s
+          ui:
+            image: "{{ assemblyline_ui_repository }}"
+            tag: "{{ assemblyline_ui_tag }}"
+            digest: "{{ assemblyline_ui_digest }}"
+            environment: "{{ assemblyline_common_env }}"
+            volumes: ["{{ assemblyline_cfg_mount }}"]
+            depends_on: [elasticsearch, redis]
+            mem_limit: "{{ assemblyline_core_mem_limit }}"
+            healthcheck:
+              test: [CMD-SHELL, "python3 -c \"import socket; socket.create_connection(('localhost', 5000), 4).close()\""]
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 90s
+          socketio:
+            image: "{{ assemblyline_socketio_repository }}"
+            tag: "{{ assemblyline_socketio_tag }}"
+            digest: "{{ assemblyline_socketio_digest }}"
+            environment: "{{ assemblyline_common_env }}"
+            volumes: ["{{ assemblyline_cfg_mount }}"]
+            depends_on: [elasticsearch, redis]
+            mem_limit: "{{ assemblyline_core_mem_limit }}"
+            healthcheck:
+              test: [CMD-SHELL, "python3 -c \"import socket; socket.create_connection(('localhost', 5002), 4).close()\""]
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 60s
+          frontend:
+            image: "{{ assemblyline_frontend_repository }}"
+            tag: "{{ assemblyline_frontend_tag }}"
+            digest: "{{ assemblyline_frontend_digest }}"
+            mem_limit: 256m
+            healthcheck:
+              test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/localhost/80'"]
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 20s
+          nginx:
+            image: "{{ assemblyline_nginx_repository }}"
+            tag: "{{ assemblyline_nginx_tag }}"
+            digest: "{{ assemblyline_nginx_digest }}"
+            cap_add: [CHOWN, DAC_OVERRIDE, NET_BIND_SERVICE, SETGID, SETUID]
+            environment:
+              UI_HOST: ui
+              SOCKET_HOST: socketio
+              FRONTEND_HOST: frontend
+              MCP_HOST: mcp
+              KIBANA_HOST: kibana
+              FQDN: "{{ assemblyline_domain }}"
+              MAX_BODY_SIZE: 100M
+            ports: ["{{ assemblyline_bind }}:{{ assemblyline_port | int }}:443"]
+            volumes:
+              - "{{ assemblyline_data_root }}/config/nginx.crt:/etc/ssl/nginx.crt:ro"
+              - "{{ assemblyline_data_root }}/config/nginx.key:/etc/ssl/nginx.key:ro"
+            depends_on: [ui, socketio, frontend]
+            mem_limit: 256m
+            healthcheck:
+              test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/localhost/443'"]
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 20s
+          scaler:
+            image: "{{ assemblyline_core_repository }}"
+            tag: "{{ assemblyline_core_tag }}"
+            digest: "{{ assemblyline_core_digest }}"
+            user: "0:0"
+            command: [python, -m, assemblyline_core.scaler.run_scaler]
+            environment: >-
+              {{ assemblyline_common_env | combine({
+                   'PYTHONUSERBASE': '/var/lib/assemblyline/.local',
+                   'DOCKER_CONFIGURATION_PATH': assemblyline_container_service_config,
+                   'DOCKER_CONFIGURATION_VOLUME': assemblyline_service_config_volume,
+                   'AL_CORE_NETWORK': assemblyline_core_network,
+                   'SERVICE_API_HOST': assemblyline_service_api_url}) }}
+            volumes:
+              - "{{ assemblyline_data_root }}/service_config:{{ assemblyline_container_service_config }}:rw"
+              - "{{ assemblyline_cfg_mount }}"
+              - /var/run/docker.sock:/var/run/docker.sock
+            depends_on: [elasticsearch, redis, service_server]
+            mem_limit: "{{ assemblyline_core_mem_limit }}"
+            healthcheck:
+              test: "{{ assemblyline_heartbeat_test }}"
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 120s
+          updater:
+            image: "{{ assemblyline_core_repository }}"
+            tag: "{{ assemblyline_core_tag }}"
+            digest: "{{ assemblyline_core_digest }}"
+            user: "0:0"
+            command: [python3, -m, assemblyline_core.updater.run_updater]
+            environment: >-
+              {{ assemblyline_common_env | combine({
+                   'PYTHONUSERBASE': '/var/lib/assemblyline/.local',
+                   'AL_CORE_NETWORK': assemblyline_core_network,
+                   'CONFIGURATION_HOST_PATH': assemblyline_service_config_volume,
+                   'SERVICE_API_HOST': assemblyline_service_api_url}) }}
+            volumes:
+              - "{{ assemblyline_cfg_mount }}"
+              - /var/run/docker.sock:/var/run/docker.sock
+            depends_on: [elasticsearch, redis, service_server]
+            mem_limit: "{{ assemblyline_core_mem_limit }}"
+            healthcheck:
+              test: "{{ assemblyline_heartbeat_test }}"
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 120s
+  tags: [health, backup, export]
+
+- name: Add the core components that run from the core image
+  ansible.builtin.set_fact:
+    assemblyline_app: >-
+      {{ assemblyline_app | combine({'compose_app_spec': {'services': assemblyline_app.compose_app_spec.services | combine(assemblyline_extra_services)}}, recursive=true) }}
+  vars:
+    assemblyline_extra_services: >-
+      {{ assemblyline_core_services | combine(assemblyline_rust_services) }}
+    assemblyline_core_services: >-
+      {%- set out = {} -%}
+      {%- for n, c in assemblyline_core_components.items() -%}
+      {%-   set _ = out.update({n: {
+              'image': assemblyline_core_repository, 'tag': assemblyline_core_tag, 'digest': assemblyline_core_digest,
+              'command': c.split(' '), 'environment': assemblyline_common_env, 'volumes': [assemblyline_cfg_mount],
+              'depends_on': ['elasticsearch', 'redis'], 'mem_limit': assemblyline_core_mem_limit,
+              'healthcheck': {'test': assemblyline_heartbeat_test if n in ['expiry', 'workflow'] else assemblyline_core_hc,
+                              'interval': '30s', 'timeout': '10s', 'retries': 5, 'start_period': '60s'}}}) -%}
+      {%- endfor -%}
+      {{ out }}
+    assemblyline_rust_services: >-
+      {%- set out = {} -%}
+      {%- for n, c in assemblyline_rust_components.items() -%}
+      {%-   set _ = out.update({n: {
+              'image': assemblyline_rust_repository, 'tag': assemblyline_rust_tag, 'digest': assemblyline_rust_digest,
+              'command': c.split(' '), 'environment': assemblyline_common_env, 'volumes': [assemblyline_cfg_mount],
+              'depends_on': ['elasticsearch', 'redis'], 'mem_limit': assemblyline_core_mem_limit,
+              'healthcheck': {'test': assemblyline_core_hc, 'interval': '30s', 'timeout': '10s', 'retries': 5, 'start_period': '60s'}}}) -%}
+      {%- endfor -%}
+      {{ out }}
+  tags: [health, backup, export]
+
+- name: The credentials, each only to the services that talk to the datastore, filestore or service API
+  ansible.builtin.set_fact:
+    assemblyline_secret_env: >-
+      {{ assemblyline_secret_env_base }}
+  vars:
+    assemblyline_es_cred: {ELASTIC_PASSWORD: "{{ lookup('hnx_secret', assemblyline_elastic_login_ref) }}"}
+    assemblyline_all_cred: >-
+      {{ {'ELASTIC_PASSWORD': lookup('hnx_secret', assemblyline_elastic_login_ref),
+          'FILESTORE_PASSWORD': lookup('hnx_secret', assemblyline_filestore_login_ref)} }}
+    assemblyline_api_cred: >-
+      {{ {'ELASTIC_PASSWORD': lookup('hnx_secret', assemblyline_elastic_login_ref),
+          'FILESTORE_PASSWORD': lookup('hnx_secret', assemblyline_filestore_login_ref),
+          assemblyline_service_api_var: lookup('hnx_secret', assemblyline_service_api_ref)} }}
+    assemblyline_secret_env_base: >-
+      {%- set out = {'elasticsearch': assemblyline_es_cred,
+                     'filestore': {assemblyline_filestore_root_env: lookup('hnx_secret', assemblyline_filestore_login_ref)},
+                     'service_server': assemblyline_api_cred, 'scaler': assemblyline_api_cred, 'updater': assemblyline_api_cred} -%}
+      {%- for n in ['ui', 'socketio', 'dispatcher', 'ingester', 'plumber', 'alerter', 'expiry', 'heartbeat', 'statistics', 'workflow'] -%}
+      {%-   set _ = out.update({n: assemblyline_all_cred}) -%}
+      {%- endfor -%}
+      {%- if assemblyline_cape_backend | length > 0 -%}
+      {%-   set _ = out.update({'ui': dict(assemblyline_all_cred, HNX_CAPE_TOKEN=lookup('hnx_secret', assemblyline_cape_token_ref))}) -%}
+      {%- endif -%}
+      {{ out }}
+  no_log: true
+  tags: [main]

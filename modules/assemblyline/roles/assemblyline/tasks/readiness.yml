@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# The appliance's dependencies are the container engine (docker_engine, applied to the guest before
+# this module) and its credentials in the secret store; it calls no other service at install. A CAPE
+# backend or a handoff target it is configured with is reached at run time over a path the site
+# opens, which a readiness check cannot prove without making the connection: the health check does.
+- block:
+    - name: The container engine is ready (docker_engine readiness)
+      ansible.builtin.include_role:
+        name: docker_engine
+        tasks_from: readiness
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Every credential resolves in its form
+      ansible.builtin.include_tasks: credentials.yml
+  tags: [readiness]
