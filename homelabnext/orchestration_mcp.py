@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx orchestration mcp --config FILE``: a read-only orchestrator-status MCP server over
-streamable HTTP (ADR-0058 decision 8).
+streamable HTTP (ADR-0059 decision 8).
 
 An agent that answers "what is in the queue right now" reads the controller's job queue through
 this server, each tool as bounded ``GET`` reads of two paths. Tools (all read-only; there is no

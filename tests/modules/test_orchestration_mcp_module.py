@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """``modules/orchestration-mcp``: the read-only orchestrator-status MCP server as a module
-(ADR-0058 decision 8, ADR-0026 decision 6).
+(ADR-0059 decision 8, ADR-0026 decision 6).
 
 * The public tree loads clean with it; it requires slots and provides none, and has no egress.
 * The server command the unit runs is a verb of the runtime's own CLI, and the role's defaults

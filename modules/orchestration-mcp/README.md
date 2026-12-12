@@ -3,7 +3,7 @@
 
 `hnx orchestration mcp` (`homelabnext/orchestration_mcp.py`, documented in `docs/mcp-orchestration.md`) is how an
 agent reads the orchestration controller's queue: what is waiting, what is running, what failed
-lately (ADR-0058 decision 8; the first reader is the voice agent PARLEY). This module installs it
+lately (ADR-0059 decision 8; the first reader is the voice agent PARLEY). This module installs it
 on a guest the site picks (ADR-0026 decision 6: a feature module deploys what the runtime release
 carries, as `lake-mcp` does) and serves it over streamable HTTP to the declared clients only.
 

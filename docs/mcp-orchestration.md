@@ -5,7 +5,7 @@ summary_of: outline:sha256:0e9eb7ba1b98d888
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The orchestrator-status server (`hnx orchestration mcp`)
 
-`hnx orchestration mcp --config FILE [--check]` lets an agent (ADR-0058, PARLEY) read the agent job
+`hnx orchestration mcp --config FILE [--check]` lets an agent (ADR-0059, PARLEY) read the agent job
 controller's queue. Streamable HTTP like `hnx cases mcp` ([MCP server](mcp.md); standard library only; `POST` on one
 path, default `/mcp`, a request carrying `Origin` refused, no batch, no session; one explicit bind
 address, never `0.0.0.0` or `::`). **It is read-only: there is no write tool and no mode that adds

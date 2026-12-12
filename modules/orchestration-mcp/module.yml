@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The read-only orchestrator-status MCP server (docs/modules.md; README.md beside this file; ADR-0058
+# The read-only orchestrator-status MCP server (docs/modules.md; README.md beside this file; ADR-0059
 # decision 8, ADR-0026 decision 6: a feature module deploys what the runtime release carries).
 # `hnx orchestration mcp` runs as a systemd unit on a guest the site picks, as its own service account,
 # and answers streamable HTTP on one declared address and port to the declared clients only (a firewall

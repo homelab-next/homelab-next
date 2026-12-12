@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx orchestration mcp``: the read-only orchestrator-status MCP server (ADR-0058 decision 8),
+"""``hnx orchestration mcp``: the read-only orchestrator-status MCP server (ADR-0059 decision 8),
 against a fake controller on loopback that records every request it receives."""
 
 from __future__ import annotations
