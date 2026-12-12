@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "Operator-started control validation of the lab's own cloud detections: the pinned Stratus Red Team CLI (sha256-verified) behind a wrapper with an account-and-region guard, a technique allowlist, cleanup on every exit and one JSON result record per run."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

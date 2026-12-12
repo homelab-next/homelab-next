@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+# a reference with no secret behind it is refused here, before any file is written
+- name: The credential resolves, in its form
+  ansible.builtin.include_tasks: credentials.yml
+
+- name: Create the accounts and the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Install the verified CLI release
+  ansible.builtin.include_tasks: install.yml
+
+- name: Write the wrapper, the settings, the profile and the CLI's configuration
+  ansible.builtin.include_tasks: config.yml

@@ -1,0 +1,4 @@
+---
+group: Added
+---
+module `stratus` (feature, isolated host role): self-validation of the lab's own cloud detections with the pinned Stratus Red Team CLI (release 2.38.2, verified by sha256 before it is unpacked) for a dedicated service user. The `hnx-stratus` wrapper (`list`, `status`, `run`, `cleanup`) is started by the operator only (no timer); before every run it checks that a dedicated named profile resolves to exactly the site's allowed account and region and refuses otherwise, accepts only allowlisted techniques (none by default), cleans up on every exit including failure and a kill, and writes one JSON result record per run; the credential is read from the secret store into a file only the service user can read; the remove playbook refuses while any technique is not cleaned up and keeps the secret.

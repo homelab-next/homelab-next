@@ -83,6 +83,7 @@ SOURCES: dict[str, tuple[str, str]] = {
     ),
     "role:prowler/prowler_version": ("pypi", "prowler"),
     "role:caldera/caldera_version": ("github", "apache/caldera"),
+    "role:stratus/stratus_version": ("github", "DataDog/stratus-red-team"),
     "role:ghidra/ghidra_version": (
         "none",
         "releases are tagged Ghidra_X.Y_build, which the github source does not parse: compare "

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable: the names every task and template shares.
+stratus_marker: "managed by homelab-next (modules/stratus)"
+stratus_wrapper_script: /usr/local/bin/hnx-stratus
+stratus_arch_names: {x86_64: x86_64, aarch64: arm64}
+stratus_arch: "{{ stratus_arch_names[ansible_facts['architecture']] }}"
+stratus_archive: "stratus-red-team_Linux_{{ stratus_arch }}.tar.gz"
+stratus_download_dir: "{{ stratus_install_dir }}/downloads"
+stratus_release_dir: "{{ stratus_install_dir }}/{{ stratus_version }}"
+stratus_bin: "{{ stratus_release_dir }}/stratus"
+stratus_settings_file: "{{ stratus_config_dir }}/stratus.json"
+stratus_cli_config_file: "{{ stratus_config_dir }}/stratus-cli.yaml"
+stratus_auth_dir: "{{ stratus_config_dir }}/aws"
+stratus_profile_keys_file: "{{ stratus_auth_dir }}/credentials"
+stratus_aws_config_file: "{{ stratus_auth_dir }}/config"
+stratus_home: "{{ stratus_data_root }}/home"
+stratus_results_dir: "{{ stratus_data_root }}/results"
+stratus_export_dir: "{{ stratus_data_root }}/export"
+stratus_owner_group: root
+# "<access key id>:<secret access key>": the id is upper-case letters and digits, the key the base64 alphabet
+stratus_login_form: '^[A-Z0-9]{16,128}:[A-Za-z0-9/+=]{30,128}\Z'

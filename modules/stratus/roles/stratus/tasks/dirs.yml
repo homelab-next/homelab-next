@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# The account, then the directories, one owner each: the data root is root's, read by the module's
+# group; results/ and home/ are the service user's (the wrapper and the CLI write there); export/ is
+# root's (the backup, export and restore hooks run as root). Nothing here is world-readable.
+- name: Create the module's group
+  ansible.builtin.group:
+    name: "{{ stratus_group }}"
+    system: true
+  when: stratus_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the module's user (no shell; its home is the CLI's working directory)
+  ansible.builtin.user:
+    name: "{{ stratus_user }}"
+    group: "{{ stratus_group }}"
+    system: true
+    create_home: false
+    home: "{{ stratus_home }}"
+    shell: /usr/sbin/nologin
+  when: stratus_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the data root and the export directory (root's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ stratus_owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ stratus_data_root }}", group: "{{ stratus_group }}", mode: "0750"}
+    - {path: "{{ stratus_export_dir }}", group: "{{ stratus_owner_group }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the working directories (the service user's)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ stratus_user }}"
+    group: "{{ stratus_group }}"
+    mode: "{{ '0700' if item == stratus_home else '0750' }}"
+  loop:
+    - "{{ stratus_results_dir }}"
+    - "{{ stratus_home }}"
+  tags: [backup, export, restore, upgrade]
