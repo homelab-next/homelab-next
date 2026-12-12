@@ -197,6 +197,46 @@
     },
     {
       "exit": {
+        "0": "done",
+        "3": "the CAPE service is not installed yet and a backend is configured (the role retries)"
+      },
+      "id": "assemblyline-configure",
+      "inputs": "the mode and its settings in the environment (HNX_MODE and the others named below), the appliance's datastore",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one HNX-<label> line on stdout",
+      "owner": "operator",
+      "path": "modules/assemblyline/roles/assemblyline/files/hnx-al-configure.py",
+      "purpose": "Inside the file-triage appliance's ui container, create the first account, point the CAPE service at its backend and enable it (or disable it), and report which services are enabled.",
+      "status": "active",
+      "trigger": [
+        "role:assemblyline"
+      ]
+    },
+    {
+      "exit": {
+        "0": "done",
+        "1": "the push to the inbox failed",
+        "2": "a refusal (an empty or mismatching snapshot, or the query in the appliance failed)"
+      },
+      "id": "assemblyline-export",
+      "inputs": "the appliance's datastore (one query through its ui container), the script's JSON configuration, a snapshot directory (restore)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-al-export",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "results/<sid>.json files, files and sidecars pushed by rsync over ssh, export/<stamp>/ with a listing, a line on stdout",
+      "owner": "operator",
+      "path": "modules/assemblyline/roles/assemblyline/files/hnx-al-export.py",
+      "purpose": "On the file-triage guest, write one JSON summary per completed submission, hand selected files to the static-analysis inbox, and write and restore the results' exit copy.",
+      "status": "active",
+      "trigger": [
+        "role:assemblyline",
+        "timer:assemblyline/hnx-assemblyline-handoff",
+        "timer:assemblyline/hnx-assemblyline-results"
+      ]
+    },
+    {
+      "exit": {
         "0": "reported"
       },
       "id": "broker-example-dhcp-leases",
@@ -1008,6 +1048,26 @@
     },
     {
       "exit": {
+        "0": "done (a file whose analysis failed is an outcome in its summary, not a failure of the run)",
+        "2": "a refusal (bad arguments, a snapshot that does not check, a missing Ghidra install)"
+      },
+      "id": "ghidra-analyze",
+      "inputs": "the inbox directory (run), the results and projects directories (export), a snapshot directory (check, restore)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-ghidra-analyze",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "results/<sha256>.json and results/<sha256>/ (run), a snapshot directory with listing.jsonl (export), a restored tree (restore), a reason on stderr when something is refused",
+      "owner": "operator",
+      "path": "modules/ghidra/roles/ghidra/files/hnx_ghidra_analyze.py",
+      "purpose": "Run Ghidra headless static analysis on each new file in the inbox (named by its sha256), write a JSON summary per file, and export, check and restore the results as an object tree.",
+      "status": "active",
+      "trigger": [
+        "role:ghidra",
+        "timer:ghidra/hnx-ghidra-analyze"
+      ]
+    },
+    {
+      "exit": {
         "0": "the modules are listed",
         "1": "Go outside every module or inside a linters' module, a go.work, a go.mod that is not a regular file, or a linters' module without its go.mod",
         "2": "the tracked files could not be read"
@@ -1084,6 +1144,26 @@
       "status": "active",
       "trigger": [
         "make:hermetic-lint"
+      ]
+    },
+    {
+      "exit": {
+        "0": "done (a run that ended succeeded, a target that is on the allowlist, an export written)",
+        "1": "the run ended failed or timed-out",
+        "2": "a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)",
+        "3": "run by the wrong user"
+      },
+      "id": "hnx-raptor",
+      "inputs": "a target spec (repo:<absolute path>, repo:<https git url> or host:<lab-owned name>), the role's config file (the allowlist and paths)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, and export snapshots (files and listing.jsonl)",
+      "owner": "operator",
+      "path": "modules/raptor/roles/raptor/files/hnx_raptor.py",
+      "purpose": "Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist, writes each run's report with a JSON summary record, and exports the results as an object tree.",
+      "status": "active",
+      "trigger": [
+        "role:raptor"
       ]
     },
     {
@@ -1637,11 +1717,14 @@
       "trigger": [
         "role:last_run",
         "timer:aide/scan",
+        "timer:assemblyline/hnx-assemblyline-handoff",
+        "timer:assemblyline/hnx-assemblyline-results",
         "timer:caddy/acme-renew",
         "timer:cape/cape-results",
         "timer:clamav/scan",
         "timer:compose_app/export",
         "timer:context/reindex",
+        "timer:ghidra/hnx-ghidra-analyze",
         "timer:hardware_metrics/hnx-hardware-metrics",
         "timer:honeypot/lake",
         "timer:honeypot/report",
@@ -2621,6 +2704,31 @@
       "status": "active",
       "trigger": [
         "role:strata"
+      ]
+    },
+    {
+      "exit": {
+        "0": "done (a run: warm-up, run and cleanup all succeeded)",
+        "1": "the run failed or timed out (its cleanup still ran), or check-clean found a technique not cleaned up",
+        "2": "usage or settings error, or run as another user",
+        "3": "the technique is not on the allowlist",
+        "4": "the run was fine but its cleanup failed (the technique is not clean)",
+        "5": "the guard refused: the credentials do not resolve to exactly the allowed account and region",
+        "6": "another run holds the lock",
+        "7": "the CLI's status could not be read"
+      },
+      "id": "stratus-wrapper",
+      "inputs": "the module's JSON settings (HNX_STRATUS_CONFIG, default /etc/hnx/stratus/stratus.json) and a dedicated AWS profile in a file only the service user can read",
+      "installs_to": "/usr/local/bin/hnx-stratus",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON result record per run in the results directory, the CLI's own output on stderr, a reason on stderr when a run is refused",
+      "owner": "operator",
+      "path": "modules/stratus/roles/stratus/files/hnx_stratus.py",
+      "purpose": "Operator-started control validation of the lab's own cloud detections with the pinned Stratus Red Team CLI, behind an account-and-region guard and a technique allowlist, always cleaning up, one JSON result record per run.",
+      "status": "active",
+      "trigger": [
+        "role:stratus"
       ]
     },
     {

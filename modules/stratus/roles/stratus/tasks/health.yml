@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the wrapper, the settings, the credential file and the pinned CLI are in place, the
+# credential file is the service user's and 0600, the CLI is the pinned version, and no technique is
+# left standing. Nothing is written and nothing calls the cloud (a run is the operator's to start).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for the wrapper, the settings, the credentials and the CLI
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: stratus_files
+      loop: "{{ [stratus_wrapper_script, stratus_settings_file, stratus_profile_keys_file, stratus_bin] }}"
+    - name: They are all there
+      ansible.builtin.assert:
+        that: stratus_files.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: "stratus: missing {{ stratus_files.results | rejectattr('stat.exists') | map(attribute='item') | list }} (run the install)"
+    - name: The credential file is the service user's and 0600
+      ansible.builtin.assert:
+        that:
+          - stratus_files.results[2].stat.mode == '0600'
+          - stratus_files.results[2].stat.pw_name == stratus_user
+        fail_msg: "stratus: {{ stratus_profile_keys_file }} is not 0600 {{ stratus_user }} (it holds the cloud credential): run the install"
+    - name: Ask the CLI for its version
+      ansible.builtin.command:
+        argv: ["{{ stratus_bin }}", version]
+      register: stratus_version_out
+      changed_when: false
+      failed_when: false
+      timeout: "{{ stratus_health_timeout | int }}"
+    - name: It is the pinned version
+      ansible.builtin.assert:
+        that: stratus_version in (stratus_version_out.stdout | default('')) or stratus_version in (stratus_version_out.stderr | default(''))
+        fail_msg: "stratus: the installed CLI is not {{ stratus_version }} ({{ (stratus_version_out.stdout | default('')) | truncate(120) }}): run the upgrade"
+    - name: Ask the wrapper whether anything is left standing
+      ansible.builtin.command:
+        argv: ["{{ stratus_wrapper_script }}", status, --check-clean]
+      environment:
+        HNX_STRATUS_CONFIG: "{{ stratus_settings_file }}"
+      become: true
+      become_user: "{{ stratus_user }}"
+      register: stratus_standing
+      changed_when: false
+      failed_when: false
+    - name: No technique is left standing
+      ansible.builtin.assert:
+        that: stratus_standing.rc == 0
+        fail_msg: "stratus: a technique is not cleaned up or its status cannot be read (exit {{ stratus_standing.rc }}): {{ stratus_standing.stdout | default('') | truncate(300) }}"
+  tags: [health]

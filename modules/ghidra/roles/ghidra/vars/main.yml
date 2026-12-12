@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+ghidra_version_pattern: '^[0-9]+\.[0-9]+(\.[0-9]+)?\Z'
+ghidra_date_pattern: '^20[0-9]{6}\Z'
+ghidra_sha_pattern: '^[0-9a-f]{64}\Z'
+ghidra_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+ghidra_account_pattern: '^[a-z][a-z0-9_-]{0,31}\Z'
+ghidra_url_pattern: '^https://[a-z0-9.-]+(/[A-Za-z0-9_.-]+)+\Z'
+ghidra_jdk_pattern: '^openjdk-[0-9]+-jdk-headless\Z'
+ghidra_size_pattern: '^[1-9][0-9]{0,3}[MG]\Z'
+ghidra_calendar_pattern: '^[A-Za-z0-9*:/,. -]{1,64}\Z'
+ghidra_pubkey_pattern: '^ssh-ed25519 [A-Za-z0-9+/]{43}=? ?[A-Za-z0-9@._-]{0,64}\Z'
+ghidra_zip_name: "ghidra_{{ ghidra_version }}_PUBLIC_{{ ghidra_release_date }}.zip"
+ghidra_zip_url: "{{ ghidra_release_repository }}/Ghidra_{{ ghidra_version }}_build/{{ ghidra_zip_name }}"
+# the directory the zip unpacks to, under versions/
+ghidra_tree: "{{ ghidra_install_root }}/versions/ghidra_{{ ghidra_version }}_PUBLIC"
+ghidra_current: "{{ ghidra_install_root }}/current"
+ghidra_marker: "{{ ghidra_tree }}/.hnx-sha256"
+ghidra_bin_dir: /usr/local/libexec/homelabnext
+ghidra_scripts_dir: "{{ ghidra_install_root }}/scripts"
+ghidra_script: "{{ ghidra_bin_dir }}/hnx-ghidra-analyze"
+ghidra_inbox: "{{ ghidra_data_root }}/inbox"
+ghidra_projects: "{{ ghidra_data_root }}/projects"
+ghidra_results: "{{ ghidra_data_root }}/results"
+ghidra_rejected: "{{ ghidra_data_root }}/rejected"
+ghidra_analysed: "{{ ghidra_data_root }}/analysed"
+ghidra_home: "{{ ghidra_data_root }}/home"
+ghidra_export_dir: "{{ ghidra_data_root }}/export"
+ghidra_unit: hnx-ghidra-analyze
+ghidra_unit_dir: /etc/systemd/system
+ghidra_systemctl: /usr/bin/systemctl
+ghidra_delivery_home: "{{ ghidra_data_root }}/delivery"
+ghidra_rrsync: /usr/bin/rrsync
+ghidra_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

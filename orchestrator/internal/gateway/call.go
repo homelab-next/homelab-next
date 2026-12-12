@@ -78,6 +78,12 @@ func (u tokenUsage) total() int {
 // model (400), key scope (403), TLP (403), key then role limit (429), routing. Every decision
 // past the 400 step writes one usage record (ADR-0038 d6).
 func (s *Server) modelCall(w http.ResponseWriter, r *http.Request, c *caller, kind string) {
+	s.modelCallWith(w, r, c, kind, nil)
+}
+
+// modelCallWith is modelCall for a route whose body is in another protocol: xlate, when not nil,
+// turns the body as read into the OpenAI body the rest of the call reads (the Messages route).
+func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller, kind string, xlate func([]byte) ([]byte, *apiError)) {
 	// the request body's memory is taken from the shared budget before it is read, and given back
 	// when the call ends: a body is held for the whole call, and 256 callers at the body cap
 	// would otherwise hold more than the container has
@@ -90,7 +96,7 @@ func (s *Server) modelCall(w http.ResponseWriter, r *http.Request, c *caller, ki
 		return
 	}
 	defer s.bodies.give(c.alias(), want)
-	cl, apiErr := s.parseCall(w, r, c, kind)
+	cl, apiErr := s.parseCall(w, r, c, kind, xlate)
 	if apiErr != nil {
 		apiErr.write(w)
 		return
@@ -111,8 +117,8 @@ func (s *Server) modelCall(w http.ResponseWriter, r *http.Request, c *caller, ki
 
 // parseCall is the 400 step: the body is a JSON object whose model names a role of this kind
 // byte for byte, stream is a boolean, and X-HNX-Tag (optional, one field) is a tag.
-func (s *Server) parseCall(w http.ResponseWriter, r *http.Request, c *caller, kind string) (*call, *apiError) {
-	body, size, apiErr := readBody(w, r)
+func (s *Server) parseCall(w http.ResponseWriter, r *http.Request, c *caller, kind string, xlate func([]byte) ([]byte, *apiError)) (*call, *apiError) {
+	body, size, apiErr := readBody(w, r, xlate)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -514,7 +520,7 @@ func (s *Server) tlpAdmit(cl *call, role *Role) Admission {
 	return Admit(role.ceiling, role.LeavesLab, cl.caller.sender(), cl.tlpFields)
 }
 
-func readBody(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, int, *apiError) {
+func readBody(w http.ResponseWriter, r *http.Request, xlate func([]byte) ([]byte, *apiError)) (map[string]json.RawMessage, int, *apiError) {
 	if r.ContentLength > MaxBodyBytes {
 		return nil, 0, errTooLarge
 	}
@@ -525,6 +531,12 @@ func readBody(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessag
 	}
 	if err != nil {
 		return nil, 0, badRequest("invalid_request", "the request body could not be read")
+	}
+	if xlate != nil {
+		var xerr *apiError
+		if data, xerr = xlate(data); xerr != nil {
+			return nil, 0, xerr
+		}
 	}
 	body, apiErr := decodeBody(data)
 	return body, len(data), apiErr

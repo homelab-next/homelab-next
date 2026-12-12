@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - assemblyline_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+      - assemblyline_release is match(assemblyline_release_pattern)
+      # every image pinned by tag AND digest; the five AssemblyLine images carry the release tag
+      - "[assemblyline_core_image, assemblyline_rust_image, assemblyline_ui_image, assemblyline_socketio_image, assemblyline_frontend_image,
+          assemblyline_elasticsearch_image, assemblyline_redis_image, assemblyline_filestore_image, assemblyline_nginx_image]
+          | reject('match', assemblyline_pinned_ref_pattern) | list | length == 0"
+      - "[assemblyline_core_tag, assemblyline_rust_tag, assemblyline_ui_tag, assemblyline_socketio_tag, assemblyline_frontend_tag]
+          | reject('eq', assemblyline_release) | list | length == 0"
+      - assemblyline_registry_prefix == '' or assemblyline_registry_prefix is match('^[a-z0-9.:/-]+/\Z')
+      - assemblyline_domain is match(assemblyline_domain_pattern)
+      # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
+      - assemblyline_bind is match(assemblyline_ipv4_pattern)
+      - assemblyline_bind != '0.0.0.0'
+      - assemblyline_port | int >= 1 and assemblyline_port | int <= 65535
+      - "[assemblyline_dir, assemblyline_data_root, assemblyline_unit_dir] | reject('match', assemblyline_path_pattern) | list | length == 0"
+      - assemblyline_dir != assemblyline_data_root
+      - assemblyline_tls_self_signed is boolean
+      - assemblyline_elastic_heap_mb | int >= 1024
+      - "[assemblyline_elastic_mem_limit, assemblyline_core_mem_limit, assemblyline_filestore_mem_limit, assemblyline_broker_mem_limit]
+          | reject('match', '^[1-9][0-9]{0,5}[kmg]\\Z') | list | length == 0"
+      - assemblyline_service_min_instances | int >= 0
+      - assemblyline_admin_user is match(assemblyline_account_pattern)
+      - "[assemblyline_admin_login_ref, assemblyline_elastic_login_ref, assemblyline_filestore_login_ref, assemblyline_service_api_ref]
+          | reject('match', assemblyline_ref_pattern) | list | length == 0"
+      - "[assemblyline_admin_login_ref, assemblyline_elastic_login_ref, assemblyline_filestore_login_ref, assemblyline_service_api_ref]
+          | unique | list | length == 4"
+      # services: a list of {name, image}; CAPE is never in it (only a backend adds it)
+      - assemblyline_services is sequence and assemblyline_services is not string
+      - assemblyline_health_ca is match(assemblyline_path_pattern)
+      - assemblyline_services | reject('mapping') | list | length == 0
+      - assemblyline_services | map(attribute='name') | reject('match', assemblyline_service_name_pattern) | list | length == 0
+      - assemblyline_services | map(attribute='repository') | reject('match', assemblyline_service_repo_pattern) | list | length == 0
+      - assemblyline_services | map(attribute='name') | unique | list | length == assemblyline_services | length
+      - assemblyline_services | map(attribute='name') | map('lower') | select('eq', 'cape') | list | length == 0
+      # the CAPE backend: empty, or an http url and a token name; https is refused (the service has no TLS setting)
+      - assemblyline_cape_backend is mapping
+      - assemblyline_cape_backend | length == 0 or assemblyline_cape_backend.keys() | list | sort == ['api_token_secret_name', 'url']
+      - assemblyline_cape_backend | length == 0 or assemblyline_cape_backend.url is match(assemblyline_cape_url_pattern)
+      - assemblyline_cape_backend | length == 0 or assemblyline_cape_backend.api_token_secret_name is match('^(secret:)?[a-z0-9][a-z0-9/_.-]*\Z')
+      # the handoff: empty (off), or every key of the contract
+      - assemblyline_ghidra_handoff is mapping
+      - assemblyline_ghidra_handoff | length == 0 or (assemblyline_ghidra_handoff.keys() | list | difference(['host', 'user', 'inbox_path', 'ssh_key_secret_name', 'host_key', 'port']) | length == 0
+          and ['host', 'user', 'inbox_path', 'ssh_key_secret_name', 'host_key'] | difference(assemblyline_ghidra_handoff.keys() | list) | length == 0)
+      - assemblyline_ghidra_handoff | length == 0 or assemblyline_ghidra_handoff.host is match(assemblyline_host_pattern)
+      - assemblyline_ghidra_handoff | length == 0 or assemblyline_ghidra_handoff.user is match(assemblyline_account_pattern)
+      - assemblyline_ghidra_handoff | length == 0 or assemblyline_ghidra_handoff.inbox_path is match(assemblyline_handoff_path_pattern)
+      - assemblyline_ghidra_handoff | length == 0 or assemblyline_ghidra_handoff.ssh_key_secret_name is match('^(secret:)?[a-z0-9][a-z0-9/_.-]*\Z')
+      - assemblyline_ghidra_handoff | length == 0 or assemblyline_ghidra_handoff.host_key is match(assemblyline_hostkey_pattern)
+      - assemblyline_ghidra_handoff | length == 0 or assemblyline_ghidra_handoff.port | default(22) | int in range(1, 65536)
+      - assemblyline_ghidra_handoff_file_types | reject('match', assemblyline_filetype_pattern) | list | length == 0
+      - assemblyline_ghidra_handoff_min_score | int >= 0
+      - assemblyline_ghidra_handoff_max_file_mb | int >= 1 and assemblyline_ghidra_handoff_max_file_mb | int <= 512
+      - assemblyline_results_export_timer is boolean
+      - assemblyline_results_lookback_days | int >= 1 and assemblyline_results_lookback_days | int <= 3650
+      - assemblyline_verdict_suspicious | int < assemblyline_verdict_highly_suspicious | int
+      - assemblyline_verdict_highly_suspicious | int < assemblyline_verdict_malicious | int
+    fail_msg: >-
+      assemblyline: a release like 4.8.0.stable4 whose five AssemblyLine images carry it, every image
+      pinned as repository:tag@sha256:<digest>, the guest's IPv4 address to publish on (not all
+      interfaces), a port, absolute canonical directories that differ, four distinct secret: references,
+      services as {name, repository} (CAPE never listed), a CAPE backend that is empty or exactly
+      {url: http://host[:port], api_token_secret_name}, a handoff that is empty or has host, user,
+      inbox_path, ssh_key_secret_name and host_key (port optional), file types like
+      executable/windows/pe32, ascending verdict bands
+  tags: [readiness, health, backup, export]

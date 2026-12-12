@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: validate and record a pinned release bump (raptor_target_version with its commit,
+# raptor_target_commit), export the results first, then converge with the new pin, which re-clones
+# the tag and reinstalls the packages (the install-time egress is needed again).
+#   ansible-playbook -i <inventory> modules/raptor/playbooks/upgrade.yml \
+#     -e raptor_target_version=<vX.Y.Z> -e raptor_target_commit=<40 hex>
+- name: Upgrade the self-assessment framework
+  hosts: mod_raptor_server
+  become: true
+  tasks:
+    - name: Validate and record the bump
+      ansible.builtin.include_role:
+        name: raptor
+        tasks_from: upgrade
+    - name: Export the results before the new release is installed
+      ansible.builtin.include_role:
+        name: raptor
+        tasks_from: export
+    - name: Converge on the new pin
+      ansible.builtin.include_role:
+        name: raptor
+      vars:
+        raptor_version: "{{ raptor_target_version }}"
+        raptor_source_commit: "{{ raptor_target_commit }}"

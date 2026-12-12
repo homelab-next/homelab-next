@@ -8,11 +8,14 @@
 #   trigger:
 #     - role:last_run
 #     - timer:aide/scan
+#     - timer:assemblyline/hnx-assemblyline-handoff
+#     - timer:assemblyline/hnx-assemblyline-results
 #     - timer:caddy/acme-renew
 #     - timer:cape/cape-results
 #     - timer:clamav/scan
 #     - timer:compose_app/export
 #     - timer:context/reindex
+#     - timer:ghidra/hnx-ghidra-analyze
 #     - timer:hardware_metrics/hnx-hardware-metrics
 #     - timer:honeypot/lake
 #     - timer:honeypot/report

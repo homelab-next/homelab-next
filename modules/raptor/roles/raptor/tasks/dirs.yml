@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# The service user has a confined home and workspace and writes only its own directories: the code
+# (src, venv) and the configuration stay root's, so a run cannot change what runs the next one.
+- name: Create the service group
+  ansible.builtin.group:
+    name: "{{ raptor_group }}"
+    system: true
+
+- name: Create the service user (no login, no password, home confined to the data root)
+  ansible.builtin.user:
+    name: "{{ raptor_user }}"
+    group: "{{ raptor_group }}"
+    system: true
+    home: "{{ raptor_home }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+    password: "!"
+
+- name: Create the data root, the service user's directories and the configuration directory
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ raptor_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ raptor_data_root }}", owner: root, mode: "0750"}
+    - {path: "{{ raptor_home }}", owner: "{{ raptor_user }}", mode: "0700"}
+    - {path: "{{ raptor_workspace }}", owner: "{{ raptor_user }}", mode: "0700"}
+    - {path: "{{ raptor_results }}", owner: "{{ raptor_user }}", mode: "0750"}
+    - {path: "{{ raptor_export_dir }}", owner: root, mode: "0750"}
+    - {path: "{{ raptor_config_dir }}", owner: root, mode: "0750"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [export]

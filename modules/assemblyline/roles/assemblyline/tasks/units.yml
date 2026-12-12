@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The export timers. The results timer writes one summary per completed submission; the handoff timer
+# exists only when the handoff is configured and is removed when it is not.
+- name: Write the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ assemblyline_unit_dir }}/{{ item }}"
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0644"
+  loop:
+    - hnx-assemblyline-results.service
+    - hnx-assemblyline-results.timer
+  register: assemblyline_units
+
+- name: Enable the results timer
+  ansible.builtin.systemd:
+    name: hnx-assemblyline-results.timer
+    enabled: "{{ assemblyline_results_export_timer | bool }}"
+    state: "{{ 'started' if assemblyline_results_export_timer | bool else 'stopped' }}"
+    daemon_reload: "{{ assemblyline_units is changed }}"
+
+- name: The handoff's key, host key and units (only when the handoff is configured)
+  ansible.builtin.include_tasks: handoff.yml

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the static-analysis host on the contained guest the site placed the
+# module's `server` role on. The apply path (docs/modules/apply.md) renders its own modules.yml
+# from the selection and does not import this file; it is the module's own entry point:
+#   ansible-playbook -i <inventory with --selection> modules/ghidra/playbooks/install.yml
+# The first run downloads the pinned release and the JDK package and needs the install-time egress
+# (README, "Egress").
+- name: Install the static-analysis host
+  hosts: mod_ghidra_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: ghidra
+        tasks_from: readiness
+      tags: [mod_ghidra]
+  roles:
+    - role: ghidra
+      tags: [mod_ghidra]

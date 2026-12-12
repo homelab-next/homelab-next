@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# The reference hand-over: a write-only rsync-over-ssh push into the inbox. The account is in the
+# module's group (the inbox is group-writable and setgid) and each of its keys runs ONLY
+# `rrsync -wo <inbox>`: no shell, no pty, no forwarding, and the sender can write names under the
+# inbox and nothing else. It cannot read the results. The sender writes `<sha256>.json` (the
+# sidecar) first and then `<sha256>`, each as `.name.part` renamed when complete (rsync's own
+# temporary-file behaviour does this).
+- name: Create the delivery account (home under the data root, a shell only for the forced command)
+  ansible.builtin.user:
+    name: "{{ ghidra_delivery_user }}"
+    group: "{{ ghidra_group }}"
+    system: true
+    create_home: false
+    home: "{{ ghidra_delivery_home }}"
+    shell: /bin/sh
+    password: "*"
+  when: ghidra_delivery_user != ''
+
+- name: Create the account's .ssh directory
+  ansible.builtin.file:
+    path: "{{ ghidra_delivery_home }}/.ssh"
+    state: directory
+    owner: "{{ ghidra_owner }}"
+    group: "{{ ghidra_group }}"
+    mode: "0750"
+    recurse: false
+  when: ghidra_delivery_user != ''
+
+- name: Create the delivery home (the owner's, not writable by the account)
+  ansible.builtin.file:
+    path: "{{ ghidra_delivery_home }}"
+    state: directory
+    owner: "{{ ghidra_owner }}"
+    group: "{{ ghidra_group }}"
+    mode: "0750"
+  when: ghidra_delivery_user != ''
+
+- name: Install the forced-command authorized keys (the owner's, so the account cannot change them)
+  ansible.builtin.copy:
+    dest: "{{ ghidra_delivery_home }}/.ssh/authorized_keys"
+    owner: "{{ ghidra_owner }}"
+    group: "{{ ghidra_group }}"
+    mode: "0640"
+    content: |
+      {% for k in ghidra_delivery_public_keys %}
+      restrict,command="{{ ghidra_rrsync }} -wo {{ ghidra_inbox }}" {{ k }}
+      {% endfor %}
+  when: ghidra_delivery_user != ''

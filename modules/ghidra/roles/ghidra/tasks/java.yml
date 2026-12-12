@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# The pinned JDK from the distribution's packages (install-time egress), held to its major version.
+- name: Install the JDK, unzip and (for the delivery account) rsync
+  ansible.builtin.apt:
+    name: "{{ [ghidra_jdk_package, 'unzip'] + (['rsync'] if ghidra_delivery_user != '' else []) }}"
+    state: present
+    cache_valid_time: 3600
+
+- name: Resolve the java binary
+  ansible.builtin.command:
+    argv: [readlink, -f, /usr/bin/java]
+  register: ghidra_java_real
+  changed_when: false
+
+- name: Read the JDK's release file
+  ansible.builtin.slurp:
+    src: "{{ ghidra_java_real.stdout | dirname | dirname }}/release"
+  register: ghidra_java_release
+
+- name: The JDK is the pinned major version
+  ansible.builtin.assert:
+    that:
+      - ghidra_java_release.content | b64decode is search('JAVA_VERSION="' ~ ghidra_jdk_major | string ~ '([.]|-|")')
+    fail_msg: "ghidra: /usr/bin/java is not JDK {{ ghidra_jdk_major }} (the release file says otherwise); Ghidra needs the pinned major"
+
+- name: Record the JDK's home
+  ansible.builtin.set_fact:
+    ghidra_java_home: "{{ ghidra_java_real.stdout | dirname | dirname }}"

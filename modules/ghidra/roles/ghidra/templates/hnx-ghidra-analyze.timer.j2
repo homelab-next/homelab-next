@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by the ghidra module (instance {{ ghidra_logical_id }}); local changes are overwritten.
+[Unit]
+Description=ghidra {{ ghidra_logical_id }}: sweep the inbox
+
+[Timer]
+OnCalendar={{ ghidra_sweep_calendar }}
+Persistent=true
+Unit={{ ghidra_unit }}.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ stratus_marker }}, instance {{ stratus_logical_id }}); local changes are overwritten.
+# Names and tags the CLI gives what it creates, so a stray resource is recognisable as a lab-owned
+# self-validation leftover.
+aws:
+  default:
+    prefix: "{{ stratus_resource_prefix }}"
+    tags:
+      ManagedBy: "homelab-next-stratus"
+      Purpose: "self-validation"

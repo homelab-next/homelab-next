@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore result records from an export (stratus_restore_source: an <export>/<stamp>/ directory of
+# *.json records). Existing records are never overwritten. Every record is checked first: it must be
+# a JSON object whose schema is hnx-stratus-result/1.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: A restore source is named, and is an absolute directory of its own
+      ansible.builtin.assert:
+        that:
+          - stratus_restore_source is match('^/[^/.][^/]*(/[^/.][^/]*)+\Z')
+          - stratus_restore_source is not match('^' ~ (stratus_results_dir | regex_escape) ~ '(/|\Z)')
+        fail_msg: "stratus: stratus_restore_source must be an absolute path of at least two components, outside the live results directory"
+    - name: List the exported records
+      ansible.builtin.find:
+        paths: "{{ stratus_restore_source }}"
+        patterns: ["*.json"]
+      register: stratus_restore_found
+    - name: Read them
+      ansible.builtin.slurp:
+        src: "{{ item.path }}"
+      loop: "{{ stratus_restore_found.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      register: stratus_restore_records
+    - name: Each one is a result record
+      ansible.builtin.assert:
+        that: (item.content | b64decode | from_json).schema | default('') == 'hnx-stratus-result/1'
+        fail_msg: "stratus: {{ item.item.path }} is not a result record (its schema is not hnx-stratus-result/1)"
+      loop: "{{ stratus_restore_records.results }}"
+      loop_control:
+        label: "{{ item.item.path | basename }}"
+    - name: Install them (never over an existing record)
+      ansible.builtin.copy:
+        src: "{{ item.path }}"
+        dest: "{{ stratus_results_dir }}/{{ item.path | basename }}"
+        remote_src: true
+        force: false
+        owner: "{{ stratus_user }}"
+        group: "{{ stratus_group }}"
+        mode: "0640"
+      loop: "{{ stratus_restore_found.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+  tags: [restore]

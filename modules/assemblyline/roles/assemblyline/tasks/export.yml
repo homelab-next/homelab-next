@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# The exit copy (object-tree, docs/modules/data.md): first a fresh pass of the results export, then a
+# copy of the results directory to <data root>/export/<stamp>/ with a listing.jsonl (key, size,
+# sha256). The samples and the datastore are not exported (README).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Install the export script and its configuration
+      ansible.builtin.include_tasks: scripts.yml
+    - name: Write the results of every completed submission still in the datastore
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ assemblyline_export_script }}", results, --config, "{{ assemblyline_data_root }}/export.json"]
+      register: assemblyline_results_pass
+      changed_when: true
+      failed_when: false
+    - name: Say so when the final results pass could not read the datastore (the exit copy still has every earlier summary)
+      ansible.builtin.debug:
+        msg: "assemblyline: the results pass failed (rc {{ assemblyline_results_pass.rc }}); the copy holds the summaries already written"
+      when: assemblyline_results_pass.rc != 0
+    - name: Write the exit copy
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ assemblyline_export_script }}", copy-out, --config, "{{ assemblyline_data_root }}/export.json"]
+      changed_when: true
+  tags: [export]

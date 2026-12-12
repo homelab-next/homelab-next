@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# Control validation of the lab's own cloud detections as one module role (modules/stratus): the
+# pinned Stratus Red Team CLI behind an operator-started wrapper that refuses any account or region
+# but the one the site names. Nothing here is a lab value: the credential is a `secret:` reference,
+# and the account, the region and the techniques the site accepts are the overlay's.
+# stratus_logical_id (required): the instance id, e.g. stratus
+
+stratus_config_dir: "/etc/hnx/{{ stratus_logical_id }}"
+# the module's data root (docs/modules/data.md): results/ (one JSON record per run), home/ (the
+# CLI's own working state: its Terraform copy and the state of every technique) and export/
+stratus_data_root: "/var/lib/hnx-modules/{{ stratus_logical_id }}"
+stratus_install_dir: "/opt/hnx-modules/{{ stratus_logical_id }}"
+stratus_owner: root
+stratus_user: "hnx-{{ stratus_logical_id }}"
+stratus_group: "hnx-{{ stratus_logical_id }}"
+stratus_manage_accounts: true
+
+# --- the CLI ------------------------------------------------------------------------------------
+# pinned, never "latest", and verified by sha256 before it is unpacked. The checksums are the
+# release's published ones (its checksums.txt) for the Linux archives; raise the three together.
+stratus_version: "2.38.2"
+stratus_sha256:
+  x86_64: 2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4
+  arm64: 20cd30efdbe1e1e6335bbb31dd0e17ba8395e9951693eb91b1fa4d2a8430c252
+stratus_release_repository: https://github.com/DataDog/stratus-red-team/releases/download
+# the cloud CLI the guard asks "who am I" with: the distribution's package, or one the site provides
+stratus_manage_aws_cli: true
+stratus_aws_cli_package: awscli
+stratus_aws_bin: /usr/bin/aws
+
+# --- the scope ----------------------------------------------------------------------------------
+# ONE secret holding "<access key id>:<secret access key>" of a principal in the lab's own
+# validation account. Resolved at deploy time into a file only the service user can read.
+stratus_login_ref: secret:stratus/aws-credentials
+# a dedicated named profile, never the default one
+stratus_aws_profile: hnx-stratus
+# exactly this account and region or the wrapper refuses to run (no default: the site names them)
+stratus_allowed_account_id: ""
+stratus_allowed_region: us-east-1
+# the technique ids `run` and `cleanup` accept. Empty: nothing is runnable.
+stratus_allowed_techniques: []
+stratus_run_timeout_s: 1800
+stratus_cleanup_timeout_s: 1800
+# prepended to the names of the resources the CLI creates, so a stray one is recognisable (17 max)
+stratus_resource_prefix: "hnx-selfval-"
+
+# --- health -------------------------------------------------------------------------------------
+stratus_health_timeout: 60
+# restore: the directory a prior export wrote (result records)
+stratus_restore_source: ""
