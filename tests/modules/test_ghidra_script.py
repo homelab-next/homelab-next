@@ -58,10 +58,12 @@ def lab(tmp_path):
     exe.write_text(STUB.replace("@PY@", sys.executable))
     exe.chmod(0o755)
     (ghidra / "mode").write_text("ok")
+    old = os.umask(0o027)  # the unit's UMask: results come out 0640 and directories 0750
     d = {n: tmp_path / n for n in ("inbox", "projects", "results", "rejected", "scripts", "home")}
     for p in d.values():
         p.mkdir()
-    return tmp_path, d
+    yield tmp_path, d
+    os.umask(old)
 
 
 def args(tmp, d, *extra):

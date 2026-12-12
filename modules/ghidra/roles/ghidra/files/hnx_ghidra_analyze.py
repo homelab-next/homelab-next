@@ -73,7 +73,6 @@ def sha256_of(path: Path) -> str:
 def write_json(path: Path, doc: dict) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(json.dumps(doc, sort_keys=True) + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o640)
     os.replace(tmp, path)
 
 
@@ -132,7 +131,7 @@ def analyse(sha: str, src: Path, a: argparse.Namespace, size: int, hand_over: di
         "-analysisTimeoutPerFile", str(a.ghidra_timeout_s),
         "-max-cpu", str(a.max_cpu),
     ]  # fmt: skip
-    env = {"PATH": "/usr/bin:/bin", "HOME": a.home, "JAVA_HOME": a.java_home, "LC_ALL": "C"}
+    env = {"PATH": "/usr/bin:/bin", "HOME": a.home_dir, "JAVA_HOME": a.java_home, "LC_ALL": "C"}
     started = time.monotonic()
     try:
         proc = subprocess.Popen(
@@ -169,7 +168,6 @@ def analyse(sha: str, src: Path, a: argparse.Namespace, size: int, hand_over: di
     final = results / sha
     shutil.rmtree(final, ignore_errors=True)
     os.replace(out, final)
-    os.chmod(final, 0o750)
     write_json(results / f"{sha}.json", summary)
     return summary
 
@@ -316,9 +314,10 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="hnx_ghidra_analyze.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    for flag in ("inbox", "projects", "results", "rejected", "ghidra-dir", "scripts-dir", "home",
+    for flag in ("inbox", "projects", "results", "rejected", "ghidra-dir", "scripts-dir",
                  "java-home"):  # fmt: skip
         r.add_argument(f"--{flag}", required=True)
+    r.add_argument("--home", dest="home_dir", required=True)
     r.add_argument("--keep-dir")
     for flag, default in (("timeout-s", 3600), ("ghidra-timeout-s", 1800), ("max-decompiled", 2000),
                           ("decompile-timeout-s", 30), ("max-strings", 50000), ("max-cpu", 4),

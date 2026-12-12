@@ -54,6 +54,7 @@ from homelabnext._mcp_serve import (
 )
 from homelabnext._settingsdoc import check_listener, read_settings_mapping
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
+from homelabnext.repo_mcp import _int
 
 __all__ = ["SERVER_NAME", "Caller", "GhidraReader", "Settings", "SettingsError", "load_settings"]
 
@@ -128,6 +129,10 @@ def _caller(path: Any, raw: Any, seen: set[str]) -> Caller:
     return Caller(user)
 
 
+def _in_range(value: Any, lo: int, hi: int) -> bool:
+    return type(value) is int and lo <= value <= hi
+
+
 def load_settings(path: str | Path) -> Settings:
     doc = read_settings_mapping(path, SettingsError)
     allowed = {"results_dir", "projects_dir", "listen_host", "listen_port", "path", "callers"}
@@ -137,11 +142,12 @@ def load_settings(path: str | Path) -> Settings:
         if doc.get(need) in (None, "", []):
             raise SettingsError(f"{path}: {need} is required")
     check_listener(path, doc, SettingsError)
-    for key, (lo, hi) in _LIMITS.items():
-        if key in doc and not (type(doc[key]) is int and lo <= doc[key] <= hi):
-            raise SettingsError(f"{path}: {key} is an integer from {lo} to {hi}")
     if not isinstance(doc["callers"], list):
         raise SettingsError(f"{path}: callers is a list")
+    bad = [k for k, (lo, hi) in _LIMITS.items() if k in doc and not _in_range(doc[k], lo, hi)]
+    if bad:
+        lo, hi = _LIMITS[bad[0]]
+        raise SettingsError(f"{path}: {bad[0]} is an integer from {lo} to {hi}")
     seen: set[str] = set()
     return Settings(
         results_dir=_absolute(path, doc, "results_dir"),
@@ -230,13 +236,6 @@ TOOLS: dict[str, dict[str, Any]] = {
 }
 
 
-def _int(args: Mapping[str, Any], key: str, default: int, lo: int, hi: int | None = None) -> int:
-    value = args.get(key, default)
-    if type(value) is not int or value < lo or (hi is not None and value > hi):
-        raise ToolError(f"{key} is an integer from {lo}" + (f" to {hi}" if hi else ""))
-    return value
-
-
 def _sha(args: Mapping[str, Any]) -> str:
     sha = args.get("sha256")
     if not isinstance(sha, str) or not _SHA.fullmatch(sha):
@@ -304,6 +303,10 @@ _ROW = ("sha256", "sid", "submitted_utc", "format", "arch", "outcome", "function
         "strings_count", "analysis_end")  # fmt: skip
 
 
+_Lookup = Callable[[Sequence[Any], Sequence[Any]], int | None]
+_UserOf = Callable[[int], str | None]
+
+
 class GhidraReader:
     """The tools over one results directory. ``lookup`` maps a connection to its owner's uid and
     ``user_of`` a uid to a user name: each is a seam for a test."""
@@ -311,17 +314,17 @@ class GhidraReader:
     def __init__(
         self,
         settings: Settings,
-        lookup: Callable[[Sequence[Any], Sequence[Any]], int | None] = peer_uid,
-        user_of: Callable[[int], str | None] = user_name,
+        lookup: _Lookup = peer_uid,
+        user_of: _UserOf = user_name,
     ) -> None:
         self.s = settings
-        self._by_user = {c.user: c for c in settings.callers}
-        self._lookup, self._user_of = lookup, user_of
+        self._allowed = frozenset(c.user for c in settings.callers)
+        self._seams = (lookup, user_of)
 
     def authorize(self, handler: BaseHTTPRequestHandler) -> Caller | None:
         """The caller that owns this connection, or None (refused, with no body)."""
-        user = socket_owner_user(handler, self._lookup, self._user_of)
-        return self._by_user.get(user) if user else None
+        user = socket_owner_user(handler, *self._seams)
+        return Caller(user) if user in self._allowed else None
 
     # -- files
 
@@ -467,24 +470,24 @@ class GhidraReader:
                 "content_trust": _UNTRUSTED}  # fmt: skip
 
 
-def handle_message(reader: GhidraReader, caller: Caller, msg: Any) -> dict[str, Any] | None:
-    return handle_rpc(
-        msg,
-        server_name=SERVER_NAME,
-        instructions=INSTRUCTIONS,
-        tools=TOOLS,
-        call=lambda name, args: getattr(reader, name)(caller, args),
-    )
-
-
 def make_server(settings: Settings, reader: GhidraReader | None = None) -> ThreadingHTTPServer:
     reader = reader or GhidraReader(settings)
+
+    def answer(msg: Any, caller: Caller) -> dict[str, Any] | None:
+        return handle_rpc(
+            msg,
+            server_name=SERVER_NAME,
+            instructions=INSTRUCTIONS,
+            tools=TOOLS,
+            call=lambda name, args: getattr(reader, name)(caller, args),
+        )
+
     return make_http_server(
         settings.listen_host,
         settings.listen_port,
         settings.path,
         settings.timeout_s,
-        lambda msg, caller: handle_message(reader, caller, msg),
+        answer,
         name="hnx-ghidra-mcp",
         resolve=reader.authorize,
     )
