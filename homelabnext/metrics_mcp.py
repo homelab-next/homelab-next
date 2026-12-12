@@ -43,7 +43,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -397,7 +397,7 @@ def handle_rpc(
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
-        listed = [{"name": n, **t, "annotations": {"readOnlyHint": True}} for n, t in tools.items()]
+        listed = [{"name": n, "annotations": {"readOnlyHint": True}, **t} for n, t in tools.items()]
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": listed}}
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
@@ -431,15 +431,20 @@ def handle_message(store: MetricsStore, msg: Any) -> dict[str, Any] | None:
 def make_http_server(
     host: str,
     port: int,
-    path: str,
+    path: str | Collection[str],
     timeout_s: int,
-    handle: Callable[[Any], dict[str, Any] | None],
+    handle: Callable[..., dict[str, Any] | None],
     *,
     name: str,
+    resolve: Callable[[BaseHTTPRequestHandler], Any] | None = None,
 ) -> ThreadingHTTPServer:
     """The listener (not started) of a read-only MCP server: one plain address, ``POST`` on one
-    path with a JSON body of at most 64 KiB, no ``Origin`` (a browser), no batch, no session.
-    ``handle`` maps one parsed message to its response, or None for a notification."""
+    path (or one of several) with a JSON body of at most 64 KiB, no ``Origin`` (a browser), no
+    batch, no session. ``handle`` maps one parsed message to its response, or None for a
+    notification. With ``resolve`` (a server that must know WHO is asking), ``resolve(handler)``
+    runs before the body is read: None answers 403 with no body, anything else is passed to
+    ``handle`` as its second argument."""
+    paths = (path,) if isinstance(path, str) else tuple(path)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -464,10 +469,15 @@ def make_http_server(
         do_PUT = do_DELETE = do_PATCH = do_GET
 
         def do_POST(self) -> None:
-            if self.path != path:
+            if self.path not in paths:
                 return self._send(404)
             if "Origin" in self.headers:
                 return self._send(403)  # a browser: this server is for agents
+            who = None
+            if resolve is not None:
+                who = resolve(self)
+                if who is None:
+                    return self._send(403)
             if (
                 self.headers.get("Content-Type", "").split(";")[0].strip().lower()
                 != "application/json"
@@ -487,7 +497,7 @@ def make_http_server(
                 return self._send(
                     400, json.dumps(_rpc_error(None, -32600, "batches are not accepted")).encode()
                 )
-            out = handle(msg)
+            out = handle(msg) if resolve is None else handle(msg, who)
             if out is None:
                 return self._send(202)
             self._send(200, json.dumps(out, separators=(",", ":")).encode())

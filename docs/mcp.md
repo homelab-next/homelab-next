@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:75de53b4921e103c
+summary_of: outline:sha256:8056ef17a4580e20
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers
@@ -248,6 +248,77 @@ success. Give each token to a dedicated user whose only permission is *Dashboard
 `--check` makes one `LastHour` read per node and prints one `ok` line each: exit 0 when all
 answer, 100 when a node could not be read (the others are still reported), 2 for bad settings
 or a token file that is missing or readable by others.
+
+## The scoped vault server (`hnx vault mcp`)
+
+`hnx vault mcp --config FILE [--check]` lets an agent run on the **same host** read and write a tree
+of Markdown notes inside a scope its settings give that agent, and nowhere else. It speaks streamable
+HTTP like the servers above (`POST` on a configured path, JSON body of at most 64 KiB, a request
+carrying `Origin` refused, no batch, no session, one explicit bind address, never `0.0.0.0` or `::`).
+
+**Who is asking.** There is no token. For each request the server takes the accepted socket's peer and
+local address, finds the client's own ESTABLISHED entry in `/proc/net/tcp` / `/proc/net/tcp6` (local
+address = the peer, remote address = the server; IPv4-mapped addresses handled), reads its uid, maps
+it to a user name and finds that user in `callers`. No entry, more than one, or a user that is not a
+caller is a bare HTTP 403 (the refusal never lists the callers). The kernel attests the owner, as
+`SO_PEERCRED` does for a unix socket, so only same-host callers can be identified and a remote peer
+never matches. A process that can run as the agent's OS user can act as that agent: the scope fences
+agents from each other, not an account from itself.
+
+* `read_vault_file(path, offset?, limit?)`: at most `read_max_bytes` (default 24000, cap 64000) per
+  call; a cut answer says `truncated` and gives `next_offset`. A missing file is an error. The
+  caller's own file in `outbox/` (for a path it may write) is preferred over `snapshot/`.
+* `list_vault_files(prefix)`: `prefix` is a directory ending `/`; the names directly under it
+  (`file`, `dir/`), the union of both trees, sorted, at most `list_max` (default 200) with a note
+  when cut.
+* `write_finding(title, status, body, severity?, escalate?)`: creates
+  `<findings_prefix><YYYY-MM-DD-HHMM>-<agent>.md` (UTC) with frontmatter `type`, `agent`, `date`,
+  `time`, `status`, `severity`, `escalate`, `title`. Title at most 200 characters, body at most 64000
+  bytes.
+* `write_proposal(type, status, title, body, severity?, related?)`: only for a lane whose `writable`
+  covers `proposed/`; creates `proposed/<YYYY-MM-DD>-<agent>-<slug>.md` (frontmatter `type`,
+  `producer_tier: local`, `status`, `agent`, `date`, `time`, `severity`, `title`, `related`, at most
+  50 clean relative paths).
+
+A name already taken (in `outbox/` or `snapshot/`) gets `-2`, `-3`: a note is never overwritten.
+`tools/list` shows a write tool only to a lane that may use it.
+
+Settings (YAML): `root` (holds `snapshot/`, the read-only copy kept by an external sync that the
+server never writes, and `outbox/`, everything the server writes), `listen_host`, `listen_port`,
+`read_max_bytes`, `list_max`, `timeout_s`, `callers` and `paths`:
+
+```yaml
+root: /var/lib/example-vault
+listen_host: "<one explicit address>"   # never 0.0.0.0 or ::
+listen_port: 9194
+callers:
+  - user: example-agent-user      # the OS user that owns the connecting socket
+    agent: example                # [a-z0-9][a-z0-9_-]{0,63}; never "claude" or "claude-*"
+    lanes:
+      real:
+        findings_prefix: agents/findings/example/
+        writable: [agents/findings/example/, proposed/]
+        readable: [shared/notes.md, shared/approved/]
+      shadow:
+        findings_prefix: agents/findings/example-shadow/
+        writable: [agents/findings/example-shadow/]
+        readable: [shared/notes.md]
+paths: {/mcp: real, /mcp-shadow: shadow}   # URL path -> lane; default {"/mcp": "real"}
+```
+
+Scope rules: a path is relative and cleaned; `..`, an empty path, a hidden segment (starting `.`),
+NUL and backslash are refused. An entry covers a path when equal, or, for a directory entry (ends
+`/`), a prefix; an entry without `/` is one exact file; no globs. `writable` implies `readable`.
+No writable entry may be under `human/` (case-insensitive) and `findings_prefix` must be under
+`agents/findings/` and listed in `writable`; settings that break either are refused at load, as are
+unknown keys and a duplicated user or agent. Every component of every path is opened relative to its
+parent with `O_NOFOLLOW`: symlinks, files with more than one hard link and special files are refused
+on read, list and write, and a note is created with `O_CREAT|O_EXCL` (`0600`, new directories
+`0750`) in `outbox/` only.
+
+`--check` verifies `root/snapshot` and `root/outbox` exist, are plain directories (not links) and
+that the outbox is writable by the current user, then prints one `ok` line per caller: exit 0, 100
+for a missing or unwritable tree, 2 for bad settings.
 
 ## The broker's tool server (`hnx-broker`)
 
