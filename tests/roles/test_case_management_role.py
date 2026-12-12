@@ -811,3 +811,169 @@ def test_health_checks_the_module_when_the_wiring_is_on(tmp_path, pki):
         bad = run_role(tmp_path, ROLE, "health", v, env=env)
         assert bad.returncode != 0
         assert "configured and enabled" in bad.stdout + bad.stderr
+
+
+# ----------------------------------------------------------------------------- the read-only accounts
+
+READER = "agent-ro"
+READER_KEY = "r" * 20 + "9" * 20  # a reader's key: 32 to 128 of A-Z a-z 0-9 . _ ~ - (built here)
+READER_REF = ref("reader-agent")
+READER_ENV = {env_for(READER_REF): READER_KEY}
+GROUP = FIXED[P + "reader_group"]
+ADMINS = {"group_name": "Administrators", "group_permissions": 2}
+
+
+def reader_vars(tmp_path, front, **kw):
+    readers = [{"name": READER, "key_ref": READER_REF}]
+    return _live(tmp_path, front, readers=readers, **kw)
+
+
+def _readers_front(tmp_path, pki, **kw):
+    kw.setdefault("groups", {1: ADMINS})
+    return _front(tmp_path, pki, reader_keys={READER_KEY: READER}, **kw)
+
+
+def test_main_sets_up_a_key_only_reader_in_a_read_only_group_and_a_second_run_changes_nothing(
+    tmp_path, pki
+):
+    env = _env(pki, **READER_ENV, **_docker(tmp_path))
+    with _readers_front(tmp_path, pki) as front:
+        v = reader_vars(tmp_path, front)
+        r = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        gid = next(i for i, g in front.groups.items() if g["group_name"] == GROUP)
+        # ONE permission bit, alerts_read (0x4): not standard_user, no write, no administrator
+        assert front.groups[gid]["group_permissions"] == 4 == FIXED[P + "reader_permissions"]
+        # read-only access (CaseAccessLevel.read_only, 0x2) to every case, now and as they are created
+        assert front.case_access == [
+            (gid, {"access_level": 2, "auto_follow_cases": True, "cases_list": []})
+        ]
+        u = front.users[READER]
+        assert u["svc"] is True and u["active"] is True and u["groups"] == [gid]
+        added = [json.loads(b) for p, b in front.posts if p == "/manage/users/add"]
+        assert (
+            len(added) == 1 and "user_password" not in added[0] and "user_isadmin" not in added[0]
+        )
+        # the key: the same UPDATE as the administrator's, on psql's standard input only
+        sql = (tmp_path / "psql.stdin.log").read_text()
+        assert f"SET api_key = '{READER_KEY}'" in sql and f"WHERE \"user\" = '{READER}'" in sql
+        assert "IS DISTINCT FROM" in sql
+        # its key answers, and its write is refused
+        assert ("/api/versions", f"Bearer {READER_KEY}") in front.requests
+        assert ("/alerts/add", "{}") in [(p, b) for p, b in front.posts if p == "/alerts/add"]
+        for out in (
+            r.stdout,
+            r.stderr,
+            " ".join(_calls(tmp_path)),
+            (tmp_path / "curl.log").read_text(),
+        ):
+            assert READER_KEY not in out
+        # a second run changes nothing in the product (the case access is re-applied, quietly)
+        before = [
+            p
+            for p, _ in front.posts
+            if p.startswith("/manage/users/") or p.startswith("/manage/groups/add")
+        ]
+        again = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+        assert [
+            p
+            for p, _ in front.posts
+            if p.startswith("/manage/users/") or p.startswith("/manage/groups/add")
+        ] == before
+        assert len(front.case_access) == 2
+
+
+def test_main_puts_a_widened_group_and_a_reader_in_another_group_back(tmp_path, pki):
+    env = _env(pki, **READER_ENV, **_docker(tmp_path))
+    groups = {1: ADMINS, 7: {"group_name": GROUP, "group_permissions": 4 | 8 | 1}}
+    users = {READER: {"id": 3, "svc": True, "active": True, "groups": [1, 7]}}
+    with _readers_front(tmp_path, pki, groups=groups, users=users) as front:
+        r = run_role(tmp_path, ROLE, "main", reader_vars(tmp_path, front), env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert front.groups[7]["group_permissions"] == 4
+        assert front.users[READER]["groups"] == [7]  # no longer an administrator
+        assert not [p for p, _ in front.posts if p in ("/manage/users/add", "/manage/groups/add")]
+
+
+@pytest.mark.parametrize("user", [{"svc": False, "active": True}, {"svc": True, "active": False}])
+def test_main_refuses_a_login_that_is_a_person_or_switched_off(tmp_path, pki, user):
+    env = _env(pki, **READER_ENV, **_docker(tmp_path))
+    users = {READER: {"id": 3, "groups": [1], **user}}
+    with _readers_front(tmp_path, pki, users=users) as front:
+        r = run_role(tmp_path, ROLE, "main", reader_vars(tmp_path, front), env=env)
+        assert r.returncode != 0
+        assert "not an active key-only" in r.stdout + r.stderr
+        assert front.users[READER]["groups"] == [1]  # untouched
+        assert READER_KEY not in r.stdout + r.stderr
+
+
+def test_main_stops_when_the_readers_write_is_not_refused(tmp_path, pki):
+    env = _env(pki, **READER_ENV, **_docker(tmp_path))
+    with _readers_front(tmp_path, pki, reader_writes=True) as front:
+        r = run_role(tmp_path, ROLE, "main", reader_vars(tmp_path, front), env=env)
+        assert r.returncode != 0
+        assert "not 403" in r.stdout + r.stderr
+
+
+def test_readers_in_check_mode_report_the_changes_and_write_nothing(tmp_path, pki):
+    env = _env(pki, **READER_ENV, **_docker(tmp_path))
+    _installed_ca(tmp_path, pki["ca"])
+    with _readers_front(tmp_path, pki) as front:
+        v = reader_vars(tmp_path, front)
+        r = run_role(tmp_path, ROLE, "readers", v, env=env, check=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert front.posts == [] and front.users == {} and list(front.groups) == [1]
+        assert f"create the group {GROUP}" in r.stdout and f"create the reader {READER}" in r.stdout
+        # the key is only SELECTed in check mode: nothing is updated
+        sql = (tmp_path / "psql.stdin.log").read_text()
+        assert sql.startswith("SELECT 1") and "UPDATE" not in sql
+        assert READER_KEY in sql and READER_KEY not in r.stdout + r.stderr
+
+
+def test_health_checks_each_reader_key_and_its_refused_write(tmp_path, pki):
+    env = _env(pki, **READER_ENV, **_docker(tmp_path))
+    with _readers_front(tmp_path, pki) as front:
+        v = reader_vars(tmp_path, front)
+        assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+        ok = run_role(tmp_path, ROLE, "health", v, env=env)
+        assert ok.returncode == 0, ok.stdout + ok.stderr
+        assert READER_KEY not in ok.stdout + ok.stderr + (tmp_path / "curl.log").read_text()
+        front.reader_writes = True  # the account was widened
+        bad = run_role(tmp_path, ROLE, "health", v, env=env)
+        assert bad.returncode != 0 and "not 403" in bad.stdout + bad.stderr
+        front.reader_keys.clear()  # the key is not the product's
+        gone = run_role(tmp_path, ROLE, "health", v, env=env)
+        assert gone.returncode != 0 and "answered status 401" in gone.stdout + gone.stderr
+
+
+@pytest.mark.parametrize(
+    "readers, env",
+    [
+        ([{"name": "Agent", "key_ref": READER_REF}], {}),
+        ([{"name": "administrator", "key_ref": READER_REF}], {}),
+        ([{"name": READER, "key_ref": ref("api-key")}], {}),
+        ([{"name": READER, "key_ref": READER_REF}, {"name": READER, "key_ref": ref("reader-b")}], {}),
+        ([{"name": READER, "key_ref": READER_REF}, {"name": "b", "key_ref": READER_REF}], {}),
+        ([{"name": READER, "key_ref": READER_REF}], {env_for(READER_REF): "short"}),
+        ([{"name": READER, "key_ref": READER_REF}], {env_for(READER_REF): ACCESS}),
+    ],
+)  # fmt: skip
+def test_main_refuses_bad_readers(tmp_path, readers, env):
+    v = pv(tmp_path, readers=readers)
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "main",
+        v,
+        env={**SECRETS, **READER_ENV, **env, env_for(ref("reader-b")): "z" * 40},
+    )
+    assert r.returncode != 0
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+def test_main_refuses_a_reader_with_no_key_naming_the_reference(tmp_path):
+    v = pv(tmp_path, readers=[{"name": READER, "key_ref": READER_REF}])
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode != 0 and READER_REF in r.stdout + r.stderr
+    assert not (tmp_path / "app").exists()

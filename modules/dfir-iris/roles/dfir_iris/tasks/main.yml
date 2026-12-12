@@ -21,7 +21,8 @@
 # The passwords and keys reach only the env_files (0600). The product creates the first
 # administrator (login and password) when it meets an EMPTY database and ignores the password
 # afterwards, so rotating it is done in the product, not here (README). The API key does not reach a
-# container at all: it is set in the database once the app is up (reconcile.yml). A reference with
+# container at all: it is set in the database once the app is up (reconcile.yml); so is each read-only
+# account's (readers.yml). A reference with
 # no value stops the run in credentials.yml, naming it, before any file is written.
 # The product writes the first administrator's password into the app's log when it creates the
 # account, so until the real one is set (password.yml) the app is given a throwaway one derived from
@@ -105,3 +106,7 @@
 - name: Wire the product's enrichment module to the threat-intel platform
   ansible.builtin.include_tasks: enrichment.yml
   when: dfir_iris_start | bool and dfir_iris_intel_enabled | bool and not ansible_check_mode
+
+- name: Set up the read-only accounts (dfir_iris_readers)
+  ansible.builtin.include_tasks: readers.yml
+  when: dfir_iris_start | bool and dfir_iris_readers | length > 0

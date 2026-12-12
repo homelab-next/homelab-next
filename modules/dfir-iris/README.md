@@ -178,6 +178,50 @@ forward and answered healthy. To do it for real:
 
 The restore drops and recreates every object in `iris_db`; it is not additive.
 
+## Read-only accounts for consumers that only read (optional)
+
+A consumer that only reads (an agent's case-reading server, a dashboard) should not hold the
+administrator's key. `dfir_iris_readers` is a list of `{name, key_ref}` (default empty). For each entry,
+`main` (and `restore`, which runs it again over the restored database) does, through the product's own
+administration API with the administrator's key and then the database for the key:
+
+1. creates the account `name` when it is missing: a **key-only (service) account**, with no password
+   stored, so only its key opens it. A login the product already holds that is not an active service
+   account is **refused**, not taken over;
+2. ensures the group `hnx-readers` exists with **one permission bit, `alerts_read`** (the product's
+   `0x4`), and puts it back to that when a site widened it;
+3. makes that group the account's **only** group (it is in no administrators' group, whatever it was in
+   before);
+4. gives the group **read-only access (`0x2`) to every case**;
+5. sets the account's `user.api_key` to the secret's value with the same single `UPDATE` as the
+   administrator's (`psql` in the database's container, the statement on its standard input, `no_log`,
+   changing the row only when it differs).
+
+**Why that one bit.** `standard_user` (`0x1`) is what the product asks for to create, close, reopen and
+delete a case, so a reader has it not; the alert-write, alert-delete, customer-write, template-write,
+dashboard-write and administrator bits are all absent. What a reader can do is what its two grants say:
+list and read alerts, and read a case's indicators, assets, timeline and notes (the cases it can see, by
+the read-only access of 4). Cases are listed to it by that access too.
+
+**New cases.** The product can follow new cases: the case-access call is made with `auto_follow_cases`,
+so a case created later is visible to the group at the same level, and the call also gives it every case
+that exists now. Because that grant is a call and not a stored setting the role can read back, **the role
+re-applies it on every run** (quietly, not counted as a change); a case created in the window between two
+runs is covered by the auto-follow, and any case that somehow is not is covered at the next run.
+
+**Check mode** reads only (the lookups and a `SELECT` of the key's condition) and reports the group, the
+account, the membership and the key it would change; nothing is written.
+
+**Health** asserts, per reader, that its key answers `/api/versions` with 200 and that a write made with
+it is **refused**: `POST /alerts/add` with an empty object, which the product refuses on the permission
+(403) before it reads the body, so nothing is ever created. Only 403 passes (a 400 would mean the account
+may write).
+
+Each reader's key is an extra secret of the site's choosing (`key_ref`): 32 to 128 of
+`A-Z a-z 0-9 . _ ~ -`, different from this module's nine and from every other reader's, granted to its
+one consumer by name. The module's manifest lists only the nine (and the enrichment key) because the
+readers are the site's; an unset or malformed one stops the run, naming it, before anything is written.
+
 ## Enrichment from the threat-intel platform (optional)
 
 The image bundles the product's MISP module (`iris-misp-module`). With `dfir_iris_intel_enabled: true`

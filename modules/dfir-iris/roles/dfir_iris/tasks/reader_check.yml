@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# One read-only account (dfir_iris_reader: {name, key_ref}), with ITS key: a read answers (the
+# version call, which any account may make) and a write is refused. The write is POST /alerts/add with
+# an empty object: the product checks the alerts-write permission BEFORE it reads the body, so an
+# account without it gets 403, and one that has it would get 400 (the empty alert is rejected) and
+# still create nothing. Only a 403 passes. The key reaches curl on its standard input.
+- name: Ask the API for its version with the reader's key
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /api/versions
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_key_ref: "{{ dfir_iris_reader.key_ref }}"
+
+- name: The reader's key is accepted
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '200'
+    fail_msg: >-
+      case-management: the key of the reader {{ dfir_iris_reader.name }} ({{ dfir_iris_reader.key_ref }})
+      answered status {{ dfir_iris_probe_code }} (curl exit {{ dfir_iris_probe_curl_rc }}); run main to set it
+
+- name: Try a write with the reader's key
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /alerts/add
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_key_ref: "{{ dfir_iris_reader.key_ref }}"
+    dfir_iris_probe_json: "{}"
+
+- name: The reader's write is refused
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '403'
+    fail_msg: >-
+      case-management: the reader {{ dfir_iris_reader.name }}'s write probe (an empty alert) answered status
+      {{ dfir_iris_probe_code }}, not 403: it may write; check the group {{ dfir_iris_reader_group }}

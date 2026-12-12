@@ -17,7 +17,7 @@ from forge_front import LOOPBACK
 
 class Front:
     def __init__(self, chain: str, key: str, workdir: Path, *, api_key: str, version: str,
-                 open_api=False, refuse_key=False, ping_status=200, module_listed=True, settings=(), human_name=""):  # fmt: skip
+                 open_api=False, refuse_key=False, ping_status=200, module_listed=True, settings=(), human_name="", reader_keys=None, reader_writes=False, users=None, groups=None):  # fmt: skip
         outer = self
         self.api_key, self.version = api_key, version
         self.open_api, self.refuse_key, self.ping_status = open_api, refuse_key, ping_status
@@ -31,6 +31,14 @@ class Front:
         self.module_id = 7
         self.module_active = False
         self.settings: dict = {}
+        # the administration model the read-only accounts need: groups by id, users by login
+        # ({id, svc, active, groups}), the keys that belong to a reader (key -> login), and the
+        # case-access calls seen
+        self.groups: dict[int, dict] = dict(groups or {})
+        self.users: dict[str, dict] = dict(users or {})
+        self.reader_keys = dict(reader_keys or {})
+        self.reader_writes = reader_writes
+        self.case_access: list[tuple[int, dict]] = []
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -49,11 +57,21 @@ class Front:
                 if self.path == "/login":
                     return self._send(200, {})
                 keyed = auth == f"Bearer {outer.api_key}" and not outer.refuse_key
+                reader = outer.reader_keys.get((auth or "").removeprefix("Bearer "))
+                if reader and not outer.open_api:
+                    if self.path == "/api/versions":
+                        return self._send(
+                            200, {"status": "success", "data": {"iris_current": outer.version}}
+                        )
+                    return self._send(403, {"status": "error", "message": "Permission denied"})
                 if not (keyed or outer.open_api):
                     return self._send(401, {"status": "error"})
+                admin = outer.admin_get(self.path)
+                if admin is not None:
+                    return self._send(*admin)
                 if self.path == "/manage/modules/list":
                     return self._send(200, {"status": "success", "data": outer.module_list()})
-                if self.path.startswith("/manage/users/lookup/login/"):
+                if self.path == "/manage/users/lookup/login/administrator":
                     return self._send(200, {"status": "success", "data": {"user_id": 1}})
                 if self.path == "/api/ping":
                     return self._send(outer.ping_status, {"status": "success", "message": "pong"})
@@ -66,9 +84,18 @@ class Front:
             auth = handler.headers.get("Authorization")
             body = handler.rfile.read(int(handler.headers.get("Content-Length", 0))).decode()
             outer.requests.append((handler.path, auth))
+            reader = outer.reader_keys.get((auth or "").removeprefix("Bearer "))
+            if reader:
+                outer.posts.append((handler.path, body))
+                if outer.reader_writes and handler.path == "/alerts/add":
+                    return handler._send(400, {"status": "error", "message": "Data error"})
+                return handler._send(403, {"status": "error", "message": "Permission denied"})
             if auth != f"Bearer {outer.api_key}":
                 return handler._send(401, {"status": "error"})
             outer.posts.append((handler.path, body))
+            admin = outer.admin_post(handler.path, body)
+            if admin is not None:
+                return handler._send(*admin)
             if handler.path == "/manage/modules/add":
                 outer.module_listed = True
             elif handler.path.startswith("/manage/modules/set-parameter/"):
@@ -91,6 +118,69 @@ class Front:
         ctx.load_cert_chain(str(workdir / "front-chain.pem"), str(workdir / "front.key"))
         self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
         self.port = self.httpd.server_address[1]
+
+    def _ok(self, data):
+        return 200, {"status": "success", "data": data}
+
+    def admin_get(self, path: str):
+        """The product's read calls the readers' reconcile makes; None for any other path."""
+        if path == "/manage/groups/list":
+            return self._ok([{"group_id": i, **g} for i, g in self.groups.items()])
+        if path.startswith("/manage/users/lookup/login/"):
+            login = path.rsplit("/", 1)[1]
+            if login == "administrator":
+                return None  # the one the password step looks up
+            u = self.users.get(login)
+            return (
+                self._ok({"user_id": u["id"]})
+                if u
+                else (400, {"status": "error", "message": "Invalid login"})
+            )
+        if path.startswith("/manage/users/") and path.rsplit("/", 1)[1].isdigit():
+            for login, u in self.users.items():
+                if u["id"] == int(path.rsplit("/", 1)[1]):
+                    groups = [
+                        {"group_id": g, "group_name": self.groups[g]["group_name"]}
+                        for g in u["groups"]
+                    ]
+                    return self._ok({"user_id": u["id"], "user_login": login, "user_is_service_account": u["svc"],
+                                     "user_active": u["active"], "user_groups": groups})  # fmt: skip
+        return None
+
+    def admin_post(self, path: str, body: str):
+        """The product's write calls the readers' reconcile makes; None for any other path."""
+        data = json.loads(body) if body else {}
+        if path == "/manage/groups/add":
+            gid = max([*self.groups, 4]) + 1
+            self.groups[gid] = {
+                "group_name": data["group_name"],
+                "group_permissions": data["group_permissions"],
+            }
+            return self._ok({"group_id": gid})
+        if path.startswith("/manage/groups/update/"):
+            self.groups[int(path.rsplit("/", 1)[1])]["group_permissions"] = data[
+                "group_permissions"
+            ]
+            return self._ok({})
+        if path.startswith("/manage/groups/") and path.endswith("/cases-access/update"):
+            self.case_access.append((int(path.split("/")[3]), data))
+            return self._ok({})
+        if path == "/manage/users/add":
+            uid = max([u["id"] for u in self.users.values()] + [1]) + 1
+            self.users[data["user_login"]] = {
+                "id": uid,
+                "svc": data["user_is_service_account"],
+                "active": True,
+                "groups": [],
+            }
+            return self._ok({"user_id": uid})
+        if path.startswith("/manage/users/") and path.endswith("/groups/update"):
+            uid = int(path.split("/")[3])
+            for u in self.users.values():
+                if u["id"] == uid:
+                    u["groups"] = list(data["groups_membership"])
+            return self._ok({})
+        return None
 
     def configured(self) -> bool:
         return all(n in self.settings for n in self.mandatory)

@@ -72,3 +72,28 @@
       (dfir_iris_intel_ca_ref)
   when: dfir_iris_intel_enabled | bool
   tags: [health, backup, restore, export, upgrade]
+
+# The read-only accounts (off by default): a list of {name, key_ref}; a login that is neither the
+# administrator's nor repeated, and a secret reference that is none of this module's own, none of the
+# intel wiring's and none of another reader's. Their keys' form is checked in credentials.yml.
+- name: Validate the read-only accounts
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_readers is sequence and dfir_iris_readers is not string and dfir_iris_readers is not mapping
+      - dfir_iris_readers | map(attribute='name') | reject('match', dfir_iris_username_pattern) | list | length == 0
+      - dfir_iris_readers | map(attribute='name') | unique | list | length == dfir_iris_readers | length
+      - dfir_iris_admin_user not in (dfir_iris_readers | map(attribute='name') | list)
+      - dfir_iris_readers | map(attribute='key_ref') | reject('match', dfir_iris_ref_pattern) | list | length == 0
+      - dfir_iris_readers | map(attribute='key_ref') | unique | list | length == dfir_iris_readers | length
+      - >-
+        [dfir_iris_admin_login_ref, dfir_iris_access_ref, dfir_iris_db_login_ref,
+         dfir_iris_db_admin_login_ref, dfir_iris_session_key_ref, dfir_iris_salt_ref,
+         dfir_iris_tls_cert_ref, dfir_iris_tls_key_ref, dfir_iris_ca_ref, dfir_iris_intel_key_ref]
+        | intersect(dfir_iris_readers | map(attribute='key_ref') | list) | length == 0
+    fail_msg: >-
+      case-management: dfir_iris_readers is a list of {name, key_ref}: each name a login (a lowercase
+      letter first, then lowercase letters, digits, dot, underscore or hyphen, at most 63) that is not
+      the administrator's and not repeated, each key_ref a secret: reference that is not repeated and
+      is none of this module's own
+  when: dfir_iris_readers | length > 0
+  tags: [health, backup, restore, export, upgrade]
