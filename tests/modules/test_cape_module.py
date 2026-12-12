@@ -1,0 +1,385 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The contained sample-analysis feature module, ``modules/cape`` (its README).
+
+* The manifest: a feature (no product, no slot), one isolated host role of 16 vCPU / 64 GB / 500 GB,
+  install-time internet egress declared optional and bounded, one dataset exported before a removal,
+  no registry row, no public route; the secrets are ``secret:`` references of its own namespace.
+* The defaults hold no lab value: no address, no hostname, the commit pinned, the web UI on the
+  guest's own address, the analysis network with no route out.
+* The nested-virtualization pre-check refuses without a /dev/kvm (and without the CPU flag) using
+  fakes, and passes with them; it never touches a hypervisor.
+* The rendered network has no ``<forward>`` unless the site chose nat; the rendered configuration
+  binds to the guest address; the analysis guest uses the site's image.
+* A fictional overlay that places it on an isolated guest checks clean and renders ``modules.yml``
+  and ``checks/cape.yml``; a guest that is not isolated is refused.
+* role_lint passes the role and the lifecycle playbooks.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from homelabnext.modules import cli as mcli
+from homelabnext.modules import loader as ld
+from tests.roles.rolerun import run_role
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+MODULE = ROOT / "modules" / "cape"
+ROLE = MODULE / "roles" / "cape"
+GUEST = ld.load_yaml(ROOT / "examples" / "services.yml")["hosts"]["dns-core"]["address"]
+SLOTS = ld.load_yaml(ROOT / "examples" / "modules" / "slots.yml")["slots"]
+REQUIRED = sorted(s for s, d in SLOTS.items() if d.get("required_in_core"))
+MANIFEST = ld.load_yaml(MODULE / "module.yml")
+DEFAULTS = ld.load_yaml(ROLE / "defaults" / "main.yml")
+SPEC = yaml.safe_load((ROLE / "meta" / "argument_specs.yml").read_text())["argument_specs"]
+GW = ".".join(["198", "51", "100", "1"])  # a documentation-range address
+PIN = "c99e12b0e9ceaf7297bf1038c310b410bc2ffad6"
+
+
+def test_the_manifest_is_a_feature_on_one_isolated_role_with_bounded_install_egress():
+    m = MANIFEST
+    assert m["kind"] == "feature" and m["id"] == "cape"
+    assert not {"product", "licence", "credentials", "provides", "bundle"} & set(m)
+    assert m["identifiers"] == [{"kind": "secret-name", "name": "cape", "on_remove": "keep"}]
+    assert [r["cap"] for r in m["requires"]["capabilities"]] == ["cap:secrets"]
+    hosts = m["requires"]["hosts"]
+    assert [h["role"] for h in hosts] == ["server"]
+    assert hosts[0]["kind"] == "vm" and hosts[0]["exposure"] == "isolated"
+    assert hosts[0]["footprint"] == {"cpu": 16, "memory_mb": 65536, "disk_gb": 500}
+    assert hosts[0]["roles"] == ["role:cape"]
+    assert "nested virtualization" in hosts[0]["purpose"]
+    egress = m["egress"]
+    assert len(egress) == 1 and egress[0]["host"] == "server"
+    assert egress[0]["to"] == ["internet"] and egress[0]["optional"] is True
+    assert "install" in egress[0]["purpose"] and "none" in egress[0]["purpose"]
+    assert [d["id"] for d in m["data"]] == ["results"]
+    assert m["lifecycle"]["remove"]["export_first"] is True
+    assert "services" not in m["contributes"] and not (MODULE / "registry").exists()
+    assert not (MODULE / "conformance").exists()
+    assert sorted(p.name for p in (MODULE / "roles").iterdir()) == ["cape"]
+    assert not any(p.is_symlink() for p in MODULE.rglob("*"))
+
+
+def test_the_config_keys_match_the_role_defaults():
+    cfg = MANIFEST["config"]
+    assert cfg["cape_source_ref"]["default"] == PIN == DEFAULTS["cape_source_ref"]
+    assert cfg["cape_admin_login_ref"]["default"] == DEFAULTS["cape_admin_login_ref"]
+    assert cfg["cape_db_login_ref"]["default"] == DEFAULTS["cape_db_login_ref"]
+    assert cfg["cape_admin_login_ref"]["type"] == cfg["cape_db_login_ref"]["type"] == "secret"
+    assert cfg["cape_analysis_egress"]["default"] == "none" == DEFAULTS["cape_analysis_egress"]
+    for key in ("cape_analysis_disk_path", "cape_analysis_gateway", "cape_analysis_guest_ip"):
+        assert cfg[key]["overlay"] == "required" and key not in DEFAULTS
+        assert SPEC["main"]["options"][key]["required"] is True
+
+
+def test_every_secret_default_is_a_reference_and_none_is_a_value():
+    refs = {k: v for k, v in DEFAULTS.items() if k.endswith("_login_ref")}
+    assert len(refs) == 3
+    assert all(re.fullmatch("secret" + r":cape/[a-z-]+", v) for v in refs.values())
+    secretish = [k for k in DEFAULTS if re.search(r"pass|token|key|salt", k) and k not in refs]
+    assert secretish == [], secretish
+
+
+def test_the_defaults_hold_no_address_and_no_lab_name_and_contain_the_analysis_network():
+    text = (ROLE / "defaults" / "main.yml").read_text()
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    for ip in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", code):
+        assert ip == "0.0.0.0", ip
+    assert not re.search(r"\.(casa|local|lan)\b", code)
+    assert DEFAULTS["cape_bind"] == "{{ ansible_host }}"
+    assert DEFAULTS["cape_analysis_egress"] == "none"
+    assert DEFAULTS["cape_analysis_create_snapshot"] is True
+    assert SPEC["main"]["options"]["cape_logical_id"]["required"] is True
+    assert SPEC["main"]["options"]["cape_analysis_egress"]["choices"] == ["none", "nat"]
+    for hook in ("main", "health", "readiness", "backup", "restore", "upgrade", "export"):
+        assert hook in SPEC
+    assert SPEC["upgrade"]["options"]["cape_target_ref"]["required"] is True
+
+
+def test_the_commit_pin_is_forty_hex_and_the_checkout_is_verified_against_it():
+    assert re.fullmatch("[0-9a-f]{40}", DEFAULTS["cape_source_ref"])
+    install = (ROLE / "tasks" / "install.yml").read_text()
+    assert "rev-parse" in install and "cape_head.stdout | trim == cape_source_ref" in install
+    assert DEFAULTS["cape_source_repository"] == "https://github.com/kevoreilly/CAPEv2.git"
+
+
+def test_upstreams_installers_run_with_the_database_password_only_in_a_removed_file():
+    install = (ROLE / "tasks" / "install.yml").read_text()
+    assert "installer/kvm-qemu.sh" in install and "installer/cape2.sh" in install
+    assert "cape-config.j2" in install and "state: absent" in install
+    assert (ROLE / "templates" / "cape-config.j2").read_text().count("hnx_secret") == 1
+
+
+def _text(rel: str) -> str:
+    return (ROLE / rel).read_text()
+
+
+def test_the_web_ui_and_api_bind_to_the_guest_address_only():
+    env = _text("templates/cape-web.env.j2")
+    assert "GRANIAN_HOST={{ cape_bind }}" in env and "0.0.0.0" not in env
+    validate = _text("tasks/validate.yml")
+    assert "cape_bind != '0.0.0.0'" in validate
+    assert "http://{{ cape_bind }}:{{ cape_web_port }}" in _text("templates/api.conf.j2")
+    web = _text("templates/web.conf.j2")
+    assert "anon_viewable = no" in web and "[registration]\nenabled = no" in web
+
+
+def test_the_rendered_analysis_network_has_no_route_out_unless_the_site_chose_nat():
+    jinja2 = pytest.importorskip("jinja2")
+    tpl = jinja2.Template(_text("templates/libvirt-network.xml.j2"))
+    base = {
+        "cape_analysis_network_name": "n",
+        "cape_analysis_bridge": "virbr1",
+        "cape_analysis_gateway": GW,
+        "cape_analysis_prefix": 24,
+    }
+    none = tpl.render(cape_analysis_egress="none", **base)
+    assert "<forward" not in none and f"address='{GW}' prefix='24'" in none
+    assert "<dhcp" not in none
+    assert "<forward mode='nat'/>" in tpl.render(cape_analysis_egress="nat", **base)
+    assert "net-dumpxml" in _text("tasks/network_reach.yml")
+    routing = _text("templates/routing.conf.j2")
+    assert "route = none" in routing and "internet = none" in routing
+
+
+def test_the_rendered_guest_uses_the_sites_image_in_place_on_the_analysis_network():
+    jinja2 = pytest.importorskip("jinja2")
+    xml = jinja2.Template(_text("templates/libvirt-domain.xml.j2")).render(
+        cape_analysis_domain="g", cape_analysis_memory_mb=4096, cape_analysis_vcpus=2,
+        cape_analysis_disk_path="/srv/images/analysis.qcow2", cape_analysis_disk_bus="sata",
+        cape_analysis_network_name="n", cape_analysis_nic_model="e1000",
+    )  # fmt: skip
+    assert "<source file='/srv/images/analysis.qcow2'/>" in xml
+    assert xml.count("<interface") == 1 and "<source network='n'/>" in xml
+    assert "listen='localhost'" in xml  # the console is on the loopback of the guest only
+    text = "\n".join(p.read_text() for p in ROLE.rglob("*.yml"))
+    assert not re.search(r"(get_url|\bcurl\b.*\.(qcow2|iso|vhd))", text)  # never downloads an OS
+
+
+# ----------------------------------------------------------------------------- nested virtualization
+
+
+def _kvm_vars(tmp: Path, device: bool, flags: str | None) -> dict:
+    dev = tmp / "kvm"
+    if device:
+        dev.write_text("")
+    info = tmp / "cpuinfo"
+    info.write_text(f"processor\t: 0\nflags\t\t: {flags}\n" if flags is not None else "")
+    return {"cape_kvm_device": str(dev), "cape_cpuinfo_path": str(info)}
+
+
+def _kvm(tmp_path, **kw):
+    work = tmp_path / "run"
+    work.mkdir()
+    return run_role(work, str(ROLE), "kvm_check", _kvm_vars(tmp_path, **kw))
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_kvm_precheck_refuses_without_the_device_and_says_who_to_ask(tmp_path):
+    out = _kvm(tmp_path, device=False, flags="fpu vmx sse")
+    text = out.stdout + out.stderr
+    assert out.returncode != 0
+    assert "cannot run a KVM analysis guest" in text and "ADR-0012" in text
+    assert "ask the host's owner" in text.replace("\n", " ")
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_kvm_precheck_refuses_without_the_cpu_flag(tmp_path):
+    out = _kvm(tmp_path, device=True, flags="fpu sse avx")
+    assert out.returncode != 0
+    assert "cannot run a KVM analysis guest" in out.stdout + out.stderr
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("flag", ["vmx", "svm"])
+def test_the_kvm_precheck_passes_with_the_device_and_either_flag(tmp_path, flag):
+    out = _kvm(tmp_path, device=True, flags=f"fpu {flag} sse")
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_the_precheck_only_reads_and_the_role_touches_no_hypervisor_setting():
+    check = _text("tasks/kvm_check.yml")
+    assert "ansible.builtin.stat" in check and "ansible.builtin.slurp" in check
+    assert "modprobe" not in check and "kvm_intel" not in check.replace("(vmx|svm)", "")
+    text = "\n".join(p.read_text() for p in (ROLE / "tasks").glob("*.yml"))
+    assert not re.search(r"\b(qm|pct|pvesh|modprobe)\b", text)
+    # readiness and main both run it before anything is installed
+    assert "kvm_check.yml" in _text("tasks/readiness.yml")
+    main = _text("tasks/main.yml")
+    assert main.index("kvm_check.yml") < main.index("install.yml")
+
+
+# ----------------------------------------------------------------------------- the AssemblyLine interface
+
+
+def test_the_api_is_open_to_the_listed_clients_only_and_to_the_guest_by_default():
+    assert DEFAULTS["cape_api_allowed_sources"] == []
+    opt = SPEC["main"]["options"]["cape_api_allowed_sources"]
+    assert opt["type"] == "list" and opt["elements"] == "str" and opt["default"] == []
+    jinja2 = pytest.importorskip("jinja2")
+    tpl = jinja2.Template(_text("templates/cape-api-filter.nft.j2"))
+    base = {"cape_web_port": 8000, "cape_bind": GW}
+    alone = tpl.render(cape_api_allowed_sources=[], **base)
+    assert f"ip saddr != {{ {GW} }} drop" in alone and "tcp dport 8000" in alone
+    other = ".".join(["198", "51", "100", "7"])
+    both = tpl.render(cape_api_allowed_sources=[other], **base)
+    assert f"{GW}, {other}" in both
+    assert "cape_api_allowed_sources | reject('match', cape_ipv4_pattern)" in _text(
+        "tasks/validate.yml"
+    )
+    assert "cape-api-filter" in _text("tasks/health.yml")
+    assert _text("tasks/services.yml").index("cape-api-filter") < _text("tasks/services.yml").index(
+        "Enable the sandbox"
+    )
+
+
+def test_the_api_client_token_comes_from_the_secret_store_and_is_never_printed():
+    assert DEFAULTS["cape_api_client_login_ref"] == "secret:cape/api-token"
+    assert MANIFEST["config"]["cape_api_client_login_ref"]["type"] == "secret"
+    assert "token_auth_enabled = yes" in _text("templates/api.conf.j2")
+    web = _text("tasks/web.yml")
+    block = web[web.index("REST API client's token") : web.index("API access filter")]
+    assert "hnx_secret" in block and "no_log: true" in block
+    assert "AssemblyLine" in MANIFEST["description"] and "alone" in MANIFEST["description"]
+    readme = (MODULE / "README.md").read_text()
+    assert "## Used by AssemblyLine" in readme and "/apiv2/tasks/create/file/" in readme
+    assert "Authorization: Token" in readme
+    assert not any("assemblyline" in str(r) for r in MANIFEST["requires"].get("capabilities", []))
+
+
+# ----------------------------------------------------------------------------- overlay
+
+
+def _dump(doc) -> str:
+    class NoAliases(yaml.SafeDumper):
+        def ignore_aliases(self, data):
+            return True
+
+    return yaml.dump(doc, Dumper=NoAliases, sort_keys=False)
+
+
+def _args(ov: Path) -> list[str]:
+    return [
+        "--root", str(ROOT), "--overlay", str(ov),
+        "--keyring", str(ROOT / "examples" / "keyring" / "keyring.json"),
+        "--mcp-catalog", str(ROOT / "examples" / "mcp"),
+    ]  # fmt: skip
+
+
+def overlay(tmp: Path, isolated: bool = True, grant: bool = True) -> Path:
+    lab = tmp / "lab"
+    (lab / "guests").mkdir(parents=True)
+    reg = ld.load_yaml(ROOT / "examples" / "services.yml")
+    reg["hosts"]["range-1"] = {"address": GUEST, "zone": "mgmt", "role": "range"}
+    hosts = {"agent-runtime": "runtime-core", "backup": "secrets-core", "broker": "idp-core",
+             "edge": "edge-core", "records": "lake-core"}  # fmt: skip
+    for i, (slot, host) in enumerate(sorted(hosts.items())):
+        reg["services"][f"{slot}-incumbent"] = {
+            "capability": slot, "impl": "example", "host": host, "protocol": "tcp",
+            "port": 7001 + i, "health": {"kind": "none"}, "owner": "platform-team",
+            "version": "1.0", "tls": "none",
+        }  # fmt: skip
+    (lab / "services.yml").write_text(_dump(reg))
+    shutil.copy(FIXTURES / "guests" / "_baselines.yml", lab / "guests" / "_baselines.yml")
+    (lab / "guests" / "range-1.yml").write_text(
+        "# SPDX-License-Identifier: Apache-2.0\n"
+        "id: guest:range-1\nkind: vm\nprovisioning: terraform\nstatus: planned\n"
+        "placement: {node: hv-01, vmid: 243, vmid_scheme: freeform}\n"
+        "resources:\n  cpu: {cores: 16}\n  memory: {size_mb: 65536}\n"
+        "  disks: [{name: rootfs, size_gb: 500, pool: fast}]\n"
+        "image: {logical: debian-13-cloudinit, kind: template-clone, os_type: linux-6}\n"
+        "cloudinit: {user: ansible, ssh_authorized_keys: [operator]}\n"
+        f"network: {{zone: mgmt, ip: {GUEST}}}\n"
+        "capability: cap:cti-pipeline\nbackup: {policy: none}\n"
+        "owners: {primary: platform-team}\nbaseline: {names: [base]}\n"
+    )
+    rows = {n: r["capability"] for n, r in reg["services"].items()}
+    incumbents = {
+        slot: {"service": next(n for n, c in rows.items() if c == slot), "why": "fictional"}
+        for slot in REQUIRED
+    }
+    host = {"guest": "guest:range-1"}
+    if isolated:
+        host["isolated"] = True
+    sel = {
+        "profile": "intel-pilot",
+        "hosts": {"range": host},
+        "slots": {},
+        "features": {"cape": {"placement": {"server": "range"}}},
+        "incumbents": incumbents,
+    }
+    if grant:
+        sel["grants"] = {"egress": {"cape": {"server": ["internet"]}}}
+    (lab / "modules.yml").write_text(_dump(sel))
+    return tmp
+
+
+def test_an_overlay_placing_it_on_an_isolated_guest_checks_clean_and_renders_its_checks(
+    tmp_path, capsys
+):
+    ov = overlay(tmp_path / "ov", grant=False)  # the install-time egress is optional: no grant owed
+    code = mcli.main(["check", *_args(ov)])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    dest = tmp_path / "out"
+    code = mcli.main(["render", *_args(ov), "--out", str(dest)])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    plays = [
+        p
+        for p in yaml.safe_load((dest / "modules.yml").read_text())
+        if p["hosts"] == "mod_cape_server"
+    ]
+    assert len(plays) == 1 and plays[0]["become"] is True
+    assert plays[0]["roles"][0]["role"].endswith("modules/cape/roles/cape")
+    assert plays[0]["vars"]["hnx_module_slice"] == "hnx-cape-server.slice"
+    checks = yaml.safe_load((dest / "checks" / "cape.yml").read_text())
+    hooks = [
+        t["name"].split(":")[0]
+        for p in checks
+        if p["hosts"] == "mod_cape_server"
+        for t in p["tasks"]
+    ]
+    assert hooks == ["readiness", "health"]
+
+
+def test_a_guest_that_is_not_isolated_is_refused(tmp_path, capsys):
+    ov = overlay(tmp_path / "ov", isolated=False, grant=False)
+    code = mcli.main(["check", *_args(ov)])
+    out = capsys.readouterr().out
+    assert code != 0
+    assert "cape/server" in out and "isolated" in out, out
+    code = mcli.main(["render", *_args(ov), "--out", str(tmp_path / "out")])
+    assert code != 0, capsys.readouterr().out
+
+
+def test_a_grant_of_the_internet_to_the_role_is_listed_not_implied(tmp_path, capsys):
+    # the optional install-time egress is a per-site opt-in: a site that lists it gets it, and the
+    # selection stays valid either way (a grant to an unknown target would be refused)
+    ov = overlay(tmp_path / "ov", grant=True)
+    code = mcli.main(["check", *_args(ov)])
+    out = capsys.readouterr().out
+    assert code == 0, out
+
+
+# ----------------------------------------------------------------------------- lint
+
+
+def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
+    lint = [sys.executable, str(ROOT / "tools" / "role_lint.py")]
+    r = subprocess.run([*lint, str(ROLE)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    books = sorted(str(p) for p in (MODULE / "playbooks").glob("*.yml"))
+    inv = str(ROOT / "ansible" / "inventory" / "example" / "hosts.yml")
+    r = subprocess.run(
+        [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
+    )
+    assert r.returncode == 0, r.stdout + r.stderr

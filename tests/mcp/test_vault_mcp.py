@@ -524,7 +524,7 @@ def test_list_is_the_union_sorted_non_recursive_and_scoped(vault, served):
     (vault / "outbox" / "agents" / "findings" / "example" / "sub").mkdir()
     (vault / "outbox" / "agents" / "findings" / "example" / ".hidden").write_text("x")
     err, out = tool(srv, "list_vault_files", {"prefix": "agents/findings/example/"})
-    assert not err and out["entries"] == ["b.md", "old.md", "sub/"] and not out["truncated"]
+    assert not err and out["entries"] == ["sub/", "old.md", "b.md"] and not out["truncated"]
     assert tool(srv, "list_vault_files", {"prefix": "human/approved/"})[1]["entries"] == ["a.md"]
     for bad in ("human/", "", "secret.md", "human/approved", "../", "human/.x/", "/"):
         assert tool(srv, "list_vault_files", {"prefix": bad})[0], bad
@@ -538,7 +538,59 @@ def test_list_is_capped_with_a_note(vault, served):
         (d / f"n{i:02d}.md").write_text("x")
     _err, out = tool(served(list_max=5), "list_vault_files", {"prefix": "human/approved/"})
     assert out["truncated"] is True and out["total"] == 13 and len(out["entries"]) == 5
-    assert out["entries"] == sorted(out["entries"])
+    assert out["entries"] == [f"n{i:02d}.md" for i in (11, 10, 9, 8, 7)]  # newest first
+    assert out["next_offset"] == 5 and out["offset"] == 0
+
+
+def _many(vault, n):
+    d = vault / "snapshot" / "human" / "approved"
+    for i in range(n):
+        (d / f"2026-12-{i // 24 + 1:02d}-{i % 24:02d}00-x.md").write_text("x")
+    return d
+
+
+def test_list_pages_newest_first_to_the_oldest(vault, served):
+    d = _many(vault, 23)
+    (d / "sub").mkdir()
+    srv = served(list_max=10)
+    allnames = sorted(p.name for p in d.iterdir() if p.is_file())
+    seen, off, pages = [], 0, 0
+    while off is not None:
+        err, out = tool(srv, "list_vault_files", {"prefix": "human/approved/", "offset": off})
+        assert not err and out["total"] == len(allnames) + 1 and out["offset"] == off
+        seen += out["entries"]
+        assert out["truncated"] == (out["next_offset"] is not None)
+        off, pages = out["next_offset"], pages + 1
+    assert pages == 3 and seen[0] == "sub/"
+    files = seen[1:]
+    assert files[0] == allnames[-1] and files[-1] == allnames[0]  # the newest and the oldest
+    assert files == sorted(files, reverse=True) and len(set(seen)) == len(seen)
+
+
+def test_list_order_name_is_ascending_and_limit_is_bounded(vault, served):
+    d = _many(vault, 8)
+    (d / "sub").mkdir()
+    srv = served(list_max=5)
+    asc = {"prefix": "human/approved/", "order": "name"}
+    _e, out = tool(srv, "list_vault_files", {**asc, "limit": 3})
+    assert out["entries"][0] == "sub/" and out["entries"][1:] == sorted(out["entries"][1:])
+    assert len(out["entries"]) == 3 and out["next_offset"] == 3 and out["truncated"]
+    _e, last = tool(srv, "list_vault_files", {**asc, "offset": 8})
+    assert last["entries"] == [] or last["next_offset"] is None
+    assert last["truncated"] is False
+    _e, tail = tool(srv, "list_vault_files", {**asc, "offset": 100})
+    assert tail["entries"] == [] and tail["next_offset"] is None and tail["total"] == 10
+    for bad in (
+        {"limit": 0},
+        {"limit": 6},
+        {"limit": "3"},
+        {"offset": -1},
+        {"offset": 1.5},
+        {"order": "oldest"},
+        {"order": 1},
+    ):
+        err, text = tool(srv, "list_vault_files", {"prefix": "human/approved/", **bad})
+        assert err and ("order" in text or "offset" in text or "limit" in text), bad
 
 
 # ---------------------------------------------------------------- writes
@@ -1116,7 +1168,7 @@ def test_a_state_file_is_listed_before_the_sync_has_made_it(vault, served):
     put_state(srv, "one\n", "")
     put_state(srv, "deep\n", "", path="agents/state/keeper/sub/deep.json")
     _e, ls = tool(srv, "list_vault_files", {"prefix": "agents/state/keeper/"})
-    assert ls["entries"] == ["inventory.json", "sub/"]
+    assert ls["entries"] == ["sub/", "inventory.json"]
     plain = tool(srv, "list_vault_files", {"prefix": "agents/state/keeper/"}, path="/plain")
     assert plain == (True, "not found")
     assert tool(srv, "list_vault_files", {"prefix": "human/"})[0] is True

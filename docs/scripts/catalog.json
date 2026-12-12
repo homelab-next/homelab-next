@@ -382,6 +382,26 @@
     },
     {
       "exit": {
+        "0": "done",
+        "2": "a refusal (an unreadable or malformed report, a snapshot that does not match its listing, a key leaving the results root)"
+      },
+      "id": "cape-results",
+      "inputs": "the sandbox's analyses directory (storage/analyses/<task id>/reports/report.json), or a results snapshot",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-cape-results",
+      "kind": "job",
+      "language": "python",
+      "outputs": "results/<task id>/report.json, results/summary/<task id>.json, results/summary.jsonl, and snapshots with a sha256 listing",
+      "owner": "operator",
+      "path": "modules/cape/roles/cape/files/cape_results.py",
+      "purpose": "Turn each finished sample-analysis task's JSON report into a results tree and one summary record per task (task id, sha256, start and end in UTC, score, signature count), and snapshot, check and restore that tree.",
+      "status": "active",
+      "trigger": [
+        "role:cape",
+        "timer:cape/cape-results"
+      ]
+    },
+    {
+      "exit": {
         "0": "plan found no problem, or every table is registered (register) or equals its source and every object its metadata names exists (verify)",
         "1": "a table could not be registered, differs from the source, or a file its metadata names is not in the listing",
         "2": "usage error, an unusable source file, an unknown schema, or zero tables (a vacuous run is an error)"
@@ -1655,6 +1675,7 @@
         "role:last_run",
         "timer:aide/scan",
         "timer:caddy/acme-renew",
+        "timer:cape/cape-results",
         "timer:clamav/scan",
         "timer:compose_app/export",
         "timer:context/reindex",

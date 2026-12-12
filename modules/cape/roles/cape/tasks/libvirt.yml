@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# One analysis network and one analysis guest, through virsh on the local system connection. The
+# network is libvirt's ISOLATED kind (no <forward>) unless the site chose cape_analysis_egress: nat;
+# the converge reads the defined network back and refuses one whose reach is not what was chosen.
+# The guest's image is the site's: used in place, never downloaded, copied or modified here.
+- name: The site's analysis image is there
+  ansible.builtin.stat:
+    path: "{{ cape_analysis_disk_path }}"
+  register: cape_image
+  tags: [readiness]
+
+- name: Refuse a missing image
+  ansible.builtin.assert:
+    that: cape_image.stat.exists and cape_image.stat.isreg
+    fail_msg: >-
+      cape: the analysis image {{ cape_analysis_disk_path }} is not a file on this guest. The site
+      provides a prepared qcow2 image of the analysis OS (with the sandbox agent installed); this
+      module never downloads an OS.
+  tags: [readiness]
+
+- name: Render the network definition
+  ansible.builtin.template:
+    src: libvirt-network.xml.j2
+    dest: "{{ cape_data_root }}/analysis-network.xml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: cape_net_xml
+
+- name: Read whether the network is defined
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", net-info, "{{ cape_analysis_network_name }}"]
+  register: cape_net_info
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Define the network (an active network takes a changed definition at its next restart)
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", net-define, "{{ cape_data_root }}/analysis-network.xml"]
+  changed_when: true
+  when: cape_net_xml is changed or cape_net_info.rc != 0
+
+- name: Start the network now and at every boot
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", "{{ item }}", "{{ cape_analysis_network_name }}"]
+  loop: [net-autostart, net-start]
+  register: cape_net_start
+  changed_when: cape_net_start.rc == 0
+  failed_when: cape_net_start.rc != 0 and 'already' not in cape_net_start.stderr
+  when: not ansible_check_mode
+
+- name: The defined network has the reach that was chosen
+  ansible.builtin.include_tasks: network_reach.yml
+
+- name: Render the analysis guest's definition
+  ansible.builtin.template:
+    src: libvirt-domain.xml.j2
+    dest: "{{ cape_data_root }}/analysis-domain.xml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: cape_dom_xml
+
+- name: Read whether the analysis guest is defined
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", dominfo, "{{ cape_analysis_domain }}"]
+  register: cape_dom_info
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Define the analysis guest
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", define, "{{ cape_data_root }}/analysis-domain.xml"]
+  changed_when: true
+  when: cape_dom_xml is changed or cape_dom_info.rc != 0
+
+- name: Read the guest's snapshots
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", snapshot-list, --name, "{{ cape_analysis_domain }}"]
+  register: cape_snaps
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Take the running-state snapshot every task reverts to (once; the agent must be answering)
+  when: >-
+    cape_analysis_create_snapshot | bool and not ansible_check_mode and
+    cape_analysis_snapshot_name not in (cape_snaps.stdout_lines | default([]))
+  block:
+    - name: Boot the guest
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", start, "{{ cape_analysis_domain }}"]
+      register: cape_dom_start
+      changed_when: cape_dom_start.rc == 0
+      failed_when: cape_dom_start.rc != 0 and 'already active' not in cape_dom_start.stderr
+    - name: Wait for the sandbox agent inside the guest to answer
+      ansible.builtin.wait_for:
+        host: "{{ cape_analysis_guest_ip }}"
+        port: "{{ cape_analysis_agent_port | int }}"
+        timeout: "{{ cape_analysis_agent_wait | int }}"
+    - name: Snapshot the running guest
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", snapshot-create-as, "{{ cape_analysis_domain }}", "{{ cape_analysis_snapshot_name }}"]
+      changed_when: true
+    - name: Power the guest off (the sandbox reverts it to the snapshot per task)
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", destroy, "{{ cape_analysis_domain }}"]
+      changed_when: true

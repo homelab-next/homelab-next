@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Managed by the cape module; do not edit. Only the clients listed in cape_api_allowed_sources (and
+# this guest itself) may reach the web UI and the REST API; every other source is dropped.
+table inet hnx_cape
+delete table inet hnx_cape
+table inet hnx_cape {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    tcp dport {{ cape_web_port }} iifname != "lo" ip saddr != { {{ ([cape_bind] + cape_api_allowed_sources) | join(', ') }} } drop
+  }
+}

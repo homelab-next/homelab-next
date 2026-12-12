@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Read-only: the analysis network has the reach the site chose. "none" means libvirt's isolated
+# network: the definition has no <forward> element, so the host never routes the guest anywhere.
+- name: Read the defined network
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", net-dumpxml, --inactive, "{{ cape_analysis_network_name }}"]
+  register: cape_net_dump
+  changed_when: false
+  check_mode: false
+  tags: [health]
+
+- name: The network's reach is what was chosen
+  ansible.builtin.assert:
+    that:
+      - (cape_analysis_egress == 'none') == ('<forward' not in cape_net_dump.stdout)
+    fail_msg: >-
+      cape: the analysis network {{ cape_analysis_network_name }} is {{ 'routed out' if '<forward' in cape_net_dump.stdout else 'isolated' }}
+      but cape_analysis_egress is {{ cape_analysis_egress }}: refusing to run a guest with a
+      different reach than the one chosen
+  tags: [health]

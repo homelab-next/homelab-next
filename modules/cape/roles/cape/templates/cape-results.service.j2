@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Managed by the cape module; do not edit.
+[Unit]
+Description=Export finished sample-analysis reports as results (reports and summaries, never samples)
+After=cape-processor.service
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ cape_last_run_dir }} --group {{ cape_last_run_group }} --job timer:cape/cape-results --unit %n --calendar "*-*-* *:0/5:00 UTC" --delay 30
+User={{ cape_user }}
+Group={{ cape_group }}
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/homelabnext/hnx-cape-results export {{ cape_root }}/storage/analyses {{ cape_results_dir }}
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ cape_last_run_dir }} --group {{ cape_last_run_group }} --job timer:cape/cape-results --unit %n --calendar "*-*-* *:0/5:00 UTC" --delay 30
