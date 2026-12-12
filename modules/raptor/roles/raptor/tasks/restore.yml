@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore from an export snapshot (raptor_restore_source, a <stamp> directory): the snapshot is
+# checked first (listing, regular single-link files, sizes, sha256, keys inside the results
+# directory), then its files are added to the results; an existing run is never overwritten.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Install the wrapper and its configuration
+      ansible.builtin.include_tasks: wrapper.yml
+    - name: Check, then add the snapshot's files to the results
+      ansible.builtin.command:
+        argv: ["{{ raptor_wrapper_path }}", restore, "{{ raptor_restore_source }}"]
+      changed_when: true
+  tags: [restore]

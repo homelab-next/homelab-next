@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - raptor_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+      - raptor_version is match(raptor_version_pattern)
+      - raptor_source_commit is match(raptor_commit_pattern)
+      # the one clone address the module accepts: https, no credentials, no query
+      - raptor_source_repository is match('^https://[a-z0-9.-]+(/[A-Za-z0-9_.-]+)+\.git\Z')
+      - raptor_python_min is match('^3\.[0-9]{1,2}\Z')
+      - raptor_semgrep_version is match(raptor_pypi_version_pattern)
+      - raptor_user is match(raptor_account_pattern)
+      - raptor_group is match(raptor_account_pattern)
+      - raptor_user != 'root'
+      - "[raptor_data_root, raptor_config_dir, raptor_wrapper_path] | reject('match', raptor_path_pattern) | list | length == 0"
+      - raptor_data_root != raptor_config_dir
+      - raptor_gateway_base_url is match(raptor_url_pattern)
+      - raptor_gateway_key_ref is match(raptor_ref_pattern)
+      - raptor_gateway_key_ref.split('/')[0] == 'secret:raptor'
+      - raptor_run_timeout_s | int >= 60 and raptor_run_timeout_s | int <= 86400
+      - raptor_targets is sequence and raptor_targets is not string
+      - raptor_targets | reject('string') | list | length == 0
+      - raptor_targets | reject('match', raptor_target_pattern) | list | length == 0
+      - raptor_targets | select('search', '(^|/)\.\.(/|$)') | list | length == 0
+      - raptor_targets | unique | list | length == raptor_targets | length
+      - raptor_probe_gateway is boolean
+    fail_msg: >-
+      raptor: a release tag vX.Y.Z with its 40-hex commit, an https clone address ending .git, Python
+      3.N, pinned x.y.z package versions, a non-root service user, absolute canonical directories, the
+      gateway's base URL (http or https, no credentials) and a secret:<name> reference in the raptor/ namespace for its key, a
+      run timeout, and an allowlist of repo:<absolute path>, repo:<https url> or host:<name> entries
+  tags: [readiness, health, export, upgrade]

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Validate a release bump (a tag and its commit, both pinned) and record it as pending. The bump
+# itself is the converge that follows (the playbook exports first): it re-clones the tag, refuses
+# it if the tag's commit is not the one named here, and rebuilds the environment.
+- block:
+    - name: Refuse a target that is not a newer release with a 40-hex commit
+      ansible.builtin.assert:
+        that:
+          - raptor_target_version is match(raptor_version_pattern)
+          - raptor_target_commit is match(raptor_commit_pattern)
+          - raptor_target_version[1:] is version(raptor_version[1:], '>')
+        fail_msg: >-
+          raptor: the target must be a release vX.Y.Z newer than {{ raptor_version }} and its 40-hex
+          commit (git rev-parse <tag>^{commit}); got {{ raptor_target_version | default('?') }}
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Record the pending bump
+      ansible.builtin.copy:
+        dest: "{{ raptor_config_dir }}/upgrade-pending.json"
+        content: "{{ {'from': raptor_version, 'to': raptor_target_version, 'commit': raptor_target_commit} | to_nice_json }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+  tags: [upgrade]

@@ -1088,6 +1088,26 @@
     },
     {
       "exit": {
+        "0": "done (a run that ended succeeded, a target that is on the allowlist, an export written)",
+        "1": "the run ended failed or timed-out",
+        "2": "a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)",
+        "3": "run by the wrong user"
+      },
+      "id": "hnx-raptor",
+      "inputs": "a target spec (repo:<absolute path>, repo:<https git url> or host:<lab-owned name>), the role's config file (the allowlist and paths)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, and export snapshots (files and listing.jsonl)",
+      "owner": "operator",
+      "path": "modules/raptor/roles/raptor/files/hnx_raptor.py",
+      "purpose": "Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist, writes each run's report with a JSON summary record, and exports the results as an object tree.",
+      "status": "active",
+      "trigger": [
+        "role:raptor"
+      ]
+    },
+    {
+      "exit": {
         "0": "landed (or nothing new), or the table is fresh, or the schema is as expected",
         "1": "failed (the lake refused, a total parse failure, a stale or empty table; the reason on stderr)",
         "2": "refused before any write (the table is missing or its schema differs from the contract) or a usage error"
