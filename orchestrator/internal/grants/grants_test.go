@@ -460,3 +460,16 @@ func TestClipKeepsRunesWhole(t *testing.T) {
 		t.Errorf("clip = %q", got)
 	}
 }
+
+// LL-704: a profile with grants and a configuration with no grants_catalog used to panic with a
+// nil dereference; it must be an error naming grants_catalog.
+func TestRender_NilCatalogWithGrantsIsAnErrorNotAPanic(t *testing.T) {
+	var c *Catalog
+	_, err := c.Render([]Grant{{Name: "vault", Kind: "vault"}}, Owner{})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "grants_catalog") {
+		t.Fatalf("want ErrInvalid naming grants_catalog, got %v", err)
+	}
+	if got, err := c.Render(nil, Owner{}); err != nil || len(got) != 0 {
+		t.Fatalf("no grants and no catalog is fine, got %v %v", got, err)
+	}
+}

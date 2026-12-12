@@ -1043,6 +1043,12 @@ func laneName(shadow bool) string {
 // catalog does not pin, or profile-bound value (Kind.ProfileScope) the owning profile o does not
 // hold.
 func (c *Catalog) Render(gs []Grant, o Owner) (map[string]runner.Server, error) {
+	if c == nil {
+		if len(gs) == 0 {
+			return map[string]runner.Server{}, nil
+		}
+		return nil, fmt.Errorf("%w: grants given and no catalog loaded (grants_catalog is not set)", ErrInvalid)
+	}
 	out := make(map[string]runner.Server, len(gs))
 	for _, g := range gs {
 		if !nameRe.MatchString(g.Name) {
