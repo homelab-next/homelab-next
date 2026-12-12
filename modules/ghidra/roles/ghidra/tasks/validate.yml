@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - ghidra_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+      - ghidra_version is match(ghidra_version_pattern)
+      - ghidra_release_date is match(ghidra_date_pattern)
+      # the pin: a sha256 is the only thing that makes the download acceptable
+      - ghidra_sha256 is match(ghidra_sha_pattern)
+      - ghidra_release_repository is match(ghidra_url_pattern)
+      - ghidra_jdk_package is match(ghidra_jdk_pattern)
+      - ghidra_jdk_package is search('-' ~ ghidra_jdk_major | string ~ '-')
+      - ghidra_jdk_major | int >= 21
+      - "[ghidra_install_root, ghidra_data_root] | reject('match', ghidra_path_pattern) | list | length == 0"
+      - ghidra_install_root != ghidra_data_root
+      - ghidra_user is match(ghidra_account_pattern)
+      - ghidra_group is match(ghidra_account_pattern)
+      - ghidra_manage_accounts is boolean
+      - ghidra_analysis_timeout_s | int >= 60 and ghidra_analysis_timeout_s | int <= 86400
+      - ghidra_per_file_timeout_s | int >= 30 and ghidra_per_file_timeout_s | int < ghidra_analysis_timeout_s | int
+      - ghidra_max_decompiled | int >= 0 and ghidra_max_decompiled | int <= 100000
+      - ghidra_decompile_timeout_s | int >= 1 and ghidra_decompile_timeout_s | int <= 600
+      - ghidra_max_strings | int >= 1 and ghidra_max_strings | int <= 5000000
+      - ghidra_max_file_bytes | int >= 1 and ghidra_max_file_bytes | int <= 4294967296
+      - ghidra_max_cpu | int >= 1 and ghidra_max_cpu | int <= 256
+      - ghidra_max_heap is match(ghidra_size_pattern)
+      - ghidra_memory_max is match(ghidra_size_pattern)
+      - ghidra_settle_s | int >= 0 and ghidra_settle_s | int <= 3600
+      - ghidra_sweep_calendar is match(ghidra_calendar_pattern)
+      - ghidra_keep_analysed is boolean
+      - ghidra_start is boolean
+      - ghidra_stuck_minutes | int >= 5
+      - ghidra_last_run_dir is match(ghidra_path_pattern)
+      - ghidra_last_run_group is match(ghidra_account_pattern)
+      - ghidra_delivery_user == '' or (ghidra_delivery_user is match(ghidra_account_pattern) and ghidra_delivery_user not in [ghidra_user, ghidra_owner])
+      - ghidra_delivery_public_keys is sequence and ghidra_delivery_public_keys is not string
+      - ghidra_delivery_public_keys | reject('string') | list | length == 0
+      - ghidra_delivery_public_keys | reject('match', ghidra_pubkey_pattern) | list | length == 0
+      - ghidra_delivery_user == '' or ghidra_delivery_public_keys | length > 0
+    fail_msg: >-
+      ghidra: a release x.y[.z] with its date (YYYYMMDD) and the 64-hex sha256 of its zip, an https
+      release repository, an openjdk-N-jdk-headless package of the pinned major (21 or later),
+      absolute canonical directories that differ, two account names, timeouts (the per-file limit
+      below the overall one), bounds for the post-script, a heap and a memory ceiling like 16G, a
+      calendar expression, booleans and, when a delivery account is named, at least one ssh-ed25519
+      public key for it
+  tags: [readiness, health, backup, restore, export, upgrade]

@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: assemblyline-export
+#   kind: tool
+#   purpose: On the file-triage guest, write one JSON summary per completed submission, hand selected files to the static-analysis inbox, and write and restore the results' exit copy.
+#   owner: operator
+#   installs_to: /usr/local/libexec/homelabnext/hnx-al-export
+#   trigger: [role:assemblyline, timer:assemblyline/hnx-assemblyline-handoff, timer:assemblyline/hnx-assemblyline-results]
+#   inputs: the appliance's datastore (one query through its ui container), the script's JSON configuration, a snapshot directory (restore)
+#   outputs: results/<sid>.json files, files and sidecars pushed by rsync over ssh, export/<stamp>/ with a listing, a line on stdout
+#   exit:
+#     "0": done
+#     "1": the push to the inbox failed
+#     "2": a refusal (an empty or mismatching snapshot, or the query in the appliance failed)
+"""Results export, static-analysis handoff and exit copy for the file-triage appliance.
+
+A standalone stdlib script installed on the appliance's guest (modules/assemblyline README). It asks
+the appliance's own datastore, through one ``docker compose exec`` into the ``ui`` container, and
+writes only on the guest:
+
+* ``results``  one JSON summary per completed submission, ``<sid>.json``: sid, sha256, max score,
+  verdict, services run, start and end in UTC. A summary that already exists is never rewritten.
+* ``handoff``  pushes the files a submission's score and file type select to the static-analysis
+  guest's inbox: ``<sha256>`` and then ``<sha256>.json`` (sid, sha256, submitted_utc, source), by
+  rsync over ssh with the dedicated key. A file already sent is recorded and not sent again.
+* ``restore``  checks a snapshot against its listing and writes the summaries not already present.
+* ``copy-out`` copies the results directory into a fresh ``<export>/<stamp>/`` with a
+  ``listing.jsonl`` (key, size, sha256).
+
+Configuration is one JSON file (``--config``); it holds paths and numbers, never a credential.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+# Run inside the ui container (python3 -, script on stdin). Reads its parameters from the
+# environment, prints one JSON object per line.
+QUERY_RESULTS = r"""
+import json, os
+from assemblyline.common import forge
+ds = forge.get_datastore()
+days = int(os.environ["HNX_LOOKBACK_DAYS"])
+query = "state:completed AND times.completed:[now-%dd TO *]" % days
+for sub in ds.submission.stream_search(query, fl="*", as_obj=False):
+    files = [f.get("sha256") for f in sub.get("files", []) if f.get("sha256")]
+    services = sorted({k.split(".")[1] for k in sub.get("results", []) if k.count(".") >= 2})
+    times = sub.get("times", {})
+    print(json.dumps({
+        "sid": sub.get("sid"), "sha256": files[0] if files else "", "files": files,
+        "max_score": sub.get("max_score", 0), "services": services,
+        "started": times.get("submitted"), "ended": times.get("completed"),
+    }))
+"""
+
+QUERY_FILES = r"""
+import base64, json, os
+from assemblyline.common import forge
+ds = forge.get_datastore()
+fs = forge.get_filestore()
+days = int(os.environ["HNX_LOOKBACK_DAYS"])
+min_score = int(os.environ["HNX_MIN_SCORE"])
+max_bytes = int(os.environ["HNX_MAX_BYTES"])
+types = set(json.loads(os.environ["HNX_FILE_TYPES"]))
+skip = set(json.loads(os.environ["HNX_SKIP"]))
+query = "state:completed AND max_score:[%d TO *] AND times.completed:[now-%dd TO *]" % (min_score, days)
+for sub in ds.submission.stream_search(query, fl="*", as_obj=False):
+    for f in sub.get("files", []):
+        sha = f.get("sha256")
+        if not sha or sha in skip:
+            continue
+        meta = ds.file.get_if_exists(sha, as_obj=False) or {}
+        if meta.get("type") not in types or int(meta.get("size", 0)) > max_bytes:
+            continue
+        data = fs.get(sha)
+        if data is None:
+            continue
+        print(json.dumps({
+            "sid": sub.get("sid"), "sha256": sha, "submitted": sub.get("times", {}).get("submitted"),
+            "b64": base64.b64encode(data).decode(),
+        }))
+        skip.add(sha)
+"""
+
+SID = re.compile(r"^[A-Za-z0-9]{1,64}\Z")
+SHA = re.compile(r"^[0-9a-f]{64}\Z")
+
+
+def utc(value: str | None) -> str | None:
+    """An AssemblyLine timestamp as UTC with a trailing Z (it stores UTC already)."""
+    if not value:
+        return None
+    text = value.replace("+00:00", "").rstrip("Z")
+    return text + "Z"
+
+
+def verdict(score: int, cfg: dict) -> str:
+    for name, key in (
+        ("malicious", "malicious"),
+        ("highly_suspicious", "highly_suspicious"),
+        ("suspicious", "suspicious"),
+    ):
+        if score >= cfg[key]:
+            return name
+    return "safe" if score < 0 else "informative"
+
+
+def ui_exec(compose: str, env: dict[str, str]) -> subprocess.Popen:
+    argv = ["docker", "compose", "-f", compose, "exec", "-T"]
+    for name in sorted(env):
+        argv += ["-e", name]
+    argv += ["ui", "python3", "-"]
+    return subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, **env},
+    )
+
+
+def stream(compose: str, code: str, env: dict[str, str]):
+    proc = ui_exec(compose, env)
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write(code)
+    proc.stdin.close()
+    for line in proc.stdout:
+        line = line.strip()
+        if line.startswith("{"):
+            yield json.loads(line)
+    if proc.wait() != 0:
+        raise SystemExit(
+            f"hnx-al-export: the query in the ui container failed (exit {proc.returncode})"
+        )
+
+
+def atomic_write(path: Path, data: bytes, mode: int) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def cmd_results(cfg: dict) -> int:
+    out = Path(cfg["results_dir"])
+    out.mkdir(parents=True, exist_ok=True)
+    written = skipped = 0
+    env = {"HNX_LOOKBACK_DAYS": str(int(cfg["lookback_days"]))}
+    for row in stream(cfg["compose"], QUERY_RESULTS, env):
+        sid = str(row.get("sid") or "")
+        if not SID.match(sid):
+            continue
+        target = out / f"{sid}.json"
+        if target.exists():
+            skipped += 1
+            continue
+        doc = {
+            "sid": sid,
+            "sha256": row["sha256"],
+            "files": row["files"],
+            "max_score": int(row["max_score"]),
+            "verdict": verdict(int(row["max_score"]), cfg["verdict"]),
+            "services_run": row["services"],
+            "started_utc": utc(row["started"]),
+            "ended_utc": utc(row["ended"]),
+            "source": "assemblyline",
+        }
+        atomic_write(target, (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode(), 0o600)
+        written += 1
+    print(f"results: {written} written, {skipped} already present")
+    return 0
+
+
+def rsync(cfg: dict, src: Path, dest_name: str) -> None:
+    ssh = (
+        f"ssh -i {cfg['key_file']} -p {int(cfg['port'])} -o BatchMode=yes -o IdentitiesOnly=yes "
+        f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={cfg['known_hosts']}"
+    )
+    target = f"{cfg['user']}@{cfg['host']}:{cfg['inbox'].rstrip('/')}/{dest_name}"
+    subprocess.run(["rsync", "--quiet", "--chmod=F600", "-e", ssh, str(src), target], check=True)
+
+
+def cmd_handoff(cfg: dict) -> int:
+    state_path = Path(cfg["state_file"])
+    sent: list[str] = json.loads(state_path.read_text()) if state_path.exists() else []
+    env = {
+        "HNX_LOOKBACK_DAYS": str(int(cfg["lookback_days"])),
+        "HNX_MIN_SCORE": str(int(cfg["min_score"])),
+        "HNX_MAX_BYTES": str(int(cfg["max_file_mb"]) * 1024 * 1024),
+        "HNX_FILE_TYPES": json.dumps(cfg["file_types"]),
+        "HNX_SKIP": json.dumps(sent),
+    }
+    count = 0
+    stage = Path(tempfile.mkdtemp(dir=cfg["stage_dir"]))
+    try:
+        for row in stream(cfg["compose"], QUERY_FILES, env):
+            sha = row["sha256"]
+            if not SHA.match(sha):
+                continue
+            blob = base64.b64decode(row["b64"])
+            if hashlib.sha256(blob).hexdigest() != sha:
+                print(f"handoff: {sha} does not hash to its name, not sent", file=sys.stderr)
+                continue
+            body = stage / sha
+            body.write_bytes(blob)
+            sidecar = stage / f"{sha}.json"
+            sidecar.write_text(
+                json.dumps(
+                    {
+                        "sid": row["sid"],
+                        "sha256": sha,
+                        "submitted_utc": utc(row["submitted"]),
+                        "source": "assemblyline",
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+            # the file first, the sidecar second: the sidecar's arrival says the file is complete
+            rsync(cfg, body, sha)
+            rsync(cfg, sidecar, f"{sha}.json")
+            body.unlink()
+            sidecar.unlink()
+            sent.append(sha)
+            atomic_write(state_path, (json.dumps(sorted(set(sent))) + "\n").encode(), 0o600)
+            count += 1
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    print(f"handoff: {count} sent")
+    return 0
+
+
+def cmd_copy_out(cfg: dict) -> int:
+    src = Path(cfg["results_dir"])
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    dest = Path(cfg["export_dir"]) / stamp
+    stage = Path(cfg["export_dir"]) / f".{stamp}.partial"
+    (stage / "results").mkdir(parents=True)
+    rows = []
+    for path in sorted(src.glob("*.json")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        blob = path.read_bytes()
+        (stage / "results" / path.name).write_bytes(blob)
+        rows.append(
+            {
+                "key": f"results/{path.name}",
+                "size": len(blob),
+                "sha256": hashlib.sha256(blob).hexdigest(),
+            }
+        )
+    (stage / "listing.jsonl").write_text(
+        "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)
+    )
+    os.chmod(stage, 0o700)
+    stage.rename(dest)
+    print(f"copy-out: {len(rows)} files to {dest}")
+    return 0
+
+
+def cmd_restore(cfg: dict) -> int:
+    """Check a snapshot against its listing, then write the summaries not already present."""
+    src = Path(cfg["restore_source"])
+    rows = [json.loads(ln) for ln in (src / "listing.jsonl").read_text().splitlines() if ln.strip()]
+    if not rows:
+        raise SystemExit("hnx-al-export: the snapshot's listing is empty")
+    root = (src / "results").resolve()
+    checked = []
+    for row in rows:
+        key = row["key"]
+        path = (src / key).resolve()
+        if not key.startswith("results/") or path.parent != root or (src / key).is_symlink():
+            raise SystemExit(f"hnx-al-export: {key} is not a file directly in results/")
+        blob = path.read_bytes()
+        if len(blob) != row["size"] or hashlib.sha256(blob).hexdigest() != row["sha256"]:
+            raise SystemExit(f"hnx-al-export: {key} does not match its listing")
+        checked.append((path.name, blob))
+    out = Path(cfg["results_dir"])
+    out.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for name, blob in checked:
+        if not (out / name).exists():
+            atomic_write(out / name, blob, 0o600)
+            written += 1
+    print(f"restore: {written} written, {len(checked) - written} already present")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("command", choices=["results", "handoff", "copy-out", "restore"])
+    ap.add_argument("--config", required=True, type=Path)
+    ap.add_argument("--source", type=Path, help="restore: the snapshot directory")
+    args = ap.parse_args()
+    cfg = json.loads(args.config.read_text())
+    if args.source:
+        cfg["restore_source"] = str(args.source)
+    handlers = {
+        "results": cmd_results, "handoff": cmd_handoff, "copy-out": cmd_copy_out, "restore": cmd_restore,
+    }  # fmt: skip
+    return handlers[args.command](cfg)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Run files/hnx-al-configure.py inside the ui container (python3 - on stdin). The caller sets
+# assemblyline_exec_label (the HNX-<label> line the script prints) and assemblyline_exec_env
+# (name: value, passed through the command's own environment, never an argument; assemblyline_exec_hide
+# false when none is a secret, so a failure shows its output). The result is assemblyline_exec_out.
+- name: "Run the configuration script ({{ assemblyline_exec_label }})"
+  ansible.builtin.command:
+    argv: "{{ ['docker', 'compose', '-f', assemblyline_dir ~ '/docker-compose.yml', 'exec', '-T']
+             + ((['-e'] * (assemblyline_exec_env | length)) | zip(assemblyline_exec_env.keys() | sort) | flatten)
+             + ['ui', 'python3', '-'] }}"
+    stdin: "{{ lookup('ansible.builtin.file', 'hnx-al-configure.py') }}"
+  environment: "{{ assemblyline_exec_env }}"
+  register: assemblyline_exec_out
+  changed_when: false
+  failed_when: assemblyline_exec_out.rc != 0 or ('HNX-' ~ assemblyline_exec_label ~ ' ') not in assemblyline_exec_out.stdout
+  no_log: "{{ assemblyline_exec_hide | default(true) | bool }}"

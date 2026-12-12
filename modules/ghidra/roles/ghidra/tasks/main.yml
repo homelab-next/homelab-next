@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Create the accounts and the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Install and verify the JDK
+  ansible.builtin.include_tasks: java.yml
+
+- name: Install the pinned Ghidra release
+  ansible.builtin.include_tasks: install.yml
+
+- name: Install the scripts and the units
+  ansible.builtin.include_tasks: units.yml
+
+- name: Create the delivery account for the reference hand-over (when one is named)
+  ansible.builtin.include_tasks: delivery.yml

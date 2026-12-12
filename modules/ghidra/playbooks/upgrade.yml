@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: validate and record a pinned release bump (ghidra_target_version, its asset date and the
+# sha256 of its zip), export the data first, then converge with the new pin, which fetches the zip
+# (refused unless the sha256 matches), unpacks it beside the old tree and moves `current` over.
+#   ansible-playbook -i <inventory> modules/ghidra/playbooks/upgrade.yml \
+#     -e ghidra_target_version=<x.y[.z]> -e ghidra_target_date=<YYYYMMDD> -e ghidra_target_sha256=<64 hex>
+- name: Upgrade the static-analysis host
+  hosts: mod_ghidra_server
+  become: true
+  tasks:
+    - name: Validate and record the bump
+      ansible.builtin.include_role:
+        name: ghidra
+        tasks_from: upgrade
+    - name: Export the data before the new release opens it
+      ansible.builtin.include_role:
+        name: ghidra
+        tasks_from: export
+    - name: Converge on the new pin
+      ansible.builtin.include_role:
+        name: ghidra
+      vars:
+        ghidra_version: "{{ ghidra_target_version }}"
+        ghidra_release_date: "{{ ghidra_target_date }}"
+        ghidra_sha256: "{{ ghidra_target_sha256 }}"

@@ -359,6 +359,8 @@ Read-only backup recoverability over the Proxmox VE and Proxmox Backup Server AP
 
 `hnx repo mcp` (read-only git mirror, per-caller file grants): [mcp-repo](mcp-repo.md).
 
+`hnx ghidra mcp` (read-only static-analysis results of lab-owned files, untrusted content): [mcp-ghidra](mcp-ghidra.md).
+
 ## The broker's tool server (`hnx-broker`)
 
 `hnx mcp serve` only reads. The package has two more first-party MCP servers: Code Mode's

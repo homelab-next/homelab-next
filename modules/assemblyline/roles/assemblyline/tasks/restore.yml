@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore the results summaries from an export snapshot (assemblyline_restore_source, a <stamp>
+# directory with listing.jsonl and results/): the listing is checked first (regular files inside
+# results/, sizes, sha256), then each summary that is not already present is written; an existing
+# summary is never overwritten. The datastore and the filestore are not in a snapshot (README).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Install the export script and its configuration
+      ansible.builtin.include_tasks: scripts.yml
+    - name: Check the snapshot and write the summaries that are missing
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ assemblyline_export_script }}", restore, --config, "{{ assemblyline_data_root }}/export.json",
+               --source, "{{ assemblyline_restore_source }}"]
+      changed_when: true
+  tags: [restore]

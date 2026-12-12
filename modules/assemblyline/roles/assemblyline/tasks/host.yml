@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+# What the appliance needs of its guest before the first start: the datastore's mapped-memory limit,
+# the front's certificate, and the docker volume the scaler's service containers mount their
+# configuration from (upstream creates it as a named volume; compose_app declares none, so it is made
+# here as a local volume bound to the data root's service_config/ the scaler writes into).
+- name: Raise the mapped-memory limit the datastore requires, now and at boot
+  ansible.builtin.copy:
+    dest: "{{ assemblyline_sysctl_file }}"
+    content: "vm.max_map_count = 262144\n"
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0644"
+  register: assemblyline_sysctl
+
+- name: Apply it to the running kernel
+  ansible.builtin.command:
+    argv: [sysctl, -w, vm.max_map_count=262144]
+  changed_when: assemblyline_sysctl is changed
+  when: not ansible_check_mode
+
+- name: Is there a certificate for the front already
+  ansible.builtin.stat:
+    path: "{{ assemblyline_data_root }}/config/nginx.crt"
+  register: assemblyline_cert
+
+- name: Create a self-signed certificate for the front (a site's own is placed in config/ beforehand)
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -nodes
+      - -newkey
+      - rsa:4096
+      - -days
+      - "825"
+      - -subj
+      - "/CN={{ assemblyline_domain }}"
+      - -addext
+      - "subjectAltName=DNS:{{ assemblyline_domain }},IP:{{ assemblyline_bind }}"
+      - -keyout
+      - "{{ assemblyline_data_root }}/config/nginx.key"
+      - -out
+      - "{{ assemblyline_data_root }}/config/nginx.crt"
+    creates: "{{ assemblyline_data_root }}/config/nginx.key"
+  when: assemblyline_tls_self_signed | bool and not assemblyline_cert.stat.exists
+
+- name: The certificate and key are the front's (readable by it, the key by no one else)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: "{{ assemblyline_owner }}"
+    group: "{{ assemblyline_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ assemblyline_data_root }}/config/nginx.crt", mode: "0644"}
+    - {path: "{{ assemblyline_data_root }}/config/nginx.key", mode: "0644"}
+  loop_control:
+    label: "{{ item.path }}"
+  when: not ansible_check_mode
+
+- name: Does the service configuration volume exist
+  ansible.builtin.command:
+    argv: [docker, volume, inspect, "{{ assemblyline_service_config_volume }}"]
+  register: assemblyline_volume
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Create the service configuration volume on the data root's directory
+  ansible.builtin.command:
+    argv:
+      - docker
+      - volume
+      - create
+      - --driver
+      - local
+      - --opt
+      - type=none
+      - --opt
+      - o=bind
+      - --opt
+      - "device={{ assemblyline_data_root }}/service_config"
+      - "{{ assemblyline_service_config_volume }}"
+  changed_when: true
+  when: assemblyline_volume.rc != 0

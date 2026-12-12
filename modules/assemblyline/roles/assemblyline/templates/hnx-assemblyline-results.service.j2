@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by Ansible (module assemblyline). Do not edit.
+[Unit]
+Description=Write one JSON summary per completed AssemblyLine submission
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir /var/lib/homelabnext/last-run --group root --job timer:assemblyline/hnx-assemblyline-results --unit %n --calendar "*-*-* *:0/15:00 UTC" --delay 30
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/homelabnext/hnx-al-export results --config {{ assemblyline_data_root }}/export.json
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir /var/lib/homelabnext/last-run --group root --job timer:assemblyline/hnx-assemblyline-results --unit %n --calendar "*-*-* *:0/15:00 UTC" --delay 30

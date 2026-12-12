@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+# The pinned release zip, held to its sha256: get_url refuses the file when the checksum differs,
+# so a tampered or moved asset is never unpacked. Nothing is fetched when the tree of this version
+# already carries its marker with the pinned sha256.
+- name: Create the install directories (the owner's)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ ghidra_owner }}"
+    group: "{{ ghidra_owner }}"
+    mode: "0755"
+  loop:
+    - "{{ ghidra_install_root }}"
+    - "{{ ghidra_install_root }}/versions"
+    - "{{ ghidra_install_root }}/dl"
+    - "{{ ghidra_bin_dir }}"
+    - "{{ ghidra_scripts_dir }}"
+
+- name: Read the install marker of this version
+  ansible.builtin.slurp:
+    src: "{{ ghidra_marker }}"
+  register: ghidra_marker_read
+  failed_when: false
+
+- name: Note whether this version is installed with the pinned sha256
+  ansible.builtin.set_fact:
+    ghidra_installed: "{{ ghidra_marker_read.content is defined and (ghidra_marker_read.content | b64decode | trim) == ghidra_sha256 }}"
+
+- name: Fetch the release zip, refused unless its sha256 is the pin
+  ansible.builtin.get_url:
+    url: "{{ ghidra_zip_url }}"
+    dest: "{{ ghidra_install_root }}/dl/{{ ghidra_zip_name }}"
+    checksum: "sha256:{{ ghidra_sha256 }}"
+    owner: "{{ ghidra_owner }}"
+    mode: "0600"
+  when: not ghidra_installed
+
+- name: Unpack the release (the owner's, read-only to the analysing user)
+  ansible.builtin.unarchive:
+    src: "{{ ghidra_install_root }}/dl/{{ ghidra_zip_name }}"
+    dest: "{{ ghidra_install_root }}/versions"
+    remote_src: true
+    owner: "{{ ghidra_owner }}"
+    group: "{{ ghidra_owner }}"
+  when: not ghidra_installed
+
+- name: Set the heap Ghidra's launcher uses
+  ansible.builtin.lineinfile:
+    path: "{{ ghidra_tree }}/support/launch.properties"
+    regexp: '^MAXMEM='
+    line: "MAXMEM={{ ghidra_max_heap }}"
+  when: not ghidra_installed
+
+- name: Make the launchers executable
+  ansible.builtin.file:
+    path: "{{ ghidra_tree }}/{{ item }}"
+    mode: "0755"
+  loop: [support/analyzeHeadless, support/launch.sh]
+  when: not ghidra_installed
+
+- name: Find the native decompiler
+  ansible.builtin.find:
+    paths: ["{{ ghidra_tree }}/Ghidra/Features/Decompiler/os"]
+    patterns: ["decompile", "sleigh"]
+    recurse: true
+    file_type: file
+  register: ghidra_native
+  when: not ghidra_installed
+
+- name: Make the native decompiler executable
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    mode: "0755"
+  loop: "{{ ghidra_native.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: not ghidra_installed
+
+- name: Write the install marker last (the sha256 this tree was verified against)
+  ansible.builtin.copy:
+    content: "{{ ghidra_sha256 }}\n"
+    dest: "{{ ghidra_marker }}"
+    owner: "{{ ghidra_owner }}"
+    mode: "0644"
+  when: not ghidra_installed
+
+- name: Point current at this version
+  ansible.builtin.file:
+    src: "{{ ghidra_tree }}"
+    dest: "{{ ghidra_current }}"
+    state: link
+
+- name: Remove the downloaded zip
+  ansible.builtin.file:
+    path: "{{ ghidra_install_root }}/dl/{{ ghidra_zip_name }}"
+    state: absent
