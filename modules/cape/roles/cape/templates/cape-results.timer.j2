@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Managed by the cape module; do not edit.
+[Unit]
+Description=Export finished sample-analysis reports every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00 UTC
+RandomizedDelaySec=30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

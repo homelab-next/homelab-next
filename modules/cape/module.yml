@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+# Lab-internal sample analysis and detection self-validation, as a feature module (docs/modules.md;
+# README.md beside this file): CAPEv2 installed at a pinned commit with upstream's own installers on
+# a CONTAINED guest, one KVM analysis guest on a libvirt network with no route out. It is not a slot
+# provider. The web UI and REST API listen on the guest's own address only: no public route, no SSO,
+# no reverse proxy. Every real value (the guest, its addresses, the secret values, the analysis
+# image) is the site's: the overlay's lab/modules.yml, lab/guests and secret store. The schema has no
+# "contained" exposure value, so the host role is `isolated` and the README documents the site rule.
+manifest_version: "1.0"
+id: cape
+kind: feature
+title: Contained dynamic-analysis backend (CAPEv2) for the lab's self-audit
+description: The dynamic-analysis backend for the lab's AssemblyLine self-audit pipeline (its CAPE
+  service submits files to this sandbox's REST API and pulls reports; usable alone). CAPEv2 at a pinned
+  commit on a contained guest with nested virtualization, one KVM analysis guest on a network with no
+  route out, the web UI and API on the guest's own address for the listed clients only, and a
+  secondary export of reports and summary records for the lake or vault.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+identifiers:
+  - {kind: secret-name, name: cape, on_remove: keep}
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the administrator's, the database's and the REST API client's credentials are read by name at deploy time
+  hosts:
+    - role: server
+      kind: vm
+      exposure: isolated
+      footprint: {cpu: 16, memory_mb: 65536, disk_gb: 500}
+      guest:
+        baselines: [base]
+      roles: [role:cape]
+      purpose: runs the sandbox, its web UI and one nested KVM analysis guest; needs nested virtualization (the role checks /dev/kvm and the CPU flag and refuses; it never configures a hypervisor)
+egress:
+  - host: server
+    to: [internet]
+    purpose: install and upgrade only - the pinned checkout and what upstream's installers fetch; none at run time, none from the analysis network by default (feed updates are a site choice)
+    optional: true
+contributes:
+  roles:
+    - file: roles/cape
+  preflight:
+    - {role: role:cape, hook: readiness}
+  docs:
+    - file: README.md
+data:
+  - id: results
+    kind: state
+    description: One JSON report and one summary record (task id, sha256, start and end in UTC, score, signature count) per finished analysis, and summary.jsonl, under results/; dated snapshots carry a sha256 listing. No samples, dumps or screenshots.
+    export: {formats: [object-tree], via: role:cape}
+    import: {formats: [object-tree], via: role:cape}
+    retention: {keep: forever}
+config:
+  cape_source_ref:
+    type: string
+    description: the pinned CAPEv2 commit (40 hex) the sandbox is installed at; the checkout is refused if it is anywhere else
+    default: c99e12b0e9ceaf7297bf1038c310b410bc2ffad6
+    overlay: optional
+  cape_admin_login_ref:
+    type: secret
+    description: the web UI and REST API administrator's password, set at every converge
+    default: secret:cape/admin-password
+    overlay: optional
+  cape_db_login_ref:
+    type: secret
+    description: the sandbox database's password, given to upstream's installer for one run and then removed from the host
+    default: secret:cape/db-password
+    overlay: optional
+  cape_api_allowed_sources:
+    type: string
+    description: the client addresses (an AssemblyLine CAPE service, for one) allowed to reach the web UI and REST API; empty means the guest itself only
+    default: ""
+    overlay: optional
+  cape_api_client_login_ref:
+    type: secret
+    description: the REST API client's token (40 hex), installed for the client account at every converge; the client reads the same secret
+    default: secret:cape/api-token
+    overlay: optional
+  cape_analysis_egress:
+    type: enum
+    description: what the analysis network may reach - none (isolated, no route out; the default) or nat (the host's uplink, a site choice)
+    default: none
+    values: [none, nat]
+    overlay: optional
+  cape_analysis_disk_path:
+    type: path
+    description: absolute path of the site's prepared qcow2 image of the analysis OS, agent installed; the module never downloads an OS
+    overlay: required
+  cape_analysis_gateway:
+    type: string
+    description: the host's IPv4 address on the analysis network (the sandbox's result server listens there)
+    overlay: required
+  cape_analysis_guest_ip:
+    type: string
+    description: the static IPv4 address the prepared image uses on the analysis network
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "the first run builds QEMU and the sandbox with upstream's installers (hours; install-time egress needed) and boots the analysis guest once to take its snapshot"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned commit bump: the role's upgrade hook validates and records it, the results are exported, then it converges (dependency sync and web-database migrations)"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: true
+    audit: [inventory, playbooks, live-refs, monitoring, secret-names, dns, contributions]

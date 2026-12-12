@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) CAPEv2 on the contained guest the site placed the module's `server` role on.
+# The apply path (docs/modules/apply.md) renders its own modules.yml from the selection and does not
+# import this file; it is the module's own entry point:
+#   ansible-playbook -i <inventory with --selection> modules/cape/playbooks/install.yml
+# The readiness hook runs first and refuses a guest without nested virtualization. The first run
+# builds QEMU and the sandbox with upstream's installers and needs the install-time egress.
+- name: Install the sample-analysis sandbox
+  hosts: mod_cape_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: cape
+        tasks_from: readiness
+      tags: [mod_cape]
+  roles:
+    - role: cape
+      tags: [mod_cape]

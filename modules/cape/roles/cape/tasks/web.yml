@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Install the results script and create the results directory
+  ansible.builtin.include_tasks: results.yml
+
+- name: Set the web administrator at every converge (the password comes from the secret store)
+  ansible.builtin.command:
+    argv: [/usr/local/bin/uv, run, --no-sync, python, manage.py, shell]
+    chdir: "{{ cape_root }}/web"
+    stdin: |
+      import os
+      from django.contrib.auth import get_user_model
+      user, _ = get_user_model().objects.get_or_create(username=os.environ["CAPE_ADMIN_USER"])
+      user.set_password(os.environ["CAPE_ADMIN_PASSWORD"])
+      user.is_staff = True
+      user.is_superuser = True
+      user.save()
+  environment:
+    CAPE_ADMIN_USER: "{{ cape_admin_user }}"
+    CAPE_ADMIN_PASSWORD: "{{ lookup('hnx_secret', cape_admin_login_ref) }}"
+  become_user: "{{ cape_user }}"
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Install the REST API client's token (a fixed value from the secret store, replaced at every converge)
+  ansible.builtin.command:
+    argv: [/usr/local/bin/uv, run, --no-sync, python, manage.py, shell]
+    chdir: "{{ cape_root }}/web"
+    stdin: |
+      import os
+      from django.contrib.auth import get_user_model
+      from rest_framework.authtoken.models import Token
+      user, _ = get_user_model().objects.get_or_create(username=os.environ["CAPE_API_USER"])
+      user.set_unusable_password()
+      user.save()
+      Token.objects.filter(user=user).delete()
+      Token.objects.create(user=user, key=os.environ["CAPE_API_TOKEN"])
+  environment:
+    CAPE_API_USER: "{{ cape_api_user }}"
+    CAPE_API_TOKEN: "{{ lookup('hnx_secret', cape_api_client_login_ref) }}"
+  become_user: "{{ cape_user }}"
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ cape_last_run_dir }}"
+    last_run_group: "{{ cape_last_run_group }}"
+    last_run_writer: "{{ cape_last_run_writer }}"
+  when: cape_results_timer | bool
+
+- name: Install the API access filter and the results export units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ['cape-api-filter.service'] + (['cape-results.service', 'cape-results.timer'] if cape_results_timer | bool else []) }}"
+  register: cape_units
+
+- name: Write the API access filter's rules
+  ansible.builtin.template:
+    src: cape-api-filter.nft.j2
+    dest: /etc/cape-api-filter.nft
+    owner: root
+    group: root
+    mode: "0644"
+  register: cape_filter
