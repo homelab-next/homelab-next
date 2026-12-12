@@ -10,7 +10,8 @@ This server does that correlation deterministically over the products' own HTTP 
 read-only API tokens, so a monitoring agent needs no shell on a hypervisor. Tools:
 
 * ``backup_outcomes(hours?)``: per guest ``protected`` / ``stale`` / ``never`` / ``unprotected``
-  (in no enabled job) / ``unknown`` (a read it depends on failed) / ``template`` / ``ignored``;
+  (in no enabled job) / ``unknown`` (a read it depends on failed) / ``not_measured`` (every enabled job
+  targets a storage the settings declare unmeasured) / ``template`` / ``ignored``;
   each hypervisor's failed job runs and whether a later run succeeded; each backup server's failed
   verify, prune, garbage-collection, sync and backup tasks and datastore fill; the hosts that could
   not be read; and ``measurement.could_not_measure``, kept strictly apart from healthy and bad.
@@ -32,7 +33,7 @@ Why it cannot write or reach anything else:
   reason so it is neither a failure nor a silent absence.
 
 Settings (YAML, :func:`load_settings`): ``pve_nodes`` (list of ``{name, url, token_file, ca_file?,
-server_name?, allow_plain_http?}``; ``name`` is the Proxmox VE node name and each entry reports the
+server_name?, allow_plain_http?, unmeasured_storages?}``; ``name`` is the Proxmox VE node name and each entry reports the
 guests on that node), ``backup_servers`` (same shape plus an optional ``namespaces`` mapping of Proxmox VE node name to
 backup-server namespace, a Proxmox Backup Server each), ``known_offline``
 (list of ``{name, reason}``), ``max_age_hours`` (a newest recovery point older than this is stale,
@@ -49,6 +50,13 @@ storage answers an EMPTY list with HTTP 200 and reads as "never backed up". The 
 come from the backup servers' snapshot lists (each datastore, each mapped namespace), and a Proxmox
 VE storage is read only when ``GET /access/permissions`` shows the token may list it. What cannot be
 read is ``measurement.could_not_measure`` and makes the guests it would have answered ``unknown``.
+
+A storage that is deliberately not measured (a node's ``local`` directory that no job targets, a
+directory that holds only the backup server's own configuration backup) is declared on its node in
+``unmeasured_storages`` (``[{storage, reason}]``). It is never listed and never a gap, it is named
+under ``measurement.declared_unmeasured`` and by ``--check``, and a guest whose enabled jobs target
+only declared storages is ``not_measured`` (with the reason), not counted toward ``attention``.
+Declaring a ``pbs`` storage is a settings error reported as a gap: it would hide real points.
 """
 
 from __future__ import annotations
@@ -126,6 +134,7 @@ class Endpoint:
     server_name: str | None = None
     allow_plain_http: bool = False
     namespaces: tuple[tuple[str, str], ...] = ()  # backup servers: (PVE node name, namespace)
+    unmeasured: tuple[tuple[str, str], ...] = ()  # PVE nodes: (storage id, reason) not measured
 
 
 @dataclass(frozen=True)
@@ -167,13 +176,13 @@ def _private_literal(host: str) -> bool:
 
 
 def _endpoint(path: str | Path, raw: Any, kind: str, seen: set[str]) -> Endpoint:
-    extra = {"namespaces"} if kind == "backup server" else set()
+    extra = {"namespaces"} if kind == "backup server" else {"unmeasured_storages"}
     if (
         not isinstance(raw, Mapping)
         or set(raw) - _ENDPOINT_KEYS - extra
         or not {"name", "url", "token_file"} <= set(raw)
     ):
-        more = ", namespaces?" if extra else ""
+        more = ", namespaces?" if kind == "backup server" else ", unmeasured_storages?"
         raise SettingsError(
             f"{path}: a {kind} is "
             f"{{name, url, token_file, ca_file?, server_name?, allow_plain_http?{more}}}"
@@ -231,7 +240,36 @@ def _endpoint(path: str | Path, raw: Any, kind: str, seen: set[str]) -> Endpoint
         raw.get("server_name"),
         parts.scheme == "http",
         tuple(sorted(spaces.items())),
+        _unmeasured(path, raw.get("unmeasured_storages"), name),
     )
+
+
+def _unmeasured(path: str | Path, raw: Any, node: str) -> tuple[tuple[str, str], ...]:
+    """``unmeasured_storages``: ``[{storage, reason}]``, storages deliberately not measured."""
+    if raw is None:
+        return ()
+    shape = f"{path}: pve node {node}: unmeasured_storages is a list of {{storage, reason}}"
+    if not isinstance(raw, list):
+        raise SettingsError(shape)
+    out: list[tuple[str, str]] = []
+    for item in raw:
+        if not isinstance(item, Mapping) or set(item) != {"storage", "reason"}:
+            raise SettingsError(shape)
+        store, why = item["storage"], item["reason"]
+        if not isinstance(store, str) or not _STORE.fullmatch(store):
+            raise SettingsError(
+                f"{path}: pve node {node}: unmeasured_storages storage is a storage id "
+                "(letters, digits, '.', '_' and '-', up to 64 characters)"
+            )
+        if not isinstance(why, str) or not why.strip() or len(why) > 200:
+            raise SettingsError(
+                f"{path}: pve node {node}: unmeasured_storages {store} needs a reason "
+                "(non-empty text, up to 200 characters)"
+            )
+        if any(store == s for s, _ in out):
+            raise SettingsError(f"{path}: pve node {node}: unmeasured_storages lists {store} twice")
+        out.append((store, why.strip()))
+    return tuple(out)
 
 
 def _offline(path: str | Path, raw: Any, seen: set[str]) -> tuple[str, str]:
@@ -314,6 +352,7 @@ def tools_for(nodes: list[str]) -> dict[str, dict[str, Any]]:
                 "points, and every backup server's failed tasks and datastore fill. Per guest the "
                 "verdict is protected, stale (newest point older than the maximum age), never (in a "
                 "job, no point), unprotected (in no enabled job), unknown (a read it needs failed), "
+                "not_measured (its jobs target only storages declared unmeasured, with the reason), "
                 "template or ignored. Also failed job runs (and whether a later run succeeded), "
                 "unreachable_hosts / unreachable_backup_servers and measurement.could_not_measure: "
                 "an unreachable host is NO DATA, never healthy. hours (default the configured "
@@ -562,12 +601,18 @@ class BackupOutcomes:
             if isinstance(r, dict) and r.get("content", "backup") == "backup"
         ]
 
-    def _listable_storages(self, e: Endpoint) -> tuple[list[str], set[str], list[dict[str, Any]]]:
+    def _listable_storages(
+        self, e: Endpoint
+    ) -> tuple[list[str], set[str], list[dict[str, Any]], set[str]]:
         """The node's backup storages split three ways: those whose content listing the token may
         trust, the ids of ``pbs``-type storages (their points come from the backup server) and a gap
         for every other storage the token cannot list. PVE answers an EMPTY list (HTTP 200) for a
         backup volume the caller may not see, so an empty listing proves nothing unless
-        ``GET /access/permissions`` shows the privileges ``check_volume_access`` asks for."""
+        ``GET /access/permissions`` shows the privileges ``check_volume_access`` asks for. A storage
+        the settings declare under ``unmeasured_storages`` is never listed and never a gap, unless it
+        is ``pbs`` type: that one is measured through the backup server and declaring it is a
+        settings error (a gap), because it would hide real points. The fourth value is every storage
+        id the node reported, to tell a declared id the node does not have."""
         node = urllib.parse.quote(e.name, safe="")
         rows = [
             r
@@ -577,13 +622,28 @@ class BackupOutcomes:
             and _STORE.fullmatch(r["storage"])
         ]
         pbs_ids = {r["storage"] for r in rows if r.get("type") == "pbs"}
+        declared = dict(e.unmeasured)
+        on_node = {r["storage"] for r in rows}
+        wrong = [
+            {
+                "what": f"storage {store}",
+                "reason": f"unmeasured_storages declares {store}, a pbs storage: its points come "
+                "from the backup server, so it is measured and the declaration is a settings "
+                "error (remove it)",
+                "scope": ("none",),
+            }
+            for store in sorted(declared)
+            if store in pbs_ids
+        ]
         plain = [
             r["storage"]
             for r in rows
-            if r["storage"] not in pbs_ids and r.get("active", 1) in (1, True)
+            if r["storage"] not in pbs_ids
+            and r["storage"] not in declared
+            and r.get("active", 1) in (1, True)
         ]
         if not plain:
-            return [], pbs_ids, []
+            return [], pbs_ids, wrong, on_node
         perms: Any = None
         why = ""
         try:
@@ -608,7 +668,7 @@ class BackupOutcomes:
                 gaps.append(
                     {"what": f"storage {store}", "reason": reason, "scope": ("storage", store)}
                 )
-        return listable, pbs_ids, gaps
+        return listable, pbs_ids, wrong + gaps, on_node
 
     def _read_pve(self, e: Endpoint, since: float) -> dict[str, Any]:
         """Everything one hypervisor says. Guests and jobs are essential (a failure is a ToolError,
@@ -623,8 +683,9 @@ class BackupOutcomes:
         copies: dict[int, dict[str, float]] = {}
         stores: list[str] = []
         pbs_ids: set[str] | None = None
+        on_node: set[str] | None = None
         try:
-            stores, pbs_ids, denied = self._listable_storages(e)
+            stores, pbs_ids, denied, on_node = self._listable_storages(e)
             gaps += denied
         except ToolError as exc:
             gaps.append({"what": "storage list", "reason": str(exc), "scope": ("all",)})
@@ -651,6 +712,7 @@ class BackupOutcomes:
             "jobs": jobs,
             "copies": copies,
             "pbs_ids": pbs_ids,
+            "on_node": on_node,
             "runs": runs,
             "gaps": gaps,
         }
@@ -687,6 +749,9 @@ class BackupOutcomes:
                     for w, t in sorted(copies.items(), key=lambda kv: -kv[1])
                 ]
             blind = [x for x in gaps if _applies(x["scope"], enabled, r["pbs_ids"])]
+            targets = {j.get("storage") for j in enabled}
+            skipped = {s: why for s, why in e.unmeasured if s not in (r["pbs_ids"] or set())}
+            only_declared = bool(enabled) and all(t in skipped for t in targets)
             if vmid in self.s.ignore_vmids:
                 row["verdict"] = "ignored"
             elif g.get("template") in (1, True, "1"):
@@ -694,6 +759,10 @@ class BackupOutcomes:
             elif not enabled:
                 row["verdict"] = "unprotected"
                 row["note"] = "named only by a disabled job" if hit else "in no enabled backup job"
+            elif only_declared:
+                row["verdict"] = "not_measured"
+                row["reason"] = "; ".join(f"{t}: {skipped[t]}" for t in sorted(targets))
+                row["note"] = "every enabled job targets a storage declared as not measured"
             elif point and now - point <= self.s.max_age_hours * 3600:
                 row["verdict"] = "protected"
             elif blind:
@@ -846,6 +915,7 @@ class BackupOutcomes:
         servers: list[dict[str, Any]] = []
         cannot: list[dict[str, str]] = []
         measured_nodes: list[str] = []
+        declared: list[dict[str, Any]] = []
         by_node = {
             e.name: {"copies": {}, "gaps": []} for e in self.s.pve_nodes
         }  # what the backup servers say about each node
@@ -867,6 +937,16 @@ class BackupOutcomes:
         mapped = {n for b in self.s.backup_servers for n, _ in b.namespaces}
         for e in self.s.pve_nodes:
             r = done[e.name]
+            seen_ids = None if isinstance(r, ToolError) else r["on_node"]
+            declared += [
+                {
+                    "node": e.name,
+                    "storage": s,
+                    "reason": why,
+                    "on_node": None if seen_ids is None else s in seen_ids,
+                }
+                for s, why in e.unmeasured
+            ]
             if isinstance(r, ToolError):
                 unreachable.append({"name": e.name, "error": str(r)})
                 cannot.append({"kind": "hypervisor", "name": e.name, "reason": str(r)})
@@ -918,6 +998,7 @@ class BackupOutcomes:
                 "never",
                 "unprotected",
                 "unknown",
+                "not_measured",
                 "template",
                 "ignored",
             )
@@ -958,6 +1039,7 @@ class BackupOutcomes:
                 "measured_hosts": measured_nodes,
                 "measured_backup_servers": measured_pbs,
                 "could_not_measure": cannot,
+                "declared_unmeasured": declared,
                 "complete": not cannot,
             },
         }
@@ -971,7 +1053,7 @@ class BackupOutcomes:
         e = self._ep[name]
         points: list[dict[str, Any]] = []
         gaps: list[dict[str, str]] = []
-        stores, _pbs_ids, denied = self._listable_storages(e)
+        stores, _pbs_ids, denied, _on_node = self._listable_storages(e)
         gaps += [
             {"storage": g["what"].removeprefix("storage "), "reason": g["reason"]} for g in denied
         ]
@@ -1082,6 +1164,17 @@ def check(settings: Settings, svc: BackupOutcomes | None = None) -> int:
                     f"hnx backups mcp: {srv['name']} {ns['datastore']}/{ns['namespace']} ok "
                     f"({ns['snapshots']} snapshots)"
                 )
+    for d in out["measurement"]["declared_unmeasured"]:
+        if d["on_node"] is False:
+            print(
+                f"hnx backups mcp: {d['node']} {d['storage']} is declared in unmeasured_storages "
+                "but the node has no such backup storage (informational)"
+            )
+        else:
+            print(
+                f"hnx backups mcp: {d['node']} {d['storage']} not measured by declaration: "
+                f"{d['reason']}"
+            )
     for item in out["measurement"]["could_not_measure"]:
         print(
             f"hnx backups mcp: {item['name']} could not be measured: {item['reason']}",
