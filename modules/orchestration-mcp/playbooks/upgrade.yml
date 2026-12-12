@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the server is code in the runtime release, so this proves the installed release answers the
+# server command, records it, then converges the settings and units.
+#   ansible-playbook -i <inventory> modules/orchestration-mcp/playbooks/upgrade.yml
+- name: Upgrade the orchestrator-status MCP server
+  hosts: mod_orchestration_mcp_server
+  become: true
+  tasks:
+    - name: Prove the release and record it
+      ansible.builtin.include_role:
+        name: orchestration_mcp
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: orchestration_mcp

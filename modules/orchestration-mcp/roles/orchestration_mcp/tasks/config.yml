@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# The server's settings (no secret in them): the controller, the token file, the listener and the time limit.
+- name: The settings
+  ansible.builtin.copy:
+    dest: "{{ orchestration_mcp_config_file }}"
+    content: |
+      # Managed by homelabnext (module orchestration-mcp); local changes are overwritten. No secret is here: the
+      # read-scope token is the owner-only file token_file.
+      {{ orchestration_mcp_settings | combine({'ca_file': orchestration_mcp_ca_file} if orchestration_mcp_ca_ref != '' else {}) | to_nice_yaml(indent=2) }}
+    owner: "{{ orchestration_mcp_root_owner }}"
+    group: "{{ orchestration_mcp_group }}"
+    mode: "0644"
+  register: orchestration_mcp_settings_written

@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: the units and the admission table first (nothing listens, nothing is admitted), then the
+# settings and the credential. The account is kept (a system account; removing it is the operator's call).
+- name: Remove the orchestrator-status MCP server
+  hosts: mod_orchestration_mcp_server
+  become: true
+  vars:
+    orchestration_mcp_logical_id: orchestration-mcp
+  tasks:
+    - name: Stop and disable the units
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop:
+        - "orchestration-mcp-http-{{ orchestration_mcp_logical_id }}.service"
+        - "orchestration-mcp-http-{{ orchestration_mcp_logical_id }}-firewall.service"
+      failed_when: false
+    - name: Drop the admission table
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, delete, table, inet, "hnx_orchestration_mcp_{{ orchestration_mcp_logical_id | replace('-', '_') }}"]
+      changed_when: true
+      failed_when: false
+    - name: Remove the units, the settings and the credential
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/orchestration-mcp-http-{{ orchestration_mcp_logical_id }}.service"
+        - "/etc/systemd/system/orchestration-mcp-http-{{ orchestration_mcp_logical_id }}-firewall.service"
+        - /etc/hnx-modules/orchestration-mcp/orchestration-mcp-http.nft
+        - /etc/hnx-modules/orchestration-mcp/orchestration-mcp.yml
+        - /etc/hnx-modules/orchestration-mcp/credentials
+        - /etc/hnx-modules/orchestration-mcp/orchestration-ca.pem
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true

@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module orchestration-mcp, instance {{ orchestration_mcp_logical_id }}); local changes are overwritten.
+# Only the declared clients reach TCP port {{ orchestration_mcp_listen_port }}; any other source is dropped before the server sees it.
+# Only this table is replaced.
+table inet {{ orchestration_mcp_nft_table }}
+delete table inet {{ orchestration_mcp_nft_table }}
+table inet {{ orchestration_mcp_nft_table }} {
+	chain input {
+		type filter hook input priority filter - 5; policy accept;
+{% for client in orchestration_mcp_clients %}
+		{{ 'ip6' if ':' in client else 'ip' }} saddr {{ client }} tcp dport {{ orchestration_mcp_listen_port }} accept comment "hnx-orchestration-mcp-client"
+{% endfor %}
+		tcp dport {{ orchestration_mcp_listen_port }} counter drop comment "hnx-orchestration-mcp-other-sources"
+	}
+}
