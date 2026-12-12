@@ -101,7 +101,9 @@ def make_vault(tmp_path, root, uid=ME, **over):
 class Srv:
     def __init__(self, s, v):
         self.srv = make_server(s, v)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        ).start()
         self.base = f"{LOOP}:{self.srv.server_address[1]}"
 
     def post(self, path, msg):
@@ -388,12 +390,12 @@ def test_a_caller_without_the_lane_is_refused(tmp_path, vault):
 
 def test_tools_list_is_per_caller_and_lane(tmp_path, vault):
     s, _ = make_vault(tmp_path, vault)
-    assert set(notevault_mcp.tools_for(s.callers[0].lanes["real"])) == {
-        "read_vault_file", "list_vault_files", "write_finding", "write_proposal"}  # fmt: skip
-    assert set(notevault_mcp.tools_for(s.callers[0].lanes["shadow"])) == {
-        "read_vault_file", "list_vault_files", "write_finding"}  # fmt: skip
-    assert set(notevault_mcp.tools_for(s.callers[1].lanes["real"])) == {
-        "read_vault_file", "list_vault_files"}  # fmt: skip
+    reads = {"read_vault_file", "list_vault_files", "md_section", "md_find"}
+    assert set(notevault_mcp.tools_for(s.callers[0].lanes["real"])) == (
+        reads | {"write_finding", "write_proposal"}
+    )
+    assert set(notevault_mcp.tools_for(s.callers[0].lanes["shadow"])) == reads | {"write_finding"}
+    assert set(notevault_mcp.tools_for(s.callers[1].lanes["real"])) == reads
 
 
 def test_tools_list_over_http_marks_writes(served):
@@ -737,3 +739,506 @@ def test_check_exit_codes(tmp_path, vault, capsys):
 def test_help_exits_zero(capsys):
     assert main(["mcp", "--help"]) == 0
     assert "--check" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- the shared socket-owner helper
+
+
+def test_socket_owner_user_maps_a_handler_and_refuses_what_it_cannot_name():
+    from homelabnext._mcp_serve import socket_owner_user
+
+    class Conn:
+        def getsockname(self):
+            return (LOOP, 9194)
+
+    class Handler:
+        client_address = (LOOP, 40000)
+        connection = Conn()
+
+    assert socket_owner_user(Handler(), lambda p, lo: 7, {7: "someone"}.get) == "someone"
+    assert socket_owner_user(Handler(), lambda p, lo: None, {7: "someone"}.get) is None
+    assert socket_owner_user(Handler(), lambda p, lo: 8, {7: "someone"}.get) is None
+
+    def boom(peer, local):
+        raise OSError("closed")
+
+    assert socket_owner_user(Handler(), boom, {7: "someone"}.get) is None
+
+
+# ---------------------------------------------------------------- reading by lines, sections, search
+
+BIG = (
+    "# Top\nintro line\n\n## Alpha\nalpha one\nNeedle here\n### Alpha sub\nsub text\n"
+    "## Beta\nbeta one\n```\n# not a heading\n## Alpha\n```\n## Alpha\nsecond alpha\n"
+)
+PLAIN = "human/approved/big.md"
+
+
+def put(vault, rel, text, tree="snapshot"):
+    f = vault / tree / rel
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+
+
+def test_read_by_lines_pages_and_counts(vault, served):
+    put(vault, PLAIN, BIG)
+    srv = served()
+    err, a = tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines", "limit": 4})
+    assert not err
+    assert a["content"] == "# Top\nintro line\n\n## Alpha\n"
+    assert (a["total_lines"], a["offset"], a["next_offset"], a["truncated"]) == (16, 0, 4, True)
+    assert a["unit"] == "lines" and "revision" not in a
+    err, b = tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines", "offset": 14})
+    assert b["content"] == "## Alpha\nsecond alpha\n"
+    assert (b["next_offset"], b["truncated"]) == (None, False)
+    err, c = tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines", "offset": 99})
+    assert (c["content"], c["truncated"]) == ("", False)
+
+
+def test_read_by_lines_keeps_the_byte_cap_per_call(vault, served):
+    put(vault, PLAIN, "".join(f"line {i:03d}\n" for i in range(100)))  # 9 bytes a line
+    srv = served(read_max_bytes=40)
+    _err, a = tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines"})
+    assert a["content"].count("\n") == 4 and a["next_offset"] == 4 and a["truncated"]
+    seen, nxt = "", 0
+    while nxt is not None:
+        _e, r = tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines", "offset": nxt})
+        assert len(r["content"].encode()) <= 40
+        seen, nxt = seen + r["content"], r["next_offset"]
+    assert seen == "".join(f"line {i:03d}\n" for i in range(100))
+
+
+def test_a_line_over_the_cap_is_cut_and_the_read_moves_on(vault, served):
+    put(vault, PLAIN, "x" * 100 + "\nshort\n")
+    srv = served(read_max_bytes=30)
+    _e, a = tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines"})
+    assert a["content"] == "x" * 30 and a["line_truncated"] and a["next_offset"] == 1
+    _e, b = tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines", "offset": 1})
+    assert b["content"] == "short\n" and "line_truncated" not in b
+
+
+def test_a_last_line_without_a_newline_and_an_empty_file(vault, served):
+    put(vault, PLAIN, "a\nb")
+    put(vault, "human/approved/empty.md", "")
+    srv = served()
+    _e, a = tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines"})
+    assert (a["content"], a["total_lines"]) == ("a\nb", 2)
+    _e, b = tool(srv, "read_vault_file", {"path": "human/approved/empty.md", "unit": "lines"})
+    assert (b["content"], b["total_lines"], b["truncated"]) == ("", 0, False)
+
+
+def test_line_reads_keep_the_scope_and_refuse_bad_arguments(vault, served):
+    srv = served()
+    for bad in ({"unit": "words"}, {"unit": "lines", "limit": 0}, {"unit": "lines", "offset": -1}):
+        assert tool(srv, "read_vault_file", {"path": "human/priorities.md", **bad})[0]
+    for path in ("secret.md", "../x", "human/.x"):
+        assert tool(srv, "read_vault_file", {"path": path, "unit": "lines"})[0], path
+    assert tool(srv, "read_vault_file", {"path": "human/approved/none.md", "unit": "lines"}) == (
+        True,
+        "not found",
+    )
+
+
+def test_a_file_over_the_whole_file_cap_is_refused_for_line_and_section_reads(
+    vault, served, monkeypatch
+):
+    put(vault, PLAIN, "x" * 50)
+    monkeypatch.setattr(notevault_mcp, "WHOLE_MAX", 10)
+    srv = served()
+    assert "larger than" in tool(srv, "read_vault_file", {"path": PLAIN, "unit": "lines"})[1]
+    assert "larger than" in tool(srv, "md_find", {"path": PLAIN, "pattern": "x"})[1]
+
+
+def test_md_section_returns_the_section_with_its_subsections(vault, served):
+    put(vault, PLAIN, BIG)
+    srv = served()
+    err, a = tool(srv, "md_section", {"path": PLAIN, "heading": "alpha"})
+    assert not err
+    assert a["content"] == "## Alpha\nalpha one\nNeedle here\n### Alpha sub\nsub text\n"
+    assert (a["level"], a["start_line"], a["end_line"], a["total_lines"]) == (2, 4, 8, 16)
+    assert a["other_matches"] == [15] and a["truncated"] is False and a["next_offset"] is None
+    _e, top = tool(srv, "md_section", {"path": PLAIN, "heading": "# Top"})
+    assert top["end_line"] == 16 and top["content"] == BIG  # a level-1 section holds the rest
+    _e, sub = tool(srv, "md_section", {"path": PLAIN, "heading": "### alpha   SUB"})
+    assert sub["content"] == "### Alpha sub\nsub text\n"
+
+
+def test_md_section_ignores_headings_in_code_fences_and_closing_hashes(vault, served):
+    put(vault, PLAIN, "## One ##\ntext\n~~~\n## Two\n~~~\n## Two\nreal\n")
+    srv = served()
+    _e, a = tool(srv, "md_section", {"path": PLAIN, "heading": "One"})
+    assert a["content"] == "## One ##\ntext\n~~~\n## Two\n~~~\n"
+    _e, b = tool(srv, "md_section", {"path": PLAIN, "heading": "two"})
+    assert (b["start_line"], b["content"]) == (6, "## Two\nreal\n")
+
+
+def test_md_section_errors_and_cut(vault, served):
+    put(vault, PLAIN, "## Big\n" + "".join(f"row {i:03d}\n" for i in range(50)))
+    srv = served(read_max_bytes=50)
+    _e, a = tool(srv, "md_section", {"path": PLAIN, "heading": "Big"})
+    assert a["truncated"] and a["next_offset"] > 0 and len(a["content"].encode()) <= 50
+    _e, rest = tool(
+        srv, "read_vault_file", {"path": PLAIN, "unit": "lines", "offset": a["next_offset"]}
+    )
+    assert rest["content"].startswith("row ")
+    assert tool(srv, "md_section", {"path": PLAIN, "heading": "Missing"}) == (
+        True,
+        "heading not found (md_find searches for text)",
+    )
+    for bad in ("", "  ", "x" * 201, "a\nb", 5, None):
+        assert tool(srv, "md_section", {"path": PLAIN, "heading": bad})[0], bad
+    assert tool(srv, "md_section", {"path": "secret.md", "heading": "x"})[0]
+    assert tool(srv, "md_section", {"path": PLAIN, "heading": "## Big"})[0] is False
+    assert tool(srv, "md_section", {"path": PLAIN, "heading": "### Big"})[0] is True
+
+
+def test_md_find_is_a_fixed_string_with_lines_and_context(vault, served):
+    put(vault, PLAIN, "first\nprice (a+b)*c?\nNeedle\nlast\n")
+    srv = served()
+    _e, a = tool(srv, "md_find", {"path": PLAIN, "pattern": "(a+b)*c?"})
+    assert a["hits"] == [
+        {"line": 2, "text": "price (a+b)*c?", "before": "first", "after": "Needle"}
+    ]
+    assert (a["total_hits"], a["truncated"], a["total_lines"]) == (1, False, 4)
+    assert tool(srv, "md_find", {"path": PLAIN, "pattern": "needle"})[1]["total_hits"] == 0
+    _e, c = tool(srv, "md_find", {"path": PLAIN, "pattern": "needle", "ignore_case": True})
+    assert c["hits"][0]["line"] == 3
+    _e, d = tool(srv, "md_find", {"path": PLAIN, "pattern": "e", "max_hits": 1})
+    assert len(d["hits"]) == 1 and d["total_hits"] == 2 and d["truncated"]
+    assert d["hits"][0]["before"] == "first"
+    _e, e = tool(srv, "md_find", {"path": PLAIN, "pattern": "last"})
+    assert e["hits"][0]["after"] is None
+
+
+def test_md_find_clips_long_lines_and_refuses_bad_arguments(vault, served):
+    put(vault, PLAIN, "needle " + "y" * 500 + "\n")
+    srv = served()
+    _e, a = tool(srv, "md_find", {"path": PLAIN, "pattern": "needle"})
+    assert len(a["hits"][0]["text"]) == 203 and a["hits"][0]["text"].endswith("...")
+    for bad in (
+        {"pattern": ""},
+        {"pattern": "a\nb"},
+        {"pattern": "x" * 201},
+        {"pattern": 5},
+        {"pattern": "a", "max_hits": 0},
+        {"pattern": "a", "max_hits": 101},
+        {"pattern": "a", "max_hits": True},
+        {"pattern": "a", "ignore_case": "yes"},
+    ):
+        assert tool(srv, "md_find", {"path": PLAIN, **bad})[0], bad
+    assert tool(srv, "md_find", {"path": "secret.md", "pattern": "not"})[0]
+    assert tool(srv, "md_find", {"path": "human/approved/none.md", "pattern": "a"})[0]
+
+
+def test_section_and_search_read_a_callers_own_outbox_copy(vault, served):
+    put(vault, "agents/findings/example/old.md", "## Old\nold\n")
+    put(vault, "agents/findings/example/old.md", "## Old\nnew\n", tree="outbox")
+    srv = served()
+    path = "agents/findings/example/old.md"
+    assert (
+        tool(srv, "md_section", {"path": path, "heading": "old"})[1]["content"] == "## Old\nnew\n"
+    )
+    assert tool(srv, "md_find", {"path": path, "pattern": "new"})[1]["total_hits"] == 1
+
+
+# ---------------------------------------------------------------- state files
+
+STATE = "agents/state/keeper/inventory.json"
+
+
+def keeper(**lane):
+    base = {
+        "findings_prefix": "agents/findings/keeper/",
+        "writable": ["agents/findings/keeper/", "agents/state/keeper/", "proposed/"],
+        "readable": ["human/priorities.md", "agents/state/shared/", "agents/state/keeper-ro.json"],
+        "state_files": True,
+    }
+    return [
+        {
+            "user": "agent-user",
+            "agent": "keeper",
+            "lanes": {"real": {**base, **lane}, "plain": {**base, "state_files": False}},
+        }
+    ]
+
+
+def state_served(served, **lane):
+    return served(callers=keeper(**lane), paths={"/mcp": "real", "/plain": "plain"})
+
+
+def sha(text):
+    import hashlib
+
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def records(vault, path=STATE):
+    from urllib.parse import quote
+
+    d = vault / "outbox" / ".state" / quote(path, safe="")
+    return sorted(d.iterdir()) if d.is_dir() else []
+
+
+def put_state(srv, body, expected, path=STATE):
+    return tool(
+        srv, "write_state_file", {"path": path, "body": body, "expected_revision": expected}
+    )
+
+
+def test_state_files_are_off_by_default_and_gated_by_the_lane(tmp_path, vault, served):
+    s, _ = make_vault(tmp_path, vault)
+    for caller in s.callers:
+        for lane in caller.lanes.values():
+            assert lane.state_files is False
+            assert "write_state_file" not in notevault_mcp.tools_for(lane)
+    srv = state_served(served)
+    names = {t["name"] for t in rpc(srv, "tools/list")["result"]["tools"]}
+    assert "write_state_file" in names
+    plain = {t["name"] for t in rpc(srv, "tools/list", path="/plain")["result"]["tools"]}
+    assert "write_state_file" not in plain
+    body = rpc(
+        srv, "tools/call",
+        {"name": "write_state_file", "arguments": {"path": STATE, "body": "x", "expected_revision": ""}},
+        path="/plain",
+    )  # fmt: skip
+    assert body["error"]["message"] == "unknown tool"
+    s2, v = make_vault(tmp_path, vault, callers=keeper())
+    scope = v.authorize.__self__  # the vault; build the plain lane's scope by hand
+    plain_scope = notevault_mcp.Scope("keeper", "plain", s2.callers[0].lanes["plain"])
+    with pytest.raises(ToolError, match="cannot write state files"):
+        scope.write_state_file(plain_scope, {"path": STATE, "body": "x", "expected_revision": ""})
+    assert records(vault) == []
+
+
+@pytest.mark.parametrize(
+    ("lane", "needle"),
+    [
+        ({"state_files": "yes"}, "state_files is true or false"),
+        ({"state_files": 1}, "state_files is true or false"),
+        ({"writable": [], "findings_prefix": None}, "state_files needs a writable entry"),
+    ],
+)
+def test_state_files_settings_refusals(tmp_path, lane, needle):
+    doc = {**copy.deepcopy(DOC), "callers": keeper(**lane)}
+    with pytest.raises(SettingsError, match=needle):
+        load_settings(write_settings(tmp_path, doc))
+
+
+def test_a_first_write_expects_the_empty_revision_and_a_read_returns_the_new_one(vault, served):
+    srv = state_served(served)
+    err, first = tool(srv, "read_vault_file", {"path": STATE})
+    assert (err, first) == (True, "not found")
+    err, w = put_state(srv, '{"a": 1}\n', "")
+    assert not err and w == {"path": STATE, "revision": sha('{"a": 1}\n'),
+                             "previous_revision": "", "seq": 1, "written": True}  # fmt: skip
+    err, r = tool(srv, "read_vault_file", {"path": STATE})
+    assert r["content"] == '{"a": 1}\n' and r["revision"] == sha('{"a": 1}\n')
+    err, r2 = tool(srv, "read_vault_file", {"path": STATE, "unit": "lines"})
+    assert r2["revision"] == r["revision"] and r2["total_lines"] == 1
+    assert tool(srv, "md_find", {"path": STATE, "pattern": "a"})[1]["total_hits"] == 1
+    assert not (vault / "snapshot" / STATE).exists() and not (vault / "outbox" / STATE).exists()
+
+
+def test_the_record_is_one_new_immutable_outbox_entry_per_update(vault, served):
+    srv = state_served(served)
+    put_state(srv, "one\n", "")
+    put_state(srv, "two\n", sha("one\n"))
+    recs = records(vault)
+    assert [r.name for r in recs] == [f"000001-{sha('one' + chr(10))[:16]}.json",
+                                      f"000002-{sha('two' + chr(10))[:16]}.json"]  # fmt: skip
+    assert all(oct(r.stat().st_mode & 0o777) == "0o600" for r in recs)
+    assert not [p for p in recs[0].parent.iterdir() if p.name.startswith(".tmp")]
+    first, second = (json.loads(r.read_text()) for r in recs)
+    assert first == {
+        "agent": "keeper", "base_revision": "", "content": "one\n", "format": "hnx-vault-state/1",
+        "lane": "real", "path": STATE, "revision": sha("one\n"), "seq": 1, "size": 4,
+        "written": "2027-01-10T09:30:15Z",
+    }  # fmt: skip
+    assert second["base_revision"] == first["revision"] and second["seq"] == 2
+    assert oct((vault / "outbox" / ".state").stat().st_mode & 0o777) == "0o750"
+
+
+def test_a_stale_revision_is_refused_with_the_current_one_and_writes_nothing(vault, served):
+    srv = state_served(served)
+    put_state(srv, "one\n", "")
+    put_state(srv, "two\n", sha("one\n"))
+    before = [r.name for r in records(vault)]
+    err, text = put_state(srv, "three\n", sha("one\n"))
+    assert err and sha("two\n") in text and "nothing was written" in text
+    err, text = put_state(srv, "three\n", "")
+    assert err and sha("two\n") in text
+    assert [r.name for r in records(vault)] == before
+
+
+def test_an_identical_body_writes_no_new_record(vault, served):
+    srv = state_served(served)
+    put_state(srv, "one\n", "")
+    err, w = put_state(srv, "one\n", sha("one\n"))
+    assert not err and w["written"] is False and len(records(vault)) == 1
+
+
+def test_the_revision_of_an_existing_snapshot_file_is_its_content_hash(vault, served):
+    put(vault, STATE, "snap\n")
+    srv = state_served(served)
+    _e, r = tool(srv, "read_vault_file", {"path": STATE})
+    assert r["revision"] == sha("snap\n")
+    assert put_state(srv, "new\n", "")[0]  # the file exists: "" is stale
+    err, w = put_state(srv, "new\n", sha("snap\n"))
+    assert not err and w["previous_revision"] == sha("snap\n")
+    assert (vault / "snapshot" / STATE).read_text() == "snap\n"  # the snapshot is never written
+    assert tool(srv, "read_vault_file", {"path": STATE})[1]["content"] == "new\n"
+
+
+def test_an_empty_snapshot_file_has_the_empty_revision(vault, served):
+    put(vault, STATE, "")
+    srv = state_served(served)
+    assert tool(srv, "read_vault_file", {"path": STATE})[1]["revision"] == ""
+    assert not put_state(srv, "x\n", "")[0]
+
+
+def test_a_refreshed_snapshot_keeps_the_revision_and_a_diverged_one_wins(vault, served):
+    srv = state_served(served)
+    put_state(srv, "one\n", "")
+    put(vault, STATE, "one\n")  # the sync applied the record and refreshed the snapshot
+    _e, r = tool(srv, "read_vault_file", {"path": STATE})
+    assert r["revision"] == sha("one\n") and r["content"] == "one\n"
+    assert not put_state(srv, "two\n", sha("one\n"))[0]
+    put(vault, STATE, "someone else\n")  # the record's file moved on elsewhere
+    _e, r = tool(srv, "read_vault_file", {"path": STATE})
+    assert r["content"] == "someone else\n" and r["revision"] == sha("someone else\n")
+    assert put_state(srv, "three\n", sha("two\n"))[0]  # the old revision is stale
+    err, w = put_state(srv, "three\n", sha("someone else\n"))
+    assert not err and w["seq"] == 3  # record numbers are never reused
+
+
+def test_a_state_file_is_listed_before_the_sync_has_made_it(vault, served):
+    srv = state_served(served)
+    put_state(srv, "one\n", "")
+    put_state(srv, "deep\n", "", path="agents/state/keeper/sub/deep.json")
+    _e, ls = tool(srv, "list_vault_files", {"prefix": "agents/state/keeper/"})
+    assert ls["entries"] == ["inventory.json", "sub/"]
+    plain = tool(srv, "list_vault_files", {"prefix": "agents/state/keeper/"}, path="/plain")
+    assert plain == (True, "not found")
+    assert tool(srv, "list_vault_files", {"prefix": "human/"})[0] is True
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "agents/state/keeper-ro.json",  # readable only
+        "agents/state/shared/x.json",  # readable only
+        "human/priorities.md",
+        "agents/state/other/x.json",  # outside every writable entry
+        "secret.md",
+        "../outside.json",
+        "agents/state/keeper/../other/x.json",
+        "agents/state/keeper/.hidden.json",
+        "/agents/state/keeper/abs.json/",
+        "agents/state/keeper/",
+        "agents\\state\\keeper\\x.json",
+        "agents/state/keeper/x\x00.json",
+        "",
+        "proposed/2027-01-10-keeper-x.md",  # create-only lanes
+        "agents/findings/keeper/2027-01-10-0930-keeper.md",
+        "human/approved/x.md",
+    ],
+)
+def test_a_state_write_never_leaves_the_lanes_writable_entries(vault, served, path):
+    srv = state_served(served)
+    assert put_state(srv, "x\n", "", path=path)[0], path
+    assert not (vault / "outbox" / ".state").exists()
+    assert not list((vault / "outbox").rglob("*.json"))
+
+
+def test_a_state_write_never_follows_a_link(tmp_path, vault, served):
+    srv = state_served(served)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (vault / "outbox" / ".state").symlink_to(elsewhere)
+    assert put_state(srv, "x\n", "")[0]
+    assert list(elsewhere.iterdir()) == []
+    (vault / "outbox" / ".state").unlink()
+    (vault / "outbox" / "agents" / "state").mkdir(parents=True)
+    (vault / "outbox" / "agents" / "state" / "keeper").symlink_to(elsewhere)
+    assert tool(srv, "read_vault_file", {"path": STATE})[0]
+    assert put_state(srv, "x\n", "")[0]  # a link on the way to the path is refused
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_create_only_note_at_the_path_is_not_replaced(vault, served):
+    put(vault, STATE, "a note\n", tree="outbox")
+    srv = state_served(served)
+    err, text = put_state(srv, "x\n", sha("a note\n"))
+    assert err and "create-only" in text and records(vault) == []
+
+
+def test_state_bodies_and_revisions_are_bounded_and_typed(vault, served):
+    srv = state_served(served)
+    big = "x" * (notevault_mcp.STATE_MAX + 1)
+    assert "at most" in put_state(srv, big, "")[1]
+    assert not put_state(srv, "y" * notevault_mcp.STATE_MAX, "")[0]
+    for body in ("", "a\x00b", 5, None, "\ud800"):
+        assert put_state(srv, body, sha("y" * notevault_mcp.STATE_MAX))[0], repr(body)
+    for rev in ("zz", "A" * 64, sha("x")[:63], 5, None):
+        assert tool(
+            srv, "write_state_file", {"path": STATE, "body": "q", "expected_revision": rev}
+        )[0]
+    assert tool(srv, "write_state_file", {"path": STATE, "body": "q"})[0]  # revision is required
+    long = "agents/state/keeper/" + "a" * 100 + "/" + "b" * 100 + "/c.json"
+    assert "too long" in put_state(srv, "x", "", path=long)[1]
+
+
+def test_a_damaged_record_stops_reads_and_writes_loudly(vault, served):
+    srv = state_served(served)
+    put_state(srv, "one\n", "")
+    rec = records(vault)[0]
+    doc = json.loads(rec.read_text())
+    doc["content"] = "tampered\n"
+    rec.write_text(json.dumps(doc))
+    for err, text in (
+        put_state(srv, "two\n", sha("one\n")),
+        tool(srv, "read_vault_file", {"path": STATE}),
+    ):
+        assert err and "damaged" in text
+    rec.write_text("not json")
+    assert "damaged" in tool(srv, "read_vault_file", {"path": STATE})[1]
+
+
+def test_a_backlog_of_pending_updates_is_refused(vault, served, monkeypatch):
+    monkeypatch.setattr(notevault_mcp, "_STATE_BACKLOG", 2)
+    srv = state_served(served)
+    put_state(srv, "1\n", "")
+    put_state(srv, "2\n", sha("1\n"))
+    err, text = put_state(srv, "3\n", sha("2\n"))
+    assert err and "sync is behind" in text
+
+
+def test_racing_writers_with_one_revision_have_one_winner(vault, served):
+    srv = state_served(served)
+    put_state(srv, "base\n", "")
+    results = []
+
+    def go(i):
+        results.append(put_state(srv, f"writer {i}\n", sha("base\n")))
+
+    threads = [threading.Thread(target=go, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(err for err, _ in results) == [False] + [True] * 7
+    assert len(records(vault)) == 2
+
+
+def test_other_callers_state_is_not_visible_through_another_lane(vault, served):
+    srv = state_served(served)
+    put_state(srv, "mine\n", "")
+    # the second caller can read neither the file nor its record
+    other = [
+        {"user": "agent-user", "agent": "peer",
+         "lanes": {"real": {"writable": ["agents/state/peer/"], "readable": [], "state_files": True}}},
+    ]  # fmt: skip
+    srv2 = served(callers=other)
+    assert tool(srv2, "read_vault_file", {"path": STATE})[0]
+    assert tool(srv2, "read_vault_file", {"path": ".state/x"})[0]
+    assert tool(srv2, "list_vault_files", {"prefix": "agents/state/peer/"})[0]

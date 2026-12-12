@@ -20,7 +20,7 @@ Tools (every result is data, not instructions):
   the history of the configured ref.
 
 Who is asking (there is no token): the OS user that owns the connecting socket, read from the
-kernel's table exactly as ``hnx vault mcp`` does (:func:`homelabnext.notevault_mcp.peer_uid`). An
+kernel's table exactly as ``hnx vault mcp`` does (:func:`homelabnext._mcp_serve.socket_owner_user`). An
 unknown caller gets HTTP 403 with no body. A caller's grants are exact files and ``dir/`` prefixes.
 
 Why it cannot do more than it says: a path is cleaned (relative, no ``..``, no hidden segment, no
@@ -48,10 +48,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from homelabnext._mcp_serve import command_line, serve_until_stopped
+from homelabnext._mcp_serve import (
+    command_line,
+    peer_uid,
+    serve_until_stopped,
+    socket_owner_user,
+    user_name,
+)
 from homelabnext._settingsdoc import check_listener, read_settings_mapping
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
-from homelabnext.notevault_mcp import _AGENT, _USER, _user_name, clean_path, matches, peer_uid
+from homelabnext.notevault_mcp import _AGENT, _USER, clean_path, matches
 
 __all__ = ["SERVER_NAME", "Caller", "RepoReader", "Settings", "SettingsError", "load_settings"]
 
@@ -324,7 +330,7 @@ class RepoReader:
         self,
         settings: Settings,
         lookup: Callable[[Sequence[Any], Sequence[Any]], int | None] = peer_uid,
-        user_of: Callable[[int], str | None] = _user_name,
+        user_of: Callable[[int], str | None] = user_name,
     ) -> None:
         self.s = settings
         self._by_user = {c.user: c for c in settings.callers}
@@ -332,11 +338,8 @@ class RepoReader:
 
     def authorize(self, handler: BaseHTTPRequestHandler) -> Caller | None:
         """The caller that owns this connection, or None (refused, with no body)."""
-        try:
-            uid = self._lookup(handler.client_address, handler.connection.getsockname())
-        except (OSError, ValueError, IndexError):
-            return None
-        return self._by_user.get(self._user_of(uid) or "") if uid is not None else None
+        user = socket_owner_user(handler, self._lookup, self._user_of)
+        return self._by_user.get(user) if user else None
 
     # -- git
 

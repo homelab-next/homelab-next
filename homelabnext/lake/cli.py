@@ -336,6 +336,9 @@ def _mcp(ns: argparse.Namespace) -> int:
         raise _Usage(str(exc)) from None
     if ns.http and (settings.listen_host is None or settings.listen_port is None):
         raise _Usage("--http needs listen_host and listen_port in the settings")
+    if settings.callers is not None and not ns.http:
+        # the stdio form has no socket to take an owner from: serving it would ignore the list
+        raise _Usage("callers is a setting of the network form: use --http, or remove callers")
     if ns.check:
         from homelabnext.mcp.server import sdk_missing
 
@@ -354,6 +357,7 @@ def _mcp(ns: argparse.Namespace) -> int:
         print(
             f"hnx lake mcp: ok, signed in as {settings.user}, {len(got['tables'])} table(s) in "
             f"{settings.catalog}.{{{','.join(settings.schemas)}}}{where}"
+            + (f"; {len(settings.callers)} caller(s)" if settings.callers is not None else "")
         )
         return 0 if (ns.http or sdk == "present") else 2
     if ns.http:

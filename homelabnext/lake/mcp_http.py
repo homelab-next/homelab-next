@@ -27,14 +27,15 @@ from __future__ import annotations
 
 import sys
 import threading
-from collections.abc import Mapping
-from http.server import ThreadingHTTPServer
+from collections.abc import Callable, Mapping, Sequence
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from homelabnext._mcp_serve import peer_uid, socket_owner_user, user_name
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
 from .errors import LakeError
-from .mcp_tools import INSTRUCTIONS, SERVER_NAME, TOOLS, LakeReader, Settings
+from .mcp_tools import INSTRUCTIONS, SERVER_NAME, TOOLS, Allow, LakeReader, Settings
 
 __all__ = ["HTTP_TOOLS", "handle_message", "make_server", "serve"]
 
@@ -74,16 +75,18 @@ HTTP_TOOLS: dict[str, dict[str, Any]] = {
 }
 
 
-def _run(reader: LakeReader, name: str, args: Mapping[str, Any]) -> Any:
-    """One tool call, exactly as the stdio tools make it."""
+def _run(reader: LakeReader, name: str, args: Mapping[str, Any], allow: Allow | None = None) -> Any:
+    """One tool call, exactly as the stdio tools make it (``allow``: this caller's tables)."""
     from .readonly import QueryRefused
 
     try:
         if name == "list_tables":
-            return reader.list_tables(args.get("schema") or None)
+            return reader.list_tables(args.get("schema") or None, allow)
         if name == "describe_table":
-            return reader.describe_table(args.get("table"))  # type: ignore[arg-type]
-        return reader.query(args.get("sql"), args.get("params"), args.get("max_rows") or None)  # type: ignore[arg-type]
+            return reader.describe_table(args.get("table"), allow)  # type: ignore[arg-type]
+        return reader.query(
+            args.get("sql"), args.get("params"), args.get("max_rows") or None, allow
+        )  # type: ignore[arg-type]
     except QueryRefused as exc:
         raise ToolError(f"refused: {exc}") from None
     except LakeError as exc:
@@ -94,24 +97,50 @@ def _run(reader: LakeReader, name: str, args: Mapping[str, Any]) -> Any:
         raise ToolError(f"the read failed: {type(exc).__name__}") from None
 
 
-def handle_message(reader: LakeReader, msg: Any, lock: threading.Lock | None = None) -> Any:
+def handle_message(
+    reader: LakeReader, msg: Any, lock: threading.Lock | None = None, allow: Allow | None = None
+) -> Any:
     """One JSON-RPC message: the response object, or None for a notification."""
     gate = lock or threading.Lock()
 
     def call(name: str, args: dict[str, Any]) -> Any:
         with gate:
-            return _run(reader, name, args)
+            return _run(reader, name, args, allow)
 
     return handle_rpc(
         msg, server_name=SERVER_NAME, instructions=INSTRUCTIONS, tools=HTTP_TOOLS, call=call
     )
 
 
-def make_server(settings: Settings, reader: LakeReader) -> ThreadingHTTPServer:
-    """The listener (not started). ``listen_port`` 0 in a test picks a free port."""
+def make_server(
+    settings: Settings,
+    reader: LakeReader,
+    lookup: Callable[[Sequence[Any], Sequence[Any]], int | None] = peer_uid,
+    user_of: Callable[[int], str | None] = user_name,
+) -> ThreadingHTTPServer:
+    """The listener (not started). ``listen_port`` 0 in a test picks a free port. With
+    ``callers`` in the settings each request is tied to the OS user that owns its socket
+    (``lookup`` and ``user_of`` are seams for a test): a user that is not listed gets a bare 403,
+    and a listed one reads only its own tables."""
     if settings.listen_host is None or settings.listen_port is None:
         raise ValueError("listen_host and listen_port are required for the network form")
     lock = threading.Lock()
+    if settings.callers is not None:
+        allowed = {c.user: c.allow for c in settings.callers}
+
+        def authorize(handler: BaseHTTPRequestHandler) -> Allow | None:
+            user = socket_owner_user(handler, lookup, user_of)
+            return allowed.get(user) if user else None
+
+        return make_http_server(
+            settings.listen_host,
+            settings.listen_port,
+            settings.path,
+            settings.timeout_s,
+            lambda msg, allow: handle_message(reader, msg, lock, allow),
+            name="hnx-lake-mcp",
+            resolve=authorize,
+        )
     return make_http_server(
         settings.listen_host,
         settings.listen_port,
