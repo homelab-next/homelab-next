@@ -494,6 +494,7 @@ def cert(tmp_path_factory):
 def test_verified_tls_with_a_private_ca_and_an_untrusted_certificate_refused(tmp_path, cert):
     srv, _ = start(pve_routes(), f"PVEAPIToken={PVE_TOK}")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(str(cert[0]), str(cert[1]))
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     url = f"https://{LOOP}:{srv.server_address[1]}"
