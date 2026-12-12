@@ -852,7 +852,8 @@ def test_main_sets_up_a_key_only_reader_in_a_read_only_group_and_a_second_run_ch
         assert u["svc"] is True and u["active"] is True and u["groups"] == [gid]
         added = [json.loads(b) for p, b in front.posts if p == "/manage/users/add"]
         assert (
-            len(added) == 1 and "user_password" not in added[0] and "user_isadmin" not in added[0]
+            # key-only: the password is present and EMPTY (the product requires the key; empty = no password on a service account)
+            len(added) == 1 and added[0].get("user_password") == "" and "user_isadmin" not in added[0]
         )
         # the key: the same UPDATE as the administrator's, on psql's standard input only
         sql = (tmp_path / "psql.stdin.log").read_text()
