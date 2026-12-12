@@ -23,3 +23,7 @@ cape_script_dir: "{{ cape_data_root }}/bin"
 cape_services: [cape, cape-processor, cape-web, cape-rooter]
 # the sandbox reads conf/<name>.conf.d/*.conf after conf/<name>.conf (lib/cuckoo/common/config.py)
 cape_conf_dropin: "{{ cape_root }}/conf"
+# the results export timer reports its runs (role last_run, docs/role-interface.md section 8)
+cape_last_run_dir: /var/lib/homelabnext/last-run
+cape_last_run_group: root
+cape_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

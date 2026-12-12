@@ -43,6 +43,15 @@
   no_log: true
   when: not ansible_check_mode
 
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ cape_last_run_dir }}"
+    last_run_group: "{{ cape_last_run_group }}"
+    last_run_writer: "{{ cape_last_run_writer }}"
+  when: cape_results_timer | bool
+
 - name: Install the API access filter and the results export units
   ansible.builtin.template:
     src: "{{ item }}.j2"
