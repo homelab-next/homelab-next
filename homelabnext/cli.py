@@ -356,6 +356,13 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "the settings'; --check reads every configured host)",
         lambda a: importlib.import_module("homelabnext.backups_mcp").main(a),
     ),
+    "repo": (
+        "mcp (the read-only git-repository MCP server over streamable HTTP: list_repo_files, "
+        "read_repo_file, md_section, md_find, commit_exists, show_file_at_commit on a local "
+        "mirror at one ref; the caller is the OS user that owns the connecting socket and its "
+        "file grants are the settings'; --check resolves the ref)",
+        lambda a: importlib.import_module("homelabnext.repo_mcp").main(a),
+    ),
     "logbursts": (
         "cluster a log's error lines in time into bursts, collapse them to distinct message shapes "
         "and say ONGOING (exit 1) or RECOVERED (exit 0); --benign takes a reviewed list",
