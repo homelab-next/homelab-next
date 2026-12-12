@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: export the results first (export_first), then delete the gateway env file (the key), the
+# wrapper and its configuration so nothing can start a run. The data root (the results, the export,
+# the source and the environment) and the service user are kept for the operator to archive or
+# delete; the decommission audit (module.yml lifecycle.remove.audit) checks nothing still names it.
+- name: Remove the self-assessment framework
+  hosts: mod_raptor_server
+  become: true
+  tasks:
+    - name: Export the results first
+      ansible.builtin.include_role:
+        name: raptor
+        tasks_from: export
+    - name: Delete the gateway env file, the wrapper and its configuration
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ raptor_env_file | default('/etc/hnx-raptor/gateway.env') }}"
+        - "{{ raptor_wrapper_path | default('/usr/local/bin/hnx-raptor') }}"
+        - "{{ raptor_config_file | default('/etc/hnx-raptor/config.json') }}"

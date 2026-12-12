@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the self-assessment framework on the isolated guest the site placed the
+# module's `server` role on. The apply path (docs/modules/apply.md) renders its own modules.yml
+# from the selection and does not import this file; it is the module's own entry point:
+#   ansible-playbook -i <inventory with --selection> modules/raptor/playbooks/install.yml
+# The first run clones the pinned source and installs the pinned packages and needs the
+# install-time egress (README, "Egress"). It starts no run: runs are the operator's, by hand.
+- name: Install the self-assessment framework
+  hosts: mod_raptor_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: raptor
+        tasks_from: readiness
+      tags: [mod_raptor]
+  roles:
+    - role: raptor
+      tags: [mod_raptor]
