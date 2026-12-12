@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - cape_logical_id is match(cape_name_pattern)
+      - cape_source_ref is match(cape_commit_pattern)
+      - cape_source_repository is match('^https://[a-z0-9.-]+(/[A-Za-z0-9_.-]+)+\.git\Z')
+      - cape_kvm_commands is sequence and cape_kvm_commands is not string
+      - cape_kvm_commands | reject('match', cape_command_pattern) | list | length == 0
+      # the guest's own IPv4 address, in dotted form: a hostname and all interfaces are refused
+      - cape_bind is match(cape_ipv4_pattern)
+      - cape_bind != '0.0.0.0'
+      - cape_web_port | int >= 1 and cape_web_port | int <= 65535
+      - cape_data_root is match(cape_path_pattern)
+      - cape_admin_user is match(cape_account_pattern)
+      - cape_admin_login_ref is match(cape_ref_pattern)
+      - cape_db_login_ref is match(cape_ref_pattern)
+      - cape_admin_login_ref != cape_db_login_ref
+      - cape_api_allowed_sources is sequence and cape_api_allowed_sources is not string
+      - cape_api_allowed_sources | reject('match', cape_ipv4_pattern) | list | length == 0
+      - cape_api_allowed_sources | unique | list | length == cape_api_allowed_sources | length
+      - cape_api_allowed_sources | select('equalto', '0.0.0.0') | list | length == 0
+      - cape_api_user is match(cape_account_pattern)
+      - cape_api_user != cape_admin_user
+      - cape_api_client_login_ref is match(cape_ref_pattern)
+      - cape_api_client_login_ref not in [cape_admin_login_ref, cape_db_login_ref]
+      - cape_api_ratelimit is match('^[1-9][0-9]{0,4}/[smhd]\Z')
+      - cape_analysis_network_name is match(cape_name_pattern)
+      - cape_analysis_bridge is match(cape_bridge_pattern)
+      - cape_analysis_gateway is match(cape_ipv4_pattern)
+      - cape_analysis_guest_ip is match(cape_ipv4_pattern)
+      - cape_analysis_gateway != cape_analysis_guest_ip
+      - cape_analysis_gateway != cape_bind
+      - cape_analysis_prefix | int >= 16 and cape_analysis_prefix | int <= 29
+      - cape_analysis_egress in ['none', 'nat']
+      - cape_analysis_domain is match(cape_name_pattern)
+      - cape_analysis_disk_path is match(cape_path_pattern)
+      - cape_analysis_disk_path is match('^.*\.qcow2\Z')
+      - cape_analysis_disk_bus in ['sata', 'virtio', 'ide']
+      - cape_analysis_nic_model in ['e1000', 'rtl8139', 'virtio']
+      - cape_analysis_vcpus | int >= 1
+      - cape_analysis_memory_mb | int >= 1024
+      - cape_analysis_arch in ['x64', 'x86']
+      - cape_analysis_snapshot_name is match(cape_name_pattern)
+      - cape_analysis_agent_port | int >= 1 and cape_analysis_agent_port | int <= 65535
+      - cape_analysis_agent_wait | int >= 30
+      - cape_installer_timeout | int >= 600
+    fail_msg: >-
+      cape: a lowercase instance id, the 40-hex CAPEv2 commit, an https clone address ending .git,
+      upstream installer command words, the guest's own IPv4 address for the web UI (not all
+      interfaces), absolute canonical paths, three distinct secret: references, client addresses (none: the guest only) and an API account and rate limit, an analysis network
+      with a gateway and a guest address of its own (egress none or nat), a qcow2 image path and
+      a guest of 1 or more vCPUs and 1024 or more MiB
+  tags: [readiness, health, backup, restore, export, upgrade]

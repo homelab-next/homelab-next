@@ -1,0 +1,4 @@
+---
+group: Added
+---
+module `cape` (feature): CAPEv2 sample analysis for the lab's self-audit, installed at a pinned commit with upstream's own installers on a contained guest (exposure `isolated`, about 16 vCPU / 64 GB / 500 GB). The role requires and checks nested virtualization (`/dev/kvm` and the CPU flag) and never touches the hypervisor; it defines one KVM analysis guest from the site's prepared image on a libvirt network with no route out (egress `none` by default, `nat` a site choice); the web UI and REST API listen on the guest's own address only, with the administrator's password read by name from the secret store; each finished analysis's JSON report and a summary record (task id, sha256, start and end in UTC, score, signature count) are exported as results, and samples stay on the guest. A first draft: see the README for what is deferred.

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# The exit copy: every finished analysis's report and summary record first (so the results tree is
+# current), then a snapshot of it under <data root>/export/<stamp>/ with a sha256 listing. Samples,
+# dropped files, memory dumps and screenshots are not in it and never leave the guest by this path.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Install the script and create the results directory
+      ansible.builtin.include_tasks: results.yml
+    - name: Export every finished report as a result
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ cape_script_dir }}/cape_results.py", export, "{{ cape_root }}/storage/analyses", "{{ cape_results_dir }}"]
+      become_user: "{{ cape_user }}"
+      changed_when: true
+    - name: Write the snapshot (a snapshot is never overwritten)
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ cape_script_dir }}/cape_results.py", snapshot, "{{ cape_results_dir }}", "{{ cape_export_dir }}"]
+      register: cape_snapshot
+      changed_when: true
+      failed_when: cape_snapshot.rc != 0 and 'nothing to snapshot' not in cape_snapshot.stderr
+  tags: [export, backup]

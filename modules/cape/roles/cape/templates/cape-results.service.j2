@@ -1,0 +1,10 @@
+# Managed by the cape module; do not edit.
+[Unit]
+Description=Export finished sample-analysis reports as results (reports and summaries, never samples)
+After=cape-processor.service
+
+[Service]
+Type=oneshot
+User={{ cape_user }}
+Group={{ cape_group }}
+ExecStart=/usr/bin/python3 -I {{ cape_script_dir }}/cape_results.py export {{ cape_root }}/storage/analyses {{ cape_results_dir }}

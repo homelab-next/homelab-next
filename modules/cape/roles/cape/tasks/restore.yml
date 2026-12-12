@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore the results tree (reports and summaries) from a snapshot: the snapshot is checked first
+# without writing (listing, sizes, sha256, keys inside the results root). The sandbox's own task
+# database and sample store are not part of it: see the README, "What is deferred".
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the data directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Install the script and create the results directory
+      ansible.builtin.include_tasks: results.yml
+    - name: Check the snapshot before changing anything
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ cape_script_dir }}/cape_results.py", check, "{{ cape_restore_source }}"]
+      changed_when: false
+    - name: Restore it into the results tree
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ cape_script_dir }}/cape_results.py", restore, "{{ cape_restore_source }}", "{{ cape_results_dir }}"]
+      become_user: "{{ cape_user }}"
+      changed_when: true
+  tags: [restore]

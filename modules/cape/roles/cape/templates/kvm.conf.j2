@@ -1,0 +1,12 @@
+# Managed by the cape module; do not edit.
+[kvm]
+machines = {{ cape_analysis_domain }}
+interface = {{ cape_analysis_bridge }}
+dsn = qemu:///system
+
+[{{ cape_analysis_domain }}]
+label = {{ cape_analysis_domain }}
+platform = windows
+ip = {{ cape_analysis_guest_ip }}
+arch = {{ cape_analysis_arch }}
+snapshot = {{ cape_analysis_snapshot_name }}

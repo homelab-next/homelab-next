@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Reload systemd when a unit changed
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: cape_units is changed
+
+- name: Install and apply the API access filter before the web UI starts
+  ansible.builtin.systemd:
+    name: cape-api-filter.service
+    enabled: true
+    state: "{{ 'restarted' if cape_filter is changed else 'started' }}"
+  when: not ansible_check_mode
+
+- name: Enable the sandbox's services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+  loop: "{{ cape_services }}"
+
+- name: Start (or restart on a changed configuration) the sandbox's services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: "{{ 'restarted' if (cape_dropins is changed or cape_web_env is changed) else 'started' }}"
+  loop: "{{ cape_services }}"
+  when: cape_start | bool and not ansible_check_mode
+
+- name: Run the results export on its timer
+  ansible.builtin.systemd:
+    name: cape-results.timer
+    enabled: true
+    state: started
+  when: cape_results_timer | bool and cape_start | bool and not ansible_check_mode

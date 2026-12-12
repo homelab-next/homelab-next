@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: export the results first (export_first), stop the services and the results timer, power off
+# and undefine the analysis guest, take the analysis network down and delete the module's generated
+# configuration. Kept for the operator to archive or delete: the data root (with the export), the
+# sandbox's tree and sample store, the site's image, and the secrets (identifiers on_remove keep).
+- name: Remove the sample-analysis sandbox
+  hosts: mod_cape_server
+  become: true
+  tasks:
+    - name: Export the results first
+      ansible.builtin.include_role:
+        name: cape
+        tasks_from: export
+    - name: Stop and disable the services and the export timer
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [cape-results.timer, cape, cape-processor, cape-web, cape-rooter]
+      failed_when: false
+    - name: Power off the analysis guest (its disk image is the site's and stays)
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", destroy, "{{ cape_analysis_domain | default('cape-win1') }}"]
+      failed_when: false
+      changed_when: true
+    - name: Undefine the guest with its snapshot records
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", undefine, "{{ cape_analysis_domain | default('cape-win1') }}", --snapshots-metadata]
+      failed_when: false
+      changed_when: true
+    - name: Take the analysis network down
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", "{{ item }}", "{{ cape_analysis_network_name | default('cape-analysis') }}"]
+      loop: [net-destroy, net-undefine]
+      failed_when: false
+      changed_when: true
+    - name: Delete the module's generated configuration and units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /opt/CAPEv2/conf/cape-web.env
+        - /opt/CAPEv2/conf/cuckoo.conf.d/50-hnx.conf
+        - /opt/CAPEv2/conf/kvm.conf.d/50-hnx.conf
+        - /opt/CAPEv2/conf/routing.conf.d/50-hnx.conf
+        - /opt/CAPEv2/conf/reporting.conf.d/50-hnx.conf
+        - /opt/CAPEv2/conf/web.conf.d/50-hnx.conf
+        - /opt/CAPEv2/conf/api.conf.d/50-hnx.conf
+        - /etc/systemd/system/cape-results.timer
+        - /etc/systemd/system/cape-results.service

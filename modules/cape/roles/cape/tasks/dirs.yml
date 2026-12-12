@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# The data root, scripts and export belong to root; the results tree (which the sandbox user's export
+# job writes) is created by results.yml once the installer has made that user.
+- name: Create the data root, the script directory and the export directory
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ cape_data_root }}", mode: "0755"}
+    - {path: "{{ cape_script_dir }}", mode: "0755"}
+    - {path: "{{ cape_export_dir }}", mode: "0750"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [backup, export, restore]

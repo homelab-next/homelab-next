@@ -1,0 +1,8 @@
+<network>
+  <name>{{ cape_analysis_network_name }}</name>
+{% if cape_analysis_egress == 'nat' %}
+  <forward mode='nat'/>
+{% endif %}
+  <bridge name='{{ cape_analysis_bridge }}' stp='on' delay='0'/>
+  <ip address='{{ cape_analysis_gateway }}' prefix='{{ cape_analysis_prefix }}'/>
+</network>

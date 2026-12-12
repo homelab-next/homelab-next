@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# What a backup must capture: the data root (results and snapshots; the install stamp) and nothing
+# of the sample store: the samples are, by default, not exported. The export writes a fresh snapshot
+# first, so a restore never depends on files caught mid-write.
+- block:
+    - name: Write the snapshot
+      ansible.builtin.include_tasks: export.yml
+  tags: [backup]

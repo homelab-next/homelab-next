@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Install the results script
+  ansible.builtin.copy:
+    src: cape_results.py
+    dest: "{{ cape_script_dir }}/cape_results.py"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [backup, export, restore]
+
+- name: Create the results directory (the sandbox user's export job writes it)
+  ansible.builtin.file:
+    path: "{{ cape_results_dir }}"
+    state: directory
+    owner: "{{ cape_user }}"
+    group: "{{ cape_group }}"
+    mode: "0750"
+  tags: [backup, export, restore]

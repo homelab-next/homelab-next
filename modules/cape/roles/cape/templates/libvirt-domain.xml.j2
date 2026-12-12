@@ -1,0 +1,25 @@
+<domain type='kvm'>
+  <name>{{ cape_analysis_domain }}</name>
+  <memory unit='MiB'>{{ cape_analysis_memory_mb }}</memory>
+  <vcpu>{{ cape_analysis_vcpus }}</vcpu>
+  <os>
+    <type arch='x86_64' machine='q35'>hvm</type>
+    <boot dev='hd'/>
+  </os>
+  <features><acpi/><apic/></features>
+  <cpu mode='host-passthrough'/>
+  <clock offset='localtime'/>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='{{ cape_analysis_disk_path }}'/>
+      <target dev='{{ 'vda' if cape_analysis_disk_bus == 'virtio' else 'sda' }}' bus='{{ cape_analysis_disk_bus }}'/>
+    </disk>
+    <interface type='network'>
+      <source network='{{ cape_analysis_network_name }}'/>
+      <model type='{{ cape_analysis_nic_model }}'/>
+    </interface>
+    <graphics type='vnc' listen='localhost' autoport='yes'/>
+    <video><model type='vga'/></video>
+  </devices>
+</domain>

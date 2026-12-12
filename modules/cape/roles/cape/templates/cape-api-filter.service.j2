@@ -1,0 +1,14 @@
+# Managed by the cape module; do not edit.
+[Unit]
+Description=Restrict the sandbox's web UI and REST API to the listed client addresses
+Before=cape-web.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/cape-api-filter.nft
+ExecStop=-/usr/sbin/nft delete table inet hnx_cape
+
+[Install]
+WantedBy=multi-user.target
