@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the four services run, the analysis network has the reach that was chosen, the
+# analysis guest is defined, and the web UI answers on the guest's own address and is refused on
+# the loopback of nothing else (it is bound to that address only). Read-only.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Read each service's state
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ item }}"]
+      loop: "{{ cape_services + ['cape-api-filter'] }}"
+      register: cape_active
+      changed_when: false
+      failed_when: false
+    - name: Every service is active
+      ansible.builtin.assert:
+        that: cape_active.results | map(attribute='stdout') | unique | list == ['active']
+        fail_msg: "cape: services not active: {{ cape_active.results | rejectattr('stdout', 'equalto', 'active') | map(attribute='item') | list }}"
+    - name: The analysis network has the reach that was chosen
+      ansible.builtin.include_tasks: network_reach.yml
+    - name: The analysis guest is defined
+      ansible.builtin.command:
+        argv: [virsh, -c, "qemu:///system", dominfo, "{{ cape_analysis_domain }}"]
+      changed_when: false
+    - name: The web UI answers on the guest's own address (a sign-in page or a redirect to it)
+      ansible.builtin.uri:
+        url: "http://{{ cape_bind }}:{{ cape_web_port | int }}/"
+        follow_redirects: none
+        status_code: [200, 301, 302, 401, 403]
+        timeout: "{{ cape_health_timeout | int }}"
+      changed_when: false
+    - name: The REST API answers on the same address (it needs a token)
+      ansible.builtin.uri:
+        url: "http://{{ cape_bind }}:{{ cape_web_port | int }}/apiv2/cuckoo/status/"
+        follow_redirects: none
+        status_code: [200, 401, 403]
+        timeout: "{{ cape_health_timeout | int }}"
+      changed_when: false
+  tags: [health]

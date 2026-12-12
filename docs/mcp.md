@@ -269,9 +269,10 @@ agents from each other, not an account from itself.
   call; a cut answer says `truncated` and gives `next_offset`. A missing file is an error. The
   caller's own file in `outbox/` (for a path it may write) is preferred over `snapshot/`. More
   tools: [mcp-vault](mcp-vault.md).
-* `list_vault_files(prefix)`: `prefix` is a directory ending `/`; the names directly under it
-  (`file`, `dir/`), the union of both trees, sorted, at most `list_max` (default 200) with a note
-  when cut.
+* `list_vault_files(prefix, order?, offset?, limit?)`: `prefix` is a directory ending `/`; the
+  names directly under it (`dir/` first, then files), the union of both trees, newest first by
+  default, paged (at most `list_max`, default 200, per call), with `total` and `next_offset`;
+  details in [mcp-vault](mcp-vault.md).
 * `write_finding(title, status, body, severity?, escalate?)`: creates
   `<findings_prefix><YYYY-MM-DD-HHMM>-<agent>.md` (UTC) with frontmatter `type`, `agent`, `date`,
   `time`, `status`, `severity`, `escalate`, `title`. Title at most 200 characters, body at most 64000

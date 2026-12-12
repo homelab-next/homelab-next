@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Validate a commit bump (a 40-hex commit, different from the installed one) and record it as
+# pending. The bump itself is the converge that follows (the playbook exports first): it checks the
+# new commit out, syncs the locked dependencies and migrates the web database.
+- block:
+    - name: Refuse a target that is not a 40-hex commit different from the pinned one
+      ansible.builtin.assert:
+        that:
+          - cape_target_ref is match(cape_commit_pattern)
+          - cape_target_ref != cape_source_ref
+        fail_msg: "cape: the target must be a 40-hex CAPEv2 commit other than {{ cape_source_ref }}; got {{ cape_target_ref | default('?') }}"
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Record the pending bump
+      ansible.builtin.copy:
+        dest: "{{ cape_data_root }}/upgrade-pending.json"
+        content: "{{ {'from': cape_source_ref, 'to': cape_target_ref} | to_nice_json }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+  tags: [upgrade]

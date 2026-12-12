@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Refuse a host without nested virtualization before anything is installed
+  ansible.builtin.include_tasks: kvm_check.yml
+
+- name: Refuse credentials that are not in their form
+  ansible.builtin.include_tasks: credentials.yml
+
+- name: Create the data directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Install CAPEv2 at the pinned commit with upstream's installers
+  ansible.builtin.include_tasks: install.yml
+
+- name: Write the sandbox's configuration and bind the web UI
+  ansible.builtin.include_tasks: config.yml
+
+- name: Define the analysis network and the one analysis guest
+  ansible.builtin.include_tasks: libvirt.yml
+
+- name: Create the web administrator and install the results export
+  ansible.builtin.include_tasks: web.yml
+
+- name: Start the services
+  ansible.builtin.include_tasks: services.yml
