@@ -63,6 +63,9 @@ allow:
   - path: modules/caldera/roles/caldera/files/caldera_tree.py
     rule: state
     reason: a standalone stdlib script run on the server's guest, which has no homelabnext package to import; the listing it writes is one immutable manifest inside an export snapshot (key, size, sha256 per file) that the check and restore steps verify, not checker state
+  - path: modules/ghidra/roles/ghidra/files/hnx_ghidra_analyze.py
+    rule: state
+    reason: a standalone stdlib script run on the contained analysis guest, which has no homelabnext package to import; each per-file summary is one immutable result record written once after its analysis (atomic replace so a reader never sees half a file), not checker state
   - path: modules/raptor/roles/raptor/files/hnx_raptor.py
     rule: state
     reason: a standalone stdlib wrapper installed on the self-assessment guest, which has no homelabnext package to import; the listing it writes is one immutable manifest inside an export snapshot (key, size, sha256 per file) that the restore step verifies, staged and renamed into place, not checker state

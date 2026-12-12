@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Validate a release bump (a release, its asset date and the sha256 of its zip, all pinned) and
+# record it as pending. The bump itself is the converge that follows (the playbook exports first):
+# it fetches the new zip, refuses it unless the sha256 matches, unpacks it beside the old tree and
+# moves `current` over; the old tree stays until the operator removes it.
+- block:
+    - name: Refuse a target that is not a newer release with its date and sha256
+      ansible.builtin.assert:
+        that:
+          - ghidra_target_version is match(ghidra_version_pattern)
+          - ghidra_target_date is match(ghidra_date_pattern)
+          - ghidra_target_sha256 is match(ghidra_sha_pattern)
+          - ghidra_target_version is version(ghidra_version, '>')
+        fail_msg: >-
+          ghidra: the target must be a release newer than {{ ghidra_version }}, its YYYYMMDD asset
+          date and the 64-hex sha256 of its zip (from its release notes); got
+          {{ ghidra_target_version | default('?') }}
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Record the pending bump
+      ansible.builtin.copy:
+        dest: "{{ ghidra_install_root }}/upgrade-pending.json"
+        content: "{{ {'from': ghidra_version, 'to': ghidra_target_version, 'date': ghidra_target_date, 'sha256': ghidra_target_sha256} | to_nice_json }}\n"
+        owner: "{{ ghidra_owner }}"
+        group: "{{ ghidra_owner }}"
+        mode: "0644"
+  tags: [upgrade]

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# One export snapshot with the role's script: staged in a sibling directory and renamed into place,
+# regular files only, sha256 of every file in the listing; a snapshot is never overwritten.
+- name: Install the scripts (the export needs them on a host that was never converged)
+  ansible.builtin.copy:
+    src: hnx_ghidra_analyze.py
+    dest: "{{ ghidra_script }}"
+    owner: "{{ ghidra_owner }}"
+    group: "{{ ghidra_owner }}"
+    mode: "0755"
+  tags: [backup, export]
+
+- name: Copy the results and the projects
+  ansible.builtin.command:
+    argv: [python3, -I, "{{ ghidra_script }}", export, "{{ ghidra_data_root }}", "{{ ghidra_export_dir }}"]
+  register: ghidra_export
+  changed_when: "'exported' in ghidra_export.stdout"
+  tags: [backup, export]

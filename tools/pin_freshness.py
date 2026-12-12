@@ -83,6 +83,11 @@ SOURCES: dict[str, tuple[str, str]] = {
     ),
     "role:prowler/prowler_version": ("pypi", "prowler"),
     "role:caldera/caldera_version": ("github", "apache/caldera"),
+    "role:ghidra/ghidra_version": (
+        "none",
+        "releases are tagged Ghidra_X.Y_build, which the github source does not parse: compare "
+        "with the releases page of NationalSecurityAgency/ghidra by hand",
+    ),
     "role:assemblyline/assemblyline_core_image": (
         "none",
         "the file-triage appliance's release tags read x.y.z.stableN, which the github source does not parse: "
