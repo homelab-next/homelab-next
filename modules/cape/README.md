@@ -136,7 +136,7 @@ the `assemblyline` module, not here). The interface, from CAPE's own API documen
 
 ## Results (secondary export for the lake or vault)
 
-`cape-results.timer` (every five minutes; `cape_results_timer`) and the export hook run
+`cape-results.timer` (every five minutes, UTC; `cape_results_timer`) and the export hook run
 `cape_results.py export`, which turns each **finished** analysis (one with a
 `reports/report.json`) into:
 
