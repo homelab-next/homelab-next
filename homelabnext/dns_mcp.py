@@ -46,7 +46,6 @@ import ipaddress
 import json
 import re
 import ssl
-import stat
 import sys
 import urllib.error
 import urllib.parse
@@ -59,8 +58,13 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext._http import _NoRedirect
+from homelabnext._mcp_serve import (
+    command_line,
+    read_token_file,
+    serve_until_stopped,
+    tls_opener,
+)
 from homelabnext._settingsdoc import check_listener, read_settings_mapping
-from homelabnext.clients_mcp import _Handler
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
 __all__ = [
@@ -206,35 +210,11 @@ def load_settings(path: str | Path) -> Settings:
     )
 
 
-def _token(path: str) -> str:
-    p = Path(path)
-    try:
-        mode = p.stat().st_mode
-        text = p.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise SettingsError(
-            f"a token file cannot be read ({exc.strerror or type(exc).__name__})"
-        ) from None
-    if mode & (stat.S_IRWXG | stat.S_IRWXO):
-        raise SettingsError("a token file is readable by group or others: it must be 0600")
-    if not text or any(c.isspace() or ord(c) < 33 or ord(c) > 126 for c in text):
-        raise SettingsError("a token file is empty or is not one token")
-    return text
-
-
 def _opener(node: Node) -> urllib.request.OpenerDirector:
     if node.allow_plain_http and node.url.startswith("http://"):
         # the opt-in plain form (settings refuse it unless the address is a private literal)
         return urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
-    ctx = ssl.create_default_context(cafile=node.ca_file)
-    if node.ca_file:
-        # a self-signed certificate as the anchor has no CA flag: Python's strict check refuses it;
-        # the chain, name and dates are still checked
-        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
-        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-    return urllib.request.build_opener(
-        _NoRedirect, urllib.request.ProxyHandler({}), _Handler(ctx, node.server_name)
-    )
+    return tls_opener(node.ca_file, node.server_name)
 
 
 def tools_for(names: list[str]) -> dict[str, dict[str, Any]]:
@@ -296,7 +276,9 @@ class DnsStats:
     def __init__(self, settings: Settings, opener: Any = None, now: Any = None) -> None:
         self.s = settings
         self._nodes = {n.name: n for n in settings.nodes}
-        self._tokens = {n.name: _token(n.token_file) for n in settings.nodes}  # once, at start
+        self._tokens = {
+            n.name: read_token_file(n.token_file, SettingsError) for n in settings.nodes
+        }  # once, at start
         self._open = {n.name: (opener or _opener(n).open) for n in settings.nodes}
         self._now = now or (lambda: datetime.now(UTC))
 
@@ -460,41 +442,16 @@ def check(settings: Settings, dns: DnsStats | None = None) -> int:
 
 def serve(settings: Settings, dns: DnsStats) -> int:
     """Answer on the settings' listener until stopped."""
-    server = make_server(settings, dns)
-    print(
-        f"hnx dns mcp: serving {settings.path} on {settings.listen_host}:{settings.listen_port}",
-        file=sys.stderr,
-    )
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-    return 0
-
-
-def _parse(argv: list[str]) -> tuple[str, bool] | None:
-    """``(config path, check?)`` for ``mcp --config FILE [--check]``, or None for a usage error."""
-    match argv:
-        case ["mcp", "--config", config]:
-            return config, False
-        case ["mcp", "--config", config, "--check"]:
-            return config, True
-    return None
+    return serve_until_stopped(make_server(settings, dns), "hnx dns mcp", settings.path)
 
 
 def main(argv: list[str]) -> int:
     """``hnx dns mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
     usage or settings (a token file that is missing or not owner-only included), 100 when
     ``--check`` could not read a node."""
-    if {"-h", "--help"} & set(argv):
-        print(main.__doc__)
-        return 0
-    parsed = _parse(list(argv))
-    if parsed is None:
-        print("usage: hnx dns mcp --config FILE [--check]", file=sys.stderr)
-        return 2
+    parsed = command_line(list(argv), "hnx dns mcp", main.__doc__)
+    if isinstance(parsed, int):
+        return parsed
     config, checking = parsed
     try:
         settings = load_settings(config)

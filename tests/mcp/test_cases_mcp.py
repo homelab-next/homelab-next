@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from homelabnext import cases_mcp
+from homelabnext._mcp_serve import tls_opener
 from homelabnext.cases_mcp import (
     CaseStore,
     Settings,
@@ -305,7 +306,7 @@ def test_a_redirect_is_not_followed(tmp_path, cert, iris):
     s = settings(tmp_path, iris, cert)
     req = urllib.request.Request(f"{s.url}/redirect")
     with pytest.raises(urllib.error.HTTPError) as exc:
-        cases_mcp._opener(s).open(req, timeout=5)
+        tls_opener(s.ca_file, s.server_name).open(req, timeout=5)
     assert exc.value.code == 302
 
 

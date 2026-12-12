@@ -39,7 +39,6 @@ import ipaddress
 import json
 import re
 import ssl
-import stat
 import sys
 import urllib.error
 import urllib.parse
@@ -50,9 +49,13 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from homelabnext._http import _NoRedirect
+from homelabnext._mcp_serve import (
+    command_line,
+    read_token_file,
+    serve_until_stopped,
+    tls_opener,
+)
 from homelabnext._settingsdoc import check_listener, read_settings_mapping
-from homelabnext.clients_mcp import _Handler
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
 __all__ = [
@@ -147,34 +150,6 @@ def load_settings(path: str | Path) -> Settings:
         ca_file=doc.get("ca_file"),
         server_name=doc.get("server_name"),
         **{k: doc[k] for k in ("path", *_LIMITS) if k in doc},
-    )
-
-
-def _token(path: str) -> str:
-    p = Path(path)
-    try:
-        mode = p.stat().st_mode
-        text = p.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise SettingsError(
-            f"a token file cannot be read ({exc.strerror or type(exc).__name__})"
-        ) from None
-    if mode & (stat.S_IRWXG | stat.S_IRWXO):
-        raise SettingsError("a token file is readable by group or others: it must be 0600")
-    if not text or any(c.isspace() or ord(c) < 33 or ord(c) > 126 for c in text):
-        raise SettingsError("a token file is empty or is not one token")
-    return text
-
-
-def _opener(settings: Settings) -> urllib.request.OpenerDirector:
-    ctx = ssl.create_default_context(cafile=settings.ca_file)
-    if settings.ca_file:
-        # a self-signed certificate as the anchor has no CA flag: Python's strict check refuses it;
-        # the chain, name and dates are still checked
-        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
-        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-    return urllib.request.build_opener(
-        _NoRedirect, urllib.request.ProxyHandler({}), _Handler(ctx, settings.server_name)
     )
 
 
@@ -295,8 +270,8 @@ class CaseStore:
 
     def __init__(self, settings: Settings, opener: Any = None) -> None:
         self.s = settings
-        self._tok = _token(settings.token_file)  # once, at start
-        self._open = opener or _opener(settings).open
+        self._tok = read_token_file(settings.token_file, SettingsError)  # once, at start
+        self._open = opener or tls_opener(settings.ca_file, settings.server_name).open
 
     def _get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
         query = urllib.parse.urlencode(params or {})
@@ -306,17 +281,20 @@ class CaseStore:
             headers={"Accept": "application/json", "Authorization": f"Bearer {self._tok}"},
         )
         try:
-            with self._open(req, timeout=self.s.timeout_s) as resp:
+            resp = self._open(req, timeout=self.s.timeout_s)
+            with resp:
                 raw = resp.read(self.s.max_bytes + 1)
         except urllib.error.HTTPError as exc:
             raise ToolError(f"{path} answered HTTP {exc.code}") from None
-        except ssl.SSLError as exc:
-            raise ToolError(f"the certificate was refused ({exc.reason or 'verify'})") from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            reason = getattr(exc, "reason", None)
-            if isinstance(reason, ssl.SSLError):
-                raise ToolError("the certificate was refused") from None
-            raise ToolError(f"the server could not be reached: {type(exc).__name__}") from None
+        except OSError as exc:  # URLError, TimeoutError and SSLError are all OSErrors
+            refused = isinstance(exc, ssl.SSLError) or isinstance(
+                getattr(exc, "reason", None), ssl.SSLError
+            )
+            raise ToolError(
+                "the certificate was refused"
+                if refused
+                else f"the server could not be reached: {type(exc).__name__}"
+            ) from None
         if len(raw) > self.s.max_bytes:
             raise ToolError(f"{path}: the answer is over {self.s.max_bytes} bytes")
         try:
@@ -527,41 +505,16 @@ def check(settings: Settings, store: CaseStore | None = None) -> int:
 
 def serve(settings: Settings, store: CaseStore) -> int:
     """Answer on the settings' listener until stopped."""
-    server = make_server(settings, store)
-    print(
-        f"hnx cases mcp: serving {settings.path} on {settings.listen_host}:{settings.listen_port}",
-        file=sys.stderr,
-    )
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-    return 0
-
-
-def _parse(argv: list[str]) -> tuple[str, bool] | None:
-    """``(config path, check?)`` for ``mcp --config FILE [--check]``, or None for a usage error."""
-    match argv:
-        case ["mcp", "--config", config]:
-            return config, False
-        case ["mcp", "--config", config, "--check"]:
-            return config, True
-    return None
+    return serve_until_stopped(make_server(settings, store), "hnx cases mcp", settings.path)
 
 
 def main(argv: list[str]) -> int:
     """``hnx cases mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
     usage or settings (a token file that is missing or not owner-only included), 100 when
     ``--check`` could not read the alerts."""
-    if {"-h", "--help"} & set(argv):
-        print(main.__doc__)
-        return 0
-    parsed = _parse(list(argv))
-    if parsed is None:
-        print("usage: hnx cases mcp --config FILE [--check]", file=sys.stderr)
-        return 2
+    parsed = command_line(list(argv), "hnx cases mcp", main.__doc__)
+    if isinstance(parsed, int):
+        return parsed
     config, checking = parsed
     try:
         settings = load_settings(config)
