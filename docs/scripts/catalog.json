@@ -2604,6 +2604,31 @@
     },
     {
       "exit": {
+        "0": "done (a run: warm-up, run and cleanup all succeeded)",
+        "1": "the run failed or timed out (its cleanup still ran), or check-clean found a technique not cleaned up",
+        "2": "usage or settings error, or run as another user",
+        "3": "the technique is not on the allowlist",
+        "4": "the run was fine but its cleanup failed (the technique is not clean)",
+        "5": "the guard refused: the credentials do not resolve to exactly the allowed account and region",
+        "6": "another run holds the lock",
+        "7": "the CLI's status could not be read"
+      },
+      "id": "stratus-wrapper",
+      "inputs": "the module's JSON settings (HNX_STRATUS_CONFIG, default /etc/hnx/stratus/stratus.json) and a dedicated AWS profile in a file only the service user can read",
+      "installs_to": "/usr/local/bin/hnx-stratus",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON result record per run in the results directory, the CLI's own output on stderr, a reason on stderr when a run is refused",
+      "owner": "operator",
+      "path": "modules/stratus/roles/stratus/files/hnx_stratus.py",
+      "purpose": "Operator-started control validation of the lab's own cloud detections with the pinned Stratus Red Team CLI, behind an account-and-region guard and a technique allowlist, always cleaning up, one JSON result record per run.",
+      "status": "active",
+      "trigger": [
+        "role:stratus"
+      ]
+    },
+    {
+      "exit": {
         "0": "sealed, checked, staged or pruned",
         "1": "the backup, the destination or the request is refused (the reason on stderr)",
         "2": "usage error"

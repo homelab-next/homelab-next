@@ -8,7 +8,7 @@ cloud, no credentials.
 * the allowlist: empty by default means nothing runs (exit 3); an id of another shape is exit 2.
 * ``run`` warms up, runs, then cleans up; a failed warm-up, a failed run and a kill still clean up; a
   failed cleanup is its own exit and is in the record.
-* one result record per run: the schema, the account, UTC times, both outcomes, mode 0640, no secret.
+* one result record per run: the schema, the account, UTC times, both outcomes, mode 0600, no secret.
 * the CLI's environment holds one profile and one region and nothing else from AWS.
 * ``status --check-clean`` is the remove playbook's gate.
 """
@@ -161,7 +161,7 @@ def test_the_right_account_and_region_pass_and_the_run_is_warmup_run_cleanup(env
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rec["ended_utc"])
     assert rec["started_utc"] <= rec["ended_utc"]
     path = next(env.results.glob("*.json"))
-    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert TECH in path.name and "AKIA" not in path.read_text()
 
 

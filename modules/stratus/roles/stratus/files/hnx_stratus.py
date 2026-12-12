@@ -10,14 +10,14 @@
 #   outputs: one JSON result record per run in the results directory, the CLI's own output on stderr, a reason on stderr when a run is refused
 #   installs_to: /usr/local/bin/hnx-stratus
 #   exit:
-#     "0": done (a run: warm-up, run and cleanup all succeeded)
-#     "1": the run failed or timed out (its cleanup still ran), or check-clean found a technique not cleaned up
-#     "2": usage or settings error, or run as another user
-#     "3": the technique is not on the allowlist
-#     "4": the run was fine but its cleanup failed (the technique is not clean)
-#     "5": the guard refused: the credentials do not resolve to exactly the allowed account and region
-#     "6": another run holds the lock
-#     "7": the CLI's status could not be read
+#     "0": "done (a run: warm-up, run and cleanup all succeeded)"
+#     "1": "the run failed or timed out (its cleanup still ran), or check-clean found a technique not cleaned up"
+#     "2": "usage or settings error, or run as another user"
+#     "3": "the technique is not on the allowlist"
+#     "4": "the run was fine but its cleanup failed (the technique is not clean)"
+#     "5": "the guard refused: the credentials do not resolve to exactly the allowed account and region"
+#     "6": "another run holds the lock"
+#     "7": "the CLI's status could not be read"
 """``hnx-stratus list | status | run <technique> | cleanup <technique>`` (modules/stratus README).
 
 The wrapper exists to make three things true that the bare CLI does not enforce:
@@ -258,7 +258,7 @@ def write_record(cfg: dict, record: dict) -> Path:
     for n in range(100):
         path = results / (f"{base}.json" if n == 0 else f"{base}-{n}.json")
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             continue
         with os.fdopen(fd, "w") as fh:

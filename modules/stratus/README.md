@@ -78,7 +78,7 @@ could not be read.
 
 ## The results record
 
-One JSON file per run or cleanup in `<data root>/results/`, mode 0640, named
+One JSON file per run or cleanup in `<data root>/results/`, mode 0600, named
 `<start UTC>-<technique>.json`:
 
 ```json
