@@ -9,16 +9,32 @@ here.
 
 from __future__ import annotations
 
+import ipaddress
+import pwd
 import ssl
 import stat
 import sys
 import urllib.request
-from http.server import ThreadingHTTPServer
+from collections.abc import Callable, Sequence
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 from homelabnext._http import _NoRedirect
 
-__all__ = ["command_line", "read_token_file", "serve_until_stopped", "tls_opener"]
+__all__ = [
+    "PROC_TABLES",
+    "command_line",
+    "peer_uid",
+    "read_token_file",
+    "serve_until_stopped",
+    "socket_owner_user",
+    "tls_opener",
+    "user_name",
+]
+
+PROC_TABLES = ("/proc/net/tcp", "/proc/net/tcp6")
+_ESTABLISHED = "01"
 
 
 def read_token_file(path: str, error_cls: type[Exception]) -> str:
@@ -81,3 +97,81 @@ def command_line(argv: list[str], label: str, doc: str | None) -> tuple[str, boo
             return config, True
     print(f"usage: {label} --config FILE [--check]", file=sys.stderr)
     return 2
+
+
+# ---------------------------------------------------------------------------------------------
+# who is asking: the kernel's record of the connecting socket's owner (no token, nothing a client
+# can assert). Used by every server that tells its callers apart by the OS user of their socket.
+
+
+def _proc_addr(text: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int] | None:
+    try:
+        ip_hex, port_hex = text.split(":")
+        raw = bytes.fromhex(ip_hex)
+        port = int(port_hex, 16)
+    except ValueError:
+        return None
+    if len(raw) == 4:
+        return ipaddress.IPv4Address(raw[::-1]), port
+    if len(raw) == 16:
+        v6 = ipaddress.IPv6Address(b"".join(raw[i : i + 4][::-1] for i in range(0, 16, 4)))
+        return (v6.ipv4_mapped or v6), port
+    return None
+
+
+def _norm(addr: Sequence[Any]) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, int]:
+    ip = ipaddress.ip_address(str(addr[0]).split("%")[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip, int(addr[1])
+
+
+def peer_uid(
+    peer: Sequence[Any], local: Sequence[Any], tables: Sequence[str] = PROC_TABLES
+) -> int | None:
+    """The uid that owns the connecting (client) end of an accepted socket, or None.
+
+    ``peer`` and ``local`` are the accepted socket's ``(ip, port, ...)`` as the server sees them.
+    The client's own end of the connection is the ESTABLISHED entry whose local address is
+    ``peer`` and whose remote address is ``local``; its uid column is the owner. None when there
+    is no such entry (a remote peer, a closed socket, no table) or more than one."""
+    try:
+        want_local, want_remote = _norm(peer), _norm(local)
+    except ValueError:
+        return None
+    found: list[int] = []
+    for table in tables:
+        try:
+            lines = Path(table).read_text(encoding="ascii", errors="replace").splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            cols = line.split()
+            if len(cols) < 8 or cols[3] != _ESTABLISHED or not cols[7].isdigit():
+                continue
+            if _proc_addr(cols[1]) == want_local and _proc_addr(cols[2]) == want_remote:
+                found.append(int(cols[7]))
+    return found[0] if len(found) == 1 else None
+
+
+def user_name(uid: int) -> str | None:
+    """The OS user name of ``uid``, or None when there is none."""
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+
+
+def socket_owner_user(
+    handler: BaseHTTPRequestHandler,
+    lookup: Callable[[Sequence[Any], Sequence[Any]], int | None] = peer_uid,
+    user_of: Callable[[int], str | None] = user_name,
+) -> str | None:
+    """The OS user that owns the socket ``handler`` was accepted on, or None (a remote peer, no
+    table entry, more than one, a uid with no name). ``lookup`` and ``user_of`` are seams for a
+    test; the caller decides what a None means (the servers answer a bare 403)."""
+    try:
+        uid = lookup(handler.client_address, handler.connection.getsockname())
+    except (OSError, ValueError, IndexError):
+        return None
+    return user_of(uid) if uid is not None else None

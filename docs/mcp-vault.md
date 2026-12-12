@@ -1,0 +1,125 @@
+---
+summary: "The scoped vault server's reads by line, section and search, and whole-file state writes by compare-and-swap with the outbox record the sync applies."
+summary_of: outline:sha256:8f132af3940b72e7
+---
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# The scoped vault server: lines, sections, search and state files
+
+[`hnx vault mcp`](mcp.md) reads a snapshot of a notes vault and writes an outbox
+([ADR-0057](adr/0057-an-interim-vault-edge-while-agents-move.md)). This page is the part of it
+that goes beyond reading a note and creating one: reading a large note in parts, finding a section
+or a line, and replacing a whole state file safely. Who is asking, scope rules and settings are
+unchanged and are described in [mcp](mcp.md).
+
+## Reading a large note
+
+`read_vault_file(path, offset?, limit?, unit?)` still returns at most `read_max_bytes` per call
+(default 24000, cap 64000). `unit` is `bytes` (the default: `offset` and `limit` count bytes, as
+always) or `lines`:
+
+* with `unit: lines`, `offset` is the number of lines to skip (0-based) and `limit` the most lines
+  to return; the answer has `total_lines`, `offset`, `truncated` and `next_offset`, which is the
+  next line to ask for (null at the end). The byte cap still holds per call, so a call may return
+  fewer lines than `limit`;
+* a single line longer than the cap is returned cut (`line_truncated: true`) and the next call
+  starts at the following line, so a read always moves on;
+* a line read takes in the whole file, so it refuses a file over 8 MiB.
+
+`md_section(path, heading)` returns one Markdown section: from the ATX heading (`#` to `######`)
+to the next heading of the same or a higher level, subsections included. `heading` is the text,
+case-insensitive and with white space collapsed (`alpha`), or with its marks to pin the level
+(`## Alpha`). Headings inside a fenced code block are ignored; setext headings (an underline) are
+not recognised. The answer has `start_line`, `end_line` (1-based), `level`, `other_matches` (the
+lines of further headings of that name), and is cut at `read_max_bytes`: `truncated` and
+`next_offset`, a line to continue with `read_vault_file` and `unit: lines`.
+
+`md_find(path, pattern, max_hits?, ignore_case?)` finds a **fixed string** (no pattern syntax): at
+most `max_hits` lines (default 20, up to 100), each with `line` (1-based), `text` and the line
+`before` and `after` (null at the ends); `total_hits` counts every match. Each line is clipped to
+200 characters. A pattern is one line of at most 200 characters.
+
+Both read exactly what `read_vault_file` would: the same scope check, the caller's own outbox copy
+(and a pending state update, below) before the snapshot.
+
+## State files: `write_state_file(path, body, expected_revision)`
+
+For a file one agent keeps up to date as a whole (an inventory, a dossier, a cursor). It exists
+only for a lane that sets `state_files: true` (default false: a lane without it has no such tool, and
+an existing lane is unchanged):
+
+```yaml
+lanes:
+  real:
+    findings_prefix: agents/findings/example/
+    writable: [agents/findings/example/, agents/state/example/, proposed/]
+    state_files: true
+```
+
+* **Where.** Only a path under the lane's `writable` entries, never a readable-only path and
+  never one outside the root (a path is cleaned as for every tool). Not under `proposed/` or the
+  lane's `findings_prefix`: those notes are create-only. A path that holds a create-only note in
+  the outbox is refused.
+* **Revision.** The revision of a file is the SHA-256 (lower-case hex) of its content, and `""`
+  for a file that does not exist or is empty. `read_vault_file` returns `revision` for a path a
+  state lane may write. It is the revision *as the server sees the file*: a pending update below,
+  else the caller's outbox note, else the snapshot.
+* **Compare and swap.** `expected_revision` must equal the current revision (`""` to create).
+  Otherwise the call is an error that names the current revision and writes nothing. A body equal to
+  the current content writes nothing (`written: false`). `body` is non-empty text without NUL, at
+  most 64000 bytes (the listener's request limit is 64 KiB).
+* **Serialised.** Writers are serialised in the server and a record number is taken with
+  `O_EXCL`, so of several writers with one revision exactly one wins.
+
+### The outbox record, and what the sync must do
+
+A state update is a **new outbox entry**, never a change to an existing file, and never at the
+note's own path: findings and proposals keep their create-only semantics unchanged. The server
+writes one JSON file per update:
+
+```
+outbox/.state/<path with "/" written as %2F>/<seq:06d>-<first 16 hex of revision>.json
+```
+
+(`0600`, directories `0750`, created whole through a temporary name and a link, never changed
+afterwards). The `.state` directory starts with a dot, so no tool of this server can read, list or
+write it as a path. The record:
+
+```json
+{
+  "format": "hnx-vault-state/1",
+  "path": "agents/state/example/inventory.json",
+  "agent": "example", "lane": "real",
+  "seq": 3,
+  "base_revision": "<revision this update replaced, or empty>",
+  "revision": "<sha256 of content's UTF-8 bytes>",
+  "size": 1234,
+  "written": "2027-01-10T09:30:15Z",
+  "content": "<the whole new file, as a JSON string>"
+}
+```
+
+The server reads a path's records as a chain (`seq` 1, 2, 3 ...; each `base_revision` is the
+previous `revision`) and shows the newest as the file while the snapshot is at the start of the chain
+or at one of its results. A snapshot that has moved to any other revision wins (someone else changed
+the file): the records are then stale, and a writer must start again from the snapshot's revision
+(the server's next `seq` continues; numbers are never reused).
+
+**The puller (on the side that owns the real vault) must**, for each `.state/<name>/` directory,
+in `seq` order:
+
+1. check `path` is one that no lane of `agent` may write other than as a state file (refuse a
+   path outside the lane's writable entries, and any `path` that is not clean);
+2. read the real file's revision (SHA-256 of its bytes, `""` if absent or empty);
+3. if it equals `base_revision`: replace the file with `content` (UTF-8, byte for byte; write a
+   temporary file in the same directory and rename it over), and note `(path, seq, revision)` in
+   the ledger;
+4. if it equals `revision`: already applied, skip;
+5. otherwise a **conflict** (the real file changed since the agent read it): do not write,
+   raise an alert, and stop that path until a person or a newer record resolves it;
+6. after the next snapshot has been pushed, a record whose `revision` equals the snapshot's and
+   which is not the newest may be deleted (the newest is kept until the snapshot shows it).
+
+The create-only pull of findings and proposals must skip `.state/` (a hidden segment is never a
+note). The puller verifies `revision` against `content` before writing, and refuses a record whose
+`format` it does not know. A backlog of 200 records for one path stops further updates there
+("the sync is behind"), which is the signal that the puller is not running.

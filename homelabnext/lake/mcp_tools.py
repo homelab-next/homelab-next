@@ -24,8 +24,12 @@ Settings (YAML): ``endpoint`` (https, or http to loopback only), ``user``, ``cat
 table the account may read), ``credential_file``, ``ca_file`` (optional), ``max_rows`` (default
 500, at most :data:`MAX_ROWS`), ``timeout_s`` (default 60, at most :data:`MAX_TIMEOUT_S`),
 ``max_bytes`` (per engine reply, default 16 MiB).  ``listen_host``, ``listen_port`` and ``path``
-(default ``/mcp``) are read by the network form only (``hnx lake mcp --http``, :mod:`.mcp_http`).  Results are one JSON text block; lake content
-is data, not instructions.
+(default ``/mcp``) are read by the network form only (``hnx lake mcp --http``, :mod:`.mcp_http`),
+and so is ``callers``: a list of ``{user, schemas?, tables?}`` that gives each OS user that may
+connect its own tables (every table of its ``schemas``, and the ``schema.table`` names in
+``tables``), see :class:`Caller` and docs/mcp-lake.md.  Without ``callers`` every caller sees every
+table of ``schemas``, as before.  Results are one JSON text block; lake content is data, not
+instructions.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ import math
 import os
 import re
 import stat
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -48,6 +52,7 @@ from urllib.parse import urlsplit
 from .errors import LakeError
 from .readonly import QueryRefused, select_only
 from .sqlparams import check_params, to_qmark
+from .tablerefs import referenced_tables
 
 __all__ = [
     "INSTRUCTIONS",
@@ -55,6 +60,8 @@ __all__ = [
     "MAX_TIMEOUT_S",
     "SERVER_NAME",
     "TOOLS",
+    "Allow",
+    "Caller",
     "LakeReader",
     "Settings",
     "SettingsError",
@@ -105,6 +112,39 @@ class SettingsError(ValueError):
 
 
 @dataclass(frozen=True)
+class Caller:
+    """One OS user that may connect (``--http`` with ``callers``) and the tables it may read:
+    every table of ``schemas`` and the ``tables`` (``schema.table``) named one by one."""
+
+    user: str
+    schemas: tuple[str, ...] = ()
+    tables: tuple[str, ...] = ()
+
+    @property
+    def allow(self) -> Allow:
+        return Allow(
+            frozenset(self.schemas),
+            frozenset((t.partition(".")[0], t.partition(".")[2]) for t in self.tables),
+        )
+
+
+@dataclass(frozen=True)
+class Allow:
+    """What one caller may see: whole schemas, and single tables of other schemas."""
+
+    schemas: frozenset[str]
+    tables: frozenset[tuple[str, str]]
+
+    def permits(self, schema: str, table: str) -> bool:
+        return schema in self.schemas or (schema, table) in self.tables
+
+    @property
+    def visible_schemas(self) -> frozenset[str]:
+        """The schemas that hold at least one table the caller may read."""
+        return self.schemas | {s for s, _t in self.tables}
+
+
+@dataclass(frozen=True)
 class Settings:
     endpoint: str
     user: str
@@ -120,9 +160,56 @@ class Settings:
     listen_host: str | None = None
     listen_port: int | None = None
     path: str = "/mcp"
+    # per-caller table allowlist (the network form only; None = every caller sees every table of
+    # ``schemas``, exactly as before)
+    callers: tuple[Caller, ...] | None = None
 
 
 _PATH = re.compile(r"/[A-Za-z0-9._~/-]{0,63}")
+_OS_USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
+
+
+def _callers(path: Any, raw: Any, schemas: Sequence[str]) -> tuple[Caller, ...]:
+    """The ``callers`` setting, checked: each OS user once, only plain names of the settings'
+    own ``schemas``, and something to read."""
+    if not isinstance(raw, list) or not raw:
+        raise SettingsError(f"{path}: callers is a non-empty list of {{user, schemas?, tables?}}")
+    out: list[Caller] = []
+    for item in raw:
+        if not isinstance(item, Mapping) or not {"user"} <= set(item) <= {
+            "user",
+            "schemas",
+            "tables",
+        }:
+            raise SettingsError(f"{path}: a caller is {{user, schemas?, tables?}}")
+        user = item["user"]
+        if not isinstance(user, str) or not _OS_USER.fullmatch(user):
+            raise SettingsError(f"{path}: a caller's user is an OS user name")
+        if any(c.user == user for c in out):
+            raise SettingsError(f"{path}: caller {user!r} is listed twice")
+        names: dict[str, list[str]] = {}
+        for key in ("schemas", "tables"):
+            value = item.get(key, [])
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise SettingsError(f"{path}: caller {user!r}: {key} is a list of names")
+            names[key] = list(dict.fromkeys(value))
+        for schema in names["schemas"]:
+            if schema not in schemas:
+                raise SettingsError(
+                    f"{path}: caller {user!r}: schema {schema[:40]!r} is not one of the settings' schemas"
+                )
+        for table in names["tables"]:
+            schema, dot, bare = table.partition(".")
+            if not (dot and _IDENT.fullmatch(schema) and _IDENT.fullmatch(bare)):
+                raise SettingsError(f"{path}: caller {user!r}: {table[:40]!r} is not schema.table")
+            if schema not in schemas:
+                raise SettingsError(
+                    f"{path}: caller {user!r}: {table[:40]!r} is not in one of the settings' schemas"
+                )
+        if not names["schemas"] and not names["tables"]:
+            raise SettingsError(f"{path}: caller {user!r} lists no schema and no table")
+        out.append(Caller(user, tuple(names["schemas"]), tuple(names["tables"])))
+    return tuple(out)
 
 
 def _loopback(host: str | None) -> bool:
@@ -207,6 +294,7 @@ def load_settings(path: str | Path) -> Settings:
         if doc.get(key) is not None and not str(doc[key]).startswith("/"):
             raise SettingsError(f"{path}: {key} is an absolute path")
     _owner_only(str(doc["credential_file"]), "credential_file")
+    callers = _callers(path, doc["callers"], schemas) if "callers" in doc else None
     return Settings(
         endpoint=str(doc["endpoint"]).rstrip("/"),
         user=str(doc["user"]),
@@ -216,6 +304,7 @@ def load_settings(path: str | Path) -> Settings:
         ca_file=str(doc["ca_file"]) if doc.get("ca_file") else None,
         **{k: doc[k] for k in (*limits, "listen_port", "path") if k in doc},
         **({"listen_host": host} if host is not None else {}),
+        callers=callers,
     )
 
 
@@ -311,17 +400,30 @@ class LakeReader:
             sql, args, max_rows=max_rows, deadline=float(self.settings.timeout_s)
         )
 
-    def _schemas(self, schema: str | None) -> tuple[str, ...]:
-        if schema in (None, ""):
+    def _visible(self, allow: Allow | None) -> tuple[str, ...]:
+        """The schemas this caller looks at: the settings' own, or those that hold a table the
+        caller may read."""
+        if allow is None:
             return self.settings.schemas
-        if schema not in self.settings.schemas:
-            raise QueryRefused(
-                f"schema {str(schema)[:64]!r} is not one of {list(self.settings.schemas)}"
-            )
+        return tuple(s for s in self.settings.schemas if s in allow.visible_schemas)
+
+    def _schemas(self, schema: str | None, allow: Allow | None = None) -> tuple[str, ...]:
+        visible = self._visible(allow)
+        if schema in (None, ""):
+            return visible
+        if schema not in visible:
+            raise QueryRefused(f"schema {str(schema)[:64]!r} is not one of {list(visible)}")
         return (schema,)
 
-    def list_tables(self, schema: str | None = None) -> dict[str, Any]:
-        wanted = self._schemas(schema)
+    def list_tables(self, schema: str | None = None, allow: Allow | None = None) -> dict[str, Any]:
+        wanted = self._schemas(schema, allow)
+        if not wanted:
+            return {
+                "catalog": self.settings.catalog,
+                "schemas": [],
+                "tables": [],
+                "truncated": False,
+            }
         marks = ", ".join("?" for _ in wanted)
         res = self._rows(
             f'SELECT table_schema, table_name FROM "{self.settings.catalog}".information_schema.tables '
@@ -329,20 +431,30 @@ class LakeReader:
             list(wanted),
             MAX_ROWS,
         )
-        tables = [f"{r['table_schema']}.{r['table_name']}" for r in res.rows]
+        tables = [
+            f"{r['table_schema']}.{r['table_name']}"
+            for r in res.rows
+            if allow is None or allow.permits(r["table_schema"], r["table_name"])
+        ]
         return {
             "catalog": self.settings.catalog,
-            "schemas": list(self.settings.schemas),
+            "schemas": list(self._visible(allow)),
             "tables": tables,
             "truncated": bool(res.truncated),
         }
 
-    def describe_table(self, table: str) -> dict[str, Any]:
+    def describe_table(self, table: str, allow: Allow | None = None) -> dict[str, Any]:
         name = str(table).strip()
         schema, _, bare = name.rpartition(".")
         if not _IDENT.fullmatch(bare) or (schema and not _IDENT.fullmatch(schema)):
             raise QueryRefused("a table is schema.table (plain lower-case names)")
-        wanted = self._schemas(schema or None)
+        if allow is not None and schema and not allow.permits(schema, bare):
+            raise QueryRefused(
+                f"no table {name[:128]!r} in {list(self._visible(allow))} that you may read"
+            )
+        wanted = self._schemas(schema or None, allow)
+        if not wanted:
+            raise QueryRefused(f"no table {name[:128]!r} that you may read")
         marks = ", ".join("?" for _ in wanted)
         res = self._rows(
             "SELECT table_schema, column_name, data_type, is_nullable "
@@ -351,7 +463,8 @@ class LakeReader:
             [bare, *wanted],
             2000,
         )
-        found = sorted({r["table_schema"] for r in res.rows})
+        rows = [r for r in res.rows if allow is None or allow.permits(r["table_schema"], bare)]
+        found = sorted({r["table_schema"] for r in rows})
         if not found:
             raise QueryRefused(f"no table {name[:128]!r} in {list(wanted)} that you may read")
         if len(found) > 1:
@@ -364,14 +477,32 @@ class LakeReader:
                     "type": r["data_type"],
                     "nullable": r["is_nullable"] == "YES",
                 }
-                for r in res.rows
+                for r in rows
             ],
         }
 
+    def _check_tables(self, text: str, allow: Allow) -> None:
+        """Refuse a statement that reads a table this caller may not: every relation the
+        statement names (:func:`~.tablerefs.referenced_tables`: joins, CTEs, subqueries, quoted
+        names) must be a table of the settings' catalog that the caller's list covers."""
+        for rel in referenced_tables(text):
+            if rel.catalog not in (None, self.settings.catalog):
+                raise QueryRefused(f"catalog {rel.catalog[:64]!r} is not the one you may read")
+            if rel.schema not in self.settings.schemas or not allow.permits(rel.schema, rel.table):
+                raise QueryRefused(
+                    f"table {rel.schema[:64]}.{rel.table[:64]} is not one you may read"
+                )
+
     def query(
-        self, sql: str, params: Mapping[str, Any] | None = None, max_rows: int | None = None
+        self,
+        sql: str,
+        params: Mapping[str, Any] | None = None,
+        max_rows: int | None = None,
+        allow: Allow | None = None,
     ) -> dict[str, Any]:
         text = select_only(sql)
+        if allow is not None:
+            self._check_tables(text, allow)
         cap = self.settings.max_rows if max_rows is None else max_rows
         if type(cap) is not int or not 1 <= cap <= self.settings.max_rows:
             raise QueryRefused(f"max_rows is an integer from 1 to {self.settings.max_rows}")

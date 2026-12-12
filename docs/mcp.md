@@ -260,14 +260,15 @@ carrying `Origin` refused, no batch, no session, one explicit bind address, neve
 local address, finds the client's own ESTABLISHED entry in `/proc/net/tcp` / `/proc/net/tcp6` (local
 address = the peer, remote address = the server; IPv4-mapped addresses handled), reads its uid, maps
 it to a user name and finds that user in `callers`. No entry, more than one, or a user that is not a
-caller is a bare HTTP 403 (the refusal never lists the callers). The kernel attests the owner, as
+caller is a bare HTTP 403. The kernel attests the owner, as
 `SO_PEERCRED` does for a unix socket, so only same-host callers can be identified and a remote peer
 never matches. A process that can run as the agent's OS user can act as that agent: the scope fences
 agents from each other, not an account from itself.
 
 * `read_vault_file(path, offset?, limit?)`: at most `read_max_bytes` (default 24000, cap 64000) per
   call; a cut answer says `truncated` and gives `next_offset`. A missing file is an error. The
-  caller's own file in `outbox/` (for a path it may write) is preferred over `snapshot/`.
+  caller's own file in `outbox/` (for a path it may write) is preferred over `snapshot/`. More
+  tools: [mcp-vault](mcp-vault.md).
 * `list_vault_files(prefix)`: `prefix` is a directory ending `/`; the names directly under it
   (`file`, `dir/`), the union of both trees, sorted, at most `list_max` (default 200) with a note
   when cut.
@@ -281,7 +282,7 @@ agents from each other, not an account from itself.
   50 clean relative paths).
 
 A name already taken (in `outbox/` or `snapshot/`) gets `-2`, `-3`: a note is never overwritten.
-`tools/list` shows a write tool only to a lane that may use it.
+A write tool is listed only to a lane that may use it.
 
 Settings (YAML): `root` (holds `snapshot/`, the read-only copy kept by an external sync that the
 server never writes, and `outbox/`, everything the server writes), `listen_host`, `listen_port`,
@@ -316,9 +317,9 @@ parent with `O_NOFOLLOW`: symlinks, files with more than one hard link and speci
 on read, list and write, and a note is created with `O_CREAT|O_EXCL` (`0600`, new directories
 `0750`) in `outbox/` only.
 
-`--check` verifies `root/snapshot` and `root/outbox` exist, are plain directories (not links) and
-that the outbox is writable by the current user, then prints one `ok` line per caller: exit 0, 100
-for a missing or unwritable tree, 2 for bad settings.
+`--check` verifies `root/snapshot` and `root/outbox` are plain directories (not links) and the outbox
+is writable by this user, then prints one `ok` line per caller: exit 0, 100 for a missing or
+unwritable tree, 2 for bad settings.
 
 ## The case-management server (`hnx cases mcp`)
 
