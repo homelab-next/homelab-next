@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the pinned Stratus Red Team CLI, its guarded wrapper, the profile credentials and the allowlist.
+    options: &opts
+      stratus_logical_id:
+        type: str
+        description: The instance's id, e.g. stratus.
+        required: true
+      stratus_config_dir:
+        type: path
+        description: Where the wrapper's settings and the credentials directory are written.
+        default: /etc/hnx/{{ stratus_logical_id }}
+      stratus_data_root:
+        type: path
+        description: 'The module''s data root on the host: results/, home/, export/.'
+        default: /var/lib/hnx-modules/{{ stratus_logical_id }}
+      stratus_install_dir:
+        type: path
+        description: Where the verified release archive and the unpacked binary live.
+        default: /opt/hnx-modules/{{ stratus_logical_id }}
+      stratus_owner:
+        type: str
+        description: Owner of the install and config directories.
+        default: root
+      stratus_user:
+        type: str
+        description: The dedicated system account the wrapper must run as.
+        default: hnx-{{ stratus_logical_id }}
+      stratus_group:
+        type: str
+        description: The group of that account.
+        default: hnx-{{ stratus_logical_id }}
+      stratus_manage_accounts:
+        type: bool
+        description: 'Create the user and group (false: the site provides them).'
+        default: true
+      stratus_version:
+        type: str
+        description: The CLI's exact release (x.y.z). Never "latest". Raise stratus_sha256 with it.
+        default: "2.38.2"
+      stratus_sha256:
+        type: dict
+        description: The sha256 of the release's Linux archive per architecture (x86_64 and arm64); the download is refused unless it matches.
+        options:
+          x86_64:
+            type: str
+            description: sha256 of stratus-red-team_Linux_x86_64.tar.gz.
+            required: true
+          arm64:
+            type: str
+            description: sha256 of stratus-red-team_Linux_arm64.tar.gz.
+            required: true
+        default:
+          x86_64: 2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4
+          arm64: 20cd30efdbe1e1e6335bbb31dd0e17ba8395e9951693eb91b1fa4d2a8430c252
+      stratus_release_repository:
+        type: str
+        description: The base URL the release archive is fetched from (<base>/v<version>/<archive>).
+        default: https://github.com/DataDog/stratus-red-team/releases/download
+      stratus_manage_aws_cli:
+        type: bool
+        description: 'Install the cloud CLI the guard uses from the distribution (false: the site provides it at stratus_aws_bin).'
+        default: true
+      stratus_aws_cli_package:
+        type: str
+        description: The distribution package that provides the cloud CLI.
+        default: awscli
+      stratus_aws_bin:
+        type: path
+        description: The cloud CLI the guard asks for the caller's identity with.
+        default: /usr/bin/aws
+      stratus_login_ref:
+        type: str
+        description: 'The secret reference holding "<access key id>:<secret access key>" for the lab-owned validation account; resolved at deploy time into a file only the service user can read.'
+        default: secret:stratus/aws-credentials
+      stratus_aws_profile:
+        type: str
+        description: The dedicated named profile the credentials are written under (never "default").
+        default: hnx-stratus
+      stratus_allowed_account_id:
+        type: str
+        description: The 12-digit account id the wrapper requires the credentials to resolve to, exactly. The site must set it; empty fails validation.
+        default: ""
+      stratus_allowed_region:
+        type: str
+        description: The region the wrapper requires, exactly.
+        default: us-east-1
+      stratus_allowed_techniques:
+        type: list
+        elements: str
+        description: The technique ids (aws.<tactic>.<technique>) run and cleanup accept. Empty means nothing is runnable.
+        default: []
+      stratus_run_timeout_s:
+        type: int
+        description: The limit on one warm-up or run step, in seconds.
+        default: 1800
+      stratus_cleanup_timeout_s:
+        type: int
+        description: The limit on one cleanup, in seconds.
+        default: 1800
+      stratus_resource_prefix:
+        type: str
+        description: Prepended to the names of the resources the CLI creates (at most 17 characters).
+        default: hnx-selfval-
+      stratus_health_timeout:
+        type: int
+        description: Seconds a health probe may take.
+        default: 60
+      stratus_restore_source:
+        type: path
+        description: 'Restore only: the directory a prior export wrote (holding result records).'
+        default: ""
+  health:
+    short_description: Judge the binary's version, the credential file's mode and that no technique is left standing.
+    options: *opts
+  readiness:
+    short_description: Fail unless the inputs, the credential's form and the cloud CLI are in place.
+    options: *opts
+  backup:
+    short_description: Export the result records and write the backup manifest of the data root.
+    options: *opts
+  restore:
+    short_description: Restore result records from an export.
+    options: *opts
+  upgrade:
+    short_description: Validate a raise of the CLI's pin and checksum before the converge.
+    options: *opts
+  export:
+    short_description: Write the open-format exit copy of the result records.
+    options: *opts

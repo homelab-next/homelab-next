@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# The CLI, from the pinned release, refused unless the archive's sha256 is the pinned one, then
+# unpacked into a directory of its own version. Re-running with the same pin is a no-op; raising the
+# pin installs the new version beside the old and the wrapper's settings are repointed.
+- name: The cloud CLI the guard asks with, from the distribution
+  ansible.builtin.apt:
+    name: "{{ stratus_aws_cli_package }}"
+    state: present
+  when: stratus_manage_aws_cli | bool
+
+- name: Create the install directories (root's)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ stratus_owner }}"
+    group: "{{ stratus_owner_group }}"
+    mode: "0755"
+  loop:
+    - "{{ stratus_install_dir }}"
+    - "{{ stratus_download_dir }}"
+    - "{{ stratus_release_dir }}"
+
+- name: Fetch the release archive, refused unless its sha256 is the pinned one
+  ansible.builtin.get_url:
+    url: "{{ stratus_release_repository }}/v{{ stratus_version }}/{{ stratus_archive }}"
+    dest: "{{ stratus_download_dir }}/{{ stratus_version }}-{{ stratus_archive }}"
+    checksum: "sha256:{{ stratus_sha256[stratus_arch] }}"
+    owner: "{{ stratus_owner }}"
+    group: "{{ stratus_owner_group }}"
+    mode: "0644"
+    timeout: 60
+
+- name: Unpack the CLI (only the binary)
+  ansible.builtin.unarchive:
+    src: "{{ stratus_download_dir }}/{{ stratus_version }}-{{ stratus_archive }}"
+    dest: "{{ stratus_release_dir }}"
+    remote_src: true
+    include: [stratus]
+    owner: "{{ stratus_owner }}"
+    group: "{{ stratus_owner_group }}"
+    mode: "0755"
+    creates: "{{ stratus_bin }}"

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The CLI is pinned (stratus_version with its stratus_sha256), so an upgrade is raising that pin and
+# converging: this hook validates the inputs (an exact version and a checksum for each architecture)
+# and refuses to go on when the credential is not usable; the converge is the install.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The credential resolves, in its form
+      ansible.builtin.include_tasks: credentials.yml
+  tags: [upgrade]

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Create the configuration and credentials directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ stratus_config_dir }}", owner: "{{ stratus_owner }}", group: "{{ stratus_owner_group }}", mode: "0755"}
+    - {path: "{{ stratus_auth_dir }}", owner: "{{ stratus_user }}", group: "{{ stratus_group }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Install the wrapper
+  ansible.builtin.copy:
+    src: hnx_stratus.py
+    dest: "{{ stratus_wrapper_script }}"
+    owner: "{{ stratus_owner }}"
+    group: "{{ stratus_owner_group }}"
+    mode: "0755"
+
+- name: Write the wrapper's settings (the account, region, profile and allowlist; no secret in it)
+  ansible.builtin.template:
+    src: stratus.json.j2
+    dest: "{{ stratus_settings_file }}"
+    owner: "{{ stratus_owner }}"
+    group: "{{ stratus_owner_group }}"
+    mode: "0644"
+
+- name: Write the CLI's own configuration (resource prefix and tags)
+  ansible.builtin.template:
+    src: stratus-cli.yaml.j2
+    dest: "{{ stratus_cli_config_file }}"
+    owner: "{{ stratus_owner }}"
+    group: "{{ stratus_owner_group }}"
+    mode: "0644"
+
+- name: Write the profile's region (no secret in it)
+  ansible.builtin.template:
+    src: aws-config.j2
+    dest: "{{ stratus_aws_config_file }}"
+    owner: "{{ stratus_user }}"
+    group: "{{ stratus_group }}"
+    mode: "0600"
+
+- name: Write the profile's credentials (the service user's file, 0600)
+  ansible.builtin.template:
+    src: aws-credentials.j2
+    dest: "{{ stratus_profile_keys_file }}"
+    owner: "{{ stratus_user }}"
+    group: "{{ stratus_group }}"
+    mode: "0600"
+  vars:
+    stratus_login: "{{ lookup('hnx_secret', stratus_login_ref) }}"
+  no_log: true

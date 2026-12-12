@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Lab-internal self-validation of the lab's own cloud detections, as a feature module (docs/modules.md;
+# README.md beside this file): the pinned Stratus Red Team CLI on an ISOLATED guest, behind an
+# operator-started wrapper that refuses any account or region but the one the site names and any
+# technique the site did not list. It is not a slot provider, has no timer and listens on nothing.
+# It names capabilities, never a site: which account, which region, which techniques, the credential's
+# value and the placement are the overlay's.
+manifest_version: "1.0"
+id: stratus
+kind: feature
+title: Self-validation of the lab's own cloud detections
+description: Lab-internal control validation (outside the lab needs explicit permission). A pinned, sha256-verified Stratus Red Team CLI on an isolated guest behind the hnx-stratus wrapper (list, status, run, cleanup), started by the operator only, which refuses any account or region but the site's, runs only allowlisted techniques (none by default), always cleans up and writes one JSON result record per run.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+identifiers:
+  - {kind: secret-name, name: stratus, on_remove: keep}
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the lab-owned validation account's access key is read by name at deploy time and written to a file only the service user can read
+  hosts:
+    - role: server
+      kind: vm
+      exposure: isolated
+      footprint: {cpu: 1, memory_mb: 2048, disk_gb: 10}
+      guest:
+        baselines: [base]
+      roles: [role:stratus]
+      purpose: holds the CLI, the guarded wrapper, the credential file and the result records; lands only on a host the site marks isolated, never on a decoy
+egress:
+  - host: server
+    to: [internet]
+    purpose: install, upgrade and a technique's first warm-up fetch the release, the CLI's Terraform copy and provider; every run calls only the cloud API (amazonaws.com); the site firewall narrows it
+contributes:
+  roles:
+    - file: roles/stratus
+  preflight:
+    - {role: role:stratus, hook: readiness}
+  docs:
+    - file: README.md
+data:
+  - id: results
+    kind: state
+    description: One JSON result record per run or cleanup (technique, account, region, start and end in UTC, outcome, cleanup outcome), exported under export/<stamp>/ (JSON).
+    export: {formats: [object-tree], via: role:stratus}
+    import: {formats: [object-tree], via: role:stratus}
+    retention: {keep: forever}
+config:
+  stratus_version:
+    type: string
+    description: the pinned CLI release (stratus_version); its Linux archive checksums are pinned beside it (stratus_sha256)
+    default: "2.38.2"
+    overlay: optional
+  aws_credentials:
+    type: secret
+    description: the validation account principal's "<access key id>:<secret access key>" (stratus_login_ref), written 0600 for the service user only
+    default: secret:stratus/aws-credentials
+    overlay: optional
+  allowed_account_id:
+    type: string
+    description: the one account the wrapper will run against (stratus_allowed_account_id); anything else is refused before the CLI starts
+    default: "123456789012"
+    overlay: required
+  allowed_region:
+    type: string
+    description: the one region the wrapper will run in (stratus_allowed_region)
+    default: us-east-1
+    overlay: optional
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "the readiness hook refuses to go on without the allowed account named, the credential or the cloud CLI; nothing is run: every run is the operator's, with hnx-stratus run"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "raise stratus_version and stratus_sha256 together and converge: the new archive is refused unless its sha256 matches; the result records are exported first"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: true
+    audit: [inventory, playbooks, live-refs, monitoring, secret-names, dns, contributions]

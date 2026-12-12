@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: REFUSES while any technique is not cleaned up (the wrapper's status says), because the
+# prerequisites a technique left standing live in the lab's own cloud account and only this module's
+# CLI state knows how to take them down. Then export the result records first
+# (lifecycle.remove.export_first) and remove the wrapper, the settings, the CLI's configuration and
+# the credential file. KEPT: the secret in the store (identifiers.on_remove: keep; revoking the key
+# there is the operator's), the data root with the result records, the CLI's working state and the
+# exports, and the unpacked releases, for the operator to archive or delete.
+- name: Remove the self-validation tooling
+  hosts: mod_stratus_server
+  become: true
+  tasks:
+    - name: Look for the wrapper (a host it was never installed on has nothing standing)
+      ansible.builtin.stat:
+        path: /usr/local/bin/hnx-stratus
+      register: stratus_wrapper_stat
+    - name: Ask the wrapper whether any technique is not cleaned up
+      ansible.builtin.command:
+        argv: [/usr/local/bin/hnx-stratus, status, --check-clean]
+      environment:
+        HNX_STRATUS_CONFIG: "{{ stratus_config_dir | default('/etc/hnx/' ~ stratus_logical_id | default('stratus')) }}/stratus.json"
+      become_user: "{{ stratus_user | default('hnx-' ~ stratus_logical_id | default('stratus')) }}"
+      register: stratus_standing
+      changed_when: false
+      failed_when: false
+      when: stratus_wrapper_stat.stat.exists
+    - name: Refuse while anything is left standing
+      ansible.builtin.assert:
+        that: not stratus_wrapper_stat.stat.exists or stratus_standing.rc == 0
+        fail_msg: >-
+          stratus: refusing to remove: a technique is not cleaned up, or the status cannot be read
+          (exit {{ stratus_standing.rc | default('?') }}: {{ stratus_standing.stdout | default('') | truncate(300) }}).
+          Run hnx-stratus cleanup <technique> for each one listed, then remove again.
+    - name: Export the result records first
+      ansible.builtin.include_role:
+        name: stratus
+        tasks_from: export
+    - name: Remove the wrapper, the settings, the CLI's configuration and the credential files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/bin/hnx-stratus
+        - "{{ stratus_config_dir | default('/etc/hnx/' ~ stratus_logical_id | default('stratus')) }}/aws"
+        - "{{ stratus_config_dir | default('/etc/hnx/' ~ stratus_logical_id | default('stratus')) }}/stratus.json"
+        - "{{ stratus_config_dir | default('/etc/hnx/' ~ stratus_logical_id | default('stratus')) }}/stratus-cli.yaml"

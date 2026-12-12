@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless every dependency is there before anything is written: valid inputs (the allowed
+# account named), the credential in its form, and the cloud CLI the guard asks with. Nothing is
+# written. The install-time egress to the release host cannot be proven without making the
+# connection: the fetch says so.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The credential resolves, in its form
+      ansible.builtin.include_tasks: credentials.yml
+    - name: Look for the cloud CLI the guard uses
+      ansible.builtin.stat:
+        path: "{{ stratus_aws_bin }}"
+      register: stratus_aws_stat
+    - name: It is there, or this role installs it
+      ansible.builtin.assert:
+        that: stratus_manage_aws_cli | bool or stratus_aws_stat.stat.exists
+        fail_msg: "stratus: {{ stratus_aws_bin }} is missing and stratus_manage_aws_cli is false: the guard cannot ask who the credentials are"
+  tags: [readiness]

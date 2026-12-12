@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+{{ {
+  'user': stratus_user,
+  'account': stratus_allowed_account_id,
+  'region': stratus_allowed_region,
+  'profile': stratus_aws_profile,
+  'allowlist': stratus_allowed_techniques,
+  'results_dir': stratus_results_dir,
+  'home': stratus_home,
+  'stratus_bin': stratus_bin,
+  'stratus_config': stratus_cli_config_file,
+  'aws_bin': stratus_aws_bin,
+  'credentials_file': stratus_profile_keys_file,
+  'config_file': stratus_aws_config_file,
+  'run_timeout_s': stratus_run_timeout_s | int,
+  'cleanup_timeout_s': stratus_cleanup_timeout_s | int
+} | to_nice_json }}
