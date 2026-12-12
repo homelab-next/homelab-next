@@ -20,10 +20,12 @@ summary_of: outline:sha256:f41c0d8d7bbfb8bc
   `schemas/records/`, `schemas/broker/`, `homelabnext/broker/`, `homelabnext/records/`
 - **Depends-on:** ADR-0017, ADR-0030
 - **Amends:** ADR-0010, ADR-0017, ADR-0026
-- **Amended-by:** ADR-0054
+- **Amended-by:** ADR-0054, ADR-0057
 - **Amended:** 2026-12-03 by ADR-0054: decision 6's linked approved record is not required of an
   automatic response that an enforcing risk policy scores 0-5 and answers `auto` or `notify`; a held
   one waits for approval on the hub. Its holds still apply.
+- **Amended:** 2026-12-11 by ADR-0057: while agents move hosts, an interim scoped vault server on the runner's host (snapshot
+  read, outbox write, identity from the socket's owner) is allowed; the file vault stays the record and decision 1's gate is unchanged.
 
 ## Context
 
