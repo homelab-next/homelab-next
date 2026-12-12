@@ -116,63 +116,64 @@ class SettingsError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
-    url: str
-    token_file: str
     listen_host: str
     listen_port: int
-    ca_file: str | None = None
-    server_name: str | None = None
+    url: str
+    token_file: str
     path: str = "/mcp"
     timeout_s: int = 20
     max_bytes: int = 4 << 20
+    ca_file: str | None = None
+    server_name: str | None = None
 
 
 _LIMITS = {"timeout_s": (1, 120), "max_bytes": (1024, 32 << 20)}
 
 
-def load_settings(path: str | Path) -> Settings:
-    doc = read_settings_mapping(path, SettingsError)
-    allowed = {"url", "token_file", "ca_file", "server_name", "listen_host", "listen_port",
-               "path", *_LIMITS}  # fmt: skip
-    if unknown := sorted(set(doc) - allowed):
-        raise SettingsError(f"{path}: unknown setting(s) {unknown}")
-    for need in ("url", "token_file", "listen_host", "listen_port"):
-        if doc.get(need) in (None, "", []):
-            raise SettingsError(f"{path}: {need} is required")
-    check_listener(path, doc, SettingsError)
-    url = doc["url"]
-    parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+def _check_url(path: str | Path, url: Any) -> urllib.parse.SplitResult:
+    """The controller's origin: ``https://host[:port]`` (``http://`` too), nothing after it."""
+    shape = f"{path}: url is https://host[:port] (or http://), no path or login"
+    if not isinstance(url, str):
+        raise SettingsError(shape)
+    parts = urllib.parse.urlsplit(url)
     try:
-        if parts is not None:
-            parts.port  # noqa: B018  (raises on a bad port)
+        parts.port  # noqa: B018  (raises on a bad port)
     except ValueError:
         raise SettingsError(f"{path}: url has a bad port") from None
-    if (
-        parts is None
-        or parts.scheme not in ("https", "http")
-        or not parts.hostname
-        or parts.path not in ("", "/")
-        or parts.query
-        or parts.fragment
-        or parts.username
-        or parts.password
-    ):
-        raise SettingsError(f"{path}: url is https://host[:port] (or http://), no path or login")
+    bare = not (parts.query or parts.fragment or parts.username or parts.password)
+    if parts.scheme not in ("https", "http") or not parts.hostname or not bare:
+        raise SettingsError(shape)
+    if parts.path not in ("", "/"):
+        raise SettingsError(shape)
+    return parts
+
+
+def load_settings(path: str | Path) -> Settings:
+    doc = read_settings_mapping(path, SettingsError)
+    known = ("url", "token_file", "ca_file", "server_name", "listen_host", "listen_port", "path")
+    if unknown := sorted(set(doc) - {*known, *_LIMITS}):
+        raise SettingsError(f"{path}: unknown setting(s) {unknown}")
+    if missing := [k for k in ("url", "token_file", "listen_host", "listen_port") if not doc.get(k)]:
+        raise SettingsError(f"{path}: {missing[0]} is required")
+    check_listener(path, doc, SettingsError)
+    parts = _check_url(path, doc["url"])
     for key in ("token_file", "ca_file", "server_name"):
-        if doc.get(key) is not None and not (isinstance(doc[key], str) and doc[key]):
+        value = doc.get(key)
+        if key in doc and not (isinstance(value, str) and value):
             raise SettingsError(f"{path}: {key} is a non-empty string")
-    if doc.get("server_name") and not _HOSTNAME.fullmatch(doc["server_name"]):
+    name = doc.get("server_name")
+    if name and not _HOSTNAME.fullmatch(name):
         raise SettingsError(f"{path}: server_name is a host name")
     for key, (lo, hi) in _LIMITS.items():
         if key in doc and not (type(doc[key]) is int and lo <= doc[key] <= hi):
             raise SettingsError(f"{path}: {key} is an integer from {lo} to {hi}")
     return Settings(
-        url=f"{parts.scheme}://{parts.netloc}",
-        token_file=doc["token_file"],
         listen_host=str(ipaddress.ip_address(str(doc["listen_host"]))),
         listen_port=doc["listen_port"],
+        url=f"{parts.scheme}://{parts.netloc}",
+        token_file=doc["token_file"],
         ca_file=doc.get("ca_file"),
-        server_name=doc.get("server_name"),
+        server_name=name,
         **{k: doc[k] for k in ("path", *_LIMITS) if k in doc},
     )
 
@@ -228,17 +229,18 @@ def tools_for() -> dict[str, dict[str, Any]]:
 
 
 def _int_arg(args: Mapping[str, Any], key: str, lo: int, hi: int, default: int) -> int:
-    if key not in args:
-        return default
-    value = args[key]
-    if type(value) is not int or not lo <= value <= hi:
+    """The bounded whole number the caller gave for ``key`` (``default`` when it gave none)."""
+    value = args.get(key, default)
+    if type(value) is not int or value < lo or value > hi:
         raise ToolError(f"{key} is a whole number from {lo} to {hi}")
     return value
 
 
 def _only(args: Mapping[str, Any], allowed: set[str]) -> None:
-    if extra := sorted(set(args) - allowed):
-        raise ToolError(f"unknown argument(s): {', '.join(str(k)[:40] for k in extra)}")
+    """Refuse an argument the tool does not declare, before anything is sent."""
+    extra = sorted(str(k)[:40] for k in args if k not in allowed)
+    if extra:
+        raise ToolError(f"unknown argument(s): {', '.join(extra)}")
 
 
 def _word(value: Any) -> str | None:
