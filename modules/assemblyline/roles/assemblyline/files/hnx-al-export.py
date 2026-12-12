@@ -181,7 +181,7 @@ def cmd_results(cfg: dict) -> int:
             "ended_utc": utc(row["ended"]),
             "source": "assemblyline",
         }
-        atomic_write(target, (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode(), 0o640)
+        atomic_write(target, (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode(), 0o600)
         written += 1
     print(f"results: {written} written, {skipped} already present")
     return 0
@@ -193,7 +193,7 @@ def rsync(cfg: dict, src: Path, dest_name: str) -> None:
         f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={cfg['known_hosts']}"
     )
     target = f"{cfg['user']}@{cfg['host']}:{cfg['inbox'].rstrip('/')}/{dest_name}"
-    subprocess.run(["rsync", "--quiet", "--chmod=F640", "-e", ssh, str(src), target], check=True)
+    subprocess.run(["rsync", "--quiet", "--chmod=F600", "-e", ssh, str(src), target], check=True)
 
 
 def cmd_handoff(cfg: dict) -> int:
@@ -296,7 +296,7 @@ def cmd_restore(cfg: dict) -> int:
     written = 0
     for name, blob in checked:
         if not (out / name).exists():
-            atomic_write(out / name, blob, 0o640)
+            atomic_write(out / name, blob, 0o600)
             written += 1
     print(f"restore: {written} written, {len(checked) - written} already present")
     return 0

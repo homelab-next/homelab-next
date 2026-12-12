@@ -99,9 +99,10 @@ def test_every_image_is_pinned_by_tag_and_digest_and_the_release_tag_is_shared()
     assert len(IMAGES) == 9
     allv = {**DEFAULTS, **VARS}
     for key in IMAGES:
-        assert re.fullmatch(
-            r"[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[0-9a-f]{64}", allv[key]
-        ), key
+        ref, digest = allv[key].split("@")
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest), key
+        name, tag = ref.rsplit(":", 1)
+        assert "/" in name and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", tag), key
         assert ":latest@" not in allv[key], key
     release = DEFAULTS["assemblyline_release"]
     for key in ("core", "rust", "ui", "socketio", "frontend"):

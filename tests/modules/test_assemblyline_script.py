@@ -140,7 +140,7 @@ def test_results_writes_one_summary_per_submission_and_never_rewrites_one(box):
         "3mnoPQR": "suspicious",
         "4stuVWX": "informative",
     }
-    assert oct((out / "1abcDEF.json").stat().st_mode & 0o777) == "0o640"
+    assert oct((out / "1abcDEF.json").stat().st_mode & 0o777) == "0o600"
     (out / "1abcDEF.json").write_text("{}\n")
     assert run("results", rows).returncode == 0
     assert (out / "1abcDEF.json").read_text() == "{}\n"  # an existing summary is left alone
