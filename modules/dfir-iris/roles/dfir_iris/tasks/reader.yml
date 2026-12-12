@@ -22,6 +22,9 @@
   when: not dfir_iris_reader_found | bool
 
 - name: Create the reader
+  # user_password must be PRESENT and empty: the product's user model takes `password` as a required constructor argument, so a body
+  # without the key fails the schema load with a TypeError (HTTP 500, nothing created; found live 2026-12-12 on 2.4.29), while an empty
+  # password on a service account is stored as no password at all (create_user). The account signs in only by its key.
   ansible.builtin.include_tasks: probe.yml
   vars:
     dfir_iris_probe_path: /manage/users/add
@@ -30,7 +33,7 @@
     dfir_iris_probe_json: >-
       {{ {'user_name': dfir_iris_reader.name, 'user_login': dfir_iris_reader.name,
           'user_email': dfir_iris_reader.name ~ '@' ~ (dfir_iris_admin_email | regex_replace('^[^@]*@', '')),
-          'user_is_service_account': true, 'active': true} | to_json }}
+          'user_password': '', 'user_is_service_account': true, 'active': true} | to_json }}
   when: not dfir_iris_reader_found | bool and not ansible_check_mode
 
 - name: Refuse a reader the product did not create

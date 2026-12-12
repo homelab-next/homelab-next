@@ -397,6 +397,8 @@ roots, or `ca_file` plus `server_name`); plain `http://` only on a literal priva
 configured host answered, 100 when one could not be read, 2 for bad settings or a token file that
 is missing, readable by others or not the right shape.
 
+`hnx repo mcp` (read-only git mirror, per-caller file grants): [mcp-repo](mcp-repo.md).
+
 ## The broker's tool server (`hnx-broker`)
 
 `hnx mcp serve` only reads. The package has two more first-party MCP servers: Code Mode's
