@@ -11,8 +11,9 @@ and lane (a write tool is not even listed to a lane that may not use it):
   never empty text.
 * ``md_section(path, heading)`` and ``md_find(path, pattern, max_hits?)``: one Markdown section,
   and a fixed-string search with line numbers, over files too large to page whole.
-* ``list_vault_files(prefix)``: the names (files, and ``dir/``) directly under a directory prefix,
-  sorted, at most ``list_max``, saying when it cut.
+* ``list_vault_files(prefix, order?, offset?, limit?)``: the names (``dir/`` first, then files)
+  directly under a directory prefix, newest first (name descending) by default, paged by
+  ``offset``/``limit`` (at most ``list_max``), with ``total`` and ``next_offset``.
 * ``write_finding(title, status, body, severity?, escalate?)``: a new note under the lane's
   ``findings_prefix``.
 * ``write_proposal(type, status, title, body, severity?, related?)``: a new note under
@@ -696,11 +697,20 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
         "list_vault_files": {
             "description": (
                 "List the names directly under a directory prefix that ends with '/' (files, "
-                "and dir/), sorted; not recursive."
+                "and dir/); not recursive. dir/ entries come first, then files. order 'newest' "
+                "(default) sorts by name DESCENDING, so the newest dated notes (named with a "
+                "leading date/time) come first; 'name' sorts ascending. Page with offset and "
+                "limit (default and cap: the server's list_max); the answer has total, offset, "
+                "next_offset (null when done) and truncated."
             ),
             "inputSchema": {
                 **obj,
-                "properties": {"prefix": {"type": "string"}},
+                "properties": {
+                    "prefix": {"type": "string"},
+                    "order": {"type": "string", "enum": ["newest", "name"]},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1},
+                },
                 "required": ["prefix"],
             },
         },
@@ -997,13 +1007,22 @@ class Vault:
 
     def list_vault_files(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         prefix = clean_path(args.get("prefix"), directory=True)
+        order = args.get("order", "newest")
+        offset = args.get("offset", 0)
+        limit = args.get("limit", self.s.list_max)
+        if order not in ("newest", "name"):
+            raise ToolError("order is newest or name")
+        if type(offset) is not int or offset < 0:
+            raise ToolError("offset is an integer >= 0")
+        if type(limit) is not int or not 1 <= limit <= self.s.list_max:
+            raise ToolError(f"limit is an integer from 1 to {self.s.list_max}")
         if not _allowed(scope.lane_scope, prefix, write=False):
             raise ToolError("prefix is outside this caller's scope")
         names: set[str] = set()
         seen = False
         with _trees(self.s.root) as (snap, out):
-            order = [out, snap] if matches(scope.lane_scope.writable, prefix) else [snap]
-            for base in order:
+            trees = [out, snap] if matches(scope.lane_scope.writable, prefix) else [snap]
+            for base in trees:
                 try:
                     names.update(_scan(base, prefix))
                     seen = True
@@ -1016,10 +1035,15 @@ class Vault:
                 seen = seen or bool(names)
         if not seen:
             raise ToolError("not found")
-        ordered = sorted(names)
-        cut = len(ordered) > self.s.list_max
-        return {"prefix": prefix, "entries": ordered[: self.s.list_max],
-                "truncated": cut, "total": len(ordered)}  # fmt: skip
+        newest = order == "newest"
+        dirs = sorted((n for n in names if n.endswith("/")), reverse=newest)
+        files = sorted((n for n in names if not n.endswith("/")), reverse=newest)
+        ordered = dirs + files
+        page = ordered[offset : offset + limit]
+        end = offset + len(page)
+        more = end < len(ordered)
+        return {"prefix": prefix, "entries": page, "total": len(ordered), "offset": offset,
+                "next_offset": end if more else None, "truncated": more}  # fmt: skip
 
     # -- writes
 

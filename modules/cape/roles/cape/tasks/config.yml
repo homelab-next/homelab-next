@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Settings go in drop-ins the sandbox reads after its own conf/<name>.conf (conf/<name>.conf.d/*.conf,
+# lib/cuckoo/common/config.py), so upstream's generated files are never edited and a converge
+# rewrites only ours. The web UI's address is upstream's own override file, conf/cape-web.env.
+- name: Create the drop-in directories
+  ansible.builtin.file:
+    path: "{{ cape_conf_dropin }}/{{ item }}.conf.d"
+    state: directory
+    owner: "{{ cape_user }}"
+    group: "{{ cape_group }}"
+    mode: "0750"
+  loop: [cuckoo, kvm, routing, reporting, web, api]
+
+- name: Write the drop-ins
+  ansible.builtin.template:
+    src: "{{ item }}.conf.j2"
+    dest: "{{ cape_conf_dropin }}/{{ item }}.conf.d/50-hnx.conf"
+    owner: "{{ cape_user }}"
+    group: "{{ cape_group }}"
+    mode: "0640"
+  loop: [cuckoo, kvm, routing, reporting, web, api]
+  register: cape_dropins
+
+- name: Bind the web UI and the REST API to the guest's own address
+  ansible.builtin.template:
+    src: cape-web.env.j2
+    dest: "{{ cape_root }}/conf/cape-web.env"
+    owner: "{{ cape_user }}"
+    group: "{{ cape_group }}"
+    mode: "0640"
+  register: cape_web_env

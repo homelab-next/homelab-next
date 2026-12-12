@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upstream's own installers (installer/kvm-qemu.sh, installer/cape2.sh in the pinned tree), run on a
+# first install only, after the tree is checked out at the pinned commit (cape2.sh clones the default
+# branch itself when the directory is absent; it is absent no longer). A re-converge changes
+# nothing: the stamp records the commit installed. A different commit is the upgrade path.
+- name: Install what the checkout needs
+  ansible.builtin.apt:
+    name: [git, curl, ca-certificates, python3, lsb-release, sudo, nftables]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Read the install stamp
+  ansible.builtin.slurp:
+    src: "{{ cape_install_stamp }}"
+  register: cape_stamp_raw
+  failed_when: false
+
+- name: Decide what this converge installs
+  ansible.builtin.set_fact:
+    cape_stamp: "{{ (cape_stamp_raw.content | b64decode | from_json) if cape_stamp_raw.content is defined else {} }}"
+
+- name: Check out the pinned commit (the whole history is fetched, a commit being no branch tip)
+  ansible.builtin.git:
+    repo: "{{ cape_source_repository }}"
+    dest: "{{ cape_root }}"
+    version: "{{ cape_source_ref }}"
+    force: true
+  register: cape_clone
+
+- name: Read the commit that was checked out
+  ansible.builtin.command:
+    argv: [git, -C, "{{ cape_root }}", rev-parse, HEAD]
+  register: cape_head
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a checkout that is not at the pinned commit
+  ansible.builtin.assert:
+    that: cape_head.stdout | trim == cape_source_ref
+    fail_msg: "cape: the checkout is at {{ cape_head.stdout | trim }}, not the pinned {{ cape_source_ref }}; nothing was installed"
+
+- name: Run the upstream installers (first install only)
+  when: cape_stamp.commit is not defined and not ansible_check_mode
+  block:
+    - name: Run upstream's KVM and libvirt installer
+      ansible.builtin.command:
+        argv: [bash, "{{ cape_root }}/installer/kvm-qemu.sh", "{{ item }}"]
+        chdir: "{{ cape_script_dir }}"
+      loop: "{{ cape_kvm_commands }}"
+      async: "{{ cape_installer_timeout | int }}"
+      poll: 30
+      changed_when: true
+
+    - name: Write the installer's own settings file (it sources ./cape-config.sh)
+      ansible.builtin.template:
+        src: cape-config.j2
+        dest: "{{ cape_script_dir }}/cape-config.sh"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Run upstream's installer for the sandbox, its database, web UI and services
+      ansible.builtin.command:
+        argv: [bash, "{{ cape_root }}/installer/cape2.sh", base, "{{ cape_analysis_gateway }}"]
+        chdir: "{{ cape_script_dir }}"
+      async: "{{ cape_installer_timeout | int }}"
+      poll: 30
+      changed_when: true
+  always:
+    - name: Remove the installer's settings file (it holds the database password)
+      ansible.builtin.file:
+        path: "{{ cape_script_dir }}/cape-config.sh"
+        state: absent
+
+- name: Move an installed sandbox to the new commit (dependencies and database, then the services restart)
+  when: cape_stamp.commit is defined and cape_stamp.commit != cape_source_ref and not ansible_check_mode
+  block:
+    - name: Stop the services
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: "{{ cape_services }}"
+    - name: Sync the locked dependencies
+      ansible.builtin.command:
+        argv: [/usr/local/bin/uv, sync, --locked, --no-install-project, --inexact]
+        chdir: "{{ cape_root }}"
+      become_user: "{{ cape_user }}"
+      changed_when: true
+    - name: Apply the web database's migrations
+      ansible.builtin.command:
+        argv: [/usr/local/bin/uv, run, --no-sync, python, web/manage.py, migrate, --noinput]
+        chdir: "{{ cape_root }}"
+      become_user: "{{ cape_user }}"
+      changed_when: true
+
+- name: Record the commit that is installed
+  ansible.builtin.copy:
+    dest: "{{ cape_install_stamp }}"
+    content: "{{ {'commit': cape_source_ref, 'source': cape_source_repository} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  when: not ansible_check_mode

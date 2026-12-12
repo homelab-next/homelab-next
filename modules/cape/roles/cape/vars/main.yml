@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+cape_commit_pattern: '^[0-9a-f]{40}\Z'
+cape_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+cape_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
+cape_name_pattern: '^[a-z][a-z0-9-]{0,30}\Z'
+cape_bridge_pattern: '^[a-z][a-z0-9_-]{0,14}\Z'
+cape_account_pattern: '^[a-z][a-z0-9_-]{0,31}\Z'
+cape_ipv4_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z'
+cape_cpu_flag_pattern: '(?m)^flags\s*:.*\b(vmx|svm)\b'
+# an upstream installer command: a lowercase word
+cape_command_pattern: '^[a-z_]{2,20}\Z'
+# upstream's own layout, which its systemd units and sudoers rules name: not settings
+cape_root: /opt/CAPEv2
+cape_user: cape
+cape_group: cape
+cape_agent_snapshot_marker: "{{ cape_data_root }}/snapshot-{{ cape_analysis_domain }}"
+cape_results_dir: "{{ cape_data_root }}/results"
+cape_export_dir: "{{ cape_data_root }}/export"
+cape_install_stamp: "{{ cape_data_root }}/installed.json"
+cape_results_script: /usr/local/libexec/homelabnext/hnx-cape-results
+cape_script_dir: "{{ cape_data_root }}/bin"
+cape_services: [cape, cape-processor, cape-web, cape-rooter]
+# the sandbox reads conf/<name>.conf.d/*.conf after conf/<name>.conf (lib/cuckoo/common/config.py)
+cape_conf_dropin: "{{ cape_root }}/conf"
+# the results export timer reports its runs (role last_run, docs/role-interface.md section 8)
+cape_last_run_dir: /var/lib/homelabnext/last-run
+cape_last_run_group: root
+cape_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

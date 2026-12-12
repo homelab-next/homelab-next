@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# The dependencies are nested virtualization on this guest (checked, never configured), the two
+# credentials in the secret store and the site's analysis image. The first converge also needs the
+# install-time egress (the checkout and the installers' fetches), which a readiness check cannot
+# prove without making the connection: the checkout says so.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Nested virtualization is available
+      ansible.builtin.include_tasks: kvm_check.yml
+    - name: Every credential resolves in its form
+      ansible.builtin.include_tasks: credentials.yml
+    - name: The site's analysis image exists
+      ansible.builtin.stat:
+        path: "{{ cape_analysis_disk_path }}"
+      register: cape_ready_image
+    - name: Refuse a missing image
+      ansible.builtin.assert:
+        that: cape_ready_image.stat.exists and cape_ready_image.stat.isreg
+        fail_msg: "cape: the analysis image {{ cape_analysis_disk_path }} is not a file on this guest (the site provides it; the module never downloads an OS)"
+  tags: [readiness]
