@@ -99,7 +99,7 @@ argument_specs:
       ghidra_sweep_calendar: &a23
         type: str
         description: "The timer's OnCalendar expression for the inbox sweep."
-        default: "*:0/15"
+        default: "*-*-* *:0/15:00 UTC"
       ghidra_keep_analysed: &a24
         type: bool
         description: "Keep each analysed file (0400) in analysed/ instead of deleting it."

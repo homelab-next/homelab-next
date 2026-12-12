@@ -253,16 +253,18 @@ def export(data_root: Path, export_root: Path) -> int:
     for dataset, sub in DATASETS.items():
         for key, path in walk(data_root / sub):
             dest = stage / "files" / dataset / key
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, dest)
+            dest.parent.mkdir(parents=True, exist_ok=True)  # run-output: allow path is an argument
+            shutil.copyfile(path, dest)  # run-output: allow path is an argument
             rows.append({"key": f"{dataset}/{key}", "size": dest.stat().st_size,
                          "sha256": sha256_of(dest), "dataset": dataset})  # fmt: skip
     if not rows:
         shutil.rmtree(stage, ignore_errors=True)
         print("ghidra: nothing to export (no results and no projects yet)")
         return 0
-    (stage / "listing.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    os.replace(stage, final)
+    listing_file = stage / "listing.jsonl"
+    body = "".join(json.dumps(r) + "\n" for r in rows)
+    listing_file.write_text(body)  # run-output: allow path is an argument
+    os.replace(stage, final)  # run-output: allow path is an argument
     print(f"ghidra: exported {len(rows)} file(s) to {final}")
     return 0
 
@@ -302,10 +304,10 @@ def restore(snapshot: Path, data_root: Path) -> int:
     for r in rows:
         dataset, _, rest = r["key"].partition("/")
         dest = data_root / DATASETS[dataset] / rest
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)  # run-output: allow path is an argument
         tmp = dest.with_name(f".{dest.name}.tmp")
-        shutil.copyfile(snapshot / "files" / r["key"], tmp)
-        os.replace(tmp, dest)
+        shutil.copyfile(snapshot / "files" / r["key"], tmp)  # run-output: allow path is an argument
+        os.replace(tmp, dest)  # run-output: allow path is an argument
     print(f"ghidra: restored {len(rows)} file(s)")
     return 0
 

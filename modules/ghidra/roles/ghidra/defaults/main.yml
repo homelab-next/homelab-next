@@ -39,7 +39,7 @@ ghidra_memory_max: 28G
 # a file modified more recently than this is left for the next run (a sender may still be writing)
 ghidra_settle_s: 5
 # the sweep that catches whatever the path unit missed
-ghidra_sweep_calendar: "*:0/15"
+ghidra_sweep_calendar: "*-*-* *:0/15:00 UTC"
 # keep each analysed file (0400) in analysed/ instead of deleting it
 ghidra_keep_analysed: false
 ghidra_start: true
