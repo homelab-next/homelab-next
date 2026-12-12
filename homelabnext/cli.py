@@ -349,6 +349,13 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "settings'; --check reads one alert)",
         lambda a: importlib.import_module("homelabnext.cases_mcp").main(a),
     ),
+    "backups": (
+        "mcp (the read-only backup-recoverability MCP server over streamable HTTP: per-guest "
+        "protected/stale/never/unprotected verdicts, failed job runs, backup-server failures; "
+        "an unreachable host is no data, never healthy; the hosts' addresses and token files are "
+        "the settings'; --check reads every configured host)",
+        lambda a: importlib.import_module("homelabnext.backups_mcp").main(a),
+    ),
     "logbursts": (
         "cluster a log's error lines in time into bursts, collapse them to distinct message shapes "
         "and say ONGOING (exit 1) or RECOVERED (exit 0); --benign takes a reviewed list",
