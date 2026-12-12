@@ -15,7 +15,7 @@ read-only: every call is a `GET`.**
   older than `max_age_hours`), `never` (in an enabled job, no recovery point), `unprotected` (in no
   enabled job: it raises no error and no failed task, so nothing that watches outcomes ever sees
   it), `unknown` (a source it depends on could not be read, so neither absence nor age proves anything),
-  `template` or `ignored`. Also each hypervisor's failed job runs with `later_success`, each backup
+  `not_measured` (see below), `template` or `ignored`. Also each hypervisor's failed job runs with `later_success`, each backup
   server's failed verify, prune, garbage-collection, sync and backup tasks and its datastore fill,
   `known_offline`, `unreachable_hosts`, `unreachable_backup_servers` and
   `measurement.could_not_measure`. `overall` is `attention`, `incomplete`, `no_data` or `ok`; `attention` never rests on a source
@@ -52,13 +52,42 @@ result. So:
   `namespaces` entry maps is reported the same way. A fresh recovery point from any readable source
   still proves `protected`.
 
+**Storages that are deliberately not measured.** Some storages should never be listed: a node's
+`local` directory that no job targets, or a directory that holds only the backup server's own
+configuration backup (it cannot live on the backup server itself). Granting the audit token write
+privileges to list them is not acceptable, and a standing `incomplete` for them trains everyone to
+skim. Declare them on their node, with the reason:
+
+```yaml
+pve_nodes:
+  - name: node1
+    url: https://node1.example.internal
+    token_file: /etc/hnx/node1.token
+    unmeasured_storages:
+      - {storage: local, reason: no backup job targets it}
+      - {storage: dir1, reason: holds only the backup server's own config backup}
+```
+
+A declared storage is never listed and never a gap, so it does not make `measurement.complete`
+false and `--check` does not exit 100. A guest whose enabled jobs target only declared storages is
+`not_measured` (the row carries the `reason`): it is not `protected`, `never`, `stale` or `unknown`
+and does not count toward `attention`. A guest with any job on a measured storage is judged on the
+measured sources as before. `measurement.declared_unmeasured` lists `{node, storage, reason,
+on_node}` so an agent can say it in one line, and `--check` prints `hnx backups mcp: NODE STORAGE
+not measured by declaration: REASON` for each. Declaring a `pbs` storage is not honoured: it is
+measured through the backup server, so it is reported as a settings error under
+`could_not_measure` (declaring it would hide real points). A declared id the node does not have is
+one informational line (`on_node: false`), not a gap. A storage id is letters, digits, `.`, `_` and
+`-` (up to 64), the reason is non-empty text (up to 200 characters), and an id may be listed once
+per node; anything else is a settings error (exit 2).
+
 A job names a guest through `vmid`, `all` less `exclude`, or a `pool`, and only on its `node` if it
 has one. Per hypervisor the server reads the guest list, the jobs, the backup storages' contents and
 the `vzdump` tasks; per backup server the datastore usage, the tasks and the mapped namespaces'
 snapshots.
 
 The settings (YAML) hold `pve_nodes` and `backup_servers` (each `{name, url, token_file, ca_file?,
-server_name?, allow_plain_http?}`, a backup server also `namespaces?`; for a hypervisor `name` is its Proxmox VE node name and the
+server_name?, allow_plain_http?}`, a hypervisor also `unmeasured_storages?`, a backup server also `namespaces?`; for a hypervisor `name` is its Proxmox VE node name and the
 entry reports the guests on that node), `known_offline` (`{name, reason}`), `max_age_hours` (48),
 `job_run_hours` (36), `max_window_hours` (168), `datastore_full_pct` (90), `ignore_vmids`,
 the listener keys, `timeout_s` (20), `max_bytes` (4 MiB) and `max_items` (500). A hypervisor token file holds `USER@REALM!TOKENID=SECRET` and a

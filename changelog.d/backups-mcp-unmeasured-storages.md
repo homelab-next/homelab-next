@@ -1,0 +1,4 @@
+---
+group: Added
+---
+`hnx backups mcp`: optional `unmeasured_storages` (`[{storage, reason}]`) on a `pve_nodes` entry declares storages that are deliberately not measured (a node's `local` directory no job targets, a directory holding only the backup server's own config backup), so they no longer leave a permanent `could_not_measure` gap, `incomplete` answer and `--check` exit 100. A declared storage is never listed; a guest whose enabled jobs target only declared storages gets the new verdict `not_measured` (with the reason) and does not count toward `attention`; the declared list is `measurement.declared_unmeasured` and `--check` prints one `not measured by declaration` line each. Declaring a `pbs` storage is reported as a settings error gap rather than hiding its points; a declared id the node does not have is informational. Settings without the key behave as before.

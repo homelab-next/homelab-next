@@ -997,3 +997,160 @@ def test_namespaces_settings_are_optional_validated_and_backup_servers_only(tmp_
     node = [{"name": "alpha", "url": f"https://{HOST}:8006", "token_file": "/x/t", **spaces}]
     with pytest.raises(SettingsError, match="a pve node is"):
         load_settings(write(tmp_path, pve_nodes=node))
+
+
+# ---- unmeasured_storages: storages that are deliberately not measured
+
+
+def declared_node(tmp_path, port, *pairs):
+    e = ep(tmp_path, port, "alpha", PVE_TOK)
+    return Endpoint(**{**e.__dict__, "unmeasured": tuple(pairs)})
+
+
+def with_vault(tmp_path, pve_r, pbs_port_routes, *pairs):
+    """A node declaring ``pairs`` plus a backup server mapped to it."""
+    ps, pc = start(pve_r, f"PVEAPIToken={PVE_TOK}")
+    bs, _ = start(pbs_port_routes, f"PBSAPIToken={PBS_TOK}")
+    node = declared_node(tmp_path, ps.server_address[1], *pairs)
+    srv = ep(tmp_path, bs.server_address[1], "vault", PBS_TOK)
+    srv = Endpoint(**{**srv.__dict__, "namespaces": (("alpha", "ns-a"),)})
+    s = Settings((node,), (srv,), LOOP, 9300)
+    return s, BackupOutcomes(s, now=lambda: NOW), pc, (ps, bs)
+
+
+def test_a_declared_local_storage_with_no_jobs_is_complete_and_check_exits_0(tmp_path, capsys):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}, {"storage": "local", "type": "dir"}])
+    s, b, pc, servers = with_vault(tmp_path, pve_r, pbs_routes(), ("local", "holds no backups"))
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert out["measurement"]["complete"] is True
+        assert out["measurement"]["declared_unmeasured"] == [
+            {"node": "alpha", "storage": "local", "reason": "holds no backups", "on_node": True}
+        ]
+        assert not any(p.endswith("/content") for _, p, *_ in pc.seen)
+        assert backups_mcp.check(s, b) == 0
+        cap = capsys.readouterr()
+        line = "hnx backups mcp: alpha local not measured by declaration: holds no backups"
+        assert line in cap.out and cap.err == ""
+    finally:
+        stop(*servers)
+
+
+def test_a_guest_whose_only_job_targets_a_declared_storage_is_not_measured(tmp_path):
+    pve_r = hidden_pve(
+        [{"storage": "cfg", "type": "dir"}],
+        jobs=[
+            {"id": "j1", "enabled": 1, "vmid": "100", "storage": "cfg"},
+            {"id": "j2", "enabled": 1, "vmid": "101", "storage": "other"},
+        ],
+    )
+    srv, _ = start(pve_r, f"PVEAPIToken={PVE_TOK}")
+    try:
+        e = declared_node(tmp_path, srv.server_address[1], ("cfg", "only the server's own config"))
+        b = BackupOutcomes(Settings((e,), (), LOOP, 9300), now=lambda: NOW)
+        out = call(b, "backup_outcomes")[1]
+        rows = {g["vmid"]: g for g in out["guests"]}
+        assert rows[100]["verdict"] == "not_measured"
+        assert rows[100]["reason"] == "cfg: only the server's own config"
+        assert out["summary"]["not_measured"] == 1
+        assert rows[101]["verdict"] == "never"  # its job names an undeclared storage
+        assert out["summary"]["bad"] == 2  # 101 and 102, never the not_measured guest
+        assert rows[102]["verdict"] == "unprotected"
+        assert out["measurement"]["complete"] is True
+    finally:
+        stop(srv)
+
+
+def test_a_guest_with_jobs_on_pbs_and_a_declared_storage_is_judged_on_pbs(tmp_path):
+    pve_r = hidden_pve(
+        [{"storage": "pbs", "type": "pbs"}, {"storage": "cfg", "type": "dir"}],
+        jobs=[
+            {"id": "j1", "enabled": 1, "vmid": "100,101", "storage": "pbs"},
+            {"id": "j2", "enabled": 1, "vmid": "100,101", "storage": "cfg"},
+        ],
+    )
+    _s, b, _pc, servers = with_vault(tmp_path, pve_r, pbs_routes(), ("cfg", "config only"))
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert verdicts(out)[100] == "protected" and verdicts(out)[101] == "stale"
+        assert out["measurement"]["complete"] is True
+    finally:
+        stop(*servers)
+
+
+def test_an_undeclared_denied_storage_is_still_a_gap_next_to_a_declared_one(tmp_path):
+    pve_r = hidden_pve(
+        [{"storage": "cfg", "type": "dir"}, {"storage": "bk", "type": "dir"}],
+        jobs=[{"id": "j1", "enabled": 1, "vmid": "100,101", "storage": "bk"}],
+    )
+    srv, _ = start(pve_r, f"PVEAPIToken={PVE_TOK}")
+    try:
+        e = declared_node(tmp_path, srv.server_address[1], ("cfg", "config only"))
+        b = BackupOutcomes(Settings((e,), (), LOOP, 9300), now=lambda: NOW)
+        out = call(b, "backup_outcomes")[1]
+        (gap,) = out["measurement"]["could_not_measure"]
+        assert gap["what"] == "storage bk"
+        assert verdicts(out)[100] == "unknown" and out["measurement"]["complete"] is False
+    finally:
+        stop(srv)
+
+
+def test_declaring_a_pbs_storage_is_a_settings_error_gap_and_does_not_hide_points(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    s, b, _pc, servers = with_vault(tmp_path, pve_r, pbs_routes(), ("pbs", "mistaken"))
+    try:
+        out = call(b, "backup_outcomes")[1]
+        (gap,) = out["measurement"]["could_not_measure"]
+        assert gap["what"] == "storage pbs" and "settings error" in gap["reason"]
+        assert out["measurement"]["complete"] is False
+        assert verdicts(out)[100] == "protected"  # the backup server's points still count
+        assert backups_mcp.check(s, b) == 100
+    finally:
+        stop(*servers)
+
+
+def test_a_declared_storage_the_node_does_not_have_is_informational_not_a_gap(tmp_path, capsys):
+    ps, _ = start(hidden_pve([{"storage": "bk", "type": "dir"}]), f"PVEAPIToken={PVE_TOK}")
+    try:
+        pairs = (("ghost", "was removed"), ("bk", "unused"))
+        e = declared_node(tmp_path, ps.server_address[1], *pairs)
+        s = Settings((e,), (), LOOP, 9300)
+        b = BackupOutcomes(s, now=lambda: NOW)
+        out = call(b, "backup_outcomes")[1]
+        assert out["measurement"]["complete"] is True
+        assert [d["on_node"] for d in out["measurement"]["declared_unmeasured"]] == [False, True]
+        assert backups_mcp.check(s, b) == 0
+        cap = capsys.readouterr()
+        assert "alpha ghost is declared in unmeasured_storages but the node has no such" in cap.out
+        assert "alpha bk not measured by declaration: unused" in cap.out
+    finally:
+        stop(ps)
+
+
+def test_unmeasured_storages_settings_are_optional_and_validated(tmp_path):
+    assert load_settings(write(tmp_path)).pve_nodes[0].unmeasured == ()
+    node = {"name": "alpha", "url": f"https://{HOST}:8006", "token_file": "/x/t"}
+    ok = [{"storage": "local", "reason": "no job targets it"}]
+    got = load_settings(write(tmp_path, pve_nodes=[{**node, "unmeasured_storages": ok}]))
+    assert got.pve_nodes[0].unmeasured == (("local", "no job targets it"),)
+    for bad, msg in (
+        ("local", "list of"),
+        ([{"storage": "local"}], "list of"),
+        ([{"storage": "local", "reason": "x", "more": 1}], "list of"),
+        ([{"storage": "bad/id", "reason": "x"}], "storage id"),
+        ([{"storage": "", "reason": "x"}], "storage id"),
+        ([{"storage": "local", "reason": ""}], "needs a reason"),
+        ([{"storage": "local", "reason": "  "}], "needs a reason"),
+        ([{"storage": "local", "reason": 3}], "needs a reason"),
+        ([{"storage": "dir1", "reason": "a"}, {"storage": "dir1", "reason": "b"}], "twice"),
+    ):
+        with pytest.raises(SettingsError, match=msg):
+            load_settings(write(tmp_path, pve_nodes=[{**node, "unmeasured_storages": bad}]))
+    entry = {
+        "name": "vault",
+        "url": f"https://{HOST2}:8007",
+        "token_file": "/x/u",
+        "unmeasured_storages": ok,
+    }
+    with pytest.raises(SettingsError, match="a backup server is"):
+        load_settings(write(tmp_path, backup_servers=[entry]))
