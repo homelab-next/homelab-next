@@ -13,8 +13,10 @@
     hnx orchestration export --db FILE [--out FILE|-]
     hnx orchestration import --db FILE EXPORT.jsonl|-
     hnx orchestration verdict notify --config FILE [--no-notify] [--now T]
+    hnx orchestration mcp --config FILE [--check]
 
-``consume`` drains ``homelabnext.agent.job.finished`` from the bus (``HNX_ENDPOINT_EVENTS``) into
+``mcp`` is the read-only orchestrator-status MCP server (:mod:`homelabnext.orchestration_mcp`:
+it reads the controller's job API, not the store).  ``consume`` drains ``homelabnext.agent.job.finished`` from the bus (``HNX_ENDPOINT_EVENTS``) into
 the store, one pass (a timer runs it); ``ingest`` stores events from a JSON-lines file (one event
 per line: a backfill, or a replay of the controller's outbox).  Both count a record that finished
 before the retention window as ``expired``: acknowledged, not stored, not an error.  ``turns`` reads the gateway's
@@ -559,6 +561,10 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
         from .verdict import main as verdict_main
 
         return verdict_main(list(argv or [])[1:])
+    if list(argv or [])[:1] == ["mcp"]:  # the read-only status server: the controller's job API
+        from homelabnext.orchestration_mcp import main as mcp_main
+
+        return mcp_main(list(argv or []))
     a = _parser().parse_args(argv)
     try:
         sources = a.source or [
