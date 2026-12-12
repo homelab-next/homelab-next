@@ -7,7 +7,7 @@ summary_of: outline:sha256:cb818aaff6fb5881
 - **Status:** accepted (2026-12-11, by the operator: chose the interim vault server over building ADR-0044's steps 2 to 12 first)
 - **Date:** 2026-12-11
 - **Related:** ADR-0044 (the broker carries the vault's lifecycle), ADR-0051 (the agent runner), ADR-0045 (per-principal
-  credentials), ADR-0010 (the records lifecycle), [mcp](../mcp.md), `homelabnext/vault_mcp.py`
+  credentials), ADR-0010 (the records lifecycle), [mcp](../mcp.md)
 - **Depends-on:** ADR-0044, ADR-0051
 - **Amends:** ADR-0044
 
