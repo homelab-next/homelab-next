@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# The guest runs systemd on a Debian-family system (the JDK comes from its packages) and the inputs
+# are well formed. The install also needs the install-time egress (the release zip and the
+# packages), which a readiness check cannot prove without making the connection: the fetch says so.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The guest is a Debian-family system running systemd
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['os_family'] == 'Debian'
+          - ansible_facts['service_mgr'] == 'systemd'
+        fail_msg: "ghidra: the module installs a distribution JDK and systemd units, so it needs a Debian-family guest running systemd"
+  tags: [readiness]

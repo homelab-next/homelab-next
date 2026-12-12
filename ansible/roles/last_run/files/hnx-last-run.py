@@ -12,6 +12,7 @@
 #     - timer:clamav/scan
 #     - timer:compose_app/export
 #     - timer:context/reindex
+#     - timer:ghidra/hnx-ghidra-analyze
 #     - timer:hardware_metrics/hnx-hardware-metrics
 #     - timer:honeypot/lake
 #     - timer:honeypot/report

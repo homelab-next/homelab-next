@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Install the analysis script and the post-script (the owner's)
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ ghidra_owner }}"
+    group: "{{ ghidra_owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: hnx_ghidra_analyze.py, dest: "{{ ghidra_script }}", mode: "0755"}
+    - {src: HnxExport.java, dest: "{{ ghidra_scripts_dir }}/HnxExport.java", mode: "0644"}
+  loop_control:
+    label: "{{ item.dest }}"
+  tags: [backup, export, restore]
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ ghidra_last_run_dir }}"
+    last_run_group: "{{ ghidra_last_run_group }}"
+    last_run_writer: "{{ ghidra_last_run_writer }}"
+
+- name: Write the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ ghidra_unit_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "{{ ghidra_unit }}.service"
+    - "{{ ghidra_unit }}.path"
+    - "{{ ghidra_unit }}.timer"
+  register: ghidra_units
+
+- name: Reload systemd after a changed unit
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: ghidra_units is changed
+
+- name: Enable the path and the timer
+  ansible.builtin.systemd:
+    name: "{{ ghidra_unit }}.{{ item }}"
+    enabled: true
+    state: "{{ 'started' if ghidra_start | bool else 'stopped' }}"
+  loop: [path, timer]
