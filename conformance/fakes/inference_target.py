@@ -11,6 +11,7 @@ from typing import ClassVar
 from conformance.fakes.openai_server import FakeOpenAIServer, Rule, label_rule
 from conformance.protocols.inference import TURN_FIELDS
 from homelabnext import tlp
+from homelabnext.conform.adapters.anthropic_messages import MessagesClient
 from homelabnext.conform.adapters.openai_classifier import OpenAIClassifier
 from homelabnext.conform.adapters.openai_compat import ChatResult, OpenAICompat
 from homelabnext.status.model import iso, parse_iso
@@ -68,7 +69,11 @@ class TlpGatewayServer(FakeOpenAIServer):
 
     def gate(self, headers, path, model):
         fields = list(headers.get_all(TLP_HEADER) or [])
-        token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        token = (
+            (headers.get("Authorization") or "Bearer " + (headers.get("x-api-key") or ""))
+            .removeprefix("Bearer ")
+            .strip()
+        )
         ceiling = self.leaving.get(model, tlp.Label.RED)
         sender = self.key_ceilings.get(token, tlp.Label.RED)
         label = self.judge(fields, model in self.leaving, sender)
@@ -115,6 +120,7 @@ class FakeInferenceClient(OpenAICompat):
             auth=lambda: f"Bearer {GATEWAY_KEY}",
             features=(
                 "embeddings", "streaming", "gateway", "tlp-ceiling", "tlp-admit", "turn-records",
+                "anthropic-messages", "anthropic-tools",
             ),
         )  # fmt: skip
         self.model = MODEL
@@ -140,6 +146,12 @@ class FakeInferenceClient(OpenAICompat):
         # the fake has no deployments to fail: it serves the role as its later fallback would,
         # and its turn log is canned, so there is no call to read back
         return self, FAILOVER_ROLE, None
+
+    def messages_client(self) -> MessagesClient:
+        return MessagesClient(self.server.url, key=lambda: GATEWAY_KEY)
+
+    def messages_tlp(self) -> tuple[MessagesClient, str, str]:
+        return MessagesClient(self.server.url, key=lambda: SENDER_KEY), CLOUD_ROLE, MODEL
 
     def turn_records(self) -> tuple[FakeTurnSource, float, float, list[str]]:
         return FakeTurnSource(fake_turns()), *TURN_WINDOW, list(TURN_TAGS)
@@ -230,6 +242,37 @@ class TlpSubstituteClient(FakeInferenceClient):
     under the requested alias: to the caller that is a served request (the server admits all)."""
 
     SERVER = FakeOpenAIServer
+
+
+class _WrongStopReasonServer(TlpGatewayServer):
+    messages_stop_reason = "stop"
+
+
+class WrongStopReasonClient(FakeInferenceClient):
+    """Defect: the Messages route answers an OpenAI finish_reason (``stop``) as its stop_reason."""
+
+    SERVER = _WrongStopReasonServer
+
+
+class _OpenAIErrorsServer(TlpGatewayServer):
+    messages_error_envelope = False
+
+
+class OpenAIErrorsClient(FakeInferenceClient):
+    """Defect: the Messages route refuses in the OpenAI error envelope, which no Messages SDK parses."""
+
+    SERVER = _OpenAIErrorsServer
+
+
+class _NoXApiKeyServer(TlpGatewayServer):
+    messages_x_api_key = False
+
+
+class NoXApiKeyClient(FakeInferenceClient):
+    """Defect: the Messages route reads only Authorization, so a caller that sends the key as
+    x-api-key (every Anthropic SDK) is refused."""
+
+    SERVER = _NoXApiKeyServer
 
 
 class WrongModelClient(FakeInferenceClient):

@@ -143,7 +143,12 @@ func New(o Options) *Server {
 
 func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w := newDeadlineWriter(rw, s.writeTimeout)
-	switch route := r.Method + " " + r.URL.Path; route {
+	route := r.Method + " " + r.URL.Path
+	if isAnthropicRoute(route, r) {
+		s.serveAnthropic(w, r, route)
+		return
+	}
+	switch route {
 	case "GET /healthz":
 		s.healthz(w)
 	case "GET /v1/models", "GET /v1/usage", "GET /metrics", "POST /v1/chat/completions", "POST /v1/embeddings", "POST /v1/systemone":

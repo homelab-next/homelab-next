@@ -51,6 +51,7 @@ import re
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
+from homelabnext.conform.adapters.anthropic_messages import MessagesClient
 from homelabnext.conform.adapters.openai_compat import ChatResult, InferenceError
 from homelabnext.status.model import parse_iso
 
@@ -62,6 +63,7 @@ __all__ = [
     "InferenceClient",
     "InferenceError",
     "LabelledClient",
+    "MessagesGateway",
     "TlpAdmitGateway",
     "TlpCeilingGateway",
     "TurnRecordsGateway",
@@ -168,6 +170,27 @@ class TlpAdmitGateway(GatewayClient, Protocol):
         fallback cannot be built from a rendered config (a role's ceiling and ``leaves_lab``
         include its whole chain, so a fallback is never judged stricter than the role that was
         admitted): the gateway's own unit tests cover that one."""
+        ...
+
+
+@runtime_checkable
+class MessagesGateway(GatewayClient, Protocol):
+    """Feature ``anthropic-messages``: the gateway also answers the Anthropic Messages protocol
+    on ``POST /v1/messages`` (ADR-0058), for a caller that speaks only that protocol.  The same
+    per-caller keys (``x-api-key`` or ``Authorization: Bearer``), the same role aliases as
+    ``model``, the same limits, TLP admission and fallbacks as the chat route; the reply is a
+    Messages reply, an event stream when ``stream`` is true, and every refusal is a Messages error
+    envelope (``{"type": "error", "error": {"type", "message"}}``).  Feature ``anthropic-tools``
+    adds tool use: the chat role the checks call must be served by a backend that can call tools."""
+
+    def messages_client(self) -> MessagesClient:
+        """A client on the gateway's own (admin) key."""
+        ...
+
+    def messages_tlp(self) -> tuple[MessagesClient, str, str]:
+        """``(sender, leaving, local)`` as :meth:`TlpAdmitGateway.tlp_admit` names them (feature
+        ``tlp-admit`` too): ``sender`` is a Messages client on the key whose sending ceiling is
+        ``clear``."""
         ...
 
 
