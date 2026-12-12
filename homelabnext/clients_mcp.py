@@ -65,7 +65,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from homelabnext._http import _NoRedirect
+from homelabnext._mcp_serve import tls_opener
 from homelabnext._settingsdoc import check_listener, read_settings_mapping
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
@@ -279,15 +279,7 @@ class _Handler(urllib.request.HTTPSHandler):
 
 
 def _opener(settings: Settings) -> urllib.request.OpenerDirector:
-    ctx = ssl.create_default_context(cafile=settings.ca_file)
-    if settings.ca_file:
-        # a controller's own self-signed certificate is an anchor with no CA flag: Python's strict
-        # check refuses it ("invalid CA certificate"); the chain, name and dates are still checked
-        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
-        ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-    return urllib.request.build_opener(
-        _NoRedirect, urllib.request.ProxyHandler({}), _Handler(ctx, settings.server_name)
-    )
+    return tls_opener(settings.ca_file, settings.server_name)
 
 
 class ClientTable:

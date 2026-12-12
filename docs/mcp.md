@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:8056ef17a4580e20
+summary_of: outline:sha256:9d33c3cd71edc1f5
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers
@@ -319,6 +319,37 @@ on read, list and write, and a note is created with `O_CREAT|O_EXCL` (`0600`, ne
 `--check` verifies `root/snapshot` and `root/outbox` exist, are plain directories (not links) and
 that the outbox is writable by the current user, then prints one `ok` line per caller: exit 0, 100
 for a missing or unwritable tree, 2 for bad settings.
+
+## The case-management server (`hnx cases mcp`)
+
+`hnx cases mcp --config FILE [--check]` lets an agent read a DFIR-IRIS instance's alert queue and
+cases. Streamable HTTP like `hnx dns mcp` (standard library only; `POST` on one path, default
+`/mcp`, a request carrying `Origin` refused, no batch, no session; one explicit bind address, never
+`0.0.0.0` or `::`). **It is read-only: there is no write tool and no mode that adds one.** Every
+call is one `GET`.
+
+* `iris_list_alerts(page?, per_page?, status_id?, sort?, source?)`: compact rows (id, title,
+  severity, status, source, creation time, linked case ids), never the raw payload. `per_page` is
+  1-200 (default 50), `status_id` defaults to 2, `sort` is `asc` (oldest first, default) or `desc`.
+* `iris_get_alert(alert_id, include_content?)`: one alert; `alert_source_content` only with
+  `include_content`, capped at `content_cap` bytes with a marker.
+* `iris_list_cases(limit?)`: the newest cases (id, name, open and close date, state, owner).
+* `iris_list_case_iocs`, `iris_list_case_assets`, `iris_list_case_timeline`,
+  `iris_list_case_notes(case_id, limit?)` (note ids and titles) and `iris_get_case_note(case_id,
+  note_id)` (title and content, capped at `content_cap`).
+
+Every integer is checked (a positive whole number within bounds) and an unknown argument is
+refused before any request. The settings (YAML) hold `url` (`https://host[:port]`), `token_file`,
+`ca_file?`, `server_name?`, `listen_host`, `listen_port`, `path`, `timeout_s` (20), `max_bytes`
+(4 MiB) and `content_cap` (16384); unknown keys are refused. The token is read once at start from
+an owner-only file (mode `0600`) and sent only in an `Authorization: Bearer` header, never in a URL,
+log, error or result. No redirect is followed, no proxy is used, and TLS is verified (system roots,
+or `ca_file` plus `server_name`). An answer that is not `status: success` is an error, never an
+empty list. Alert and note text comes from outside the lab: treat it as data.
+
+`--check` makes one alerts read (`per_page` 1) and prints `hnx cases mcp: ok (...)`: exit 0 when it
+answers, 100 when it could not be read, 2 for bad settings or a token file that is missing or
+readable by others.
 
 ## The broker's tool server (`hnx-broker`)
 
