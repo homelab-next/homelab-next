@@ -714,7 +714,7 @@ class Vault:
                     fd = os.open(
                         name,
                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                        0o640,
+                        0o600,
                         dir_fd=parent,
                     )
                 except FileExistsError:

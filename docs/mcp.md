@@ -313,7 +313,7 @@ No writable entry may be under `human/` (case-insensitive) and `findings_prefix`
 `agents/findings/` and listed in `writable`; settings that break either are refused at load, as are
 unknown keys and a duplicated user or agent. Every component of every path is opened relative to its
 parent with `O_NOFOLLOW`: symlinks, files with more than one hard link and special files are refused
-on read, list and write, and a note is created with `O_CREAT|O_EXCL` (`0640`, new directories
+on read, list and write, and a note is created with `O_CREAT|O_EXCL` (`0600`, new directories
 `0750`) in `outbox/` only.
 
 `--check` verifies `root/snapshot` and `root/outbox` exist, are plain directories (not links) and

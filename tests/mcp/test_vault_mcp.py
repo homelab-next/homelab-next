@@ -556,7 +556,7 @@ def test_write_finding_names_and_frontmatter(vault, served):
     }  # fmt: skip
     assert body == "\nline 1\n\nline 2\n"
     assert not (vault / "snapshot" / out["path"]).exists()  # snapshot is never written
-    assert oct((vault / "outbox" / out["path"]).stat().st_mode & 0o777) == "0o640"
+    assert oct((vault / "outbox" / out["path"]).stat().st_mode & 0o777) == "0o600"
     assert (
         oct((vault / "outbox" / "agents" / "findings" / "example").stat().st_mode & 0o777)
         == "0o750"
