@@ -3,7 +3,8 @@
 # container); the API, over HTTPS verified against the lab CA for the service's name, REFUSES a
 # caller with no key (401 or 403), answers its ping with the key and reports the version the role
 # pins (so a container still on an older image, or a key the product does not know, is caught).
-# Read-only.
+# With dfir_iris_readers, each reader's key is accepted and a write made with it is refused (403: an empty
+# alert, which the product refuses on the permission before it reads the body). Read-only.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -65,6 +66,14 @@
         fail_msg: >-
           case-management: /api/versions answered status {{ dfir_iris_probe_code }}; it must report
           {{ dfir_iris_app_tag }}
+
+    # each read-only account (dfir_iris_readers): its key is accepted and a write with it is refused
+    - name: Check each read-only account
+      ansible.builtin.include_tasks: reader_check.yml
+      loop: "{{ dfir_iris_readers }}"
+      loop_control:
+        loop_var: dfir_iris_reader
+        label: "{{ dfir_iris_reader.name }}"
 
     # the enrichment wiring, when on: the module is listed, configured and enabled. Whether the platform
     # accepts the key is shown by a real enrichment, not here (the list holds no verdict).

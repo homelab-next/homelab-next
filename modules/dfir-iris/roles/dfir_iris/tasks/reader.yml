@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+# One read-only account (dfir_iris_reader: {name, key_ref}): its user, its one group, its key. The
+# account is key-only (a service account, no password stored). A login the product already holds for
+# a person (not a service account) or that is switched off is refused, not taken over.
+- name: Look the reader up
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/users/lookup/login/{{ dfir_iris_reader.name }}"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+
+- name: Keep whether the reader exists
+  ansible.builtin.set_fact:
+    dfir_iris_reader_found: "{{ dfir_iris_probe_code == '200' }}"
+    dfir_iris_reader_uid: "{{ (dfir_iris_probe_body | from_json).data.user_id | int if dfir_iris_probe_code == '200' else 0 }}"
+  no_log: true
+
+- name: Report a reader a run creates
+  ansible.builtin.debug:
+    msg: "create the reader {{ dfir_iris_reader.name }} and put it in {{ dfir_iris_reader_group }} alone"
+  changed_when: true
+  when: not dfir_iris_reader_found | bool
+
+- name: Create the reader
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /manage/users/add
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+    dfir_iris_probe_json: >-
+      {{ {'user_name': dfir_iris_reader.name, 'user_login': dfir_iris_reader.name,
+          'user_email': dfir_iris_reader.name ~ '@' ~ (dfir_iris_admin_email | regex_replace('^[^@]*@', '')),
+          'user_is_service_account': true, 'active': true} | to_json }}
+  when: not dfir_iris_reader_found | bool and not ansible_check_mode
+
+- name: Refuse a reader the product did not create
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_probe_code == '200'
+      - (dfir_iris_probe_body | from_json).data.user_id | int > 0
+    fail_msg: >-
+      case-management: the product refused to create the reader {{ dfir_iris_reader.name }} (status
+      {{ dfir_iris_probe_code }}, curl exit {{ dfir_iris_probe_curl_rc }})
+  when: not dfir_iris_reader_found | bool and not ansible_check_mode
+
+- name: Keep the new reader's id
+  ansible.builtin.set_fact:
+    dfir_iris_reader_uid: "{{ (dfir_iris_probe_body | from_json).data.user_id | int }}"
+  no_log: true
+  when: not dfir_iris_reader_found | bool and not ansible_check_mode
+
+- name: Ask for the reader's details
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/users/{{ dfir_iris_reader_uid }}"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+  when: dfir_iris_reader_uid | int > 0
+
+- name: Refuse a login that is a person's or is switched off
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_probe_code == '200'
+      - (dfir_iris_probe_body | from_json).data.user_is_service_account | bool
+      - (dfir_iris_probe_body | from_json).data.user_active | bool
+    fail_msg: >-
+      case-management: the login {{ dfir_iris_reader.name }} exists in the product but is not an active
+      key-only (service) account (status {{ dfir_iris_probe_code }}); a reader is a dedicated account, so
+      pick another name or remove that one in the product
+  when: dfir_iris_reader_found | bool
+
+- name: Work out the reader's groups
+  ansible.builtin.set_fact:
+    dfir_iris_reader_member_wrong: >-
+      {{ (dfir_iris_probe_body | from_json).data.user_groups | map(attribute='group_id') | map('int') | sort | list
+         != [dfir_iris_reader_gid | int] if dfir_iris_reader_uid | int > 0 else true }}
+  no_log: true
+
+# the account's only group is the readers' one: any other (an administrators' group) is taken away
+- name: Report a membership a run sets
+  ansible.builtin.debug:
+    msg: "make {{ dfir_iris_reader_group }} the only group of {{ dfir_iris_reader.name }}"
+  changed_when: true
+  when: dfir_iris_reader_member_wrong | bool and dfir_iris_reader_found | bool
+
+- name: Make the readers' group the reader's only group
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/users/{{ dfir_iris_reader_uid }}/groups/update"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+    dfir_iris_probe_json: "{{ {'groups_membership': [dfir_iris_reader_gid | int]} | to_json }}"
+  when: dfir_iris_reader_member_wrong | bool and not ansible_check_mode
+
+- name: Refuse a membership the product did not accept
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '200'
+    fail_msg: >-
+      case-management: the product refused to set the groups of the reader {{ dfir_iris_reader.name }}
+      (status {{ dfir_iris_probe_code }})
+  when: dfir_iris_reader_member_wrong | bool and not ansible_check_mode
+
+# the key: the same one UPDATE as the administrator's (reconcile.yml), the statement on psql's standard
+# input; in check mode a SELECT of the same condition answers "would change" and writes nothing
+- name: Set the reader's API key
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml", exec, -T, db,
+           psql, -U, "{{ dfir_iris_db_user }}", -d, "{{ dfir_iris_db_name }}", --no-psqlrc,
+           --tuples-only, --no-align, -v, ON_ERROR_STOP=1, --file, '-']
+    stdin: >-
+      {{ 'SELECT 1 FROM "user"' if ansible_check_mode
+         else 'UPDATE "user" SET api_key = ' ~ dfir_iris_sq ~ lookup('hnx_secret', dfir_iris_reader.key_ref) ~ dfir_iris_sq }}
+      WHERE "user" = '{{ dfir_iris_reader.name }}'
+      AND api_key IS DISTINCT FROM '{{ lookup('hnx_secret', dfir_iris_reader.key_ref) }}'{{ '' if ansible_check_mode else ' RETURNING 1' }};
+  register: dfir_iris_reader_key
+  changed_when: dfir_iris_reader_key.stdout | trim == '1'
+  check_mode: false
+  no_log: true
+
+- name: The reader's key answers and its writes are refused
+  ansible.builtin.include_tasks: reader_check.yml
+  when: not ansible_check_mode

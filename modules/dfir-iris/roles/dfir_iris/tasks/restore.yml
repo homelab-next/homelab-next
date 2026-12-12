@@ -152,6 +152,9 @@
         dfir_iris_probe_expect: ['401', '403']
     - name: Make the administrator's API key the secret's value
       ansible.builtin.include_tasks: reconcile.yml
+    - name: Set up the read-only accounts again (the restored database brings its own)
+      ansible.builtin.include_tasks: readers.yml
+      when: dfir_iris_readers | length > 0
     - name: Prove the restored service (health)
       ansible.builtin.include_tasks: health.yml
   tags: [restore]

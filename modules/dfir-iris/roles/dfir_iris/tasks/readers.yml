@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+# The read-only accounts (dfir_iris_readers), through the product's own administration API with the
+# administrator's key, and the database for the key, like the administrator's (reconcile.yml). One group
+# (dfir_iris_reader_group) holds the permission bit alerts-read and nothing else, and read-only
+# access to every case; each reader is a key-only account (a service account: the product stores no
+# password for it) whose ONLY group is that one, so it is in no administrators' group whatever the
+# account held before. Idempotent: a group is created only when missing, its permissions are written
+# only when they differ, a membership only when it differs, a key only when it differs. The case
+# access is the one exception, re-applied on every run (the product has no "all cases, forever" without
+# it, and see README): quiet, and not counted as a change. Every write is announced first
+# as a change (a debug task); in check mode only the reads run (the lookups and a SELECT of the key)
+# and nothing is written, so the run reports what it would change.
+- name: Ask for the product's groups
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /manage/groups/list
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+
+- name: Refuse a group list the product did not give
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '200'
+    fail_msg: >-
+      case-management: the group list answered status {{ dfir_iris_probe_code }} (curl exit
+      {{ dfir_iris_probe_curl_rc }}); the key must be an administrator's
+
+- name: Keep the readers' group
+  ansible.builtin.set_fact:
+    dfir_iris_reader_row: >-
+      {{ ((dfir_iris_probe_body | from_json).data | selectattr('group_name', 'equalto', dfir_iris_reader_group) | list | first) | default({}) }}
+  no_log: true
+
+- name: Work out what the group needs
+  ansible.builtin.set_fact:
+    dfir_iris_reader_group_new: "{{ dfir_iris_reader_row | length == 0 }}"
+    dfir_iris_reader_perm_wrong: "{{ dfir_iris_reader_row | length > 0 and dfir_iris_reader_row.group_permissions | int != dfir_iris_reader_permissions | int }}"
+    dfir_iris_reader_gid: "{{ dfir_iris_reader_row.group_id | default(0) | int }}"
+  no_log: true
+
+- name: Report the group a run creates
+  ansible.builtin.debug:
+    msg: "create the group {{ dfir_iris_reader_group }} with permissions {{ dfir_iris_reader_permissions }}"
+  changed_when: true
+  when: dfir_iris_reader_group_new
+
+- name: Create the readers' group
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /manage/groups/add
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+    dfir_iris_probe_json: >-
+      {{ {'group_name': dfir_iris_reader_group, 'group_description': dfir_iris_reader_group_description,
+          'group_permissions': dfir_iris_reader_permissions | int} | to_json }}
+  when: dfir_iris_reader_group_new and not ansible_check_mode
+
+- name: Refuse a group the product did not create
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_probe_code == '200'
+      - (dfir_iris_probe_body | from_json).data.group_id | int > 0
+    fail_msg: >-
+      case-management: the product refused to create the group {{ dfir_iris_reader_group }} (status
+      {{ dfir_iris_probe_code }})
+  when: dfir_iris_reader_group_new and not ansible_check_mode
+
+- name: Keep the new group's id
+  ansible.builtin.set_fact:
+    dfir_iris_reader_gid: "{{ (dfir_iris_probe_body | from_json).data.group_id | int }}"
+  no_log: true
+  when: dfir_iris_reader_group_new and not ansible_check_mode
+
+# a group that exists with another permission set (a widened one) is put back
+- name: Report a group whose permissions differ
+  ansible.builtin.debug:
+    msg: "set the permissions of {{ dfir_iris_reader_group }} to {{ dfir_iris_reader_permissions }} (they were {{ dfir_iris_reader_row.group_permissions }})"
+  changed_when: true
+  when: dfir_iris_reader_perm_wrong | bool
+
+- name: Put the readers' group's permissions back
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/groups/update/{{ dfir_iris_reader_gid }}"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+    dfir_iris_probe_json: >-
+      {{ {'group_name': dfir_iris_reader_group, 'group_description': dfir_iris_reader_group_description,
+          'group_permissions': dfir_iris_reader_permissions | int} | to_json }}
+  when: dfir_iris_reader_perm_wrong | bool and not ansible_check_mode
+
+- name: Refuse a permission update the product did not accept
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '200'
+    fail_msg: >-
+      case-management: the product refused to set the permissions of {{ dfir_iris_reader_group }} (status
+      {{ dfir_iris_probe_code }})
+  when: dfir_iris_reader_perm_wrong | bool and not ansible_check_mode
+
+# the group follows the cases created later (auto_follow_cases) and is given the existing ones now
+- name: Give the readers' group read-only access to every case
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: "/manage/groups/{{ dfir_iris_reader_gid }}/cases-access/update"
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+    dfir_iris_probe_json: >-
+      {{ {'access_level': dfir_iris_reader_access_level | int, 'auto_follow_cases': true, 'cases_list': []} | to_json }}
+  when: not ansible_check_mode
+
+- name: Refuse a case access the product did not accept
+  ansible.builtin.assert:
+    that: dfir_iris_probe_code == '200'
+    fail_msg: >-
+      case-management: the product refused read-only case access for {{ dfir_iris_reader_group }} (status
+      {{ dfir_iris_probe_code }})
+  when: not ansible_check_mode
+
+- name: Reconcile each reader
+  ansible.builtin.include_tasks: reader.yml
+  loop: "{{ dfir_iris_readers }}"
+  loop_control:
+    loop_var: dfir_iris_reader
+    label: "{{ dfir_iris_reader.name }}"

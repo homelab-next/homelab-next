@@ -60,6 +60,15 @@ dfir_iris_pem_cert_pattern: '(?s)-----BEGIN CERTIFICATE-----.+-----END CERTIFICA
 dfir_iris_pem_key_pattern: '(?s)-----BEGIN (RSA |EC )?PRIVATE KEY-----.+-----END (RSA |EC )?PRIVATE KEY-----'
 # a real newline for the config lines curl reads from its standard input (a Jinja string literal keeps "\n" as two characters)
 dfir_iris_nl: "\n"
+dfir_iris_sq: "'"
+# The readers' group: ONE permission bit, alerts_read (0x4) of the product's Permissions enum. Not
+# standard_user (0x1), which also opens creating, closing, reopening and deleting a case; none of
+# alerts_write (0x8), alerts_delete (0x10), server_administrator (0x2) or any *_write bit. Case access is
+# the product's CaseAccessLevel.read_only (0x2) on every case, followed for new cases too.
+dfir_iris_reader_group: hnx-readers
+dfir_iris_reader_group_description: Read-only access to alerts and cases (managed by the dfir-iris role)
+dfir_iris_reader_permissions: 4
+dfir_iris_reader_access_level: 2
 dfir_iris_bs: "\\"
 # the product's bundled enrichment module: how it is registered, and where the platform's CA is mounted
 dfir_iris_intel_module_name: iris_misp_module

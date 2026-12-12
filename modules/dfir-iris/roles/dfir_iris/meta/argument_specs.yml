@@ -81,6 +81,25 @@ argument_specs:
         description: 'secret: reference of the first administrator''s API key, the bearer key consumers
           and the health hook call the API with.'
         default: secret:dfir-iris/api-key
+      dfir_iris_readers:
+        type: list
+        elements: dict
+        default: []
+        description: Read-only accounts, one per consumer that must not hold the administrator's key (for
+          example an agent's case-reading MCP server). Each is a dedicated key-only account in a group
+          with the alerts-read permission alone and read-only access to every case; its API key is the
+          secret its key_ref names.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login (lowercase letter first, then lowercase letters, digits,
+              dot, underscore, hyphen; at most 63), never the administrator's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
+              different from every other credential of this module.'
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -287,6 +306,25 @@ argument_specs:
         description: 'secret: reference of the first administrator''s API key, the bearer key consumers
           and the health hook call the API with.'
         default: secret:dfir-iris/api-key
+      dfir_iris_readers:
+        type: list
+        elements: dict
+        default: []
+        description: Read-only accounts, one per consumer that must not hold the administrator's key (for
+          example an agent's case-reading MCP server). Each is a dedicated key-only account in a group
+          with the alerts-read permission alone and read-only access to every case; its API key is the
+          secret its key_ref names.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login (lowercase letter first, then lowercase letters, digits,
+              dot, underscore, hyphen; at most 63), never the administrator's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
+              different from every other credential of this module.'
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -492,6 +530,25 @@ argument_specs:
         description: 'secret: reference of the first administrator''s API key, the bearer key consumers
           and the health hook call the API with.'
         default: secret:dfir-iris/api-key
+      dfir_iris_readers:
+        type: list
+        elements: dict
+        default: []
+        description: Read-only accounts, one per consumer that must not hold the administrator's key (for
+          example an agent's case-reading MCP server). Each is a dedicated key-only account in a group
+          with the alerts-read permission alone and read-only access to every case; its API key is the
+          secret its key_ref names.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login (lowercase letter first, then lowercase letters, digits,
+              dot, underscore, hyphen; at most 63), never the administrator's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
+              different from every other credential of this module.'
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -698,6 +755,25 @@ argument_specs:
         description: 'secret: reference of the first administrator''s API key, the bearer key consumers
           and the health hook call the API with.'
         default: secret:dfir-iris/api-key
+      dfir_iris_readers:
+        type: list
+        elements: dict
+        default: []
+        description: Read-only accounts, one per consumer that must not hold the administrator's key (for
+          example an agent's case-reading MCP server). Each is a dedicated key-only account in a group
+          with the alerts-read permission alone and read-only access to every case; its API key is the
+          secret its key_ref names.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login (lowercase letter first, then lowercase letters, digits,
+              dot, underscore, hyphen; at most 63), never the administrator's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
+              different from every other credential of this module.'
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -903,6 +979,25 @@ argument_specs:
         description: 'secret: reference of the first administrator''s API key, the bearer key consumers
           and the health hook call the API with.'
         default: secret:dfir-iris/api-key
+      dfir_iris_readers:
+        type: list
+        elements: dict
+        default: []
+        description: Read-only accounts, one per consumer that must not hold the administrator's key (for
+          example an agent's case-reading MCP server). Each is a dedicated key-only account in a group
+          with the alerts-read permission alone and read-only access to every case; its API key is the
+          secret its key_ref names.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login (lowercase letter first, then lowercase letters, digits,
+              dot, underscore, hyphen; at most 63), never the administrator's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
+              different from every other credential of this module.'
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -1109,6 +1204,25 @@ argument_specs:
         description: 'secret: reference of the first administrator''s API key, the bearer key consumers
           and the health hook call the API with.'
         default: secret:dfir-iris/api-key
+      dfir_iris_readers:
+        type: list
+        elements: dict
+        default: []
+        description: Read-only accounts, one per consumer that must not hold the administrator's key (for
+          example an agent's case-reading MCP server). Each is a dedicated key-only account in a group
+          with the alerts-read permission alone and read-only access to every case; its API key is the
+          secret its key_ref names.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login (lowercase letter first, then lowercase letters, digits,
+              dot, underscore, hyphen; at most 63), never the administrator's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
+              different from every other credential of this module.'
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'
@@ -1318,6 +1432,25 @@ argument_specs:
         description: 'secret: reference of the first administrator''s API key, the bearer key consumers
           and the health hook call the API with.'
         default: secret:dfir-iris/api-key
+      dfir_iris_readers:
+        type: list
+        elements: dict
+        default: []
+        description: Read-only accounts, one per consumer that must not hold the administrator's key (for
+          example an agent's case-reading MCP server). Each is a dedicated key-only account in a group
+          with the alerts-read permission alone and read-only access to every case; its API key is the
+          secret its key_ref names.
+        options:
+          name:
+            type: str
+            required: true
+            description: The account's login (lowercase letter first, then lowercase letters, digits,
+              dot, underscore, hyphen; at most 63), never the administrator's.
+          key_ref:
+            type: str
+            required: true
+            description: 'secret: reference of the account''s API key (32 to 128 of A-Z a-z 0-9 . _ ~ -),
+              different from every other credential of this module.'
       dfir_iris_db_login_ref:
         type: str
         description: 'secret: reference of the database role''s password.'

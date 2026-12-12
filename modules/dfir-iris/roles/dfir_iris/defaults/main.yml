@@ -35,6 +35,10 @@ dfir_iris_admin_login_ref: secret:dfir-iris/admin-password
 # administrator's key in the database to this value once the app is up; it is in no container's
 # environment
 dfir_iris_access_ref: secret:dfir-iris/api-key
+# Read-only accounts for consumers that only read (a list of {name, key_ref}; see the README). Each
+# gets a key-only account in the readers' group (alerts-read only, read-only access to every case,
+# present and future) whose API key is the secret key_ref names. Empty: nothing is created.
+dfir_iris_readers: []
 dfir_iris_db_login_ref: secret:dfir-iris/db-password
 dfir_iris_db_admin_login_ref: secret:dfir-iris/db-admin-password
 # Flask's session key and the password-hash salt: after a migration they are the SOURCE's values,
