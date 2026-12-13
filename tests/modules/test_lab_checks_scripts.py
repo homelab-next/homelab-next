@@ -526,3 +526,41 @@ def test_a_deliberately_broken_criterion_pages_once_stays_quiet_while_red_and_pa
     assert r.returncode == 0 and pages == ["N-01 recovered"], (r.stdout, r.stderr, pages)
     r, pages = run()
     assert r.returncode == 0 and pages == []
+
+
+def test_notify_canary_publishes_to_a_scratch_topic_and_reads_it_back_and_never_touches_the_page_topic(
+    server, tmp_path
+):
+    tok = tmp_path / "token"
+    tok.write_text("tk-test-fake\n")
+    cfg = tmp_path / "notify.json"
+    cfg.write_text(json.dumps({"url": server, "topic": "ops-alerts", "token_file": str(tok)}))
+    nonce = "abc123"
+    line = json.dumps({"event": "message", "topic": "hnxconf-canary", "message": f"canary {nonce}"})
+    _Handler.routes = {
+        "/hnxconf-canary": (200, b"{}"),
+        "/hnxconf-canary/json": (200, line.encode()),
+    }
+    assert probe.notify_canary(str(cfg), "hnxconf-canary", 5, nonce=nonce) == 0
+    pub = [e for e in _Handler.log if e[0] == "POST"][-1]
+    assert pub[1] == "/hnxconf-canary" and pub[2]["Priority"] == "1"
+    assert pub[2]["Authorization"] == "Bearer tk-test-fake"
+    assert all("ops-alerts" not in e[1] for e in _Handler.log)
+    # accepted but not served back (the LL-616 shape): FAIL
+    _Handler.routes = {"/hnxconf-canary": (200, b"{}"), "/hnxconf-canary/json": (200, b"")}
+    assert probe.notify_canary(str(cfg), "hnxconf-canary", 5, nonce=nonce) == 1
+    # publish refused: FAIL
+    _Handler.routes = {"/hnxconf-canary": (403, b"")}
+    assert probe.notify_canary(str(cfg), "hnxconf-canary", 5, nonce=nonce) == 1
+
+
+def test_notify_canary_refuses_the_operator_topic_and_any_non_scratch_topic(server, tmp_path):
+    tok = tmp_path / "token"
+    tok.write_text("tk-test-fake\n")
+    cfg = tmp_path / "notify.json"
+    cfg.write_text(json.dumps({"url": server, "topic": "hnxconf-page", "token_file": str(tok)}))
+    _Handler.log = []
+    for bad in ("ops-alerts", "hermes-fleet", "hnxconf-page", "../x", "hnxconf-a/b"):
+        assert probe.main(["notify-canary", str(cfg), "--topic", bad]) == 100
+    assert _Handler.log == []  # nothing was sent for any refused topic
+    assert probe.main(["notify-canary", str(tmp_path / "missing.json")]) == 100

@@ -71,6 +71,10 @@ login.lab.example {
 	handle @hnx_published {
 		reverse_proxy https://idp.svc.example.internal:8443
 	}
+	@hnx_root path /
+	handle @hnx_root {
+		redir /realms/northwind/account/ 302
+	}
 	handle {
 		respond 404
 	}
