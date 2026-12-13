@@ -271,6 +271,18 @@ def test_every_badge_and_button_colour_is_wcag_aa_on_its_actual_background():
 
 
 @pytest.mark.static
+def test_invariant_grid_cells_are_wcag_aa_on_the_panel():
+    """A cell is status colour on the panel; a failing cell is the page background on a filled
+    status colour; a deferred cell has a dotted border."""
+    t = _vars()
+    panel, bg = _rgb(t["panel"]), _rgb(t["bg"])
+    for var in ("ok", "warn", "unknown", "mute"):
+        assert _ratio(_rgb(t[var]), panel) >= 4.5, var
+    assert _ratio(bg, _rgb(t["fail"])) >= 4.5
+    assert ".cell.fail{color:var(--bg);background:var(--fail)" in _CSS
+
+
+@pytest.mark.static
 def test_the_phone_layout_is_one_column_with_big_tap_targets():
     phone = _CSS.split("@media (max-width:40rem){", 1)[1]
     assert "flex-direction:column" in phone

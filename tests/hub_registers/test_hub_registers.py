@@ -80,6 +80,7 @@ def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> N
          "summary": "sum", "when_to_use": "when", "access": "acc",
          "checklist": [{"step": "do the thing", "verify": "see the thing"}],
          "verification": "done when", "identity": {"hostname": "host-a"},
+         "gotchas": ["mind the <code>gap</code>", "second gotcha"],
          "aids": {"tools": ["check.py"]}},
         {"id": "RB-002", "name": "Other flow", "kind": "flow", "systems": ["unrelated"],
          "summary": "s", "when_to_use": "w", "access": "a", "checklist": [],
@@ -92,7 +93,8 @@ def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> N
             {"id": "A-01", "pillar": "A", "statement": "auto passes", "observable": "run it",
              "expected": "exit 0", "evidence": "auto"},
             {"id": "A-02", "pillar": "A", "statement": "auto red", "observable": "run it",
-             "expected": "exit 0", "evidence": "auto"},
+             "expected": "exit 0", "evidence": "auto",
+             "why_it_matters": "drift hides", "remediation": "fix the drift"},
             {"id": "A-03", "pillar": "A", "statement": "auto unseen", "observable": "o",
              "expected": "e", "evidence": "auto"},
             {"id": "A-04", "pillar": "A", "statement": "manual", "observable": "o",
@@ -103,7 +105,8 @@ def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> N
         (root / "invariants.results.json").write_text(json.dumps({
             "schema_version": 1, "last_run": "2026-11-22",
             "results": {"A-01": {"status": "pass", "evidence": "ok=1", "checked_at": "2026-11-22T01:00:00"},
-                        "A-02": {"status": "fail", "evidence": "drift=2", "checked_at": "2026-11-22T01:00:00"}},
+                        "A-02": {"status": "fail", "evidence": "drift=2\nsecond line", "checked_at": "2026-11-22T01:00:00",
+                                 "last_seen": "2026-11-23"}},
         }))  # fmt: skip
     fetched = T0 - 600 if stamp is None else stamp
     (root / "meta.json").write_text(
@@ -369,16 +372,92 @@ def test_runbooks_show_checklists_with_verify_and_the_lessons_that_apply(regs):
     assert "RB-001" in _get(_site(regs), "/runbooks", "system=alpha")
 
 
-def test_invariants_merge_live_results_and_open_the_reds(regs):
+def test_runbooks_search_box_and_kind_tiles(regs):
+    html = _get(_site(regs), "/runbooks")
+    assert '<form class="search" method="get" action="/runbooks">' in html
+    assert "2 runbooks: 1 app, 1 flow" in html
+    assert 'href="/runbooks?status=app"' in html and "1 checklist steps" in html
+    assert '<span class="bd kind-act">app</span>' in html
+    assert '<span class="bd kind-prop">flow</span>' in html
+    assert "1 steps &middot; 2 lessons apply (0 open)" in html
+    found = _get(_site(regs), "/runbooks", "q=other")
+    assert "RB-002" in found and "RB-001" not in found.split("</div></div>")[-1]
+
+
+def test_runbook_gotchas_are_shown(regs):
+    html = _get(_site(regs), "/runbooks")
+    assert (
+        "<h4>Gotchas</h4><ul><li>mind the <code>gap</code></li><li>second gotcha</li></ul>" in html
+    )
+    assert html.index("Gotchas") < html.index("Checklist")
+    assert html.count("<h4>Gotchas") == 1  # RB-002 has none
+
+
+def test_invariants_merge_live_results_and_collapse_the_reds(regs):
     html = _get(_site(regs), "/invariants")
     assert "2 INVARIANT(S) NOT HOLDING" in html and "of 4 live criteria" in html
-    assert "drift=2" in html and "ok=1" in html and "No remediation recorded" in html
+    assert "drift=2" in html and "ok=1" in html
     assert "2 pass, 1 fail, 0 error, 1 untested, 0 deferred" in html
     assert "auto checks last run 2026-11-22" in html
-    assert "<details open><summary><code>A-02" in html
-    assert "<details><summary><code>A-01" in html
-    assert "A-02" not in _get(_site(regs), "/invariants", "status=pass")
+    assert "<details open>" not in html  # reds are no longer forced open
+    # the evidence's first line is in the summary of a non-pass row, not the second line
+    assert "</span> <code>drift=2</code></summary>" in html
+    assert html.index("<code>A-02") < html.index("<code>A-03") < html.index("<code>A-01")
+    assert "A-02" not in _get(_site(regs), "/invariants", "status=pass").split("</div></div>")[-1]
     assert "A-04" in _get(_site(regs), "/invariants", "pillar=A&status=pass")
+
+
+def test_invariants_grid_has_one_row_per_pillar_and_one_cell_per_criterion(regs):
+    html = _get(_site(regs), "/invariants")
+    assert html.count('<div class="prow ') == 1 and 'class="prow fail"' in html
+    assert "2/4 hold" in html and "<b>A</b> Foundation" in html
+    cells = re.findall(r'<a class="cell (\w+)" href="([^"]+)"', html)
+    assert [c for c, _ in cells] == ["pass", "fail", "untested", "pass"]
+    assert cells[1][1] == "/invariants?id=A-02#A-02"
+    assert ">01</a>" in html  # the pillar prefix is dropped from the short id
+
+
+def test_a_cell_links_to_its_criterion_and_the_drill_down_shows_every_field(regs):
+    html = _get(_site(regs), "/invariants", "id=A-02")
+    for text in ("auto red", "drift hides", "run it", "exit 0", "drift=2", "second line",
+                 "2026-11-22T01:00:00", "last seen 2026-11-23", "fix the drift"):  # fmt: skip
+        assert text in html, text
+    assert 'class="cell fail on"' in html and 'id="A-02"' in html
+    assert "id=A-03#A-03" in html  # the grid stays; the list does not
+    assert html.count('id="A-03"') == 0
+    assert "no criterion matches" in _get(_site(regs), "/invariants", "id=NOPE")
+
+
+def test_a_red_without_a_remediation_says_so(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    doc = yaml.safe_load((root / "invariants.yml").read_text())
+    for c in doc["criteria"]:
+        c.pop("remediation", None)
+    _dump(root / "invariants.yml", doc)
+    listing = _get(_site(root), "/invariants")
+    assert "no remediation</span>" in listing
+    assert "No remediation recorded" in _get(_site(root), "/invariants", "id=A-02")
+
+
+def test_a_criterion_of_an_undeclared_pillar_still_gets_a_row(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    doc = yaml.safe_load((root / "invariants.yml").read_text())
+    doc["criteria"].append({"id": "Z-01", "pillar": "Z", "statement": "s", "observable": "o",
+                            "expected": "e", "evidence": "manual", "status": "pass"})  # fmt: skip
+    _dump(root / "invariants.yml", doc)
+    html = _get(_site(root), "/invariants")
+    assert html.count('<div class="prow ') == 2 and "1/1 hold" in html
+
+
+def test_missing_results_show_a_banner_and_no_red_cells(tmp_path):
+    root = tmp_path / "r"
+    _write(root, results=False)
+    html = _get(_site(root), "/invariants")
+    assert "NO LIVE RESULTS" in html
+    assert 'class="cell fail' not in html and 'class="prow fail"' not in html
+    assert 'class="prow warn"' in html and html.count('class="cell untested"') == 3
 
 
 def test_invariants_all_holding_and_missing_results(tmp_path):
