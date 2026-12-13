@@ -275,6 +275,32 @@ def _is_go_test_name(token: str) -> bool:
     return bool(runs) and sum(map(len, runs)) / len(runs) >= GO_TEST_NAME_MIN_RUN
 
 
+# a setting name: UPPER_SNAKE, or one word (``Environment``, ``model_name``); not camelCase, so a
+# vendor field name such as a CEF extension key keeps being judged as before
+ASSIGNED_NAME_RE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*|[A-Za-z][a-z0-9]*(?:_[a-z0-9]+)*")
+PLAIN_VALUE_RE = re.compile(r"[a-z0-9]+(?:[-_.:][a-z0-9]+)*")
+PLAIN_VALUE_MAX = 40
+
+
+def _is_assignment_of_plain_value(token: str, line: str) -> bool:
+    """``KEY=value`` or ``Key=KEY=value`` whose value is a number or a plain lowercase name (a
+    model name, a unit setting).  A value that is random-looking still counts: it is judged by the
+    lowercase-entropy rule's own thresholds."""
+    *names, value = token.split("=")
+    if not names or not value or not all(ASSIGNED_NAME_RE.fullmatch(n) for n in names):
+        return False
+    if value.isdigit():
+        return True
+    if len(value) > PLAIN_VALUE_MAX or not PLAIN_VALUE_RE.fullmatch(value):
+        return False
+    digits = len(re.findall(r"\d", value))
+    letters = len(re.findall(r"[a-z]", value))
+    random_like = (
+        digits >= 4 and letters >= 4 and _entropy(value) >= (3.8 if KEYED_RE.search(line) else 4.2)
+    )
+    return not random_like
+
+
 def _is_hit_entropy(m: re.Match[str], line: str, path: str = "") -> bool:
     if SESSION_TRAILER_RE.match(line):
         return False
@@ -290,9 +316,17 @@ def _is_hit_entropy(m: re.Match[str], line: str, path: str = "") -> bool:
         return False
     if PLACEHOLDER_RE.search(token):
         return False
+    if _is_assignment_of_plain_value(token, line):
+        return False
     if not (re.search(r"[a-z]", token) and re.search(r"[A-Z]", token) and re.search(r"\d", token)):
         return False
     return _entropy(token) >= (4.0 if KEYED_RE.search(line) else 4.5)
+
+
+def _is_hit_private_key(m: re.Match[str], line: str, _path: str = "") -> bool:
+    # a header followed on its own line by ``...`` is prose about a key, not a key: a real block
+    # carries its base64 body after the header (next line, or the same line after an escaped newline)
+    return not re.match(r"\s*(?:\.{3}|\u2026)", line[m.end() :])
 
 
 def _is_hit_lower_entropy(m: re.Match[str], line: str, _path: str = "") -> bool:
@@ -328,7 +362,9 @@ REFERENCE_RE = re.compile(
 # store name with an area path is a name to look up, never the value - but only when every
 # segment reads as words: a random-looking or hex segment after the prefix is a value wearing a
 # ``secret:`` prefix, and stays a finding (tools/tests/test_leak_scan.py has the examples).
-SECRET_STORE_REF_RE = re.compile(r"^secret:[a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)+`?$")
+SECRET_STORE_REF_RE = re.compile(
+    r"^secret:[a-z0-9][a-z0-9_.-]*(?:/(?:[a-z0-9][a-z0-9_.-]*|\*))+`?$"
+)
 # one word of a store-reference segment: letters with at most a 2-digit suffix (key2, v1, s3)
 STORE_WORD_RE = re.compile(r"[a-z]+\d{0,2}|\d{1,2}")
 # A number, scientific notation included (a per-token cost such as 2e-6), is not a credential -
@@ -344,7 +380,7 @@ def _is_store_ref(text: str) -> bool:
     if not SECRET_STORE_REF_RE.match(text):
         return False
     for part in re.split(r"[/_.-]", text.removeprefix("secret:").rstrip("`")):
-        if not part:
+        if not part or part == "*":  # ``secret:area/*`` names every secret of an area
             continue
         if not STORE_WORD_RE.fullmatch(part) or (len(part) >= 8 and _entropy(part) >= 3.5):
             return False
@@ -508,11 +544,29 @@ def _is_hit_keyed_value(m: re.Match[str], line: str, path: str = "") -> bool:
     )
 
 
+# Markup and punctuation prose wraps around a value (``<code>max_tokens: 4096</code>.``, a
+# backtick span): taken off the ends before the value is judged, never from inside it.
+VALUE_TRAIL_RE = re.compile(r"(?:</?[A-Za-z][A-Za-z0-9]*>|[`.!?])+$")
+VALUE_LEAD_RE = re.compile(r"^(?:</?[A-Za-z][A-Za-z0-9]*>|`)+")
+# a literal that says "no value": a config flag or an unset field, not a credential
+NO_VALUE_RE = re.compile(r"(?i)^(?:null|none|nil|true|false|yes|no|on|off|~)$")
+
+
 def _keyed_value_is_hit(m: re.Match[str], value: str) -> bool:
     if len(value) < 6:  # the pattern's own minimum, for a segment of a Go string literal
         return False
     quoted = bool(m.group("q"))
-    if _is_store_ref(m.group(0)) or _is_short_number(value):
+    whole = m.group(0)
+    if not quoted:  # prose around an unquoted value is not part of it
+        trimmed = VALUE_TRAIL_RE.sub("", VALUE_LEAD_RE.sub("", value))
+        if trimmed != value:
+            whole = whole.removesuffix(value) + trimmed
+            value = trimmed
+        if value.startswith(":") and whole[: len(whole) - len(value)].rstrip().endswith(":"):
+            return False  # ``Token::API.create!``: a scope operator, not a value after a colon
+    if len(value) < 3 or NO_VALUE_RE.match(value):
+        return False
+    if _is_store_ref(whole) or _is_short_number(value):
         return False
     if SECRET_VALUE_RE.match(value):  # a store reference as the value: word-like, or a finding
         return not _is_store_ref(value)
@@ -669,6 +723,7 @@ PATTERNS: tuple[Pattern, ...] = (
         shapes.PRIVATE_KEY_HEADER,
         "PEM private key",
         redact=True,
+        accept=_is_hit_private_key,
     ),
     _p("vault-blob", "secret", shapes.VAULT_BLOB, "encrypted vault blob", redact=True),
     _p(
