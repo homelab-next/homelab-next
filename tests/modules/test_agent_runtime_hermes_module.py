@@ -108,6 +108,15 @@ def test_the_only_model_endpoint_is_the_pinned_gateway_and_the_config_holds_no_s
     assert "X-HNX-Run-Token" not in render(run_token=False)["model"]["extra_headers"]
 
 
+def test_the_gateway_timeouts_are_explicit_so_a_long_reasoner_turn_is_not_cancelled():
+    # the gateway's dotted name made the runtime treat it as a cloud endpoint (150s); explicit wins
+    custom = render()["providers"]["custom"]
+    assert custom["request_timeout_seconds"] == body.GATEWAY_TIMEOUT_S
+    assert custom["stale_timeout_seconds"] == body.GATEWAY_TIMEOUT_S
+    assert body.GATEWAY_TIMEOUT_S >= 900
+    assert render()["model"]["provider"] == "custom"
+
+
 def test_the_context_length_is_always_set_so_the_runtime_never_probes_the_gateway():
     assert render()["model"]["context_length"] == body.CONTEXT_LENGTH
     assert render(context_length=8192)["model"]["context_length"] == 8192
