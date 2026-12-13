@@ -190,9 +190,7 @@ class Dispatcher:
         return [ModelTool(n, t.description, t.schema) for n, (_, t) in self._tools.items()]
 
     # ------------------------------------------------------------------ the one place
-    def dispatch(
-        self, turn: Turn, call: RawToolCall, *, initiator: str = "model"
-    ) -> Outcome:
+    def dispatch(self, turn: Turn, call: RawToolCall, *, initiator: str = "model") -> Outcome:
         started = self._clock()
         name = call.name if _NAME.fullmatch(call.name) else NOT_A_TOOL
         entry = self._tools.get(name)

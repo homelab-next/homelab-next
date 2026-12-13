@@ -15,10 +15,22 @@ GOOD = {
     "listen_host": LOOP,
     "listen_port": 8765,
     "user": "operator",
-    "llm": {"service": "gateway", "model": "parley", "api_key_file": "KEYFILE", "tlp_ceiling": "red"},
+    "llm": {
+        "service": "gateway",
+        "model": "parley",
+        "api_key_file": "KEYFILE",
+        "tlp_ceiling": "red",
+    },
     "servers": {
-        "cases": {"url": f"http://{LOOP}:9201/mcp", "case_text": True, "tools": ["iris_list_cases"]},
-        "orchestration": {"url": f"http://{LOOP}:9202/mcp", "tools": ["orch_queue_now", "orch_running"]},
+        "cases": {
+            "url": f"http://{LOOP}:9201/mcp",
+            "case_text": True,
+            "tools": ["iris_list_cases"],
+        },
+        "orchestration": {
+            "url": f"http://{LOOP}:9202/mcp",
+            "tools": ["orch_queue_now", "orch_running"],
+        },
     },
     "tts": {"service": "kokoro", "voice": "example"},
     "limits": {"max_tool_calls": 4, "tool_timeout_s": 2.5},
@@ -39,7 +51,12 @@ def good(tmp_path):
 
 def test_a_good_file_loads_and_the_key_comes_from_its_file_only(tmp_path):
     s = load_settings(write(tmp_path, good(tmp_path)))
-    assert (s.listen_host, s.listen_port, s.llm.service, s.llm.model) == (LOOP, 8765, "gateway", "parley")
+    assert (s.listen_host, s.listen_port, s.llm.service, s.llm.model) == (
+        LOOP,
+        8765,
+        "gateway",
+        "parley",
+    )
     assert [(g.name, g.tools, g.case_text) for g in s.servers] == [
         ("cases", ("iris_list_cases",), True),
         ("orchestration", ("orch_queue_now", "orch_running"), False),
@@ -73,10 +90,10 @@ def test_tts_keys_are_reserved_not_required_and_checked(tmp_path):
     del doc["tts"]
     assert load_settings(write(tmp_path, doc)).tts.service is None
     doc["tts"] = {"voice": "cloned voice with spaces"}
-    with pytest.raises(SettingsError, match="tts.voice"):
+    with pytest.raises(SettingsError, match=r"tts\.voice"):
         load_settings(write(tmp_path, doc))
     doc["tts"] = {"service": 5}
-    with pytest.raises(SettingsError, match="tts.service"):
+    with pytest.raises(SettingsError, match=r"tts\.service"):
         load_settings(write(tmp_path, doc))
 
 

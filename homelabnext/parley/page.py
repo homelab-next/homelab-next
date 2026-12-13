@@ -89,7 +89,9 @@ def make_server(settings: Settings, parley: Parley) -> ThreadingHTTPServer:
 
         def _own_host(self) -> str | None:
             host = self.headers.get("Host", "")
-            ip = f"[{settings.listen_host}]" if ":" in settings.listen_host else settings.listen_host
+            ip = (
+                f"[{settings.listen_host}]" if ":" in settings.listen_host else settings.listen_host
+            )
             port = holder["port"]
             return host if host in (f"{ip}:{port}", f"localhost:{port}") else None
 
@@ -122,7 +124,10 @@ def make_server(settings: Settings, parley: Parley) -> ThreadingHTTPServer:
                 return self._refuse(403, "refused")
             if self.path != "/ask":
                 return self._refuse(404, "not found")
-            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            if (
+                self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+                != "application/json"
+            ):
                 return self._refuse(415, "send JSON")
             try:
                 n = int(self.headers.get("Content-Length", ""))
@@ -134,7 +139,9 @@ def make_server(settings: Settings, parley: Parley) -> ThreadingHTTPServer:
                 doc = json.loads(self.rfile.read(n))
             except (ValueError, RecursionError):
                 return self._refuse(400, "not understood")
-            question = doc.get("question") if isinstance(doc, dict) and set(doc) == {"question"} else None
+            question = (
+                doc.get("question") if isinstance(doc, dict) and set(doc) == {"question"} else None
+            )
             if not isinstance(question, str) or not question.strip():
                 return self._refuse(400, "not understood")
             question = plain(question, limit + 1)
@@ -145,7 +152,9 @@ def make_server(settings: Settings, parley: Parley) -> ThreadingHTTPServer:
             body = json.dumps({"answer": answer.text, "notes": list(answer.notes)}).encode()
             self._send(200, body)
 
-        do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = lambda self: self._refuse(405, "refused")  # noqa: E731
+        do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = lambda self: self._refuse(
+            405, "refused"
+        )
 
     server = ThreadingHTTPServer((settings.listen_host, settings.listen_port), Handler)
     server.daemon_threads = True

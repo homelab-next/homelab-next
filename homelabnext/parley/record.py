@@ -79,9 +79,9 @@ def closed_arguments(schema: Mapping[str, Any] | None, args: Any) -> dict[str, A
         if kind == "integer" and type(value) is int:
             if spec.get("minimum", -_INT_MAX) <= value <= spec.get("maximum", _INT_MAX):
                 out[key] = value
-        elif kind == "boolean" and type(value) is bool:
-            out[key] = value
-        elif kind == "string" and isinstance(value, str) and value in (spec.get("enum") or ()):
+        elif (kind == "boolean" and type(value) is bool) or (
+            kind == "string" and isinstance(value, str) and value in (spec.get("enum") or ())
+        ):
             out[key] = value
         if len(out) >= _ARGS_MAX:
             break
@@ -120,7 +120,8 @@ def validate_record(doc: Mapping[str, Any]) -> None:
         isinstance(doc["user"], str) and _USER.fullmatch(doc["user"]),
         doc["initiator"] in INITIATORS,
         isinstance(doc["server"], str) and (_NAME.fullmatch(doc["server"]) or doc["server"] == "-"),
-        isinstance(doc["tool"], str) and (_NAME.fullmatch(doc["tool"]) or doc["tool"] == NOT_A_TOOL),
+        isinstance(doc["tool"], str)
+        and (_NAME.fullmatch(doc["tool"]) or doc["tool"] == NOT_A_TOOL),
         type(doc["result_bytes"]) is int and 0 <= doc["result_bytes"] <= 1 << 40,
         type(doc["duration_ms"]) is int and 0 <= doc["duration_ms"] <= 1 << 31,
         doc["status"] in STATUSES,

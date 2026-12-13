@@ -62,11 +62,19 @@ def world(tmp_path):
 
     yield mcp, model, tmp_path
     for srv, cls in started:
-        getattr(cls, "stall").set()
+        cls.stall.set()
         srv.stop()
 
 
-def make(world_, script, *, limits=None, ceiling="red", answers=None, tools=("orch_queue_now", "orch_running")):
+def make(
+    world_,
+    script,
+    *,
+    limits=None,
+    ceiling="red",
+    answers=None,
+    tools=("orch_queue_now", "orch_running"),
+):
     mcp, model, tmp = world_
     msrv, mcls = mcp(answers)
     lsrv, lcls = model(script)
@@ -83,18 +91,35 @@ def recs(sink):
 
 # ----------------------------------------------------------------------------- the happy path
 def test_a_question_calls_a_tool_and_answers_from_its_result(world):
-    p, sink, mcls, lcls = make(world, [tool_round("orch_queue_now", {}), text_round("Three are queued.")])
+    p, sink, _mcls, lcls = make(
+        world, [tool_round("orch_queue_now", {}), text_round("Three are queued.")]
+    )
     ans = p.ask("what is in the queue right now")
     assert ans == Answer("Three are queued.", ())
     first, second = lcls.requests
     assert first["path"] == "/v1/chat/completions" and first["body"]["stream"] is True
-    assert [t["function"]["name"] for t in first["body"]["tools"]] == ["orch_queue_now", "orch_running"]
-    assert first["body"]["messages"][1] == {"role": "user", "content": "what is in the queue right now"}
+    assert [t["function"]["name"] for t in first["body"]["tools"]] == [
+        "orch_queue_now",
+        "orch_running",
+    ]
+    assert first["body"]["messages"][1] == {
+        "role": "user",
+        "content": "what is in the queue right now",
+    }
     tool_msg = second["body"]["messages"][-1]
-    assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_1" and tool_msg["content"] == QUEUE
+    assert (
+        tool_msg["role"] == "tool"
+        and tool_msg["tool_call_id"] == "call_1"
+        and tool_msg["content"] == QUEUE
+    )
     assert second["body"]["messages"][-2]["tool_calls"][0]["function"]["name"] == "orch_queue_now"
     (rec,) = recs(sink)
-    assert (rec["tool"], rec["status"], rec["arguments"], rec["user"]) == ("orch_queue_now", "ok", {}, "operator")
+    assert (rec["tool"], rec["status"], rec["arguments"], rec["user"]) == (
+        "orch_queue_now",
+        "ok",
+        {},
+        "operator",
+    )
     assert rec["result_bytes"] == len(QUEUE)
 
 
@@ -102,20 +127,41 @@ def test_a_plain_json_answer_that_is_not_streamed_is_read_too(world):
     whole = {"choices": [{"message": {"role": "assistant", "content": "Nothing is queued."}}]}
     p, sink, *_ = make(world, [whole])
     assert p.ask("queue?").text == "Nothing is queued." and sink == []
-    call = {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [
-        {"id": "c9", "type": "function", "function": {"name": "orch_queue_now", "arguments": "{}"}}]}}]}
+    call = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "c9",
+                            "type": "function",
+                            "function": {"name": "orch_queue_now", "arguments": "{}"},
+                        }
+                    ],
+                }
+            }
+        ]
+    }
     p2, sink2, *_ = make(world, [call, whole])
-    assert p2.ask("queue?").text == "Nothing is queued." and recs(sink2)[0]["tool"] == "orch_queue_now"
+    assert (
+        p2.ask("queue?").text == "Nothing is queued." and recs(sink2)[0]["tool"] == "orch_queue_now"
+    )
 
 
 def test_the_model_sees_the_tool_call_arguments_the_model_gave_and_they_are_checked(world):
     p, sink, mcls, _ = make(world, [tool_round("orch_running", {"limit": 7}), text_round("ok")])
     p.ask("running?")
-    assert mcls.calls == [("orch_running", {"limit": 7})] and recs(sink)[0]["arguments"] == {"limit": 7}
+    assert mcls.calls == [("orch_running", {"limit": 7})] and recs(sink)[0]["arguments"] == {
+        "limit": 7
+    }
 
 
 # ----------------------------------------------------------------------------- D3 offline
-def test_two_settings_files_that_differ_only_in_service_and_model_switch_the_engine(world, tmp_path):
+def test_two_settings_files_that_differ_only_in_service_and_model_switch_the_engine(
+    world, tmp_path
+):
     mcp, model, _ = world
     msrv, _ = mcp()
     a_srv, a = model([text_round("from engine a")])
@@ -133,10 +179,17 @@ def test_two_settings_files_that_differ_only_in_service_and_model_switch_the_eng
     both = resolver(**{"engine-a": a_srv.url, "engine-b": b_srv.url})
     out = []
     for name in ("a.yml", "b.yml"):
-        p = build(load_settings(tmp_path / name), both, writer([]), reducers=reducers_for("orch_queue_now"))
+        p = build(
+            load_settings(tmp_path / name),
+            both,
+            writer([]),
+            reducers=reducers_for("orch_queue_now"),
+        )
         out.append(p.ask("hello").text)
     assert out == ["from engine a", "from engine b"]
-    assert a.requests[0]["body"]["model"] == "model-a" and b.requests[0]["body"]["model"] == "model-b"
+    assert (
+        a.requests[0]["body"]["model"] == "model-a" and b.requests[0]["body"]["model"] == "model-b"
+    )
     assert a.requests[0]["body"]["tools"] == b.requests[0]["body"]["tools"]
     # the only fields PARLEY sends: the common subset
     assert set(a.requests[0]["body"]) == {"model", "messages", "tools", "stream"}
@@ -145,7 +198,10 @@ def test_two_settings_files_that_differ_only_in_service_and_model_switch_the_eng
 
 
 def test_the_service_name_resolves_through_the_registry_resolver_and_not_a_setting(tmp_path):
-    assert resolve_model_url("engine-a", resolver(**{"engine-a": f"http://{LOOP}:4242"})) == f"http://{LOOP}:4242"
+    assert (
+        resolve_model_url("engine-a", resolver(**{"engine-a": f"http://{LOOP}:4242"}))
+        == f"http://{LOOP}:4242"
+    )
     with pytest.raises(ModelUnavailable, match="does not resolve"):
         resolve_model_url("engine-z", Resolver(domain="invalid", environ={}))
 
@@ -191,15 +247,27 @@ def test_an_instruction_in_a_tool_result_cannot_widen_what_the_model_may_call(wo
 
 def test_a_model_that_keeps_calling_tools_is_stopped_by_the_turn_limits(world):
     script = [tool_round("orch_queue_now", {}, f"c{i}") for i in range(10)]
-    p, sink, mcls, _ = make(world, script, limits=Limits(max_tool_calls=2, max_rounds=3, tool_timeout_s=0.5,
-                                                         model_first_token_s=1.0, model_turn_s=5.0))
+    p, sink, mcls, _ = make(
+        world,
+        script,
+        limits=Limits(
+            max_tool_calls=2,
+            max_rounds=3,
+            tool_timeout_s=0.5,
+            model_first_token_s=1.0,
+            model_turn_s=5.0,
+        ),
+    )
     ans = p.ask("loop")
     assert ans.text == "I could not finish that within the limits."
     assert [r["status"] for r in recs(sink)] == ["ok", "ok", "refused"] and len(mcls.calls) == 2
 
 
 def test_several_calls_in_one_round_are_each_dispatched_and_recorded(world):
-    two = sse(call_delta(0, "a", "orch_queue_now", "{}"), call_delta(1, "b", "orch_running", '{"limit": 2}'))
+    two = sse(
+        call_delta(0, "a", "orch_queue_now", "{}"),
+        call_delta(1, "b", "orch_running", '{"limit": 2}'),
+    )
     p, sink, mcls, _ = make(world, [two, text_round("both")])
     assert p.ask("x").text == "both"
     assert [c[0] for c in mcls.calls] == ["orch_queue_now", "orch_running"] and len(sink) == 2
@@ -228,17 +296,21 @@ def test_a_model_that_sends_headers_and_no_token_is_cut_at_the_first_token_limit
 
 def test_a_model_that_starts_then_stalls_is_cut_at_the_turn_limit(world):
     limits = Limits(tool_timeout_s=0.5, model_first_token_s=5.0, model_turn_s=0.4)
-    p, *_ = make(world, [("hold", sse(delta(content="part"))[:-len(b"data: [DONE]\n\n")])], limits=limits)
+    p, *_ = make(
+        world, [("hold", sse(delta(content="part"))[: -len(b"data: [DONE]\n\n")])], limits=limits
+    )
     assert p.ask("x").text == "The model is not answering."
 
 
 def test_a_stream_that_ends_without_done_is_still_an_answer(world):
-    p, *_ = make(world, [sse(delta(content="whole"))[:-len(b"data: [DONE]\n\n")]])
+    p, *_ = make(world, [sse(delta(content="whole"))[: -len(b"data: [DONE]\n\n")]])
     assert p.ask("x").text == "whole"
 
 
 @pytest.mark.parametrize("status", [401, 429, 500, 503])
-def test_a_model_server_that_errors_gives_the_fixed_sentence_and_never_its_words(world, status, capsys):
+def test_a_model_server_that_errors_gives_the_fixed_sentence_and_never_its_words(
+    world, status, capsys
+):
     p, sink, *_ = make(world, [status])
     ans = p.ask("x")
     assert ans.text == "The model is not answering."
@@ -253,7 +325,12 @@ def test_a_model_server_that_is_down_gives_the_fixed_sentence(world):
         s.bind((LOOP, 0))
         dead = s.getsockname()[1]
     st = settings(tmp, {"orch": (f"{msrv.url}/mcp", ("orch_queue_now",))})
-    p = build(st, resolver(**{"engine-a": f"http://{LOOP}:{dead}"}), writer([]), reducers=reducers_for("orch_queue_now"))
+    p = build(
+        st,
+        resolver(**{"engine-a": f"http://{LOOP}:{dead}"}),
+        writer([]),
+        reducers=reducers_for("orch_queue_now"),
+    )
     assert p.ask("x").text == "The model is not answering."
 
 
@@ -267,7 +344,13 @@ def test_a_model_server_that_is_down_gives_the_fixed_sentence(world):
         sse({"choices": [{"delta": {"tool_calls": [{"index": "zero"}]}}]}),
         sse({"choices": [{"delta": {"tool_calls": [{"index": 99}]}}]}),
         sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"name": 5}}]}}]}),
-        sse({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": {"a": 1}}}]}}]}),
+        sse(
+            {
+                "choices": [
+                    {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": {"a": 1}}}]}}
+                ]
+            }
+        ),
         sse({"choices": [{"delta": {"content": 12}}]}),
         {"choices": []},
         {"nothing": True},
@@ -280,7 +363,9 @@ def test_malformed_deltas_give_the_fixed_sentence_and_start_no_tool(world, strea
 
 
 def test_tool_call_deltas_that_assemble_into_garbage_arguments_are_one_refused_record(world):
-    garbage = sse(call_delta(0, "c1", "orch_running", '{"limit": '), call_delta(0, None, None, "}}}{"))
+    garbage = sse(
+        call_delta(0, "c1", "orch_running", '{"limit": '), call_delta(0, None, None, "}}}{")
+    )
     p, sink, mcls, _ = make(world, [garbage, text_round("done")])
     assert p.ask("x").text == "done"
     assert [r["status"] for r in recs(sink)] == ["refused"] and mcls.calls == []
@@ -302,19 +387,23 @@ def test_a_reply_larger_than_the_cap_is_refused(world):
 
 
 def test_a_tool_call_id_that_is_not_plain_is_replaced_in_the_conversation(world):
-    p, _, _, lcls = make(world, [tool_round("orch_queue_now", {}, "bad id <script>"), text_round("ok")])
+    p, _, _, lcls = make(
+        world, [tool_round("orch_queue_now", {}, "bad id <script>"), text_round("ok")]
+    )
     p.ask("x")
     assert lcls.requests[1]["body"]["messages"][-1]["tool_call_id"] == "call_0"
 
 
 # ----------------------------------------------------------------------------- the key
 def test_the_key_is_sent_in_one_header_and_is_nowhere_else(world, capsys):
-    p, sink, mcls, lcls = make(world, [tool_round("orch_queue_now", {}), text_round("Three queued.")])
+    p, sink, mcls, lcls = make(
+        world, [tool_round("orch_queue_now", {}), text_round("Three queued.")]
+    )
     ans = p.ask("queue?")
     out = capsys.readouterr()
     assert lcls.headers_seen[0]["Authorization"] == f"Bearer {KEY}"
     hay = " ".join([ans.text, " ".join(sink), out.out, out.err, repr(p), repr(p._model), json.dumps(lcls.requests),
-                    json.dumps(mcls.calls), json.dumps([h for h in mcls.seen])])  # fmt: skip
+                    json.dumps(mcls.calls), json.dumps(list(mcls.seen))])  # fmt: skip
     assert KEY not in hay
     assert KEY not in repr(ModelClient(f"http://{LOOP}:1", "m", KEY))
 
@@ -336,15 +425,26 @@ def test_the_service_refuses_to_start_with_the_reducers_it_has_today(world):
 
 def test_case_text_servers_are_not_used_unless_the_endpoint_is_declared_red(world):
     mcp, model, tmp = world
-    csrv, ccls = mcp()
+    csrv, _ccls = mcp()
     osrv, _ = mcp()
     lsrv, _ = model([text_round("x")] * 3)
-    servers = {"cases": (f"{csrv.url}/mcp", ("orch_running",)), "orch": (f"{osrv.url}/mcp", ("orch_queue_now",))}
-    red = build(settings(tmp, servers, case_text=("cases",)), resolver(**{"engine-a": lsrv.url}), writer([]),
-                reducers=reducers_for("orch_running", "orch_queue_now"))
+    servers = {
+        "cases": (f"{csrv.url}/mcp", ("orch_running",)),
+        "orch": (f"{osrv.url}/mcp", ("orch_queue_now",)),
+    }
+    red = build(
+        settings(tmp, servers, case_text=("cases",)),
+        resolver(**{"engine-a": lsrv.url}),
+        writer([]),
+        reducers=reducers_for("orch_running", "orch_queue_now"),
+    )
     assert red.tool_names == ("orch_running", "orch_queue_now") and red.notes == ()
     for ceiling in ("amber", None):
-        low = build(settings(tmp, servers, ceiling=ceiling, case_text=("cases",)), resolver(**{"engine-a": lsrv.url}),
-                    writer([]), reducers=reducers_for("orch_queue_now"))
+        low = build(
+            settings(tmp, servers, ceiling=ceiling, case_text=("cases",)),
+            resolver(**{"engine-a": lsrv.url}),
+            writer([]),
+            reducers=reducers_for("orch_queue_now"),
+        )
         assert low.tool_names == ("orch_queue_now",) and low.notes == (CASE_TOOLS_OFF,)
         assert low.ask("x").notes == (CASE_TOOLS_OFF,)

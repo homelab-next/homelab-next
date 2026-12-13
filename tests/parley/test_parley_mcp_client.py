@@ -18,7 +18,10 @@ from homelabnext.parley.mcp_client import HttpMcpClient, McpError, McpTimeout
 
 class FakeCases:
     def iris_list_cases(self, args):
-        return {"cases": [{"id": 15, "name": "Case fifteen", "state": "Open"}], "limit": args.get("limit")}
+        return {
+            "cases": [{"id": 15, "name": "Case fifteen", "state": "Open"}],
+            "limit": args.get("limit"),
+        }
 
     def iris_list_case_notes(self, args):
         return {"notes": [{"id": 1, "title": "first"}]}
@@ -82,14 +85,20 @@ def orch_server():
     srv.server_close()
 
 
-def test_the_client_lists_the_eight_case_tools_and_calls_two_with_post_only(cases_server, requests_seen):
+def test_the_client_lists_the_eight_case_tools_and_calls_two_with_post_only(
+    cases_server, requests_seen
+):
     c = HttpMcpClient(cases_server)
     tools = c.list_tools()
     assert len(tools) == 8 and {t.name for t in tools} == set(cases_mcp.tools_for())
     assert all(t.read_only for t in tools)
     a = c.call_tool("iris_list_cases", {"limit": 5}, 2.0)
     b = c.call_tool("iris_list_case_notes", {"case_id": 15}, 2.0)
-    assert json.loads(a.text)["cases"][0]["id"] == 15 and not a.is_error and a.size == len(a.text.encode())
+    assert (
+        json.loads(a.text)["cases"][0]["id"] == 15
+        and not a.is_error
+        and a.size == len(a.text.encode())
+    )
     assert json.loads(b.text)["notes"][0]["title"] == "first"
     mine = [r for r in requests_seen if r[1] == "/mcp"]
     assert {m for m, _, _ in mine} == {"POST"}
@@ -104,7 +113,11 @@ def test_the_client_lists_the_eight_case_tools_and_calls_two_with_post_only(case
 
 def test_the_client_reads_the_status_server_and_its_three_tools(orch_server, requests_seen):
     c = HttpMcpClient(orch_server)
-    assert {t.name for t in c.list_tools()} == {"orch_queue_now", "orch_running", "orch_recent_failures"}
+    assert {t.name for t in c.list_tools()} == {
+        "orch_queue_now",
+        "orch_running",
+        "orch_recent_failures",
+    }
     out = c.call_tool("orch_queue_now", {}, 2.0)
     assert json.loads(out.text)["now"]["queued"] == 3
     assert {m for m, _, h in requests_seen if "origin" in h} == set()

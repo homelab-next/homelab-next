@@ -84,7 +84,9 @@ class McpClient(Protocol):
 
     def list_tools(self) -> list[RemoteTool]: ...
 
-    def call_tool(self, name: str, arguments: Mapping[str, Any], timeout_s: float) -> ToolAnswer: ...
+    def call_tool(
+        self, name: str, arguments: Mapping[str, Any], timeout_s: float
+    ) -> ToolAnswer: ...
 
 
 class HttpMcpClient:
@@ -137,7 +139,7 @@ class HttpMcpClient:
                     raise McpTimeout("the server answered too slowly")
                 _retime(sock, left)
             return resp.status, b"".join(chunks)
-        except (TimeoutError, socket.timeout):
+        except TimeoutError:
             raise McpTimeout("the server did not answer in time") from None
         except (OSError, http.client.HTTPException):
             raise McpError("the server could not be reached") from None
@@ -160,7 +162,9 @@ class HttpMcpClient:
             raise McpError("the server's answer is not the awaited response")
         if "error" in msg:
             code = msg["error"].get("code") if isinstance(msg["error"], dict) else None
-            raise McpError(f"the server refused the call (code {code if type(code) is int else '?'})")
+            raise McpError(
+                f"the server refused the call (code {code if type(code) is int else '?'})"
+            )
         result = msg.get("result")
         if not isinstance(result, dict):
             raise McpError("the server's answer has no result")
@@ -213,11 +217,15 @@ class HttpMcpClient:
     def call_tool(self, name: str, arguments: Mapping[str, Any], timeout_s: float) -> ToolAnswer:
         if not self._ready:
             self._initialize()
-        result = self._request("tools/call", {"name": name, "arguments": dict(arguments)}, timeout_s)
+        result = self._request(
+            "tools/call", {"name": name, "arguments": dict(arguments)}, timeout_s
+        )
         parts = result.get("content")
         if not isinstance(parts, list):
             raise McpError("the tool's answer has no content")
         text = "".join(
             p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str)
         )
-        return ToolAnswer(text=text, is_error=result.get("isError") is True, size=len(text.encode()))
+        return ToolAnswer(
+            text=text, is_error=result.get("isError") is True, size=len(text.encode())
+        )

@@ -23,7 +23,7 @@ from homelabnext.parley.llm import ModelClient, ModelError, ModelTool, ModelUnav
 from homelabnext.parley.record import RecordWriter
 from homelabnext.parley.settings import Limits
 
-__all__ = ["ANSWER_CAP", "Answer", "Parley", "SYSTEM_PROMPT"]
+__all__ = ["ANSWER_CAP", "SYSTEM_PROMPT", "Answer", "Parley"]
 
 ANSWER_CAP = 2000
 SYSTEM_PROMPT = (
@@ -36,7 +36,7 @@ NOT_ANSWERING = "The model is not answering."
 UNREADABLE = "The model's answer could not be read."
 NO_ANSWER = "I have no answer."
 OUT_OF_ROUNDS = "I could not finish that within the limits."
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 _CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -111,7 +111,11 @@ class Parley:
             for i, call in enumerate(reply.tool_calls):
                 outcome = self._dispatcher.dispatch(turn, call)
                 messages.append(
-                    {"role": "tool", "tool_call_id": self._call_id(call, i), "content": outcome.text}
+                    {
+                        "role": "tool",
+                        "tool_call_id": self._call_id(call, i),
+                        "content": outcome.text,
+                    }
                 )
         return Answer(OUT_OF_ROUNDS, self._notes)
 

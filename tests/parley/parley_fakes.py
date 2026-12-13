@@ -42,7 +42,9 @@ class Serving:
         self.server.daemon_threads = True
         self.server.handle_error = lambda *_a: None  # a client that gave up is not news
         self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         self.thread.start()
 
     @property
@@ -122,7 +124,9 @@ class FakeMcp(BaseHTTPRequestHandler):
         self._send(200, {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "no"}})
 
 
-def fake_mcp(tools: dict[str, dict], answers: dict[str, Callable], read_only: set[str]) -> tuple[Serving, type[FakeMcp]]:
+def fake_mcp(
+    tools: dict[str, dict], answers: dict[str, Callable], read_only: set[str]
+) -> tuple[Serving, type[FakeMcp]]:
     cls = type("ScriptedMcp", (FakeMcp,), {
         "tools": tools, "answers": answers, "seen": [], "calls": [], "read_only": read_only,
         "stall": threading.Event(), "mode": ""})  # fmt: skip
