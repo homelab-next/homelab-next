@@ -136,7 +136,13 @@ The register criteria the gate was built for use the probes this module ships. T
 
 `hnx-lab-probe lastpost FILE MAX_AGE_S` reads the alert forwarder's record of its last post (`{time, ok, error}`): ok, and
 younger than the bound. The forwarder posts a heartbeat every few minutes while it works, so a stale record is a path that
-stopped posting. `prom ... --empty cant` makes a series that should exist, and does not, exit 100 (could not measure).
+stopped posting.
+
+`hnx-lab-probe notify-canary NOTIFY_JSON [--topic hnxconf-canary]` (LL-616) is the receiving-end check for the notify path: it publishes one
+minimum-priority synthetic message to a scratch topic and reads it back with the same publish token (ntfy lets the publisher read only the
+`hnxconf-*` scratch topics), exiting 1 when the post is refused, the service is unreachable, or the message was accepted but is not served
+back. It refuses (exit 100, nothing sent) any topic that is not `hnxconf-*` or that equals the page topic in the config, so it can never
+reach a topic the operator watches. Point it at the runner's own `notify.json`. `prom ... --empty cant` makes a series that should exist, and does not, exit 100 (could not measure).
 
 ## Hooks
 
