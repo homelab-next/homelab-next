@@ -32,7 +32,7 @@ GOOD = {
             "tools": ["orch_queue_now", "orch_running"],
         },
     },
-    "tts": {"service": "kokoro", "voice": "example"},
+    "tts": {"service": "parley-tts", "voice": "example"},
     "limits": {"max_tool_calls": 4, "tool_timeout_s": 2.5},
 }
 
@@ -61,7 +61,7 @@ def test_a_good_file_loads_and_the_key_comes_from_its_file_only(tmp_path):
         ("cases", ("iris_list_cases",), True),
         ("orchestration", ("orch_queue_now", "orch_running"), False),
     ]
-    assert (s.tts.service, s.tts.voice) == ("kokoro", "example")
+    assert (s.tts.service, s.tts.voice) == ("parley-tts", "example")
     assert (s.limits.max_tool_calls, s.limits.tool_timeout_s, s.limits.max_rounds) == (4, 2.5, 3)
     assert read_api_key(s) == KEY
     assert KEY not in str(s.llm)
@@ -159,3 +159,43 @@ def test_the_key_file_must_be_owner_only_and_one_token_and_the_message_holds_no_
     with pytest.raises(SettingsError, match="one token") as e2:
         read_api_key(s)
     assert "tokens" not in str(e2.value).replace("not one token", "")
+
+
+def test_the_speech_settings_are_checked_and_default_to_speed_one_and_300_ms(tmp_path):
+    doc = good(tmp_path)
+    doc["tts"] = {"service": "parley-tts"}
+    s = load_settings(write(tmp_path, doc))
+    assert (s.tts.speed, s.tts.pause_ms, s.tts.timeout_s) == (1.0, 300, 10.0)
+    assert s.talk.key == "Space" and s.talk.max_talk_s == 30 and s.talk.idle_close_s == 900
+    assert s.stt is None
+    ok = {"service": "parley-tts", "speed": 1.25, "pause_ms": 0, "timeout_s": 5}
+    doc["tts"] = ok
+    t = load_settings(write(tmp_path, doc)).tts
+    assert (t.speed, t.pause_ms, t.timeout_s) == (1.25, 0, 5.0)
+    for bad in (
+        {"speed": 0.4}, {"speed": 2.5}, {"speed": "fast"}, {"pause_ms": -1},
+        {"pause_ms": 2.5}, {"timeout_s": 0}, {"engine": "other"},
+    ):  # fmt: skip
+        doc["tts"] = {**ok, **bad}
+        with pytest.raises(SettingsError):
+            load_settings(write(tmp_path, doc))
+
+
+def test_the_stt_and_talk_settings_are_checked(tmp_path):
+    doc = good(tmp_path)
+    stt = {"model_dir": "/srv/models/stt", "revision": "a" * 40}
+    doc["stt"], doc["talk"] = stt, {"key": "KeyT", "max_talk_s": 10}
+    s = load_settings(write(tmp_path, doc))
+    assert s.stt.revision == "a" * 40 and s.stt.device == "cpu" and s.talk.key == "KeyT"
+    for bad in (
+        {"revision": "main"}, {"model_dir": "relative"}, {"model_dir": "/a/../b"},
+        {"device": "tpu"}, {"hub": "x"},
+    ):  # fmt: skip
+        doc["stt"] = {**stt, **bad}
+        with pytest.raises(SettingsError):
+            load_settings(write(tmp_path, doc))
+    doc["stt"] = stt
+    for bad in ({"key": "a b"}, {"key": 5}, {"max_talk_s": 0}, {"idle_close_s": 1}, {"x": 1}):
+        doc["talk"] = bad
+        with pytest.raises(SettingsError):
+            load_settings(write(tmp_path, doc))

@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from homelabnext.parley.cancel import Cancel
 from homelabnext.parley.delivery import Delivery, facts, printable, render
 from homelabnext.parley.dispatch import Dispatcher, Turn
 from homelabnext.parley.gate import ON_SCREEN, Gate, GatedSpeech
@@ -59,6 +60,7 @@ class Answer:
     text: str  # what is said (and shown): the gate's text
     notes: tuple[str, ...] = field(default_factory=tuple)
     details: str = ""  # the stored results as plain text, for the page's detail panel
+    cancelled: bool = False  # a barge-in ended the turn: nothing of it is shown or said
 
 
 def read_back(case_id: int, name: str | None) -> str:
@@ -114,14 +116,26 @@ class Parley:
     def notes(self) -> tuple[str, ...]:
         return self._notes
 
-    def ask(self, question: str) -> Answer:
-        """Answer one typed question as one session of one turn: nothing is kept after it."""
+    def ask(
+        self,
+        question: str,
+        *,
+        user: str | None = None,
+        cancel: Cancel | None = None,
+        speech: GatedSpeech | None = None,
+    ) -> Answer:
+        """Answer one question as one session of one turn: nothing is kept after it. ``user`` is
+        the sign-on name bound to the connection (the record's ``user``); a ``cancel`` that is set
+        (barge-in) stops the next model round, the next tool call and the next sentence. ``speech``
+        is this connection's gated speech, in place of the one the service was built with."""
         turn = Turn(
-            session_id=self._writer.new_id(8), user=self._user, number=1,
-            trace_id=self._writer.new_id(16),
+            session_id=self._writer.new_id(8), user=user or self._user, number=1,
+            trace_id=self._writer.new_id(16), cancel=cancel,
         )  # fmt: skip
         text, failed = self._run(turn, question)
-        return self._finish(turn, text, failed)
+        if cancel is not None and cancel.is_set():
+            return Answer("", self._notes, "", cancelled=True)
+        return self._finish(turn, text, failed, speech)
 
     def _run(self, turn: Turn, question: str) -> tuple[str, bool]:
         """The model's text for this turn, and whether it is a fixed failure sentence."""
@@ -130,7 +144,10 @@ class Parley:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": question},
         ]
+        cancel = turn.cancel
         for _ in range(self._limits.max_rounds):
+            if cancel is not None and cancel.is_set():
+                return "", False
             left = self._limits.model_turn_s - (self._clock() - started)
             if left <= 0:
                 return NOT_ANSWERING, True
@@ -138,6 +155,7 @@ class Parley:
                 reply = self._model.chat(
                     messages, self._tools,
                     first_token_s=min(self._limits.model_first_token_s, left), turn_s=left,
+                    cancel=cancel,
                 )  # fmt: skip
             except ModelUnavailable:
                 return NOT_ANSWERING, True
@@ -148,6 +166,8 @@ class Parley:
             messages.append(self._assistant(reply.content, reply.tool_calls))
             for i, call in enumerate(reply.tool_calls):
                 outcome = self._dispatcher.dispatch(turn, call)
+                if cancel is not None and cancel.is_set():
+                    return "", False
                 if turn.no_case is not None:  # no such case: the turn ends here
                     return "", False
                 messages.append(
@@ -159,14 +179,16 @@ class Parley:
                 )
         return OUT_OF_ROUNDS, True
 
-    def _finish(self, turn: Turn, text: str, failed: bool) -> Answer:
+    def _finish(
+        self, turn: Turn, text: str, failed: bool, speech: GatedSpeech | None = None
+    ) -> Answer:
         if turn.no_case is not None:
             said = (
                 f"I find no case {turn.no_case}."
                 if turn.no_case < 10**6
                 else "I find no such case."
             )
-            return self._say(said, "")
+            return self._say(said, "", turn.cancel, speech)
         gated = self._gate.answer(text)
         names = turn.cases or {}
         lead = [read_back(c, names.get(c)) for c in turn.read_back[:MAX_READ_BACK]]
@@ -183,13 +205,20 @@ class Parley:
             if not self._delivery.send(title, details, case):
                 tail.append(NOT_SENT)
         spoken = " ".join(p for p in [*lead, gated.text, *tail] if p)
-        return self._say(spoken, printable(details))
+        return self._say(spoken, printable(details), turn.cancel, speech)
 
-    def _say(self, spoken: str, details: str) -> Answer:
+    def _say(
+        self,
+        spoken: str,
+        details: str,
+        cancel: Cancel | None = None,
+        speech: GatedSpeech | None = None,
+    ) -> Answer:
         notes = self._notes
-        if self._speech is not None:
+        speech = speech or self._speech
+        if speech is not None:
             try:
-                self._speech.say(spoken)
+                speech.say(spoken, cancel)
             except Exception:  # speech down: the answer stands as text, and the page says so
                 notes += (SPEECH_DOWN,)
         return Answer(spoken, notes, details)

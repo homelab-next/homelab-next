@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from homelabnext.parley.cancel import Cancel
 from homelabnext.parley.indicators import heal, plain_text, scrub
 
 __all__ = [
@@ -107,11 +108,14 @@ class GatedSpeech:
     def __init__(self, speaker: Speaker) -> None:
         self.__speaker = speaker
 
-    def say(self, text: str) -> int:
-        """Say ``text`` one sentence at a time; the number of sentences handed to the engine."""
+    def say(self, text: str, cancel: Cancel | None = None) -> int:
+        """Say ``text`` one sentence at a time; the number of sentences handed to the engine. A
+        ``cancel`` that is set (barge-in) ends it before the next sentence."""
         said = 0
         clean, _ = scrub(text, remove=True)  # the whole text first: a token may span a full stop
         for sentence in sentences(clean):
+            if cancel is not None and cancel.is_set():
+                break
             sentence = " ".join(sentence.split())
             if sentence:
                 self.__speaker.speak(sentence)

@@ -9,7 +9,7 @@ from homelabnext._mcp_serve import serve_until_stopped
 from homelabnext.parley.dispatch import StartError
 from homelabnext.parley.llm import ModelUnavailable
 from homelabnext.parley.page import make_server
-from homelabnext.parley.service import build
+from homelabnext.parley.service import build, build_speech
 from homelabnext.parley.settings import SettingsError, load_settings
 from homelabnext.registry import RegistryError, Resolver
 from homelabnext.registry import load as load_registry
@@ -57,4 +57,6 @@ def main(argv: list[str]) -> int:
             f"broker notify.post: {parley.delivery_state()})"
         )
         return 0
-    return serve_until_stopped(make_server(settings, parley), LABEL, "/")
+    synth, transcriber = build_speech(settings, resolver)
+    server = make_server(settings, parley, synthesizer=synth, transcriber=transcriber)
+    return serve_until_stopped(server, LABEL, "/")

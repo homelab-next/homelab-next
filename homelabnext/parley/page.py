@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The loopback page: a typed question in, a plain answer out (ADR-0059 decision 3, the typed
-fallback; no audio in this step).
+fallback), and push-to-talk over one WebSocket (``/ws``, decisions 2 to 4).
 
 * It binds one loopback address (the settings refuse any other): there is no sign-on of its own
   here, the edge's is a later step's.
@@ -16,23 +16,40 @@ fallback; no audio in this step).
   answer is what was said (the speech gate's text, the case read-back first); the detail panel is
   the turn's tool results rendered by code (ADR-0059 decision 11), only when the gate said they are
   on the screen.
+* ``GET /ws`` upgrades to a WebSocket only when the sign-on identity header the edge sets
+  (:data:`homelabnext.edge_identity.IDENTITY_HEADERS`) is present and plain, and ``Origin`` is the
+  page's own origin; otherwise it is refused before anything is read. That username is the ``user``
+  of every record of the connection. Text frames carry ``talk_start``, ``talk_stop`` and ``ask``
+  (JSON) in and events out; binary frames carry 16 kHz mono 16-bit microphone audio in (only
+  heard inside a talk window, see :mod:`.talk`) and one WAV per sentence out (:mod:`.speech`).
 * An error answers a fixed phrase and never echoes the request or any server's words. One question
   runs at a time.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from homelabnext.parley.agent import Parley, plain
+from homelabnext.edge_identity import IDENTITY_HEADERS
+from homelabnext.parley.agent import Answer, Parley, plain
+from homelabnext.parley.cancel import Cancel
+from homelabnext.parley.gate import GatedSpeech
 from homelabnext.parley.settings import Settings
+from homelabnext.parley.speech import PacedSpeaker, Synthesizer
+from homelabnext.parley.stt import Transcriber
+from homelabnext.parley.talk import Conversation
+from homelabnext.parley.ws import WebSocket, WebSocketError, check_upgrade
 
 __all__ = ["MAX_BODY", "make_server"]
 
 MAX_BODY = 4096
+_USER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+IDLE_POLL_S = 1.0
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -42,6 +59,8 @@ _HTML = b"""<!DOCTYPE html>
 <link rel="stylesheet" href="/page.css"></head>
 <body><h1>PARLEY</h1>
 <p id="notes"></p>
+<p><button id="talk" type="button" disabled>Hold to talk</button>
+<span id="talkstate" role="status"></span></p>
 <form id="ask"><label for="q">Ask about the lab (read only)</label>
 <input id="q" type="text" autocomplete="off" maxlength="1000">
 <button id="go" type="submit">Ask</button></form>
@@ -49,7 +68,7 @@ _HTML = b"""<!DOCTYPE html>
 <pre id="answer"></pre>
 <h2 id="dh" hidden>Details</h2>
 <pre id="details"></pre>
-<script src="/page.js"></script></body></html>
+<script src="/page.js"></script><script src="/talk.js"></script></body></html>
 """
 _JS = b"""'use strict';
 var form = document.getElementById('ask'), box = document.getElementById('q');
@@ -73,16 +92,131 @@ form.addEventListener('submit', function (ev) {
     .catch(function () { show(status, 'The page could not be reached.'); });
 });
 """
+_TALK_JS = b"""'use strict';
+(function () {
+var talkBtn = document.getElementById('talk'), talkState = document.getElementById('talkstate');
+var out = document.getElementById('answer'), notes = document.getElementById('notes');
+var details = document.getElementById('details'), dh = document.getElementById('dh');
+var box = document.getElementById('q');
+var cfg = {key: 'Space'}, sock = null, mic = null, talking = false, listening = false;
+var player = null, playAt = 0, playing = [];
+function say(el, text) { el.textContent = String(text); }
+function send(obj) { if (sock && sock.readyState === 1) { sock.send(JSON.stringify(obj)); } }
+function stopPlaying() {
+  playing.forEach(function (n) { try { n.stop(); } catch (e) { /* already ended */ } });
+  playing = []; playAt = 0;
+}
+function play(buf) {
+  player = player || new AudioContext();
+  player.decodeAudioData(buf).then(function (audio) {
+    var node = player.createBufferSource();
+    node.buffer = audio; node.connect(player.destination);
+    playAt = Math.max(playAt, player.currentTime);
+    node.start(playAt); playAt += audio.duration; playing.push(node);
+  });
+}
+function setTrack(on) {
+  if (mic) { mic.stream.getAudioTracks().forEach(function (t) { t.enabled = on; }); }
+}
+function micStart() {
+  if (mic) { return Promise.resolve(); }
+  return navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}}).then(function (stream) {
+    var ctx = new AudioContext({sampleRate: 16000});
+    var src = ctx.createMediaStreamSource(stream);
+    var proc = ctx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = function (ev) {
+      if (!listening || !sock || sock.readyState !== 1) { return; }
+      var f = ev.inputBuffer.getChannelData(0), pcm = new Int16Array(f.length);
+      for (var i = 0; i < f.length; i++) { pcm[i] = Math.max(-1, Math.min(1, f[i])) * 32767; }
+      sock.send(pcm.buffer);
+    };
+    src.connect(proc); proc.connect(ctx.destination);
+    mic = {stream: stream, ctx: ctx};
+    setTrack(false);
+  });
+}
+function pressStart() {
+  if (talking || !sock) { return; }
+  talking = true;
+  micStart().then(function () {
+    if (!talking) { return; }
+    setTrack(true); listening = true; send({type: 'talk_start'});
+  }).catch(function () { talking = false; say(talkState, 'The microphone is not available.'); });
+}
+function pressEnd() {
+  if (!talking) { return; }
+  talking = false; listening = false; setTrack(false); send({type: 'talk_stop'});
+}
+function onEvent(d) {
+  if (d.type === 'hello') { cfg = d; talkBtn.disabled = false;
+    say(talkState, 'Hold the button or the ' + d.key + ' key.'); }
+  else if (d.type === 'window_open') { say(talkState, 'Listening...'); }
+  else if (d.type === 'window_closed') {
+    if (d.message) { say(talkState, d.message); }
+    if (d.reason === 'max_talk_s') { talking = false; listening = false; setTrack(false); } }
+  else if (d.type === 'transcript') { say(out, 'You: ' + d.text); say(talkState, 'Thinking...'); }
+  else if (d.type === 'answer') { say(out, d.text); say(notes, (d.notes || []).join(' '));
+    say(details, d.details || ''); dh.hidden = !d.details; say(talkState, ''); }
+  else if (d.type === 'stop_audio' || d.type === 'interrupted') { stopPlaying(); }
+  else if (d.message) { say(talkState, d.message); }
+}
+function connect() {
+  var scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  sock = new WebSocket(scheme + location.host + '/ws');
+  sock.binaryType = 'arraybuffer';
+  sock.onmessage = function (ev) {
+    if (typeof ev.data === 'string') { onEvent(JSON.parse(ev.data)); } else { play(ev.data); }
+  };
+  sock.onclose = function () { talkBtn.disabled = true; sock = null;
+    say(talkState, 'The connection is closed. Reload the page.'); };
+}
+talkBtn.addEventListener('mousedown', pressStart);
+talkBtn.addEventListener('mouseup', pressEnd);
+talkBtn.addEventListener('mouseleave', pressEnd);
+talkBtn.addEventListener('touchstart', function (ev) { ev.preventDefault(); pressStart(); });
+talkBtn.addEventListener('touchend', function (ev) { ev.preventDefault(); pressEnd(); });
+document.addEventListener('keydown', function (ev) {
+  if (ev.code === cfg.key && !ev.repeat && ev.target !== box) { ev.preventDefault(); pressStart(); }
+});
+document.addEventListener('keyup', function (ev) {
+  if (ev.code === cfg.key && ev.target !== box) { ev.preventDefault(); pressEnd(); }
+});
+connect();
+})();
+"""
 _CSS = b"body{font-family:sans-serif;max-width:40em;margin:2em auto;padding:0 1em}#q{width:70%}pre{white-space:pre-wrap}"
 _ASSETS = {
     "/": (_HTML, "text/html; charset=utf-8"),
     "/page.js": (_JS, "text/javascript; charset=utf-8"),
+    "/talk.js": (_TALK_JS, "text/javascript; charset=utf-8"),
     "/page.css": (_CSS, "text/css; charset=utf-8"),
 }
 
 
-def make_server(settings: Settings, parley: Parley) -> ThreadingHTTPServer:
-    """The page's listener (not started). ``listen_port`` 0 picks a free port (a test)."""
+class _WsSink:
+    """The page's socket as the speaker's sink: one WAV per sentence, and "stop"."""
+
+    def __init__(self, ws: WebSocket) -> None:
+        self._ws = ws
+
+    def play(self, wav: bytes) -> None:
+        self._ws.send_binary(wav)
+
+    def stop(self) -> None:
+        with contextlib.suppress(WebSocketError):
+            self._ws.send_text(json.dumps({"type": "stop_audio"}))
+
+
+def make_server(
+    settings: Settings,
+    parley: Parley,
+    *,
+    synthesizer: Synthesizer | None = None,
+    transcriber: Transcriber | None = None,
+) -> ThreadingHTTPServer:
+    """The page's listener (not started). ``listen_port`` 0 picks a free port (a test).
+    ``synthesizer`` is the speech service (none: answers are text only); ``transcriber`` the
+    speech-to-text engine (none: a talk window is "not understood")."""
     lock = threading.Lock()
     limit = settings.limits.question_chars
     holder: dict[str, Any] = {}
@@ -116,9 +250,88 @@ def make_server(settings: Settings, parley: Parley) -> ThreadingHTTPServer:
         def _refuse(self, status: int, error: str) -> None:
             self._send(status, json.dumps({"error": error}).encode())
 
-        def do_GET(self) -> None:
-            if not self._own_host():
+        def _socket(self, host: str) -> None:
+            """``GET /ws``: the checks, then the 101 answer and the connection's own loop."""
+            user = self.headers.get(IDENTITY_HEADERS.username, "")
+            if self.headers.get("Origin") != f"http://{host}":
                 return self._refuse(403, "refused")
+            if not _USER.fullmatch(user):
+                return self._refuse(401, "sign in")
+            accept = check_upgrade(self.headers)  # type: ignore[arg-type]
+            if accept is None:
+                return self._refuse(400, "not a WebSocket upgrade")
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            self.end_headers()
+            self.wfile.flush()
+            self.close_connection = True
+            self._talk(WebSocket(self.connection), user)
+
+        def _talk(self, ws: WebSocket, user: str) -> None:
+            speaker = speech = None
+            if synthesizer is not None:
+                tts = settings.tts
+                speaker = PacedSpeaker(
+                    synthesizer, _WsSink(ws), speed=tts.speed, pause_s=tts.pause_ms / 1000
+                )
+                speech = GatedSpeech(speaker)
+
+            def emit(event: dict[str, Any]) -> None:
+                with contextlib.suppress(WebSocketError):
+                    ws.send_text(json.dumps(event))
+
+            def ask(text: str, cancel: Cancel) -> Answer:
+                with lock:
+                    return parley.ask(text, user=user, cancel=cancel, speech=speech)
+
+            stt_s = settings.stt.timeout_s if settings.stt else 5.0
+            conv = Conversation(ask, transcriber, emit, speaker, settings.talk, stt_timeout_s=stt_s)
+            hello = {
+                "type": "hello", "user": user, "key": settings.talk.key,
+                "max_talk_s": settings.talk.max_talk_s,
+                "speech": synthesizer is not None, "listening": transcriber is not None,
+            }  # fmt: skip
+            emit(hello)
+            try:
+                while not conv.closed:
+                    if not ws.readable(IDLE_POLL_S):
+                        if not conv.poll():
+                            break
+                        continue
+                    _kind, payload = ws.receive()
+                    if isinstance(payload, bytes):
+                        conv.audio(payload)
+                    else:
+                        self._command(conv, payload)
+            except (WebSocketError, ValueError):
+                pass
+            finally:
+                conv.close()
+                ws.close()
+
+        @staticmethod
+        def _command(conv: Conversation, text: str) -> None:
+            doc = json.loads(text)
+            kind = doc.get("type") if isinstance(doc, dict) else None
+            if kind == "talk_start":
+                conv.talk_start()
+            elif kind == "talk_stop":
+                conv.talk_stop()
+            elif kind == "ask" and isinstance(doc.get("question"), str):
+                question = plain(doc["question"], limit + 1)
+                if 0 < len(question) <= limit:
+                    conv.typed(question)
+            else:
+                raise ValueError("unknown command")
+
+        def do_GET(self) -> None:
+            host = self._own_host()
+            if not host:
+                return self._refuse(403, "refused")
+            if self.path == "/ws":
+                return self._socket(host)
             asset = _ASSETS.get(self.path)
             if asset is None:
                 return self._refuse(404, "not found")
