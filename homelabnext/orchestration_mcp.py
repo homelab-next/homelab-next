@@ -97,9 +97,7 @@ _WORD_CAP = 80
 _MAX_KEYS = 50  # distinct agents (or failure classes) listed before the rest fold into "(other)"
 _COUNT_MAX = 10**9
 _FRACTION = re.compile(r"(\.\d{1,9})")
-_RFC3339 = re.compile(
-    r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})"
-)
+_RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})")
 
 INSTRUCTIONS = (
     "Read-only view of the agent job queue: orch_queue_now (what is waiting or running right now), "
@@ -153,7 +151,9 @@ def load_settings(path: str | Path) -> Settings:
     known = ("url", "token_file", "ca_file", "server_name", "listen_host", "listen_port", "path")
     if unknown := sorted(set(doc) - {*known, *_LIMITS}):
         raise SettingsError(f"{path}: unknown setting(s) {unknown}")
-    if missing := [k for k in ("url", "token_file", "listen_host", "listen_port") if not doc.get(k)]:
+    if missing := [
+        k for k in ("url", "token_file", "listen_host", "listen_port") if not doc.get(k)
+    ]:
         raise SettingsError(f"{path}: {missing[0]} is required")
     check_listener(path, doc, SettingsError)
     parts = _check_url(path, doc["url"])
@@ -247,7 +247,7 @@ def _word(value: Any) -> str | None:
     """Untrusted text as a short word: printable characters only, capped."""
     if not isinstance(value, str) or not value:
         return None
-    clean = "".join(c for c in value if c.isprintable() and not c.isspace() or c == " ").strip()
+    clean = "".join(c for c in value if (c.isprintable() and not c.isspace()) or c == " ").strip()
     if not clean:
         return None
     return clean if len(clean) <= _WORD_CAP else clean[:_WORD_CAP] + "..."
@@ -377,8 +377,11 @@ class OrchestrationStore:
         for e in active_raw[:1000]:
             if isinstance(e, Mapping) and e.get("state") in NOW_STATES:
                 active.append(
-                    {"agent": _word(e.get("agent_key")) or "unknown", "state": e["state"],
-                     "count": _count(e.get("count"))}  # fmt: skip
+                    {
+                        "agent": _word(e.get("agent_key")) or "unknown",
+                        "state": e["state"],
+                        "count": _count(e.get("count")),
+                    }
                 )
         age = doc.get("oldest_queued_age_seconds")
         oldest = (
@@ -416,7 +419,8 @@ class OrchestrationStore:
                     "started": _iso(t),
                     "age_seconds": max(0, int((now - t).total_seconds())) if t else None,
                     "backend": _word(r.get("local_backend_used")),
-                    "attempts": attempts if type(attempts) is int and 0 <= attempts < 10**6
+                    "attempts": attempts
+                    if type(attempts) is int and 0 <= attempts < 10**6
                     else None,
                 }
             )
@@ -459,11 +463,15 @@ class OrchestrationStore:
             "by_agent": _folded(by_agent),
             "by_failure_class": _folded(by_class),
             "failures": [
-                {"agent": _word(r.get("agent_key")) or "unknown", "state": state,
-                 "finished": _iso(t), "failure_class": _word(r.get("failure_class")) or "unknown",
-                 "attempts": attempts(r)}
+                {
+                    "agent": _word(r.get("agent_key")) or "unknown",
+                    "state": state,
+                    "finished": _iso(t),
+                    "failure_class": _word(r.get("failure_class")) or "unknown",
+                    "attempts": attempts(r),
+                }
                 for t, state, r in kept[:limit]
-            ],  # fmt: skip
+            ],
             "truncated": truncated,
         }
 
@@ -485,9 +493,7 @@ def handle_message(store: OrchestrationStore, msg: Any) -> dict[str, Any] | None
     )
 
 
-def make_server(
-    settings: Settings, store: OrchestrationStore | None = None
-) -> ThreadingHTTPServer:
+def make_server(settings: Settings, store: OrchestrationStore | None = None) -> ThreadingHTTPServer:
     store = store or OrchestrationStore(settings)
     return make_http_server(
         settings.listen_host,
@@ -523,9 +529,7 @@ def check(settings: Settings, store: OrchestrationStore | None = None) -> int:
 
 def serve(settings: Settings, store: OrchestrationStore) -> int:
     """Answer on the settings' listener until stopped."""
-    return serve_until_stopped(
-        make_server(settings, store), "hnx orchestration mcp", settings.path
-    )
+    return serve_until_stopped(make_server(settings, store), "hnx orchestration mcp", settings.path)
 
 
 def main(argv: list[str]) -> int:

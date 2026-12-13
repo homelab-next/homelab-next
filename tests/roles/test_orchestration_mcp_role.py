@@ -61,9 +61,7 @@ def converge(tmp_path: Path, **kw):
         (tmp_path / d).mkdir(parents=True, exist_ok=True)
         (tmp_path / d).chmod(mode)
     v = role_vars(tmp_path, **kw)
-    out = [
-        run_role(tmp_path, ROLE, hook, v, env=ENV) for hook in ("credentials", "config", "http")
-    ]
+    out = [run_role(tmp_path, ROLE, hook, v, env=ENV) for hook in ("credentials", "config", "http")]
     return v, out
 
 
@@ -115,7 +113,7 @@ def test_validate_refuses_what_cannot_be_honoured(tmp_path, over):
 
 
 def test_converge_writes_the_token_0600_and_settings_the_server_loads(tmp_path):
-    v, results = converge(tmp_path)
+    _v, results = converge(tmp_path)
     for r in results:
         assert r.returncode == 0, r.stdout + r.stderr
         assert TOKEN not in r.stdout + r.stderr  # no_log: a value never reaches the output

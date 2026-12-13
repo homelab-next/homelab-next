@@ -232,7 +232,9 @@ def test_running_merges_both_states_longest_first_with_age_and_backend(tmp_path,
     assert out["running"][0]["backend"] == "backend-b" and out["running"][0]["attempts"] == 2
     assert out["running"][2]["started"] == "2027-03-01T11:55:00Z"
     assert sorted((q["state"][0], q["limit"][0]) for _, _, q, _ in Fake.seen) == [
-        ("awaiting_inference", "21"), ("running", "21")]
+        ("awaiting_inference", "21"),
+        ("running", "21"),
+    ]
     assert {p for _, p, _, _ in Fake.seen} == {"/jobs"}
 
 
