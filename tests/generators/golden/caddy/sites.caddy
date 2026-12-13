@@ -73,7 +73,7 @@ login.lab.example {
 	}
 	@hnx_root path /
 	handle @hnx_root {
-		redir /realms/northwind/account/ 302
+		redir * /realms/northwind/account/ 302
 	}
 	handle {
 		respond 404
