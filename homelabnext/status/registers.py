@@ -90,6 +90,9 @@ NEW_DAYS = 7  # "new" on the Lessons page: dated within this many days
 MAX_SCOPES = 8
 MAX_GLOBS = 200
 KANBAN_PAGE_SIZE = 40
+#: runbooks per page: each carries its checklist and up to 30 lessons, 18 kB a row, so 20 keep
+#: a page under 400 kB on the real register
+RUNBOOK_PAGE_SIZE = 20
 #: cards drawn per board column; the rest are one link away (``?status=<column>``)
 KANBAN_COLUMN_CAP = 30
 #: a card or a project with no closed step this old is "watch" (class ``age-1``) ...
@@ -1032,19 +1035,47 @@ class RegistersSite:
     def _runbooks(self, route: str, params: Mapping[str, str]) -> str:
         loaded = self._load(route)
         kinds = Counter(_t(r.d.get("kind")) or "?" for r in loaded.rows)
+        step_n: Counter[str] = Counter()
+        for r in loaded.rows:
+            step_n[_t(r.d.get("kind")) or "?"] += len(_steps_of_runbook(r.d))
         systems = Counter(s for r in loaded.rows for s in _systems(r.d))
         rows = _filter(loaded.rows, params, status_of=lambda d: _t(d.get("kind")))
         rows = [r for r in rows if _has_system(r.d, params.get("system"))]
-        page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
+        page_rows, page, pages = _paginate(rows, params, RUNBOOK_PAGE_SIZE)
         opened = "id" in params
         lessons = self._lessons_by_system() if page_rows else {}
+        tiles = [
+            _stat(
+                f"{kind} runbooks",
+                n,
+                "unknown",
+                f"{step_n[kind]} checklist steps, each with its own verify",
+                _href(route, {}, status=kind),
+            )
+            for kind, n in kinds.most_common()
+        ]
         out = [
-            '<p class="muted">The status filter here is the runbook kind.</p>',
+            _answer(
+                [
+                    (
+                        "Register",
+                        f"{len(loaded.rows)} runbooks: "
+                        + ", ".join(f"{n} {_e(k)}" for k, n in kinds.most_common())
+                        + ".",
+                    ),
+                    (
+                        "Use",
+                        "open the runbook of a system before touching it; each step carries "
+                        "its own verify.",
+                    ),
+                ]
+            ),
+            _stats(tiles),
             _search(route, params, "Search runbooks"),
             _chips(route, params, "status", kinds),
             _chips(route, params, "system", systems),
             _filter_note(route, params),
-            _pager(route, params, page, pages, len(rows), PAGE_SIZE),
+            _pager(route, params, page, pages, len(rows), RUNBOOK_PAGE_SIZE),
         ]
         out += [_runbook(r.d, opened, lessons) for r in page_rows]
         if not page_rows:
@@ -1084,6 +1115,9 @@ class RegistersSite:
         pillars = Counter(_t(r.d.get("pillar")) or "?" for r in loaded.rows)
         live = [m for m, _ in merged if m["status"] != "deferred"]
         broken = [m for m in live if m["status"] != "pass"]
+        names = {_t(p.get("id")): _t(p.get("name"), 120) for p in loaded.extra["pillars"]}
+        order = [*names, *(p for p in pillars if p not in names)]
+        by_pillar = {p: [m for m, _ in merged if (_t(m.get("pillar")) or "?") == p] for p in order}
         out = []
         if problem:
             out.append(
@@ -1091,25 +1125,55 @@ class RegistersSite:
                 f"{_e(problem)}: auto criteria show as untested.</div>"
             )
         if live and not broken:
-            out.append('<p><b class="s ok">ALL INVARIANTS HOLD</b></p>')
+            now = '<b class="s ok">ALL INVARIANTS HOLD</b>'
         else:
-            out.append(
-                f'<p><b class="s fail">{len(broken)} INVARIANT(S) NOT HOLDING</b> '
-                f"of {len(live)} live criteria</p>"
+            now = (
+                f'<b class="s fail">{len(broken)} INVARIANT(S) NOT HOLDING</b> '
+                f"of {len(live)} live criteria"
             )
+        worst = max(
+            ((sum(1 for m in ms if m["status"] not in ("pass", "deferred")), p)
+             for p, ms in by_pillar.items()),
+            default=(0, ""),
+            key=lambda t: t[0],
+        )  # fmt: skip
         counts = ", ".join(f"{tally.get(s, 0)} {s}" for s in INVARIANT_STATUSES)
-        out.append(
-            f'<p class="muted">{len(merged)} criteria: {_e(counts)}'
-            f"{' &middot; auto checks last run ' + _e(last_run) if last_run else ''}</p>"
-        )
+        lines = [
+            ("Now", f"{now}."),
+            ("Criteria", f"{len(merged)} criteria: {_e(counts)}."),
+            (
+                "Checked",
+                f"auto checks last run {_e(last_run)}." if last_run else "no auto check result.",
+            ),
+        ]
+        if worst[0]:
+            wp = worst[1]
+            lines.append(
+                (
+                    "Worst pillar",
+                    f'<a href="{_e(_href(route, {}, pillar=wp))}">{_e(wp)} '
+                    f"{_e(names.get(wp, ''))}</a>: {worst[0]} not holding.",
+                )
+            )
+        out.append(_answer(lines))
+        out.append(_pillar_grid(order, names, by_pillar, route, params.get("id", "")))
         if loaded.extra.get("definition"):
             out.append(f'<div class="pane">{_paras(loaded.extra["definition"])}</div>')
+        if "id" in params:
+            hit = [m for m, _ in merged if _t(m.get("id")) == params["id"]]
+            out.append(
+                _drill(hit[0], names) if hit else '<p class="muted">no criterion matches</p>'
+            )
+            out.append(f'<p><a href="{_e(route)}">all criteria</a></p>')
+            return "".join(out)
         rows = [
             (m, r)
             for m, r in merged
             if _match(r, params, status=m["status"])
             and ("pillar" not in params or _t(r.d.get("pillar")) == params["pillar"])
         ]
+        rank = {s: i for i, s in enumerate(("fail", "error", "untested", "pass", "deferred"))}
+        rows.sort(key=lambda t: rank[t[0]["status"]])
         page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
         out += [
             _search(route, params, "Search criteria"),
@@ -1118,8 +1182,7 @@ class RegistersSite:
             _filter_note(route, params),
             _pager(route, params, page, pages, len(rows), PAGE_SIZE),
         ]
-        names = {_t(p.get("id")): _t(p.get("name"), 120) for p in loaded.extra["pillars"]}
-        out += [_criterion(m, names, "id" in params) for m, _ in page_rows]
+        out += [_criterion(m, names) for m, _ in page_rows]
         if not page_rows:
             out.append('<p class="muted">no criterion matches</p>')
         return "".join(out)
@@ -1413,22 +1476,48 @@ def _lesson(
     )
 
 
+#: runbook kind -> badge class; any other kind is the neutral badge, never a class from data
+_KIND_CLASS = {
+    "flow": "bd kind-prop", "host": "bd kind-done", "app": "bd kind-act", "skill": "bd kind-sup"
+}  # fmt: skip
+
+
+def _steps_of_runbook(d: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [s for s in _list(d.get("checklist")) if isinstance(s, Mapping)]
+
+
+def _applied_lessons(
+    d: Mapping[str, Any], lessons: Mapping[str, list[tuple[str, str, str, bool]]]
+) -> dict[str, tuple[str, str, bool]]:
+    """``{lesson id: (title, status, dimmed)}`` for every lesson that shares a system with the
+    runbook."""
+    applied: dict[str, tuple[str, str, bool]] = {}
+    for s in _systems(d):
+        for lid, title, status, dim in lessons.get(_norm(s), []):
+            applied[lid] = (title, status, dim)
+    return applied
+
+
 def _runbook(
     d: Mapping[str, Any], opened: bool, lessons: Mapping[str, list[tuple[str, str, str, bool]]]
 ) -> str:
     rid, kind = _t(d.get("id"), 40), _t(d.get("kind"), 20)
+    applied = _applied_lessons(d, lessons)
+    n_open = sum(1 for _, st, _ in applied.values() if st == "open")
+    kind_cls = _KIND_CLASS.get(kind, "bd sev-none")
     head = (
-        f"<summary><code>{_e(rid)}</code> {_badge(kind or '?', 'unknown')} "
-        f'{_e(_t(d.get("name"), 300))} <span class="muted">{_e(", ".join(_systems(d)))}'
-        "</span></summary>"
+        f"<summary><code>{_e(rid)}</code> "
+        f'<span class="{kind_cls}">{_e(kind or "?")}</span> '
+        f'{_e(_t(d.get("name"), 300))} <span class="muted">'
+        f"{len(_steps_of_runbook(d))} steps &middot; {len(applied)} lessons apply "
+        f"({n_open} open) &middot; {_e(', '.join(_systems(d)))}</span></summary>"
     )
     steps = []
-    for s in _list(d.get("checklist")):
-        if isinstance(s, Mapping):
-            steps.append(
-                f'{_inline(s.get("step"))}<br><span class="muted">verify: '
-                f"{_inline(s.get('verify'))}</span>"
-            )
+    for s in _steps_of_runbook(d):
+        steps.append(
+            f'{_inline(s.get("step"))}<br><span class="muted">verify: '
+            f"{_inline(s.get('verify'))}</span>"
+        )
     parts = [
         _field("What this is", _paras(d.get("summary"))),
         _field("When to use it", _paras(d.get("when_to_use"))),
@@ -1449,10 +1538,12 @@ def _runbook(
         )
     if d.get("dataflow"):
         parts.append(_field("Dataflow", _paras(d["dataflow"])))
+    if _list(d.get("gotchas")):
+        parts.append(_field("Gotchas", _ul(_list(d["gotchas"]))))
     parts.append(
         _field(
             "Checklist: every step has its own verify",
-            "<ol>" + "".join(f"<li>{s}</li>" for s in steps) + "</ol>"
+            '<ol class="rsteps">' + "".join(f"<li>{s}</li>" for s in steps) + "</ol>"
             if steps
             else '<p class="muted">no checklist</p>',
         )
@@ -1481,10 +1572,6 @@ def _runbook(
         parts.append(
             _field("Aids", _ul(flat, lambda kv: f"{_e(kv[0])}: <code>{_e(_t(kv[1], 300))}</code>"))
         )
-    applied: dict[str, tuple[str, str, bool]] = {}
-    for s in _systems(d):
-        for lid, title, status, dim in lessons.get(_norm(s), []):
-            applied[lid] = (title, status, dim)
     if applied:
         shown = sorted(applied.items(), key=lambda kv: (kv[1][2], kv[0]))[:30]  # dimmed last
         more = len(applied) - len(shown)
@@ -1516,24 +1603,139 @@ def _merge(d: Mapping[str, Any], results: Mapping[str, Any]) -> dict[str, Any]:
         )
         out["evidence_text"] = _t(r.get("evidence"))
         out["checked_at"] = _t(r.get("checked_at"), 40)
+        out["last_seen"] = _t(r.get("last_seen"), 40)
     else:
         out["status"] = _t(d.get("status")) or "untested"
         out["evidence_text"] = _t(d.get("evidence_note"))
         out["checked_at"] = _t(d.get("last_checked"), 40)
+        out["last_seen"] = ""
     if out["status"] not in INVARIANT_STATUSES:
         out["status"] = "error"
     return out
 
 
-def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str], opened: bool) -> str:
+def _pillar_state(ms: Sequence[Mapping[str, Any]]) -> str:
+    """``fail`` if any live criterion fails, ``warn`` if any is errored or untested, ``ok`` if
+    all hold, ``unknown`` when none is live.  Deferred criteria do not count."""
+    live = [m["status"] for m in ms if m["status"] != "deferred"]
+    if not live:
+        return "unknown"
+    if "fail" in live:
+        return "fail"
+    return "warn" if any(x in ("error", "untested") for x in live) else "ok"
+
+
+def _short_id(cid: str, pillar: str) -> str:
+    prefix = f"{pillar}-"
+    return (cid[len(prefix) :] if pillar and cid.startswith(prefix) else cid)[:8]
+
+
+def _pillar_grid(
+    order: Sequence[str],
+    names: Mapping[str, str],
+    by_pillar: Mapping[str, Sequence[Mapping[str, Any]]],
+    route: str,
+    selected: str,
+) -> str:
+    """One row per pillar, one cell per criterion (status by colour, glyph and fill), each cell
+    a link to the criterion's drill-down."""
+    rows = []
+    for p in order:
+        ms = by_pillar.get(p, [])
+        live = [m for m in ms if m["status"] != "deferred"]
+        held = sum(1 for m in live if m["status"] == "pass")
+        cells = []
+        for m in ms:
+            cid = _t(m.get("id"), 40)
+            on = " on" if cid == selected else ""
+            tip = f"{cid}: {_t(m.get('statement'), 200)}"
+            href = _href(route, {}, id=cid) + "#" + urllib.parse.quote(cid)
+            cells.append(
+                f'<a class="cell {m["status"]}{on}" href="{_e(href)}" title="{_e(tip)}">'
+                f"{_e(_short_id(cid, p))}</a>"
+            )
+        rows.append(
+            f'<div class="prow {_pillar_state(ms)}"><div>'
+            f'<a href="{_e(_href(route, {}, pillar=p))}"><b>{_e(p)}</b> '
+            f"{_e(names.get(p, ''))}</a><br>"
+            f'<span class="muted">{held}/{len(live)} hold</span></div>'
+            f'<div class="cells">{"".join(cells)}</div></div>'
+        )
+    return f'<div class="pgrid">{"".join(rows)}</div>'
+
+
+def _evidence_line(m: Mapping[str, Any]) -> str:
+    """The first non-empty line of the evidence, 120 characters at most."""
+    lines = _t(m.get("evidence_text"), 4000).strip().splitlines()
+    return lines[0][:120] if lines else ""
+
+
+def _remediation_part(m: Mapping[str, Any]) -> list[str]:
+    if m.get("remediation"):
+        return [_field("What to do", _paras(m["remediation"]))]
+    if m["status"] in ("fail", "error"):
+        return [
+            '<p><b class="s fail">No remediation recorded</b> this criterion is red and does '
+            "not say what to do about it.</p>"
+        ]
+    return []
+
+
+def _check_and_remedy(m: Mapping[str, Any]) -> list[str]:
+    """The check script, what to do about a red, and the note: the end of every criterion."""
+    parts = []
+    if m.get("check"):
+        parts.append(_field("Check", f"<pre>{_e(_t(m['check'], 4000))}</pre>"))
+    parts += _remediation_part(m)
+    if m.get("note"):
+        parts.append(_field("Note", _paras(m["note"])))
+    return parts
+
+
+def _drill(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
+    """One criterion, fully open: statement, why it matters, observable, expected, the last
+    result with its evidence, the check, and what to do."""
     cid, status = _t(m.get("id"), 40), m["status"]
     pillar = _t(m.get("pillar"), 20)
+    parts = [
+        f"<h3><code>{_e(cid)}</code> {_badge(status.upper(), status)} "
+        f'<span class="muted">{_e(pillar)} {_e(pillars.get(pillar, ""))} &middot; '
+        f"{_e(_t(m.get('evidence'), 20))}{' &middot; slow' if m.get('slow') else ''}</span></h3>",
+        _field("Statement", _inline(m.get("statement")).join(("<p>", "</p>"))),
+    ]
+    if m.get("why_it_matters"):
+        parts.append(_field("Why it matters", _paras(m["why_it_matters"])))
+    parts += [
+        _field("Observable", _paras(m.get("observable"))),
+        _field("Expected", _paras(m.get("expected"))),
+    ]
+    when = f"checked {_e(m['checked_at'] or 'never')}"
+    if m.get("last_seen"):
+        when += f" &middot; last seen {_e(m['last_seen'])}"
+    result = f"<p>{_badge(status.upper(), status)} {when}</p>"
+    if m.get("evidence_text"):
+        result += f"<pre>{_e(_t(m['evidence_text'], 4000))}</pre>"
+    parts.append(_field("Last result", result))
+    parts += _check_and_remedy(m)
+    return f'<div class="pane" id="{_e(cid)}">{"".join(parts)}</div>'
+
+
+def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
+    """A list row, collapsed: a red one carries the first line of its evidence (and says when
+    it has no remediation) so that the list reads without opening anything."""
+    cid, status = _t(m.get("id"), 40), m["status"]
+    pillar = _t(m.get("pillar"), 20)
+    line = _evidence_line(m) if status != "pass" else ""
+    flag = ""
+    if status in ("fail", "error") and not m.get("remediation"):
+        flag = ' <span class="bd sev-none">no remediation</span>'
     head = (
         f"<summary><code>{_e(cid)}</code> {_badge(status.upper(), status)} "
         f'{_inline(m.get("statement"))} <span class="muted">{_e(pillar)} '
         f"{_e(pillars.get(pillar, ''))} &middot; {_e(_t(m.get('evidence'), 20))}"
         f"{' &middot; slow' if m.get('slow') else ''} &middot; "
-        f"{_e(m['checked_at'][:10])}</span></summary>"
+        f"{_e(m['checked_at'][:10])}</span>{flag}"
+        f"{' <code>' + _e(line) + '</code>' if line else ''}</summary>"
     )
     parts = [
         _field("Observable", _paras(m.get("observable"))),
@@ -1541,20 +1743,7 @@ def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str], opened: bool) -
     ]
     if m.get("evidence_text"):
         parts.append(_field("Evidence", f"<pre>{_e(_t(m['evidence_text'], 4000))}</pre>"))
-    if m.get("check"):
-        parts.append(_field("Check", f"<pre>{_e(_t(m['check'], 4000))}</pre>"))
-    if m.get("remediation"):
-        parts.append(_field("What to do", _paras(m["remediation"])))
-    elif status in ("fail", "error"):
-        parts.append(
-            '<p><b class="s fail">No remediation recorded</b> this criterion is red and does '
-            "not say what to do about it.</p>"
-        )
-    if m.get("note"):
-        parts.append(_field("Note", _paras(m["note"])))
-    # a red or errored criterion is open by default: it is what the page is for
-    is_open = opened or status in ("fail", "error")
-    return (
-        f'<div class="pane" id="{_e(cid)}"><details{" open" if is_open else ""}>{head}'
-        f"{''.join(parts)}</details></div>"
-    )
+    parts += _check_and_remedy(m)
+    href = _e(_href("/invariants", {}, id=cid))
+    parts.append(f'<p><a href="{href}">open this criterion</a></p>')
+    return f'<div class="pane" id="{_e(cid)}"><details>{head}{"".join(parts)}</details></div>'

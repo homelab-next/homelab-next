@@ -177,13 +177,27 @@ font-size:.75rem;color:var(--mute)}.kc progress{display:block;width:100%;height:
 .kid{font-family:ui-monospace,monospace;font-size:.72rem;color:var(--ok);border:1px solid var(--line);border-radius:.25rem;
 padding:0 .35rem;margin-right:.3rem;text-decoration:none}
 .steps{list-style:none;padding:0;margin:.3rem 0 0;font-size:.82rem}.steps .d{color:var(--mute)}
+.pgrid{display:grid;gap:.4rem;margin:0 0 .9rem}
+.prow{display:grid;grid-template-columns:minmax(10rem,16rem) minmax(0,1fr);gap:.6rem;align-items:start;background:var(--panel);
+border:1px solid var(--line);border-left:.35rem solid var(--unknown);border-radius:.4rem;padding:.4rem .6rem;color:inherit}
+.prow.ok{border-left-color:var(--ok)}.prow.warn{border-left-color:var(--warn)}.prow.fail{border-left-color:var(--fail)}
+.prow>div:first-child a{color:inherit;text-decoration:none}
+.cells{display:flex;flex-wrap:wrap;gap:.25rem}
+.cell{min-width:2.6rem;text-align:center;font:600 .72rem ui-monospace,monospace;padding:.1rem .25rem;border:1px solid currentColor;
+border-radius:.25rem;text-decoration:none}
+.cell.pass{color:var(--ok)}.cell.fail{color:var(--bg);background:var(--fail);border-color:var(--fail)}
+.cell.error{color:var(--warn)}.cell.untested{color:var(--unknown);border-style:dashed}.cell.deferred{color:var(--mute);border-style:dotted}
+.cell.on{outline:2px solid var(--ink);outline-offset:1px}
+.cell.pass::before{content:"\\2713 "}.cell.fail::before{content:"\\2715 "}.cell.error::before{content:"! "}
+.cell.untested::before{content:"? "}.cell.deferred::before{content:"\\2013 "}
+.rsteps{padding-left:1.4rem}.rsteps li{margin:.25rem 0}
 @media (max-width:40rem){.ap{padding:.7rem .75rem}.act{flex-direction:column;align-items:stretch}
 .act input[type=text]{flex:none;width:100%;min-height:3rem;font-size:1rem}
 .act .btns{width:100%}.btn{flex:1;min-height:3.25rem;font-size:1.05rem}
 .ap .body{max-height:none}}
 @media (max-width:60rem){.split{grid-template-columns:1fr}}
 @media (max-width:40rem){body{display:block}nav{width:auto;border-right:0;
-border-bottom:1px solid var(--line)}.board{grid-auto-flow:row;grid-auto-columns:auto}}
+border-bottom:1px solid var(--line)}.board{grid-auto-flow:row;grid-auto-columns:auto}.prow{grid-template-columns:1fr}}
 """
 
 
