@@ -3,8 +3,11 @@
 
 ::
 
-    listen_host: LOOPBACK           # loopback only: the page has no sign-on of its own
+    listen_host: LOOPBACK           # loopback; with ``public_url`` set, the one address of the guest
+                                    # the edge reaches (a firewall admits the edge only)
     listen_port: 8765               # 1024-65535
+    public_url: https://HOST        # optional: the page's address at the edge, scheme included, no
+                                    # path; the only Host and Origin the page and /ws accept
     user: operator                  # the ``user`` of every tool-call record until the edge's identity
                                     # header is read (a later step)
     llm:
@@ -179,11 +182,16 @@ _LIMIT_RANGES: dict[str, tuple[float, float, bool]] = {  # key: (low, high, whol
 
 @dataclass(frozen=True)
 class Settings:
+    """``public_url`` is the page's address behind the edge (``https://name``): when set, the
+    page accepts that ``Host`` and that ``Origin`` only; when ``None`` (a loopback page) the
+    origin is ``http://`` plus the ``Host`` it was reached by."""
+
     listen_host: str
     listen_port: int
     llm: Llm
     servers: tuple[ServerGrant, ...]
     user: str = "operator"
+    public_url: str | None = None
     tts: Tts = field(default_factory=Tts)
     stt: Stt | None = None
     talk: Talk = field(default_factory=Talk)
@@ -220,6 +228,34 @@ def _llm(path: Any, doc: Any) -> Llm:
         except ValueError:
             raise SettingsError(f"{path}: llm.tlp_ceiling is a TLP label") from None
     return Llm(service, model, key_file, ceiling)
+
+
+_PUBLIC_HOST = re.compile(
+    r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*"
+)
+
+
+def _public_url(path: Any, value: Any) -> str:
+    """``https://host[:port]`` as the browser shows it: no path, query, login or IP literal."""
+    shape = f"{path}: public_url is https://NAME (the page's name at the edge, no path)"
+    if not isinstance(value, str):
+        raise SettingsError(shape)
+    parts = urllib.parse.urlsplit(value)
+    try:
+        port = parts.port
+    except ValueError:
+        raise SettingsError(shape) from None
+    bad = parts.path not in ("", "/") or parts.query or parts.fragment or parts.username
+    host = parts.hostname or ""
+    if parts.scheme != "https" or bad or not _PUBLIC_HOST.fullmatch(host) or port == 0:
+        raise SettingsError(shape)
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise SettingsError(shape)
+    return f"https://{host}" + (f":{port}" if port else "")
 
 
 def _loopback_url(path: Any, name: str, url: Any) -> str:
@@ -352,6 +388,7 @@ def load_settings(path: str | Path) -> Settings:
         "listen_host",
         "listen_port",
         "user",
+        "public_url",
         "llm",
         "servers",
         "tts",
@@ -368,8 +405,14 @@ def load_settings(path: str | Path) -> Settings:
         host = ipaddress.ip_address(str(doc["listen_host"]))
     except ValueError:
         raise SettingsError(f"{path}: listen_host is one plain IP address") from None
-    if not host.is_loopback:
-        raise SettingsError(f"{path}: listen_host is a loopback address (the page has no sign-on)")
+    public = _public_url(path, doc["public_url"]) if "public_url" in doc else None
+    if public is None and not host.is_loopback:
+        raise SettingsError(
+            f"{path}: listen_host is a loopback address (the page has no sign-on of its own;"
+            " behind the edge name public_url)"
+        )
+    if host.is_unspecified or host.is_multicast:
+        raise SettingsError(f"{path}: listen_host is one plain address, not all interfaces")
     port = doc["listen_port"]
     if type(port) is not int or not 1024 <= port <= 65535:
         raise SettingsError(f"{path}: listen_port is an integer from 1024 to 65535")
@@ -382,6 +425,7 @@ def load_settings(path: str | Path) -> Settings:
         llm=_llm(path, doc["llm"]),
         servers=_servers(path, doc["servers"]),
         user=user,
+        public_url=public,
         tts=_tts(path, doc["tts"]) if "tts" in doc else Tts(),
         stt=_stt(path, doc["stt"]) if "stt" in doc else None,
         talk=_talk(path, doc["talk"]) if "talk" in doc else Talk(),

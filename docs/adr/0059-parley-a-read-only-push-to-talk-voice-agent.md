@@ -481,6 +481,52 @@ started until step 6 passes.
    loader and the role's hooks; an upgrade without the identity header or with a foreign
    `Origin` is refused; the record's `user` is the header's username. On the lab: the page asks
    "what is in the queue right now" and "what is open on case N". *Proves:* D1 and D2.
+   *State: built offline (this pull request); nothing is deployed.* **Built:** `modules/parley` (a
+   provider of the new provisional slot `voice`: role, edge admission table, unit, hooks, registry row
+   `auth: idp` with roles, README), the origin fix (`public_url`, below), `GET /health`, the shared
+   probe `conform.adapters.voice`, the model-store engine `stt-server` (`model_store` schema 1.2,
+   additive) with the template entry `schemas/platform/examples/model_store.stt.json`, and the
+   documentation of the second `tts` install. **Choices that differ from the plan above:**
+   - *A systemd unit, not a container.* `hnx parley` is code in the runtime release, so the module is
+     shaped like `orchestration-mcp` (the unit, an nft table that admits the edge's address only, a
+     0600 key file, hooks) and builds no image. The speech packages (faster-whisper, numpy) must be in
+     the runtime release's environment; `readiness` proves they import. Adding them to the release's
+     hash-locked dependencies needs network and is not done here.
+   - *The origin comes from settings.* `public_url` (https, scheme included, no path) is the only
+     `Host` and `Origin` the page and `/ws` accept behind the edge; without it the page stays
+     loopback-only and `http://` plus its own `Host`, as in step 4. A page may leave loopback only
+     with `public_url` set, never on all interfaces.
+   - *Speech to text is Whisper `small`, int8, CPU* (the model decision 19 names first; `base` is
+     its stated fallback). The weights entry is an **unpinned template**: revision, sha256 and size
+     are placeholders because this change was built with no network. The role and `readiness`
+     refuse an all-zero revision.
+   - *The second `tts` install* works with the module unchanged (an overlay selecting it twice checks
+     and renders; a test holds it), but on **its own guest and on the module's port 8091**: the role's
+     directories and compose project are fixed per guest, and a registry row that changes the port
+     differs from the module's and is refused by the equality check. Decision 19's "own port" is
+     therefore "own guest, own row name".
+   - *No `tools/licences.yml` entry:* that file lists what `constraints/` pins and compose files run,
+     and this change pins nothing; the licences are in the manifest and the README.
+
+   **What the operator does on the lab** (the private overlay and the host; nothing of it is in this
+   repository):
+   1. Fetch the weights' real commit and file hashes from the mirror, fill the `whisper-small` entry
+      in the site's store manifest, apply `model_store`, and set `parley_stt_revision`.
+   2. Build the runtime release with the speech packages (`hnx_runtime_extras` and its lock) and apply
+      `hnx_runtime` to the PARLEY guest.
+   3. Overlay: select `parley` in the `voice` slot with a `server` host (4 vCPU, 6 GiB, 12 GB); select
+      `tts` a second time (instance `parley-tts`) on a GPU guest of its own with `tts_backend: cuda`,
+      `tts_idle_unload_s: 0`, its image and the four recordings; add both rows to `lab/services.yml`
+      as bound, with `public_hostname`, and the realm client and edge route the `idp` row renders.
+   4. Host variables: `parley_public_url`, `parley_listen_host`, `parley_listen_port`,
+      `parley_clients` (the edge's address), `parley_llm_service`/`parley_llm_model`
+      (the gateway row), `parley_llm_tlp_ceiling: red`, `parley_servers` (the two loopback MCP
+      servers and the exact tools), `parley_tts_service: parley-tts`, `parley_notify_socket`,
+      `parley_registry`.
+   5. In the secret store: `parley/llm-key` (PARLEY's gateway key), the controller's `read` token for the
+      status server (step 1), the case server's reader token.
+   6. Measure the placement table of decision 19 and the unit's syscall filter with the real engine
+      (the filter is untried against faster-whisper), then run D1 and D2 by voice.
 6. **Acceptance on the lab, recorded as a run:** D1 and D2 again by voice; `llm.service` switched
    between the two engines with no other change (D3); a case with indicators speaks a summary and
    the details arrive in ntfy (D4); the telemetry store shows one row per tool call of the
@@ -547,9 +593,9 @@ These override the text above where they differ; step 4 is built to them.
 
 *Open after step 4, for the reviewer:* (a) Pipecat is not installed, so no pipeline wiring exists
 and nothing is claimed about its API; the transport is a standard-library WebSocket carrying the
-same protocol (decision 2, *check*). (b) The upgrade requires `Origin` to be `http://` plus the
-page's own `Host`; behind the edge the origin is the edge's (https) name, which step 5 must name
-in settings. The identity header is trusted as the edge sets it; the edge-address allowlist is
+same protocol (decision 2, *check*). (b) *Closed by step 5:* the upgrade required `Origin` to be `http://` plus the
+page's own `Host`; behind the edge the origin is the https name, which step 5 names in settings
+(`public_url`). The identity header is trusted as the edge sets it; the edge-address allowlist is
 step 5's. The typed `POST /ask` still uses the settings' `user`. (c) A model request open at a
 barge-in is shut down at once; a tool call already open is not aborted (it ends within
 `tool_timeout_s`, its result is dropped, no further call is made and the record of the call is

@@ -285,3 +285,21 @@ allow:
   - path: "tests/conform/test_conform_orchestration_controller.py"
     products: [hermes-agent]
     reason: "a test that no file under conformance/ cites the private controller's package of that name (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
+  - path: "homelabnext/parley/stt.py"
+    products: [faster-whisper]
+    reason: "the one loader of the speech-to-text engine (modules/parley names it as its product): it imports the engine package and wraps its model class behind PARLEY's Transcriber interface, with local files only"
+  - path: "homelabnext/parley/service.py"
+    products: [faster-whisper]
+    reason: "builds the speech-to-text engine's wrapper (stt.py) from the settings: names its class once"
+  - path: "tests/parley/test_parley_deploy.py"
+    products: [faster-whisper]
+    reason: "tests the engine's loader (local files only, one load) and the model store directory its weights come from, whose hub repository is named for the product"
+  - path: "tests/parley/test_parley_talk.py"
+    products: [faster-whisper]
+    reason: "tests that without the engine's package a talk window is answered 'not understood' (the loader of stt.py)"
+  - path: "tests/roles/test_parley_role.py"
+    products: [faster-whisper]
+    reason: "the parley role's tests: the weights' snapshot directory in the model store is named for the engine's hub repository"
+  - path: "schemas/platform/examples/model_store.stt.json"
+    products: [faster-whisper]
+    reason: "the model store entry of the speech-to-text weights of modules/parley: a hub repository named for the engine that loads it"

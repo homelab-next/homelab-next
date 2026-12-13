@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# PARLEY's settings (no secret in them): the page's address and public name, the model by registry row and the key
+# file, the tools granted, the voice by registry row, the speech-to-text weights' directory and pinned revision.
+- name: The settings
+  ansible.builtin.copy:
+    dest: "{{ parley_config_file }}"
+    content: |
+      # Managed by homelabnext (module parley); local changes are overwritten. No secret is here: the model key is
+      # the owner-only file llm.api_key_file.
+      {{ parley_settings | to_nice_yaml(indent=2) }}
+    owner: "{{ parley_root_owner }}"
+    group: "{{ parley_group }}"
+    mode: "0644"
+  register: parley_settings_written

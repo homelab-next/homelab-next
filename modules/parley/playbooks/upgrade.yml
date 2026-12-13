@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: PARLEY is code in the runtime release, so this proves the installed release answers the
+# command, records it, then converges the settings and units.
+#   ansible-playbook -i <inventory> modules/parley/playbooks/upgrade.yml
+- name: Upgrade PARLEY
+  hosts: mod_parley_server
+  become: true
+  tasks:
+    - name: Prove the release and record it
+      ansible.builtin.include_role:
+        name: parley
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: parley

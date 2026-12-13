@@ -73,6 +73,9 @@ ENGINES: dict[str, frozenset[tuple[str, str]]] = {
     # .pth), fetched like any hf entry (hub cache layout, pinned revision, a sha256 per file); the
     # layout name is the cache's, not a claim that the files are safetensors
     "tts-server": frozenset({("hf", "safetensors")}),
+    # the speech-to-text engine (modules/parley) loads a hub snapshot's converted weights, kept the
+    # same way: pinned revision, a sha256 per file, read-only, never fetched at run time
+    "stt-server": frozenset({("hf", "safetensors")}),
 }
 ENTRY_KEYS = {
     "description", "format", "layout", "quant", "source", "license", "served_model_name",

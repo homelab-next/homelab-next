@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+# PARLEY, the read-only push-to-talk voice agent (docs/modules.md; README.md beside this file;
+# ADR-0059). `hnx parley` is code in the runtime release; this module runs it as one systemd unit
+# on a guest the site picks, as its own service account, on one declared address, behind the edge:
+# the registry row is `auth: idp` with roles, and the guest's firewall admits the edge's address only.
+# The model, the case server, the status server and the voice are the site's, named through the
+# registry and the settings; the speech-to-text weights are the model store's (a pinned revision,
+# a sha256 per file, read-only, never fetched at run time). Every real value (the guest, its address,
+# the edge's address, the public name, the secret) is the site's: the overlay's lab/modules.yml,
+# lab/services.yml, group variables and secret store.
+manifest_version: "1.0"
+id: parley
+kind: provider
+title: PARLEY, a read-only push-to-talk voice agent
+description: Fills the voice slot with PARLEY (hnx parley), a push-to-talk page behind the edge. Speech to text
+  is local (the model store's pinned weights), the model is any endpoint named in the registry, tools are
+  read-only MCP servers on loopback, a code gate stands between the model and speech, and the voice is the
+  lab's own tts service. One systemd unit, no egress.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+product:
+  name: faster-whisper
+  display: faster-whisper speech to text
+  version: 0.1.0
+licence:
+  # PARLEY's own code is Apache-2.0; faster-whisper and the Whisper weights are MIT (README.md,
+  # "Licences"). The voice model is the tts module's, non-commercial, and not installed here.
+  kind: open-source
+  spdx: Apache-2.0
+credentials:
+  - secret: secret:parley/llm-key
+    identity: key
+    holder: provider
+    purpose: PARLEY's own key on the model endpoint (the lab's gateway, ADR-0045 decision 6), read from the secret store at deploy time into an owner-only file
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the model key is read by name at deploy time
+    - cap: cap:inference
+      version: "1.0"
+      purpose: the model endpoint, by registry name (the gateway; no engine is called by address)
+    - cap: cap:idp
+      version: "1.0"
+      purpose: the sign-in (the edge's forward auth and the realm's client for this row)
+  hosts:
+    - role: server
+      kind: vm
+      footprint: {cpu: 4, memory_mb: 6144, disk_gb: 12}
+      guest:
+        baselines: [base]
+      roles: [role:parley]
+      purpose: runs the PARLEY unit as its own service account (the runtime release, role hnx_runtime, is applied first; the model store's weights are read from the local store)
+prefers:
+  capabilities:
+    # PREFERRED, not required: with no voice PARLEY shows every answer as text and says so (ADR-0059
+    # decision 15); it never speaks in another voice. The voice is the tts module installed a second
+    # time for PARLEY alone (README.md), named by its registry row in parley_tts_service.
+    - cap: cap:tts
+      provisional: true
+      purpose: the operator's cloned voice, one sentence at a time (POST /synthesize)
+      fallback:
+        behaviour: the answer is shown as text on the page with one line saying speech is down; no other voice exists
+provides:
+  slots:
+    voice:
+      adapter: homelabnext.conform.adapters.voice:make
+      provisional: true
+      reason: voice has no contract yet; the standard is the page's listener answering its health check, which is what the role's health hook reads and the shared probe asks
+egress: none
+contributes:
+  roles:
+    - file: roles/parley
+  services:
+    - file: registry/services.yml
+  preflight:
+    - {role: role:parley, hook: readiness}
+  docs:
+    - file: README.md
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "PARLEY is code in the runtime release (hnx parley): the role's upgrade hook proves the installed release answers it and records the release; the settings and units converge after"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: PARLEY keeps no data (nothing of a conversation is stored; its settings are rendered from the overlay, its key is in the secret store)
+    audit: [inventory, playbooks, live-refs, secret-names, dns, contributions]
