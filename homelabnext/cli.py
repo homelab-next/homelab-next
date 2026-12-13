@@ -343,6 +343,13 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "--check verifies the snapshot and outbox trees)",
         lambda a: importlib.import_module("homelabnext.notevault_mcp").main(a),
     ),
+    "tasking": (
+        "mcp (the tasking-queue op-outbox MCP server over streamable HTTP: queue_list_active and "
+        "queue_validate read a snapshot, queue_propose_update and queue_propose_sweep only append "
+        "op records to the caller's outbox; the caller is the OS user that owns the connecting "
+        "socket; --check verifies the snapshot and outbox trees)",
+        lambda a: importlib.import_module("homelabnext.tasking_mcp").main(a),
+    ),
     "cases": (
         "mcp (the read-only case-management MCP server over streamable HTTP: alerts, cases, "
         "IOCs, assets, timeline and notes; no write tool; the origin and token file are the "
