@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: role vars outrank inventory.
-hardware_metrics_known_collectors: [zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge]
+hardware_metrics_known_collectors: [zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge]
 hardware_metrics_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 hardware_metrics_cli_pattern: '^[A-Za-z0-9_./-]+\Z'
 hardware_metrics_node_pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,62}\Z'
@@ -10,9 +10,10 @@ hardware_metrics_config: "{{ hardware_metrics_conf_dir }}/hardware-metrics.json"
 hardware_metrics_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 hardware_metrics_unit: hnx-hardware-metrics
 # the packages a collector needs from the distribution (nothing for the others: their commands are the platform's)
-hardware_metrics_collector_packages: {ipmi: [ipmitool]}
+hardware_metrics_collector_packages: {ipmi: [ipmitool], smart: [smartmontools]}
 hardware_metrics_collector_clis:
   zfs: "{{ hardware_metrics_zpool_cli }}"
+  smart: "{{ hardware_metrics_smartctl_cli }}"
   ipmi: "{{ hardware_metrics_ipmitool_cli }}"
   nvidia: "{{ hardware_metrics_nvidia_smi_cli }}"
   hypervisor: "{{ hardware_metrics_guests_cli }}"

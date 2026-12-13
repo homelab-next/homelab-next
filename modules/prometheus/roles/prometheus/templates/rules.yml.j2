@@ -389,6 +389,41 @@ groups:
         annotations:
 {% raw %}
           summary: "{{ $labels.instance }} pool {{ $labels.pool }} is {{ $value }}% full{% endraw %} (warning at {{ prometheus_alert_pool_used_percent | int }}%)"
+      # Disk leading indicators (hardware-metrics smart collector, LL-717): an INCREASE, never a threshold. A disk with
+      # 8848 reallocated sectors that has been steady for a year is not news; one that gained a pending sector
+      # this hour is dying now, weeks before ZFS faults it. The alert holds for the 2h the rise is in view. A disk
+      # first seen above zero does not fire (there is no earlier sample to compare with).
+{% for alert, metric, what in [
+     ('DiskReallocatedSectorsIncreasing', 'hw_smart_reallocated_sectors', 'reallocated sectors'),
+     ('DiskPendingSectorsIncreasing', 'hw_smart_pending_sectors', 'pending sectors'),
+     ('DiskOfflineUncorrectableIncreasing', 'hw_smart_offline_uncorrectable', 'offline-uncorrectable sectors'),
+     ('DiskNvmeMediaErrorsIncreasing', 'hw_smart_nvme_media_errors', 'NVMe media errors')] %}
+      - alert: {{ alert }}
+        expr: increase({{ metric }}[2h]) > 0
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} disk {{ $labels.device }} ({{ $labels.model }} {{ $labels.serial }}) has more {% endraw %}{{ what }}{% raw %} than 2h ago: it is failing, plan a replacement now (smartctl -a)"
+{% endraw %}
+{% endfor %}
+      - alert: DiskSmartCriticalWarning
+        expr: hw_smart_nvme_critical_warning > 0 or hw_smart_passed == 0
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} disk {{ $labels.device }} ({{ $labels.model }} {{ $labels.serial }}) reports a SMART failure (overall verdict failed, or an NVMe critical warning)"
+{% endraw %}
+      - alert: DiskSmartUnreadable
+        expr: hw_smart_up == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} disk {{ $labels.device }}: SMART data cannot be read, so its leading indicators are not watched"
+{% endraw %}
       - alert: BoardSensorCritical
         expr: hw_ipmi_sensor_state{kind!="fan"} >= 2
         for: 1m

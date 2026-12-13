@@ -30,6 +30,7 @@
       - hardware_metrics_node | string is match(hardware_metrics_node_pattern)
       - hardware_metrics_zpool_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_ipmitool_cli is match(hardware_metrics_cli_pattern)
+      - hardware_metrics_smartctl_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_nvidia_smi_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_guests_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_docker_cli is match(hardware_metrics_cli_pattern)

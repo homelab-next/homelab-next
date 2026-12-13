@@ -27,6 +27,7 @@
       textfile_dir: "{{ hardware_metrics_textfile_dir }}"
       zpool_cli: "{{ hardware_metrics_zpool_cli }}"
       ipmitool_cli: "{{ hardware_metrics_ipmitool_cli }}"
+      smartctl_cli: "{{ hardware_metrics_smartctl_cli }}"
       nvidia_smi_cli: "{{ hardware_metrics_nvidia_smi_cli }}"
       guests_cli: "{{ hardware_metrics_guests_cli }}"
       docker_cli: "{{ hardware_metrics_docker_cli }}"
