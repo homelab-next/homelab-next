@@ -539,6 +539,11 @@ def split_name(name: str, known_agent: str = "") -> tuple[str, str]:
 _VERDICT_CLASS = {
     "VALIDATED": "vd-ok",
     "VALIDATED-WITH-CAVEATS": "vd-caveat",
+    "NOT-URGENT": "vd-sky",
+    "STALE": "vd-stale",
+    "SCOPE-MISMATCH": "vd-warn",
+    "DUPLICATE": "vd-warn",
+    "SUPERSEDED": "vd-warn",
     "CONTRADICTED": "vd-bad",
 }
 
@@ -546,7 +551,7 @@ _VERDICT_CLASS = {
 def verdict_badge(verdict: str) -> str:
     """The verdict badge: a fixed class table over the verdict word; an unknown or missing value is
     the dashed grey ``unvalidated`` look (the value, escaped, is the label when there is one)."""
-    word = " ".join(verdict.upper().split())
+    word = "-".join(verdict.upper().replace("_", " ").split())
     cls = _VERDICT_CLASS.get(word)
     if cls:
         return f'<span class="bd {cls}" title="proposal-validator verdict">{_e(word.lower().replace("-", " "))}</span>'
