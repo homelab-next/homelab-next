@@ -149,7 +149,8 @@ def test_the_key_file_must_be_owner_only_and_one_token_and_the_message_holds_no_
     path = s.llm.api_key_file
     import os
 
-    os.chmod(path, 0o644)
+    # group-readable is already too open: the check is owner-only, not "not world-readable"
+    os.chmod(path, 0o640)
     with pytest.raises(SettingsError, match="0600") as e:
         read_api_key(s)
     assert KEY not in str(e.value)
