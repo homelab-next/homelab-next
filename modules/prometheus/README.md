@@ -194,6 +194,8 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `GpuDriverError` | a new driver fault report (an Xid, a wedged device) in the kernel log; clears after `prometheus_alert_board_event_window` | 0 | critical |
 | `GpuNotComputing` | a host marked `expect_gpu_processes` has no process holding GPU memory: the inference server fell back to the CPU or stopped | `prometheus_alert_gpu_idle_for` (10m) | critical |
 | `PoolUnhealthy` / `PoolDataErrors` / `PoolDeviceErrors` | a pool not ONLINE / files with permanent errors / device error counters over 0 (until `zpool clear`) | 1m / 0 / 0 | critical / critical / warning |
+| `DiskReallocatedSectorsIncreasing` / `DiskPendingSectorsIncreasing` / `DiskOfflineUncorrectableIncreasing` / `DiskNvmeMediaErrorsIncreasing` | the SMART counter (`hw_smart_*`, hardware-metrics `smart` collector) rose within 2h: an increase, never a threshold, so a disk that is steadily bad stays quiet and one that is getting worse pages (LL-717) | 0 | critical |
+| `DiskSmartCriticalWarning` / `DiskSmartUnreadable` | an NVMe critical warning or a failed SMART overall verdict / the disk's SMART data could not be read | 0 / 30m | critical / warning |
 | `PoolAlmostFull` | a pool at `prometheus_alert_pool_used_percent` (85) or more | 15m | warning |
 | `BoardSensorCritical` / `Warning` | a board sensor past its critical (or non-critical) threshold, or a discrete sensor (a power supply) asserting a fault | 1m / 10m | critical / warning |
 | `FanFailed` / `FanReadingLost` | a fan under its critical speed or at 0 RPM / a fan that had a reading in the last day has none | 2m / 5m | critical |

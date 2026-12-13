@@ -7,7 +7,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
       hardware_metrics_textfile_dir: &id001
         type: path
         description: The node exporter's textfile directory the metrics file is written to (control metrics-agent's textfile_dir).
@@ -24,6 +24,10 @@ argument_specs:
         type: str
         description: The board tool the ipmi collector reads (sensor list and event log only, in-band).
         default: ipmitool
+      hardware_metrics_smartctl_cli: &id090
+        type: str
+        description: The disk tool the smart collector reads (a scan and a read-only attribute and health query).
+        default: smartctl
       hardware_metrics_nvidia_smi_cli: &id005
         type: str
         description: The GPU tool the nvidia collector reads (a query only).
@@ -120,11 +124,12 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
+      hardware_metrics_smartctl_cli: *id090
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
       hardware_metrics_docker_cli: *id022
@@ -153,11 +158,12 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
+      hardware_metrics_smartctl_cli: *id090
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
       hardware_metrics_docker_cli: *id022
@@ -186,11 +192,12 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
+      hardware_metrics_smartctl_cli: *id090
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
       hardware_metrics_docker_cli: *id022
