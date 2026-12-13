@@ -1084,7 +1084,21 @@ never a disabled row of buttons. A request is approved or denied as filed, with 
 `<textarea>` of the proposal body, never the bridge's header block, and a note) whose form posts
 `decision=modify` with `modified_text` and `modified_param`; the hub sends the text and its sha256
 to the broker, which binds the approval to the request digest **and** that sha256
-([broker](broker.md#approval-with-changes)). Bulk approve is not offered (the
+([broker](broker.md#approval-with-changes)). Each card's header shows
+the proposal-validator's verdict as a coloured badge; spaces and underscores are read as hyphens
+and case is ignored, and a missing or unrecognised word is a dashed grey `unvalidated` (advisory
+only, never green):
+
+| verdict | colour | meaning |
+|---|---|---|
+| `VALIDATED` | green, filled | the claims check out |
+| `VALIDATED-WITH-CAVEATS` | lime | holds, with caveats to read |
+| `NOT-URGENT` | sky | valid, can wait |
+| `STALE` | yellow | the facts it rests on have aged |
+| `SCOPE-MISMATCH`, `DUPLICATE`, `SUPERSEDED` | orange | the request does not fit as filed: wrong scope, already asked, or replaced |
+| `CONTRADICTED` | red | the facts disagree with it |
+
+Bulk approve is not offered (the
 broker has no edit-then-approve and decides one digest at a time). Its menu
 entry is `panel: approvals` in `group: private` (views 1.4): it is listed only when `approvals:`
 is configured, only to a request through the front door in a viewer group, never on the

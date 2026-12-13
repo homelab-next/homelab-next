@@ -123,6 +123,9 @@ font-size:.75rem;font-weight:600}
 .vd-ok{color:var(--ap-low);background:rgba(74,222,128,.28);border-color:rgba(74,222,128,.7)}
 .vd-caveat{color:var(--vd-lite);background:rgba(190,242,100,.1);border-color:rgba(190,242,100,.45)}
 .vd-bad{color:var(--ap-crit);background:rgba(248,113,113,.2);border-color:rgba(248,113,113,.5)}
+.vd-sky{color:var(--ap-prop);background:rgba(125,211,252,.14);border-color:rgba(125,211,252,.4)}
+.vd-stale{color:var(--ap-med);background:rgba(250,204,21,.15);border-color:rgba(250,204,21,.4)}
+.vd-warn{color:var(--ap-high);background:rgba(251,146,60,.18);border-color:rgba(251,146,60,.45)}
 .ap .rid{opacity:.7;font-size:.7rem}
 .unval{color:var(--mute);border:1px dashed var(--line);border-radius:.25rem;padding:0 .4rem;
 font-size:.75rem}.armed{color:var(--ap-low);background:rgba(74,222,128,.15);
