@@ -609,7 +609,7 @@ register is edited in its repository, the hub only shows a snapshot of it.
 
 | File in `DIR` | Page | Shows |
 |---|---|---|
-| `kanban.yml` | `/kanban` | cards by column (Blocked, To Do, In Progress, Projects); a project (`PRJ-NNN`) with its steps and done count, step cards (`PRJ-NNN.M`), tags and dates; `?status=done` is the archive. The RFI column is generated from the task queue and is not in the snapshot |
+| `kanban.yml` | `/kanban` | a board: the file's open columns side by side, each coloured and headed by a count (`shown / total` while a filter is active), at most 30 cards a column with a `+N more` link to that column's list. A project (`PRJ-NNN`) card shows a `<progress>` bar, `done/total steps`, the next open step and when a step last closed; a step card (`PRJ-NNN.M`) names its project; every card carries an age badge (amber from 14 days, red from 30), priority/owner/type badges and a fold-out of its body and steps. Above the board, three lines answer *Moving*, *Stuck* and *Projects* (with no step closed in 14 days). `?status=<column>` (and `?id=`) is the paginated list; `?status=done` is the archive; `?owner=` keeps one owner. The RFI column is generated from the task queue and is not in the snapshot |
 | `lessons.yml` | `/lessons` | per lesson: symptom, contributing factors, root cause, corrective action, preventive control, verification, status, recurrences, systems |
 | `runbooks.yml` | `/runbooks` | per runbook: summary, access, a checklist whose every step carries its own verify, key files, rollback, and every lesson sharing a systems tag (tags compared with `_` and `-` equal) |
 | `invariants.yml`, `invariants.results.json` | `/invariants` | per criterion: statement, observable, expected, and the live verdict from the results file (an `auto` criterion with no result is `untested`; a red one opens by default and shows its remediation, or says none is recorded). Without the results file the page says so |
@@ -619,10 +619,12 @@ register is edited in its repository, the hub only shows a snapshot of it.
 hours, or whose age cannot be read, gets a loud `STALE` banner. Whatever syncs `DIR` from git
 owns that freshness; the hub never fetches.
 
-**Filters** are query strings only (the console's CSP allows no script and no form): `?q=` text
+**Filters** are query strings. Every page has a search box, a `GET` form back to the same page
+that keeps the active filters; these four routes send `form-action 'self'` (the one thing that
+sets them apart from the hub's other pages) and still allow no script. `?q=` text
 search, `?status=` (the column on Kanban, the runbook kind on Runbooks, `pass|fail|error|untested|
 deferred` on Invariants, the lesson status on Lessons), `?system=` (Lessons, Runbooks), `?pillar=`
-(Invariants), `?id=` (one record, opened) and `?page=`. A page holds at most 25 records (40
+(Invariants), `?owner=` (Kanban), `?id=` (one record, opened) and `?page=`. A page holds at most 25 records (40
 cards on Kanban); chips under the title link the values.
 
 **Reading.** Each file is parsed once with the repository's budgeted unique-key YAML loader
