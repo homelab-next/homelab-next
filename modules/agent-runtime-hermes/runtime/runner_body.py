@@ -110,6 +110,12 @@ IDLE_EXIT_S = 5
 STOP_WAIT_S = 10.0
 #: the context window assumed when the deploy names none
 CONTEXT_LENGTH = 131072
+# Model-call patience, in seconds, set explicitly for the gateway. The runtime classes an endpoint as local
+# (900s) only by an IP, localhost, an undotted name or *.local; the lab's gateway is a dotted service name,
+# so it fell to the cloud default (150s for a context over 50k tokens, capped by the run budget) and a
+# long reasoner turn was cancelled mid-generation every time (j8-lead, 2026-12-13). The controller's job
+# limits still bound the whole run.
+GATEWAY_TIMEOUT_S = 900
 #: bytes of the runtime's stdout and of its stderr a failed turn's diagnostic keeps (the last ones)
 DIAG_TAIL = 2048
 #: the file in the run directory the launcher reads the diagnostic from
@@ -220,6 +226,12 @@ def render_config(
     if reasoning_effort:
         cfg["agent"]["reasoning_effort"] = reasoning_effort
     cfg["fallback_providers"] = []
+    cfg["providers"] = {
+        "custom": {
+            "request_timeout_seconds": GATEWAY_TIMEOUT_S,
+            "stale_timeout_seconds": GATEWAY_TIMEOUT_S,
+        }
+    }
     cfg["gateway"] = {"unmanaged_idle_exit_seconds": IDLE_EXIT_S}
     cfg["plugins"] = {
         "enabled": [PLUGIN] if plugin else [],
