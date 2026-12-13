@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from homelabnext._http import check_plaintext
-from homelabnext.parley.mcp_client import _retime
+from homelabnext.parley.mcp_client import _retime, read_bounded
 from homelabnext.registry import ResolutionError, Resolver
 
 __all__ = [
@@ -268,15 +268,13 @@ class ModelClient:
         return left
 
     def _read_all(self, sock: Any, resp: Any, started: float, turn_s: float) -> bytes:
-        chunks: list[bytes] = []
-        size = 0
-        while chunk := resp.read1(min(65536, self._max + 1 - size)):
-            chunks.append(chunk)
-            size += len(chunk)
-            if size > self._max:
-                raise ModelError("the model's answer is too large")
-            _retime(sock, self._left(started, turn_s))
-        return b"".join(chunks)
+        return read_bounded(
+            resp,
+            sock,
+            self._max,
+            ModelError("the model's answer is too large"),
+            lambda: self._left(started, turn_s),
+        )
 
     def _whole(self, asm: _Assembly, raw: bytes) -> None:
         try:
