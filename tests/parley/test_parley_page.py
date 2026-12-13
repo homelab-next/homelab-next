@@ -152,7 +152,11 @@ def test_a_typed_question_about_a_case_goes_through_the_case_server(stack):
         [tool_round("iris_list_cases", {"limit": 5}), text_round("Case fifteen is open.")]
     )
     status, _, doc = ask(port, "what is open on case 15")
-    assert status == 200 and doc["answer"] == "Case fifteen is open."
+    # the case's name holds a link (an indicator): the details are on the screen, not in speech
+    assert (
+        status == 200 and doc["answer"] == "Case fifteen is open. The details are on your screen."
+    )
+    assert "attacker.example.internal" in doc["details"]
     told = json.loads(mcls.requests[1]["body"]["messages"][-1]["content"])
     assert told["cases"][0]["id"] == 15
     assert (
@@ -164,7 +168,9 @@ def test_a_typed_question_about_a_case_goes_through_the_case_server(stack):
 def test_every_string_is_text_the_page_script_never_builds_markup(stack):
     port, *_ = stack([text_round(HOSTILE)])
     status, _, doc = ask(port, "x")
-    assert doc["answer"] == HOSTILE  # carried as a JSON string, rendered by the script as text
+    # carried as a JSON string, rendered by the script as text; the gate took the link out
+    assert doc["answer"].startswith("<img src=x onerror=alert(1)><script>alert(2)</script> [link](")
+    assert "attacker" not in doc["answer"]
     status, headers, js = request(port, "GET", "/page.js")
     text = js.decode()
     assert status == 200 and "textContent" in text

@@ -20,6 +20,10 @@
       orchestration:
         url: http://LOOPBACK:PORT/mcp
         tools: [orch_queue_now, orch_running]
+    notify:                         # optional: where the details go (ADR-0059 decision 11), as the
+      broker_socket: /run/broker.sock   # broker's ``notify.post``, which holds the operator's one ntfy
+      channel: parley               # topic, the TLP gate (the site declares the channel ``red``) and
+                                    # the audit; PARLEY holds no ntfy address, topic or token
     tts:                            # reserved (ADR-0059, operator's answers): one interface for
       service: kokoro               # speech synthesis, chosen here, so another voice is a settings
       voice: example                # change; nothing is spoken in this step
@@ -31,6 +35,7 @@
       model_turn_s: 30
       max_result_bytes: 262144      # the most a tool may answer before it is an error
       question_chars: 500
+      max_spoken_words: 70          # the speech gate's limit per answer
 
 The api key is read from its file by :func:`read_api_key` (the repository's one owner-only secret
 reader) and held by the model client only.
@@ -54,6 +59,7 @@ from homelabnext._settingsdoc import read_settings_mapping
 __all__ = [
     "Limits",
     "Llm",
+    "Notify",
     "ServerGrant",
     "Settings",
     "SettingsError",
@@ -102,6 +108,14 @@ class Tts:
 
 
 @dataclass(frozen=True)
+class Notify:
+    """The broker socket the details are posted through (``notify.post``) and the channel's name."""
+
+    broker_socket: str
+    channel: str = "parley"
+
+
+@dataclass(frozen=True)
 class Limits:
     max_tool_calls: int = 4
     max_rounds: int = 3
@@ -110,6 +124,7 @@ class Limits:
     model_turn_s: float = 30.0
     max_result_bytes: int = 262144
     question_chars: int = 500
+    max_spoken_words: int = 70
 
 
 _LIMIT_RANGES: dict[str, tuple[float, float, bool]] = {  # key: (low, high, whole number)
@@ -120,6 +135,7 @@ _LIMIT_RANGES: dict[str, tuple[float, float, bool]] = {  # key: (low, high, whol
     "model_turn_s": (0.05, 120, False),
     "max_result_bytes": (1024, 4 << 20, True),
     "question_chars": (1, 1000, True),
+    "max_spoken_words": (5, 300, True),
 }
 
 
@@ -131,6 +147,7 @@ class Settings:
     servers: tuple[ServerGrant, ...]
     user: str = "operator"
     tts: Tts = field(default_factory=Tts)
+    notify: Notify | None = None
     limits: Limits = field(default_factory=Limits)
 
 
@@ -219,6 +236,18 @@ def _tts(path: Any, doc: Any) -> Tts:
     return Tts(d.get("service"), d.get("voice"))
 
 
+_SOCKET = re.compile(r"/[A-Za-z0-9._~/-]{1,200}")
+
+
+def _notify(path: Any, doc: Any) -> Notify:
+    d = _mapping(path, doc, "notify", {"broker_socket", "channel"})
+    sock = d.get("broker_socket")
+    if not (isinstance(sock, str) and _SOCKET.fullmatch(sock) and ".." not in sock):
+        raise SettingsError(f"{path}: notify.broker_socket is an absolute path")
+    channel = _text(path, d, "channel", _SERVICE, "notify.channel") if "channel" in d else "parley"
+    return Notify(sock, channel)
+
+
 def _limits(path: Any, doc: Any) -> Limits:
     d = _mapping(path, doc, "limits", set(_LIMIT_RANGES))
     out: dict[str, Any] = {}
@@ -233,7 +262,7 @@ def _limits(path: Any, doc: Any) -> Limits:
 
 def load_settings(path: str | Path) -> Settings:
     doc = read_settings_mapping(path, SettingsError)
-    known = {"listen_host", "listen_port", "user", "llm", "servers", "tts", "limits"}
+    known = {"listen_host", "listen_port", "user", "llm", "servers", "tts", "notify", "limits"}
     _mapping(path, doc, "the settings", known)
     for need in ("listen_host", "listen_port", "llm", "servers"):
         if doc.get(need) in (None, "", [], {}):
@@ -257,6 +286,7 @@ def load_settings(path: str | Path) -> Settings:
         servers=_servers(path, doc["servers"]),
         user=user,
         tts=_tts(path, doc["tts"]) if "tts" in doc else Tts(),
+        notify=_notify(path, doc["notify"]) if "notify" in doc else None,
         limits=_limits(path, doc["limits"]) if "limits" in doc else Limits(),
     )
 

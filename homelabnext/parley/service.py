@@ -5,8 +5,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
+from homelabnext.broker.client import BrokerClient
 from homelabnext.parley.agent import Parley
+from homelabnext.parley.delivery import Delivery
 from homelabnext.parley.dispatch import Dispatcher
+from homelabnext.parley.gate import Gate, GatedSpeech, Speaker
 from homelabnext.parley.llm import ModelClient, resolve_model_url
 from homelabnext.parley.mcp_client import HttpMcpClient, McpClient
 from homelabnext.parley.record import RecordWriter
@@ -16,6 +19,7 @@ from homelabnext.registry import Resolver
 
 __all__ = ["CASE_TOOLS_OFF", "build"]
 
+BROKER_TIMEOUT_S = 10.0
 CASE_TOOLS_OFF = (
     "Case tools are off: the model endpoint is not declared red, and case text may go only to one "
     "that is."
@@ -29,6 +33,7 @@ def build(
     *,
     reducers: Mapping[str, Reducer] = REDUCERS,
     make_client: Callable[..., McpClient] = HttpMcpClient,
+    speaker: Speaker | None = None,
 ) -> Parley:
     """A started :class:`Parley`; raises ``StartError`` (a grant that is missing, not ``read``, has
     no reducer or open arguments), ``SettingsError`` (the key file) or ``ModelUnavailable`` (the
@@ -49,10 +54,24 @@ def build(
     }
     dispatcher = Dispatcher(clients, grants, reducers, writer, lim)
     tools = dispatcher.start()
+    delivery = _delivery(settings)
     model = ModelClient(
         resolve_model_url(settings.llm.service, resolver),
         settings.llm.model,
         read_api_key(settings),
         max_bytes=lim.max_result_bytes,
     )
-    return Parley(model, dispatcher, tools, writer, lim, settings.user, notes)
+    speech = GatedSpeech(speaker) if speaker is not None else None
+    return Parley(
+        model, dispatcher, tools, writer, lim, settings.user, notes,
+        gate=Gate(lim.max_spoken_words), delivery=delivery, speech=speech,
+    )  # fmt: skip
+
+
+def _delivery(settings: Settings) -> Delivery:
+    """The details go through the broker's ``notify.post`` (no request is made here); no ``notify``
+    in the settings means the page only."""
+    cfg = settings.notify
+    if cfg is None:
+        return Delivery(None, None)
+    return Delivery(BrokerClient(cfg.broker_socket, timeout_s=BROKER_TIMEOUT_S), cfg.channel)
