@@ -1272,3 +1272,82 @@ def test_an_exemption_never_waives_a_keyed_secret_or_another_rule_in_the_same_fi
     assert "f.json:1:" not in [
         ln.split(" ")[0] for ln in r.stdout.splitlines() if not ln.startswith("note:")
     ]
+
+
+# ---- prose false positives in imported registers (config values, notation, placeholder blocks) ----
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<code>est_tokens: null</code> on the card",
+        "token_weighted_admission: true",
+        "<code>max_tokens: 4096</code>.",
+        "(`llm_local_pool_tokens: 131072`, `llm_local_pool_tokens: 8192`)",
+        "set `LOCAL_CONTEXT_TOKENS=87040`, then restart",
+        "grants read on `secret:events/*`.",
+        "scope `secret:offsite-backup/*` only",
+        'creates it with "Token::API.create!(user: ...)" in the console',
+        "the API token: `ansible-vault view` shows it",
+    ],
+)
+def test_keyed_prose_and_notation_are_not_findings(text: str) -> None:
+    assert "keyed-secret" not in _secret_hits(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "api_token: " + RANDOM,
+        "<code>api_token: " + RANDOM + "</code>",
+        "`auth_token=" + RANDOM + "`",
+        "password: " + "Tr0ub4dor" + "&3",
+        "client_secret: " + "sk-" + "proj-" + "Ab3dE6gH9jK2" + "mN5pQ8sT1vX4",
+        "token: " + "ghp_" + "Ab3dE6gH9jK2" + "mN5pQ8sT1vX4" + "yZ7bC0eF3hJ6",
+        "token: secret:" + RANDOM,  # a value wearing a store prefix
+    ],
+)
+def test_keyed_real_credentials_still_flag(text: str) -> None:
+    assert _secret_hits(text), text
+
+
+def test_keyed_real_credentials_flag_as_keyed_secret() -> None:
+    for text in ("api_token: " + RANDOM, "<code>api_token: " + RANDOM + "</code>"):
+        assert "keyed-secret" in _secret_hits(text), text
+
+
+def test_pem_header_followed_by_ellipsis_is_prose() -> None:
+    header = "-----BEGIN " + "RSA PRIVATE KEY-----"
+    assert "private-key-block" not in _secret_hits('{"key": "' + header + '..."}')
+    assert "private-key-block" not in _secret_hits(header + "…")
+
+
+def test_pem_header_with_a_body_still_flags() -> None:
+    header = "-----BEGIN " + "RSA PRIVATE KEY-----"
+    assert "private-key-block" in _secret_hits(header)  # body follows on the next lines
+    assert "private-key-block" in _secret_hits(header + "\\n" + "MIIEowIBAAKCAQEA" * 3)
+    assert "private-key-block" in _secret_hits('"' + header + "MIIEowIBAAKCAQEA" * 3 + '"')
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "STATUS_REASONER_MODEL=qwen3-coder",
+        "Environment=HNX_BROKER_X_Y=200",
+        "Environment=HNX_SOME_LONG_SETTING_NAME_HERE=8192",
+    ],
+)
+def test_assignment_of_plain_value_is_not_high_entropy(text: str) -> None:
+    assert "high-entropy-string" not in _secret_hits(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Environment=SOME_SETTING=" + RANDOM,
+        "SOME_SETTING=" + RANDOM,
+        "x " + RANDOM,
+    ],
+)
+def test_assignment_of_random_value_still_flags(text: str) -> None:
+    assert _secret_hits(text), text
