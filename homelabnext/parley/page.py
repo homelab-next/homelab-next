@@ -12,7 +12,10 @@ fallback; no audio in this step).
   own origin; every answer carries ``Cache-Control: no-store``, ``nosniff`` and a content security
   policy that allows scripts and styles from the page's own origin only (no inline code, no
   image, no frame, no outbound connection).
-* Every string the page shows, the model's included, is set as a text node, never as markup.
+* Every string the page shows, the model's included, is set as a text node, never as markup. The
+  answer is what was said (the speech gate's text, the case read-back first); the detail panel is
+  the turn's tool results rendered by code (ADR-0059 decision 11), only when the gate said they are
+  on the screen.
 * An error answers a fixed phrase and never echoes the request or any server's words. One question
   runs at a time.
 """
@@ -44,24 +47,28 @@ _HTML = b"""<!DOCTYPE html>
 <button id="go" type="submit">Ask</button></form>
 <p id="status" role="status"></p>
 <pre id="answer"></pre>
+<h2 id="dh" hidden>Details</h2>
+<pre id="details"></pre>
 <script src="/page.js"></script></body></html>
 """
 _JS = b"""'use strict';
 var form = document.getElementById('ask'), box = document.getElementById('q');
 var out = document.getElementById('answer'), status = document.getElementById('status');
 var notes = document.getElementById('notes');
+var details = document.getElementById('details'), dh = document.getElementById('dh');
 function show(el, text) { el.textContent = String(text); }
 form.addEventListener('submit', function (ev) {
   ev.preventDefault();
   var q = box.value;
   if (!q.trim()) { return; }
-  show(status, 'Thinking...'); show(out, '');
+  show(status, 'Thinking...'); show(out, ''); show(details, ''); dh.hidden = true;
   fetch('/ask', {method: 'POST', headers: {'Content-Type': 'application/json'},
                  body: JSON.stringify({question: q}), credentials: 'same-origin'})
     .then(function (r) { return r.json(); })
     .then(function (d) {
       show(out, d.answer || d.error || ''); show(status, '');
       show(notes, (d.notes || []).join(' '));
+      show(details, d.details || ''); dh.hidden = !d.details;
     })
     .catch(function () { show(status, 'The page could not be reached.'); });
 });
@@ -149,7 +156,10 @@ def make_server(settings: Settings, parley: Parley) -> ThreadingHTTPServer:
                 return self._refuse(400, f"a question is at most {limit} characters")
             with lock:
                 answer = parley.ask(question)
-            body = json.dumps({"answer": answer.text, "notes": list(answer.notes)}).encode()
+            doc = {"answer": answer.text, "notes": list(answer.notes)}
+            if answer.details:  # what the gate said is on the screen: text only, set as a text node
+                doc["details"] = answer.details
+            body = json.dumps(doc).encode()
             self._send(200, body)
 
         do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = lambda self: self._refuse(

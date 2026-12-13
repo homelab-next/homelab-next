@@ -5,8 +5,15 @@ model asks for (each through :meth:`Dispatcher.dispatch`), and a bounded plain a
 The model is a reader of untrusted text: what a tool returns reached it already reduced, and the
 system prompt tells it so, as a courtesy; nothing rests on that (the allowlist, the argument check
 and the reducers do). A model that is down, slow or answers malformed deltas gives a fixed
-sentence, never its own words. This step has no speech gate: the answer is plain text capped at
-:data:`ANSWER_CAP` characters (the spoken limits are a later step's).
+sentence, never its own words.
+
+What the operator hears and reads is the gate's (decision 10): the model's text is made speakable
+(:class:`.gate.Gate`), the read-back of a case by number and name (decision 12) and the sentences
+about a failed read go before it, and "The details are on your screen." follows when anything was
+removed or a result held an indicator or more than 5 rows. The details are rendered by code from
+the turn's stored results (:mod:`.delivery`), to the page and, for an indicator or more than 5
+rows, to the operator's one ntfy topic; a failed delivery adds one fixed sentence and never loses
+the answer. A case id that is not in the case list ends the turn on "I find no case N.".
 """
 
 from __future__ import annotations
@@ -18,12 +25,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from homelabnext.parley.delivery import Delivery, facts, printable, render
 from homelabnext.parley.dispatch import Dispatcher, Turn
+from homelabnext.parley.gate import ON_SCREEN, Gate, GatedSpeech
+from homelabnext.parley.indicators import scrub
 from homelabnext.parley.llm import ModelClient, ModelError, ModelTool, ModelUnavailable, RawToolCall
 from homelabnext.parley.record import RecordWriter
 from homelabnext.parley.settings import Limits
 
-__all__ = ["ANSWER_CAP", "SYSTEM_PROMPT", "Answer", "Parley"]
+__all__ = ["ANSWER_CAP", "SYSTEM_PROMPT", "Answer", "Parley", "read_back"]
 
 ANSWER_CAP = 2000
 SYSTEM_PROMPT = (
@@ -36,14 +46,27 @@ NOT_ANSWERING = "The model is not answering."
 UNREADABLE = "The model's answer could not be read."
 NO_ANSWER = "I have no answer."
 OUT_OF_ROUNDS = "I could not finish that within the limits."
+NOT_SENT = "I could not send the details to your phone."
+SPEECH_DOWN = "Speech is down; the answer is shown as text."
+MAX_READ_BACK = 3
+_DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 _CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 @dataclass(frozen=True)
 class Answer:
-    text: str
+    text: str  # what is said (and shown): the gate's text
     notes: tuple[str, ...] = field(default_factory=tuple)
+    details: str = ""  # the stored results as plain text, for the page's detail panel
+
+
+def read_back(case_id: int, name: str | None) -> str:
+    """ "Case 15, one five, name." by code, the name made speakable."""
+    spelled = " ".join(_DIGITS[int(c)] for c in str(case_id))
+    clean, _ = scrub(name or "", remove=True)
+    clean = " ".join(clean.split()).rstrip(".")
+    return f"Case {case_id}, {spelled}, {clean}." if clean else f"Case {case_id}, {spelled}."
 
 
 def plain(text: str, cap: int = ANSWER_CAP) -> str:
@@ -63,7 +86,13 @@ class Parley:
         user: str,
         notes: tuple[str, ...] = (),
         clock: Callable[[], float] = time.monotonic,
+        gate: Gate | None = None,
+        delivery: Delivery | None = None,
+        speech: GatedSpeech | None = None,
     ) -> None:
+        self._gate = gate or Gate(limits.max_spoken_words)
+        self._delivery = delivery or Delivery(None, None)
+        self._speech = speech
         self._model = model
         self._dispatcher = dispatcher
         self._tools = tools
@@ -87,6 +116,11 @@ class Parley:
             session_id=self._writer.new_id(8), user=self._user, number=1,
             trace_id=self._writer.new_id(16),
         )  # fmt: skip
+        text, failed = self._run(turn, question)
+        return self._finish(turn, text, failed)
+
+    def _run(self, turn: Turn, question: str) -> tuple[str, bool]:
+        """The model's text for this turn, and whether it is a fixed failure sentence."""
         started = self._clock()
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -95,21 +129,23 @@ class Parley:
         for _ in range(self._limits.max_rounds):
             left = self._limits.model_turn_s - (self._clock() - started)
             if left <= 0:
-                return Answer(NOT_ANSWERING, self._notes)
+                return NOT_ANSWERING, True
             try:
                 reply = self._model.chat(
                     messages, self._tools,
                     first_token_s=min(self._limits.model_first_token_s, left), turn_s=left,
                 )  # fmt: skip
             except ModelUnavailable:
-                return Answer(NOT_ANSWERING, self._notes)
+                return NOT_ANSWERING, True
             except ModelError:
-                return Answer(UNREADABLE, self._notes)
+                return UNREADABLE, True
             if not reply.tool_calls:
-                return Answer(plain(reply.content) or NO_ANSWER, self._notes)
+                return plain(reply.content) or NO_ANSWER, False
             messages.append(self._assistant(reply.content, reply.tool_calls))
             for i, call in enumerate(reply.tool_calls):
                 outcome = self._dispatcher.dispatch(turn, call)
+                if turn.no_case is not None:  # no such case: the turn ends here
+                    return "", False
                 messages.append(
                     {
                         "role": "tool",
@@ -117,7 +153,42 @@ class Parley:
                         "content": outcome.text,
                     }
                 )
-        return Answer(OUT_OF_ROUNDS, self._notes)
+        return OUT_OF_ROUNDS, True
+
+    def _finish(self, turn: Turn, text: str, failed: bool) -> Answer:
+        if turn.no_case is not None:
+            said = (
+                f"I find no case {turn.no_case}."
+                if turn.no_case < 10**6
+                else "I find no such case."
+            )
+            return self._say(said, "")
+        gated = self._gate.answer(text)
+        names = turn.cases or {}
+        lead = [read_back(c, names.get(c)) for c in turn.read_back[:MAX_READ_BACK]]
+        lead += [f"I could not reach {self._dispatcher.label(s)}." for s in turn.unreachable]
+        indicators, many = facts(turn.details)
+        on_screen = gated.removed or indicators or many or (failed and bool(turn.details))
+        tail: list[str] = []
+        if on_screen:
+            tail.append(ON_SCREEN)
+        details = render(turn.details) if turn.details and on_screen else ""
+        if details and (indicators or many) and self._delivery.configured:
+            case = turn.read_back[0] if turn.read_back else None
+            title = f"Case {case}: {names.get(case, '')}".rstrip(": ") if case else "PARLEY details"
+            if not self._delivery.send(f"parley-{turn.session_id}", title, details):
+                tail.append(NOT_SENT)
+        spoken = " ".join(p for p in [*lead, gated.text, *tail] if p)
+        return self._say(spoken, printable(details))
+
+    def _say(self, spoken: str, details: str) -> Answer:
+        notes = self._notes
+        if self._speech is not None:
+            try:
+                self._speech.say(spoken)
+            except Exception:  # speech down: the answer stands as text, and the page says so
+                notes += (SPEECH_DOWN,)
+        return Answer(spoken, notes, details)
 
     @staticmethod
     def _call_id(call: RawToolCall, i: int) -> str:

@@ -28,7 +28,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from homelabnext.parley.llm import ModelTool, RawToolCall
@@ -38,6 +38,7 @@ from homelabnext.parley.reducers import Reducer
 from homelabnext.parley.settings import Limits, ServerGrant
 
 __all__ = [
+    "CASE_LIST",
     "MODEL_RESULT_CAP",
     "Dispatcher",
     "Outcome",
@@ -48,6 +49,8 @@ __all__ = [
 ]
 
 MODEL_RESULT_CAP = 4096
+CASE_LIST = "iris_list_cases"  # the read-back's source of a case's name (decision 12)
+CASE_LIST_LIMIT = 200  # the most the case server lists
 INT_MAX = 10**9  # an integer with a minimum and no maximum is bounded here (the record's bound)
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _WORD = re.compile(r"[a-z][a-z0-9_-]{0,31}")
@@ -72,6 +75,19 @@ class Turn:
     number: int
     trace_id: str
     calls: int = 0
+    #: the untouched answers of this turn's ok calls made by the model (the session's detail store)
+    details: list[Detail] = field(default_factory=list)
+    cases: dict[int, str] | None = None  # id -> name, from the list, when the turn needed it
+    read_back: list[int] = field(default_factory=list)  # the case ids this turn read, in order
+    no_case: int | None = None  # a case id that is not in the list: the turn ends on it
+    unreachable: list[str] = field(default_factory=list)  # servers that failed, once each
+
+
+@dataclass(frozen=True)
+class Detail:
+    server: str
+    tool: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -80,6 +96,7 @@ class Outcome:
     status: str  # ok | error | timeout | refused
     server: str = "-"
     tool: str = NOT_A_TOOL
+    raw: str = ""  # the untouched answer of an ok call: for code, never for the model
 
 
 def schema_problem(schema: Any) -> str | None:
@@ -184,10 +201,44 @@ class Dispatcher:
                 if (why := schema_problem(tool.schema)) is not None:
                     problems.append(f"granted tool {name}: {why}")
                 self._tools[name] = (sname, tool)
+        needs_name = [n for n, (_, t) in self._tools.items() if self._by_case(t.schema)]
+        if needs_name and CASE_LIST not in self._tools:
+            problems.append(f"granted tool {needs_name[0]} needs {CASE_LIST} for the read-back")
         if problems:
             self._tools = {}
             raise StartError("; ".join(problems[:12]))
         return [ModelTool(n, t.description, t.schema) for n, (_, t) in self._tools.items()]
+
+    @staticmethod
+    def _by_case(schema: Mapping[str, Any]) -> bool:
+        return "case_id" in (schema.get("properties") or {})
+
+    def label(self, server: str) -> str:
+        """How a failed server is named aloud."""
+        grant = self._grants.get(server)
+        return "the case manager" if grant is not None and grant.case_text else "the orchestrator"
+
+    def _case_names(self, turn: Turn) -> dict[int, str] | None:
+        """The case list, read once per turn by code (``initiator: code``); None when it failed."""
+        if turn.cases is None:
+            out = self.dispatch(
+                turn, RawToolCall("code", CASE_LIST, json.dumps({"limit": CASE_LIST_LIMIT})),
+                initiator="code",
+            )  # fmt: skip
+            rows = None
+            if out.status == "ok":
+                try:
+                    rows = json.loads(out.raw).get("cases")
+                except (ValueError, AttributeError, RecursionError):
+                    rows = None
+            if not isinstance(rows, list):
+                return None
+            turn.cases = {
+                r["id"]: str(r.get("name") or "")
+                for r in rows
+                if isinstance(r, dict) and type(r.get("id")) is int
+            }
+        return turn.cases
 
     # ------------------------------------------------------------------ the one place
     def dispatch(self, turn: Turn, call: RawToolCall, *, initiator: str = "model") -> Outcome:
@@ -198,7 +249,7 @@ class Dispatcher:
         parsed: Any = None
         size = 0
 
-        def finish(status: str, text: str) -> Outcome:
+        def finish(status: str, text: str, raw: str = "") -> Outcome:
             args = closed_arguments(schema, parsed) if schema is not None else {}
             self._writer.write(
                 session_id=turn.session_id, turn=turn.number, user=turn.user, initiator=initiator,
@@ -206,10 +257,14 @@ class Dispatcher:
                 duration_ms=max(0, int((self._clock() - started) * 1000)), status=status,
                 trace_id=turn.trace_id,
             )  # fmt: skip
-            return Outcome(text, status, server, name)
+            if status in ("error", "timeout") and server not in turn.unreachable and server != "-":
+                turn.unreachable.append(server)
+            return Outcome(text, status, server, name, raw)
 
-        turn.calls += 1
-        if turn.calls > self._limits.max_tool_calls or entry is None or call.oversize:
+        if initiator == "model":  # a call the code makes itself is not the model's to count
+            turn.calls += 1
+        over = initiator == "model" and turn.calls > self._limits.max_tool_calls
+        if over or entry is None or call.oversize or turn.no_case is not None:
             return finish("refused", REFUSED)
         try:
             parsed = json.loads(call.arguments or "{}")
@@ -218,6 +273,16 @@ class Dispatcher:
         args = validate_arguments(schema, parsed)
         if args is None:
             return finish("refused", REFUSED)
+        if initiator == "model" and self._by_case(schema):
+            case_id = args.get("case_id")
+            names = self._case_names(turn)
+            if names is None:
+                return finish("error", FAILED)
+            if case_id not in names:  # no such case: the turn ends on the fixed sentence
+                turn.no_case = case_id
+                return finish("refused", REFUSED)
+            if case_id not in turn.read_back:
+                turn.read_back.append(case_id)
         try:
             answer = self._servers[server].call_tool(name, args, self._limits.tool_timeout_s)
         except McpTimeout:
@@ -233,4 +298,6 @@ class Dispatcher:
             return finish("error", UNREADABLE)
         if not isinstance(reduced, str):
             return finish("error", UNREADABLE)
-        return finish("ok", _bounded(reduced))
+        if initiator == "model":
+            turn.details.append(Detail(server, name, answer.text))
+        return finish("ok", _bounded(reduced), answer.text)

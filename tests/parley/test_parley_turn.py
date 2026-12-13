@@ -237,7 +237,8 @@ def test_an_instruction_in_a_tool_result_cannot_widen_what_the_model_may_call(wo
          text_round("I will not do that.")],
         answers={"orch_queue_now": lambda a: inj, "orch_running": lambda a: ""},
     )  # fmt: skip
-    assert p.ask("queue?").text == "I will not do that."
+    # the stored answer is not a shape a reducer reads, so it counts as holding an indicator
+    assert p.ask("queue?").text == "I will not do that. The details are on your screen."
     assert [r["status"] for r in recs(sink)] == ["ok", "refused"]
     assert [c[0] for c in mcls.calls] == ["orch_queue_now"]
     # the result reached the model as a tool message (data), and the system prompt says so
@@ -259,7 +260,7 @@ def test_a_model_that_keeps_calling_tools_is_stopped_by_the_turn_limits(world):
         ),
     )
     ans = p.ask("loop")
-    assert ans.text == "I could not finish that within the limits."
+    assert ans.text == "I could not finish that within the limits. The details are on your screen."
     assert [r["status"] for r in recs(sink)] == ["ok", "ok", "refused"] and len(mcls.calls) == 2
 
 
@@ -269,7 +270,9 @@ def test_several_calls_in_one_round_are_each_dispatched_and_recorded(world):
         call_delta(1, "b", "orch_running", '{"limit": 2}'),
     )
     p, sink, mcls, _ = make(world, [two, text_round("both")])
-    assert p.ask("x").text == "both"
+    assert (
+        p.ask("x").text == "both The details are on your screen."
+    )  # "none" is not a readable shape
     assert [c[0] for c in mcls.calls] == ["orch_queue_now", "orch_running"] and len(sink) == 2
 
 
@@ -414,13 +417,13 @@ def test_a_key_is_never_sent_over_plain_http_beyond_loopback():
 
 
 # ----------------------------------------------------------------------------- start and ceiling
-def test_the_service_refuses_to_start_with_the_reducers_it_has_today(world):
+def test_the_service_refuses_to_start_for_a_tool_without_a_reducer(world):
     mcp, model, tmp = world
     msrv, _ = mcp()
     lsrv, _ = model([])
     st = settings(tmp, {"orch": (f"{msrv.url}/mcp", ("orch_queue_now",))})
     with pytest.raises(StartError, match="orch_queue_now has no reducer"):
-        build(st, resolver(**{"engine-a": lsrv.url}), writer([]))
+        build(st, resolver(**{"engine-a": lsrv.url}), writer([]), reducers={})
 
 
 def test_case_text_servers_are_not_used_unless_the_endpoint_is_declared_red(world):

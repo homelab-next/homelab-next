@@ -256,3 +256,43 @@ def reduce_text(text: str) -> str:
 
 def reducers_for(*names: str) -> dict[str, Reducer]:
     return dict.fromkeys(names, reduce_text)
+
+
+# ----------------------------------------------------------------------------- speech and ntfy
+class FakeTts:
+    """A text-to-speech engine: records every sentence handed to it (the gate's only exit)."""
+
+    def __init__(self) -> None:
+        self.sentences: list[str] = []
+
+    def speak(self, sentence: str) -> None:
+        self.sentences.append(sentence)
+
+    @property
+    def heard(self) -> str:
+        return " ".join(self.sentences)
+
+
+class FakeNtfy(BaseHTTPRequestHandler):
+    """An ntfy server: records each ``POST /<topic>`` (path, headers, body); ``status`` answers."""
+
+    got: ClassVar[list[tuple[str, dict[str, str], str]]] = []
+    status: ClassVar[int] = 200
+
+    def log_message(self, *_a: Any) -> None:
+        pass
+
+    def do_POST(self) -> None:
+        cls = type(self)
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode()
+        cls.got.append((self.path, dict(self.headers), body))
+        raw = b'{"id":"x"}'
+        self.send_response(cls.status)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+def fake_ntfy(status: int = 200) -> tuple[Serving, type[FakeNtfy]]:
+    cls = type("ScriptedNtfy", (FakeNtfy,), {"got": [], "status": status})
+    return Serving(cls), cls
