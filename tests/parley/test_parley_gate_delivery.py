@@ -400,7 +400,7 @@ def test_the_details_go_to_the_broker_as_one_notify_post_defanged(world):
     assert (call["op"], call["action"]) == ("call", "notify.post")
     params = call["params"]
     assert params["title"] == "Case 15: Ledger intrusion" and params["channel"] == "parley"
-    assert params["tlp"] == "red" and params["case_id"] == "15"
+    assert params["case_id"] == "15" and "tlp" not in params
     assert not {"click", "attach", "actions", "link", "url"} & set(params)
     body = params["body"]
     assert "198[.]51[.]100[.]77" in body and "evil-c2[.]example[.]com" in body
@@ -429,7 +429,6 @@ def test_no_bearer_and_no_identity_is_sent_to_the_broker(world):
         "title",
         "body",
         "severity",
-        "tlp",
         "case_id",
     }
 

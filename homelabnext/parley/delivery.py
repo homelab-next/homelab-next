@@ -7,7 +7,7 @@ decision 11).
 * the operator's notification channel gets one message per turn, posted as the broker's
   ``notify.post`` (:class:`homelabnext.broker.client.BrokerClient`), so the broker's audit, rate
   limit, emergency switch and TLP gate apply (the site declares the channel ``red``; the message
-  claims ``red``). The case number and name are the title; the body is the same text with every
+  carries no TLP field of its own: the operator does not need one). The case number and name are the title; the body is the same text with every
   address, host name, URL, mail address and path defanged, at most :data:`NOTIFY_BYTES` bytes with
   "more on the page"; no click action, attachment or link is asked for. PARLEY holds no notification
   address, topic or token, and sends no bearer and no identity: the broker takes the caller from
@@ -167,7 +167,6 @@ class Delivery:
             "title": " ".join(defang(title).split())[:_TITLE_CAP] or "PARLEY details",
             "body": _cut(defang(text), NOTIFY_BYTES),
             "severity": "info",
-            "tlp": "red",
         }
         if case_id is not None:
             params["case_id"] = str(case_id)
