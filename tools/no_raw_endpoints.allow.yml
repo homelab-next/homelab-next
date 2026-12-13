@@ -51,6 +51,8 @@ allow:
     reason: scanner tests plant documentation-range addresses on purpose
   - path: "tests/agent/test_agent_screen.py"
     reason: screener tests plant documentation-range addresses to prove they are redacted from prompts
+  - path: "tests/parley/test_parley_gate_delivery.py"
+    reason: PARLEY's gate tests plant documentation-range addresses to prove they never reach the model or the speech and arrive defanged in the notification
   - path: "ansible/roles/example_service/tasks/health.yml"
     reason: loopback health probe of the service the role just started (not a cross-service endpoint)
   - path: "schemas/ocsf/negative/*.tlp-not-a-label.json"

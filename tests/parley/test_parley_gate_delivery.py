@@ -32,7 +32,7 @@ from parley_fakes import (
 
 from homelabnext import cases_mcp
 from homelabnext.parley.agent import NOT_SENT, read_back
-from homelabnext.parley.delivery import NTFY_BYTES, Delivery, facts, render
+from homelabnext.parley.delivery import NOTIFY_BYTES, Delivery, facts, render
 from homelabnext.parley.dispatch import Detail, StartError, schema_problem
 from homelabnext.parley.gate import ON_SCREEN, Gate, GatedSpeech
 from homelabnext.parley.indicators import defang, find, scrub
@@ -409,7 +409,7 @@ def test_the_details_go_to_the_broker_as_one_notify_post_defanged(world):
     assert SHA in body and MD5 in body  # a hash cannot be defanged; the operator needs it
     for raw in (IP4, C2, URL, MAIL, IP6, "http://", "https://"):
         assert raw not in body
-    assert len(body.encode()) <= NTFY_BYTES
+    assert len(body.encode()) <= NOTIFY_BYTES
     assert leaks(tts.heard) == [] and ans.text.endswith(ON_SCREEN) and NOT_SENT not in ans.text
     assert IP4 in ans.details and SHA in ans.details  # the page panel: text, as the tool said it
     assert not any(IP4 in x or SHA in x for x in sink)  # nothing of the details is recorded
@@ -456,7 +456,7 @@ def test_more_than_five_rows_goes_to_the_broker_and_a_long_body_is_cut_with_a_po
     p.ask("iocs")
     (call,) = broker.calls
     body = call["params"]["body"]
-    assert len(body.encode()) <= NTFY_BYTES and body.endswith("more on the page")
+    assert len(body.encode()) <= NOTIFY_BYTES and body.endswith("more on the page")
     assert "203.0.113." not in body.replace("203[.]0[.]113[.]", "")
 
 
@@ -708,14 +708,14 @@ def test_the_notify_settings_name_the_broker_socket_and_unknown_keys_are_refused
         {
             "broker_socket": "/run/b.sock",
             "topic": "x",
-        },  # a direct ntfy key is not a setting any more
+        },  # a direct-send key is not a setting any more
         {"broker_socket": "/run/b.sock", "token_file": "/x"},
         {"broker_socket": "/run/b.sock", "channel": "a b"},
     ):
         with pytest.raises(SettingsError):
             load_settings(_doc(tmp_path, notify=bad))
     with pytest.raises(SettingsError, match="unknown"):
-        load_settings(_doc(tmp_path, ntfy={"topic": "parley"}))
+        load_settings(_doc(tmp_path, push={"topic": "parley"}))
     with pytest.raises(SettingsError, match="unknown"):
         load_settings(_doc(tmp_path, limits={"max_spoken_words": 70, "speak_everything": True}))
     with pytest.raises(SettingsError):
