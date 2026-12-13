@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# S01: an agent whose last successful run is older than its own bound is run again.  The bound and
+# the measurement are a deterministic producer's (a freshness watcher that reads the controller's
+# run records and each agent's allowed age); it emits one hand-off request of kind `stale-rerun`
+# per stale agent, and this pack turns it into one job at low priority.  It complements the
+# timers, it does not replace them: a timer that fired and a run that succeeded leave nothing
+# stale.  The site's rule coalesces by `to_agent` over the agent's bound, so a stale agent is
+# asked once per window however often the watcher looks, and A02's limits still hold for a run
+# that then fails.  Only depth 0: a re-run is never the result of another hand-off.
+pack: agent-stale-rerun
+version: 1
+description: Queue one low-priority job of an agent whose last successful run is too old.
+trigger:
+  event: homelabnext.agent.handoff.requested
+  where:
+    - {ref: $event.source, equals: "svc:freshness-watch"}
+    - {ref: $event.data.kind, in: [stale-rerun]}
+    - {ref: $event.data.depth, in: [0]}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: $event.data.to_agent
+      idempotency_key: $event.id
+      priority: 80
+      task_description: $event.data.note
+fixtures:
+  - name: stale-agent-rerun
+    event:
+      specversion: "1.0"
+      id: evt-stale-0001
+      source: svc:freshness-watch
+      type: homelabnext.agent.handoff.requested
+      time: "2026-01-01T00:00:00Z"
+      data: {handoff_id: stale-intel-analyst-2026-01-01T00, kind: stale-rerun, from: "svc:freshness-watch", to_agent: intel-analyst, note: tasks/stale/intel-analyst.md, priority: 80, depth: 0, reason: stale}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: intel-analyst, idempotency_key: evt-stale-0001, priority: 80, task_description: tasks/stale/intel-analyst.md}
+          result: executed
+  - name: an-agent-cannot-declare-another-stale
+    event:
+      specversion: "1.0"
+      id: evt-stale-0002
+      source: svc:handoff-watch
+      type: homelabnext.agent.handoff.requested
+      time: "2026-01-01T00:01:00Z"
+      data: {handoff_id: stale-forged, kind: stale-rerun, from: "profile:triage", to_agent: intel-analyst, note: tasks/stale/intel-analyst.md, priority: 80, depth: 0}
+    expect:
+      triggered: false
+      calls: []

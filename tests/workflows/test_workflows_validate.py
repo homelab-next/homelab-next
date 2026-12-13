@@ -19,6 +19,10 @@ ALL = (
     "case-opened-notify",
     "proposal-validate",
     "agent-job-retry",
+    "agent-handoff",
+    "agent-stale-rerun",
+    "agent-escalate",
+    "agent-job-escalate",
 )
 
 
@@ -245,6 +249,8 @@ from homelabnext.workflows import cti_schedules as _cti
 RUNNABLE = (
     "proposal-validate",
     "agent-job-retry",
+    "agent-handoff",
+    "agent-stale-rerun",
     *(_cti.pack_name(t[0]) for t in _cti.TIMERS),
     "watch-cti-freshness",
     "watch-honeypot-lake",

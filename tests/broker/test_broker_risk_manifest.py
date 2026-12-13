@@ -50,6 +50,7 @@ EXPECTED = {
         "notify.post": (2, "auto", "auto", HOLD),
         "dns.block-domains": (7, HOLD, HOLD, HOLD),
         "host.isolate": (5, "auto_notify", HOLD, HOLD),
+        "escalation.file": (2, "auto", "auto", HOLD),  # same vector as agent.job.submit
     },
     LANES: {
         **_LANE_WRITES,
