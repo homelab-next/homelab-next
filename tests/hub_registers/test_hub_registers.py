@@ -4,6 +4,7 @@ YAML register files built here at run time, withheld like the other generated pa
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -122,7 +123,7 @@ def _site(root) -> RegistersSite:
 
 
 def _get(site: RegistersSite, route: str, query: str = "") -> str:
-    code, ctype, raw = site.handle(route, query, _doc())
+    code, ctype, raw, _ = site.handle(route, query, _doc())
     assert (code, ctype) == (200, "text/html; charset=utf-8")
     return raw.decode()
 
@@ -166,21 +167,159 @@ def test_the_public_view_never_carries_a_register_page():
 
 
 # ---------------------------------------------------------------- the pages
+def _section(html: str, col: str) -> str:
+    """The HTML of one board column, from its ``<section>`` to the next one (or the board end)."""
+    start = html.index(f'<section class="kcol c-{col}">')
+    return html[start : html.index("</section>", start)]
+
+
+def _cards(root, cards, columns=None) -> None:
+    doc = {"cards": cards}
+    if columns is not None:
+        doc["columns"] = columns
+    _dump(root / "kanban.yml", doc)
+
+
+def _ago(days: int) -> str:
+    return (dt.datetime.fromtimestamp(T0, dt.UTC) - dt.timedelta(days=days)).strftime("%Y-%m-%d")
+
+
 def test_kanban_shows_cards_projects_and_steps(regs):
     html = _get(_site(regs), "/kanban")
     assert "<h2>Kanban</h2>" in html and "blocked card" in html and "a project" in html
-    assert "PRJ-001</code></a> &middot; 1/2" in html and "it worked" in html
+    assert ">PRJ-001</a>" in html and "it worked" in html
     assert "<code>file.py</code> &amp; <strong>this</strong>" in html
     assert "owner:claude" in html and "step two card" in html
     assert "archived thing" not in html  # the archive is ?status=done
-    assert html.index("Blocked</h3>") < html.index("To Do</h3>") < html.index("Projects (partial)")
+    assert html.index("Blocked <") < html.index("To Do <") < html.index("Projects (partial)")
     done = _get(_site(regs), "/kanban", "status=done")
     assert "archived thing" in done and "blocked card" not in done
+
+
+def test_kanban_is_a_board_of_columns_side_by_side(regs):
+    html = _get(_site(regs), "/kanban")
+    assert html.count('<div class="board">') == 1
+    starts = [html.index(f'<section class="kcol c-{c}">') for c in ("blocked", "todo", "partial")]
+    assert starts == sorted(starts) and html.count('<section class="kcol') == 3
+    assert "blocked card" in _section(html, "blocked")
+    assert "step two card" in _section(html, "todo")
+    assert "a project" in _section(html, "partial")
+    assert "blocked card" not in _section(html, "todo")
+    assert "archived thing" not in html and "<script" not in html and "style=" not in html
+
+
+def test_kanban_project_card_shows_step_progress(regs):
+    html = _get(_site(regs), "/kanban")
+    assert '<progress max="2" value="1">1/2</progress>' in html and "1/2 steps" in html
+    assert "next: 2. step two" in html
+    assert "no step closed yet" not in _section(html, "partial")
+    assert "last step closed" in _section(html, "partial")
+    assert "step of a project" in _section(html, "todo")
+    assert 'class="kc k-project"' in html and 'class="kc k-step"' in html
+
+
+def test_kanban_card_badges_by_type_and_age(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    tag = lambda cls, text: {"class": cls, "text": text}  # noqa: E731
+    _cards(root, [
+        {"title": "fresh", "column": "todo", "date": _ago(3)},
+        {"title": "watch", "column": "todo", "date": _ago(20),
+         "tags": [tag("tag-priority-high", "high")]},
+        {"title": "act", "column": "todo", "date": _ago(45),
+         "tags": [tag("evil-class", "odd"), tag("tag-owner", "owner:bob")]},
+        {"title": "typed", "column": "todo", "date": _ago(1), "owner": "carol", "tag": "bug"},
+    ])  # fmt: skip
+    html = _get(_site(root), "/kanban")
+    assert "<span>3 d</span>" in html
+    assert '<span class="age-1">2 wk</span>' in html and '<span class="age-3">6 wk</span>' in html
+    assert '<span class="bd sev-high">high</span>' in html
+    assert '<span class="bd sev-none">odd</span>' in html and "evil-class" not in html
+    assert '<span class="bd agent">owner:bob</span>' in html
+    assert '<span class="bd agent">owner:carol</span>' in html
+    assert reg._age_badge(0) == "<span>today</span>" and reg._age_badge(None) == ""
+    assert reg._age_text(130) == "4 mo" and reg._days("not a date", T0) is None
+    assert reg._days(_ago(7), T0) == 7
+
+
+def test_kanban_owner_filter_and_search_apply_to_the_board(regs):
+    site = _site(regs)
+    html = _get(site, "/kanban", "owner=claude")
+    assert "blocked card" in html and "step two card" not in html and "a project" not in html
+    assert '<span class="cnt">1 / 1</span>' in _section(html, "blocked")
+    assert '<span class="cnt">0 / 1</span>' in _section(html, "todo")
+    assert '<input type="hidden" name="owner" value="claude">' in html
+    narrowed = _get(site, "/kanban", "q=PROJECT")
+    assert "a project" in narrowed and "blocked card" not in narrowed
+    assert 'name="q" value="PROJECT"' in narrowed
+    assert "<b>claude (1)</b>" in _get(site, "/kanban", "owner=claude")
+    assert '<span class="cnt">1</span>' in _section(_get(site, "/kanban"), "blocked")
+
+
+def test_kanban_answer_block_counts_moving_stuck_and_stale_projects(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    _cards(root, [
+        {"title": "a", "column": "progress", "date": _ago(1)},
+        {"title": "b", "column": "todo", "date": _ago(2)},
+        {"title": "c", "column": "blocked", "date": _ago(40), "parked": True},
+        {"id": "PRJ-7", "title": "old project", "column": "partial", "date": _ago(90),
+         "steps": [{"n": 1, "text": "s", "status": "open"}]},
+        {"id": "PRJ-8", "title": "live project", "column": "partial", "date": _ago(90),
+         "steps": [{"n": 1, "text": "s", "status": "done", "date": _ago(2)}]},
+    ], columns=[{"id": "blocked", "title": "Blocked"}, {"id": "todo", "title": "To Do"},
+                {"id": "progress", "title": "In Progress"}, {"id": "partial", "title": "P"}])  # fmt: skip
+    html = _get(_site(root), "/kanban")
+    assert "1 In Progress, 1 To Do." in html
+    assert '1 Blocked; oldest <span class="age-3">5 wk</span>; 1 parked.' in html
+    assert "2 open; 1 with no step closed in 14 days: " in html
+    assert '<a href="/kanban?id=PRJ-7">PRJ-7</a>' in html and "PRJ-8</a>, " not in html
+
+
+def test_kanban_column_cap_links_to_the_column_list(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    _cards(root, [{"title": f"card {n:02d}", "column": "todo", "date": _ago(n % 9 + 1),
+                   "tags": [{"class": "tag-owner", "text": "owner:bob"}]} for n in range(35)],
+           columns=[{"id": "todo", "title": "To Do"}])  # fmt: skip
+    site = _site(root)
+    html = _get(site, "/kanban")
+    assert html.count('<div class="kc ') == reg.KANBAN_COLUMN_CAP
+    assert '<a href="/kanban?status=todo">+5 more</a>' in html
+    assert '<span class="cnt">35</span>' in html
+    assert "+5 more" not in _get(site, "/kanban", "q=card 0")
+    kept = _get(site, "/kanban", "owner=bob")
+    assert '<a href="/kanban?owner=bob&amp;status=todo">+5 more</a>' in kept
+    listing = _get(site, "/kanban", "status=todo")
+    assert 'class="board"' not in listing and "35 records, showing 1-35" in listing
+    assert listing.count('<div class="kc ') == 35
+
+
+def test_kanban_empty_declared_column_is_drawn(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    _cards(root, [{"title": "x", "column": "todo", "date": _ago(1)}],
+           columns=[{"id": "rfi", "title": "Open RFIs", "subtitle": "generated elsewhere"},
+                    {"id": "blocked", "title": "Blocked"}, {"id": "todo", "title": "To Do"},
+                    {"id": "done"}])  # fmt: skip
+    html = _get(_site(root), "/kanban")
+    assert '<section class="kcol c-rfi">' in html and "generated elsewhere" in html
+    assert '<section class="kcol c-blocked">' in html
+    assert 'class="muted">none</p>' in _section(html, "blocked")
+
+
+def test_kanban_undeclared_column_is_appended_and_classed_other(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    _cards(root, [{"title": "x", "column": "<b>weird</b>", "date": _ago(1)}])
+    html = _get(_site(root), "/kanban")
+    assert '<section class="kcol c-other">' in html and "&lt;b&gt;weird" in html
 
 
 def test_kanban_id_filter_shows_a_project_with_its_step_cards(regs):
     html = _get(_site(regs), "/kanban", "id=PRJ-001")
     assert "a project" in html and "step two card" in html and "blocked card" not in html
+    assert 'class="board"' not in html and "<details open>" in html
 
 
 def test_lessons_show_every_field_and_the_counts(regs):
@@ -270,7 +409,7 @@ def test_hostile_values_are_escaped_on_every_page(tmp_path):
         contributing_factors=[bad], note=bad)]})  # fmt: skip
     _dump(root / "kanban.yml", {"cards": [
         {"id": "PRJ-9", "title": bad, "column": "todo", "date": bad,
-         "tags": [{"text": bad}], "body": [bad + '<a href="javascript:x()">link</a>'],
+         "tags": [{"text": bad, "class": bad}], "owner": bad, "body": [bad + '<a href="javascript:x()">link</a>'],
          "steps": [{"n": bad, "text": bad, "status": "done", "result": bad}]},
         {"title": "other", "column": bad},
     ]})  # fmt: skip
@@ -336,6 +475,11 @@ def test_hostile_values_are_escaped_on_every_page(tmp_path):
                 "tr",
                 "th",
                 "td",
+                "form",
+                "input",
+                "button",
+                "progress",
+                "section",
             }, (route, tags)
     assert "&lt;script&gt;" in _get(site, "/lessons", "id=LL-001")
 
@@ -481,6 +625,39 @@ def test_a_large_register_renders_a_bounded_page(tmp_path):
     _write(root, lessons=[_lesson(n, symptom="s" * 2000) for n in range(1, 801)])
     html = _get(_site(root), "/lessons")
     assert html.count("<details") == reg.PAGE_SIZE and len(html) < 300_000
+
+
+def test_a_large_kanban_renders_a_bounded_board(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    cols = ["blocked", "todo", "progress", "partial"]
+    _cards(root, [{"title": f"card {n}", "column": cols[n % 4], "date": "2026-11-01",
+                   "body": "b" * 2000} for n in range(400)])  # fmt: skip
+    html = _get(_site(root), "/kanban")
+    assert html.count('<div class="kc ') == 4 * reg.KANBAN_COLUMN_CAP and len(html) < 600_000
+    assert len(_get(_site(root), "/kanban", "status=todo")) < 600_000
+
+
+def test_register_pages_allow_a_get_form_to_self_and_no_script(regs):
+    site = _site(regs)
+    for route in ROUTES.values():
+        code, _, raw, headers = site.handle(route, "", _doc())
+        csp = headers["Content-Security-Policy"]
+        assert code == 200 and "form-action 'self'" in csp
+        assert "script-src" not in csp and "unsafe-inline" not in csp and "connect-src" not in csp
+        html = raw.decode()
+        assert f'<form class="search" method="get" action="{route}">' in html
+        assert 'method="post"' not in html.lower() and "<script" not in html
+    html = _get(site, "/lessons", "status=open&system=lake&page=2&id=LL-003")
+    assert '<input type="hidden" name="status" value="open">' in html
+    assert '<input type="hidden" name="system" value="lake">' in html
+    assert 'name="page"' not in html and 'name="id"' not in html
+    assert "?q=" not in _get(site, "/lessons")  # the address-bar hint is gone
+
+
+def test_a_search_value_comes_back_only_inside_an_escaped_attribute(regs):
+    html = _get(_site(regs), "/kanban", "q=%22%3E%3Cscript%3E")
+    assert 'value="&quot;&gt;&lt;script&gt;"' in html and "<script" not in html
 
 
 # ---------------------------------------------------------------- served, front door only

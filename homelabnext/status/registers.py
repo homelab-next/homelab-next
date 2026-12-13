@@ -21,10 +21,11 @@ and when they were fetched; every page shows both and a loud STALE banner when t
 older than :data:`STALE_AFTER_S`.  The pages are withheld (ADR-0033 decision 8): private group,
 ``red``, only through the trusted front door; they are in no public view.
 
-Filters are query-string only (the console's CSP allows no form and no script): ``?q=`` text
-search, ``?status=`` (the column on Kanban, the kind on Runbooks, the verdict on Invariants),
-``?system=`` (Lessons, Runbooks), ``?pillar=`` (Invariants), ``?id=`` (one record, opened), and
-``?page=``.  A page holds at most :data:`PAGE_SIZE` records.
+Filters are query-string only, and the only form is a ``GET`` search box back to the same page
+(these routes send ``form-action 'self'``; there is still no script): ``?q=`` text search,
+``?status=`` (the column on Kanban, the kind on Runbooks, the verdict on Invariants),
+``?system=`` (Lessons, Runbooks), ``?pillar=`` (Invariants), ``?owner=`` (Kanban), ``?id=`` (one
+record, opened), and ``?page=``.  A page holds at most :data:`PAGE_SIZE` records.
 
 Reading: each file is parsed once with the repository's budgeted unique-key loader (a file above
 :data:`MAX_FILE_BYTES` is refused unread) and cached by (mtime, size, inode); a request never
@@ -52,12 +53,18 @@ import yaml
 
 from homelabnext._yaml import UniqueKeyStrDateLoader
 
-from .render import _e, nav_html, shell_html
+from .render import _e, nav_html, shell_html, style_hash
 
 __all__ = ["MAX_FILE_BYTES", "PAGE_SIZE", "ROUTES", "STALE_AFTER_S", "RegistersSite"]
 
-Response = tuple[int, str, bytes]
+Response = tuple[int, str, bytes, dict[str, str]]
 HTML = "text/html; charset=utf-8"
+#: the hub's CSP with a form allowed to ``GET`` back to the hub (the search box); still no script
+CSP = (
+    f"default-src 'none'; style-src {style_hash()}; img-src 'self' data:; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+_PAGE_HEADERS = {"Content-Security-Policy": CSP}
 ROUTES = ("/kanban", "/lessons", "/runbooks", "/invariants")
 FILES = {
     "/kanban": "kanban.yml",
@@ -73,6 +80,12 @@ MAX_META_BYTES = 64 * 1024
 STALE_AFTER_S = 2 * 3600
 PAGE_SIZE = 25
 KANBAN_PAGE_SIZE = 40
+#: cards drawn per board column; the rest are one link away (``?status=<column>``)
+KANBAN_COLUMN_CAP = 30
+#: a card or a project with no closed step this old is "watch" (class ``age-1``) ...
+AGE_WATCH_DAYS = 14
+#: ... and this old is "act" (class ``age-3``)
+AGE_ACT_DAYS = 30
 MAX_TEXT = 20_000
 MAX_Q = 100
 _VALUE = re.compile(r"[A-Za-z0-9._:/@ -]{1,64}")
@@ -192,8 +205,8 @@ def _params(query: str) -> dict[str, str]:
         elif k == "page":
             if v.isdigit() and len(v) <= 6:
                 out["page"] = v
-        elif k in ("status", "system", "id", "pillar") and _VALUE.fullmatch(v):
-            out[k] = v.strip()
+        elif k in ("status", "system", "id", "pillar", "owner", "scope") and _VALUE.fullmatch(v):
+            out[k] = v.strip().lower() if k in ("owner", "scope") else v.strip()
     return out
 
 
@@ -245,13 +258,81 @@ def _pager(route: str, params: Mapping[str, str], page: int, pages: int, total: 
     )
 
 
+_FILTERS = ("q", "status", "system", "id", "pillar", "owner", "scope")
+
+
+def _search(route: str, params: Mapping[str, str], placeholder: str) -> str:
+    """The search box: a ``GET`` form to the page's own route that keeps the active filters
+    (never the page or the opened record)."""
+    keep = "".join(
+        f'<input type="hidden" name="{k}" value="{_e(params[k])}">'
+        for k in ("status", "system", "pillar", "owner", "scope")
+        if k in params
+    )
+    return (
+        f'<form class="search" method="get" action="{_e(route)}">{keep}'
+        f'<input type="search" name="q" value="{_e(params.get("q", ""))}" maxlength="{MAX_Q}" '
+        f'placeholder="{_e(placeholder)}" aria-label="{_e(placeholder)}">'
+        "<button>Search</button></form>"
+    )
+
+
+def _answer(lines: Sequence[tuple[str, str]]) -> str:
+    """The page header: one labelled line per question the page answers.  The label is escaped
+    here; the value is HTML the caller has already escaped."""
+    rows = "".join(f"<div><i>{_e(label)}</i> {body}</div>" for label, body in lines)
+    return f'<div class="answer">{rows}</div>'
+
+
+def _stat(label: str, value: int | str, state: str, meaning: str, href: str) -> str:
+    """One tile: a count is never shown without its name and one line of what it means."""
+    st = state if state in ("ok", "warn", "fail", "unknown", "stale") else "unknown"
+    return (
+        f'<a class="stat {st}" href="{_e(href)}"><b>{_e(value)}</b>{_e(label)}'
+        f"<span>{_e(meaning)}</span></a>"
+    )
+
+
+def _stats(items: Sequence[str]) -> str:
+    return f'<div class="stats">{"".join(items)}</div>' if items else ""
+
+
+def _days(date_text: Any, now: float) -> int | None:
+    """Whole days from a ``YYYY-MM-DD`` text to ``now`` (UTC), or None when it is not a date."""
+    s = _t(date_text, 20)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return None
+    try:
+        then = dt.date.fromisoformat(s)
+    except ValueError:
+        return None
+    return (dt.datetime.fromtimestamp(now, dt.UTC).date() - then).days
+
+
+def _age_text(days: int) -> str:
+    if days < 1:
+        return "today"
+    if days < AGE_WATCH_DAYS:
+        return f"{days} d"
+    if days < 90:
+        return f"{days // 7} wk"
+    return f"{days // 30} mo"
+
+
+def _age_badge(days: int | None, *, ago: bool = False) -> str:
+    """How old, as ``today`` / ``3 d`` / ``5 wk`` / ``4 mo``; coloured ``age-1`` from
+    :data:`AGE_WATCH_DAYS` days and ``age-3`` from :data:`AGE_ACT_DAYS`.  Empty for no date."""
+    if days is None:
+        return ""
+    cls = "age-3" if days >= AGE_ACT_DAYS else "age-1" if days >= AGE_WATCH_DAYS else ""
+    text = _age_text(days) + (" ago" if ago and days >= 1 else "")
+    return f'<span class="{cls}">{text}</span>' if cls else f"<span>{text}</span>"
+
+
 def _filter_note(route: str, params: Mapping[str, str]) -> str:
-    active = {k: v for k, v in params.items() if k in ("q", "status", "system", "id", "pillar")}
+    active = {k: v for k, v in params.items() if k in _FILTERS}
     if not active:
-        return (
-            '<p class="muted">Search: add <code>?q=text</code> to the address (the console '
-            "allows no form).</p>"
-        )
+        return ""
     shown = ", ".join(f"{_e(k)} = <code>{_e(v)}</code>" for k, v in active.items())
     return f'<p>Filtered by {shown} &middot; <a href="{_e(route)}">clear</a></p>'
 
@@ -474,52 +555,139 @@ class RegistersSite:
             )
         main = f"<h2>{_e(title)}</h2>{self._snapshot()}{body}"
         html_ = shell_html(doc, title, main, nav=nav_html(doc, live=True, private=True))
-        return 200, HTML, html_.encode("utf-8")
+        return 200, HTML, html_.encode("utf-8"), dict(_PAGE_HEADERS)
 
     # -- kanban --
 
     def _kanban(self, route: str, params: Mapping[str, str]) -> str:
+        """The board (no ``status``, no ``id``): the open columns side by side.  The list
+        (``?status=<column>``, ``done`` included, or ``?id=``): the paginated records."""
         loaded = self._load(route)
-        cols = [
-            (str(c["id"]), _t(c.get("title"), 120) or str(c["id"]))
-            for c in loaded.extra["columns"]
-            if isinstance(c, Mapping) and c.get("id")
-        ] or list(DEFAULT_COLUMNS)
-        order = {cid: i for i, (cid, _) in enumerate(cols)}
+        now = self.clock()
+        cols, subtitles = [], {}
+        for c in loaded.extra["columns"]:
+            if isinstance(c, Mapping) and c.get("id"):
+                cid = _t(c["id"], 64)
+                cols.append((cid, _t(c.get("title"), 120) or cid))
+                if c.get("subtitle"):
+                    subtitles[cid] = _t(c["subtitle"], 300)
+        cols = cols or list(DEFAULT_COLUMNS)
         titles = dict(cols)
+        projects = {
+            _t(r.d.get("id"), 40): _t(r.d.get("title"), 80)
+            for r in loaded.rows
+            if _is_project(r.d) and r.d.get("id")
+        }
         counts = Counter(_t(r.d.get("column")) or "?" for r in loaded.rows)
         want = params.get("status")
+        listing = bool(want) or "id" in params
+        owner_counts = Counter(
+            o
+            for r in loaded.rows
+            if (_t(r.d.get("column")) or "?") != "done"
+            and (o := _owner(r.d))
+            and _VALUE.fullmatch(o)
+        )
+        visible = {c: n for c, n in counts.items() if c != "done"}
+        out = []
+        if not listing:
+            out.append(self._kanban_answer(loaded.rows, titles, now))
+        out += [
+            _search(route, params, "Search cards"),
+            _chips(route, params, "owner", owner_counts),
+            _chips(route, params, "status", {**visible, "done": counts.get("done", 0)}),
+            _filter_note(route, params),
+        ]
+        if listing:
+            out += self._kanban_list(route, params, loaded.rows, cols, titles, projects, now)
+        else:
+            out.append(_board(route, params, loaded.rows, cols, subtitles, projects, now, counts))
+        return "".join(out)
+
+    def _kanban_answer(self, rows: Sequence[_Row], titles: Mapping[str, str], now: float) -> str:
+        """Moving / Stuck / Projects, over the open cards before any filter."""
+        live = [r.d for r in rows if (_t(r.d.get("column")) or "?") != "done"]
+        by = Counter(_t(d.get("column")) or "?" for d in live)
+
+        def name(col: str) -> str:
+            return _e(titles.get(col, col))
+
+        blocked = [d for d in live if _t(d.get("column")) == "blocked"]
+        ages = [a for d in blocked if (a := _days(d.get("date"), now)) is not None]
+        stuck = f"{by.get('blocked', 0)} {name('blocked')}"
+        if ages:
+            stuck += f"; oldest {_age_badge(max(ages))}"
+        parked = sum(1 for d in live if d.get("parked"))
+        if parked:
+            stuck += f"; {parked} parked"
+        stale = []
+        for d in live:
+            if _is_project(d) and d.get("id"):
+                age = _project_idle_days(d, now)
+                if age is None or age >= AGE_WATCH_DAYS:
+                    stale.append((age, _t(d.get("id"), 40)))
+        stale.sort(key=lambda t: (t[0] is not None, -(t[0] or 0)))
+        links = ", ".join(
+            f'<a href="{_e(_href("/kanban", {}, id=pid))}">{_e(pid)}</a>' for _, pid in stale[:5]
+        )
+        projects = sum(1 for d in live if _is_project(d))
+        proj = f"{projects} open; {len(stale)} with no step closed in {AGE_WATCH_DAYS} days"
+        if links:
+            proj += f": {links}"
+        return _answer(
+            [
+                (
+                    "Moving",
+                    f"{by.get('progress', 0)} {name('progress')}, {by.get('todo', 0)} "
+                    f"{name('todo')}.",
+                ),
+                ("Stuck", stuck + "."),
+                ("Projects", proj + "."),
+            ]
+        )
+
+    def _kanban_list(
+        self,
+        route: str,
+        params: Mapping[str, str],
+        all_rows: Sequence[_Row],
+        cols: Sequence[tuple[str, str]],
+        titles: Mapping[str, str],
+        projects: Mapping[str, str],
+        now: float,
+    ) -> list[str]:
+        order = {cid: i for i, (cid, _) in enumerate(cols)}
+        want = params.get("status")
         rows = []
-        for r in loaded.rows:
+        for r in all_rows:
             col = _t(r.d.get("column")) or "?"
             if (want and col != want) or (not want and col == "done"):
                 continue
             if "q" in params and params["q"].lower() not in r.hay:
+                continue
+            if "owner" in params and _owner(r.d) != params["owner"]:
                 continue
             if "id" in params and not _kanban_has_id(r.d, params["id"]):
                 continue
             rows.append((col, r))
         rows.sort(key=lambda cr: _date_key(cr[1].d), reverse=True)
         rows.sort(key=lambda cr: order.get(cr[0], len(order)))
-        total = len(rows)
         page_rows, page, pages = _paginate(rows, params, KANBAN_PAGE_SIZE)
-        visible = {c: n for c, n in counts.items() if c != "done"}
         out = [
-            _chips(route, params, "status", {**visible, "done": counts.get("done", 0)}),
-            _filter_note(route, params),
             '<p class="muted">The RFI column is generated from the task queue and is not part '
             "of this snapshot. Completed cards are the archive: <code>?status=done</code>.</p>",
-            _pager(route, params, page, pages, total, KANBAN_PAGE_SIZE),
+            _pager(route, params, page, pages, len(rows), KANBAN_PAGE_SIZE),
         ]
         last = None
+        opened = "id" in params
         for col, r in page_rows:
             if col != last:
                 out.append(f"<h3>{_e(titles.get(col, col))}</h3>")
                 last = col
-            out.append(_card(r.d, col))
+            out.append(_card(r.d, col, now=now, projects=projects, opened=opened))
         if not page_rows:
             out.append('<p class="muted">no card matches</p>')
-        return "".join(out)
+        return out
 
     # -- lessons --
 
@@ -532,6 +700,7 @@ class RegistersSite:
         page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
         opened = "id" in params
         out = [
+            _search(route, params, "Search lessons"),
             _chips(route, params, "status", statuses),
             _chips(route, params, "system", systems),
             _filter_note(route, params),
@@ -555,6 +724,7 @@ class RegistersSite:
         lessons = self._lessons_by_system() if page_rows else {}
         out = [
             '<p class="muted">The status filter here is the runbook kind.</p>',
+            _search(route, params, "Search runbooks"),
             _chips(route, params, "status", kinds),
             _chips(route, params, "system", systems),
             _filter_note(route, params),
@@ -617,6 +787,7 @@ class RegistersSite:
         ]
         page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
         out += [
+            _search(route, params, "Search criteria"),
             _chips(route, params, "status", {s: tally[s] for s in INVARIANT_STATUSES if tally[s]}),
             _chips(route, params, "pillar", pillars),
             _filter_note(route, params),
@@ -674,44 +845,204 @@ def _human_age(seconds: float) -> str:
 # --- rendering one record --------------------------------------------------------------------
 
 
-def _card(c: Mapping[str, Any], column: str) -> str:
+_STEP_ID = re.compile(r"[A-Za-z]+-\d+\.\d+")
+_COLUMN_CLASS = frozenset({"rfi", "blocked", "todo", "progress", "partial", "done"})
+#: the kanban schema's tag classes -> hub badge classes; anything else is ``bd sev-none``, so
+#: a class name from the data never reaches a ``class=`` attribute
+_TAG_CLASS = {
+    "tag-priority-critical": "bd sev-critical", "tag-priority-high": "bd sev-high",
+    "tag-priority-medium": "bd sev-medium", "tag-priority-med": "bd sev-medium",
+    "tag-priority-low": "bd sev-low", "tag-owner": "bd agent", "tag-host": "bd kind-prop",
+    "tag-waiting": "bd kind-esc", "tag-bug": "bd sev-high", "tag-hw": "bd kind-done",
+    "tag-jcode": "bd kind-act", "tag-type": "bd kind-act",
+}  # fmt: skip
+
+
+def _steps_of(c: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [s for s in _list(c.get("steps")) if isinstance(s, Mapping)]
+
+
+def _is_project(c: Mapping[str, Any]) -> bool:
+    return bool(_steps_of(c))
+
+
+def _owner(c: Mapping[str, Any]) -> str:
+    """Who a card is for: the top-level ``owner``, else the first ``owner:`` tag; lower-cased."""
+    o = _t(c.get("owner"), 40).strip()
+    if not o:
+        for t in _list(c.get("tags")):
+            if isinstance(t, Mapping) and t.get("class") == "tag-owner":
+                o = _t(t.get("text"), 60).strip().removeprefix("owner:").strip()
+                break
+    return o.lower()[:40]
+
+
+def _project_idle_days(c: Mapping[str, Any], now: float) -> int | None:
+    """Days since the newest closed step (the card's own date when none is closed yet)."""
+    closed = [
+        d
+        for s in _steps_of(c)
+        if _t(s.get("status")) == "done" and (d := _days(s.get("date"), now)) is not None
+    ]
+    if closed:
+        return min(closed)
+    return _days(c.get("date"), now)
+
+
+def _board(
+    route: str,
+    params: Mapping[str, str],
+    rows: Sequence[_Row],
+    cols: Sequence[tuple[str, str]],
+    subtitles: Mapping[str, str],
+    projects: Mapping[str, str],
+    now: float,
+    counts: Mapping[str, int],
+) -> str:
+    """The open columns side by side: the file's order, then any column only cards name."""
+    board = [(cid, title) for cid, title in cols if cid != "done"]
+    known = {cid for cid, _ in board}
+    for col in counts:
+        if col != "done" and col not in known:
+            board.append((col, col))
+            known.add(col)
+    filtered = "q" in params or "owner" in params
+    grouped: dict[str, list[Mapping[str, Any]]] = {cid: [] for cid, _ in board}
+    totals: Counter[str] = Counter()
+    for r in rows:
+        col = _t(r.d.get("column")) or "?"
+        if col == "done":
+            continue
+        totals[col] += 1
+        if "q" in params and params["q"].lower() not in r.hay:
+            continue
+        if "owner" in params and _owner(r.d) != params["owner"]:
+            continue
+        grouped[col].append(r.d)
+    out = ['<div class="board">']
+    for i, (cid, title) in enumerate(board):
+        cards = grouped[cid]
+        cards.sort(key=_date_key, reverse=True)
+        cards.sort(key=lambda d: bool(d.get("parked")))
+        k = cid if cid in _COLUMN_CLASS else "other"
+        pill = f"{len(cards)} / {totals[cid]}" if filtered else str(totals[cid])
+        out.append(
+            f'<section class="kcol c-{k}"><h3>{_e(title)} <span class="cnt">{pill}</span></h3>'
+        )
+        if not cards:
+            sub = subtitles.get(cid) if i == 0 and not totals[cid] else None
+            out.append(f'<p class="muted">{_e(sub) if sub else "none"}</p>')
+        out += [
+            _card(d, cid, now=now, projects=projects, opened=False)
+            for d in cards[:KANBAN_COLUMN_CAP]
+        ]
+        if len(cards) > KANBAN_COLUMN_CAP:
+            link = _href(
+                route, {k2: v for k2, v in params.items() if k2 in ("q", "owner")}, status=cid
+            )
+            out.append(f'<p><a href="{_e(link)}">+{len(cards) - KANBAN_COLUMN_CAP} more</a></p>')
+        out.append("</section>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def _tag_badge(cls: Any, text: str) -> str:
+    return f'<span class="{_TAG_CLASS.get(_t(cls, 60), "bd sev-none")}">{_e(text)}</span>'
+
+
+def _card(
+    c: Mapping[str, Any],
+    column: str,
+    *,
+    now: float,
+    projects: Mapping[str, str],
+    opened: bool = False,
+) -> str:
+    """One card.  A project (it has ``steps``) shows its step progress and next step, a step
+    card names its project, a task is just a task; the body and the full step list fold."""
     cid = _t(c.get("id"), 40)
-    steps = [s for s in _list(c.get("steps")) if isinstance(s, Mapping)]
-    badge = ""
+    steps = _steps_of(c)
+    kind = "project" if steps else "step" if _STEP_ID.fullmatch(cid) else "task"
+    done_n = sum(1 for s in steps if _t(s.get("status")) == "done")
+    head = ""
     if cid:
-        done = sum(1 for s in steps if _t(s.get("status")) == "done")
         link = _href(
             "/kanban", {}, id=cid.split(".")[0], status=column if column == "done" else None
         )
-        extra = f" &middot; {done}/{len(steps)}" if steps else ""
-        badge = f'<a href="{_e(link)}"><code>{_e(cid)}</code></a>{extra} '
-    tags = " ".join(
-        f'<span class="s unknown">{_e(_t(t.get("text"), 60))}</span>'
-        for t in _list(c.get("tags"))
-        if isinstance(t, Mapping) and t.get("text")
-    )
-    parked = f" {_badge('parked', 'unknown')}" if c.get("parked") else ""
-    meta = f'<p class="muted">{_e(_t(c.get("date"), 20))}{parked} {tags}</p>'
-    body = "".join(f"<p>{_inline(p)}</p>" for p in _list(c.get("body")))
-    lines = []
-    for s in steps:
-        st = _t(s.get("status"), 20)
-        tail = ""
-        if st == "done" and (s.get("date") or s.get("result")):
-            tail = (
-                f' <span class="muted">({_e(_t(s.get("date"), 20))}'
-                f"{' - ' + _inline(s['result']) if s.get('result') else ''})</span>"
+        head = f'<a class="kid" href="{_e(link)}">{_e(cid)}</a>'
+    title = f'<span class="t">{_inline(_t(c.get("title"), 300))}</span>'
+    lines = [f"<div>{head}{title}</div>"]
+    if kind == "step" and projects.get(cid.split(".")[0]):
+        lines.append(f'<span class="muted">step of {_e(projects[cid.split(".")[0]])}</span>')
+    if kind == "project":
+        total = len(steps)
+        lines.append(
+            f'<progress max="{total}" value="{done_n}">{done_n}/{total}</progress>'
+            f'<span class="muted">{done_n}/{total} steps</span>'
+        )
+        nxt = next((s for s in steps if _t(s.get("status")) != "done"), None)
+        if nxt is not None:
+            lines.append(
+                f"<div>next: {_e(_t(nxt.get('n'), 6))}. {_inline(_t(nxt.get('text'), 160))}</div>"
             )
+        idle = [
+            d
+            for s in steps
+            if _t(s.get("status")) == "done" and (d := _days(s.get("date"), now)) is not None
+        ]
+        lines.append(
+            f'<div class="muted">last step closed {_age_badge(min(idle), ago=True)}</div>'
+            if idle
+            else '<div class="muted">no step closed yet</div>'
+        )
+    meta = []
+    date = _t(c.get("date"), 20)
+    if column != "done":
+        age = _age_badge(_days(date, now))
+        if age:
+            meta.append(age)
+    elif date:
+        meta.append(f"<span>{_e(date)}</span>")
+    seen = set()
+    for t in _list(c.get("tags")):
+        if isinstance(t, Mapping) and t.get("text"):
+            text = _t(t["text"], 60)
+            seen.add(text)
+            meta.append(_tag_badge(t.get("class"), text))
+    for key, cls in (("owner", "tag-owner"), ("tag", "tag-type")):
+        text = _t(c.get(key), 60).strip()
+        if text and text not in seen and f"{key}:{text}" not in seen:
+            meta.append(_tag_badge(cls, f"{key}:{text}" if key == "owner" else text))
+    if c.get("parked"):
+        meta.append(_badge("parked", "unknown"))
+    if meta:
+        lines.append(f'<div class="meta">{"".join(meta)}</div>')
+    fold = "".join(f"<p>{_inline(p)}</p>" for p in _list(c.get("body")))
+    if steps:
+        fold += _step_list(steps)
+    if fold:
+        lines.append(
+            f"<details{' open' if opened else ''}><summary>details</summary>{fold}</details>"
+        )
+    return f'<div class="kc k-{kind}{" parked" if c.get("parked") else ""}">{"".join(lines)}</div>'
+
+
+def _step_list(steps: Sequence[Mapping[str, Any]]) -> str:
+    items = []
+    for s in steps:
+        done = _t(s.get("status")) == "done"
+        tail = ""
+        if done and (s.get("date") or s.get("result")):
+            result = f" - {_inline(s['result'])}" if s.get("result") else ""
+            tail = f' <span class="muted">({_e(_t(s.get("date"), 20))}{result})</span>'
         elif s.get("result"):
             tail = f' <span class="muted">({_inline(s["result"])})</span>'
-        lines.append(
-            f"{_badge(st or '?', 'done' if st == 'done' else 'todo')} {_e(_t(s.get('n'), 6))}. "
-            f"{_inline(s.get('text'))}{tail}"
+        mark = "\u2611" if done else "\u2610"
+        cls = ' class="d"' if done else ""
+        items.append(
+            f"<li{cls}>{mark} {_e(_t(s.get('n'), 6))}. {_inline(s.get('text'))}{tail}</li>"
         )
-    return (
-        f'<div class="pane"><h4>{badge}{_inline(c.get("title"))}</h4>{meta}{body}'
-        f"{_ul(lines, lambda x: x)}</div>"
-    )
+    return f'<ul class="steps">{"".join(items)}</ul>'
 
 
 def _lesson(d: Mapping[str, Any], opened: bool) -> str:
