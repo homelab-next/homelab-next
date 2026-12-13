@@ -180,7 +180,7 @@ class Scope:
 
     agent: str
     lane: str
-    lane_scope: Lane
+    lane_scope: Any  # this server's :class:`Lane`, or the lane type of a sibling server
 
 
 # ---------------------------------------------------------------------------------------------
@@ -274,7 +274,14 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
     return Lane(writable, readable, prefix, state_files)
 
 
-def _caller(path: Any, raw: Any, users: set[str], agents: set[str]) -> Caller:
+def _caller(
+    path: Any,
+    raw: Any,
+    users: set[str],
+    agents: set[str],
+    lane_parser: Callable[[Any, str, Any], Any] | None = None,
+) -> Caller:
+    """One caller; ``lane_parser(path, who, raw)`` reads a lane (default: this server's own)."""
     if not isinstance(raw, Mapping) or set(raw) != {"user", "agent", "lanes"}:
         raise SettingsError(f"{path}: a caller is {{user, agent, lanes}}")
     user, agent = raw["user"], raw["agent"]
@@ -300,36 +307,49 @@ def _caller(path: Any, raw: Any, users: set[str], agents: set[str]) -> Caller:
     for name, body in lanes.items():
         if not isinstance(name, str) or not _LANE.fullmatch(name):
             raise SettingsError(f"{path}: caller {agent}: a lane name is [a-z][a-z0-9_-]{{0,15}}")
-        out[name] = _lane(path, f"caller {agent} lane {name}", body)
+        out[name] = (lane_parser or _lane)(path, f"caller {agent} lane {name}", body)
     return Caller(user, agent, out)
 
 
 _LIMITS = {"read_max_bytes": (1, READ_HARD_MAX), "list_max": (1, 5000), "timeout_s": (1, 120)}
 
 
-def load_settings(path: str | Path) -> Settings:
-    doc = read_settings_mapping(path, SettingsError)
-    allowed = {"root", "listen_host", "listen_port", "callers", "paths", *_LIMITS}
+def check_keys(
+    path: Any, doc: Mapping[str, Any], allowed: set[str], error: type[Exception]
+) -> None:
+    """No setting outside ``allowed``, and the four every server needs are present."""
     if unknown := sorted(set(doc) - allowed):
-        raise SettingsError(f"{path}: unknown setting(s) {unknown}")
+        raise error(f"{path}: unknown setting(s) {unknown}")
     for need in ("root", "listen_host", "listen_port", "callers"):
         if doc.get(need) in (None, "", []):
-            raise SettingsError(f"{path}: {need} is required")
-    check_listener(path, doc, SettingsError)
+            raise error(f"{path}: {need} is required")
+
+
+def common_settings(
+    path: Any,
+    doc: Mapping[str, Any],
+    limits: Mapping[str, tuple[int, int]],
+    error: type[Exception],
+    lane_parser: Callable[[Any, str, Any], Any],
+) -> tuple[str, tuple[Caller, ...], dict[str, str]]:
+    """The part of a settings file every server of this family shares: the listener, ``root``, the
+    integer ``limits``, ``callers`` (lanes read by ``lane_parser``) and ``paths``. Returns
+    ``(root, callers, paths)``; ``error`` is raised for anything unsafe."""
+    check_listener(path, doc, error)
     root = doc["root"]
     if not isinstance(root, str) or not root.startswith("/") or "\x00" in root:
-        raise SettingsError(f"{path}: root is an absolute path")
-    for key, (lo, hi) in _LIMITS.items():
+        raise error(f"{path}: root is an absolute path")
+    for key, (lo, hi) in limits.items():
         if key in doc and not (type(doc[key]) is int and lo <= doc[key] <= hi):
-            raise SettingsError(f"{path}: {key} is an integer from {lo} to {hi}")
+            raise error(f"{path}: {key} is an integer from {lo} to {hi}")
     if not isinstance(doc["callers"], list):
-        raise SettingsError(f"{path}: callers is a list")
+        raise error(f"{path}: callers is a list")
     users: set[str] = set()
     agents: set[str] = set()
-    callers = tuple(_caller(path, c, users, agents) for c in doc["callers"])
+    callers = tuple(_caller(path, c, users, agents, lane_parser) for c in doc["callers"])
     paths = doc.get("paths", {"/mcp": "real"})
     if not isinstance(paths, Mapping) or not paths:
-        raise SettingsError(f"{path}: paths maps a URL path to a lane name")
+        raise error(f"{path}: paths maps a URL path to a lane name")
     for url, lane in paths.items():
         if not (
             isinstance(url, str)
@@ -338,13 +358,21 @@ def load_settings(path: str | Path) -> Settings:
             and isinstance(lane, str)
             and _LANE.fullmatch(lane)
         ):
-            raise SettingsError(f"{path}: paths maps an absolute URL path to a lane name")
+            raise error(f"{path}: paths maps an absolute URL path to a lane name")
+    return root, callers, dict(paths)
+
+
+def load_settings(path: str | Path) -> Settings:
+    doc = read_settings_mapping(path, SettingsError)
+    allowed = {"root", "listen_host", "listen_port", "callers", "paths", *_LIMITS}
+    check_keys(path, doc, allowed, SettingsError)
+    root, callers, paths = common_settings(path, doc, _LIMITS, SettingsError, _lane)
     return Settings(
         root=root,
         listen_host=str(ipaddress.ip_address(str(doc["listen_host"]))),
         listen_port=doc["listen_port"],
         callers=callers,
-        paths=dict(paths),
+        paths=paths,
         **{k: doc[k] for k in _LIMITS if k in doc},
     )
 
@@ -779,13 +807,14 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
     return tools
 
 
-class Vault:
-    """The vault's tools. ``lookup`` maps a connection to its owner's uid, ``user_of`` a uid to a
-    user name and ``now`` gives the time: each is a seam for a test."""
+class CallerAuth:
+    """Who is asking: ``lookup`` maps a connection to its owner's uid, ``user_of`` a uid to a user
+    name and ``now`` gives the time; each is a seam for a test. Shared by the servers of this family
+    (``hnx vault mcp``, ``hnx tasking mcp``), which differ in their lanes and tools."""
 
     def __init__(
         self,
-        settings: Settings,
+        settings: Any,
         lookup: Callable[[Sequence[Any], Sequence[Any]], int | None] = peer_uid,
         user_of: Callable[[int], str | None] = user_name,
         now: Callable[[], datetime] | None = None,
@@ -794,16 +823,26 @@ class Vault:
         self._by_user = {c.user: c for c in settings.callers}
         self._lookup, self._user_of = lookup, user_of
         self._now = now or (lambda: datetime.now(UTC))
-        self._state_lock = threading.Lock()
 
-    def authorize(self, handler: BaseHTTPRequestHandler) -> Scope | None:
+    def _scope(self, caller: Any, lane: str) -> Any:
+        return Scope(caller.agent, lane, caller.lanes[lane])
+
+    def authorize(self, handler: BaseHTTPRequestHandler) -> Any:
         """Who is asking over this connection, in the lane of the URL path; None to refuse."""
         lane = self.s.paths.get(handler.path)
         user = socket_owner_user(handler, self._lookup, self._user_of)
         caller = self._by_user.get(user) if user else None
         if caller is None or lane is None or lane not in caller.lanes:
             return None
-        return Scope(caller.agent, lane, caller.lanes[lane])
+        return self._scope(caller, lane)
+
+
+class Vault(CallerAuth):
+    """The vault's tools. The seams of :class:`CallerAuth` are each one for a test."""
+
+    def __init__(self, settings: Settings, *args: Any, **kwargs: Any) -> None:
+        super().__init__(settings, *args, **kwargs)
+        self._state_lock = threading.Lock()
 
     # -- reads
 
@@ -1298,7 +1337,7 @@ def make_server(settings: Settings, vault: Vault | None = None) -> ThreadingHTTP
     )
 
 
-def check(settings: Settings) -> int:
+def check_trees(settings: Any, label: str) -> int:
     """The health hook: ``snapshot/`` and ``outbox/`` are real directories under ``root`` and the
     outbox is writable by this user. 0 when so, 100 when not (one ok line per caller)."""
     problems = []
@@ -1314,14 +1353,12 @@ def check(settings: Settings) -> int:
         elif name == "outbox" and not os.access(p, os.W_OK | os.X_OK):
             problems.append("outbox/ is not writable by this user")
     for msg in problems:
-        print(f"hnx vault mcp: {msg}", file=sys.stderr)
+        print(f"{label}: {msg}", file=sys.stderr)
     if problems:
         return 100
     for c in settings.callers:
         known = "" if _known_user(c.user) else " (no such OS user on this host)"
-        print(
-            f"hnx vault mcp: caller {c.agent} (user {c.user}) lanes {','.join(c.lanes)} ok{known}"
-        )
+        print(f"{label}: caller {c.agent} (user {c.user}) lanes {','.join(c.lanes)} ok{known}")
     return 0
 
 
@@ -1333,11 +1370,10 @@ def _known_user(user: str) -> bool:
     return True
 
 
-def serve(settings: Settings) -> int:
-    """Answer on the settings' listener until stopped."""
-    server = make_server(settings)
+def serve_until_stopped(server: ThreadingHTTPServer, settings: Any, label: str) -> int:
+    """Answer on ``server`` until stopped."""
     print(
-        f"hnx vault mcp: serving {', '.join(settings.paths)} on "
+        f"{label}: serving {', '.join(settings.paths)} on "
         f"{settings.listen_host}:{settings.listen_port}",
         file=sys.stderr,
     )
@@ -1350,21 +1386,45 @@ def serve(settings: Settings) -> int:
     return 0
 
 
-def main(argv: list[str]) -> int:
-    """``hnx vault mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
-    usage or settings, 100 when ``--check`` finds ``snapshot/`` or ``outbox/`` missing, a link or
-    not writable."""
+def run_cli(
+    argv: list[str],
+    label: str,
+    load: Callable[[str], Any],
+    error: type[Exception],
+    serve_fn: Callable[[Any], int],
+    check_fn: Callable[[Any], int],
+    usage_doc: str | None,
+) -> int:
+    """``mcp --config FILE [--check]`` for one server: 0 (served until stopped, or checked), 2 on
+    usage or settings, 100 when ``--check`` finds a tree missing, a link or not writable."""
     if {"-h", "--help"} & set(argv):
-        print(main.__doc__)
+        print(usage_doc)
         return 0
     if not (
         len(argv) in (3, 4) and argv[:2] == ["mcp", "--config"] and argv[3:] in ([], ["--check"])
     ):
-        print("usage: hnx vault mcp --config FILE [--check]", file=sys.stderr)
+        print(f"usage: {label} --config FILE [--check]", file=sys.stderr)
         return 2
     try:
-        settings = load_settings(argv[2])
-    except SettingsError as exc:
-        print(f"hnx vault mcp: {exc}", file=sys.stderr)
+        settings = load(argv[2])
+    except error as exc:
+        print(f"{label}: {exc}", file=sys.stderr)
         return 2
-    return check(settings) if len(argv) == 4 else serve(settings)
+    return check_fn(settings) if len(argv) == 4 else serve_fn(settings)
+
+
+def check(settings: Settings) -> int:
+    """The health hook of ``hnx vault mcp --check`` (see :func:`check_trees`)."""
+    return check_trees(settings, "hnx vault mcp")
+
+
+def serve(settings: Settings) -> int:
+    """Answer on the settings' listener until stopped."""
+    return serve_until_stopped(make_server(settings), settings, "hnx vault mcp")
+
+
+def main(argv: list[str]) -> int:
+    """``hnx vault mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
+    usage or settings, 100 when ``--check`` finds ``snapshot/`` or ``outbox/`` missing, a link or
+    not writable."""
+    return run_cli(argv, "hnx vault mcp", load_settings, SettingsError, serve, check, main.__doc__)
