@@ -147,14 +147,14 @@ def test_a_required_key_missing_or_a_non_mapping_is_refused(tmp_path):
 def test_the_key_file_must_be_owner_only_and_one_token_and_the_message_holds_no_key(tmp_path):
     s = load_settings(write(tmp_path, good(tmp_path)))
     path = s.llm.api_key_file
-    import os
+    from pathlib import Path
 
     # group-readable is already too open: the check is owner-only, not "not world-readable"
-    os.chmod(path, 0o640)
+    Path(path).chmod(0o640)
     with pytest.raises(SettingsError, match="0600") as e:
         read_api_key(s)
     assert KEY not in str(e.value)
-    os.chmod(path, 0o600)
+    Path(path).chmod(0o600)
     open(path, "w").write("two tokens\n")  # noqa: SIM115
     with pytest.raises(SettingsError, match="one token") as e2:
         read_api_key(s)
