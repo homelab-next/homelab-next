@@ -1443,6 +1443,29 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: p, pool: fast}
             exp_annotations: {summary: "p pool fast is 90% full (warning at 85%)"}
+  - name: disks - a rise in pending or reallocated sectors fires; a steady high count never does (LL-717)
+    interval: 1m
+    input_series:
+      - {series: 'hw_smart_pending_sectors{instance="p", device="/dev/sdf", model="M", serial="S1"}', values: '0x10 40x30'}
+      - {series: 'hw_smart_reallocated_sectors{instance="p", device="/dev/sdf", model="M", serial="S1"}', values: '8848x40'}
+      - {series: 'hw_smart_reallocated_sectors{instance="p", device="/dev/sda", model="M", serial="S2"}', values: '0x10 8x30'}
+      - {series: 'hw_smart_nvme_critical_warning{instance="p", device="/dev/nvme0", model="N", serial="S3"}', values: '0x5 1x10'}
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DiskPendingSectorsIncreasing
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: p, device: /dev/sdf, model: M, serial: S1}
+            exp_annotations: {summary: "p disk /dev/sdf (M S1) has more pending sectors than 2h ago: it is failing, plan a replacement now (smartctl -a)"}
+      - eval_time: 15m
+        alertname: DiskReallocatedSectorsIncreasing
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: p, device: /dev/sda, model: M, serial: S2}
+            exp_annotations: {summary: "p disk /dev/sda (M S2) has more reallocated sectors than 2h ago: it is failing, plan a replacement now (smartctl -a)"}
+      - eval_time: 10m
+        alertname: DiskSmartCriticalWarning
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: p, device: /dev/nvme0, model: N, serial: S3}
+            exp_annotations: {summary: "p disk /dev/nvme0 (N S3) reports a SMART failure (overall verdict failed, or an NVMe critical warning)"}
   - name: the board - a critical sensor, a stopped fan and a fan that lost its reading fire; an absent fan never does
     interval: 1m
     input_series:

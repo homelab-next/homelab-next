@@ -3,6 +3,9 @@
 # state as node-exporter textfile metrics (the metrics-agent control's textfile directory), so the
 # metrics service's hardware rules can alert on it. Every collector only reads:
 #   zfs         pool capacity, health and error counters (zpool list / zpool status)
+#   smart       every disk's SMART leading indicators (smartctl, read-only): reallocated, pending and offline-
+#               uncorrectable sectors, NVMe media errors and critical warning, and the drive's own verdict;
+#               the metrics service alerts on any INCREASE, not on a threshold (LL-717)
 #   ipmi        the board controller's sensors (temperatures, fans, voltages, power supplies) and its
 #               event log, in-band through the local device (no network login to the controller)
 #   nvidia      per-GPU temperature, power, power limit, load and memory (nvidia-smi)
@@ -28,6 +31,7 @@ hardware_metrics_interval: "*-*-* *:*:00 UTC"
 # the commands and paths the collectors read (a site never needs to change these; tests do)
 hardware_metrics_zpool_cli: zpool
 hardware_metrics_ipmitool_cli: ipmitool
+hardware_metrics_smartctl_cli: smartctl
 hardware_metrics_nvidia_smi_cli: nvidia-smi
 hardware_metrics_guests_cli: pvesh
 hardware_metrics_docker_cli: docker

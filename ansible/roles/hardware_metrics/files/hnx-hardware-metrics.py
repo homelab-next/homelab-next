@@ -25,6 +25,12 @@ Families (the metrics service's hardware rules read them):
   pools:   hw_zfs_pool_{size,allocated,free}_bytes, hw_zfs_pool_capacity_percent, hw_zfs_pool_healthy,
            hw_zfs_pool_health_info{health}, hw_zfs_pool_device_errors{kind=read|write|checksum},
            hw_zfs_pool_data_errors
+  smart (every disk smartctl --scan lists; labels device, model, serial): the LEADING indicators, so an
+           alert can fire on an increase long before the pool faults the disk (LL-717):
+           hw_smart_up (1 when the disk's SMART data was read), hw_smart_passed (the drive's own overall
+           verdict), hw_smart_reallocated_sectors, hw_smart_pending_sectors, hw_smart_offline_uncorrectable
+           (ATA raw values of attributes 5, 197, 198), hw_smart_nvme_media_errors,
+           hw_smart_nvme_critical_warning (NVMe health log; critical_warning is a bit field, 0 is healthy)
   board:   hw_ipmi_sensor_state{sensor,kind} (0 ok, 1 non-critical, 2 critical, 3 non-recoverable),
            hw_ipmi_temperature_celsius, hw_ipmi_fan_rpm, hw_ipmi_voltage_volts, hw_ipmi_power_watts,
            hw_ipmi_sel_entries, hw_ipmi_sel_critical_events_total, hw_ipmi_sel_last_critical_info{sensor,event}
@@ -79,7 +85,7 @@ import sys
 import time
 
 COLLECTORS = (
-    "zfs", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs", "runtime_release", "event_bridge",
+    "zfs", "smart", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs", "runtime_release", "event_bridge",
 )  # fmt: skip
 TIMEOUT = 25
 
@@ -216,6 +222,99 @@ def collect_zfs(cfg, o):
             o.add(
                 "hw_zfs_pool_data_errors", st["data_errors"], lb, "files with permanent data errors"
             )
+
+
+# ---------------------------------------------------------------------------------- disks (SMART)
+
+ATA_ATTRS = {
+    5: ("hw_smart_reallocated_sectors", "Reallocated_Sector_Ct raw value"),
+    197: ("hw_smart_pending_sectors", "Current_Pending_Sector raw value"),
+    198: ("hw_smart_offline_uncorrectable", "Offline_Uncorrectable raw value"),
+}
+NVME_FIELDS = {
+    "media_errors": ("hw_smart_nvme_media_errors", "NVMe media and data integrity errors"),
+    "critical_warning": (
+        "hw_smart_nvme_critical_warning",
+        "NVMe critical warning bit field (0 is healthy)",
+    ),
+}
+
+
+def parse_smart_scan(text):
+    """`smartctl --scan`: -> [(device, type)]; a line is '/dev/sda -d scsi # comment'."""
+    out = []
+    for line in text.splitlines():
+        f = line.split("#", 1)[0].split()
+        if not f or not f[0].startswith("/dev/"):
+            continue
+        t = f[f.index("-d") + 1] if "-d" in f and f.index("-d") + 1 < len(f) else None
+        out.append((f[0], t))
+    return out
+
+
+def parse_smart_json(doc):
+    """One `smartctl -a --json` document -> {"labels", "passed", "metrics": {family: (help, value)}}, or None
+    when the document holds no SMART data (the disk does not support it, or smartctl could not open it)."""
+    if not isinstance(doc, dict):
+        return None
+    labels = {
+        "model": str(doc.get("model_name", ""))[:64],
+        "serial": str(doc.get("serial_number", ""))[:64],
+    }
+    metrics = {}
+    for a in (doc.get("ata_smart_attributes") or {}).get("table", []):
+        if a.get("id") in ATA_ATTRS:
+            name, h = ATA_ATTRS[a["id"]]
+            raw = (a.get("raw") or {}).get("value")
+            # these raw values are a plain count in the low 32 bits (some vendors pack flags above it)
+            if isinstance(raw, int):
+                metrics[name] = (h, raw & 0xFFFFFFFF)
+    log = doc.get("nvme_smart_health_information_log")
+    if isinstance(log, dict):
+        for key, (name, h) in NVME_FIELDS.items():
+            if isinstance(log.get(key), int):
+                metrics[name] = (h, log[key])
+    passed = (doc.get("smart_status") or {}).get("passed")
+    if not metrics and passed is None:
+        return None
+    return {"labels": labels, "passed": passed, "metrics": metrics}
+
+
+def collect_smart(cfg, o):
+    """smartctl only reads. Its exit status is a bit mask of findings (a failing disk is a non-zero
+    exit with perfectly good JSON), so the document, not the exit code, says whether it was read."""
+    cli = cfg.get("smartctl_cli", "smartctl")
+    devices = parse_smart_scan(run([cli, "--scan"]))
+    if not devices:
+        raise Skip  # no disk smartctl can see (a VM without passthrough)
+    for dev, typ in devices:
+        # `--scan` says "-d scsi" for a SATA disk; forcing it hides the ATA attributes, so a plain SCSI/ATA
+        # device is left to smartctl's own detection (SAT) and only other transports (nvme, megaraid,...) are named
+        argv = (
+            [cli, "-a", "--json=c"]
+            + (["-d", typ] if typ and typ not in ("scsi", "ata", "sat") else [])
+            + [dev]
+        )
+        base = {"device": dev}
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
+            info = parse_smart_json(json.loads(r.stdout))
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            info = None
+        if info is None:
+            o.add("hw_smart_up", 0, base, "1 when the disk's SMART data was read")
+            continue
+        lb = {**base, **info["labels"]}
+        o.add("hw_smart_up", 1, lb, "1 when the disk's SMART data was read")
+        if info["passed"] is not None:
+            o.add(
+                "hw_smart_passed",
+                info["passed"],
+                lb,
+                "1 when the drive's own SMART overall assessment is PASSED",
+            )
+        for name, (h, v) in info["metrics"].items():
+            o.add(name, v, lb, h)
 
 
 # ---------------------------------------------------------------------------------- board
@@ -921,6 +1020,7 @@ def collect_event_bridge(cfg, o):
 
 FUNCS = {
     "zfs": collect_zfs,
+    "smart": collect_smart,
     "ipmi": collect_ipmi,
     "nvidia": collect_nvidia,
     "xe": collect_xe,
