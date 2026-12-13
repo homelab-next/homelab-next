@@ -787,6 +787,7 @@ def test_the_edge_publishes_only_the_realms_paths_for_the_realm_idp():
     site = site[: site.index("\n}\n")]
     assert f"@hnx_published path /realms/{REG.lab_name}/* /resources/*" in site
     assert "handle @hnx_published {" in site and "respond 404" in site
+    assert "@hnx_root path /" in site and "redir /realms/" in site and "/account/ 302" in site
     # the proxy is reached only inside the published handle
     head, _, rest = site.partition("handle @hnx_published {")
     assert "reverse_proxy" not in head and "reverse_proxy" in rest.split("handle {")[0]
