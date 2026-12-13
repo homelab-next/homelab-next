@@ -80,7 +80,9 @@ class Llm:
     service: str
     model: str
     api_key_file: str
-    tlp_ceiling: str | None = None  # absent is ``red`` of nothing: an unlabelled endpoint is below red
+    tlp_ceiling: str | None = (
+        None  # absent is ``red`` of nothing: an unlabelled endpoint is below red
+    )
 
 
 @dataclass(frozen=True)
@@ -176,7 +178,9 @@ def _loopback_url(path: Any, name: str, url: Any) -> str:
     if parts.scheme != "http" or not port or bad or not _PATH.fullmatch(parts.path or "/"):
         raise SettingsError(shape)
     if not is_loopback(parts.hostname) or parts.hostname == "localhost" or ".." in parts.path:
-        raise SettingsError(f"{path}: servers.{name}.url is a loopback address (the servers do not authenticate)")
+        raise SettingsError(
+            f"{path}: servers.{name}.url is a loopback address (the servers do not authenticate)"
+        )
     return f"http://{parts.netloc}{parts.path or '/'}"
 
 

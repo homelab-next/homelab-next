@@ -11,8 +11,7 @@ from homelabnext.parley.llm import ModelUnavailable
 from homelabnext.parley.page import make_server
 from homelabnext.parley.service import build
 from homelabnext.parley.settings import SettingsError, load_settings
-from homelabnext.registry import Resolver
-from homelabnext.registry import RegistryError
+from homelabnext.registry import RegistryError, Resolver
 from homelabnext.registry import load as load_registry
 
 __all__ = ["main"]

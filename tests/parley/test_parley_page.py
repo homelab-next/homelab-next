@@ -9,12 +9,30 @@ import json
 import threading
 
 import pytest
-from parley_fakes import HOST, KEY, LOOP, fake_model, key_file, reducers_for, resolver, text_round, tool_round, writer
+from parley_fakes import (
+    HOST,
+    KEY,
+    LOOP,
+    fake_model,
+    key_file,
+    reducers_for,
+    resolver,
+    text_round,
+    tool_round,
+    writer,
+)
 
 from homelabnext import cases_mcp, orchestration_mcp
 from homelabnext.parley import page
 from homelabnext.parley.service import build
-from homelabnext.parley.settings import Limits, Llm, ServerGrant, Settings, SettingsError, load_settings
+from homelabnext.parley.settings import (
+    Limits,
+    Llm,
+    ServerGrant,
+    Settings,
+    SettingsError,
+    load_settings,
+)
 
 HOSTILE = "<img src=x onerror=alert(1)><script>alert(2)</script> [link](http://attacker.example.internal/x)"
 
@@ -94,7 +112,12 @@ def request(port, method, path, body=None, headers=None, host=None):
     h = {"Host": host or f"{LOOP}:{port}", **(headers or {})}
     if body is not None and "Content-Type" not in h:
         h["Content-Type"] = "application/json"
-    conn.request(method, path, body if isinstance(body, (bytes, str)) or body is None else json.dumps(body), h)
+    conn.request(
+        method,
+        path,
+        body if isinstance(body, (bytes, str)) or body is None else json.dumps(body),
+        h,
+    )
     r = conn.getresponse()
     out = r.status, dict(r.getheaders()), r.read()
     conn.close()
@@ -107,23 +130,35 @@ def ask(port, question, **kw):
 
 
 def test_a_typed_question_about_the_queue_is_answered_from_the_status_server(stack):
-    port, sink, mcls, _ = stack([tool_round("orch_queue_now", {}), text_round("Three jobs are queued.")])
+    port, sink, mcls, _ = stack(
+        [tool_round("orch_queue_now", {}), text_round("Three jobs are queued.")]
+    )
     status, headers, doc = ask(port, "what is in the queue right now")
     assert status == 200 and doc == {"answer": "Three jobs are queued.", "notes": []}
     assert headers["Content-Type"] == "application/json"
     told = mcls.requests[1]["body"]["messages"][-1]["content"]
-    assert json.loads(told)["now"] == {"queued": 3, "admitted": 0, "running": 2, "awaiting_inference": 0}
+    assert json.loads(told)["now"] == {
+        "queued": 3,
+        "admitted": 0,
+        "running": 2,
+        "awaiting_inference": 0,
+    }
     (rec,) = [json.loads(x) for x in sink]
     assert (rec["server"], rec["tool"], rec["status"]) == ("orchestration", "orch_queue_now", "ok")
 
 
 def test_a_typed_question_about_a_case_goes_through_the_case_server(stack):
-    port, sink, mcls, _ = stack([tool_round("iris_list_cases", {"limit": 5}), text_round("Case fifteen is open.")])
+    port, sink, mcls, _ = stack(
+        [tool_round("iris_list_cases", {"limit": 5}), text_round("Case fifteen is open.")]
+    )
     status, _, doc = ask(port, "what is open on case 15")
     assert status == 200 and doc["answer"] == "Case fifteen is open."
     told = json.loads(mcls.requests[1]["body"]["messages"][-1]["content"])
     assert told["cases"][0]["id"] == 15
-    assert json.loads(sink[0])["arguments"] == {"limit": 5} and json.loads(sink[0])["server"] == "cases"
+    assert (
+        json.loads(sink[0])["arguments"] == {"limit": 5}
+        and json.loads(sink[0])["server"] == "cases"
+    )
 
 
 def test_every_string_is_text_the_page_script_never_builds_markup(stack):
@@ -133,7 +168,15 @@ def test_every_string_is_text_the_page_script_never_builds_markup(stack):
     status, headers, js = request(port, "GET", "/page.js")
     text = js.decode()
     assert status == 200 and "textContent" in text
-    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "srcdoc"):
+    for banned in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+        "srcdoc",
+    ):
         assert banned not in text
     _, _, html = request(port, "GET", "/")
     assert b"<script>" not in html and b"onclick" not in html and b' src="/page.js"' in html
@@ -186,7 +229,7 @@ def test_a_post_from_another_origin_host_or_type_is_refused_before_the_model(sta
     ],
 )
 def test_only_a_plain_question_is_taken(stack, body):
-    port, sink, mcls, _ = stack([text_round("never")])
+    port, _sink, mcls, _ = stack([text_round("never")])
     status, _, raw = request(port, "POST", "/ask", body)
     assert status == 400 and mcls.requests == []
     assert b"never" not in raw and b"not json" not in raw
@@ -209,13 +252,15 @@ def test_a_question_with_control_characters_reaches_the_model_as_plain_text(stac
 
 
 def test_the_key_is_not_on_the_page_in_an_answer_or_in_any_response(stack):
-    port, sink, mcls, _ = stack([text_round("ok")])
+    port, sink, _mcls, _ = stack([text_round("ok")])
     seen = []
     for path in ("/", "/page.js", "/page.css"):
         seen.append(request(port, "GET", path))
     seen.append(request(port, "POST", "/ask", {"question": "x"}))
     seen.append(request(port, "POST", "/ask", b"nope"))
-    assert KEY not in json.dumps([(s, h, b.decode()) for s, h, b in seen]) and KEY not in "".join(sink)
+    assert KEY not in json.dumps([(s, h, b.decode()) for s, h, b in seen]) and KEY not in "".join(
+        sink
+    )
 
 
 def test_a_failed_model_is_a_plain_answer_on_the_page(stack):

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import http.client
 import json
-import socket
 import ssl
 import time
 import urllib.parse
@@ -95,7 +94,9 @@ def resolve_model_url(service: str, resolver: Resolver) -> str:
     address comes from the registry or its override variable, never from PARLEY's settings."""
     try:
         endpoint = (
-            resolver.resolve_row(service) if resolver.registry is not None else resolver.resolve(service)
+            resolver.resolve_row(service)
+            if resolver.registry is not None
+            else resolver.resolve(service)
         )
     except ResolutionError:
         raise ModelUnavailable("the model service does not resolve") from None
@@ -131,7 +132,9 @@ class _Assembly:
         index = row.get("index", len(self.calls))
         if type(index) is not int or not 0 <= index < MAX_CALLS:
             raise ModelError("the model's answer is not the expected shape")
-        slot = self.calls.setdefault(index, {"id": "", "name": "", "args": [], "size": 0, "over": False})
+        slot = self.calls.setdefault(
+            index, {"id": "", "name": "", "args": [], "size": 0, "over": False}
+        )
         if row.get("id") is not None:
             slot["id"] = _str(row["id"], 64)
         fn = row.get("function")
@@ -222,7 +225,7 @@ class ModelClient:
         conn = self._connect(min(first_token_s, turn_s))
         try:
             return self._round(conn, body, started, first_token_s, turn_s)
-        except (TimeoutError, socket.timeout):
+        except TimeoutError:
             raise ModelUnavailable("the model did not answer in time") from None
         except ssl.SSLError:
             raise ModelUnavailable("the model's certificate was refused") from None
@@ -318,5 +321,7 @@ class ModelClient:
                 raise ModelError("the model's answer is not the expected shape") from None
             if not isinstance(choices, list):
                 raise ModelError("the model's answer is not the expected shape")
-            if choices and asm.delta(choices[0].get("delta") if isinstance(choices[0], dict) else None):
+            if choices and asm.delta(
+                choices[0].get("delta") if isinstance(choices[0], dict) else None
+            ):
                 seen_token = True
