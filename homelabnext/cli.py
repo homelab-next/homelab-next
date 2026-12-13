@@ -167,6 +167,10 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "decide approve|deny|complete (the records movers)",
         lambda a: importlib.import_module("homelabnext.records.cli").main(a),
     ),
+    "parley": (
+        "PARLEY, a read-only voice agent's typed-question page (ADR-0059): --config FILE [--registry FILE] [--check]",
+        lambda a: importlib.import_module("homelabnext.parley.cli").main(a),
+    ),
     "orchestration": (
         "orchestration telemetry: consume|ingest|turns|report|export|import|verdict (page on an agent's verdict) "
         "(docs/orchestration-telemetry.md); mcp (the read-only orchestrator-status MCP server, "
