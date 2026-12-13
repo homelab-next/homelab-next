@@ -273,26 +273,57 @@ class FakeTts:
         return " ".join(self.sentences)
 
 
-class FakeNtfy(BaseHTTPRequestHandler):
-    """An ntfy server: records each ``POST /<topic>`` (path, headers, body); ``status`` answers."""
+class FakeBroker:
+    """A broker on a Unix socket (the wire of :class:`homelabnext.broker.client.BrokerClient`: one
+    JSON request per connection, one JSON line back). ``mode``: ``ok`` (executes), ``denied``,
+    ``held`` (the emergency switch: a refusal), ``queued`` (an ok that only queued it), ``error``
+    (a broker failure), ``garbage`` (not JSON). ``granted`` is what ``actions`` lists."""
 
-    got: ClassVar[list[tuple[str, dict[str, str], str]]] = []
-    status: ClassVar[int] = 200
+    def __init__(self, path: str, mode: str = "ok", granted: tuple[str, ...] = ("notify.post",)):
+        import socketserver
 
-    def log_message(self, *_a: Any) -> None:
-        pass
+        self.mode, self.granted, self.path = mode, granted, path
+        self.raw: list[bytes] = []  # every request exactly as received
+        self.calls: list[dict[str, Any]] = []  # the parsed ``call`` requests
+        owner = self
 
-    def do_POST(self) -> None:
-        cls = type(self)
-        body = self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode()
-        cls.got.append((self.path, dict(self.headers), body))
-        raw = b'{"id":"x"}'
-        self.send_response(cls.status)
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self) -> None:
+                data = self.rfile.read()
+                owner.raw.append(data)
+                self.wfile.write(owner.answer(data))
 
+        self.server = socketserver.ThreadingUnixStreamServer(path, Handler)
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+        self.thread.start()
 
-def fake_ntfy(status: int = 200) -> tuple[Serving, type[FakeNtfy]]:
-    cls = type("ScriptedNtfy", (FakeNtfy,), {"got": [], "status": status})
-    return Serving(cls), cls
+    def answer(self, data: bytes) -> bytes:
+        try:
+            body = json.loads(data.split(b"\n", 1)[0])
+        except ValueError:
+            return b"not json\n"
+        if body.get("op") == "actions":
+            rows = [{"action": a, "tier": "write"} for a in self.granted]
+            return self._line({"ok": True, "result": {"caller": "profile:parley", "actions": rows}})
+        self.calls.append(body)
+        if self.mode == "garbage":
+            return b"<html>\n"
+        if self.mode in ("denied", "held"):
+            reason = "emergency-switch" if self.mode == "held" else "not-granted"
+            return self._line({"ok": False, "kind": "Denied", "error": reason, "message": reason})
+        if self.mode == "error":
+            return self._line({"ok": False, "kind": "BrokerError", "error": "handler-failed"})
+        state = "pending" if self.mode == "queued" else "executed"
+        return self._line({"ok": True, "result": {"result": {"state": state}}})
+
+    @staticmethod
+    def _line(doc: dict[str, Any]) -> bytes:
+        return json.dumps(doc).encode() + b"\n"
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(5)

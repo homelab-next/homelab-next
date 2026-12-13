@@ -11,7 +11,7 @@ different spelling of itself. A token split at a line end is joined back when, a
 joined text is an indicator (:func:`heal`). Matching is linear in the text and bounded by callers
 (every value is cut before it is scanned).
 
-:func:`defang` is the ntfy form of an address or host name: ``198[.]51[.]100[.]7``,
+:func:`defang` is the notification form of an address or host name: ``198[.]51[.]100[.]7``,
 ``example[.]com``, ``hxxp[://]...``.
 """
 

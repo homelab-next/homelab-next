@@ -12,7 +12,7 @@ What the operator hears and reads is the gate's (decision 10): the model's text 
 about a failed read go before it, and "The details are on your screen." follows when anything was
 removed or a result held an indicator or more than 5 rows. The details are rendered by code from
 the turn's stored results (:mod:`.delivery`), to the page and, for an indicator or more than 5
-rows, to the operator's one ntfy topic; a failed delivery adds one fixed sentence and never loses
+rows, to the operator's notification channel through the broker's ``notify.post``; a failed delivery adds one fixed sentence and never loses
 the answer. A case id that is not in the case list ends the turn on "I find no case N.".
 """
 
@@ -106,6 +106,10 @@ class Parley:
     def tool_names(self) -> tuple[str, ...]:
         return tuple(t.name for t in self._tools)
 
+    def delivery_state(self) -> str:
+        """``--check``: whether the broker grants ``notify.post`` here (``off`` with no broker set)."""
+        return self._delivery.granted()
+
     @property
     def notes(self) -> tuple[str, ...]:
         return self._notes
@@ -176,7 +180,7 @@ class Parley:
         if details and (indicators or many) and self._delivery.configured:
             case = turn.read_back[0] if turn.read_back else None
             title = f"Case {case}: {names.get(case, '')}".rstrip(": ") if case else "PARLEY details"
-            if not self._delivery.send(f"parley-{turn.session_id}", title, details):
+            if not self._delivery.send(title, details, case):
                 tail.append(NOT_SENT)
         spoken = " ".join(p for p in [*lead, gated.text, *tail] if p)
         return self._say(spoken, printable(details))

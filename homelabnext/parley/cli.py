@@ -22,7 +22,8 @@ LABEL = "hnx parley"
 def main(argv: list[str]) -> int:
     """``hnx parley --config FILE [--registry FILE] [--check]``: serve the page on the settings'
     loopback address until stopped, or with ``--check`` start the same way (servers read, every grant verified,
-    the model service and the ntfy service resolved, the key files read) and exit. Exit 0, 2 on usage, settings or a
+    the model service resolved, the key file read, and the broker asked which actions it grants,
+    nothing sent) and exit. Exit 0, 2 on usage, settings or a
     refused start, 100 when ``--check`` could not finish."""
     if {"-h", "--help"} & set(argv):
         print(main.__doc__)
@@ -51,7 +52,9 @@ def main(argv: list[str]) -> int:
         print(f"{LABEL}: {exc}", file=sys.stderr)
         return 100
     if checking:
-        sent = "to its ntfy topic" if settings.ntfy else "to the page only"
-        print(f"{LABEL}: ok ({len(parley.tool_names)} tools granted, details {sent})")
+        print(
+            f"{LABEL}: ok ({len(parley.tool_names)} tools granted, "
+            f"broker notify.post: {parley.delivery_state()})"
+        )
         return 0
     return serve_until_stopped(make_server(settings, parley), LABEL, "/")

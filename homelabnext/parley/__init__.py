@@ -14,7 +14,7 @@ What is here is everything between a typed question and a bounded plain answer:
 * :mod:`.reducers`: a reducer per granted tool (what the model is told, never an indicator);
 * :mod:`.indicators`: what must not be spoken, found one way for reducers, gate and delivery;
 * :mod:`.gate`: the speech gate and the one interface text-to-speech sits behind;
-* :mod:`.delivery`: the details to the page and to the operator's one ntfy topic, defanged;
+* :mod:`.delivery`: the details to the page and through the broker's notify.post, defanged;
 * :mod:`.agent`: one turn: question, model rounds, tool calls, answer;
 * :mod:`.page`: the loopback page that takes a typed question.
 

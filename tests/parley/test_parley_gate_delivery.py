@@ -9,16 +9,19 @@ import base64
 import dataclasses
 import hashlib
 import json
+import os
+import shutil
+import tempfile
 import time
 
 import pytest
 import yaml
 from parley_fakes import (
     LOOP,
+    FakeBroker,
     FakeTts,
     fake_mcp,
     fake_model,
-    fake_ntfy,
     key_file,
     resolver,
     settings,
@@ -35,7 +38,7 @@ from homelabnext.parley.gate import ON_SCREEN, Gate, GatedSpeech
 from homelabnext.parley.indicators import defang, find, scrub
 from homelabnext.parley.reducers import REDUCERS, reduce_tool
 from homelabnext.parley.service import build
-from homelabnext.parley.settings import Limits, Ntfy, SettingsError, load_settings
+from homelabnext.parley.settings import Limits, Notify, SettingsError, load_settings
 
 IP4, IP4B, IP6 = "198.51.100.77", "192.0.2.9", "2001:db8::bad:cafe"
 C2, INTERNAL = "evil-c2.example.com", "srv-fin-01.lab.example.test"
@@ -94,10 +97,9 @@ def case_answers(iocs=None, note=INJECT, name="Ledger intrusion", notes=None):
 @pytest.fixture
 def world(tmp_path):
     started: list = []
+    sockdir = tempfile.mkdtemp(prefix="pb")  # short: a socket path has a length limit
 
-    def make(
-        script, *, answers=None, ntfy=None, ntfy_status=200, limits=None, tts=True, ceiling="red"
-    ):
+    def make(script, *, answers=None, broker=None, limits=None, tts=True, ceiling="red"):
         tools = {n: t for n, t in cases_mcp.tools_for().items() if n in GRANTED}
         msrv, mcls = fake_mcp(tools, answers or case_answers(), set(GRANTED))
         lsrv, lcls = fake_model(script)
@@ -105,16 +107,15 @@ def world(tmp_path):
         st = settings(tmp_path, {"cases": (f"{msrv.url}/mcp", GRANTED)}, case_text=("cases",),
                       ceiling=ceiling, limits=limits)  # fmt: skip
         rows = {"engine-a": lsrv.url}
-        nsrv = ncls = None
-        if ntfy:
-            nsrv, ncls = fake_ntfy(ntfy_status)
-            started.append((nsrv, ncls))
-            rows["notify"] = nsrv.url
-            st = dataclasses.replace(st, ntfy=Ntfy("parley"))
+        bfake = None
+        if broker:
+            bfake = FakeBroker(os.path.join(sockdir, f"b{len(started)}.sock"), broker)
+            started.append((bfake, bfake))
+            st = dataclasses.replace(st, notify=Notify(bfake.path, "parley"))
         sink: list[str] = []
         speaker = FakeTts() if tts else None
         parley = build(st, resolver(**rows), writer(sink), speaker=speaker)
-        return parley, speaker, ncls, mcls, lcls, sink
+        return parley, speaker, bfake, mcls, lcls, sink
 
     yield make
     for srv, cls in started:
@@ -122,6 +123,7 @@ def world(tmp_path):
             if ev is not None:
                 ev.set()
         srv.stop()
+    shutil.rmtree(sockdir)
 
 
 def model_saw(lcls) -> str:
@@ -361,14 +363,14 @@ def test_the_read_back_is_made_speakable_and_says_each_case_once():
 
 
 def test_an_unknown_case_id_gets_the_fixed_sentence_and_no_further_case_call(world):
-    p, tts, ntfy, mcls, lcls, sink = world(
+    p, tts, broker, mcls, lcls, sink = world(
         [tool_round("iris_list_case_iocs", {"case_id": 99}), text_round("should never be asked")],
-        ntfy=True,
+        broker="ok",
     )
     ans = p.ask("what is open on case 99")
     assert ans.text == "I find no case 99." and tts.sentences == ["I find no case 99."]
     assert [c[0] for c in mcls.calls] == ["iris_list_cases"]  # only the code's own list
-    assert len(lcls.requests) == 1 and ntfy.got == [] and ans.details == ""
+    assert len(lcls.requests) == 1 and broker.calls == [] and ans.details == ""
     code, model = recs(sink)
     assert (code["initiator"], code["status"], model["status"], model["tool"]) == (
         "code", "ok", "refused", "iris_list_case_iocs")  # fmt: skip
@@ -385,18 +387,22 @@ def test_a_case_server_that_fails_is_never_presented_as_an_empty_one(world):
 
 
 # ============================================================================ delivery
-def test_the_ntfy_fake_receives_the_details_defanged_in_one_message(world):
-    p, tts, ntfy, _m, _l, _s = world(
+def test_the_details_go_to_the_broker_as_one_notify_post_defanged(world):
+    p, tts, broker, _m, _l, sink = world(
         [
             tool_round("iris_list_case_iocs", {"case_id": 15}),
             text_round("Seven indicators are on it."),
         ],
-        ntfy=True,
+        broker="ok",
     )
     ans = p.ask("what indicators are on case 15")
-    ((path, headers, body),) = ntfy.got
-    assert path == "/parley" and headers["Title"] == "Case 15: Ledger intrusion"
-    assert "Click" not in headers and "Attach" not in headers and "Actions" not in headers
+    (call,) = broker.calls  # one message, in one call
+    assert (call["op"], call["action"]) == ("call", "notify.post")
+    params = call["params"]
+    assert params["title"] == "Case 15: Ledger intrusion" and params["channel"] == "parley"
+    assert params["tlp"] == "red" and params["case_id"] == "15"
+    assert not {"click", "attach", "actions", "link", "url"} & set(params)
+    body = params["body"]
     assert "198[.]51[.]100[.]77" in body and "evil-c2[.]example[.]com" in body
     assert "hxxps[://]dl[.]example[.]invalid/pay/203[.]0[.]113[.]5/x[.]bin" in body
     assert "phish[@]example[.]com" in body and "2001[:]db8[:][:]bad[:]cafe" in body
@@ -404,63 +410,128 @@ def test_the_ntfy_fake_receives_the_details_defanged_in_one_message(world):
     for raw in (IP4, C2, URL, MAIL, IP6, "http://", "https://"):
         assert raw not in body
     assert len(body.encode()) <= NTFY_BYTES
-    assert leaks(tts.heard) == [] and ans.text.endswith(ON_SCREEN)
+    assert leaks(tts.heard) == [] and ans.text.endswith(ON_SCREEN) and NOT_SENT not in ans.text
     assert IP4 in ans.details and SHA in ans.details  # the page panel: text, as the tool said it
+    assert not any(IP4 in x or SHA in x for x in sink)  # nothing of the details is recorded
+
+
+def test_no_bearer_and_no_identity_is_sent_to_the_broker(world):
+    p, _t, broker, *_ = world(
+        [tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("ok")], broker="ok"
+    )
+    p.ask("iocs")
+    (raw,) = broker.raw
+    lines = raw.split(b"\n")
+    assert lines[0].startswith(b"{") and lines[1:] == [b""]  # one JSON line, no bearer line
+    assert set(json.loads(lines[0])) == {"v", "op", "action", "params"}  # no caller, user, target
+    assert set(broker.calls[0]["params"]) == {
+        "channel",
+        "title",
+        "body",
+        "severity",
+        "tlp",
+        "case_id",
+    }
 
 
 def test_one_message_per_turn_and_the_title_is_defanged_and_nothing_goes_without_a_reason(world):
     name = f"Breach via {C2}"
-    p, _t, ntfy, *_ = world([tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("ok")],
-                            answers=case_answers(name=name), ntfy=True)  # fmt: skip
+    p, _t, broker, *_ = world([tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("ok")],
+                              answers=case_answers(name=name), broker="ok")  # fmt: skip
     p.ask("iocs")
-    ((_, headers, _),) = ntfy.got
-    assert "evil-c2[.]example[.]com" in headers["Title"] and C2 not in headers["Title"]
-    q, _t2, ntfy2, *_ = world([tool_round("iris_list_case_notes", {"case_id": 15}), text_round("Two notes.")],
-                              answers=case_answers(notes=[{"id": 1, "title": "Plain", "directory": "A"}]),
-                              ntfy=True)  # fmt: skip
+    (call,) = broker.calls
+    title = call["params"]["title"]
+    assert "evil-c2[.]example[.]com" in title and C2 not in title
+    q, _t2, broker2, *_ = world([tool_round("iris_list_case_notes", {"case_id": 15}), text_round("Two notes.")],
+                                answers=case_answers(notes=[{"id": 1, "title": "Plain", "directory": "A"}]),
+                                broker="ok")  # fmt: skip
     ans = q.ask("notes")
-    assert ntfy2.got == [] and ON_SCREEN not in ans.text and ans.details == ""  # nothing to deliver
+    assert broker2.calls == [] and ON_SCREEN not in ans.text and ans.details == ""
 
 
-def test_more_than_five_rows_goes_to_ntfy_and_a_long_body_is_cut_with_a_pointer(world):
+def test_more_than_five_rows_goes_to_the_broker_and_a_long_body_is_cut_with_a_pointer(world):
     many = [(f"203.0.113.{i}", "ip-dst") for i in range(1, 120)]
-    p, _t, ntfy, *_ = world([tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("many")],
-                            answers=case_answers(iocs=many), ntfy=True)  # fmt: skip
+    p, _t, broker, *_ = world([tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("many")],
+                              answers=case_answers(iocs=many), broker="ok")  # fmt: skip
     p.ask("iocs")
-    ((_, _, body),) = ntfy.got
+    (call,) = broker.calls
+    body = call["params"]["body"]
     assert len(body.encode()) <= NTFY_BYTES and body.endswith("more on the page")
     assert "203.0.113." not in body.replace("203[.]0[.]113[.]", "")
 
 
-def test_a_failed_delivery_gives_a_plain_sentence_and_never_loses_the_spoken_answer(world):
-    p, tts, ntfy, *_ = world(
+def test_an_oversized_detail_set_is_bounded_on_the_wire_and_on_the_page(world):
+    rows = [(f"203.0.113.{i % 250}-{'x' * 400}", "ip-dst") for i in range(450)]
+    p, _t, broker, *_ = world([tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("many")],
+                              answers=case_answers(iocs=rows), broker="ok")  # fmt: skip
+    ans = p.ask("iocs")
+    assert len(broker.raw[0]) < 8000 and len(ans.details) <= 20000
+
+
+@pytest.mark.parametrize("mode", ["denied", "held", "queued", "error", "garbage"])
+def test_a_broker_that_denies_holds_queues_or_fails_leaves_the_details_on_the_page_only(
+    world, mode, caplog
+):
+    p, tts, broker, _m, _l, sink = world(
         [
             tool_round("iris_list_case_iocs", {"case_id": 15}),
             text_round("Seven indicators are on it."),
         ],
-        ntfy=True,
-        ntfy_status=500,
+        broker=mode,
     )
-    ans = p.ask("indicators on case 15")
-    assert len(ntfy.got) == 1  # it was tried once
+    with caplog.at_level("DEBUG"):
+        ans = p.ask("indicators on case 15")
+    assert len(broker.calls) == 1  # it was tried once, and not again
+    assert "Seven indicators are on it." in ans.text and ON_SCREEN in ans.text
+    assert ans.text.count(NOT_SENT) == 1 and tts.heard.count(NOT_SENT) == 1
+    assert tts.sentences[0].startswith("Case 15") and leaks(tts.heard) == []
+    assert IP4 in ans.details  # the page has them
     assert (
-        "Seven indicators are on it." in ans.text and NOT_SENT in ans.text and ON_SCREEN in ans.text
+        not any(IP4 in x or SHA in x for x in sink)
+        and IP4 not in caplog.text
+        and SHA not in caplog.text
     )
-    assert tts.sentences[0].startswith("Case 15") and NOT_SENT in tts.heard
-    assert IP4 in ans.details and leaks(tts.heard) == []
 
 
-def test_a_sender_that_raises_is_a_failed_delivery_not_a_crash():
-    assert Delivery(_Refusing(), "parley").send("k", "t", "body") is False
-    assert Delivery(None, None).send("k", "t", "body") is False
+def test_a_broker_that_cannot_be_reached_is_the_same(world, tmp_path):
+    p, tts, broker, *_ = world(
+        [tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("Seven are on it.")],
+        broker="ok",
+    )
+    broker.stop()  # nobody listens on the socket any more
+    os.unlink(broker.path)
+    ans = p.ask("indicators on case 15")
+    assert "Seven are on it." in ans.text and NOT_SENT in ans.text and IP4 in ans.details
+    assert NOT_SENT in tts.heard and leaks(tts.heard) == []
+    broker.server.socket = None  # already stopped; the fixture's stop is then a no-op
+    broker.stop = lambda: None
 
 
-class _Refusing:
-    def send(self, message):
-        raise OSError("down")
+def test_a_broker_object_that_raises_is_a_failed_delivery_not_a_crash():
+    class Raising:
+        def call(self, action, params=None):
+            raise OSError("down")
+
+        def actions(self):
+            raise OSError("down")
+
+    assert Delivery(Raising(), "parley").send("t", "body") is False
+    assert Delivery(Raising(), "parley").granted() == "unreachable"
+    assert (
+        Delivery(None, None).send("t", "body") is False and Delivery(None, None).granted() == "off"
+    )
 
 
-def test_no_ntfy_in_the_settings_means_the_page_only(world):
+def test_check_asks_whether_the_broker_grants_notify_post_and_sends_nothing(world):
+    p, _t, broker, *_ = world([], broker="ok")
+    assert p.delivery_state() == "granted" and broker.calls == []
+    broker.granted = ("notify.page",)
+    assert p.delivery_state() == "not granted" and broker.calls == []
+    q, *_ = world([])
+    assert q.delivery_state() == "off"
+
+
+def test_no_notify_in_the_settings_means_the_page_only(world):
     p, _t, _n, *_ = world([tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("Done.")])
     ans = p.ask("iocs")
     assert ans.text.endswith(ON_SCREEN) and IP4 in ans.details and NOT_SENT not in ans.text
@@ -620,18 +691,31 @@ def _doc(tmp_path, **extra):
     return tmp_path / "s.yml"
 
 
-def test_the_ntfy_settings_are_one_topic_and_unknown_keys_are_refused(tmp_path):
-    st = load_settings(_doc(tmp_path, ntfy={"topic": "parley", "service": "notify"}))
-    assert st.ntfy == Ntfy("parley", "notify", None) and st.limits.max_spoken_words == 70
-    assert load_settings(_doc(tmp_path)).ntfy is None
+def test_the_notify_settings_name_the_broker_socket_and_unknown_keys_are_refused(tmp_path):
+    st = load_settings(
+        _doc(tmp_path, notify={"broker_socket": "/run/b/broker.sock", "channel": "parley"})
+    )
+    assert st.notify == Notify("/run/b/broker.sock", "parley") and st.limits.max_spoken_words == 70
+    assert (
+        load_settings(_doc(tmp_path, notify={"broker_socket": "/run/b.sock"})).notify.channel
+        == "parley"
+    )
+    assert load_settings(_doc(tmp_path)).notify is None
     for bad in (
-        {"topic": "a b"},
-        {"topic": "x", "second_topic": "y"},
-        {"service": "notify"},
-        {"topic": "x/y"},
+        {"channel": "x"},
+        {"broker_socket": "relative.sock"},
+        {"broker_socket": "/run/../etc/x"},
+        {
+            "broker_socket": "/run/b.sock",
+            "topic": "x",
+        },  # a direct ntfy key is not a setting any more
+        {"broker_socket": "/run/b.sock", "token_file": "/x"},
+        {"broker_socket": "/run/b.sock", "channel": "a b"},
     ):
         with pytest.raises(SettingsError):
-            load_settings(_doc(tmp_path, ntfy=bad))
+            load_settings(_doc(tmp_path, notify=bad))
+    with pytest.raises(SettingsError, match="unknown"):
+        load_settings(_doc(tmp_path, ntfy={"topic": "parley"}))
     with pytest.raises(SettingsError, match="unknown"):
         load_settings(_doc(tmp_path, limits={"max_spoken_words": 70, "speak_everything": True}))
     with pytest.raises(SettingsError):
@@ -639,17 +723,3 @@ def test_the_ntfy_settings_are_one_topic_and_unknown_keys_are_refused(tmp_path):
     assert (
         load_settings(_doc(tmp_path, limits={"max_spoken_words": 30})).limits.max_spoken_words == 30
     )
-
-
-def test_a_notify_service_that_does_not_resolve_stops_the_start(tmp_path):
-    tools = {n: t for n, t in cases_mcp.tools_for().items() if n in GRANTED}
-    msrv, _ = fake_mcp(tools, case_answers(), set(GRANTED))
-    lsrv, _ = fake_model([])
-    try:
-        st = settings(tmp_path, {"cases": (f"{msrv.url}/mcp", GRANTED)}, case_text=("cases",))
-        st = dataclasses.replace(st, ntfy=Ntfy("parley"))
-        with pytest.raises(StartError, match="does not resolve"):
-            build(st, resolver(**{"engine-a": lsrv.url}), writer([]))
-    finally:
-        msrv.stop()
-        lsrv.stop()

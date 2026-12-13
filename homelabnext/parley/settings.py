@@ -20,10 +20,10 @@
       orchestration:
         url: http://LOOPBACK:PORT/mcp
         tools: [orch_queue_now, orch_running]
-    ntfy:                           # optional: the operator's one existing topic, for the details
-      topic: parley                 # 1-64 letters, digits, _ or -; the server comes from the
-      service: notify               # registry row of this capability (default ``notify``)
-      token_file: /path/to/token    # optional owner-only file holding an access token
+    notify:                         # optional: where the details go (ADR-0059 decision 11), as the
+      broker_socket: /run/broker.sock   # broker's ``notify.post``, which holds the operator's one ntfy
+      channel: parley               # topic, the TLP gate (the site declares the channel ``red``) and
+                                    # the audit; PARLEY holds no ntfy address, topic or token
     tts:                            # reserved (ADR-0059, operator's answers): one interface for
       service: kokoro               # speech synthesis, chosen here, so another voice is a settings
       voice: example                # change; nothing is spoken in this step
@@ -59,14 +59,13 @@ from homelabnext._settingsdoc import read_settings_mapping
 __all__ = [
     "Limits",
     "Llm",
-    "Ntfy",
+    "Notify",
     "ServerGrant",
     "Settings",
     "SettingsError",
     "Tts",
     "load_settings",
     "read_api_key",
-    "read_ntfy_token",
 ]
 
 _SERVER = re.compile(r"[a-z][a-z0-9_-]{0,31}")
@@ -109,12 +108,11 @@ class Tts:
 
 
 @dataclass(frozen=True)
-class Ntfy:
-    """The one ntfy topic the details go to (ADR-0059 decision 11; no second channel)."""
+class Notify:
+    """The broker socket the details are posted through (``notify.post``) and the channel's name."""
 
-    topic: str
-    service: str = "notify"
-    token_file: str | None = None
+    broker_socket: str
+    channel: str = "parley"
 
 
 @dataclass(frozen=True)
@@ -149,7 +147,7 @@ class Settings:
     servers: tuple[ServerGrant, ...]
     user: str = "operator"
     tts: Tts = field(default_factory=Tts)
-    ntfy: Ntfy | None = None
+    notify: Notify | None = None
     limits: Limits = field(default_factory=Limits)
 
 
@@ -238,17 +236,16 @@ def _tts(path: Any, doc: Any) -> Tts:
     return Tts(d.get("service"), d.get("voice"))
 
 
-_TOPIC = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SOCKET = re.compile(r"/[A-Za-z0-9._~/-]{1,200}")
 
 
-def _ntfy(path: Any, doc: Any) -> Ntfy:
-    d = _mapping(path, doc, "ntfy", {"topic", "service", "token_file"})
-    topic = _text(path, d, "topic", _TOPIC, "ntfy.topic")
-    service = _text(path, d, "service", _SERVICE, "ntfy.service") if "service" in d else "notify"
-    token = d.get("token_file")
-    if token is not None and not (isinstance(token, str) and token):
-        raise SettingsError(f"{path}: ntfy.token_file is a path to an owner-only file")
-    return Ntfy(topic, service, token)
+def _notify(path: Any, doc: Any) -> Notify:
+    d = _mapping(path, doc, "notify", {"broker_socket", "channel"})
+    sock = d.get("broker_socket")
+    if not (isinstance(sock, str) and _SOCKET.fullmatch(sock) and ".." not in sock):
+        raise SettingsError(f"{path}: notify.broker_socket is an absolute path")
+    channel = _text(path, d, "channel", _SERVICE, "notify.channel") if "channel" in d else "parley"
+    return Notify(sock, channel)
 
 
 def _limits(path: Any, doc: Any) -> Limits:
@@ -265,7 +262,7 @@ def _limits(path: Any, doc: Any) -> Limits:
 
 def load_settings(path: str | Path) -> Settings:
     doc = read_settings_mapping(path, SettingsError)
-    known = {"listen_host", "listen_port", "user", "llm", "servers", "tts", "ntfy", "limits"}
+    known = {"listen_host", "listen_port", "user", "llm", "servers", "tts", "notify", "limits"}
     _mapping(path, doc, "the settings", known)
     for need in ("listen_host", "listen_port", "llm", "servers"):
         if doc.get(need) in (None, "", [], {}):
@@ -289,19 +286,9 @@ def load_settings(path: str | Path) -> Settings:
         servers=_servers(path, doc["servers"]),
         user=user,
         tts=_tts(path, doc["tts"]) if "tts" in doc else Tts(),
-        ntfy=_ntfy(path, doc["ntfy"]) if "ntfy" in doc else None,
+        notify=_notify(path, doc["notify"]) if "notify" in doc else None,
         limits=_limits(path, doc["limits"]) if "limits" in doc else Limits(),
     )
-
-
-def read_ntfy_token(settings: Settings) -> str | None:
-    """The ntfy access token from its owner-only file, or None when the settings name none."""
-    if settings.ntfy is None or settings.ntfy.token_file is None:
-        return None
-    try:
-        return read_secret_file(settings.ntfy.token_file, "ntfy.token_file", one_token=True)
-    except SecretFileError as exc:
-        raise SettingsError(str(exc)) from None
 
 
 def read_api_key(settings: Settings) -> str:

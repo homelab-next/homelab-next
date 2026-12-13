@@ -4,14 +4,19 @@ decision 11).
 
 * the page's detail panel gets the turn's stored results as plain text (control, format and bidi
   characters removed, capped); the page sets it as a text node;
-* the operator's one ntfy topic (from the settings; no second channel) gets one message per turn:
-  the case number and name as the title, the same text with every address, host name, URL, mail
-  address and path defanged, at most :data:`NTFY_BYTES` bytes with "more on the page", no click
-  action, no attachment and no link. It is sent by the repository's one ntfy sender
-  (:class:`homelabnext.notify.senders.NtfySender`), which follows no redirect and uses no proxy.
+* the operator's notification channel gets one message per turn, posted as the broker's
+  ``notify.post`` (:class:`homelabnext.broker.client.BrokerClient`), so the broker's audit, rate
+  limit, emergency switch and TLP gate apply (the site declares the channel ``red``; the message
+  claims ``red``). The case number and name are the title; the body is the same text with every
+  address, host name, URL, mail address and path defanged, at most :data:`NTFY_BYTES` bytes with
+  "more on the page"; no click action, attachment or link is asked for. PARLEY holds no ntfy
+  address, topic or token, and sends no bearer and no identity: the broker takes the caller from
+  the socket's peer credentials.
 
-A delivery that fails never loses anything: :meth:`Delivery.send` returns False and the caller
-keeps the spoken answer and adds a fixed sentence.
+A delivery the broker denies, holds (the emergency switch) or fails, or a broker that cannot be
+reached, leaves the details on the page only: :meth:`Delivery.send` returns False and the caller
+keeps the spoken answer and adds a fixed sentence. Nothing of the details is logged or recorded
+here, and the broker's reason is not kept.
 """
 
 from __future__ import annotations
@@ -19,16 +24,17 @@ from __future__ import annotations
 import json
 import unicodedata
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, Protocol
 
-from homelabnext.notify.core import Message, Sender
 from homelabnext.parley.dispatch import Detail
 from homelabnext.parley.indicators import defang
 from homelabnext.parley.reducers import MAX_ROWS, reduce_tool
 
 __all__ = [
+    "ACTION",
     "NTFY_BYTES",
     "PAGE_CHARS",
+    "BrokerLike",
     "Delivery",
     "facts",
     "printable",
@@ -36,6 +42,7 @@ __all__ = [
 ]
 
 NTFY_BYTES = 3500
+ACTION = "notify.post"
 PAGE_CHARS = 20000
 MORE = "\n... more on the page"
 _DEPTH = 6
@@ -115,30 +122,67 @@ def _cut(text: str, limit: int) -> str:
     return raw[:room].decode("utf-8", "ignore").rstrip() + MORE
 
 
-class Delivery:
-    """The one ntfy topic of the settings, or none (the details are then on the page only)."""
+class BrokerLike(Protocol):
+    """What the delivery uses of :class:`~homelabnext.broker.client.BrokerClient`."""
 
-    def __init__(self, sender: Sender | None, topic: str | None) -> None:
-        self._sender = sender
-        self._topic = topic
+    def call(self, action: str, params: Mapping[str, Any] | None = None) -> Any: ...
+
+    def actions(self) -> dict[str, Any]: ...
+
+
+class Delivery:
+    """The broker's ``notify.post`` for one channel, or none (the details are then on the page only)."""
+
+    def __init__(self, broker: BrokerLike | None, channel: str | None) -> None:
+        self._broker = broker
+        self._channel = channel
 
     @property
     def configured(self) -> bool:
-        return self._sender is not None
+        return self._broker is not None
 
-    def send(self, key: str, title: str, text: str) -> bool:
-        """One message; True when it was delivered. The text is defanged here, so nothing a caller
-        passes goes out as an address, host name or link."""
-        if self._sender is None:
-            return False
-        body = _cut(defang(text), NTFY_BYTES)
-        head = " ".join(defang(title).split())[:_TITLE_CAP] or "PARLEY details"
+    def granted(self) -> str:
+        """For ``--check``, nothing is sent: does the broker's manifest carry ``notify.post`` for
+        this principal? ``granted``, ``not granted``, ``unreachable`` or ``off`` (no broker set)."""
+        if self._broker is None:
+            return "off"
         try:
-            self._sender.send(
-                Message(
-                    key=key, title=head, body=body, tags=("parley",), topic=self._topic, tlp="red"
-                )
-            )
-        except Exception:  # whatever the sender raises is only a failed delivery
+            rows = self._broker.actions().get("actions")
+        except Exception:
+            return "unreachable"
+        names = (
+            {r.get("action") for r in rows if isinstance(r, Mapping)}
+            if isinstance(rows, list)
+            else set()
+        )
+        return "granted" if ACTION in names else "not granted"
+
+    def send(self, title: str, text: str, case_id: int | None = None) -> bool:
+        """One ``notify.post``; True when the broker executed it. The text is defanged here, so
+        nothing a caller passes goes out as an address, host name or link."""
+        if self._broker is None:
             return False
-        return True
+        params: dict[str, Any] = {
+            "channel": self._channel,
+            "title": " ".join(defang(title).split())[:_TITLE_CAP] or "PARLEY details",
+            "body": _cut(defang(text), NTFY_BYTES),
+            "severity": "info",
+            "tlp": "red",
+        }
+        if case_id is not None:
+            params["case_id"] = str(case_id)
+        try:
+            result = self._broker.call(ACTION, params)
+        except Exception:  # denied, held, invalid, unreachable: all only a failed delivery
+            return False
+        return not _held(result)
+
+
+def _held(result: Any) -> bool:
+    """A result that says the call was queued or held rather than executed."""
+    if not isinstance(result, Mapping):
+        return False
+    return bool(result.get("awaiting_approval") or result.get("held")) or result.get("state") in (
+        "pending",
+        "held",
+    )
