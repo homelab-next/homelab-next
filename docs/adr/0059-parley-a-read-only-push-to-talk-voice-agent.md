@@ -1,6 +1,6 @@
 ---
 summary: PARLEY is a read-only push-to-talk voice page; tools only over read-only MCP, a code gate between model and speech, details to a screen, every call logged.
-summary_of: outline:sha256:2f59b2936147291a
+summary_of: outline:sha256:5ffef6b63dbf0f3f
 ---
 # ADR-0059: PARLEY, a read-only push-to-talk voice agent
 
@@ -457,6 +457,34 @@ started until step 6 passes.
    between the two engines with no other change (D3); a case with indicators speaks a summary and
    the details arrive in ntfy (D4); the telemetry store shows one row per tool call of the
    session, with the operator's username (D5). Then this ADR is accepted and the drafts frozen.
+
+### Operator's answers (2026-12-12)
+
+The operator settled what this ADR left open. Step 2 is built to them.
+
+1. **Model path.** Through the lab's gateway under PARLEY's own key, as decision 6 recommends. The
+   engine stays two settings (`llm.service`, `llm.model`); step 2's two-settings-files test is what
+   proves it.
+2. **Reserved model slot.** Not decided, and not PARLEY's to set (it is engine configuration).
+   PARLEY builds nothing for it.
+3. **ntfy.** The operator is the only ntfy user. PARLEY uses his one existing topic from its
+   settings; there is no second "restricted" channel to choose. Delivery itself is step 3.
+4. **The tool-call record** carries the closed arguments (names and bounded values from each
+   tool's schema, never free text), as decision 13 recommends.
+5. **Placement** is decision 19.
+6. **A custom voice, eventually.** Speech synthesis sits behind one settings-selected interface
+   (`tts.service`, `tts.voice`), so using the existing `tts` module (his cloned voice) or another
+   voice is a settings change plus a licence and latency check, not a redesign. Step 2 builds no
+   speech; its settings schema reserves those two keys (a plain name each, both optional) and
+   refuses every other unknown key.
+7. **Open point for the designer, not built:** the operator wants "to talk into a microphone and
+   have it do things" and asked about "always on or always triggerable via hook". v1 stays read-only
+   and push-to-talk, as this ADR and his original brief say: no always-on microphone, no wake word;
+   acting is v2, behind an on-screen confirm (decision 20). The question is whether "always
+   triggerable" means a global hotkey that opens the same talk window from anywhere on his
+   workstation. That would be a client-side addition (a small program or browser extension that
+   focuses the page and presses the talk button) and would change nothing on the server's gate:
+   audio still enters only through an open talk window.
 
 ## Alternatives
 
