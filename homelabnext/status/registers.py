@@ -27,6 +27,11 @@ Filters are query-string only, and the only form is a ``GET`` search box back to
 ``?system=`` (Lessons, Runbooks), ``?pillar=`` (Invariants), ``?owner=`` (Kanban), ``?id=`` (one
 record, opened), and ``?page=``.  A page holds at most :data:`PAGE_SIZE` records.
 
+An optional ``scopes.yml`` splits the Lessons into named scopes (for example two generations of
+one estate) so the page can lead with the work that is still live; see :class:`_ScopeRules` for
+the shape and :func:`_scope_of` for the four-step rule.  Without it, or when it is malformed,
+nothing is scoped and nothing is hidden.
+
 Reading: each file is parsed once with the repository's budgeted unique-key loader (a file above
 :data:`MAX_FILE_BYTES` is refused unread) and cached by (mtime, size, inode); a request never
 re-parses an unchanged file.  A file that is missing or malformed gives *its* page an error
@@ -38,6 +43,7 @@ links included, is shown as text.
 from __future__ import annotations
 
 import datetime as dt
+import fnmatch
 import html
 import json
 import re
@@ -73,12 +79,16 @@ FILES = {
     "/invariants": "invariants.yml",
 }
 RESULTS_FILE = "invariants.results.json"
+SCOPES_FILE = "scopes.yml"
 META_FILE = "meta.json"
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_META_BYTES = 64 * 1024
 #: a snapshot older than this is shown with a loud STALE banner
 STALE_AFTER_S = 2 * 3600
 PAGE_SIZE = 25
+NEW_DAYS = 7  # "new" on the Lessons page: dated within this many days
+MAX_SCOPES = 8
+MAX_GLOBS = 200
 KANBAN_PAGE_SIZE = 40
 #: cards drawn per board column; the rest are one link away (``?status=<column>``)
 KANBAN_COLUMN_CAP = 30
@@ -89,6 +99,10 @@ AGE_ACT_DAYS = 30
 MAX_TEXT = 20_000
 MAX_Q = 100
 _VALUE = re.compile(r"[A-Za-z0-9._:/@ -]{1,64}")
+_SCOPE_ID = re.compile(r"[a-z][a-z0-9-]{0,23}")
+_SCOPE_GLOB = re.compile(r"[a-z0-9.*-]{1,64}")
+_SCOPE_FIELD = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _ALLOWED_TAG = re.compile(r"</?(?:code|strong|b|em|i)>")
 _STRIP_TAG = re.compile(r"</?a\b[^>]*>", re.IGNORECASE)
 _CLASS = {
@@ -329,6 +343,62 @@ def _age_badge(days: int | None, *, ago: bool = False) -> str:
     return f'<span class="{cls}">{text}</span>' if cls else f"<span>{text}</span>"
 
 
+def _choice_chips(
+    route: str,
+    params: Mapping[str, str],
+    key: str,
+    name: str,
+    items: Sequence[tuple[str | None, str]],
+    current: str | None,
+) -> str:
+    """Links that each set ``key`` to one value (``None`` clears it), in the given order, the
+    current one in bold."""
+    parts = [f'<span class="muted">{_e(name)}:</span> ']
+    for value, text in items:
+        if value == current:
+            parts.append(f"<b>{_e(text)}</b>")
+        else:
+            href = _href(route, params, **{key: value, "page": None, "id": None})
+            parts.append(f'<a href="{_e(href)}">{_e(text)}</a>')
+    return f'<div class="chips">{"".join(parts)}</div>'
+
+
+def _recurrences(d: Mapping[str, Any]) -> int:
+    try:
+        return max(0, int(d.get("recurrences") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _status_rank(status: str, order: Mapping[str, int]) -> int:
+    return {"open": 0, "partial": 1}.get(status, 2 + order.get(status, 0))
+
+
+def _scope_rules_note(rules: _ScopeRules) -> str:
+    """The rule the page applies, and the patterns loaded, so the page states how it sorts."""
+    rows = []
+    for sc in rules.scopes:
+        bits = [f"systems: {', '.join(sc.globs) or 'none'}"]
+        if sc.since:
+            bits.append(f"since {sc.since}")
+        if sc.dim:
+            bits.append("dimmed")
+        rows.append(
+            f"<li><b>{_e(sc.label)}</b> (<code>{_e(sc.id)}</code>): {_e('; '.join(bits))}</li>"
+        )
+    fld = f"field <code>{_e(rules.field)}</code> naming a scope" if rules.field else "no field"
+    return (
+        "<details><summary>How lessons are sorted into scopes</summary>"
+        "<p>For one lesson, the first hit wins:</p><ol>"
+        f"<li>Explicit field: {fld}.</li>"
+        "<li>System tag: the first scope, in the order below, with a pattern matching one of the "
+        "lesson's systems (lower case, <code>_</code> equals <code>-</code>).</li>"
+        "<li>Date: the first scope whose since date is on or before the lesson's date.</li>"
+        f"<li>Fallback: <code>{_e(rules.fallback)}</code>.</li></ol>"
+        f"<p>Default view: <code>{_e(rules.default)}</code>.</p><ul>{''.join(rows)}</ul></details>"
+    )
+
+
 def _filter_note(route: str, params: Mapping[str, str]) -> str:
     active = {k: v for k, v in params.items() if k in _FILTERS}
     if not active:
@@ -423,6 +493,104 @@ def _load_invariants(path: Path) -> _Loaded:
     return _Loaded(rows, {"pillars": pillars, **{k: doc.get(k) for k in keep}})
 
 
+@dataclass(frozen=True)
+class _Scope:
+    id: str
+    label: str
+    globs: tuple[str, ...]
+    since: str
+    dim: bool
+
+
+@dataclass(frozen=True)
+class _ScopeRules:
+    """One register's scope rules: ``field`` (a per-record scope id that wins), the scope shown
+    by default, the scope of a record no rule places, and the scopes in priority order."""
+
+    field: str
+    default: str
+    fallback: str
+    scopes: tuple[_Scope, ...]
+
+    def get(self, sid: str) -> _Scope:
+        return next(sc for sc in self.scopes if sc.id == sid)
+
+
+def _parse_scope_block(key: str, block: Any) -> _ScopeRules:
+    def bad(why: str) -> RegisterError:
+        return RegisterError(f"{SCOPES_FILE}: '{key}' {why}")
+
+    if not isinstance(block, Mapping) or not isinstance(block.get("scopes"), list):
+        raise bad("needs a mapping with a 'scopes' list")
+    raw = block["scopes"]
+    if not 1 <= len(raw) <= MAX_SCOPES:
+        raise bad(f"needs 1 to {MAX_SCOPES} scopes")
+    scopes: list[_Scope] = []
+    for sc in raw:
+        sid = _t(sc.get("id"), 64) if isinstance(sc, Mapping) else ""
+        if not _SCOPE_ID.fullmatch(sid) or any(x.id == sid for x in scopes):
+            raise bad(f"has a missing, invalid or repeated scope id ({sid[:30]!r})")
+        label = _t(sc.get("label"), 200) or sid
+        if len(label) > 40:
+            raise bad(f"scope '{sid}': label is longer than 40 characters")
+        globs = [_norm(_t(g, 100)) for g in _list(sc.get("systems"))]
+        if len(globs) > MAX_GLOBS or not all(_SCOPE_GLOB.fullmatch(g) for g in globs):
+            raise bad(f"scope '{sid}': systems must be up to {MAX_GLOBS} patterns of [a-z0-9.*-]")
+        since = _t(sc.get("since"), 20)
+        if since:
+            try:
+                dt.date.fromisoformat(since)
+            except ValueError:
+                since = ""
+            if not _ISO_DATE.fullmatch(since):
+                raise bad(f"scope '{sid}': since must be a YYYY-MM-DD date")
+        if not isinstance(sc.get("dim", False), bool):
+            raise bad(f"scope '{sid}': dim must be true or false")
+        scopes.append(_Scope(sid, label, tuple(globs), since, bool(sc.get("dim", False))))
+    ids = [x.id for x in scopes]
+    default = _t(block.get("default"), 64) or ids[0]
+    fallback = _t(block.get("fallback"), 64) or ids[-1]
+    if default not in ids or fallback not in ids:
+        raise bad("default and fallback must each name a declared scope")
+    fld = _t(block.get("field"), 64)
+    if fld and not _SCOPE_FIELD.fullmatch(fld):
+        raise bad("field is not a plain field name")
+    return _ScopeRules(fld, default, fallback, tuple(scopes))
+
+
+def _load_scopes(path: Path) -> dict[str, _ScopeRules]:
+    """``{register key: rules}`` from ``scopes.yml``; strict and bounded, any violation is a
+    :class:`RegisterError` naming the key."""
+    doc = _parse_yaml(path)
+    if not isinstance(doc, Mapping):
+        raise RegisterError(f"{SCOPES_FILE} is not a mapping")
+    if doc.get("schema_version", 1) != 1:
+        raise RegisterError(f"{SCOPES_FILE}: schema_version must be 1")
+    return {k: _parse_scope_block(k, doc[k]) for k in ("lessons", "runbooks") if k in doc}
+
+
+def _scope_of(d: Mapping[str, Any], rules: _ScopeRules) -> tuple[str, str]:
+    """The scope id of one record and the reason, first hit wins: (1) its explicit ``field``
+    when that names a scope; (2) the first scope, in order, with a glob matching one of its
+    ``systems`` tags (compared lower-cased, ``_`` equal to ``-``); (3) the first scope whose
+    ``since`` is on or before its ``date``; (4) the fallback scope."""
+    if rules.field:
+        v = _t(d.get(rules.field), 64).lower()
+        if any(sc.id == v for sc in rules.scopes):
+            return v, f"field {rules.field}"
+    tags = [_norm(t) for t in _systems(d)]
+    for sc in rules.scopes:
+        for t in tags:
+            if any(fnmatch.fnmatchcase(t, g) for g in sc.globs):
+                return sc.id, f"system tag {t}"
+    date = _date_key(d)
+    if date:
+        for sc in rules.scopes:
+            if sc.since and sc.since <= date:
+                return sc.id, f"date on or after {sc.since}"
+    return rules.fallback, "fallback (no rule matched)"
+
+
 _LOADERS = {
     "/kanban": _load_kanban,
     "/lessons": _load_lessons,
@@ -444,8 +612,46 @@ class RegistersSite:
         self._locks = {r: threading.Lock() for r in ROUTES}
         self._cache: dict[str, tuple[tuple, _Loaded | RegisterError]] = {}
         self.parses = 0
+        self.scope_runs = 0  # how many times records were sorted into scopes (a test counter)
+        self._scopes_lock = threading.Lock()
+        self._scopes_cache: tuple[tuple, dict[str, _ScopeRules] | RegisterError] | None = None
+        self._scope_memo: tuple[_Loaded, _ScopeRules, list[tuple[str, str]]] | None = None
 
     # -- cache --
+
+    def _scope_rules(self, key: str) -> tuple[_ScopeRules | None, str | None]:
+        """The rules of register ``key`` and a problem text.  No file, or no block for the key:
+        ``(None, None)``.  A malformed file: ``(None, banner)``, never an error page."""
+        path = self.root / SCOPES_FILE
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            return None, None
+        except OSError as exc:
+            return None, f"{SCOPES_FILE} cannot be read: {exc.strerror or 'I/O'}"
+        sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with self._scopes_lock:
+            hit = self._scopes_cache
+            if hit is None or hit[0] != sig:
+                self.parses += 1
+                try:
+                    value: dict[str, _ScopeRules] | RegisterError = _load_scopes(path)
+                except RegisterError as exc:
+                    value = exc
+                self._scopes_cache = hit = (sig, value)
+        if isinstance(hit[1], RegisterError):
+            return None, str(hit[1])
+        return hit[1].get(key), None
+
+    def _classified(self, loaded: _Loaded, rules: _ScopeRules) -> list[tuple[str, str]]:
+        """``(scope id, reason)`` per row of ``loaded``, computed once per (file, rules) pair."""
+        with self._scopes_lock:
+            memo = self._scope_memo
+            if memo is None or memo[0] is not loaded or memo[1] is not rules:
+                self.scope_runs += 1
+                memo = (loaded, rules, [_scope_of(r.d, rules) for r in loaded.rows])
+                self._scope_memo = memo
+            return memo[2]
 
     def _load(self, route: str) -> _Loaded:
         path = self.root / FILES[route]
@@ -692,24 +898,134 @@ class RegistersSite:
     # -- lessons --
 
     def _lessons(self, route: str, params: Mapping[str, str]) -> str:
+        """Lessons, scoped by ``scopes.yml`` when it exists.  The default view is the work
+        still to do (``open`` and ``partial``) in the default scope; ``?scope=all`` and
+        ``?status=all`` widen it, and ``?id=`` always resolves."""
         loaded = self._load(route)
-        statuses = Counter(_t(r.d.get("status")) or "?" for r in loaded.rows)
-        systems = Counter(s for r in loaded.rows for s in _systems(r.d))
-        rows = _filter(loaded.rows, params, status_of=lambda d: _t(d.get("status")))
-        rows = [r for r in rows if _has_system(r.d, params.get("system"))]
-        page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
-        opened = "id" in params
-        out = [
-            _search(route, params, "Search lessons"),
-            _chips(route, params, "status", statuses),
-            _chips(route, params, "system", systems),
-            _filter_note(route, params),
-            _pager(route, params, page, pages, len(rows), PAGE_SIZE),
+        rules, problem = self._scope_rules("lessons")
+        now = self.clock()
+        marks = self._classified(loaded, rules) if rules else [("", "")] * len(loaded.rows)
+        pairs = list(zip(loaded.rows, marks, strict=True))
+        want = params.get("scope", "")
+        active = want if rules and (want == "all" or want in {x.id for x in rules.scopes}) else ""
+        active = active or (rules.default if rules else "all")
+        eff = {**params, "scope": active} if rules else dict(params)
+        in_scope = [p for p in pairs if active == "all" or p[1][0] == active]
+        by_status = Counter(_t(r.d.get("status")) or "?" for r, _ in in_scope)
+        status = params.get("status", "")
+        needs = by_status["open"] + by_status["partial"]
+        label = rules.get(active).label if rules and active != "all" else "every scope"
+        out = []
+        if problem:
+            out.append(
+                '<div class="pane private"><b class="s fail">SCOPES</b> scope rules cannot be '
+                f"read: showing every record ({_e(problem)}).</div>"
+            )
+        out.append(self._lessons_answer(in_scope, rules, pairs, label, now, by_status))
+        if rules:
+            out.append(_choice_chips(route, eff, "scope", "scope", [
+                *[(x.id, f"{x.label} ({sum(1 for _, m in pairs if m[0] == x.id)})")
+                  for x in rules.scopes], ("all", f"all ({len(pairs)})")], active))  # fmt: skip
+        st_items: list[tuple[str | None, str]] = [(None, f"needs work ({needs})")]
+        st_items += [(k, f"{k} ({n})") for k, n in by_status.most_common()]
+        st_items.append(("all", f"all ({len(in_scope)})"))
+        stats = [
+            ("Open", "open", "fail", "no control exists yet"),
+            ("Partial", "partial", "warn", "a control exists; not yet proven on a real case"),
+            ("Controlled", "controlled", "ok", "recurrence is prevented or loudly detected"),
+            ("Retired", "retired", "unknown", "superseded by a mechanism"),
         ]
-        out += [_lesson(r.d, opened) for r in page_rows]
+        out.append(_stats([
+            _stat(lbl, by_status[k], st, why, _href(route, eff, status=k, page=None, id=None))
+            for lbl, k, st, why in stats]))  # fmt: skip
+        out.append(_search(route, eff if rules else params, "Search lessons"))
+        out.append(_choice_chips(route, eff, "status", "status", st_items, status or None))
+        systems = Counter(s for r, _ in in_scope for s in _systems(r.d))
+        out.append(_chips(route, eff, "system", systems))
+        out.append(_filter_note(route, params))
+        # which records: an id resolves anywhere; otherwise scope, then status, then system
+        text = {k: v for k, v in params.items() if k in ("q", "id")}
+        hits = [p for p in pairs if _match(p[0], text)]
+        if "id" in params:
+            shown = hits
+        else:
+            shown = [p for p in hits if active == "all" or p[1][0] == active]
+            if not status:
+                shown = [p for p in shown if _t(p[0].d.get("status")) in ("open", "partial")]
+                out.append(
+                    '<p class="muted">showing open and partial: '
+                    f'<a href="{_e(_href(route, eff, status="all", page=None))}">show every '
+                    "status</a></p>"
+                )
+            elif status != "all":
+                shown = [p for p in shown if _t(p[0].d.get("status")) == status]
+            shown = [p for p in shown if _has_system(p[0].d, params.get("system"))]
+        order = {}
+        for r, _ in pairs:
+            order.setdefault(_t(r.d.get("status")), len(order))
+        shown.sort(key=lambda p: _date_key(p[0].d), reverse=True)
+        shown.sort(key=lambda p: -_recurrences(p[0].d))
+        shown.sort(key=lambda p: _status_rank(_t(p[0].d.get("status")), order))
+        page_rows, page, pages = _paginate(shown, params, PAGE_SIZE)
+        out.append(_pager(route, params, page, pages, len(shown), PAGE_SIZE))
+        opened = "id" in params
+        for r, (sid, why) in page_rows:
+            sc = rules.get(sid) if rules and sid else None
+            out.append(_lesson(r.d, opened, sc, why, show_scope=active == "all" or opened))
         if not page_rows:
             out.append('<p class="muted">no lesson matches</p>')
+            if "q" in params and "id" not in params:
+                n = sum(1 for p in hits if _has_system(p[0].d, params.get("system")))
+                if n:
+                    all_href = _href(route, eff, scope="all" if rules else None, status="all",
+                                     page=None)  # fmt: skip
+                    out.append(
+                        f'<p>{n} matches in other scopes or statuses: <a href="{_e(all_href)}">'
+                        "search all</a></p>"
+                    )
+        if rules:
+            out.append(_scope_rules_note(rules))
         return "".join(out)
+
+    def _lessons_answer(
+        self,
+        in_scope: Sequence[tuple[_Row, tuple[str, str]]],
+        rules: _ScopeRules | None,
+        pairs: Sequence[tuple[_Row, tuple[str, str]]],
+        label: str,
+        now: float,
+        by_status: Counter,
+    ) -> str:
+        bitten = sum(
+            1
+            for r, _ in in_scope
+            if _t(r.d.get("status")) in ("open", "partial") and _recurrences(r.d) >= 2
+        )
+        fresh = sum(
+            1
+            for r, _ in in_scope
+            if (a := _days(r.d.get("date"), now)) is not None and 0 <= a <= NEW_DAYS
+        )
+        where = f" in {_e(label)}" if rules else ""
+        lines = [
+            (
+                "Needs work",
+                f"{by_status['open']} open (no control yet), {by_status['partial']} partial "
+                f"(control not proven){where}. {bitten} of them have bitten more than once.",
+            ),
+            ("New", f"{fresh} lessons dated in the last {NEW_DAYS} days{where}."),
+        ]
+        reg = f"{len(pairs)} lessons are kept; none is ever removed."
+        if rules:
+            parts = []
+            for sc in rules.scopes:
+                n = sum(1 for _, m in pairs if m[0] == sc.id)
+                href = _href("/lessons", {}, scope=sc.id)
+                note = " (kept for reference, not worked)" if sc.dim else ""
+                parts.append(f'<a href="{_e(href)}">{_e(sc.label)}</a>: {n}{note}')
+            reg += " " + "; ".join(parts) + "."
+        lines.append(("Register", reg))
+        return _answer(lines)
 
     # -- runbooks --
 
@@ -735,16 +1051,25 @@ class RegistersSite:
             out.append('<p class="muted">no runbook matches</p>')
         return "".join(out)
 
-    def _lessons_by_system(self) -> dict[str, list[tuple[str, str, str]]]:
-        """``{normalised system: [(id, title, status)]}`` from the lessons register, empty when
-        that file cannot be read (the runbook page does not fail for it)."""
+    def _lessons_by_system(self) -> dict[str, list[tuple[str, str, str, bool]]]:
+        """``{normalised system: [(id, title, status, dimmed)]}`` from the lessons register, empty
+        when that file cannot be read (the runbook page does not fail for it); ``dimmed`` is true
+        for a lesson in a dim scope."""
         try:
             loaded = self._load("/lessons")
         except RegisterError:
             return {}
-        idx: dict[str, list[tuple[str, str, str]]] = {}
-        for r in loaded.rows:
-            entry = (_t(r.d.get("id"), 40), _t(r.d.get("title"), 200), _t(r.d.get("status"), 40))
+        rules, _ = self._scope_rules("lessons")
+        marks = self._classified(loaded, rules) if rules else [("", "")] * len(loaded.rows)
+        idx: dict[str, list[tuple[str, str, str, bool]]] = {}
+        for r, (sid, _) in zip(loaded.rows, marks, strict=True):
+            dim = bool(rules and sid and rules.get(sid).dim)
+            entry = (
+                _t(r.d.get("id"), 40),
+                _t(r.d.get("title"), 200),
+                _t(r.d.get("status"), 40),
+                dim,
+            )
             for s in _systems(r.d):
                 idx.setdefault(_norm(s), []).append(entry)
         return idx
@@ -1045,13 +1370,25 @@ def _step_list(steps: Sequence[Mapping[str, Any]]) -> str:
     return f'<ul class="steps">{"".join(items)}</ul>'
 
 
-def _lesson(d: Mapping[str, Any], opened: bool) -> str:
+def _lesson(
+    d: Mapping[str, Any],
+    opened: bool,
+    scope: _Scope | None = None,
+    why: str = "",
+    *,
+    show_scope: bool = False,
+) -> str:
     lid, status = _t(d.get("id"), 40), _t(d.get("status"), 40)
     rec = d.get("recurrences")
+    bit = f"bitten {_e(_t(rec, 10) or '?')}x"
+    if _recurrences(d) >= 2:
+        bit = f'<span class="warn">{bit}</span>'
+    tag = f'<span class="bd sev-none">{_e(scope.label)}</span> ' if scope and show_scope else ""
     head = (
-        f"<summary><code>{_e(lid)}</code> {_badge(status or '?')} {_e(_t(d.get('title'), 300))} "
+        f"<summary><code>{_e(lid)}</code> {_badge(status or '?')} {tag}"
+        f"{_e(_t(d.get('title'), 300))} "
         f'<span class="muted">{_e(_t(d.get("date"), 20))} &middot; '
-        f"{_e(', '.join(_systems(d)))} &middot; bitten {_e(_t(rec, 10) or '?')}x</span></summary>"
+        f"{_e(', '.join(_systems(d)))} &middot; {bit}</span></summary>"
     )
     parts = [
         _field("Symptom: what it looks like", _paras(d.get("symptom"))),
@@ -1067,14 +1404,17 @@ def _lesson(d: Mapping[str, Any], opened: bool) -> str:
             parts.append(_field(label, _paras(d[key])))
     if d.get("severity"):
         parts.append(f'<p class="muted">severity {_e(_t(d["severity"], 20))}</p>')
+    if opened and scope:
+        parts.append(f'<p class="muted">Scope: {_e(scope.label)}, by {_e(why)}</p>')
+    dim = " dim" if scope and scope.dim else ""
     return (
-        f'<div class="pane" id="{_e(lid)}"><details{" open" if opened else ""}>{head}'
+        f'<div class="pane{dim}" id="{_e(lid)}"><details{" open" if opened else ""}>{head}'
         f"{''.join(parts)}</details></div>"
     )
 
 
 def _runbook(
-    d: Mapping[str, Any], opened: bool, lessons: Mapping[str, list[tuple[str, str, str]]]
+    d: Mapping[str, Any], opened: bool, lessons: Mapping[str, list[tuple[str, str, str, bool]]]
 ) -> str:
     rid, kind = _t(d.get("id"), 40), _t(d.get("kind"), 20)
     head = (
@@ -1141,17 +1481,18 @@ def _runbook(
         parts.append(
             _field("Aids", _ul(flat, lambda kv: f"{_e(kv[0])}: <code>{_e(_t(kv[1], 300))}</code>"))
         )
-    applied: dict[str, tuple[str, str]] = {}
+    applied: dict[str, tuple[str, str, bool]] = {}
     for s in _systems(d):
-        for lid, title, status in lessons.get(_norm(s), []):
-            applied[lid] = (title, status)
+        for lid, title, status, dim in lessons.get(_norm(s), []):
+            applied[lid] = (title, status, dim)
     if applied:
-        shown = sorted(applied.items())[:30]
+        shown = sorted(applied.items(), key=lambda kv: (kv[1][2], kv[0]))[:30]  # dimmed last
         more = len(applied) - len(shown)
         items = [
+            f'<span class="{"dim" if dim else ""}">'
             f'<a href="{_e(_href("/lessons", {}, id=lid))}"><code>{_e(lid)}</code></a> '
-            f"{_badge(st or '?')} {_e(title)}"
-            for lid, (title, st) in shown
+            f"{_badge(st or '?')} {_e(title)}</span>"
+            for lid, (title, st, dim) in shown
         ]
         if more > 0:
             items.append(f'<span class="muted">and {more} more: filter /lessons by system</span>')
