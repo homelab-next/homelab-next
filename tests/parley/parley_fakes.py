@@ -383,9 +383,12 @@ class FakeSink:
 
     def __init__(self) -> None:
         self.events: list[tuple[str, Any]] = []
+        # set by the first play: a test waits on it, never races the speaker's thread
+        self.played = threading.Event()
 
     def play(self, wav: bytes) -> None:
         self.events.append(("play", wav))
+        self.played.set()
 
     def stop(self) -> None:
         self.events.append(("stop", None))
