@@ -120,6 +120,7 @@ capabilities:
   cap:threat-intel: [read]  # the threat-intel slot: events, attributes and feeds of a threat-intelligence platform read through its API with a per-user key
   cap:endpoint-forensics: [read]  # the endpoint-forensics slot: the fleet and the results of baseline hunts read through the forensics server's API (the module's hunt principal only collects and reads; any change to an endpoint is a remote-admin broker action)
   cap:tts: [read]  # the tts slot: a service that renders text to speech in the operator's voice (it changes nothing)
+  cap:voice: [read]  # the voice slot: a push-to-talk page that asks read-only tools (ADR-0059) and speaks a gated summary; nothing it calls can change anything
   cap:chat: [exec]  # the chat slot: a front end that sends people's prompts to the model gateway under its own key; broker-only, an agent has no use for it
   # the capabilities the other example registries use (examples/four-box-lab, lab-topology,
   # minimal); each would otherwise be unclassified, refused to every profile, and an overlay would

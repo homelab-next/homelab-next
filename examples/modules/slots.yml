@@ -51,6 +51,7 @@ slots:
   endpoint-forensics:  {stage: 1, contract: null, stateful: true, export_formats: [object-tree], formats: {in: [], out: [ocsf]}}
   graph-store:         {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
   tts:                 {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
+  voice:               {stage: null, contract: null, stateful: false}
   context:             {stage: null, contract: context.py, stateful: false}
   metrics:             {stage: null, contract: null, stateful: false}
   media-automation:    {stage: null, contract: null, stateful: true, export_formats: [object-tree]}

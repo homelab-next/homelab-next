@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module parley, instance {{ parley_logical_id }}); local changes are overwritten.
+# Only the edge reaches TCP port {{ parley_listen_port }}; any other source is dropped before PARLEY sees it.
+# Only this table is replaced.
+table inet {{ parley_nft_table }}
+delete table inet {{ parley_nft_table }}
+table inet {{ parley_nft_table }} {
+	chain input {
+		type filter hook input priority filter - 5; policy accept;
+{% for client in parley_clients %}
+		{{ 'ip6' if ':' in client else 'ip' }} saddr {{ client }} tcp dport {{ parley_listen_port }} accept comment "hnx-parley-edge"
+{% endfor %}
+		tcp dport {{ parley_listen_port }} counter drop comment "hnx-parley-other-sources"
+	}
+}

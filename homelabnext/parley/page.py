@@ -2,23 +2,26 @@
 """The loopback page: a typed question in, a plain answer out (ADR-0059 decision 3, the typed
 fallback), and push-to-talk over one WebSocket (``/ws``, decisions 2 to 4).
 
-* It binds one loopback address (the settings refuse any other): there is no sign-on of its own
-  here, the edge's is a later step's.
+* It binds one loopback address, or, with ``public_url`` in the settings, the one guest address
+  the edge reaches (a firewall admits the edge only): the sign-on is the edge's, not its own.
 * ``GET /`` serves a fixed page, ``/page.js`` and ``/page.css`` its two assets; ``POST /ask`` takes
   ``{"question": "..."}`` (``Content-Type: application/json``, at most 4 KiB, a question of at most
   ``question_chars`` printable characters) and answers ``{"answer": "...", "notes": [...]}``.
-* A request whose ``Host`` is not this listener's own address is refused (a name that resolves to
-  loopback from another site must not reach it), and so is one whose ``Origin`` is not the page's
-  own origin; every answer carries ``Cache-Control: no-store``, ``nosniff`` and a content security
+* A request whose ``Host`` is not this listener's own address (behind the edge: the public
+  name) is refused (a name that resolves to loopback from another site must not reach it), and so
+  is one whose ``Origin`` is not the page's own origin (``http://`` plus the ``Host``; behind the
+  edge: ``public_url``, scheme included, so ``http://`` there and any other name are refused); every answer carries ``Cache-Control: no-store``, ``nosniff`` and a content security
   policy that allows scripts and styles from the page's own origin only (no inline code, no
   image, no frame, no outbound connection).
+* ``GET /health`` answers ``{"status": "ok"}`` to any ``Host`` (the monitor reaches the guest by
+  address; it holds no data and opens no socket).
 * Every string the page shows, the model's included, is set as a text node, never as markup. The
   answer is what was said (the speech gate's text, the case read-back first); the detail panel is
   the turn's tool results rendered by code (ADR-0059 decision 11), only when the gate said they are
   on the screen.
 * ``GET /ws`` upgrades to a WebSocket only when the sign-on identity header the edge sets
   (:data:`homelabnext.edge_identity.IDENTITY_HEADERS`) is present and plain, and ``Origin`` is the
-  page's own origin; otherwise it is refused before anything is read. That username is the ``user``
+  page's own origin (above); otherwise it is refused before anything is read. That username is the ``user``
   of every record of the connection. Text frames carry ``talk_start``, ``talk_stop`` and ``ask``
   (JSON) in and events out; binary frames carry 16 kHz mono 16-bit microphone audio in (only
   heard inside a talk window, see :mod:`.talk`) and one WAV per sentence out (:mod:`.speech`).
@@ -220,6 +223,8 @@ def make_server(
     lock = threading.Lock()
     limit = settings.limits.question_chars
     holder: dict[str, Any] = {}
+    public_origin = settings.public_url
+    public_host = public_origin.removeprefix("https://") if public_origin else None
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -230,11 +235,17 @@ def make_server(
 
         def _own_host(self) -> str | None:
             host = self.headers.get("Host", "")
+            if public_host:
+                return host if host == public_host else None
             ip = (
                 f"[{settings.listen_host}]" if ":" in settings.listen_host else settings.listen_host
             )
             port = holder["port"]
             return host if host in (f"{ip}:{port}", f"localhost:{port}") else None
+
+        def _origin(self, host: str) -> str:
+            """The one ``Origin`` a browser on this page sends."""
+            return public_origin or f"http://{host}"
 
         def _send(self, status: int, body: bytes, ctype: str = "application/json") -> None:
             self.send_response(status)
@@ -253,7 +264,7 @@ def make_server(
         def _socket(self, host: str) -> None:
             """``GET /ws``: the checks, then the 101 answer and the connection's own loop."""
             user = self.headers.get(IDENTITY_HEADERS.username, "")
-            if self.headers.get("Origin") != f"http://{host}":
+            if self.headers.get("Origin") != self._origin(host):
                 return self._refuse(403, "refused")
             if not _USER.fullmatch(user):
                 return self._refuse(401, "sign in")
@@ -327,6 +338,8 @@ def make_server(
                 raise ValueError("unknown command")
 
         def do_GET(self) -> None:
+            if self.path == "/health":  # the monitor's probe, by address: it carries nothing
+                return self._send(200, b'{"status": "ok"}')
             host = self._own_host()
             if not host:
                 return self._refuse(403, "refused")
@@ -340,7 +353,7 @@ def make_server(
         def do_POST(self) -> None:
             host = self._own_host()
             origin = self.headers.get("Origin")
-            if not host or (origin is not None and origin != f"http://{host}"):
+            if not host or (origin is not None and origin != self._origin(host)):
                 return self._refuse(403, "refused")
             if self.path != "/ask":
                 return self._refuse(404, "not found")

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# The edge admission table, the firewall unit and PARLEY's own unit, started in that order (the unit requires the
+# table's). Only the edge's address reaches the port; every other source is dropped before PARLEY sees it.
+- name: Write the edge admission table
+  ansible.builtin.template:
+    src: parley.nft.j2
+    dest: "{{ parley_nft_file }}"
+    owner: "{{ parley_root_owner }}"
+    group: "{{ parley_group }}"
+    mode: "0644"
+    validate: "{{ (parley_nft_bin ~ ' -c -f %s') if parley_systemd_manage | bool else omit }}"
+  register: parley_nft_written
+- name: Write the units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ parley_unit_dir }}/{{ item.dest }}"
+    owner: "{{ parley_root_owner }}"
+    group: "{{ parley_group }}"
+    mode: "0644"
+  loop:
+    - {src: parley-firewall.service.j2, dest: "{{ parley_firewall_unit }}"}
+    - {src: parley.service.j2, dest: "{{ parley_unit }}"}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: parley_units
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: parley_units is changed and parley_systemd_manage | bool
+# the file replaces the table in one transaction (the port is never open between two tables)
+- name: Load a changed admission table
+  ansible.builtin.command:
+    argv: ["{{ parley_nft_bin }}", -f, "{{ parley_nft_file }}"]
+  changed_when: true
+  when: parley_nft_written is changed and parley_systemd_manage | bool and not ansible_check_mode
+- name: Enable the admission table's unit (it loads before PARLEY starts)
+  ansible.builtin.systemd_service:
+    name: "{{ parley_firewall_unit }}"
+    state: started
+    enabled: true
+  when: parley_systemd_manage | bool and not ansible_check_mode
+- name: Enable and start PARLEY (restart when its unit, settings, registry or key changed)
+  ansible.builtin.systemd_service:
+    name: "{{ parley_unit }}"
+    state: "{{ 'restarted' if (parley_units is changed or parley_settings_written is changed or parley_registry_written is changed) else 'started' }}"
+    enabled: true
+  when: parley_systemd_manage | bool and not ansible_check_mode

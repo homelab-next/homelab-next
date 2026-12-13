@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+parley_cred_dir: "{{ parley_config_dir }}/credentials"
+parley_llm_key_file: "{{ parley_cred_dir }}/llm-key"
+parley_config_file: "{{ parley_config_dir }}/parley.yml"
+parley_registry_file: "{{ parley_config_dir }}/services.yml"
+parley_nft_file: "{{ parley_config_dir }}/parley.nft"
+parley_command: "{{ parley_hnx_bin }} parley --config {{ parley_config_file }} --registry {{ parley_registry_file }}"
+parley_unit: "parley-{{ parley_logical_id }}.service"
+parley_firewall_unit: "parley-{{ parley_logical_id }}-firewall.service"
+parley_nft_table: "hnx_parley_{{ parley_logical_id | replace('-', '_') }}"
+parley_stt_dir: "{{ parley_store_root }}/hf/hub/models--{{ parley_stt_repo | replace('/', '--') }}/snapshots/{{ parley_stt_revision }}"
+parley_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
+parley_id_pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
+parley_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+)+\Z'
+parley_ref_pattern: '^secret:[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+\Z'
+parley_from_pattern: '^[0-9a-f.:]+(/[0-9]{1,3})?\Z'
+parley_host_pattern: '^([0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9a-f:]*:[0-9a-f:]*)\Z'
+parley_url_pattern: '^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?\Z'
+parley_mcp_url_pattern: '^http://[0-9.]+:[0-9]{4,5}/[A-Za-z0-9._~/-]{0,63}\Z'
+parley_repo_pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}\Z'
+parley_tool_pattern: '^[a-z][a-z0-9_]{0,63}\Z'
+parley_notify_settings: "{{ {'broker_socket': parley_notify_socket, 'channel': parley_notify_channel} if parley_notify_socket != '' else {} }}"
+parley_settings_base:
+  listen_host: "{{ parley_listen_host }}"
+  listen_port: "{{ parley_listen_port | int }}"
+  public_url: "{{ parley_public_url }}"
+  user: "{{ parley_user_name }}"
+  llm: "{{ {'service': parley_llm_service, 'model': parley_llm_model, 'api_key_file': parley_llm_key_file} | combine({'tlp_ceiling': parley_llm_tlp_ceiling} if parley_llm_tlp_ceiling != '' else {}) }}"
+  servers: "{{ parley_servers }}"
+  stt:
+    model_dir: "{{ parley_stt_dir }}"
+    revision: "{{ parley_stt_revision }}"
+    device: "{{ parley_stt_device }}"
+    compute_type: "{{ parley_stt_compute_type }}"
+    timeout_s: "{{ parley_stt_timeout_s | int }}"
+parley_settings: >-
+  {{ parley_settings_base
+     | combine({'tts': {'service': parley_tts_service, 'speed': parley_tts_speed | float, 'pause_ms': parley_tts_pause_ms | int, 'timeout_s': parley_tts_timeout_s | int}} if parley_tts_service != '' else {})
+     | combine({'notify': parley_notify_settings} if parley_notify_socket != '' else {})
+     | combine({'talk': parley_talk} if parley_talk | length > 0 else {})
+     | combine({'limits': parley_limits} if parley_limits | length > 0 else {}) }}

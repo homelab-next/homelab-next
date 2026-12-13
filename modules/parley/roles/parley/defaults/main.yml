@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+# PARLEY (hnx parley), the voice provider (modules/parley). Required, no default: parley_logical_id
+# (the instance's registry id), parley_public_url, parley_listen_host, parley_listen_port,
+# parley_clients (the edge's address), parley_stt_revision (the pinned weights), parley_llm_service,
+# parley_llm_model, parley_servers, parley_registry (a file of the lab's registry on the controller).
+
+# the service account the unit runs as (no login: a nologin shell and a locked password)
+parley_user: hnx-parley
+parley_group: hnx-parley
+parley_config_dir: /etc/hnx-modules/parley
+# the runtime release's command and interpreter (role hnx_runtime)
+parley_hnx_bin: /opt/hnx/bin/hnx
+parley_python: /opt/hnx/current/bin/python
+# the ``user`` of a typed question sent without the edge's identity header (a socket always has one)
+parley_user_name: operator
+
+# The page. The listener has no login of its own: the edge's forward auth signs the person in and
+# sets the identity headers; the guest's firewall admits the edge's address(es) to the port and
+# drops every other source. The page accepts only the public name's Host and the https Origin built
+# from parley_public_url.
+parley_public_url: ""
+parley_listen_host: ""
+parley_listen_port: 0
+parley_clients: []
+
+# the model: a registry row of the inference capability, the model or role alias, PARLEY's own key
+# by secret reference, and the endpoint's declared TLP ceiling (case text goes only to `red`)
+parley_llm_service: ""
+parley_llm_model: ""
+parley_llm_key_ref: secret:parley/llm-key
+parley_llm_tlp_ceiling: ""
+
+# The read-only MCP servers and the exact tools granted, e.g.
+#   {cases: {url: http://<loopback>:<port>/mcp, case_text: true, tools: [iris_list_cases]},
+#    orchestration: {url: http://<loopback>:<port>/mcp, tools: [orch_queue_now]}}
+parley_servers: {}
+
+# the voice: the registry row of the tts service installed for PARLEY alone (empty: text answers only)
+parley_tts_service: ""
+parley_tts_speed: 1.0
+parley_tts_pause_ms: 300
+parley_tts_timeout_s: 10
+
+# speech to text: the model store's snapshot of the converted weights at a pinned revision. The role
+# computes the directory from these; nothing is fetched at run time.
+parley_store_root: /srv/models
+parley_stt_repo: Systran/faster-whisper-small
+parley_stt_revision: ""
+parley_stt_device: cpu
+parley_stt_compute_type: int8
+parley_stt_timeout_s: 5
+# the model store's group, which the unit joins to read the weights (it can write none)
+parley_models_group: models
+
+# where the details go (the broker's notify.post; empty: the page only) and the group that may use
+# the broker's socket
+parley_notify_socket: ""
+parley_notify_channel: parley
+parley_broker_group: ""
+
+# optional settings of PARLEY's own (talk: {key, max_talk_s, idle_close_s}; limits: {...}); see the
+# header of homelabnext/parley/settings.py
+parley_talk: {}
+parley_limits: {}
+
+# the lab's registry file on the controller, copied to the guest: PARLEY resolves the model and the
+# voice by row name from it
+parley_registry: ""
+
+# the unit directory, and whether the role starts units and loads the table (a role test sets false)
+parley_unit_dir: /etc/systemd/system
+parley_systemd_manage: true
+parley_nft_bin: /usr/sbin/nft
+# the owner of what only root may write (a role test runs unprivileged and sets its own)
+parley_root_owner: root
+# health runs the command's --check as the service account (a role test sets false)
+parley_check_as_user: true

@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module parley, instance {{ parley_logical_id }}); local changes are overwritten.
+# Loads the table that admits the edge to PARLEY's port and drops everyone else. Re-applied whenever
+# nftables.service (re)loads. No ExecStop: stopping this unit never opens the port.
+[Unit]
+Description=PARLEY ({{ parley_logical_id }}) edge admission table
+After=nftables.service
+PartOf=nftables.service
+Before=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ parley_nft_bin }} -f {{ parley_nft_file }}
+ExecReload={{ parley_nft_bin }} -f {{ parley_nft_file }}
+
+[Install]
+WantedBy=multi-user.target nftables.service
