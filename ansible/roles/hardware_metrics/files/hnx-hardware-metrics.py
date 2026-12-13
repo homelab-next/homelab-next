@@ -233,7 +233,10 @@ ATA_ATTRS = {
 }
 NVME_FIELDS = {
     "media_errors": ("hw_smart_nvme_media_errors", "NVMe media and data integrity errors"),
-    "critical_warning": ("hw_smart_nvme_critical_warning", "NVMe critical warning bit field (0 is healthy)"),
+    "critical_warning": (
+        "hw_smart_nvme_critical_warning",
+        "NVMe critical warning bit field (0 is healthy)",
+    ),
 }
 
 
@@ -287,7 +290,11 @@ def collect_smart(cfg, o):
     for dev, typ in devices:
         # `--scan` says "-d scsi" for a SATA disk; forcing it hides the ATA attributes, so a plain SCSI/ATA
         # device is left to smartctl's own detection (SAT) and only other transports (nvme, megaraid,...) are named
-        argv = [cli, "-a", "--json=c"] + (["-d", typ] if typ and typ not in ("scsi", "ata", "sat") else []) + [dev]
+        argv = (
+            [cli, "-a", "--json=c"]
+            + (["-d", typ] if typ and typ not in ("scsi", "ata", "sat") else [])
+            + [dev]
+        )
         base = {"device": dev}
         try:
             r = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
@@ -300,7 +307,12 @@ def collect_smart(cfg, o):
         lb = {**base, **info["labels"]}
         o.add("hw_smart_up", 1, lb, "1 when the disk's SMART data was read")
         if info["passed"] is not None:
-            o.add("hw_smart_passed", info["passed"], lb, "1 when the drive's own SMART overall assessment is PASSED")
+            o.add(
+                "hw_smart_passed",
+                info["passed"],
+                lb,
+                "1 when the drive's own SMART overall assessment is PASSED",
+            )
         for name, (h, v) in info["metrics"].items():
             o.add(name, v, lb, h)
 

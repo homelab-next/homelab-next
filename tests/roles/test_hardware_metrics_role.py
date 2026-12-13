@@ -35,6 +35,7 @@ _spec.loader.exec_module(_mod)
 def parse_for_test(docs):
     return {dev: _mod.parse_smart_json(json.loads(doc)) for dev, doc in docs.items()}
 
+
 ZPOOL_LIST = "fast\t1000\t900\t100\t90\tONLINE\nbulk\t5000\t500\t4500\t10\tDEGRADED\n"
 ZPOOL_STATUS = """\
   pool: bulk
@@ -303,7 +304,10 @@ def test_the_smart_collector_reports_a_failed_overall_verdict_and_a_missing_smar
     from_docs = parse_for_test(docs)
     assert from_docs["/dev/sda"]["passed"] is False
     r, prom = _collect(tmp_path, ["zfs", "smart"], smartctl_cli=str(tmp_path / "missing"))
-    assert 'hw_collector_up{collector="smart"} 0' in prom and 'hw_collector_up{collector="zfs"} 1' in prom
+    assert (
+        'hw_collector_up{collector="smart"} 0' in prom
+        and 'hw_collector_up{collector="zfs"} 1' in prom
+    )
 
 
 def test_the_board_collector_reads_sensors_and_counts_only_critical_events(tmp_path):
@@ -523,7 +527,7 @@ def test_a_setting_that_could_add_a_line_or_name_no_collector_is_refused(tmp_pat
         {"hardware_metrics_collectors": "zfs"},
         {"hardware_metrics_collectors": ["zfs", "zfs"]},
         {"hardware_metrics_collectors": ["zfs", "everything"]},
-            {"hardware_metrics_smartctl_cli": "smartctl; true"},
+        {"hardware_metrics_smartctl_cli": "smartctl; true"},
         {"hardware_metrics_textfile_dir": "relative/dir"},
         {"hardware_metrics_textfile_dir": "/var/lib/../etc"},
         {"hardware_metrics_interval": "*-*-* *:*:00\nExecStart=/bin/sh"},
