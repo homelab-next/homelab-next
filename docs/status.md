@@ -610,10 +610,41 @@ register is edited in its repository, the hub only shows a snapshot of it.
 | File in `DIR` | Page | Shows |
 |---|---|---|
 | `kanban.yml` | `/kanban` | a board: the file's open columns side by side, each coloured and headed by a count (`shown / total` while a filter is active), at most 30 cards a column with a `+N more` link to that column's list. A project (`PRJ-NNN`) card shows a `<progress>` bar, `done/total steps`, the next open step and when a step last closed; a step card (`PRJ-NNN.M`) names its project; every card carries an age badge (amber from 14 days, red from 30), priority/owner/type badges and a fold-out of its body and steps. Above the board, three lines answer *Moving*, *Stuck* and *Projects* (with no step closed in 14 days). `?status=<column>` (and `?id=`) is the paginated list; `?status=done` is the archive; `?owner=` keeps one owner. The RFI column is generated from the task queue and is not in the snapshot |
-| `lessons.yml` | `/lessons` | per lesson: symptom, contributing factors, root cause, corrective action, preventive control, verification, status, recurrences, systems |
+| `lessons.yml` | `/lessons` | per lesson: symptom, contributing factors, root cause, corrective action, preventive control, verification, status, recurrences, systems. The default view is the work still to do: `open` and `partial` lessons of the default scope, with a header answering *Needs work* (counts, and how many bitten more than once), *New* (dated in the last 7 days) and *Register* (every lesson is kept, counted per scope); stat tiles for open, partial, controlled and retired; `?status=all` shows every status, `?scope=all` every scope, and `?id=` always opens its lesson (with the scope and why). A search with no hit in the view says how many hits are elsewhere. Sorted open, partial, the rest; most recurrences first, then newest |
+| `scopes.yml` (optional) | `/lessons`, `/runbooks` | scope rules for the Lessons page (below). Missing: nothing is scoped. Malformed: a banner, and every record is shown |
 | `runbooks.yml` | `/runbooks` | a header line (how many runbooks of each kind) and one tile per kind (`?status=<kind>`, with its checklist-step count); per runbook, a coloured kind badge, step count and how many lessons apply (how many of them open), then summary, access, **gotchas** (the register's `gotchas` list, shown before the checklist), a checklist whose every step carries its own verify, key files, rollback, and every lesson sharing a systems tag (tags compared with `_` and `-` equal). 20 runbooks a page, so a page stays under 400 kB |
 | `invariants.yml`, `invariants.results.json` | `/invariants` | a header (*Now*, *Criteria*, *Checked*, *Worst pillar*) over a grid with one row per pillar and one cell per criterion: pass is an outlined tick, fail a filled cross, error `!`, untested a dashed `?`, deferred a dotted dash (never colour alone), with `hold/live` per pillar. A cell links to `?id=<criterion>`, the drill-down: statement, why it matters, observable, expected, last result (status, `checked_at`, `last_seen`, evidence), check, and what to do (or a loud "No remediation recorded" on a red); the grid stays above it. Below the grid the list is sorted fail, error, untested, pass, deferred and every row is collapsed: a non-pass row shows the first line of its evidence, and a red with no remediation says so. An `auto` criterion with no result is `untested`; without the results file the page says so (a banner) and shows no red cells |
 | `meta.json` | every page | `{"commit", "fetched_at"}`: the git commit the files are a snapshot of and when they were fetched |
+
+**Scopes** (`scopes.yml`, optional). A register can be split into named scopes, for example two
+generations of one estate, so the Lessons page leads with live work and keeps the rest one click
+away, dimmed, never deleted. The patterns are data in the registers directory; nothing about a
+particular estate is in this repository. Generic example:
+
+```yaml
+schema_version: 1
+lessons:                      # one block per register ("runbooks" takes the same shape)
+  field: lab                  # optional: a lesson's own `lab:` value, when it names a scope, wins
+  default: current            # the scope shown when the address names none (default: the first)
+  fallback: legacy            # the scope of a lesson no rule places (default: the last)
+  scopes:                     # order matters
+    - id: current             # [a-z][a-z0-9-]{0,23}
+      label: Current          # at most 40 characters
+      systems: ["node-*", "platform"]   # globs over a lesson's systems tags
+      since: "2026-01-01"               # optional date
+    - id: legacy
+      label: Previous
+      dim: true               # shown dimmed, labelled "kept for reference, not worked"
+      systems: ["legacy-*"]
+```
+
+For one lesson the first hit wins: (1) the explicit `field`, when it names a scope; (2) the first
+scope, in order, with a glob matching one of its systems tags (lower case, `_` equal to `-`; a
+lesson naming systems of two scopes lands in the one listed first); (3) the first scope whose
+`since` is on or before the lesson's date; (4) the `fallback`. The page prints this rule and the
+loaded patterns under the list. At most 8 scopes of 200 globs (`[a-z0-9.*-]`, 64 characters);
+a violation is a banner naming the key, never an error page. On Runbooks, the lessons that apply
+list those of the default scope first and dim the rest. `?scope=<id>` or `all` picks a scope.
 
 **Snapshot, not live.** Each page shows the commit and `fetched_at`; a snapshot older than two
 hours, or whose age cannot be read, gets a loud `STALE` banner. Whatever syncs `DIR` from git
@@ -624,7 +655,7 @@ that keeps the active filters; these four routes send `form-action 'self'` (the 
 sets them apart from the hub's other pages) and still allow no script. `?q=` text
 search, `?status=` (the column on Kanban, the runbook kind on Runbooks, `pass|fail|error|untested|
 deferred` on Invariants, the lesson status on Lessons), `?system=` (Lessons, Runbooks), `?pillar=`
-(Invariants), `?owner=` (Kanban), `?id=` (one record, opened) and `?page=`. A page holds at most 25 records (40
+(Invariants), `?owner=` (Kanban), `?scope=` (Lessons), `?id=` (one record, opened) and `?page=`. A page holds at most 25 records (40
 cards on Kanban, 20 runbooks); chips under the title link the values.
 
 **Reading.** Each file is parsed once with the repository's budgeted unique-key YAML loader

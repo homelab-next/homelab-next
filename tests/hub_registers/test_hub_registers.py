@@ -114,6 +114,20 @@ def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> N
     )
 
 
+def _scopes(root, doc=None, *, label="Current", glob="node-*") -> None:
+    """A neutral ``scopes.yml``: ``current`` (``node-*``, since 2026-10-15) and a dimmed
+    ``legacy`` (``legacy-*``); ``doc`` replaces it (a dict is dumped, text is written as is)."""
+    doc = doc or {"schema_version": 1, "lessons": {
+        "field": "lab", "default": "current", "fallback": "legacy",
+        "scopes": [{"id": "current", "label": label, "systems": [glob], "since": "2026-10-15"},
+                   {"id": "legacy", "label": "Previous", "dim": True, "systems": ["legacy-*"]}],
+    }}  # fmt: skip
+    if isinstance(doc, str):
+        (root / "scopes.yml").write_text(doc)
+    else:
+        _dump(root / "scopes.yml", doc)
+
+
 @pytest.fixture
 def regs(tmp_path):
     root = tmp_path / "registers"
@@ -326,7 +340,7 @@ def test_kanban_id_filter_shows_a_project_with_its_step_cards(regs):
 
 
 def test_lessons_show_every_field_and_the_counts(regs):
-    html = _get(_site(regs), "/lessons")
+    html = _get(_site(regs), "/lessons", "status=all")
     for text in ("LL-001", "symptom 1", "root 1", "a control", "a test", "fixed", "a factor"):
         assert text in html
     assert "controlled (1)" in html and "partial (1)" in html and "bitten 1x" in html
@@ -339,7 +353,7 @@ def test_lesson_filters(regs):
     assert "LL-002" in q and "LL-001" not in q
     st = _get(site, "/lessons", "status=open")
     assert "LL-003" in st and "LL-001" not in st and "LL-002" not in st
-    sysf = _get(site, "/lessons", "system=siem-core")  # _ and - are the same tag
+    sysf = _get(site, "/lessons", "status=all&system=siem-core")  # _ and - are the same tag
     assert "LL-001" in sysf and "LL-002" not in sysf
     one = _get(site, "/lessons", "id=LL-002")
     assert "LL-002" in one and "LL-001" not in one and "<details open>" in one
@@ -350,13 +364,13 @@ def test_pagination_caps_rows_and_links_the_pages(tmp_path):
     root = tmp_path / "r"
     _write(root, lessons=[_lesson(n) for n in range(1, 61)])
     site = _site(root)
-    p1 = _get(site, "/lessons")
+    p1 = _get(site, "/lessons", "status=all")
     assert p1.count("<details") == reg.PAGE_SIZE and "60 records, showing 1-25 (page 1 of 3)" in p1
-    assert 'href="/lessons?page=2"' in p1 and "previous" not in p1
-    p3 = _get(site, "/lessons", "page=3")
+    assert 'href="/lessons?status=all&amp;page=2"' in p1 and "previous" not in p1
+    p3 = _get(site, "/lessons", "status=all&page=3")
     assert p3.count("<details") == 10 and "LL-060" in p3 and "next" not in p3
-    assert "page 3 of 3" in _get(site, "/lessons", "page=999")  # clamped
-    assert "page 1 of 3" in _get(site, "/lessons", "page=0")
+    assert "page 3 of 3" in _get(site, "/lessons", "status=all&page=999")  # clamped
+    assert "page 1 of 3" in _get(site, "/lessons", "status=all&page=0")
     kept = _get(site, "/lessons", "status=controlled&q=title")
     assert "page=2" in kept and "status=controlled" in kept and "q=title" in kept
 
@@ -502,10 +516,12 @@ def test_hostile_values_are_escaped_on_every_page(tmp_path):
                         "expected": bad, "evidence": "manual", "status": bad, "check": bad,
                         "remediation": bad}]})  # fmt: skip
     (root / "meta.json").write_text(json.dumps({"commit": bad, "fetched_at": bad}))
+    _scopes(root, label="<script>x</script>", glob="*")
     site = _site(root)
     for route in ROUTES.values():
         for query in (
             "",
+            "scope=all&status=all",
             "status=done",
             "q=" + "%3Cscript%3E",
             "system=%3Cb%3E",
@@ -598,7 +614,7 @@ def test_an_unreadable_snapshot_age_is_loud_too(regs, meta):
         (regs / "meta.json").unlink()
     else:
         (regs / "meta.json").write_text(meta)
-    html = _get(_site(regs), "/lessons")
+    html = _get(_site(regs), "/lessons", "status=all")
     assert "STALE?" in html and "unknown" in html and "LL-001" in html
 
 
@@ -628,7 +644,7 @@ def test_a_missing_file_is_a_banner_naming_the_file_and_not_the_directory(regs):
     (regs / "kanban.yml").unlink()
     html = _get(_site(regs), "/kanban")
     assert "kanban.yml not found in the register directory" in html and str(regs) not in html
-    assert "LL-001" in _get(_site(regs), "/lessons")
+    assert "LL-001" in _get(_site(regs), "/lessons", "status=all")
     missing = RegistersSite(regs / "nowhere", clock=lambda: T0)
     for route in ROUTES.values():
         assert "ERROR</b>" in _get(missing, route)
@@ -645,7 +661,7 @@ def test_an_unexpected_failure_while_rendering_is_still_not_a_500(regs, monkeypa
         raise RuntimeError("secret detail")
 
     monkeypatch.setattr(reg, "_lesson", boom)
-    html = _get(_site(regs), "/lessons")
+    html = _get(_site(regs), "/lessons", "status=all")
     assert "could not be rendered (RuntimeError)" in html and "secret detail" not in html
 
 
@@ -680,7 +696,7 @@ def test_a_file_is_parsed_once_until_it_changes(regs):
     assert site.parses == 2
     _dump(regs / "lessons.yml", {"lessons": [_lesson(7, title="fresh title")]})
     os.utime(regs / "lessons.yml", ns=(10**18, 10**18))
-    assert "fresh title" in _get(site, "/lessons") and site.parses == 3
+    assert "fresh title" in _get(site, "/lessons", "status=all") and site.parses == 3
 
 
 def test_a_malformed_file_is_not_re_parsed_per_request(regs):
@@ -702,7 +718,7 @@ def test_concurrent_requests_parse_a_file_once(regs):
 def test_a_large_register_renders_a_bounded_page(tmp_path):
     root = tmp_path / "r"
     _write(root, lessons=[_lesson(n, symptom="s" * 2000) for n in range(1, 801)])
-    html = _get(_site(root), "/lessons")
+    html = _get(_site(root), "/lessons", "status=all")
     assert html.count("<details") == reg.PAGE_SIZE and len(html) < 300_000
 
 
@@ -817,3 +833,141 @@ def test_the_cli_builds_the_site_only_with_the_flag(tmp_path):
     assert _registers_site(SimpleNamespace(registers=None), lambda: T0) is None
     site = _registers_site(SimpleNamespace(registers=str(tmp_path)), lambda: T0)
     assert isinstance(site, RegistersSite)
+
+
+# ---------------------------------------------------------------- lesson scopes
+def _rules(**kw) -> reg._ScopeRules:
+    scopes = (reg._Scope("a", "A", ("node-*",), "2026-10-15", False),
+              reg._Scope("b", "B", ("legacy-*", "shared"), "", True))  # fmt: skip
+    return reg._ScopeRules(
+        **{"field": "lab", "default": "a", "fallback": "b", "scopes": scopes, **kw}
+    )
+
+
+@pytest.mark.parametrize(
+    ("record", "want"),
+    [
+        ({"lab": "b", "systems": ["node-1"], "date": "2026-11-01"}, ("b", "field lab")),
+        ({"lab": "nope", "systems": ["node-1"]}, ("a", "system tag node-1")),
+        ({"systems": ["Legacy_Box"]}, ("b", "system tag legacy-box")),
+        ({"systems": ["legacy-x", "node-2"]}, ("a", "system tag node-2")),  # first scope wins
+        ({"systems": ["other"], "date": "2026-10-15"}, ("a", "date on or after 2026-10-15")),
+        ({"systems": ["other"], "date": "2026-10-14"}, ("b", "fallback (no rule matched)")),
+        ({"systems": ["other"]}, ("b", "fallback (no rule matched)")),
+    ],
+)
+def test_scope_rule_order_field_then_system_then_date_then_fallback(record, want):
+    assert reg._scope_of(record, _rules()) == want
+
+
+def _scoped(root):
+    _write(root, lessons=[
+        _lesson(1, status="open", systems=["node-1"], recurrences=3, title="cur open"),
+        _lesson(2, status="partial", systems=["node-1"], title="cur partial"),
+        _lesson(3, status="controlled", systems=["node-1"], title="cur done"),
+        _lesson(4, status="open", systems=["legacy-box"], title="old open", date="2026-01-01"),
+        _lesson(5, status="retired", systems=["legacy-box"], title="old retired",
+                date="2026-01-01"),
+    ])  # fmt: skip
+    _scopes(root)
+    return _site(root)
+
+
+def test_lessons_default_to_the_current_scope_and_needs_work(tmp_path):
+    site = _scoped(tmp_path / "r")
+    html = _get(site, "/lessons")
+    assert "LL-001" in html and "LL-002" in html
+    assert "LL-003" not in html and "LL-004" not in html and "LL-005" not in html
+    assert "1 open (no control yet), 1 partial (control not proven) in Current" in html
+    assert "1 of them have bitten more than once" in html
+    assert "5 lessons are kept; none is ever removed" in html
+    assert "Previous</a>: 2 (kept for reference, not worked)" in html
+    assert "show every status" in html and "needs work (2)" in html
+    assert 'class="warn">bitten 3x' in html
+
+
+def test_scope_all_shows_legacy_dimmed_with_its_label(tmp_path):
+    site = _scoped(tmp_path / "r")
+    html = _get(site, "/lessons", "scope=all")
+    assert "LL-004" in html and "LL-001" in html and "LL-005" not in html
+    assert 'class="pane dim" id="LL-004"' in html and 'class="pane" id="LL-001"' in html
+    assert '<span class="bd sev-none">Previous</span>' in html
+    legacy = _get(site, "/lessons", "scope=legacy&status=all")
+    assert "LL-004" in legacy and "LL-005" in legacy and "LL-001" not in legacy
+    assert "all (5)" in _get(site, "/lessons", "scope=bogus")  # unknown -> default view
+
+
+def test_an_id_resolves_whatever_its_scope_or_status(tmp_path):
+    site = _scoped(tmp_path / "r")
+    html = _get(site, "/lessons", "id=LL-005")
+    assert "LL-005" in html and "<details open>" in html
+    assert "Scope: Previous, by system tag legacy-box" in html
+
+
+def test_a_search_says_when_the_matches_are_in_another_scope(tmp_path):
+    site = _scoped(tmp_path / "r")
+    html = _get(site, "/lessons", "q=old")
+    assert "no lesson matches" in html and "2 matches in other scopes or statuses" in html
+    assert 'href="/lessons?q=old&amp;scope=all&amp;status=all"' in html
+
+
+def test_without_scopes_file_nothing_is_scoped(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    html = _get(_site(root), "/lessons")
+    assert "LL-002" in html and "LL-003" in html and "LL-001" not in html  # needs work only
+    assert "scope" not in html.replace("scopes", "") and "SCOPES" not in html
+    assert "LL-001" in _get(_site(root), "/lessons", "status=all")
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "lessons: [",
+        {"lessons": {"default": "zzz", "scopes": [{"id": "a"}]}},
+        {"lessons": {"scopes": [{"id": "a", "systems": ["bad glob"]}]}},
+        {"lessons": {"scopes": [{"id": f"s{n}"} for n in range(9)]}},
+        {"lessons": {"scopes": [{"id": "a", "since": "2026-13-45"}]}},
+        {"lessons": {"scopes": [{"id": "a"}, {"id": "a"}]}},
+        {"lessons": {"scopes": [{"id": "a", "label": "x" * 41}]}},
+    ],
+)
+def test_a_malformed_scopes_file_is_a_banner_and_hides_nothing(tmp_path, doc):
+    root = tmp_path / "r"
+    _write(root)
+    _scopes(root, doc)
+    html = _get(_site(root), "/lessons", "status=all")
+    assert "scope rules cannot be read: showing every record" in html
+    assert "LL-001" in html and "LL-002" in html and "LL-003" in html
+    assert "ERROR</b>" not in _get(_site(root), "/kanban")
+
+
+def test_scope_rules_are_shown_on_the_page(tmp_path):
+    html = _get(_scoped(tmp_path / "r"), "/lessons")
+    assert "How lessons are sorted into scopes" in html
+    assert "systems: node-*" in html and "since 2026-10-15" in html and "dimmed" in html
+
+
+def test_scopes_are_computed_once_per_file_pair(tmp_path):
+    site = _scoped(tmp_path / "r")
+    for q in ("", "q=old", "scope=all", "id=LL-001"):
+        _get(site, "/lessons", q)
+    _get(site, "/runbooks")
+    assert site.scope_runs == 1
+    _dump(tmp_path / "r" / "lessons.yml", {"lessons": [_lesson(9)]})
+    os.utime(tmp_path / "r" / "lessons.yml", ns=(10**18, 10**18))
+    _get(site, "/lessons", "status=all")
+    assert site.scope_runs == 2
+
+
+def test_runbooks_list_current_scope_lessons_first_and_dim_the_rest(tmp_path):
+    root = tmp_path / "r"
+    _write(root, lessons=[
+        _lesson(1, systems=["alpha", "legacy-box"], title="old one", date="2026-01-01"),
+        _lesson(2, systems=["alpha", "node-1"], title="new one"),
+    ])  # fmt: skip
+    _scopes(root)
+    html = _get(_site(root), "/runbooks", "id=RB-001")
+    part = html.split("Lessons that apply here")[1]
+    assert part.index("LL-002") < part.index("LL-001")
+    assert 'class="dim"><a href="/lessons?id=LL-001"' in part
