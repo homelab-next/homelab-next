@@ -15,9 +15,11 @@ from homelabnext.parley.mcp_client import HttpMcpClient, McpClient
 from homelabnext.parley.record import RecordWriter
 from homelabnext.parley.reducers import REDUCERS, Reducer
 from homelabnext.parley.settings import Settings, read_api_key
+from homelabnext.parley.speech import HttpSynthesizer, Synthesizer, service_url
+from homelabnext.parley.stt import FasterWhisperTranscriber, Transcriber
 from homelabnext.registry import Resolver
 
-__all__ = ["CASE_TOOLS_OFF", "build"]
+__all__ = ["CASE_TOOLS_OFF", "build", "build_speech"]
 
 BROKER_TIMEOUT_S = 10.0
 CASE_TOOLS_OFF = (
@@ -66,6 +68,20 @@ def build(
         model, dispatcher, tools, writer, lim, settings.user, notes,
         gate=Gate(lim.max_spoken_words), delivery=delivery, speech=speech,
     )  # fmt: skip
+
+
+def build_speech(
+    settings: Settings, resolver: Resolver
+) -> tuple[Synthesizer | None, Transcriber | None]:
+    """The speech service (named by its registry row ``tts.service``, asked for its address at each
+    sentence; no other voice exists) and the local speech-to-text engine, each ``None`` when its
+    settings are absent. Nothing is loaded or called here."""
+    tts, stt = settings.tts, settings.stt
+    synth = None
+    if tts.service:
+        name = tts.service
+        synth = HttpSynthesizer(lambda: service_url(name, resolver), timeout_s=tts.timeout_s)
+    return synth, FasterWhisperTranscriber(stt) if stt else None
 
 
 def _delivery(settings: Settings) -> Delivery:

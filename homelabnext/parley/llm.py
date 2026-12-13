@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import ssl
 import time
 import urllib.parse
@@ -28,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from homelabnext._http import check_plaintext
+from homelabnext.parley.cancel import Cancel
 from homelabnext.parley.mcp_client import _retime, read_bounded
 from homelabnext.registry import ResolutionError, Resolver
 
@@ -87,6 +89,14 @@ class ModelTool:
                 "parameters": dict(self.parameters),
             },
         }
+
+
+def _abort(conn: http.client.HTTPConnection) -> None:
+    """Barge-in: no new connection, and the open one shut down so a blocked read ends."""
+    conn.auto_open = 0
+    sock = conn.sock
+    if sock is not None:
+        sock.shutdown(socket.SHUT_RDWR)
 
 
 def resolve_model_url(service: str, resolver: Resolver) -> str:
@@ -215,14 +225,17 @@ class ModelClient:
         *,
         first_token_s: float,
         turn_s: float,
+        cancel: Cancel | None = None,
     ) -> ModelReply:
         """One model round. ``first_token_s`` bounds the wait for the first token (or the whole
-        answer when it is not streamed), ``turn_s`` the whole round."""
+        answer when it is not streamed), ``turn_s`` the whole round. When ``cancel`` is set the
+        open request is shut down and the round ends as :class:`ModelUnavailable`."""
         body = {"model": self._model, "messages": list(messages), "stream": True}
         if tools:
             body["tools"] = [t.as_request() for t in tools]
         started = self._clock()
         conn = self._connect(min(first_token_s, turn_s))
+        unwatch = cancel.watch(lambda: _abort(conn)) if cancel is not None else None
         try:
             return self._round(conn, body, started, first_token_s, turn_s)
         except TimeoutError:
@@ -232,6 +245,8 @@ class ModelClient:
         except (OSError, http.client.HTTPException):
             raise ModelUnavailable("the model could not be reached") from None
         finally:
+            if unwatch is not None:
+                unwatch()
             conn.close()
 
     def _round(

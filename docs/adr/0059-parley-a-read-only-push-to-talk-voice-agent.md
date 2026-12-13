@@ -1,6 +1,6 @@
 ---
 summary: PARLEY is a read-only push-to-talk voice page; tools only over read-only MCP, a code gate between model and speech, details to a screen, every call logged.
-summary_of: outline:sha256:5ffef6b63dbf0f3f
+summary_of: outline:sha256:f27cfa344eb9f127
 ---
 # ADR-0059: PARLEY, a read-only push-to-talk voice agent
 
@@ -21,8 +21,11 @@ Reading Lab Events & You) is that interface. The operator's brief is decided and
 
 - **v1 only reads.** Tasking (v2) comes later behind a confirmation on the screen. A misheard word
   must never start anything.
-- **Pipecat** is the pipeline framework; speech is local: faster-whisper (speech to text), Kokoro
-  (text to speech), Silero VAD.
+- **Pipecat** is the pipeline framework; speech is local: faster-whisper (speech to text), the
+  lab's own `tts` service in the operator's cloned voice (text to speech; no stock voice, see the
+  answers of 2026-12-13), a voice-activity check. Step 4 builds the talk window and the speech as
+  plain code behind small interfaces that a Pipecat pipeline can call; whether Pipecat carries
+  the socket is open (decision 2).
 - **The model is any OpenAI-compatible endpoint named in configuration.** The operator changes
   engines often, so there is no engine-specific code.
 - **Tools come over MCP.** `hnx cases mcp` is reused as it is; the orchestrator gets a read-only
@@ -92,7 +95,8 @@ Four house rules bear on the brief and shape the decisions below:
 
 1. **PARLEY is one provider module, `modules/parley`, in this repository.** It fills a new
    provisional slot `voice` (no contract yet, as `tts` and `chat` have none) with one container
-   (`compose_app`) holding the Pipecat pipeline, the page and the three speech models. `parley`
+   (`compose_app`) holding the Pipecat pipeline, the page and the speech-to-text model (the voice
+   is a client of a separate `tts` service, decision 19). `parley`
    passes the module-id rule (`platform/module` `module_id`: lower case, not reserved, no `-shadow`)
    and names nothing else in the tree. Pipecat is the manifest's `product`; the speech libraries
    are its `aliases`, so the product-name lint allows their names inside the module and nowhere
@@ -122,10 +126,18 @@ Four house rules bear on the brief and shape the decisions below:
    are one origin behind the edge's `hnx_forward_auth`, so every byte of v1, audio included,
    passes the sign-on. Pipecat's WebSocket transport carries the audio (*check*: the
    FastAPI WebSocket transport and its browser client at v1.18.0 carry 16 kHz microphone audio
-   in and synthesized audio out). *Rejected:* SmallWebRTC. Only its signalling would sit behind
+   in and synthesized audio out). **Step 4 built the same protocol on a standard-library
+   WebSocket** (`homelabnext/parley/ws.py`; text frames carry the talk commands and events,
+   binary frames 16 kHz microphone audio in and one WAV per sentence out), because Pipecat is not
+   installed where step 4 was built and nothing about its API may be claimed unread. Whether a
+   Pipecat pipeline replaces that socket, with `Conversation` (`talk.py`) as what its processors
+   call, stays open (*check* when step 5 installs it). *Rejected:* SmallWebRTC. Only its signalling would sit behind
    the edge; the media is UDP straight to the guest, which needs its own firewall openings and its
    own authentication of the media path, for a latency gain that does not matter on a lab network.
 3. **Push-to-talk is a talk window the button opens and closes; nothing else lets audio in.**
+   - *The talk key:* the page's button, and a key pressed while the page has focus (setting
+     `talk.key`, a `KeyboardEvent.code`, default `Space`; ignored while the typed-question field
+     has focus). A key that works from anywhere on the workstation is **not** built (answer 7).
    - *Button down:* the browser enables the microphone track and sends `talk_start`. The
      microphone track is disabled at every other time, so nothing leaves the browser.
    - *Button up:* the browser disables the track and sends `talk_stop`.
@@ -139,8 +151,11 @@ Four house rules bear on the brief and shape the decisions below:
      the session and drops its context.
    - *Barge-in:* `talk_start` while PARLEY is speaking or thinking interrupts: speech stops, the
      model call and any tool call of that turn are cancelled, and the new window opens.
-   - *Silero VAD does not take turns here.* It only answers "did this window hold speech": an
-     empty press calls neither the model nor a tool.
+   - *Voice activity does not take turns here.* It only answers "did this window hold speech":
+     an empty press calls neither the model nor a tool. Step 4 answers it with an energy check
+     in the standard library (`audio.has_speech`: 120 ms of 10 ms blocks above a fixed level)
+     behind a function seam; Silero VAD stays the intended detector and is not built (*check*:
+     whether the energy check is enough in the operator's room).
    - A typed question in a text field on the same page enters the pipeline after speech-to-text.
      It is the fallback when speech is down and what the offline tests drive.
 4. **The sign-on identity is read at the WebSocket upgrade and bound to the session.** The
@@ -330,7 +345,7 @@ Four house rules bear on the brief and shape the decisions below:
     | model, first token | 12 s per round | says "The model is not answering."; the turn's tool results, if any, go to the detail panel |
     | model, whole turn | 30 s, 3 rounds | the same, with what was spoken kept |
     | a tool | 10 s (under the servers' own 20 s) | the model is told the tool failed, and the gate itself prepends "I could not reach the case manager / the orchestrator." so a failed read is never presented as an empty one |
-    | text-to-speech | 3 s to first audio | the answer is shown as text; the page says speech is down |
+    | text-to-speech | `tts.timeout_s` per sentence (default 10; the cloned voice is slower than the 3 s first written) | the answer is shown as text and one line says "Speech is down; the answer is shown as text."; never another voice |
     | any wait over 1.5 s | | one short spoken "Checking." |
 
     Both MCP servers already answer an error, never an empty list, when their product fails.
@@ -341,23 +356,22 @@ Four house rules bear on the brief and shape the decisions below:
     server's own retention). *Check:* neither engine nor the gateway logs prompt text for
     PARLEY's key. *Rejected for v1:* a saved transcript; it would be a new `red` dataset with an
     export, an import and a retention rule (ADR-0040) for one operator's convenience.
-17. **Licences.** All permissive; each package and image gets its reviewed entry in
-    `tools/licences.yml` with the module.
+17. **Licences.** All permissive, except the voice model (below); each package and image gets its
+    reviewed entry in `tools/licences.yml` with the module.
 
     | Piece | Licence | Note |
     |---|---|---|
     | Pipecat | BSD-2-Clause | |
     | faster-whisper; the Whisper weights | MIT; MIT | *check* the licence of the exact converted weights in the model store |
-    | Kokoro (code and weights) | Apache-2.0 | |
-    | misaki (Kokoro's text front end) | Apache-2.0 | |
-    | espeak-ng | GPL-3.0-or-later | optional fallback for unknown words; **not installed** (rule 8). *Check* how unknown words then sound |
-    | Silero VAD | MIT | its `LICENSE` file reads MIT, "Silero Team"; an old badge text saying CC BY-NC is not the licence |
+    | the `tts` module's voice model (XTTS-v2) and its engine library | non-commercial model; MPL-2.0 library | the operator's own cloned voice, installed a second time for PARLEY (decision 19); personal use, not redistributed. Kokoro and misaki are not used |
+    | Silero VAD | MIT | not built in step 4; its `LICENSE` file reads MIT, "Silero Team"; an old badge text saying CC BY-NC is not the licence |
     | the MCP SDK, the web server, the inference runtimes Pipecat pulls in | *check* each at the pin | |
 
-    The weights come from the model store at a pinned revision with a sha256 per file and are
-    never fetched at run time (ADR-0023). The existing `tts` module (the operator's cloned
-    voice) is an alternative voice only: its model is non-commercial, it loads onto a GPU per job
-    and its first audio is slow.
+    The speech-to-text weights come from the model store at a pinned revision with a sha256 per
+    file and are never fetched at run time (ADR-0023); step 4 writes the settings (`stt.model_dir`,
+    `stt.revision`) and the loader (`local_files_only`), step 5 the model-store entry. The voice
+    is the existing `tts` module installed a second time under its own name and port; its model
+    is non-commercial.
 
 ### Budget, placement and v2
 
@@ -374,17 +388,23 @@ Four house rules bear on the brief and shape the decisions below:
     The model is most of it and is shared with batch work. The reducer's 4 KiB cap and a context
     held under 8,000 tokens are what PARLEY can do about that; the rest is the operator's
     (Consequences).
-19. **Placement: speech on CPU, on the guest that runs `hnx cases mcp`; the model stays where it
-    is.** On that guest both MCP listeners bind loopback, which matters because neither
-    authenticates its callers. Speech stays off the GPU because the GPU is the shared model pool
-    and voice already competes there for the model itself. Declared footprint, to be corrected
-    by the measurements: 4 vCPU, 6 GiB, 12 GB disk. To measure before the module is placed:
+19. **Placement: speech to text on CPU, on the guest that runs `hnx cases mcp`; the voice is its
+    own service on a GPU; the model stays where it is.** On the PARLEY guest both MCP listeners
+    bind loopback, which matters because neither authenticates its callers. Speech to text stays
+    off the GPU because the GPU is the shared model pool and voice already competes there for the
+    model itself. The voice is the `tts` module installed a second time for PARLEY alone (its own
+    module name, port and registry row; `tts_idle_unload_s` 0, so the model stays loaded on its
+    GPU and the first sentence does not pay a load; the module's power-cap rule applies as it
+    does for the first install), spoken through its `POST /synthesize` contract and named by
+    `tts.service` (decision 15). Declared footprint of the PARLEY guest, to be corrected by the
+    measurements: 4 vCPU, 6 GiB, 12 GB disk. To measure before the module is placed:
 
     | Check | Passes when |
     |---|---|
     | Whisper `small`, int8, 4 vCPU, a 5 s utterance | under 1.0 s; else try `base`, else a GPU with 2 GiB free while the model is loaded |
-    | Kokoro on CPU, a 15-word sentence | first audio under 0.5 s |
-    | resident memory with all three models loaded | under 4 GiB |
+    | the speech service (kept loaded), a 15-word sentence | first audio under 2 s (*check*: not measured; the 0.5 s of the earlier engine does not carry over) |
+    | `tts.speed` other than 1.0 (a 5 s sentence) | the stretch adds under 0.5 s (0.18 s measured for a generated 5 s clip on the build machine) |
+    | resident memory with the speech-to-text model loaded | under 4 GiB |
     | 20 two-round tool exchanges while the queue is busy | median under 5 s, none over 12 s |
     | the engine's free slots under batch load | a voice round does not wait for a batch job to finish |
     | the guest's free CPU at its busiest hour | 4 cores for 2 s at a time |
@@ -413,8 +433,9 @@ Four house rules bear on the brief and shape the decisions below:
 - PARLEY is a new reader of `red` data and a new principal: a gateway key or engine key, a
   `read` token on the controller, a broker principal for `notify.post`, and the case server's
   existing reader token stays the case server's.
-- Without espeak-ng, names the dictionary lacks may be spoken badly; the read-back of a case name
-  is where that would show, and the page always shows the name.
+- The cloned voice may speak a name or an identifier the dictionary lacks badly (*check*); the
+  read-back of a case name is where that would show, and the page always shows the name. When the
+  speech service is down, PARLEY does not fall back to another voice: it shows the text.
 - The slot `voice`, the event type `homelabnext.agent.tool.call` and the record schema are drafts
   until this ADR is accepted.
 
@@ -443,11 +464,18 @@ started until step 6 passes.
    ntfy fake receives them defanged in one message, the read-back precedes the answer, an unknown
    case id gets the fixed sentence, an injected instruction in a note produces no call outside
    the allowlist. *Proves:* D4 offline and decisions 9 to 12 and 14.
-4. **Speech and push-to-talk.** *Test:* recorded fictional utterances through the WebSocket:
-   audio outside a window is dropped, `talk_stop` produces one transcript, a window closes at
-   `max_talk_s`, `talk_start` during speech cancels the turn, an empty press calls nothing; the
-   placement measurements of decision 19 are run and recorded. *Proves:* decision 3 and the
-   numbers behind decisions 18 and 19.
+4. **Speech and push-to-talk.** *Test:* generated fictional audio (tones and silence) through
+   the WebSocket and the plain-code window: audio outside a window is dropped, `talk_stop`
+   produces one transcript, a window closes at `max_talk_s` and says so, `talk_start` during
+   thinking, a tool call or speech cancels the turn, an empty press calls nothing, the upgrade is
+   refused without the identity header and from a foreign `Origin`, everything spoken passed the
+   gate, sentences are spoken in order with the pause, a speech service that fails gives the text
+   and one line and never another voice, `tts.speed` changes the length and keeps the pitch. The
+   placement measurements of decision 19 are run on the lab and recorded (not offline).
+   *Proves:* decision 3 and the numbers behind decisions 18 and 19. *Built:* `speech.py`,
+   `audio.py`, `talk.py`, `ws.py`, `stt.py`, `cancel.py` and the page's `/ws`; **not built:** the
+   Pipecat wiring (decision 2), the talk key that works from anywhere (answer 7), the
+   model-store entry and the container (step 5).
 5. **The module's deployment:** role, container, registry row (`auth: idp`), the identity header
    and `Origin` checks, secrets, weights from the model store, licence entries. *Test:* the
    loader and the role's hooks; an upgrade without the identity header or with a foreign
@@ -485,6 +513,50 @@ The operator settled what this ADR left open. Step 2 is built to them.
    workstation. That would be a client-side addition (a small program or browser extension that
    focuses the page and presses the talk button) and would change nothing on the server's gate:
    audio still enters only through an open talk window.
+
+### Operator's answers (2026-12-13)
+
+These override the text above where they differ; step 4 is built to them.
+
+1. **The voice is his existing cloned voice.** The `tts` module, installed a second time for PARLEY
+   alone under its own name and port, with `tts_idle_unload_s` 0 so it stays loaded on a GPU.
+   PARLEY speaks through the `/synthesize` contract of that service (`POST`, JSON `{"text"}`, a
+   24 kHz mono 16-bit WAV, one job at a time) and names it through the registry like every other
+   service: `tts.service` is the row, no address in settings; `tts.voice` stays reserved (the
+   service has one voice). Neither the `tts` module nor its service was changed.
+2. **No stock voice anywhere.** Kokoro and misaki are not used, not as default and not as
+   fallback, and are out of the licence table and the dependencies. When the speech service is
+   down, busy or fails, PARLEY shows the answer as text on the page and says so in one line
+   ("Speech is down; the answer is shown as text."); it never speaks in another voice.
+3. **Sentence by sentence.** The gated answer is split into sentences and sent one at a time, so
+   the first sentence plays while the next is being made; `tts.pause_ms` (default 300) is the
+   pause between two sentences, none after the last.
+4. **Speed.** `tts.speed` (0.5 to 2.0, default 1.0). The contract has no speed field, so PARLEY
+   time-stretches the returned WAV on its side without changing pitch (WSOLA in the standard
+   library, `audio.py`; no dependency; 1.0 returns the audio untouched, and a clip under 120 ms
+   is left alone). Measured on generated tones: length within 5 % of 1/speed, pitch within 3 %,
+   level within 15 %. Open: how it sounds on the real voice is for the operator's ear, and a
+   stretch of more than about 1.5 may sound processed.
+5. **The talk key.** A key that works from anywhere on the workstation is **not** in step 4 and
+   stays open (answer 7 of 2026-12-12). The page's button and a key pressed while the page has
+   focus (`talk.key`, default `Space`) open the talk window.
+6. **Speech to text** is faster-whisper behind an interface (`Transcriber`), weights from the
+   model store at a pinned revision, never fetched at run time (ADR-0023): settings
+   `stt.model_dir`, `stt.revision`, `stt.device`, `stt.compute_type`, `stt.timeout_s`; the
+   model-store entry is step 5's.
+
+*Open after step 4, for the reviewer:* (a) Pipecat is not installed, so no pipeline wiring exists
+and nothing is claimed about its API; the transport is a standard-library WebSocket carrying the
+same protocol (decision 2, *check*). (b) The upgrade requires `Origin` to be `http://` plus the
+page's own `Host`; behind the edge the origin is the edge's (https) name, which step 5 must name
+in settings. The identity header is trusted as the edge sets it; the edge-address allowlist is
+step 5's. The typed `POST /ask` still uses the settings' `user`. (c) A model request open at a
+barge-in is shut down at once; a tool call already open is not aborted (it ends within
+`tool_timeout_s`, its result is dropped, no further call is made and the record of the call is
+still written). (d) The page's script (microphone capture at 16 kHz with a script processor, the
+playback queue) and the content-security policy's `connect-src 'self'` for a WebSocket were not
+run in a browser. (e) The energy check stands in for Silero VAD. (f) `tts.timeout_s` replaces the
+3 s of decision 15 for the cloned voice.
 
 ## Alternatives
 

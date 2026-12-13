@@ -31,6 +31,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from homelabnext.parley.cancel import Cancel
 from homelabnext.parley.llm import ModelTool, RawToolCall
 from homelabnext.parley.mcp_client import McpClient, McpError, McpTimeout, RemoteTool
 from homelabnext.parley.record import NOT_A_TOOL, RecordWriter, closed_arguments
@@ -81,6 +82,7 @@ class Turn:
     read_back: list[int] = field(default_factory=list)  # the case ids this turn read, in order
     no_case: int | None = None  # a case id that is not in the list: the turn ends on it
     unreachable: list[str] = field(default_factory=list)  # servers that failed, once each
+    cancel: Cancel | None = None  # set by a barge-in: no further call is made
 
 
 @dataclass(frozen=True)
@@ -264,7 +266,8 @@ class Dispatcher:
         if initiator == "model":  # a call the code makes itself is not the model's to count
             turn.calls += 1
         over = initiator == "model" and turn.calls > self._limits.max_tool_calls
-        if over or entry is None or call.oversize or turn.no_case is not None:
+        stopped = turn.cancel is not None and turn.cancel.is_set()
+        if over or stopped or entry is None or call.oversize or turn.no_case is not None:
             return finish("refused", REFUSED)
         try:
             parsed = json.loads(call.arguments or "{}")

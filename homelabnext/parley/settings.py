@@ -24,9 +24,22 @@
       broker_socket: /run/broker.sock   # broker's ``notify.post``, which holds the operator's one ntfy
       channel: parley               # topic, the TLP gate (the site declares the channel ``red``) and
                                     # the audit; PARLEY holds no ntfy address, topic or token
-    tts:                            # reserved (ADR-0059, operator's answers): one interface for
-      service: kokoro               # speech synthesis, chosen here, so another voice is a settings
-      voice: example                # change; nothing is spoken in this step
+    tts:                            # speech: the lab's ``tts`` service installed for PARLEY alone,
+      service: parley-tts           # named by its registry row (no address here); the voice is that
+      voice: example                # service's own (reserved: the service has one voice)
+      speed: 1.0                    # 0.5 to 2.0, pitch kept: the returned audio is time-stretched
+      pause_ms: 300                 # between two sentences, 0 to 2000
+      timeout_s: 10                 # one sentence's synthesis, 1 to 120; then the text on the page
+    stt:                            # speech to text, local: weights from the model store, never fetched
+      model_dir: /path/to/model     # the store's directory of the converted weights
+      revision: 0123456789abcdef0123456789abcdef01234567   # the pinned revision (40 hex)
+      device: cpu                   # cpu or cuda
+      compute_type: int8
+      timeout_s: 5                  # one window's transcription, 1 to 60; then "not understood"
+    talk:                           # push-to-talk (ADR-0059 decision 3), every key optional
+      key: Space                    # a KeyboardEvent.code that opens the window while the page has focus
+      max_talk_s: 30                # a window closes by itself after this and says so
+      idle_close_s: 900             # a connection idle this long is closed
     limits:                         # every key optional
       max_tool_calls: 4             # per turn
       max_rounds: 3                 # model rounds per turn
@@ -63,6 +76,8 @@ __all__ = [
     "ServerGrant",
     "Settings",
     "SettingsError",
+    "Stt",
+    "Talk",
     "Tts",
     "load_settings",
     "read_api_key",
@@ -101,10 +116,33 @@ class ServerGrant:
 
 @dataclass(frozen=True)
 class Tts:
-    """Reserved: speech synthesis sits behind one settings-selected interface (a later step)."""
+    """Speech synthesis: ``service`` names the registry row of the speech service (no stock voice
+    and no other engine: with none set, or when it fails, the answer is text only); ``voice`` is
+    reserved; ``speed`` 1.0 leaves the audio untouched."""
 
     service: str | None = None
     voice: str | None = None
+    speed: float = 1.0
+    pause_ms: int = 300
+    timeout_s: float = 10.0
+
+
+@dataclass(frozen=True)
+class Stt:
+    """Speech to text: the model store's directory and the pinned revision it must be."""
+
+    model_dir: str
+    revision: str
+    device: str = "cpu"
+    compute_type: str = "int8"
+    timeout_s: float = 5.0
+
+
+@dataclass(frozen=True)
+class Talk:
+    key: str = "Space"
+    max_talk_s: float = 30.0
+    idle_close_s: float = 900.0
 
 
 @dataclass(frozen=True)
@@ -147,6 +185,8 @@ class Settings:
     servers: tuple[ServerGrant, ...]
     user: str = "operator"
     tts: Tts = field(default_factory=Tts)
+    stt: Stt | None = None
+    talk: Talk = field(default_factory=Talk)
     notify: Notify | None = None
     limits: Limits = field(default_factory=Limits)
 
@@ -228,15 +268,61 @@ def _servers(path: Any, doc: Any) -> tuple[ServerGrant, ...]:
     return tuple(out)
 
 
+_SOCKET = re.compile(r"/[A-Za-z0-9._~/-]{1,200}")
+_REVISION = re.compile(r"[0-9a-f]{40}")
+_KEY_CODE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,15}")
+
+
+def _number(path: Any, what: str, value: Any, lo: float, hi: float, whole: bool = False) -> Any:
+    kind = int if whole else (int, float)
+    if type(value) is bool or not isinstance(value, kind) or not lo <= value <= hi:
+        raise SettingsError(f"{path}: {what} is a number from {lo} to {hi}")
+    return value if whole else float(value)
+
+
 def _tts(path: Any, doc: Any) -> Tts:
-    d = _mapping(path, doc, "tts", {"service", "voice"})
+    d = _mapping(path, doc, "tts", {"service", "voice", "speed", "pause_ms", "timeout_s"})
     for key in ("service", "voice"):
         if key in d and not (isinstance(d[key], str) and _WORD.fullmatch(d[key])):
             raise SettingsError(f"{path}: tts.{key} is a plain name")
-    return Tts(d.get("service"), d.get("voice"))
+    return Tts(
+        d.get("service"),
+        d.get("voice"),
+        _number(path, "tts.speed", d.get("speed", 1.0), 0.5, 2.0),
+        _number(path, "tts.pause_ms", d.get("pause_ms", 300), 0, 2000, True),
+        _number(path, "tts.timeout_s", d.get("timeout_s", 10.0), 1, 120),
+    )
 
 
-_SOCKET = re.compile(r"/[A-Za-z0-9._~/-]{1,200}")
+def _stt(path: Any, doc: Any) -> Stt:
+    keys = {"model_dir", "revision", "device", "compute_type", "timeout_s"}
+    d = _mapping(path, doc, "stt", keys)
+    model_dir = d.get("model_dir")
+    if not (isinstance(model_dir, str) and _SOCKET.fullmatch(model_dir) and ".." not in model_dir):
+        raise SettingsError(f"{path}: stt.model_dir is an absolute path")
+    revision = d.get("revision")
+    if not (isinstance(revision, str) and _REVISION.fullmatch(revision)):
+        raise SettingsError(f"{path}: stt.revision is the pinned 40-hex revision")
+    device = d.get("device", "cpu")
+    if device not in ("cpu", "cuda"):
+        raise SettingsError(f"{path}: stt.device is cpu or cuda")
+    compute = d.get("compute_type", "int8")
+    if not (isinstance(compute, str) and _WORD.fullmatch(compute)):
+        raise SettingsError(f"{path}: stt.compute_type is a plain name")
+    timeout = _number(path, "stt.timeout_s", d.get("timeout_s", 5.0), 1, 60)
+    return Stt(model_dir, revision, device, compute, timeout)
+
+
+def _talk(path: Any, doc: Any) -> Talk:
+    d = _mapping(path, doc, "talk", {"key", "max_talk_s", "idle_close_s"})
+    key = d.get("key", "Space")
+    if not (isinstance(key, str) and _KEY_CODE.fullmatch(key)):
+        raise SettingsError(f"{path}: talk.key is a key code such as Space or KeyT")
+    return Talk(
+        key,
+        _number(path, "talk.max_talk_s", d.get("max_talk_s", 30.0), 1, 120),
+        _number(path, "talk.idle_close_s", d.get("idle_close_s", 900.0), 10, 86400),
+    )
 
 
 def _notify(path: Any, doc: Any) -> Notify:
@@ -262,7 +348,18 @@ def _limits(path: Any, doc: Any) -> Limits:
 
 def load_settings(path: str | Path) -> Settings:
     doc = read_settings_mapping(path, SettingsError)
-    known = {"listen_host", "listen_port", "user", "llm", "servers", "tts", "notify", "limits"}
+    known = {
+        "listen_host",
+        "listen_port",
+        "user",
+        "llm",
+        "servers",
+        "tts",
+        "stt",
+        "talk",
+        "notify",
+        "limits",
+    }
     _mapping(path, doc, "the settings", known)
     for need in ("listen_host", "listen_port", "llm", "servers"):
         if doc.get(need) in (None, "", [], {}):
@@ -286,6 +383,8 @@ def load_settings(path: str | Path) -> Settings:
         servers=_servers(path, doc["servers"]),
         user=user,
         tts=_tts(path, doc["tts"]) if "tts" in doc else Tts(),
+        stt=_stt(path, doc["stt"]) if "stt" in doc else None,
+        talk=_talk(path, doc["talk"]) if "talk" in doc else Talk(),
         notify=_notify(path, doc["notify"]) if "notify" in doc else None,
         limits=_limits(path, doc["limits"]) if "limits" in doc else Limits(),
     )

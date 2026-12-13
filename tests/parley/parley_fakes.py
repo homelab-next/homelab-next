@@ -67,6 +67,7 @@ class FakeMcp(BaseHTTPRequestHandler):
     calls: ClassVar[list[tuple[str, dict]]] = []
     read_only: ClassVar[set[str]] = set()
     stall: ClassVar[threading.Event]
+    entered: ClassVar[threading.Event]  # set when a tool call has arrived
     mode: ClassVar[str] = ""
 
     def log_message(self, *_a: Any) -> None:
@@ -110,6 +111,7 @@ class FakeMcp(BaseHTTPRequestHandler):
         if method == "tools/call":
             name = params["name"]
             cls.calls.append((name, params.get("arguments", {})))
+            cls.entered.set()
             if cls.mode == "slow":
                 cls.stall.wait(10)
             if cls.mode == "garbage":
@@ -129,7 +131,7 @@ def fake_mcp(
 ) -> tuple[Serving, type[FakeMcp]]:
     cls = type("ScriptedMcp", (FakeMcp,), {
         "tools": tools, "answers": answers, "seen": [], "calls": [], "read_only": read_only,
-        "stall": threading.Event(), "mode": ""})  # fmt: skip
+        "stall": threading.Event(), "entered": threading.Event(), "mode": ""})  # fmt: skip
     return Serving(cls), cls
 
 
@@ -177,6 +179,7 @@ class FakeModel(BaseHTTPRequestHandler):
     requests: ClassVar[list[dict[str, Any]]] = []
     headers_seen: ClassVar[list[dict[str, str]]] = []
     stall: ClassVar[threading.Event]
+    arrived: ClassVar[threading.Event]  # set when a request has arrived
 
     def log_message(self, *_a: Any) -> None:
         pass
@@ -185,6 +188,7 @@ class FakeModel(BaseHTTPRequestHandler):
         cls = type(self)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         cls.requests.append({"path": self.path, "body": body})
+        cls.arrived.set()
         cls.headers_seen.append(dict(self.headers))
         step = cls.script.pop(0) if cls.script else text_round("done")
         if isinstance(step, tuple):  # ("hold", bytes): headers and these bytes, then silence
@@ -213,7 +217,8 @@ class FakeModel(BaseHTTPRequestHandler):
 
 def fake_model(script: list[Any]) -> tuple[Serving, type[FakeModel]]:
     cls = type("ScriptedModel", (FakeModel,), {
-        "script": list(script), "requests": [], "headers_seen": [], "stall": threading.Event()})  # fmt: skip
+        "script": list(script), "requests": [], "headers_seen": [], "stall": threading.Event(),
+        "arrived": threading.Event()})  # fmt: skip
     return Serving(cls), cls
 
 
@@ -327,3 +332,207 @@ class FakeBroker:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(5)
+
+
+# ----------------------------------------------------------------------------- audio and talk
+def tone(freq: float, seconds: float, rate: int = 24000, amp: int = 12000) -> bytes:
+    """A generated sine tone as a mono 16-bit WAV (fictional audio: no voice is ever used)."""
+    import math
+    from array import array
+
+    from homelabnext.parley.audio import write_wav
+
+    n = int(rate * seconds)
+    return write_wav(
+        rate, array("h", (int(amp * math.sin(2 * math.pi * freq * i / rate)) for i in range(n)))
+    )
+
+
+def pcm_tone(seconds: float, *, freq: float = 300.0, amp: int = 8000) -> bytes:
+    """Microphone audio as the page sends it (16 kHz, 16-bit, no header); ``amp`` 0 is silence."""
+    import math
+    from array import array
+
+    n = int(16000 * seconds)
+    return array(
+        "h", (int(amp * math.sin(2 * math.pi * freq * i / 16000)) for i in range(n))
+    ).tobytes()
+
+
+class FakeSynth:
+    """The speech service as the speaker sees it: a tone per sentence whose length follows the
+    sentence's word count; ``fail_at`` makes that call (1-based) raise as a service that is down."""
+
+    def __init__(self, fail_at: int | None = None, on_call: Callable[[int], None] | None = None):
+        from homelabnext.parley.speech import SpeechUnavailable
+
+        self.texts: list[str] = []
+        self._fail_at, self._on_call, self._down = fail_at, on_call, SpeechUnavailable
+
+    def synthesize(self, sentence: str) -> bytes:
+        self.texts.append(sentence)
+        if self._on_call:
+            self._on_call(len(self.texts))
+        if self._fail_at == len(self.texts):
+            raise self._down("the speech service is down")
+        return tone(220.0, 0.1 * len(sentence.split()))
+
+
+class FakeSink:
+    """Where the page's audio would go: the order of what was played, and the stops."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, Any]] = []
+
+    def play(self, wav: bytes) -> None:
+        self.events.append(("play", wav))
+
+    def stop(self) -> None:
+        self.events.append(("stop", None))
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+class WsClient:
+    """A browser's end of the socket by hand: the upgrade request, masked frames out, frames in."""
+
+    def __init__(self, port: int, headers: dict[str, str] | None = None, path: str = "/ws"):
+        import base64
+        import socket
+
+        self.sock = socket.create_connection((LOOP, port), timeout=5)
+        h = {
+            "Host": f"{LOOP}:{port}", "Origin": f"http://{LOOP}:{port}", "Upgrade": "websocket",
+            "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": base64.b64encode(b"0123456789abcdef").decode(),
+        }  # fmt: skip
+        h.update(headers or {})
+        h = {k: v for k, v in h.items() if v is not None}
+        self.sock.sendall(
+            (
+                f"GET {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in h.items()) + "\r\n"
+            ).encode()
+        )
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                break
+            self.buf += chunk
+        head, _, self.buf = self.buf.partition(b"\r\n\r\n")
+        self.status = int(head.split()[1]) if head else 0
+        self.head = head.decode("latin-1")
+
+    def _read(self, n: int) -> bytes:
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise EOFError
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def send(self, payload: bytes | str, *, binary: bool | None = None) -> None:
+        import struct
+
+        binary = isinstance(payload, bytes) if binary is None else binary
+        data = payload if isinstance(payload, bytes) else payload.encode()
+        mask = b"\x01\x02\x03\x04"
+        n = len(data)
+        head = bytes([0x80 | (2 if binary else 1)])
+        head += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n)
+        self.sock.sendall(head + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(data)))
+
+    def receive(self) -> tuple[str, bytes | dict]:
+        """The next message: ``("event", dict)`` for text, ``("audio", bytes)`` for binary."""
+        import struct
+
+        b0, b1 = self._read(2)
+        n = b1 & 0x7F
+        if n == 126:
+            (n,) = struct.unpack(">H", self._read(2))
+        elif n == 127:
+            (n,) = struct.unpack(">Q", self._read(8))
+        data = self._read(n)
+        if b0 & 0x0F == 2:
+            return "audio", data
+        if b0 & 0x0F == 8:
+            raise EOFError
+        return "event", json.loads(data)
+
+    def until(self, kind: str) -> tuple[list[dict], list[bytes]]:
+        """Messages up to and including the first event of ``kind``: (events, audio)."""
+        events: list[dict] = []
+        audio: list[bytes] = []
+        while True:
+            what, data = self.receive()
+            if what == "audio":
+                audio.append(data)  # type: ignore[arg-type]
+            else:
+                events.append(data)  # type: ignore[arg-type]
+                if data["type"] == kind:  # type: ignore[index]
+                    return events, audio
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+class Rig:
+    """A Parley over a scripted model and one fake read-only tool, for the speech and talk tests."""
+
+    def __init__(self, tmp: Path, script: list[Any], speaker: Any = None) -> None:
+        from homelabnext.parley.service import build
+
+        tools = {"orch_queue_now": READ_TOOL}
+        answers = {"orch_queue_now": lambda a: '{"now": {"queued": 3}}'}
+        self.mcp, self.mcp_cls = fake_mcp(tools, answers, {"orch_queue_now"})
+        self.model, self.model_cls = fake_model(script)
+        st = settings(
+            tmp, {"orchestration": (f"{self.mcp.url}/mcp", ("orch_queue_now",))},
+            limits=Limits(tool_timeout_s=1.0, model_first_token_s=4.0, model_turn_s=8.0),
+        )  # fmt: skip
+        self.settings = st
+        self.records: list[str] = []
+        self.parley = build(
+            st, resolver(**{"engine-a": self.model.url}), writer(self.records),
+            reducers=reducers_for("orch_queue_now"), speaker=speaker,
+        )  # fmt: skip
+
+    def stop(self) -> None:
+        self.model_cls.stall.set()
+        self.mcp_cls.stall.set()
+        self.model.stop()
+        self.mcp.stop()
+
+
+class FakeTranscriber:
+    """Speech to text: the words it is told to hear, and every window it was given."""
+
+    def __init__(self, words: str = "what is in the queue", fail: bool = False) -> None:
+        self.words, self.fail, self.windows = words, fail, []
+
+    def transcribe(self, pcm: bytes, rate: int) -> str:
+        self.windows.append((len(pcm), rate))
+        if self.fail:
+            raise RuntimeError("engine down")
+        return self.words
+
+
+class Events:
+    """What a transport would receive: the events in order."""
+
+    def __init__(self) -> None:
+        self.items: list[dict[str, Any]] = []
+
+    def __call__(self, event: dict[str, Any]) -> None:
+        self.items.append(event)
+
+    @property
+    def types(self) -> list[str]:
+        return [e["type"] for e in self.items]
