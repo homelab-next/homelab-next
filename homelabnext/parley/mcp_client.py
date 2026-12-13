@@ -42,6 +42,26 @@ _MAX_TOOLS = 128
 _DESCRIPTION_CAP = 400
 
 
+def read_bounded(
+    resp: Any,
+    sock: socket.socket | None,
+    limit: int,
+    too_large: Exception,
+    left: Callable[[], float],
+) -> bytes:
+    """A response body of at most `limit` bytes. `left` gives the seconds remaining (and raises when none are); the
+    socket's timeout follows it after every chunk, so a body that trickles cannot outlast the caller's limit."""
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := resp.read1(min(65536, limit + 1 - size)):
+        chunks.append(chunk)
+        size += len(chunk)
+        if size > limit:
+            raise too_large
+        _retime(sock, left())
+    return b"".join(chunks)
+
+
 def _retime(sock: socket.socket | None, left: float) -> None:
     """The time left as the socket's timeout; a socket whose body has been read to its end is closed."""
     try:
@@ -127,18 +147,16 @@ class HttpMcpClient:
             conn.request("POST", self._path, body=body, headers=headers)
             sock = conn.sock  # getresponse drops conn.sock when the server will close
             resp = conn.getresponse()
-            chunks: list[bytes] = []
-            size = 0
-            while chunk := resp.read1(min(65536, self._max + 1 - size)):
-                chunks.append(chunk)
-                size += len(chunk)
-                if size > self._max:
-                    raise McpError("the server's answer is too large")
-                left = deadline - self._clock()
-                if left <= 0:
+
+            def left() -> float:
+                remaining = deadline - self._clock()
+                if remaining <= 0:
                     raise McpTimeout("the server answered too slowly")
-                _retime(sock, left)
-            return resp.status, b"".join(chunks)
+                return remaining
+
+            return resp.status, read_bounded(
+                resp, sock, self._max, McpError("the server's answer is too large"), left
+            )
         except TimeoutError:
             raise McpTimeout("the server did not answer in time") from None
         except (OSError, http.client.HTTPException):
