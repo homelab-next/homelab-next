@@ -47,7 +47,7 @@
         that: parley_speech.rc == 0
         fail_msg: >-
           parley: {{ parley_python }} cannot import faster_whisper and numpy: the runtime release was installed
-          without the speech packages (hnx_runtime_extras); the typed page would work, the talk button would not
+          without the speech packages (add `speech` to the host's hnx_runtime_extras); the typed page would work, the talk button would not
     - name: The registry file is on the controller
       ansible.builtin.stat:
         path: "{{ parley_registry }}"

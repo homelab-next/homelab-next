@@ -57,6 +57,9 @@ nats = ["nats-py>=2.7"]
 # the read-only MCP server over the repository (`hnx mcp serve`, docs/mcp.md): the official SDK
 # (1.x and 2.x both work; homelabnext/mcp/server.py is the only module that imports it)
 mcp = ["mcp>=1.29,<3", "PyYAML>=6", "jsonschema>=4.18", "referencing>=0.30"]
+# PARLEY's speech to text (homelabnext/parley/stt.py imports faster_whisper and numpy at run time,
+# inside the engine's load; opt-in because ctranslate2 and onnxruntime are large)
+speech = ["faster-whisper>=1.2", "numpy>=1.26"]
 
 [project.scripts]
 hnx = "homelabnext.cli:main"

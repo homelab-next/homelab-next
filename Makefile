@@ -619,7 +619,7 @@ CONSTRAINTS_FRESH ?=
 constraints:
 	$(if $(CONSTRAINTS_CUTOFF),,$(error CONSTRAINTS_CUTOFF is empty: GNU date -d is required (macOS: use gdate), or pass CONSTRAINTS_CUTOFF=YYYY-MM-DD))
 	uv pip compile pyproject.toml constraints/ci-tools.in --extra dev --extra test --extra lake \
-	  --extra core --extra nats --extra mcp --extra ansible --universal --python-version 3.11 --generate-hashes --no-header \
+	  --extra core --extra nats --extra mcp --extra speech --extra ansible --universal --python-version 3.11 --generate-hashes --no-header \
 	  --exclude-newer $(CONSTRAINTS_CUTOFF) \
 	  $(foreach e,$(CONSTRAINTS_FRESH),--exclude-newer-package $(e)) \
 	  -o constraints/ci.txt

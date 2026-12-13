@@ -22,7 +22,7 @@ argument_specs:
       hnx_runtime_extras: &extras
         type: list
         elements: str
-        description: "The package extras to install (core: the schemas and YAML; mcp: the agents' MCP tools; nats: the outbox relay)."
+        description: "The package extras to install (core: the schemas and YAML; mcp: the agents' MCP tools; nats: the outbox relay; speech: PARLEY's speech-to-text engine, faster-whisper and numpy, opt-in per host)."
         default: [core, mcp, nats]
       hnx_runtime_prefix: &prefix
         type: path
