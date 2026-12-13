@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# The service account the server runs as (no login: a nologin shell and a locked password).
+orchestration_mcp_user: hnx-orchestration-mcp
+orchestration_mcp_group: hnx-orchestration-mcp
+orchestration_mcp_config_dir: /etc/hnx-modules/orchestration-mcp
+orchestration_mcp_hnx_bin: /opt/hnx/bin/hnx
+# the controller: the registry row's URL (empty endpoint: resolved from orchestration_mcp_controller_id at deploy time)
+orchestration_mcp_controller_id: orchestration
+orchestration_mcp_endpoint: ""
+# the token of the server's own caller on the controller: scope read ONLY (job summaries and the queue summary)
+orchestration_mcp_read_cred: secret:orchestration-mcp/read-token
+# a private CA that verifies an https endpoint, by secret reference (empty: the system roots)
+orchestration_mcp_ca_ref: ""
+# the time limit of one controller answer (homelabnext.orchestration_mcp: 1-120)
+orchestration_mcp_timeout_s: 20
+# The listener. There is no default address or port: a site names its own. The listener has no login, so the host
+# firewall admits only the declared clients to the port (at least one; everyone else is dropped).
+orchestration_mcp_listen_host: ""
+orchestration_mcp_listen_port: 0
+orchestration_mcp_path: /mcp
+orchestration_mcp_clients: []
+# the unit directory, and whether the role starts units and loads the table (a role test sets false)
+orchestration_mcp_unit_dir: /etc/systemd/system
+orchestration_mcp_systemd_manage: true
+orchestration_mcp_nft_bin: /usr/sbin/nft
+# the owner of what only root may write (a role test runs unprivileged and sets its own)
+orchestration_mcp_root_owner: root
+# health runs the server's --check as the service account (a role test sets false)
+orchestration_mcp_check_as_user: true

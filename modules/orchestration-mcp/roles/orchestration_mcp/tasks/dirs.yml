@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The service group
+  ansible.builtin.group:
+    name: "{{ orchestration_mcp_group }}"
+    system: true
+- name: The service account (no login, locked password)
+  ansible.builtin.user:
+    name: "{{ orchestration_mcp_user }}"
+    group: "{{ orchestration_mcp_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    password: "!"
+- name: The directories (the credential is the account's alone)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ orchestration_mcp_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ orchestration_mcp_config_dir }}", owner: "{{ orchestration_mcp_root_owner }}", mode: "0755"}
+    - {path: "{{ orchestration_mcp_cred_dir }}", owner: "{{ orchestration_mcp_user }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"

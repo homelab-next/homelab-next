@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - orchestration_mcp_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+      - orchestration_mcp_controller_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+      - orchestration_mcp_endpoint == '' or orchestration_mcp_endpoint is match('^https?://[a-z0-9.-]+(:[0-9]{1,5})?/?\Z')
+      - orchestration_mcp_read_cred is match(orchestration_mcp_ref_pattern)
+      - orchestration_mcp_ca_ref == '' or orchestration_mcp_ca_ref is match(orchestration_mcp_ref_pattern)
+      - orchestration_mcp_timeout_s | int >= 1 and orchestration_mcp_timeout_s | int <= 120
+      - orchestration_mcp_user is match(orchestration_mcp_name_pattern)
+      - orchestration_mcp_group is match(orchestration_mcp_name_pattern)
+      - >-
+        [orchestration_mcp_config_dir, orchestration_mcp_hnx_bin] | reject('match', orchestration_mcp_path_pattern) | list | length == 0
+      - orchestration_mcp_clients is sequence and orchestration_mcp_clients is not string
+      - orchestration_mcp_clients | reject('match', orchestration_mcp_from_pattern) | list | length == 0
+      - orchestration_mcp_path is match(orchestration_mcp_url_path_pattern) and '..' not in orchestration_mcp_path
+      - orchestration_mcp_unit_dir is match(orchestration_mcp_path_pattern)
+    fail_msg: >-
+      orchestration-mcp: a registry-style id, an http(s) endpoint (or the registry row), secret references (never
+      values), timeout_s 1-120, plain account and group names, absolute canonical paths and plain client addresses
+      are required
+  tags: [health, backup, restore, export, upgrade, readiness]
+# The listener needs a real bind address, a port and at least one admitted client: with no client the port would be
+# dropped for everyone, with no address nothing would listen.
+- name: Validate the listener
+  ansible.builtin.assert:
+    that:
+      - orchestration_mcp_listen_host is match(orchestration_mcp_host_pattern)
+      - orchestration_mcp_listen_host not in ['0.0.0.0', '::']
+      - orchestration_mcp_listen_port | int >= 1024 and orchestration_mcp_listen_port | int <= 65535
+      - orchestration_mcp_clients | length > 0
+    fail_msg: >-
+      orchestration-mcp: needs orchestration_mcp_listen_host (one plain address of this host, never 0.0.0.0 or ::),
+      orchestration_mcp_listen_port (1024-65535) and orchestration_mcp_clients (at least one address or CIDR that may connect)
+  tags: [health, backup, restore, export, upgrade, readiness]

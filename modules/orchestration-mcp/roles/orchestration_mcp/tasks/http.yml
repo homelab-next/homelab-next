@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# The client admission table, the firewall unit and the server's own unit, started in that order (the server unit
+# requires the table's). Only the declared clients reach the port; every other source is dropped before the server
+# sees it.
+- name: Write the client admission table
+  ansible.builtin.template:
+    src: orchestration-mcp-http.nft.j2
+    dest: "{{ orchestration_mcp_nft_file }}"
+    owner: "{{ orchestration_mcp_root_owner }}"
+    group: "{{ orchestration_mcp_group }}"
+    mode: "0644"
+    validate: "{{ (orchestration_mcp_nft_bin ~ ' -c -f %s') if orchestration_mcp_systemd_manage | bool else omit }}"
+  register: orchestration_mcp_nft_written
+- name: Write the units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ orchestration_mcp_unit_dir }}/{{ item.dest }}"
+    owner: "{{ orchestration_mcp_root_owner }}"
+    group: "{{ orchestration_mcp_group }}"
+    mode: "0644"
+  loop:
+    - {src: orchestration-mcp-http-firewall.service.j2, dest: "{{ orchestration_mcp_firewall_unit }}"}
+    - {src: orchestration-mcp-http.service.j2, dest: "{{ orchestration_mcp_unit }}"}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: orchestration_mcp_units
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: orchestration_mcp_units is changed and orchestration_mcp_systemd_manage | bool
+# the file replaces the table in one transaction (the port is never open between two tables)
+- name: Load a changed admission table
+  ansible.builtin.command:
+    argv: ["{{ orchestration_mcp_nft_bin }}", -f, "{{ orchestration_mcp_nft_file }}"]
+  changed_when: true
+  when: orchestration_mcp_nft_written is changed and orchestration_mcp_systemd_manage | bool and not ansible_check_mode
+- name: Enable the admission table's unit (it loads before the server starts)
+  ansible.builtin.systemd_service:
+    name: "{{ orchestration_mcp_firewall_unit }}"
+    state: started
+    enabled: true
+  when: orchestration_mcp_systemd_manage | bool and not ansible_check_mode
+- name: Enable and start the server (restart when its unit or its settings changed)
+  ansible.builtin.systemd_service:
+    name: "{{ orchestration_mcp_unit }}"
+    state: "{{ 'restarted' if (orchestration_mcp_units is changed or orchestration_mcp_settings_written | default({}) is changed) else 'started' }}"
+    enabled: true
+  when: orchestration_mcp_systemd_manage | bool and not ansible_check_mode

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+orchestration_mcp_cred_dir: "{{ orchestration_mcp_config_dir }}/credentials"
+orchestration_mcp_read_cred_file: "{{ orchestration_mcp_cred_dir }}/read-token"
+orchestration_mcp_config_file: "{{ orchestration_mcp_config_dir }}/orchestration-mcp.yml"
+orchestration_mcp_ca_file: "{{ orchestration_mcp_config_dir }}/orchestration-ca.pem"
+orchestration_mcp_command: "{{ orchestration_mcp_hnx_bin }} orchestration mcp --config {{ orchestration_mcp_config_file }}"
+orchestration_mcp_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
+orchestration_mcp_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+)+\Z'
+orchestration_mcp_ref_pattern: '^secret:[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+\Z'
+orchestration_mcp_from_pattern: '^[0-9a-f.:]+(/[0-9]{1,3})?\Z'
+orchestration_mcp_unit: "orchestration-mcp-http-{{ orchestration_mcp_logical_id }}.service"
+orchestration_mcp_firewall_unit: "orchestration-mcp-http-{{ orchestration_mcp_logical_id }}-firewall.service"
+orchestration_mcp_nft_file: "{{ orchestration_mcp_config_dir }}/orchestration-mcp-http.nft"
+orchestration_mcp_nft_table: "hnx_orchestration_mcp_{{ orchestration_mcp_logical_id | replace('-', '_') }}"
+orchestration_mcp_host_pattern: '^([0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9a-f:]*:[0-9a-f:]*)\Z'
+orchestration_mcp_url_path_pattern: '^/[A-Za-z0-9._~/-]{0,63}\Z'
+orchestration_mcp_settings:
+  url: "{{ orchestration_mcp_endpoint if orchestration_mcp_endpoint != '' else lookup('hnx_registry', orchestration_mcp_controller_id, field='url') }}"
+  token_file: "{{ orchestration_mcp_read_cred_file }}"
+  listen_host: "{{ orchestration_mcp_listen_host }}"
+  listen_port: "{{ orchestration_mcp_listen_port | int }}"
+  path: "{{ orchestration_mcp_path }}"
+  timeout_s: "{{ orchestration_mcp_timeout_s | int }}"

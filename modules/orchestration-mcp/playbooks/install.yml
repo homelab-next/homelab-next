@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the read-only orchestrator-status MCP server on the guest the site placed the
+# module's `server` role on. Needs the runtime release (role hnx_runtime) on the guest.
+#   ansible-playbook -i <inventory with --selection> modules/orchestration-mcp/playbooks/install.yml
+- name: Install the orchestrator-status MCP server
+  hosts: mod_orchestration_mcp_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: orchestration_mcp
+        tasks_from: readiness
+      tags: [mod_orchestration_mcp]
+  roles:
+    - role: orchestration_mcp
+      tags: [mod_orchestration_mcp]

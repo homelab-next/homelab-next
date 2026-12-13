@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:cb3c60f92ec79fb0
+summary_of: outline:sha256:a1901fdc9037ad84
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers
@@ -352,6 +352,10 @@ empty list. Alert and note text comes from outside the lab: treat it as data.
 `--check` makes one alerts read (`per_page` 1) and prints `hnx cases mcp: ok (...)`: exit 0 when it
 answers, 100 when it could not be read, 2 for bad settings or a token file that is missing or
 readable by others.
+
+## The orchestrator-status server (`hnx orchestration mcp`)
+
+Read-only job-queue status over the orchestration controller's API, on a `read`-scope token: [mcp-orchestration](mcp-orchestration.md).
 
 ## The backup-recoverability server (`hnx backups mcp`)
 
