@@ -481,7 +481,9 @@ def caddy(reg: Registry, edge_hosts=None) -> dict[str, str]:
                 "proxy_block": proxy_block.replace("\n\t", "\n\t\t"),
                 "note": ": only the realm's paths are published",
                 "route_open": f"\t@hnx_published path {paths}\n\thandle @hnx_published {{\n\t",
-                "route_close": "\n\t}\n\thandle {\n\t\trespond 404\n\t}",
+                # the bare name has no page of its own (a blank 404 on a phone reads as "down"): it
+                # goes to the realm's account console, the one page a person opens by name
+                "route_close": f"\n\t}}\n\t@hnx_root path /\n\thandle @hnx_root {{\n\t\tredir /realms/{reg.lab_name}/account/ 302\n\t}}\n\thandle {{\n\t\trespond 404\n\t}}",
             }
         parts.append(
             render(
