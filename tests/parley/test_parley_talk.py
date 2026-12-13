@@ -202,7 +202,8 @@ def test_talk_start_while_speaking_stops_the_speech_and_drops_the_rest(tmp_path)
     )
     try:
         conv.typed("status")
-        conv.join_turn(3)  # the answer is made; the first sentence is "playing"
+        conv.join_turn(3)  # the answer is made; the speaker's thread plays the first sentence
+        assert sink.played.wait(3)  # join_turn can return before that thread reaches play()
         assert speaker.busy() and [k for k, _ in sink.events] == ["play"]
         conv.talk_start()
         gate.set()

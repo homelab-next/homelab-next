@@ -198,3 +198,93 @@ def test_openbao_misconfiguration(mod, monkeypatch, env, message):
         monkeypatch.setenv(k, v)
     with pytest.raises(AnsibleLookupError, match=re.escape(message)):
         mod.LookupModule().run(["secret:siem/enrollment-password"], {})
+
+
+# ---- retry of transient secret-store failures (a stub opener: no socket, no sleeping) -----------------
+
+
+class _Reply:
+    def __init__(self, body: bytes):
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, n=-1):
+        return self._body
+
+
+def _stub_bao(mod, monkeypatch, steps):
+    """A lookup whose opener plays ``steps`` in order (an exception is raised, bytes returned)."""
+    import urllib.request
+
+    monkeypatch.setenv("BAO_ADDR", "https://bao.example.test")
+    monkeypatch.setenv("BAO_TOKEN", "fake-token")
+    sleeps: list[float] = []
+    monkeypatch.setattr(mod.time, "sleep", sleeps.append)
+    played = list(steps)
+    calls = []
+
+    def open_(self, req, data=None, timeout=None):
+        calls.append(req.full_url)
+        step = played.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return _Reply(step)
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", open_)
+    return lambda: mod.LookupModule().run(["secret:a/b"], {}), calls, sleeps
+
+
+GOOD = b'{"data": {"data": {"value": "fake-value"}}}'
+
+
+def test_a_transient_failure_is_retried_then_succeeds(mod, monkeypatch):
+    import urllib.error
+
+    steps = [
+        ConnectionResetError(),
+        urllib.error.HTTPError("https://x.test/", 503, "unavailable", {}, None),
+        GOOD,
+    ]
+    run, calls, sleeps = _stub_bao(mod, monkeypatch, steps)
+    assert run() == ["fake-value"]
+    assert len(calls) == 3
+    assert sleeps == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("code", [403, 404])
+def test_a_client_error_is_not_retried(mod, monkeypatch, code):
+    import urllib.error
+
+    err = urllib.error.HTTPError("https://x.test/", code, "no", {}, None)
+    run, calls, sleeps = _stub_bao(mod, monkeypatch, [err, GOOD])
+    with pytest.raises(AnsibleLookupError, match=f"HTTP {code}"):
+        run()
+    assert len(calls) == 1
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        (lambda: TimeoutError("fake-secret-detail"), "unreachable.*TimeoutError"),
+        (
+            lambda: __import__("urllib.error").error.HTTPError(
+                "https://x.test/", 502, "bad", {}, None
+            ),
+            "HTTP 502",
+        ),
+    ],
+)
+def test_all_attempts_exhausted_raises_without_detail(mod, monkeypatch, failure, message):
+    run, calls, sleeps = _stub_bao(mod, monkeypatch, [failure() for _ in range(3)])
+    with pytest.raises(AnsibleLookupError, match=message) as exc:
+        run()
+    assert len(calls) == mod.ATTEMPTS == 3
+    assert sleeps == [1.0, 2.0]
+    assert "fake-secret-detail" not in str(exc.value)
+    assert "fake-token" not in str(exc.value)

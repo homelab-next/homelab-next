@@ -41,6 +41,7 @@ import json
 import os
 import re
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -65,6 +66,9 @@ NAME = re.compile(r"[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*")  # fullmatc
 MOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 TIMEOUT = 10.0
 MAX_BYTES = 1 << 20
+#: attempts per OpenBao call and the pause before the next one (1s, then 2s): transient errors only
+ATTEMPTS = 3
+BACKOFF = 1.0
 #: env name -> the reference first read through it in this process (one Ansible worker: a fork
 #: per task and host, so this is per worker, never play-wide)
 _SEEN: dict[str, str] = {}
@@ -134,18 +138,26 @@ class OpenBao:
         if token:
             req.add_header("X-Vault-Token", token)
         shown = urllib.parse.urlsplit(self.addr + path).path
-        try:
-            with self._opener.open(req, timeout=TIMEOUT) as resp:
-                raw = resp.read(MAX_BYTES + 1)
-        except urllib.error.HTTPError as exc:
-            moved = " (redirects are refused)" if 300 <= exc.code < 400 else ""
-            raise AnsibleLookupError(
-                f"hnx_secret: OpenBao answered HTTP {exc.code} for {shown}{moved}"
-            ) from None
-        except (urllib.error.URLError, OSError) as exc:
-            raise AnsibleLookupError(
-                f"hnx_secret: OpenBao unreachable for {shown}: {exc.__class__.__name__}"
-            ) from None
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                with self._opener.open(req, timeout=TIMEOUT) as resp:
+                    raw = resp.read(MAX_BYTES + 1)
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code >= 500 and attempt < ATTEMPTS:  # transient; 4xx and 3xx fail at once
+                    time.sleep(BACKOFF * 2 ** (attempt - 1))
+                    continue
+                moved = " (redirects are refused)" if 300 <= exc.code < 400 else ""
+                raise AnsibleLookupError(
+                    f"hnx_secret: OpenBao answered HTTP {exc.code} for {shown}{moved}"
+                ) from None
+            except (urllib.error.URLError, OSError) as exc:
+                if attempt < ATTEMPTS:  # connection reset, timeout, refused: transient
+                    time.sleep(BACKOFF * 2 ** (attempt - 1))
+                    continue
+                raise AnsibleLookupError(
+                    f"hnx_secret: OpenBao unreachable for {shown}: {exc.__class__.__name__}"
+                ) from None
         if len(raw) > MAX_BYTES:
             raise AnsibleLookupError(f"hnx_secret: OpenBao answer too large for {shown}")
         if not raw.strip():
