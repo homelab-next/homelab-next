@@ -1453,7 +1453,7 @@
         "100": "the probe could not measure (bad usage, an unreadable record, the metrics API unreachable)"
       },
       "id": "lab-checks-probe",
-      "inputs": "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH] | ntfy-canary NOTIFY_JSON [--topic hnxconf-NAME] [--timeout S] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]",
+      "inputs": "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH] | notify-canary NOTIFY_JSON [--topic hnxconf-NAME] [--timeout S] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]",
       "kind": "tool",
       "language": "python",
       "outputs": "one line of evidence on stdout (the reason on a failure)",

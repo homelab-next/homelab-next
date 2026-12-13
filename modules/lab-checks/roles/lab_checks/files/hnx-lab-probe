@@ -6,7 +6,7 @@
 #   purpose: Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record, the alert forwarder's last post, a synthetic canary round trip through the notify service, a lake table's freshness or statistics coverage through the lake-catalog REST interface); each exits by the invariants runner's semantics.
 #   owner: platform
 #   trigger: [role:lab_checks]
-#   inputs: "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH] | ntfy-canary NOTIFY_JSON [--topic hnxconf-NAME] [--timeout S] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]"
+#   inputs: "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH] | notify-canary NOTIFY_JSON [--topic hnxconf-NAME] [--timeout S] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]"
 #   outputs: one line of evidence on stdout (the reason on a failure)
 #   exit:
 #     "0": the probe held
@@ -212,10 +212,10 @@ def lastpost(path: str, max_age: int, now: float) -> int:
     return _out(PASS, f"last post succeeded {age} s ago")
 
 
-CANARY_PREFIX = "hnxconf-"  # the scratch topics ntfy's publisher may also READ (modules/ntfy ntfy_scratch_prefix)
+CANARY_PREFIX = "hnxconf-"  # the scratch topics the notifier's write-only publisher may also READ (the notify module's scratch prefix)
 
 
-def ntfy_canary(cfg_path: str, topic: str, timeout: float, nonce: str | None = None) -> int:
+def notify_canary(cfg_path: str, topic: str, timeout: float, nonce: str | None = None) -> int:
     """LL-616 canary: publish one minimum-priority synthetic message to a dedicated scratch topic of the
     notify service and read it back. It proves the publish token works AND the service stores and serves
     what it accepted (acceptance alone was how LL-616 passed every check). It can never page the operator:
@@ -388,7 +388,7 @@ def main(argv: list[str]) -> int:
     lp.add_argument("file")
     lp.add_argument("max_age", type=int)
     lp.add_argument("--now", type=float)
-    nc = sub.add_parser("ntfy-canary")
+    nc = sub.add_parser("notify-canary")
     nc.add_argument("config")
     nc.add_argument("--topic", default="hnxconf-canary")
     nc.add_argument("--timeout", type=float, default=15)
@@ -423,8 +423,8 @@ def main(argv: list[str]) -> int:
             return prom(a.base, a.query, op, bound, a.empty, a.timeout)
         if a.cmd == "lastpost":
             return lastpost(a.file, a.max_age, a.now if a.now is not None else time.time())
-        if a.cmd == "ntfy-canary":
-            return ntfy_canary(a.config, a.topic, a.timeout)
+        if a.cmd == "notify-canary":
+            return notify_canary(a.config, a.topic, a.timeout)
         if a.cmd == "lake-table-fresh":
             return lake_table_fresh(a.base, a.namespace, a.table, a.max_age_s, a.ca, a.timeout,
                                     a.now if a.now is not None else time.time())
