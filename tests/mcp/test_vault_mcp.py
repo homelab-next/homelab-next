@@ -1294,3 +1294,156 @@ def test_other_callers_state_is_not_visible_through_another_lane(vault, served):
     assert tool(srv2, "read_vault_file", {"path": STATE})[0]
     assert tool(srv2, "read_vault_file", {"path": ".state/x"})[0]
     assert tool(srv2, "list_vault_files", {"prefix": "agents/state/peer/"})[0]
+
+
+# ---------------------------------------------------------------- verdicts keyed by the proposal
+
+
+@pytest.fixture
+def judge(vault):
+    """The vault with two proposals, and a lane that files verdicts."""
+    for n in ("p1.md", "p2.md"):
+        (vault / "snapshot" / "proposed").mkdir(exist_ok=True)
+        (vault / "snapshot" / "proposed" / n).write_text(f"proposal {n}\n")
+    return vault
+
+
+def verdict_doc(real=True):
+    doc = copy.deepcopy(DOC)
+    lane = doc["callers"][0]["lanes"]["real"]
+    lane.update(findings_prefix="agents/findings/adjudication/", verdicts=True)
+    lane["writable"] = ["agents/findings/adjudication/"]
+    lane["readable"] = ["proposed/", "agents/findings/"]
+    return doc
+
+
+def test_a_verdict_lane_lists_write_verdict_and_not_write_finding(tmp_path, judge):
+    s = settings_for(tmp_path, judge, callers=verdict_doc()["callers"])
+    names = set(notevault_mcp.tools_for(s.callers[0].lanes["real"]))
+    assert "write_verdict" in names and "write_finding" not in names
+    # the ordinary lane is unchanged
+    assert "write_verdict" not in notevault_mcp.tools_for(s.callers[0].lanes["shadow"])
+
+
+@pytest.mark.parametrize(
+    "mutate, needle",
+    [
+        (lambda d: d["callers"][0]["lanes"]["real"].update(verdicts="yes"), "verdicts"),
+        (lambda d: d["callers"][0]["lanes"]["shadow"].pop("findings_prefix"), "findings_prefix"),
+        (lambda d: d["callers"][0]["lanes"]["real"]["writable"].append("proposed/"), "proposals"),
+    ],
+)
+def test_verdict_settings_are_checked(tmp_path, judge, mutate, needle):
+    doc = verdict_doc()
+    doc["callers"][0]["lanes"]["shadow"]["verdicts"] = True
+    doc["callers"][0]["lanes"]["shadow"]["findings_prefix"] = "agents/findings/example-shadow/"
+    mutate(doc)
+    with pytest.raises(SettingsError, match=needle):
+        load_settings(write_settings(tmp_path, doc, root=str(judge)))
+
+
+def test_a_verdict_is_named_by_its_proposal_with_a_verdict_line(tmp_path, judge):
+    srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
+    try:
+        err, out = tool(
+            srv,
+            "write_verdict",
+            {"proposal": "p1.md", "verdict": "VALIDATED-WITH-CAVEATS", "body": "1) reason"},
+        )
+        assert not err and out == {"path": "agents/findings/adjudication/p1.md", "replaced": False}
+        fm, body = front(judge, out["path"])
+        assert fm["agent"] == "example" and fm["status"] == "VALIDATED-WITH-CAVEATS"
+        assert fm["title"] == fm["proposal"] == "p1.md" and body.strip() == "1) reason"
+        raw = (judge / "outbox" / out["path"]).read_text()
+        # the console reads it with a line-anchored, unquoted pattern
+        assert "\nverdict: VALIDATED-WITH-CAVEATS\n" in raw
+        assert (judge / "outbox" / out["path"]).stat().st_mode & 0o777 == 0o600
+        # the author reads it back by that name
+        err, got = tool(srv, "read_vault_file", {"path": out["path"]})
+        assert not err and "verdict: VALIDATED-WITH-CAVEATS" in got["content"]
+    finally:
+        srv.close()
+
+
+def test_a_second_verdict_replaces_the_first_whole(tmp_path, judge):
+    srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
+    try:
+        tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "first"})
+        err, out = tool(
+            srv, "write_verdict", {"proposal": "p1.md", "verdict": "DUPLICATE", "body": "second"}
+        )
+        assert not err and out["replaced"] is True
+        fm, body = front(judge, out["path"])
+        assert fm["status"] == "DUPLICATE" and body.strip() == "second"
+        d = judge / "outbox" / "agents" / "findings" / "adjudication"
+        assert sorted(x.name for x in d.iterdir()) == ["p1.md"]  # no temporary left, no -2 copy
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize(
+    "proposal",
+    ["../p1.md", "a/b.md", "p1", "p1.txt", ".p1.md", "missing.md", "p1.md/", "p 1.md", "", 5],
+)
+def test_a_verdict_refuses_names_that_are_not_a_proposal_in_the_snapshot(tmp_path, judge, proposal):
+    srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
+    try:
+        err, _ = tool(srv, "write_verdict", {"proposal": proposal, "verdict": "STALE", "body": "b"})
+        assert err
+        assert not (judge / "outbox" / "agents").exists()
+    finally:
+        srv.close()
+
+
+def test_a_verdict_label_outside_the_set_is_refused(tmp_path, judge):
+    srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
+    try:
+        for bad in ("validated", "APPROVED", "VALIDATED\nx: y", "", None):
+            assert tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": bad, "body": "b"})[0]
+        assert tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": " "})[0]
+    finally:
+        srv.close()
+
+
+def test_a_name_that_exists_only_in_the_snapshot_is_not_replaced(tmp_path, judge):
+    taken = judge / "snapshot" / "agents" / "findings" / "adjudication"
+    taken.mkdir(parents=True)
+    (taken / "p1.md").write_text("verdict: STALE\n")
+    srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
+    try:
+        err, text = tool(
+            srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "b"}
+        )
+        assert err and "already has a verdict" in text
+        assert not (judge / "outbox" / "agents").exists()
+        assert not tool(
+            srv, "write_verdict", {"proposal": "p2.md", "verdict": "STALE", "body": "b"}
+        )[0]
+    finally:
+        srv.close()
+
+
+def test_a_link_where_the_verdict_goes_is_refused_and_not_followed(tmp_path, judge):
+    d = judge / "outbox" / "agents" / "findings" / "adjudication"
+    d.mkdir(parents=True)
+    target = tmp_path / "elsewhere.md"
+    target.write_text("keep\n")
+    (d / "p1.md").symlink_to(target)
+    srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
+    try:
+        assert tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "b"})[0]
+        assert target.read_text() == "keep\n"
+    finally:
+        srv.close()
+
+
+def test_write_verdict_is_not_callable_on_a_lane_without_it(served):
+    body = rpc(
+        served(),
+        "tools/call",
+        {
+            "name": "write_verdict",
+            "arguments": {"proposal": "p1.md", "verdict": "STALE", "body": "b"},
+        },
+    )
+    assert "error" in body and "result" not in body

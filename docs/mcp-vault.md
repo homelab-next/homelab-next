@@ -1,6 +1,6 @@
 ---
-summary: "The scoped vault server: reads by line, section and search, newest-first paged listing, and compare-and-swap state writes with the sync's outbox record."
-summary_of: outline:sha256:620201a4904fc409
+summary: "The scoped vault server: line, section and search reads, newest-first listing, verdicts named by proposal, and compare-and-swap state writes."
+summary_of: outline:sha256:0b929367a2ee8efa
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -52,6 +52,44 @@ may see under that prefix, outbox and snapshot together), `offset`, `next_offset
 the next page, `null` when done) and `truncated` (more entries follow). To reach the oldest,
 page on `next_offset`; the newest are on the first page. Scope is the same as before: a prefix
 outside the caller's readable prefixes is refused, and pending outbox notes are listed.
+
+## Verdicts: `write_verdict(proposal, verdict, body, severity?)`
+
+For an adjudicator (a validator that fact-checks the proposals waiting for a person). The readers
+of an adjudication (the approvals console, the validator's own "already judged" test) find it by
+**the proposal's file name**, not by the time a note was written, which is what `write_finding`
+names it. A lane opts in with `verdicts: true`; it then has `write_verdict` **instead of**
+`write_finding` (so the only note it can file is a verdict), needs a `findings_prefix`, and cannot
+also write `proposed/`:
+
+```yaml
+lanes:
+  real:
+    findings_prefix: agents/findings/adjudication/
+    writable: [agents/findings/adjudication/]
+    readable: [proposed/, agents/findings/]
+    verdicts: true
+```
+
+* **Name.** The note is `<findings_prefix><proposal>`. `proposal` is a plain file name (no `/`,
+  no leading dot, at most 200 characters, ending `.md`) of a note that is in `proposed/` of the
+  snapshot at that moment; anything else is refused and nothing is written. A proposal decided
+  meanwhile (moved out of `proposed/`) is refused the same way.
+* **Front matter.** `type: finding`, `agent`, `date`, `time`, `verdict: LABEL` (unquoted, a line of
+  its own: the console reads it with a line-anchored `[A-Z][A-Z-]+`), `status: "LABEL"`,
+  `severity`, `title` and `proposal` (both the proposal's name). `LABEL` is one of `VALIDATED`,
+  `VALIDATED-WITH-CAVEATS`, `STALE`, `SCOPE-MISMATCH`, `DUPLICATE`, `SUPERSEDED`, `NOT-URGENT`,
+  `CONTRADICTED` (the set the validator uses; any other label is refused).
+* **Replacing.** A second verdict on the same proposal replaces this lane's own earlier note: a
+  hidden temporary file in the same directory, `fsync`, then a `rename`, so a reader sees the old
+  note or the new one, never half. This is the only overwrite the server makes. A name that exists
+  only in `snapshot/` (a verdict from before, or one already carried into the vault) is refused
+  ("already has a verdict"), and a link at the destination is refused, not followed.
+* **What the sync must do.** The outbox-to-vault sync of this lab delivers each note once, by path
+  and content hash, and refuses a changed copy ("delivered before with different content"), so a
+  replaced verdict is not carried into the vault until that sync accepts a replacement of a lane's
+  own verdict. An adjudicator should therefore skip a proposal that already has a verdict and
+  replace one only when asked to.
 
 ## State files: `write_state_file(path, body, expected_revision)`
 
