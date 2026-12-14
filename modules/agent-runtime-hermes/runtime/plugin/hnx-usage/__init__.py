@@ -99,16 +99,19 @@ def on_call(usage=None, **_):
     _stream(record)
 
 
-def on_error(status_code=None, reason=None, error=None, **_):
+def on_error(status_code=None, reason=None, error=None, api_duration=None, **_):
     kind = error.get("type") if isinstance(error, dict) else None
-    _state(
-        {
-            "event": "api_error",
-            "status": status_code if isinstance(status_code, int) else None,
-            "reason": str(reason)[:64] if reason is not None else None,
-            "error_type": str(kind)[:64] if kind else None,
-        }
-    )
+    event = {
+        "event": "api_error",
+        "status": status_code if isinstance(status_code, int) else None,
+        "reason": str(reason)[:64] if reason is not None else None,
+        "error_type": str(kind)[:64] if kind else None,
+    }
+    # how long the call ran before it failed: a call cut by the runtime's no-chunk timer ran its whole
+    # window, a refused connection did not (the body reads it to tell a stall from a backend fault)
+    if isinstance(api_duration, (int, float)) and not isinstance(api_duration, bool):
+        event["duration_s"] = round(max(0.0, float(api_duration)), 1)
+    _state(event)
 
 
 #: what the gateway adds to its own ``upstream_rejected`` message: the upstream's error type, code

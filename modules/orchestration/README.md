@@ -387,6 +387,11 @@ docs say).
   scrape job sends it. `hnx_orchestrator_agent_jobs_failed_total{agent}` counts the runs that ended
   failed per agent: the metrics module's `AgentJobFailed` reads it, because a dispatched job unit is
   reset once its result is read and so never shows as a failed unit.
+  `hnx_orchestrator_agent_last_job_failed{agent}` (1 or 0) and
+  `hnx_orchestrator_agent_last_job_finished_timestamp_seconds{agent}` say how each agent's latest
+  finished job ended and when, so a failure a later job answered (a retry that succeeded) is told
+  from one nothing did: a site's invariant reads the pair (a latest job that stays failed for 30
+  minutes). Both start empty at a controller start, as the counters do.
 * **Events**: with `orchestration_events_forwarder_url` the controller emits
   `homelabnext.agent.job.finished` and `agent.job.failed` through its durable outbox, source
   `svc:<instance>` ([orchestration telemetry](../../docs/orchestration-telemetry.md)). The bearer

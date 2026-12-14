@@ -77,14 +77,28 @@ def test_every_negative_has_its_reason():
     assert {p.name.removesuffix(".json") for p in (DIR / "negative").glob("*.json")} == set(WHY)
 
 
+#: the minor each schema is frozen at (usage_record 1.1: the end record may claim ``Stalled``)
+FROZEN = {
+    "grants.schema.json": "1.0",
+    "session.schema.json": "1.0",
+    "usage_record.schema.json": "1.1",
+}
+
+
 @pytest.mark.static
-def test_the_schemas_are_frozen_at_1_0():
+def test_the_schemas_are_frozen_at_their_minor():
     """ADR-0051 step 3 froze the three schemas when the controller's agent runner landed: none is
-    a draft, and each equals its frozen copy."""
+    a draft, and each equals its frozen copy; usage_record's 1.0 stays beside its additive 1.1."""
+    assert set(FROZEN) == {s.name for s in SCHEMAS}
     for schema in SCHEMAS:
         assert "x-draft" not in json.loads(schema.read_text()), schema.name
-        frozen = DIR.parent / "_frozen" / "1.0" / "runner" / schema.name
+        frozen = DIR.parent / "_frozen" / FROZEN[schema.name] / "runner" / schema.name
         assert frozen.read_bytes() == schema.read_bytes(), schema.name
+    old = json.loads(
+        (DIR.parent / "_frozen" / "1.0" / "runner" / "usage_record.schema.json").read_text()
+    )
+    new = json.loads((DIR / "usage_record.schema.json").read_text())
+    assert "Stalled" in json.dumps(new) and "Stalled" not in json.dumps(old)
 
 
 @pytest.mark.parametrize(

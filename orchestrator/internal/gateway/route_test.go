@@ -382,3 +382,51 @@ func TestTierOrderIsRaceFreeAndLeastInFlightFirst(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// A stream is relayed event by event: the caller holds the first chunk while the upstream is still
+// generating. The agent runtime's no-progress timer (chunks, not wall clock) depends on this.
+func TestGatewayStreamReachesTheCallerBeforeTheUpstreamFinishes(t *testing.T) {
+	f := newFixture(t)
+	release := make(chan struct{})
+	f.up1.set(func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"}}]}\n\n"))
+		w.(http.Flusher).Flush()
+		<-release // the model is still generating
+		w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"last\"}}]}\n\ndata: [DONE]\n\n"))
+	})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	body := mustJSON(chatBody("chat-a", "stream", true))
+	req, err := http.NewRequest("POST", f.gw.URL+"/v1/chat/completions", strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+agentKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got := make(chan string, 1)
+	go func() {
+		buf := make([]byte, 4096)
+		n, _ := resp.Body.Read(buf)
+		got <- string(buf[:n])
+	}()
+	select {
+	case s := <-got:
+		if !strings.Contains(s, "first") || strings.Contains(s, "last") {
+			t.Fatalf("first read %q", s)
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("the first chunk was held back until the upstream finished: the gateway buffers the stream")
+	}
+	close(release)
+}

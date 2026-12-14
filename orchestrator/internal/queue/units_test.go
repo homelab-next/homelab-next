@@ -395,3 +395,23 @@ func TestKeyOf_ComparesTasksByDigest(t *testing.T) {
 		t.Fatal("two rows without a digest were taken for one task")
 	}
 }
+
+// An agent's latest finished job is what tells a failure a later job answered from one nothing did.
+func TestCounters_LastByAgentIsTheLatestFinishedJob(t *testing.T) {
+	var c counters
+	c.record("triage", store.StateFailed, 1)
+	c.record("other", store.StateDone, 1)
+	sch := &Scheduler{}
+	sch.counters = c
+	got := sch.Counters().LastByAgent
+	if !got["triage"].Failed || got["other"].Failed || got["triage"].At.IsZero() {
+		t.Fatalf("after one failure: %+v", got)
+	}
+	sch.counters.record("triage", store.StateDone, 1) // the retry answered it
+	if got := sch.Counters().LastByAgent; got["triage"].Failed {
+		t.Fatalf("a later success left the agent failed: %+v", got)
+	}
+	if sch.Counters().FailedByAgent["triage"] != 1 {
+		t.Fatalf("the failure count must still hold the failure: %+v", sch.Counters())
+	}
+}

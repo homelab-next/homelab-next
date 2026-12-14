@@ -185,7 +185,8 @@ inputs must not thereby choose what runs as an agent's uid.
    | `ContextExceeded`, `ToolCallParse`, `TurnCap` | the `end` record's `class`, on any exit, a clean one included |
    | `ConcurrencyLimited` | the `end` record's `class` or an exit status the manifest maps to it, uncorroborated (see below) |
    | `BudgetExhausted` | the `end` record's `budget_exhausted` (ADR-0047 decision 7) |
-   | `Stalled`, `TimeoutCeiling`, `KilledByController`, `KilledExternally`, `ResourceLimit` | the launcher, from how the unit ended (decision 10) |
+   | `Stalled` | the launcher, from how the unit ended (decision 10); or the `end` record's `class`, uncorroborated, when the runtime's own no-chunk timer ended the turn (*amended 2026-12-14: a streamed model call whose reply sent no chunk within the provider's window; `usage_record` 1.1*) |
+   | `TimeoutCeiling`, `KilledByController`, `KilledExternally`, `ResourceLimit` | the launcher, from how the unit ended (decision 10) |
    | `TurnFailed` | an exit status the manifest maps to it |
 
    - **The gateway corroborates what it records.**

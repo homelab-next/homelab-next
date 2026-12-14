@@ -207,6 +207,18 @@ a malformed request; the lab's Qwen4 takes low, high and xhigh). `--reasoning-ef
 runtime's own levels: none, minimal, low, medium, high, xhigh, max, ultra) sets `agent.reasoning_effort`
 for every run of the deploy's body; an unknown level is refused before anything runs.
 
+The model call is streamed, and **no progress is the measure, not elapsed time**. The runtime's own
+stream watchdog cuts a call only when no chunk arrives for `--stall-seconds` (default 180; at least
+10): any chunk restarts the window, so a reply that keeps streaming has no wall-clock cap beyond the
+job's own limits. The runtime has one window, so it covers the wait for the first chunk (prompt
+processing of a large context) and the gaps between chunks alike; it is configuration
+(`providers.custom.stale_timeout_seconds`), not a patch. A call cut that way, with no HTTP answer, ends
+the run with the `end` record's class `Stalled` (the plugin notes how long the failed call ran; the
+runtime's own `timeout` reason or a call that ran the whole window is a stall, an instant refusal is
+not), which the controller records as the failure class `stall` and publishes as the reason of
+`homelabnext.agent.job.failed`. A non-streamed call could only be guarded by a wall clock, which
+cancelled long reasoner turns (49 runs, 2026-12-13).
+
 A turn that does not complete says why. The body writes a bounded diagnostic (the runtime's exit
 status, the gateway's last typed error with the upstream's `type`, `code` and `param` the gateway
 names, and the last 2048 bytes of the runtime's stdout and of its stderr, with the gateway key and

@@ -108,13 +108,22 @@ def test_the_only_model_endpoint_is_the_pinned_gateway_and_the_config_holds_no_s
     assert "X-HNX-Run-Token" not in render(run_token=False)["model"]["extra_headers"]
 
 
-def test_the_gateway_timeouts_are_explicit_so_a_long_reasoner_turn_is_not_cancelled():
-    # the gateway's dotted name made the runtime treat it as a cloud endpoint (150s); explicit wins
-    custom = render()["providers"]["custom"]
-    assert custom["request_timeout_seconds"] == body.GATEWAY_TIMEOUT_S
-    assert custom["stale_timeout_seconds"] == body.GATEWAY_TIMEOUT_S
-    assert body.GATEWAY_TIMEOUT_S >= 900
-    assert render()["model"]["provider"] == "custom"
+def test_the_model_call_is_streamed_and_stalls_on_no_chunk_not_on_a_wall_clock():
+    # the gateway's dotted name made the runtime treat it as a cloud endpoint (150s); explicit wins.
+    # A non-streamed call can only be guarded by a wall clock, which cancelled 49 long reasoner turns.
+    cfg = render()
+    assert cfg["model"]["streaming"] is True
+    custom = cfg["providers"]["custom"]
+    assert custom["stale_timeout_seconds"] == body.STALL_S == 180  # no chunk for this long
+    assert custom["request_timeout_seconds"] >= 2 * custom["stale_timeout_seconds"]
+    assert custom["request_timeout_seconds"] >= body.GATEWAY_TIMEOUT_S >= 900
+    assert cfg["model"]["provider"] == "custom"
+    # the window is the deploy's, and the socket bound stays behind it
+    slow = render(stall_s=600)["providers"]["custom"]
+    assert slow["stale_timeout_seconds"] == 600
+    assert slow["request_timeout_seconds"] >= 1200
+    # no wall-clock cap on a streaming reply is switched on
+    assert "stream_max_lifetime" not in cfg["agent"]
 
 
 def test_the_context_length_is_always_set_so_the_runtime_never_probes_the_gateway():
@@ -235,6 +244,34 @@ def _err(status):
             75,
         ),
         (2, [_err(None), _turn("error", False)], False, None, 69),
+        (  # the runtime's no-chunk timer cut the call: a stall, however it surfaced
+            2,
+            [{**_err(None), "reason": "timeout", "duration_s": 180.1}, _turn("error", False)],
+            False,
+            {"class": "Stalled"},
+            1,
+        ),
+        (  # a transport error that ran the whole window (the reason is the runtime's to word)
+            2,
+            [{**_err(None), "reason": "unknown", "duration_s": 179.5}, _turn("error", False)],
+            False,
+            {"class": "Stalled"},
+            1,
+        ),
+        (  # a refusal at once is no stall: the backend is the fault
+            2,
+            [{**_err(None), "reason": "unknown", "duration_s": 0.2}, _turn("error", False)],
+            False,
+            None,
+            69,
+        ),
+        (  # an HTTP answer is never a stall, whatever the reason says
+            2,
+            [{**_err(504), "reason": "timeout", "duration_s": 300.0}, _turn("error", False)],
+            False,
+            {},
+            1,
+        ),
         (1, [], False, None, 70),
         (2, [_err(500), _code("upstream_error", 500), _turn("error", False)], False, {}, 1),
         (0, [_turn()], False, {}, 1),
@@ -367,6 +404,29 @@ def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_p
     assert len(log) < 3 * body.DIAG_TAIL
 
 
+def test_a_stalled_call_ends_the_run_with_the_stalled_class_in_its_end_record(tmp_path):
+    # the runtime's no-chunk timer cut the call and the turn failed: the run is Stalled, not TurnFailed
+    runtime = (
+        'echo \'{{"event":"api_error","status":null,"reason":"timeout",'
+        '"duration_s":181.2}}\' >> "$HNX_RUNNER_STATE"\n'
+        'echo \'{{"event":"turn_end","completed":false,"exit":"error"}}\' '
+        '>> "$HNX_RUNNER_STATE"\n'
+        "exit 2\n"
+    )
+    p, _, out = _run_body(tmp_path, servers=["lake"], runtime=runtime)
+    assert p.returncode == body.EXIT_REPORTED
+    recs = _lines(out / "usage.jsonl")
+    assert recs[-1] == {"type": "end", "turns": 0, "class": "Stalled"}
+    assert not list(validator("runner", "usage_record.schema.json").iter_errors(recs[-1]))
+
+
+def test_the_stall_window_is_the_deploys_and_an_absurd_one_is_refused(capsys):
+    base = ["--python", "/p", "--tree", "/t", "--stall-seconds"]
+    assert body.main([*base, "5"]) == body.EXIT_REFUSED
+    assert body.main([*base, "soon"]) == body.EXIT_REFUSED
+    assert "--stall-seconds" in capsys.readouterr().err
+
+
 def test_a_turn_that_completes_writes_no_body_log(tmp_path):
     p, _, out = _run_body(tmp_path, servers=["lake"], runtime="echo fine\nexit 0\n")
     assert not (out / body.DIAG_FILE).exists()
@@ -465,6 +525,19 @@ def test_the_plugin_records_an_mcp_tool_call_by_server_id_and_never_its_argument
     assert "secret" not in (d / "usage.jsonl").read_text()
     check = validator("runner", "usage_record.schema.json")
     assert not [e for r in recs for e in check.iter_errors(r)]
+
+
+def test_the_plugin_notes_how_long_a_failed_call_ran_so_a_stall_is_told_from_a_refusal(plugin):
+    hooks, d = plugin
+    hooks["api_request_error"](
+        status_code=None, reason="timeout", error={"type": "ReadTimeout"}, api_duration=181.234
+    )
+    hooks["api_request_error"](
+        status_code=None, reason="x", error={"type": "E"}, api_duration="soon"
+    )
+    notes = _lines(d / "state.jsonl")
+    assert notes[0]["duration_s"] == 181.2
+    assert "duration_s" not in notes[1]
 
 
 def test_the_plugin_notes_errors_as_names_and_numbers_and_never_raises(plugin):

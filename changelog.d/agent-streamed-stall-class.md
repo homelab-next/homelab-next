@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+The agent runtime's model call is streamed and a stall is measured by progress, not by a wall clock: the runner body turns streaming on for the gateway and the runtime's own stream watchdog cuts a call only when no chunk arrives for `--stall-seconds` (default 180; a reply that keeps streaming is never cut). The non-streamed call could only be guarded by elapsed time, which cancelled long reasoner turns (49 runs). A call cut that way ends the run with the `end` record's class `Stalled` (`usage_record` 1.1; ADR-0051 decision 6 amended), which the controller records as the failure class `stall` and publishes as the reason of `agent.job.failed`, so StackStorm's agent-job-retry rule can retry it; before, such a run ended `turn-failed`. The controller also exports each agent's latest job outcome (`hnx_orchestrator_agent_last_job_failed`, `..._finished_timestamp_seconds`), and a gateway test holds that a stream reaches the caller chunk by chunk.

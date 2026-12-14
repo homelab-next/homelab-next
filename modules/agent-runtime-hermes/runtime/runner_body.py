@@ -10,7 +10,7 @@
 #   outputs: $HNX_RUN_DIR/usage.jsonl and $HNX_RUN_DIR/answer
 #   exit:
 #     "0": the turn answered
-#     "1": the turn failed; the end record says how when a typed signal did
+#     "1": the turn failed; the end record says how when a typed signal did (class Stalled when no chunk of a model reply came within the stall window)
 #     "69": a model call got no HTTP answer from the gateway
 #     "70": refused before the runtime ran (another gateway, a grants file off its pin, an unlisted server), or the runtime never ran the turn
 #     "75": the gateway refused for concurrency
@@ -110,11 +110,20 @@ IDLE_EXIT_S = 5
 STOP_WAIT_S = 10.0
 #: the context window assumed when the deploy names none
 CONTEXT_LENGTH = 131072
-# Model-call patience, in seconds, set explicitly for the gateway. The runtime classes an endpoint as local
-# (900s) only by an IP, localhost, an undotted name or *.local; the lab's gateway is a dotted service name,
-# so it fell to the cloud default (150s for a context over 50k tokens, capped by the run budget) and a
-# long reasoner turn was cancelled mid-generation every time (j8-lead, 2026-12-13). The controller's job
-# limits still bound the whole run.
+# Model-call patience, set explicitly for the gateway. The runtime classes an endpoint as local only by
+# an IP, localhost, an undotted name or *.local; the lab's gateway is a dotted service name, so it fell to
+# the cloud default (150s for a context over 50k tokens, capped by the run budget) and a long reasoner
+# turn, sent NOT streamed, was cancelled mid-generation every time (j8-lead, 2026-12-13; 49 runs).
+#
+# The measure is progress, not elapsed time: the model call is streamed, and the runtime's own stream
+# watchdog cuts a call only when no chunk arrives for STALL_S seconds (``--stall-seconds``). Any chunk,
+# a reasoning or prompt-progress one included, restarts the window; a reply that keeps streaming is
+# never cut by a wall clock. The runtime has one window, so it covers the wait for the first chunk
+# (prompt processing of a large context) and the gaps between chunks alike. The controller's job limits
+# still bound the whole run.
+STALL_S = 180
+#: the socket read timeout of a call, between two bytes: only the outer bound behind the stall window,
+#: so it must stay above it (a reply that streams is never near it)
 GATEWAY_TIMEOUT_S = 900
 #: bytes of the runtime's stdout and of its stderr a failed turn's diagnostic keeps (the last ones)
 DIAG_TAIL = 2048
@@ -200,6 +209,7 @@ def render_config(
     run_token: bool,
     context_length: int = CONTEXT_LENGTH,
     reasoning_effort: str | None = None,
+    stall_s: int = STALL_S,
 ) -> dict[str, Any]:
     """The run's config file (JSON, which the runtime reads as YAML): no secret in it."""
     headers = {TAG_HEADER: spec["gateway_tag"], "traceparent": spec["trace"]}
@@ -213,7 +223,7 @@ def render_config(
         "provider": "custom",
         "base_url": gateway.rstrip("/") + "/v1",
         "key_env": "HNX_GATEWAY_KEY",
-        "streaming": False,
+        "streaming": True,
         "context_length": context_length,
         "extra_headers": headers,
     }
@@ -228,8 +238,8 @@ def render_config(
     cfg["fallback_providers"] = []
     cfg["providers"] = {
         "custom": {
-            "request_timeout_seconds": GATEWAY_TIMEOUT_S,
-            "stale_timeout_seconds": GATEWAY_TIMEOUT_S,
+            "request_timeout_seconds": max(GATEWAY_TIMEOUT_S, 2 * stall_s),
+            "stale_timeout_seconds": stall_s,
         }
     }
     cfg["gateway"] = {"unmanaged_idle_exit_seconds": IDLE_EXIT_S}
@@ -292,8 +302,23 @@ def backend_absent(events: list[dict[str, Any]]) -> bool:
     )
 
 
+def stalled(error: dict[str, Any], stall_s: int) -> bool:
+    """A failed model call that got no HTTP answer and was cut by the runtime's no-chunk timer: the
+    runtime classed it a timeout, or it ran the whole stall window (an instant refusal never does)."""
+    if error.get("status") is not None:
+        return False
+    took = error.get("duration_s")
+    ran_window = isinstance(took, (int, float)) and took >= stall_s - 1
+    return error.get("reason") == "timeout" or ran_window
+
+
 def conclude(
-    rc: int, events: list[dict[str, Any]], turns: int, session_id: str | None, answered: bool
+    rc: int,
+    events: list[dict[str, Any]],
+    turns: int,
+    session_id: str | None,
+    answered: bool,
+    stall_s: int = STALL_S,
 ) -> tuple[dict[str, Any] | None, int]:
     """``(the end record or None, the exit status)`` from typed signals: the gateway's error code
     and HTTP status of the last failed request, and the runtime's exit reason for the turn."""
@@ -314,6 +339,8 @@ def conclude(
         return {**end, "budget_exhausted": code.get("budget") or "tool_calls"}, EXIT_REPORTED
     if code.get("code") == "upstream_rejected" and code.get("status") == 400:
         return {**end, "class": "ContextExceeded"}, EXIT_REPORTED
+    if errors and stalled(errors[-1], stall_s):
+        return {**end, "class": "Stalled"}, EXIT_REPORTED
     if errors and errors[-1].get("status") is None:
         return None, EXIT_BACKEND  # no HTTP answer at all: refused, reset or timed out
     if turn is None and not errors:
@@ -379,6 +406,10 @@ def main(argv: list[str]) -> int:
     if not context.isdigit() or int(context) < 1:
         return refuse("--context-length is not a positive integer")
 
+    stall = opt("--stall-seconds") or str(STALL_S)
+    if not stall.isdigit() or int(stall) < 10:
+        return refuse("--stall-seconds is not an integer of at least 10")
+
     effort = opt("--reasoning-effort")
     if effort is not None and effort not in REASONING_EFFORTS:
         return refuse(f"--reasoning-effort is not one of {', '.join(REASONING_EFFORTS)}")
@@ -420,6 +451,7 @@ def main(argv: list[str]) -> int:
             run_token=bool(token),
             context_length=int(context),
             reasoning_effort=effort,
+            stall_s=int(stall),
         )
         with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=1)
@@ -475,6 +507,7 @@ def main(argv: list[str]) -> int:
             _records(stream, "call"),
             None,
             bool(answer),
+            int(stall),
         )
         if status == 0:
             with open(os.path.join(run_dir, "answer"), "w", encoding="utf-8") as f:

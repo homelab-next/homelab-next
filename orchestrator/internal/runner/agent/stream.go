@@ -173,7 +173,7 @@ func validRecord(rec map[string]any) bool {
 		return allowed("type", "session_id", "turns", "budget_exhausted", "class") &&
 			str("session_id", sessionRe, false) && count("turns", true) &&
 			enum("budget_exhausted", false, "input_tokens", "output_tokens", "cost_usd", "tool_calls") &&
-			enum("class", false, "ContextExceeded", "ToolCallParse", "TurnCap", "ConcurrencyLimited")
+			enum("class", false, "ContextExceeded", "ToolCallParse", "TurnCap", "ConcurrencyLimited", "Stalled")
 	}
 	return false
 }
