@@ -1418,7 +1418,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: scan the tree
-        run: python tools/leak_scan.py .
+        run: python tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
       - name: scan the commits of this push or pull request (messages, added lines, identities)
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

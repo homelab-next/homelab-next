@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Settings for the brand generator (tools/brand_assets.py, `make brand`): the words on the banner
+# and the social card, and which cell of the 3x3 mark is lifted out of its slot ([row, col]).
+# Every other file under docs/brand/ is written by that tool from this one: change this, then rerun it.
+prefix: homelab
+suffix: next
+tagline: Contracts, libraries and conformance tests for a swappable homelab.
+line2: Replace any component with a DNS flip and an adapter, not a rewrite.
+url: github.com/homelab-next/homelab-next
+chips: [18 capabilities, conformance suites, lab-in-a-box]
+cell: [0, 2]

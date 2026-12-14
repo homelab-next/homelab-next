@@ -16,3 +16,5 @@ prune orchestrator
 # a template for a separate private repository (dotfiles, workflows), not data: in neither artefact
 prune examples/private-overlay
 global-exclude .* *.env .env* *.env.* __pycache__ *.pyc *.pyo
+# the vendored brand fonts are the only fonts in the sdist and are not shipped: leave them out so its leak scan has no binary
+prune tools/brand/fonts

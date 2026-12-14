@@ -29,13 +29,13 @@ repos:
       # Set HNX_DENYLIST=<file> locally to add run-time terms; the file is never committed.
       - id: leak-scan
         name: leak scan (generic patterns + optional HNX_DENYLIST)
-        entry: python3 tools/leak_scan.py
+        entry: python3 tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf
         language: system
         pass_filenames: true
       # detect-secrets-style: credential shapes only, so it can be bypassed for nothing else.
       - id: secret-scan
         name: secret scan (key material and tokens)
-        entry: python3 tools/leak_scan.py --groups secret
+        entry: python3 tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf
         language: system
         pass_filenames: true
       - id: spdx-header
