@@ -338,7 +338,7 @@ def test_the_rbac_definitions_bound_who_may_do_what(first):
     }
     assert grants["hnx_bridge"] == {"webhook_send"}
     # stanley (what rule-run executions are checked as): view of the one datastore key the pack
-    # config reads, nothing else; never a system role (StackStorm 3.9: the config loader checks
+    # config reads, nothing else; never a system role (the 3.9 stack: the config loader checks
     # key_value_pair_view per key; the runtime's own state is a file on the runner's volume)
     [only_grant] = roles["hnx_runner"]["permission_grants"]
     assert only_grant["permission_types"] == ["key_value_pair_view"]
