@@ -52,6 +52,11 @@ edge, `parley_llm_service`, `parley_llm_model`, `parley_llm_tlp_ceiling`, `parle
 `parley_tts_service`, `parley_stt_revision`, `parley_registry`), the secret `parley/llm-key`, the realm
 client the registry row renders, and the edge's route.
 
+PARLEY sends its model key over plain http to loopback only. When the gateway is on PARLEY's own guest,
+publish it there on loopback too (`gateway_bind_loopback: true`) and set `parley_llm_loopback_url` to
+the loopback address and the gateway's port: the unit and the role's `--check` then carry the registry's override variable
+(`parley_llm_endpoint_env`, default `HNX_ENDPOINT_INFERENCE`). The role refuses any other address.
+
 ## Licences
 
 PARLEY: Apache-2.0. faster-whisper and the Whisper weights: MIT. The voice model (XTTS-v2, non-commercial)

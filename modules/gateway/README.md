@@ -90,7 +90,8 @@ two), it speaks the OpenAI protocol and Anthropic's Messages protocol (to caller
   file). It listens on 4100 inside; the host publishes it on the guest's own address only
   (`gateway_bind`; all interfaces is refused). The listen is plain http with `-allow-plaintext`: the
   callers reach it on a trusted segment behind the guest's firewall, as every internal service of
-  the lab (registry `tls: none`); keys cross that segment in clear.
+  the lab (registry `tls: none`); keys cross that segment in clear. `gateway_bind_loopback: true` also
+  publishes it on loopback, for a caller on the same guest that sends its key to loopback only (PARLEY).
 - **A fixed container address, when a caller's address filter needs one.** A caller on the gateway's own
   guest that reaches the published port goes through docker's DNAT, which rewrites the destination to the
   container's address before a cgroup address filter (a systemd unit's `IPAddressAllow=`, the agent runner's

@@ -30,6 +30,8 @@ gateway_build_repositories: [localhost/hnx-llm-gateway]
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # guest firewall admits the lab's callers
 gateway_bind: "{{ ansible_host }}"
+# also publish the port on loopback, for a caller on the same guest that sends its key to loopback only (PARLEY)
+gateway_bind_loopback: false
 gateway_port: 4100
 # Optional, both or neither: pin the gateway's own compose network (an IPv4 CIDR, /16 to /29, judged
 # by compose_app's network_subnet.yml) and the container's address on it (a host address of that

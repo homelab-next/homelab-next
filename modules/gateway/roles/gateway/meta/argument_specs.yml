@@ -41,6 +41,10 @@ argument_specs:
         type: str
         description: "The guest's own IPv4 address the port is published on (never all interfaces)."
         default: "{{ ansible_host }}"
+      gateway_bind_loopback: &bind_loopback
+        type: bool
+        description: "Also publish the port on loopback, for a caller on the same guest that sends its key to loopback only."
+        default: false
       gateway_port: &port
         type: int
         description: "Host port (the registry row's port)."
@@ -153,6 +157,7 @@ argument_specs:
       gateway_image: *image
       gateway_build_repositories: *repos
       gateway_bind: *bind
+      gateway_bind_loopback: *bind_loopback
       gateway_port: *port
       gateway_dir: *dir
       gateway_owner: *owner
@@ -183,6 +188,7 @@ argument_specs:
       gateway_image: *image
       gateway_build_repositories: *repos
       gateway_bind: *bind
+      gateway_bind_loopback: *bind_loopback
       gateway_port: *port
       gateway_dir: *dir
       gateway_owner: *owner

@@ -116,6 +116,14 @@ argument_specs:
         type: str
         description: 'The broker''s socket for notify.post (empty: details on the page only).'
         default: ''
+      parley_llm_loopback_url:
+        type: str
+        description: 'The model on this guest''s loopback (an http URL of the loopback address and a port), set as parley_llm_endpoint_env for the unit and the --check (empty: the registry''s address).'
+        default: ''
+      parley_llm_endpoint_env:
+        type: str
+        description: 'The registry''s override variable for the model''s endpoint (HNX_ENDPOINT_ and the capability).'
+        default: HNX_ENDPOINT_INFERENCE
       parley_notify_channel:
         type: str
         description: The notify channel's name.

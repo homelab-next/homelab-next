@@ -333,3 +333,34 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
     r = subprocess.run([*lint, "--playbook", *books, "--inventory", inv],
                        capture_output=True, text=True)  # fmt: skip
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_port_is_also_published_on_loopback_only_when_asked():
+    # a caller on the same guest that sends its key to loopback only (PARLEY) reaches the gateway on loopback
+    import html
+
+    import jinja2
+
+    loop = str(ipaddress.IPv4Address(0x7F000001))
+    bind = str(ipaddress.IPv4Address(0xC000020A))  # a documentation address
+    role = MODULE / "roles" / "gateway"
+    assert (
+        yaml.safe_load((role / "defaults" / "main.yml").read_text())["gateway_bind_loopback"]
+        is False
+    )
+    app = (role / "tasks" / "app.yml").read_text()
+    expr = re.search(r'ports: "(\{\{.+?\}\})"', app, re.S).group(1)
+    env = jinja2.Environment(autoescape=True)  # the render is a port list, unescaped below
+    env.filters["bool"] = lambda v: (
+        v if isinstance(v, bool) else str(v).lower() in ("true", "yes", "1")
+    )
+    base = {"gateway_bind": bind, "gateway_port": 4100, "gateway_container_port": 4000}
+
+    def ports(flag):
+        return yaml.safe_load(
+            html.unescape(env.from_string(expr).render(**base, gateway_bind_loopback=flag))
+        )
+
+    off, on = ports(False), ports(True)
+    assert off == [f"{bind}:4100:4000"]
+    assert on == [f"{bind}:4100:4000", f"{loop}:4100:4000"]
