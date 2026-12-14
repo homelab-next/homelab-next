@@ -43,6 +43,8 @@
       key: Space                    # a KeyboardEvent.code that opens the window while the page has focus
       max_talk_s: 30                # a window closes by itself after this and says so
       idle_close_s: 900             # a connection idle this long is closed
+    pronunciation_file: /path/to/pronunciation.yml   # optional: a site list of respellings applied
+                                    # only to the text sent to the voice (see pronunciation.py)
     limits:                         # every key optional
       max_tool_calls: 4             # per turn
       max_rounds: 3                 # model rounds per turn
@@ -71,6 +73,12 @@ from homelabnext import tlp
 from homelabnext._http import is_loopback
 from homelabnext._secretfile import SecretFileError, read_secret_file
 from homelabnext._settingsdoc import read_settings_mapping
+from homelabnext.parley.pronunciation import (
+    IDENTITY,
+    Pronunciation,
+    PronunciationError,
+    load_pronunciation,
+)
 
 __all__ = [
     "Limits",
@@ -197,6 +205,8 @@ class Settings:
     talk: Talk = field(default_factory=Talk)
     notify: Notify | None = None
     limits: Limits = field(default_factory=Limits)
+    pronunciation_file: str | None = None
+    pronunciation: Pronunciation = IDENTITY  # the file's rules, checked when the settings load
 
 
 def _mapping(path: Any, doc: Any, what: str, allowed: set[str]) -> Mapping[str, Any]:
@@ -396,6 +406,7 @@ def load_settings(path: str | Path) -> Settings:
         "talk",
         "notify",
         "limits",
+        "pronunciation_file",
     }
     _mapping(path, doc, "the settings", known)
     for need in ("listen_host", "listen_port", "llm", "servers"):
@@ -419,6 +430,17 @@ def load_settings(path: str | Path) -> Settings:
     user = doc.get("user", "operator")
     if not (isinstance(user, str) and _WORD.fullmatch(user)):
         raise SettingsError(f"{path}: user is a plain name")
+    pron_file = doc.get("pronunciation_file")
+    pron = IDENTITY
+    if pron_file is not None:
+        if not (
+            isinstance(pron_file, str) and _SOCKET.fullmatch(pron_file) and ".." not in pron_file
+        ):
+            raise SettingsError(f"{path}: pronunciation_file is an absolute path")
+        try:
+            pron = load_pronunciation(pron_file)
+        except PronunciationError as exc:
+            raise SettingsError(f"{path}: {exc}") from None
     return Settings(
         listen_host=str(host),
         listen_port=port,
@@ -431,6 +453,8 @@ def load_settings(path: str | Path) -> Settings:
         talk=_talk(path, doc["talk"]) if "talk" in doc else Talk(),
         notify=_notify(path, doc["notify"]) if "notify" in doc else None,
         limits=_limits(path, doc["limits"]) if "limits" in doc else Limits(),
+        pronunciation_file=pron_file,
+        pronunciation=pron,
     )
 
 

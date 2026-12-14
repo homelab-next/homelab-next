@@ -249,9 +249,12 @@ def settings(
     )  # fmt: skip
 
 
-def writer(sink: list[str]) -> RecordWriter:
+def writer(sink: list[str], timing: list[str] | None = None) -> RecordWriter:
     n = iter(range(1, 10**6))
-    return RecordWriter(sink.append, now=lambda: NOW, token_hex=lambda k: f"{next(n):0{2 * k}x}")
+    return RecordWriter(
+        sink.append, now=lambda: NOW, token_hex=lambda k: f"{next(n):0{2 * k}x}",
+        timing_sink=(timing if timing is not None else []).append,
+    )  # fmt: skip
 
 
 def reduce_text(text: str) -> str:
@@ -489,7 +492,9 @@ class WsClient:
 class Rig:
     """A Parley over a scripted model and one fake read-only tool, for the speech and talk tests."""
 
-    def __init__(self, tmp: Path, script: list[Any], speaker: Any = None) -> None:
+    def __init__(
+        self, tmp: Path, script: list[Any], speaker: Any = None, timing: list[str] | None = None
+    ) -> None:
         from homelabnext.parley.service import build
 
         tools = {"orch_queue_now": READ_TOOL}
@@ -503,7 +508,7 @@ class Rig:
         self.settings = st
         self.records: list[str] = []
         self.parley = build(
-            st, resolver(**{"engine-a": self.model.url}), writer(self.records),
+            st, resolver(**{"engine-a": self.model.url}), writer(self.records, timing),
             reducers=reducers_for("orch_queue_now"), speaker=speaker,
         )  # fmt: skip
 

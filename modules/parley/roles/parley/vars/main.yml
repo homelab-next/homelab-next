@@ -2,6 +2,8 @@
 parley_cred_dir: "{{ parley_config_dir }}/credentials"
 parley_llm_key_file: "{{ parley_cred_dir }}/llm-key"
 parley_config_file: "{{ parley_config_dir }}/parley.yml"
+parley_pronunciation_file: "{{ parley_config_dir }}/pronunciation.yml"
+parley_say_pattern: '^[ -~]{1,80}\Z'
 parley_registry_file: "{{ parley_config_dir }}/services.yml"
 parley_nft_file: "{{ parley_config_dir }}/parley.nft"
 parley_command: "{{ parley_hnx_bin }} parley --config {{ parley_config_file }} --registry {{ parley_registry_file }}"
@@ -38,4 +40,5 @@ parley_settings: >-
      | combine({'tts': {'service': parley_tts_service, 'speed': parley_tts_speed | float, 'pause_ms': parley_tts_pause_ms | int, 'timeout_s': parley_tts_timeout_s | int}} if parley_tts_service != '' else {})
      | combine({'notify': parley_notify_settings} if parley_notify_socket != '' else {})
      | combine({'talk': parley_talk} if parley_talk | length > 0 else {})
-     | combine({'limits': parley_limits} if parley_limits | length > 0 else {}) }}
+     | combine({'limits': parley_limits} if parley_limits | length > 0 else {})
+     | combine({'pronunciation_file': parley_pronunciation_file} if parley_pronunciation | length > 0 else {}) }}

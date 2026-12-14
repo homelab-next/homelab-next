@@ -72,6 +72,13 @@ parley_broker_group: ""
 parley_talk: {}
 parley_limits: {}
 
+# A site pronunciation list, applied only to the text sent to the voice (the screen keeps what was written).
+# The mapping is written to pronunciation.yml in the config dir; {} writes no file and changes nothing.
+# Keys, all optional: letters, lead (a capital A-Z to its spoken name), spell (initialisms to spell), designators
+# ([{prefix: ZZ, digits: number|each}]), words ({token: respelling}, {spell:XY} allowed), replace
+# ([{kind: cve|ipv4, say: text}]); see the header of homelabnext/parley/pronunciation.py.
+parley_pronunciation: {}
+
 # the lab's registry file on the controller, copied to the guest: PARLEY resolves the model and the
 # voice by row name from it
 parley_registry: ""

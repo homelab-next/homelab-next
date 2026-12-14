@@ -1,0 +1,4 @@
+---
+group: Added
+---
+PARLEY can say words the way the site wants, and logs where each turn's time goes. A site pronunciation list (`parley_pronunciation`, written to `pronunciation.yml` and named by the new `pronunciation_file` setting) respells text only on its way to the voice: letters and spelled initialisms, designators (a prefix followed by digits), whole-token respellings and the built-in `cve` and `ipv4` kinds. The screen text is unchanged, the rules are literals (no site pattern), and a file of the wrong shape stops PARLEY from starting with a clear message; the role checks the same shape. Each turn also writes one JSON line (`record: turn_timing`) with `stt_ms`, `model_ms`, `tools_ms`, `tool_calls`, `first_audio_ms`, `synth_ms` and `total_ms`, and no text of the question or the answer.

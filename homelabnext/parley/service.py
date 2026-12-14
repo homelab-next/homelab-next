@@ -12,6 +12,7 @@ from homelabnext.parley.dispatch import Dispatcher
 from homelabnext.parley.gate import Gate, GatedSpeech, Speaker
 from homelabnext.parley.llm import ModelClient, resolve_model_url
 from homelabnext.parley.mcp_client import HttpMcpClient, McpClient
+from homelabnext.parley.pronunciation import RespellingSynthesizer
 from homelabnext.parley.record import RecordWriter
 from homelabnext.parley.reducers import REDUCERS, Reducer
 from homelabnext.parley.settings import Settings, read_api_key
@@ -77,10 +78,14 @@ def build_speech(
     sentence; no other voice exists) and the local speech-to-text engine, each ``None`` when its
     settings are absent. Nothing is loaded or called here."""
     tts, stt = settings.tts, settings.stt
-    synth = None
+    synth: Synthesizer | None = None
     if tts.service:
         name = tts.service
         synth = HttpSynthesizer(lambda: service_url(name, resolver), timeout_s=tts.timeout_s)
+        if (
+            not settings.pronunciation.empty
+        ):  # the site's respellings: the voice only, never the screen
+            synth = RespellingSynthesizer(synth, settings.pronunciation)
     return synth, FasterWhisperTranscriber(stt) if stt else None
 
 

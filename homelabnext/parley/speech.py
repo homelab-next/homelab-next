@@ -24,6 +24,7 @@ from collections import deque
 from collections.abc import Callable
 from typing import Protocol
 
+from homelabnext.parley import timing
 from homelabnext.parley.audio import MAX_WAV_BYTES, AudioError, duration_s, stretch_wav
 from homelabnext.parley.llm import ModelUnavailable, resolve_model_url
 from homelabnext.registry import Resolver
@@ -140,12 +141,16 @@ class PacedSpeaker:
         turn was cancelled meanwhile is dropped without a word."""
         with self._lock:
             epoch = self._epoch
+        timings = timing.current()
+        began = timings.clock() if timings else 0.0
         wav = self._synth.synthesize(sentence)
         if self._speed != 1.0:
             try:
                 wav = stretch_wav(wav, self._speed)
             except AudioError:
                 raise SpeechUnavailable("the speech service's audio is not usable") from None
+        if timings:
+            timings.add_synth(timings.clock() - began)
         with self._lock:
             if epoch != self._epoch:
                 return
