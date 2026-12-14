@@ -197,3 +197,14 @@ def test_a_capability_the_docs_name_is_one_the_example_lab_provides():
     assert "llm-gateway" in provided
     assert "llm-gateway" in services["orchestrator"]["upstreams"]
     assert "inference" not in services["orchestrator"]["upstreams"]
+
+
+@pytest.mark.static
+def test_the_module_index_lists_every_module():
+    index = (ROOT / "modules" / "README.md").read_text()
+    names = sorted(p.parent.name for p in (ROOT / "modules").glob("*/module.yml"))
+    assert len(names) > 10
+    missing = [n for n in names if f"]({n}/README.md)" not in index]
+    assert missing == [], f"modules/README.md does not list {missing}"
+    for n in names:
+        assert (ROOT / "modules" / n / "README.md").is_file(), f"modules/{n} has no README.md"
