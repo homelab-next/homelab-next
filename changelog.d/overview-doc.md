@@ -1,4 +1,4 @@
 ---
 group: Added
 ---
-docs: `OVERVIEW.md`, a plain-language page on what homelab-next is, its design choices, the AI-first agent model and the scope of capabilities; linked from the README.
+docs: `OVERVIEW.md`, a plain-language page on what homelab-next lets one person do (a whole CTI company's capability, replaceable components, proof before live, people in charge), how that is possible and where it stands; linked from the README.
