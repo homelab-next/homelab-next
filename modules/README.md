@@ -1,0 +1,102 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Modules
+
+Each directory here is one module: a `module.yml` manifest, Ansible roles and playbooks, and a
+`README.md` that is that module's operator documentation. A provider module fills one capability
+slot with one product; a feature module adds behaviour on top of the slots. How the manifest is
+shaped and what `hnx modules check` verifies is in [docs/modules.md](../docs/modules.md); the slot
+registry is [docs/modules/slots.md](../docs/modules/slots.md).
+
+`tools/tests/test_doc_facts.py` fails if a module directory is missing from this list.
+
+## Data, storage and query
+
+| Module | What it does |
+|---|---|
+| [garage](garage/README.md) | object store (S3 API), single node |
+| [iceberg-rest](iceberg-rest/README.md) | lake catalog: Apache Iceberg REST server |
+| [lakekeeper](lakekeeper/README.md) | lake catalog: Lakekeeper over PostgreSQL |
+| [trino](trino/README.md) | lake query engine, single node |
+| [lake-writer](lake-writer/README.md) | commits staged OCSF batches to the lake tables |
+| [lake-mcp](lake-mcp/README.md) | read-only MCP server over the lake query slot |
+| [synapse-cortex](synapse-cortex/README.md) | graph store |
+| [nifi](nifi/README.md) | dataflow engine |
+| [context](context/README.md) | hybrid search index over the site's git sources, for agents |
+
+## Detection, SIEM and sensors
+
+| Module | What it does |
+|---|---|
+| [wazuh](wazuh/README.md) | SIEM source and hot index (manager, indexer, dashboard) |
+| [vector](vector/README.md) | log pipeline aggregator and enrichment sidecar |
+| [suricata](suricata/README.md) | network sensor (IDS) on a capture host |
+| [zeek](zeek/README.md) | network sensor (traffic logs), one container per capture interface |
+| [alert-intake](alert-intake/README.md) | turns SIEM alerts into deduplicated alert records |
+| [source-census](source-census/README.md) | flags log sources that went silent |
+| [honeypot](honeypot/README.md) | ingests honeypot events and writes a daily intel report |
+| [velociraptor](velociraptor/README.md) | endpoint forensics |
+| [dfir-iris](dfir-iris/README.md) | case management |
+| [stackstorm](stackstorm/README.md) | automation and response engine |
+
+## Threat intelligence and analysis
+
+| Module | What it does |
+|---|---|
+| [misp](misp/README.md) | threat-intelligence platform |
+| [intelowl](intelowl/README.md) | observable enrichment |
+| [intel-ingest](intel-ingest/README.md) | daily job writing threat-intel indicators as graph nodes |
+| [cti-pipeline](cti-pipeline/README.md) | site-built threat-intelligence app run as orchestrated jobs |
+| [assemblyline](assemblyline/README.md) | file analysis pipeline for self-audit |
+| [cape](cape/README.md) | dynamic-analysis sandbox for that pipeline |
+| [ghidra](ghidra/README.md) | static-analysis stage for that pipeline |
+| [freshrss](freshrss/README.md) | feed reader |
+| [research](research/README.md) | local deep-research assistant |
+| [searxng](searxng/README.md) | metasearch service |
+
+## Self-assessment and validation (lab-internal)
+
+| Module | What it does |
+|---|---|
+| [caldera](caldera/README.md) | adversary-emulation server |
+| [stratus](stratus/README.md) | cloud attack-technique validation |
+| [raptor](raptor/README.md) | self-assessment framework |
+| [prowler](prowler/README.md) | weekly read-only cloud-posture audit |
+| [vulnerability-scanner](vulnerability-scanner/README.md) | exposure management (Greenbone) |
+
+## Models and agents
+
+| Module | What it does |
+|---|---|
+| [gateway](gateway/README.md) | the project's own LLM gateway (inference slot) |
+| [llamacpp](llamacpp/README.md) | inference with llama.cpp's server |
+| [strata](strata/README.md) | inference for one mixture-of-experts model |
+| [openwebui](openwebui/README.md) | chat interface |
+| [orchestration](orchestration/README.md) | the orchestration controller |
+| [orchestration-mcp](orchestration-mcp/README.md) | read-only MCP server over the controller's queue |
+| [agent-runtime-hermes](agent-runtime-hermes/README.md) | agent runtime provider (Hermes Agent, pinned) |
+| [parley](parley/README.md) | push-to-talk voice page |
+| [tts](tts/README.md) | text-to-speech service |
+
+## Platform, edge and operations
+
+| Module | What it does |
+|---|---|
+| [caddy](caddy/README.md) | the edge: reverse proxy for one deployment |
+| [keycloak](keycloak/README.md) | identity provider |
+| [technitium](technitium/README.md) | DNS server |
+| [tunnel](tunnel/README.md) | remote tunnel connector |
+| [prometheus](prometheus/README.md) | metrics, alert rules and routes |
+| [ntfy](ntfy/README.md) | notifications |
+| [lab-checks](lab-checks/README.md) | runs the invariants register hourly and pages on red |
+| [ci-runner](ci-runner/README.md) | CI job slots, each job in a fresh VM |
+| [gitea](gitea/README.md) | git forge with container registry |
+| [openproject](openproject/README.md) | project management |
+| [publishing](publishing/README.md) | gate and publish module output to static hosting |
+
+## Home services
+
+| Module | What it does |
+|---|---|
+| [documents](documents/README.md) | document management (Paperless-ngx) |
+| [media](media/README.md) | media server |
+| [media-automation](media-automation/README.md) | media library automation |
