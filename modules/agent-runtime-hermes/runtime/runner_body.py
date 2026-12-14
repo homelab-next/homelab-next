@@ -303,13 +303,13 @@ def backend_absent(events: list[dict[str, Any]]) -> bool:
 
 
 def stalled(error: dict[str, Any], stall_s: int) -> bool:
-    """A failed model call that got no HTTP answer and was cut by the runtime's no-chunk timer: the
-    runtime classed it a timeout, or it ran the whole stall window (an instant refusal never does)."""
+    """A failed model call that got no HTTP answer and ran the whole stall window: the runtime's
+    no-chunk timer cut it. The runtime's own reason is no evidence (it words a refused connection
+    ``timeout`` too); the time the call ran is, because a refusal or a reset ends at once."""
     if error.get("status") is not None:
         return False
     took = error.get("duration_s")
-    ran_window = isinstance(took, (int, float)) and took >= stall_s - 1
-    return error.get("reason") == "timeout" or ran_window
+    return isinstance(took, (int, float)) and not isinstance(took, bool) and took >= stall_s - 1
 
 
 def conclude(

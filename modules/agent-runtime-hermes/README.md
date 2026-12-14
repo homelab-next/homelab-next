@@ -213,9 +213,9 @@ stream watchdog cuts a call only when no chunk arrives for `--stall-seconds` (de
 job's own limits. The runtime has one window, so it covers the wait for the first chunk (prompt
 processing of a large context) and the gaps between chunks alike; it is configuration
 (`providers.custom.stale_timeout_seconds`), not a patch. A call cut that way, with no HTTP answer, ends
-the run with the `end` record's class `Stalled` (the plugin notes how long the failed call ran; the
-runtime's own `timeout` reason or a call that ran the whole window is a stall, an instant refusal is
-not), which the controller records as the failure class `stall` and publishes as the reason of
+the run with the `end` record's class `Stalled` (the plugin notes how long the failed call ran; a
+call that ran the whole window is a stall, an instant refusal is not, whatever reason the runtime
+words it with), which the controller records as the failure class `stall` and publishes as the reason of
 `homelabnext.agent.job.failed`. A non-streamed call could only be guarded by a wall clock, which
 cancelled long reasoner turns (49 runs, 2026-12-13).
 

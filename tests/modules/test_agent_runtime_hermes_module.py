@@ -258,6 +258,13 @@ def _err(status):
             {"class": "Stalled"},
             1,
         ),
+        (  # the runtime words a refused connection "timeout" too: only the time the call ran counts
+            2,
+            [{**_err(None), "reason": "timeout", "duration_s": 0.1}, _turn("error", False)],
+            False,
+            None,
+            69,
+        ),
         (  # a refusal at once is no stall: the backend is the fault
             2,
             [{**_err(None), "reason": "unknown", "duration_s": 0.2}, _turn("error", False)],
