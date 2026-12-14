@@ -27,6 +27,9 @@ llamacpp_container_port: 8080
 llamacpp_unit_name: hnx-llamacpp.service
 # canonical absolute paths: no //, no . or .. component, no trailing /
 llamacpp_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+# a start-log pattern: one line of printable ASCII, no quote or backslash-newline trick can matter (it
+# lives in a JSON file, never on a command line), at most 300 characters
+llamacpp_log_pattern: '^[ -~]{1,300}\Z'
 llamacpp_digest_pattern: '^sha256:[0-9a-f]{64}\Z'
 llamacpp_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z'
 llamacpp_model_dir: "{{ llamacpp_store_root }}/gguf/{{ llamacpp_model_repo }}"

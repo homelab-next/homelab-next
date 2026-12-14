@@ -88,6 +88,19 @@ llamacpp_power_cap_max_watts: 200
 llamacpp_power_cap_attrs: [power1_cap]
 llamacpp_precheck_bin: /usr/local/libexec/homelabnext/hnx-llamacpp-precheck
 llamacpp_unit_dir: /etc/systemd/system
+# The start-log check (optional; empty: no ExecStartPost and no behaviour change). Each entry is
+# {line, every_match, timeout_s}: `line` is a regular expression selecting the server's own log lines of
+# interest, `every_match` another that EVERY selected line must also match, and `timeout_s` how long the
+# first selected line may take to appear. The unit's ExecStartPost reads only this start's journal
+# (_SYSTEMD_INVOCATION_ID) and fails the start when a line is missing, does not match, or the server
+# exits first. Example (a model server that must load its weights in one piece; synthetic):
+#   - {line: 'splits = [0-9]+', every_match: 'splits = 1\b', timeout_s: 600}
+llamacpp_startup_log_checks: []
+# the line that ends the wait early once every check has seen its line (the server is listening)
+llamacpp_startup_log_until: server is listening
+llamacpp_startcheck_bin: /usr/local/libexec/homelabnext/hnx-llamacpp-startcheck
+llamacpp_startcheck_config: /etc/homelabnext/llamacpp-startcheck.json
+llamacpp_journalctl_cli: journalctl
 llamacpp_systemctl_cli: systemctl
 # the unit's start timeout: it reads every byte of the weights (minutes per hundred GB) first
 llamacpp_start_timeout_s: 1800
