@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory.
+gpu_watchdog_script: "{{ gpu_watchdog_libexec_dir }}/hnx-gpu-watchdog"
+gpu_watchdog_config: "{{ gpu_watchdog_conf_dir }}/gpu-watchdog.json"
+gpu_watchdog_notify_auth_file: "{{ gpu_watchdog_conf_dir }}/gpu-watchdog-notify.auth"
+gpu_watchdog_fault_actions: [escalate, reboot]
+gpu_watchdog_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+gpu_watchdog_cli_pattern: '^[A-Za-z0-9_./-]+\Z'
+gpu_watchdog_unit_pattern: '^[A-Za-z0-9_.@-]{1,200}\.service\Z'
+gpu_watchdog_calendar_pattern: '^[0-9*][0-9*:/, -]*( UTC)?\Z'
+gpu_watchdog_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

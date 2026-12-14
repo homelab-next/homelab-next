@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the GPU watchdog, its configuration and its one-minute timer.
+    options: &id001
+      gpu_watchdog_expected_cards:
+        type: list
+        description: 'Cards the host should see: a list of {serial, bus}. Empty: nothing to miss.'
+        default: []
+        elements: dict
+      gpu_watchdog_units:
+        type: list
+        description: 'Units to keep healthy: a list of {unit, health} (a .service name and an http(s) health address).'
+        default: []
+        elements: dict
+      gpu_watchdog_prereq_units:
+        type: list
+        description: 'A list of {unit, before}: a unit that must be active before the unit it guards.'
+        default: []
+        elements: dict
+      gpu_watchdog_gpu_fault_action:
+        type: str
+        description: reboot (reboot the host, within the budget) or escalate (page and wait for someone who can power-cycle it).
+        default: reboot
+      gpu_watchdog_reboot_xids:
+        type: list
+        description: Xid numbers that count as a GPU fault.
+        default: [79, 154]
+        elements: int
+      gpu_watchdog_watch_xids:
+        type: list
+        description: Xid numbers that are paged.
+        default: [48, 62, 79, 119, 154]
+        elements: int
+      gpu_watchdog_grace_seconds:
+        type: int
+        description: Seconds a unit may take to load before an unhealthy answer counts.
+        default: 1200
+      gpu_watchdog_boot_settle_seconds:
+        type: int
+        description: Seconds after boot during which the watchdog only observes.
+        default: 600
+      gpu_watchdog_max_reboots:
+        type: int
+        description: Host reboots allowed per reboot window.
+        default: 2
+      gpu_watchdog_reboot_window_seconds:
+        type: int
+        description: The reboot window, in seconds.
+        default: 21600
+      gpu_watchdog_max_restarts:
+        type: int
+        description: Restarts allowed per unit per restart window.
+        default: 3
+      gpu_watchdog_restart_window_seconds:
+        type: int
+        description: The restart window, in seconds.
+        default: 3600
+      gpu_watchdog_remind_seconds:
+        type: int
+        description: A standing escalation is paged again at most this often (seconds).
+        default: 3600
+      gpu_watchdog_stopped_reminder_seconds:
+        type: int
+        description: Seconds a unit stopped on request stays stopped before its one reminder page.
+        default: 3600
+      gpu_watchdog_require_start_post:
+        type: str
+        description: 'Text every configured unit ExecStartPost must contain (reported as a metric); empty: not asked.'
+        default: ''
+      gpu_watchdog_dry_run:
+        type: bool
+        description: Decide and log, never restart, start, reboot or page; keeps its own state and metrics.
+        default: false
+      gpu_watchdog_notify_url:
+        type: str
+        required: true
+        description: 'The notify server url (required): pages are POSTed to <url>/<topic>.'
+      gpu_watchdog_notify_topics:
+        type: list
+        description: Notify topics every page goes to.
+        default: [gpu-critical]
+        elements: str
+      gpu_watchdog_notify_priority:
+        type: int
+        description: Priority (1 to 5) of a page.
+        default: 5
+      gpu_watchdog_notify_fallback_addr:
+        type: str
+        description: IP[:port] of the notify server, tried with the url Host header when the name fails.
+        default: ''
+      gpu_watchdog_notify_auth_ref:
+        type: str
+        description: Empty (open topic) or secret:<name> of a publish token, written owner-only.
+        default: ''
+      gpu_watchdog_notify_allow_plain_http:
+        type: bool
+        description: Allow a token over http or to the fallback address (LAN only).
+        default: false
+      gpu_watchdog_notify_test_on_change:
+        type: bool
+        description: Send one labelled TEST message when the configuration changed.
+        default: true
+      gpu_watchdog_pause_file:
+        type: str
+        description: While this file exists nothing is repaired.
+        default: /etc/homelabnext/gpu-watchdog.pause
+      gpu_watchdog_unit:
+        type: str
+        description: Name of the service and timer (a shadow run beside another install picks its own).
+        default: hnx-gpu-watchdog
+      gpu_watchdog_interval:
+        type: str
+        description: The timer calendar (systemd OnCalendar, UTC).
+        default: '*-*-* *:*:00 UTC'
+      gpu_watchdog_textfile_dir:
+        type: str
+        description: The metrics-agent textfile directory.
+        default: /var/lib/homelabnext-textfile
+      gpu_watchdog_state_dir:
+        type: str
+        description: Directory of the watchdog state file.
+        default: /var/lib/homelabnext/gpu-watchdog
+      gpu_watchdog_conf_dir:
+        type: str
+        description: Directory of the configuration and token files (shared; its mode is never set).
+        default: /etc/homelabnext
+      gpu_watchdog_libexec_dir:
+        type: str
+        description: Directory the script is installed to.
+        default: /usr/local/libexec/homelabnext
+      gpu_watchdog_systemd_dir:
+        type: str
+        description: Directory the units are written to.
+        default: /etc/systemd/system
+      gpu_watchdog_systemctl_cli:
+        type: str
+        description: The systemctl command.
+        default: systemctl
+      gpu_watchdog_nvidia_smi_cli:
+        type: str
+        description: The GPU tool command.
+        default: nvidia-smi
+      gpu_watchdog_journalctl_cli:
+        type: str
+        description: The journalctl command.
+        default: journalctl
+      gpu_watchdog_health_max_age_seconds:
+        type: int
+        description: 'Health: the state file must be younger than this.'
+        default: 180
+      gpu_watchdog_last_run_dir:
+        type: str
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      gpu_watchdog_last_run_group:
+        type: str
+        description: The group that may read the last-run records (role last_run).
+        default: root
+  config:
+    short_description: Write the watchdog, its configuration and its units, and prove the host can page (no readiness check).
+    options: *id001
+  health:
+    short_description: Fail unless a tick ran in the last few minutes and no page has failed unrecovered.
+    options: *id001
+  readiness:
+    short_description: Refuse a host that lacks a command the watchdog needs.
+    options: *id001
+  backup:
+    short_description: Nothing to back up (the watchdog keeps only its state).
+    options: *id001
+  restore:
+    short_description: Nothing to restore.
+    options: *id001
+  upgrade:
+    short_description: Nothing pinned.
+    options: *id001
+  export:
+    short_description: Nothing to export.
+    options: *id001

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Control gpu-watchdog: the watchdog script, its configuration and a one-minute timer.
+- name: Refuse a host that is not Debian-family
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: "gpu_watchdog supports Debian-family hosts only (got {{ ansible_facts['os_family'] }})"
+
+- name: Validate the settings
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Check the commands the watchdog needs are on this host
+  ansible.builtin.include_tasks: readiness.yml
+
+- name: Write the watchdog, its configuration and its timer
+  ansible.builtin.include_tasks: config.yml

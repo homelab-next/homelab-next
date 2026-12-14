@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role gpu_watchdog, control gpu-watchdog); local changes are overwritten.
+[Unit]
+Description=homelabnext GPU watchdog every minute (control gpu-watchdog)
+
+[Timer]
+OnCalendar={{ gpu_watchdog_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

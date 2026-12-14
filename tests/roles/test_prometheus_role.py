@@ -1539,6 +1539,38 @@ tests:
       - eval_time: 5m
         alertname: LlmDecodeCollapsed
         exp_alerts: []
+  - name: a GPU watchdog that cannot page for 15 minutes fires and clears; a short outage and a healthy one do not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_gpu_watchdog_can_page{instance="a"}', values: '1x5 0x20 1x20'}
+      - {series: 'hnx_gpu_watchdog_can_page{instance="b"}', values: '1x45'}
+      - {series: 'hnx_gpu_watchdog_can_page{instance="c"}', values: '0x10 1x35'}
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GpuWatchdogCannotPage
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: GpuWatchdogCannotPage
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations: {summary: "a the GPU watchdog cannot page (the notify server is unreachable, its token is missing or a page failed and none has got through): a GPU fault here would go unannounced; run its --check-notify and read the problems it names"}
+      - eval_time: 40m
+        alertname: GpuWatchdogCannotPage
+        exp_alerts: []
+  - name: a GPU watchdog whose last tick is over 10 minutes old fires; a ticking one does not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_gpu_watchdog_last_tick_timestamp_seconds{instance="a"}', values: '0+60x45'}
+      - {series: 'hnx_gpu_watchdog_last_tick_timestamp_seconds{instance="b"}', values: '0+60x4 240x41'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GpuWatchdogStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: GpuWatchdogStale
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: b}
+            exp_annotations: {summary: "b the GPU watchdog has not run for over 10 minutes (its timer, journalctl -u on its service): nothing is repairing this host's GPUs or inference units"}
 """
 
 ON_TESTS = """\
