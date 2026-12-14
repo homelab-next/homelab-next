@@ -101,13 +101,20 @@ def _abort(conn: http.client.HTTPConnection) -> None:
 
 def resolve_model_url(service: str, resolver: Resolver) -> str:
     """The base URL of the registry row ``service`` (a row of the inference capability): the
-    address comes from the registry or its override variable, never from PARLEY's settings."""
+    address comes from the registry or its override variable, never from PARLEY's settings.
+
+    A primary row answers by its capability, not by its row name (ADR-0039 decision 2), so a
+    primary is resolved by :meth:`Resolver.resolve` of its capability; an ``eval`` or
+    ``retiring`` row (PARLEY's own voice, for one) by its name."""
     try:
-        endpoint = (
-            resolver.resolve_row(service)
-            if resolver.registry is not None
-            else resolver.resolve(service)
-        )
+        registry = resolver.registry
+        primary = registry.row(service, "primary") if registry is not None else None
+        if primary is not None:
+            endpoint = resolver.resolve(primary.capability)
+        elif registry is not None:
+            endpoint = resolver.resolve_row(service)
+        else:
+            endpoint = resolver.resolve(service)
     except ResolutionError:
         raise ModelUnavailable("the model service does not resolve") from None
     return endpoint.url
