@@ -20,6 +20,7 @@ services:
     tls: none
     auth: idp
     public_hostname: parley.example.internal
-    roles: {user: [lab-users]}
+    # admins only: PARLEY reads case notes, alerts and indicators aloud (TLP red), so it is not a household service
+    roles: {user: [lab-admins]}
     tags: [ai, voice]
     description: PARLEY, the read-only push-to-talk voice agent behind the edge's sign-in; model through the gateway, voice from its own tts service, tools read-only on loopback. Keeps nothing of a conversation.
