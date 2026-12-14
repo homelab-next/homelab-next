@@ -20,6 +20,7 @@
 #     - timer:honeypot/lake
 #     - timer:honeypot/report
 #     - timer:intel_ingest/intel-ingest
+#     - timer:kernel_module_options/hnx-module-options-check
 #     - timer:lab_checks/lab-checks
 #     - timer:lake_writer/lake-writer
 #     - timer:lake_writer/lake-writer-health
@@ -32,6 +33,7 @@
 #     - timer:ntfy/deadman
 #     - timer:nut_ups/hnx-nut-ups-check
 #     - timer:openbao/acme-renew
+#     - timer:pci_reset_method/hnx-pci-reset-check
 #     - timer:prometheus/alerts
 #     - timer:prowler/scan
 #     - timer:restore_drill/drill

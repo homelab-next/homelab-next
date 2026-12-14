@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Ready means: the settings hold and the kernel's PCI device directory exists. Nothing is read from a device.
+- block:
+    - name: Validate the settings
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for the PCI device directory
+      ansible.builtin.stat:
+        path: "{{ pci_reset_method_sysfs_dir }}"
+        follow: true
+        get_checksum: false
+      register: pci_reset_method_sysfs
+      check_mode: false
+    - name: Refuse a host without one
+      ansible.builtin.assert:
+        that: pci_reset_method_sysfs.stat.exists and pci_reset_method_sysfs.stat.isdir
+        fail_msg: "pci_reset_method: {{ pci_reset_method_sysfs_dir }} is not a directory on this host (no PCI bus to set a reset method on)"
+  tags: [readiness]

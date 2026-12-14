@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory.
+kernel_module_options_unit: hnx-module-options-check
+kernel_module_options_script: "{{ kernel_module_options_libexec_dir }}/hnx-module-options-check"
+kernel_module_options_config: "{{ kernel_module_options_conf_dir }}/module-options.json"
+kernel_module_options_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+kernel_module_options_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+kernel_module_options_cli_pattern: '^[A-Za-z0-9_./-]+\Z'
+kernel_module_options_calendar_pattern: '^[0-9*][0-9*:/, -]*( UTC)?\Z'
+kernel_module_options_name_pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z'
+kernel_module_options_key_pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z'
+kernel_module_options_value_pattern: '^[A-Za-z0-9_.,;:=/+@-]{1,256}\Z'
+# The ONE line shape the role writes: `options <module> <k=v>...`. A value is bare, or in double quotes
+# (modprobe's own rule for a value with a space). Nothing else - no blacklist, install, remove, softdep,
+# alias, comment or blank line - ever reaches /etc/modprobe.d through this role.
+kernel_module_options_line_pattern: '^options [A-Za-z0-9_-]+( [A-Za-z0-9_]+=([A-Za-z0-9_.,;:=/+@-]*|"[A-Za-z0-9_.,;:=/+@ -]*"))+\Z'

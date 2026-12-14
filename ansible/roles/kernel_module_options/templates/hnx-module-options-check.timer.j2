@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role kernel_module_options, control driver-options); local changes are overwritten.
+[Unit]
+Description=homelabnext kernel module options check (control driver-options)
+
+[Timer]
+OnCalendar={{ kernel_module_options_interval }}
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,6 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role pci_reset_method, control pci-reset-method); local changes are overwritten.
+# Matches the device by vendor and device id, never by its PCI address: the rule follows the card to any slot.
+{% for d in pci_reset_method_devices %}
+SUBSYSTEM=="pci", ACTION=="add|change", ATTR{vendor}=="{{ d.vendor | lower }}", ATTR{device}=="{{ d.device | lower }}", ATTR{reset_method}="{{ d.method }}"
+{% endfor %}

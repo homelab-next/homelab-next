@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to backup
+  ansible.builtin.debug:
+    msg: kernel_module_options keeps no data; the option files are rendered by main
+  tags: [backup]

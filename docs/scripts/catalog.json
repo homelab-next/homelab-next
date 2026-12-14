@@ -1729,6 +1729,7 @@
         "timer:honeypot/lake",
         "timer:honeypot/report",
         "timer:intel_ingest/intel-ingest",
+        "timer:kernel_module_options/hnx-module-options-check",
         "timer:lab_checks/lab-checks",
         "timer:lake_writer/lake-writer",
         "timer:lake_writer/lake-writer-health",
@@ -1741,6 +1742,7 @@
         "timer:ntfy/deadman",
         "timer:nut_ups/hnx-nut-ups-check",
         "timer:openbao/acme-renew",
+        "timer:pci_reset_method/hnx-pci-reset-check",
         "timer:prometheus/alerts",
         "timer:prowler/scan",
         "timer:restore_drill/drill",
@@ -2063,6 +2065,27 @@
     },
     {
       "exit": {
+        "0": "the check ran (the metrics say what it found); with --check, every file is in place and every running value matches",
+        "1": "with --check, a file is missing or differs, or a running value does not match",
+        "2": "the configuration could not be read"
+      },
+      "id": "module-options-check",
+      "inputs": "the role's JSON configuration, the option files, and the running module's params file (a /proc/driver or /sys/module file)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-module-options-check",
+      "kind": "job",
+      "language": "python",
+      "outputs": "a report on stdout, and a node-exporter textfile (hnx_module_option_in_place, hnx_module_option_running_match)",
+      "owner": "platform",
+      "path": "ansible/roles/kernel_module_options/files/hnx-module-options-check.py",
+      "purpose": "Check that each kernel module option file is in place with exactly the checked lines, and that the running module holds the values it is expected to (reporting \"reload owed\" when a file is right and the running module is not), reading files only; it never loads or unloads a module.",
+      "status": "active",
+      "trigger": [
+        "timer:kernel_module_options/hnx-module-options-check",
+        "role:kernel_module_options"
+      ]
+    },
+    {
+      "exit": {
         "0": "checked (and alerted, if the set changed)",
         "1": "needrestart failed; the state file is not rewritten (or, with --test, the channel did not deliver)",
         "2": "the alert could not be sent; it stays owed to the next run"
@@ -2304,6 +2327,27 @@
       "status": "active",
       "trigger": [
         "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the check ran (the metrics say what it found); with --check, every class is present and every device reports the configured method",
+        "1": "with --check, a class has no device on the host, or a device reports another method",
+        "2": "the configuration could not be read"
+      },
+      "id": "pci-reset-check",
+      "inputs": "the role's JSON configuration and the cached vendor, device and reset_method files under /sys/bus/pci/devices/*/",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-pci-reset-check",
+      "kind": "job",
+      "language": "python",
+      "outputs": "a report on stdout, and a node-exporter textfile (hnx_pci_reset_method_ok, hnx_pci_reset_method_devices)",
+      "owner": "platform",
+      "path": "ansible/roles/pci_reset_method/files/hnx-pci-reset-check.py",
+      "purpose": "Check that every PCI device of the configured vendor and device ids reports the configured reset method, and that each configured class has a device on the host, reading only the cached sysfs files vendor, device and reset_method.",
+      "status": "active",
+      "trigger": [
+        "timer:pci_reset_method/hnx-pci-reset-check",
+        "role:pci_reset_method"
       ]
     },
     {

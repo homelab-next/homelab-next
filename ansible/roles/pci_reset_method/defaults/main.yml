@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# PCI reset method (control pci-reset-method, applied per host): a udev rule that sets a device's
+# `reset_method` by what the device IS (vendor and device id), never by where it sits (a PCI address
+# changes when a card moves slot, and a rule keyed to an address then protects nothing).
+#   * writes /etc/udev/rules.d/90-hnx-pci-reset-method.rules and runs `udevadm control --reload`
+#     when it changed; it NEVER triggers udev (a trigger would reset a live card);
+#   * the check reads only the cached sysfs files vendor, device and reset_method under
+#     /sys/bus/pci/devices/*/ - never the `config` file and never lspci: reading the config space of
+#     some GPUs has crashed hosts. A configured class with no device on the host is red.
+# pci_reset_method_devices (required): [{vendor, device, method}], ids as sysfs prints them (0x1234).
+pci_reset_method_sysfs_dir: /sys/bus/pci/devices
+pci_reset_method_rules_dir: /etc/udev/rules.d
+pci_reset_method_udevadm_cli: udevadm
+pci_reset_method_textfile_dir: /var/lib/homelabnext-textfile
+# the check's timer (every five minutes); it reads three cached sysfs files per device
+pci_reset_method_interval: "*-*-* *:0/5:00 UTC"
+pci_reset_method_conf_dir: /etc/homelabnext
+pci_reset_method_libexec_dir: /usr/local/libexec/homelabnext
+pci_reset_method_systemd_dir: /etc/systemd/system
+pci_reset_method_systemctl_cli: systemctl
+pci_reset_method_last_run_dir: /var/lib/homelabnext/last-run
+pci_reset_method_last_run_group: root
