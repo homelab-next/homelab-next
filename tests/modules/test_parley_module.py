@@ -229,7 +229,7 @@ def test_the_health_probe_runs_from_an_admitted_client_never_the_guest_itself():
     ]
     assert len(probes) == 1
     probe = probes[0]
-    assert probe["delegate_to"] == "{{ parley_health_from }}"
+    assert probe["delegate_to"] == "{{ parley_health_from or inventory_hostname }}"
     assert probe["when"] == "parley_health_from != ''" and probe["become"] is False
     listen = next(t for t in tasks if t.get("name") == "The page listens on the declared address")
     assert listen["ansible.builtin.command"]["argv"][0] == "ss"

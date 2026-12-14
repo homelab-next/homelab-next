@@ -59,7 +59,7 @@
           ansible.builtin.uri:
             url: "http://{{ parley_listen_host }}:{{ parley_listen_port }}/health"
             status_code: 200
-          delegate_to: "{{ parley_health_from }}"
+          delegate_to: "{{ parley_health_from or inventory_hostname }}"  # resolved before `when`: never empty
           become: false
           check_mode: false
           when: parley_health_from != ''
