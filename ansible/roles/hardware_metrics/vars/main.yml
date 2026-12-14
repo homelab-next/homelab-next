@@ -2,6 +2,7 @@
 # Fixed, not settings: role vars outrank inventory.
 hardware_metrics_known_collectors: [zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge]
 hardware_metrics_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+hardware_metrics_pci_id_pattern: '^0x[0-9a-fA-F]{4}:0x[0-9a-fA-F]{4}\Z'
 hardware_metrics_cli_pattern: '^[A-Za-z0-9_./-]+\Z'
 hardware_metrics_node_pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,62}\Z'
 hardware_metrics_calendar_pattern: '^[0-9*][0-9*:/, -]*( UTC)?\Z'

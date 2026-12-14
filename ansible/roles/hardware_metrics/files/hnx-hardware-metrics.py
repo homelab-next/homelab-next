@@ -478,14 +478,21 @@ def parse_compute_apps(text):
 
 def pci_gpus(cfg, vendor):
     """Display-class PCI functions of a vendor, whatever driver holds them (or none): what the
-    host was given, to compare with what the driver can still reach."""
-    n = 0
+    host was given, to compare with what the driver can still reach. -> (counted, ignored): a
+    function whose vendor:device is in gpu_ignore_pci_ids (a display adapter the compute driver
+    never lists, e.g. a legacy console card) is not counted but is reported as ignored."""
+    ignore = {i.lower() for i in cfg.get("gpu_ignore_pci_ids", [])}
+    n = skipped = 0
     for d in glob.glob(os.path.join(cfg.get("pci_dir", "/sys/bus/pci/devices"), "*")):
         if read_or(os.path.join(d, "vendor")) == vendor and (
             read_or(os.path.join(d, "class")) or ""
         ).startswith("0x03"):
-            n += 1
-    return n
+            device = (read_or(os.path.join(d, "device")) or "").lower()
+            if f"{vendor}:{device}".lower() in ignore:
+                skipped += 1
+            else:
+                n += 1
+    return n, skipped
 
 
 def kernel_errors(cfg, driver):
@@ -510,11 +517,18 @@ def gpu_common(cfg, o, driver, listed, lost, pci_vendor):
     lb = {"driver": driver}
     o.add("hw_gpu_count", listed, lb, "GPUs the driver can reach")
     o.add("hw_gpu_lost", lost, lb, "GPUs the driver reports it cannot reach")
+    pci_n, pci_skipped = pci_gpus(cfg, pci_vendor)
     o.add(
         "hw_gpu_pci_devices",
-        pci_gpus(cfg, pci_vendor),
+        pci_n,
         lb,
-        "display-class PCI functions of the GPU vendor on this host",
+        "display-class PCI functions of the GPU vendor on this host (less the ignored ids)",
+    )
+    o.add(
+        "hw_gpu_pci_ignored",
+        pci_skipped,
+        lb,
+        "display-class PCI functions left out of hw_gpu_pci_devices (gpu_ignore_pci_ids)",
     )
     try:
         o.add(
@@ -649,7 +663,7 @@ def collect_xe(cfg, o):
             "processes holding at least 64 MiB of the GPU's memory",
         )
         o.add("hw_gpu_process_memory_bytes", b, lb, "GPU memory held by processes")
-    lost = max(0, pci_gpus(cfg, "0x8086") - found)
+    lost = max(0, pci_gpus(cfg, "0x8086")[0] - found)
     if not found and not lost:
         raise RuntimeError("no xe GPU found")
     gpu_common(cfg, o, "xe", found, lost, "0x8086")
