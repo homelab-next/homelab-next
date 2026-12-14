@@ -556,7 +556,7 @@ timer that the rule replaces only after the rule has run in shadow beside it and
 ## Secrets
 
 The pack's actions talk only to the broker's Unix socket. The broker takes the caller from the
-peer's credentials (the manifest maps the StackStorm runner's user to the binding's `actor`), so the
+peer's credentials (the manifest maps the StackStorm runner's user, or for a remote guest the login's user on the broker host, to the binding's `actor`), so the
 pack needs no token. A `config` entry is a literal (`{value: ...}`) or a datastore key
 (`{st2kv: name}`). A datastore key is rendered as `{{ st2kv.system.<name> }}` and marked
 `secret: true` in `config.schema.yaml`: StackStorm decrypts a value so marked itself and refuses the
@@ -652,7 +652,7 @@ data never reaches them in clear (above).
 ## Installing the rendered pack
 
 The deployed way is the automation provider module, `modules/stackstorm/` (its README): the
-containerised 3.9 stack, this tree mounted read-only, the bridge and the broker forward. What follows
+containerised 3.9 stack, this tree mounted read-only, the bridge and the broker link (a local socket; each connection is one ssh login to the broker host's stdio relay, declared there in `broker_remote_peers`, no `permitopen` and no `-L`). What follows
 is the manual path on a host that has StackStorm packages. Either way the pack's actions need
 **Python 3.11**: `homelabnext` imports `tomllib`, `datetime.UTC` and possessive regex quantifiers,
 and StackStorm 3.9's images and Ubuntu 22.04 packages carry 3.10, so point `[actionrunner]

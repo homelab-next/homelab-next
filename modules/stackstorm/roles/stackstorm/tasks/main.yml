@@ -20,6 +20,10 @@
 - name: Stage the rendered pack, the wheel its actions import and the config
   ansible.builtin.include_tasks: pack.yml
 
+- name: The broker socket's group (the action runner is given it by number)
+  ansible.builtin.include_tasks: tunnel_group.yml
+  when: stackstorm_broker_tunnel_enabled | bool
+
 - name: Build the application spec (it names the staged release)
   ansible.builtin.include_tasks: app.yml
 
@@ -90,7 +94,7 @@
   ansible.builtin.include_tasks: converge.yml
   when: stackstorm_start | bool
 
-- name: Install the broker socket forward
+- name: Install the broker link (a socket, one ssh login to the broker's relay per connection)
   ansible.builtin.include_tasks: tunnel.yml
   when: stackstorm_broker_tunnel_enabled | bool
 

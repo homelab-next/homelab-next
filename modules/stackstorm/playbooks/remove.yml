@@ -12,12 +12,12 @@
       ansible.builtin.include_role:
         name: stackstorm
         tasks_from: export
-    - name: Stop and disable the bridge and the forward
+    - name: Stop and disable the bridge and the broker link
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         state: stopped
         enabled: false
-      loop: [hnx-st2-bridge.service, hnx-st2-broker-tunnel.service]
+      loop: [hnx-st2-bridge.service, hnx-st2-broker.socket, hnx-st2-broker-tunnel.service]
       failed_when: false
     - name: Remove their units, key and secrets
       ansible.builtin.file:
@@ -25,6 +25,8 @@
         state: absent
       loop:
         - /etc/systemd/system/hnx-st2-bridge.service
+        - /etc/systemd/system/hnx-st2-broker.socket
+        - /etc/systemd/system/hnx-st2-broker@.service
         - /etc/systemd/system/hnx-st2-broker-tunnel.service
         - /etc/hnx-st2-bridge/secrets.env
         - /etc/hnx-st2-broker/broker.key

@@ -108,6 +108,6 @@
       - (lookup('ansible.builtin.file', stackstorm_pack_src ~ '/configs/' ~ stackstorm_pack_ref ~ '.yaml') | from_yaml).broker_socket == stackstorm_c_broker_socket
       - (lookup('ansible.builtin.file', stackstorm_pack_src ~ '/configs/' ~ stackstorm_pack_ref ~ '.yaml') | from_yaml).kv_key is match('^\{\{ st2kv\.system\.')
     fail_msg: >-
-      stackstorm: the pack's config sets another broker socket than {{ stackstorm_c_broker_socket }} (where the forward is
+      stackstorm: the pack's config sets another broker socket than {{ stackstorm_c_broker_socket }} (where the link is
       mounted), or a literal where the runtime's key belongs: re-render the pack from its binding
   tags: [readiness]

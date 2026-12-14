@@ -37,7 +37,7 @@ from homelabnext.workflows import (
     st2_runtime,
     triggered,
 )
-from homelabnext.workflows.st2 import render, render_repo
+from homelabnext.workflows.st2 import evidence_tracked, render, render_repo
 from homelabnext.workflows.tables import TableError, read_table
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
@@ -473,6 +473,39 @@ def test_live_needs_a_week_of_shadow_and_tracked_evidence():
     assert ("st2-live", "agent-job-retry") in _problems(b, tracked=lambda _p: False)
     assert go(b).problems == []
     assert json.loads(go(b).files["homelabnext/pinned/agent_job_retry.json"])["mode"] == "live"
+
+
+def _git(repo, *args):
+    import subprocess
+
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.test", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_evidence_of_a_binding_outside_the_checkout_is_looked_up_in_its_own_repository(tmp_path):
+    site = tmp_path / "site"
+    (site / "lab").mkdir(parents=True)
+    (site / "lab" / "binding.yml").write_text("x: 1\n")
+    (site / "lab" / "parity.md").write_text("evidence\n")
+    (site / "lab" / "untracked.md").write_text("not added\n")
+    _git(site, "init", "-q")
+    _git(site, "add", "lab/binding.yml", "lab/parity.md")
+    _git(site, "commit", "-q", "-m", "x")
+    tracked = evidence_tracked(ROOT, site / "lab" / "binding.yml")
+    assert tracked("lab/parity.md")
+    assert not tracked("lab/untracked.md")  # on disk, not in the index
+    own = BINDING.relative_to(ROOT).as_posix()
+    assert not tracked(own)  # the checkout's own files are not the site's
+    # a binding in the checkout is still looked up in the checkout's index
+    assert evidence_tracked(ROOT, BINDING)(own)
+    # a binding that no repository holds has no tracked evidence
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    (loose / "b.yml").write_text("x: 1\n")
+    assert not evidence_tracked(ROOT, loose / "b.yml")("b.yml")
 
 
 def test_agent_dispatch_must_coalesce_and_retries_must_be_bounded():

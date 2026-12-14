@@ -25,6 +25,33 @@
       tags: [health, backup, restore, export, upgrade]
   tags: [health, backup, restore, export, upgrade]
 
+- name: The broker socket's group by number (the runner is given it, tunnel_group.yml makes it)
+  ansible.builtin.getent:
+    database: group
+    key: "{{ stackstorm_broker_group }}"
+    fail_key: false
+  register: stackstorm_broker_group_entry
+  when: stackstorm_broker_tunnel_enabled | bool
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: The socket group's number
+  ansible.builtin.set_fact:
+    stackstorm_broker_gids: >-
+      {%- set e = ((stackstorm_broker_group_entry.ansible_facts | default({})).getent_group | default({})).get(stackstorm_broker_group) -%}
+      {{ [e[1] | string] if (stackstorm_broker_tunnel_enabled | bool and e and (e[1] | string) is match('^[1-9][0-9]{0,9}\Z')) else [] }}
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: The socket group exists and is not st2's own
+  ansible.builtin.assert:
+    that:
+      - stackstorm_broker_tunnel_enabled | bool is false or ansible_check_mode or stackstorm_broker_gids | length == 1
+      - stackstorm_broker_gids | difference([stackstorm_gid | string]) == stackstorm_broker_gids
+    fail_msg: >-
+      stackstorm: the broker socket's group {{ stackstorm_broker_group }} does not exist on this guest (or is
+      group 0) or has the number of st2's own group ({{ stackstorm_gid }}), which would hand the socket to
+      every process in that group: remove the group and run the module again
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 - name: Build the application spec
   vars:
     _st2: "{{ stackstorm_release_repository }}"
@@ -53,7 +80,7 @@
       compose_app_network_subnet: "{{ stackstorm_network_subnet }}"
       compose_app_bind_extra: >-
         {{ ([{'path': stackstorm_broker_socket_dir,
-              'reason': 'the broker socket the forward keeps up, mounted so the action runner can reach the broker'}]
+              'reason': 'the broker socket the link keeps up, mounted so the action runner can reach the broker'}]
             if stackstorm_broker_tunnel_enabled | bool else [])
            + stackstorm_table_binds }}
       compose_app_spec:
@@ -180,7 +207,7 @@
                   stackstorm_data_root ~ '/state:' ~ stackstorm_c_state]
                  + ([stackstorm_broker_socket_dir ~ ':/run/hnx-broker'] if stackstorm_broker_tunnel_enabled | bool else [])
                  + stackstorm_table_volumes }}
-            group_add: "{{ stackstorm_table_gids }}"
+            group_add: "{{ stackstorm_table_gids + stackstorm_broker_gids }}"
             healthcheck: "{{ {'test': _hc_proc + ['/opt/stackstorm/st2/bin/st2actionrunner']} | combine(_hc_times) }}"
           st2rulesengine:
             image: "{{ _st2 }}/st2rulesengine"

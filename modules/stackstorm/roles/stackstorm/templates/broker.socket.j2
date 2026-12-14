@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role stackstorm); local changes are overwritten.
+[Unit]
+Description=homelabnext broker link for the automation service (a local socket; each connection is one ssh login to the broker's relay)
+
+[Socket]
+ListenStream={{ stackstorm_broker_socket_dir }}/broker.sock
+SocketUser={{ stackstorm_broker_tunnel_user }}
+SocketGroup={{ stackstorm_broker_group }}
+SocketMode={{ stackstorm_broker_socket_mode }}
+Accept=yes
+MaxConnections={{ stackstorm_broker_max_connections | int }}
+
+[Install]
+WantedBy=sockets.target

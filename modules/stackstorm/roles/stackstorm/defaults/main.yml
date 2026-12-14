@@ -166,20 +166,22 @@ stackstorm_events_forward_key_ref: secret:stackstorm/events-ssh-key
 stackstorm_events_forward_remote: ""
 stackstorm_events_forward_user: hnx-st2-events
 #
-# --- the broker socket (StackStorm's only way to change anything) ------------------------------
-# The broker has no network listener: a remote caller reaches it through an SSH-forwarded socket,
-# logging in as its own user on the broker host, which the broker's manifest maps to the
-# binding's actor (docs/broker.md, "Remote agents"). This service keeps that forward up. The key
-# is restricted on the broker host to the forward (restrict,port-forwarding,permitopen=<broker socket>,command="/bin/false").
+# --- the broker link (StackStorm's only way to change anything) --------------------------------
+# The broker has no network listener: a remote caller logs in over SSH as its own user on the broker
+# host, whose key forces a stdio relay to the broker's socket (the broker role's `broker_remote_peers`,
+# docs/broker.md "Remote agents"). This module keeps a local socket whose every connection is one such
+# login (hnx-st2-broker.socket; hnx-st2-broker@.service per connection); the broker's manifest maps
+# that user to the binding's actor. The socket's group is a system group the guest numbers, given
+# to the action runner by number. The host key is pinned.
 stackstorm_broker_tunnel_enabled: true
 stackstorm_broker_host: ""
 stackstorm_broker_ssh_user: hnx-agent-st2
 stackstorm_broker_ssh_port: 22
-# the broker host's public host key line (`ssh-keyscan` output), pinned: the forward never trusts on first use
+# the broker host's public host key line (`ssh-keyscan` output), pinned: the link never trusts on first use
 stackstorm_broker_host_key: ""
 stackstorm_broker_key_ref: secret:stackstorm/broker-ssh-key
-stackstorm_broker_remote_socket: /run/hnx-broker/broker.sock
 stackstorm_broker_socket_dir: /run/hnx-st2-broker
 stackstorm_broker_tunnel_user: hnx-st2-broker
-# the group of the pack's runner process (the socket's reader), and the socket's mode
+# the socket's mode (its group is the runner's) and how many connections may be open at once
 stackstorm_broker_socket_mode: "0660"
+stackstorm_broker_max_connections: 8

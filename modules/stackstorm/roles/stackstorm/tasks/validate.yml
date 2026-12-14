@@ -147,7 +147,7 @@
   when: stackstorm_bridge_enabled | bool
   tags: [health, backup, restore, export, upgrade, readiness]
 
-- name: Validate the broker socket forward's inputs (only when it is on)
+- name: Validate the broker link's inputs (only when it is on)
   ansible.builtin.assert:
     that:
       - stackstorm_broker_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*\Z')
@@ -155,14 +155,15 @@
       - stackstorm_broker_ssh_port | int >= 1 and stackstorm_broker_ssh_port | int <= 65535
       - stackstorm_broker_host_key is match('^[A-Za-z0-9.,:\[\]-]+ ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+\Z')
       - stackstorm_broker_key_ref is match(stackstorm_ref_pattern)
-      - stackstorm_broker_remote_socket is match(stackstorm_path_pattern)
       - stackstorm_broker_tunnel_user is match('^[a-z][a-z0-9_-]{1,31}\Z')
       - stackstorm_broker_socket_mode in ['0660', '0600']
+      - stackstorm_broker_max_connections | int >= 1 and stackstorm_broker_max_connections | int <= 64
     fail_msg: >-
-      stackstorm: the broker socket forward needs stackstorm_broker_host, the user the broker maps to
-      the binding's actor, the host's pinned public key line (`name ssh-ed25519 AAAA...`, never
-      trusted on first use), a secret:<name> reference for the private key and the remote socket's
-      path (turn it off with stackstorm_broker_tunnel_enabled: false and mount the socket yourself)
+      stackstorm: the broker link needs stackstorm_broker_host, the user the broker maps to the binding's
+      actor (a `broker_remote_peers` login there), the host's pinned public key line (`name ssh-ed25519
+      AAAA...`, never trusted on first use), a secret:<name> reference for the private key, a socket
+      mode of 0660 or 0600 and 1 to 64 connections at once (turn it off with
+      stackstorm_broker_tunnel_enabled: false and mount the socket yourself)
   when: stackstorm_broker_tunnel_enabled | bool
   tags: [health, backup, restore, export, upgrade, readiness]
 
@@ -185,7 +186,7 @@
       stackstorm: the bus forward needs the bridge on with its endpoint the forward's loopback end
       (nats://<loopback>:<port>, no CA file), the bus host, the login there that may only forward to the
       bus, its pinned public host key line (`name ssh-ed25519 AAAA...`, never trusted on first use), a
-      secret:<name> reference for the private key (not the broker forward's), the bus as the bus host
+      secret:<name> reference for the private key (not the broker link's), the bus as the bus host
       sees it (`<loopback address>:<port>`) and a service user of its own (turn it off with
       stackstorm_events_forward_enabled: false)
   when: stackstorm_events_forward_enabled | bool
