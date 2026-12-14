@@ -16,6 +16,11 @@ and lane (a write tool is not even listed to a lane that may not use it):
   ``offset``/``limit`` (at most ``list_max``), with ``total`` and ``next_offset``.
 * ``write_finding(title, status, body, severity?, escalate?)``: a new note under the lane's
   ``findings_prefix``.
+* ``write_verdict(proposal, verdict, body, severity?)``: only for a lane with ``verdicts: true``
+  (which also has no ``write_finding``); files the verdict on one proposal under the name of the
+  proposal itself, ``<findings_prefix><proposal>``, with a ``verdict:`` front-matter line, the
+  contract the approvals console and the adjudication readers key on. The one write that may
+  replace its own earlier note (:meth:`Vault.write_verdict`; docs/mcp-vault.md).
 * ``write_proposal(type, status, title, body, severity?, related?)``: a new note under
   ``proposed/``, only for a lane that may write there.
 * ``write_state_file(path, body, expected_revision)``: only for a lane with ``state_files: true``;
@@ -54,7 +59,8 @@ Why it cannot do more than it says:
 
 Settings (YAML, :func:`load_settings`): ``root``, ``listen_host``, ``listen_port``,
 ``read_max_bytes``, ``list_max``, ``timeout_s``, ``callers`` (a list of ``{user, agent, lanes}``;
-``lanes`` maps ``real`` or ``shadow`` to ``{findings_prefix?, writable, readable?, state_files?}``)
+``lanes`` maps ``real`` or ``shadow`` to
+``{findings_prefix?, writable, readable?, state_files?, verdicts?}``)
 and ``paths``
 (URL path to lane name, default ``{"/mcp": "real"}``). ``agent`` is ``[a-z0-9][a-z0-9_-]{0,63}``
 and is never ``claude`` or ``claude-*``.
@@ -84,7 +90,7 @@ from urllib.parse import quote, unquote
 
 from homelabnext._mcp_serve import PROC_TABLES, peer_uid, socket_owner_user, user_name
 from homelabnext._settingsdoc import check_listener, read_settings_mapping
-from homelabnext._tempfile import write_temp
+from homelabnext._tempfile import replace_temp, write_temp
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
 __all__ = [
@@ -126,6 +132,19 @@ PATTERN_MAX = 200
 HITS_MAX = 100
 TITLE_MAX = 200
 SEVERITIES = ("info", "low", "medium", "high", "critical")
+#: the labels of a verdict note: the validator's closed set (the approvals console reads the label
+#: with ``[A-Z][A-Z-]+``); BUILT and CORROBORATED are not here, the adjudicator no longer files them
+VERDICTS = (
+    "VALIDATED",
+    "VALIDATED-WITH-CAVEATS",
+    "STALE",
+    "SCOPE-MISMATCH",
+    "DUPLICATE",
+    "SUPERSEDED",
+    "NOT-URGENT",
+    "CONTRADICTED",
+)
+_PROPOSAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
 _AGENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 _LANE = re.compile(r"[a-z][a-z0-9_-]{0,15}")
@@ -153,6 +172,7 @@ class Lane:
     readable: tuple[str, ...] = ()
     findings_prefix: str | None = None
     state_files: bool = False
+    verdicts: bool = False
 
 
 @dataclass(frozen=True)
@@ -245,9 +265,10 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
         "writable",
         "readable",
         "state_files",
+        "verdicts",
     }:
         raise SettingsError(
-            f"{path}: {who} is {{findings_prefix?, writable, readable?, state_files?}}"
+            f"{path}: {who} is {{findings_prefix?, writable, readable?, state_files?, verdicts?}}"
         )
     if "writable" not in raw:
         raise SettingsError(f"{path}: {who}: writable is required (it may be empty)")
@@ -271,7 +292,14 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
         raise SettingsError(f"{path}: {who}: state_files is true or false")
     if state_files and not writable:
         raise SettingsError(f"{path}: {who}: state_files needs a writable entry")
-    return Lane(writable, readable, prefix, state_files)
+    verdicts = raw.get("verdicts", False)
+    if type(verdicts) is not bool:
+        raise SettingsError(f"{path}: {who}: verdicts is true or false")
+    if verdicts and not prefix:
+        raise SettingsError(f"{path}: {who}: verdicts needs a findings_prefix")
+    if verdicts and matches(writable, "proposed/x.md"):
+        raise SettingsError(f"{path}: {who}: a verdicts lane cannot write proposals")
+    return Lane(writable, readable, prefix, state_files, verdicts)
 
 
 def _caller(
@@ -744,7 +772,28 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
         },
     }
     write = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False}
-    if lane.findings_prefix:
+    if lane.verdicts:
+        tools["write_verdict"] = {
+            "description": (
+                "File your verdict on ONE proposal. proposal is its exact file name (it must be "
+                "a note under proposed/); verdict is one of " + ", ".join(VERDICTS) + ". The "
+                "note is named after the proposal, so a reader finds it by that name; a second "
+                f"verdict on the same proposal replaces your first. body at most {BODY_MAX} "
+                "bytes. Returns the path."
+            ),
+            "annotations": {**write, "idempotentHint": True},
+            "inputSchema": {
+                **obj,
+                "properties": {
+                    "proposal": {"type": "string"},
+                    "verdict": {"type": "string", "enum": list(VERDICTS)},
+                    "body": {"type": "string"},
+                    "severity": {"type": "string", "enum": list(SEVERITIES)},
+                },
+                "required": ["proposal", "verdict", "body"],
+            },
+        }
+    elif lane.findings_prefix:
         tools["write_finding"] = {
             "description": (
                 "Create a new finding note (create-only; a taken name gets -2, -3). Returns the "
@@ -1292,6 +1341,76 @@ class Vault(CallerAuth):
         stem = f"{now:%Y-%m-%d-%H%M}-{scope.agent}"
         rel = self._create(scope, prefix, stem, ".md", f"---\n{fm}---\n\n{body}\n")
         return {"path": rel}
+
+    def write_verdict(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
+        """File the verdict on one proposal as ``<findings_prefix><proposal name>``.
+
+        The consumers of an adjudication (the approvals console, the validator's own "already
+        judged" test) look for a file of the proposal's own name, so this is the one note that is
+        named by what it judges and not by the time. ``proposal`` is a plain file name ending
+        ``.md`` of a note that is in ``proposed/`` of the snapshot now. Created whole (a hidden
+        temporary file, then a rename), it replaces this lane's own earlier verdict on the same
+        proposal and nothing else: a file of that name that exists only in ``snapshot/`` (a
+        verdict from before, or one already carried into the vault) is refused, because the sync
+        into the vault delivers each name once and would refuse the second copy.
+        """
+        lane = scope.lane_scope
+        prefix = lane.findings_prefix
+        if not (lane.verdicts and prefix):
+            raise ToolError("this lane cannot write verdicts")
+        name = args.get("proposal")
+        if not isinstance(name, str) or not _PROPOSAL.fullmatch(name):
+            raise ToolError("proposal is the exact file name of a note in proposed/ (ends .md)")
+        verdict = args.get("verdict")
+        if verdict not in VERDICTS:
+            raise ToolError(f"verdict is one of {', '.join(VERDICTS)}")
+        body, severity = _body(args.get("body")), _severity(args)
+        rel = prefix + name
+        if not _allowed(lane, rel, write=True):
+            raise ToolError("path is outside this caller's write scope")
+        now = self._now().astimezone(UTC)
+        fm = (
+            f"type: finding\nagent: {_q(scope.agent)}\ndate: {now:%Y-%m-%d}\ntime: {now:%H%M}Z\n"
+            f"verdict: {verdict}\nstatus: {_q(verdict)}\nseverity: {severity}\n"
+            f"title: {_q(name)}\nproposal: {_q(name)}\n"
+        )
+        data = f"---\n{fm}---\n\n{body}\n".encode()
+        with self._state_lock, _trees(self.s.root) as (snap, out):
+            try:
+                os.close(_open_file(snap, "proposed/" + name))
+            except (FileNotFoundError, NotADirectoryError):
+                raise ToolError("no such proposal in proposed/") from None
+            except _Refused:
+                raise ToolError("the proposal is refused (a link or not a plain file)") from None
+            try:
+                os.close(_open_file(out, rel))
+                own = True
+            except (FileNotFoundError, NotADirectoryError):
+                own = False
+            except _Refused:
+                raise ToolError(
+                    "the verdict path is refused (a link or not a plain file)"
+                ) from None
+            if not own:
+                try:
+                    os.close(_open_file(snap, rel))
+                except (FileNotFoundError, NotADirectoryError):
+                    pass
+                except _Refused:
+                    raise ToolError("the verdict path is refused (a link)") from None
+                else:
+                    raise ToolError(
+                        "this proposal already has a verdict in the vault: not replaced"
+                    )
+            try:
+                parent = _open_dir(out, [s for s in prefix.split("/") if s], create=True)
+            except _Refused:
+                raise ToolError("the destination is refused (a link)") from None
+            try:
+                replace_temp(name, data, dir_fd=parent, mode=0o600)
+            finally:
+                os.close(parent)
+        return {"path": rel, "replaced": own}
 
     def write_proposal(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         if not matches(scope.lane_scope.writable, "proposed/x.md"):

@@ -277,12 +277,15 @@ agents from each other, not an account from itself.
   `<findings_prefix><YYYY-MM-DD-HHMM>-<agent>.md` (UTC) with frontmatter `type`, `agent`, `date`,
   `time`, `status`, `severity`, `escalate`, `title`. Title at most 200 characters, body at most 64000
   bytes.
+* `write_verdict(proposal, verdict, body, severity?)`: only for a lane with `verdicts: true` (which
+  then has no `write_finding`); files `<findings_prefix><proposal>` with a `verdict:` line, and
+  replaces the lane's own earlier verdict on that proposal; see [mcp-vault](mcp-vault.md).
 * `write_proposal(type, status, title, body, severity?, related?)`: only for a lane whose `writable`
   covers `proposed/`; creates `proposed/<YYYY-MM-DD>-<agent>-<slug>.md` (frontmatter `type`,
   `producer_tier: local`, `status`, `agent`, `date`, `time`, `severity`, `title`, `related`, at most
   50 clean relative paths).
 
-A name already taken (in `outbox/` or `snapshot/`) gets `-2`, `-3`: a note is never overwritten.
+A name already taken (in `outbox/` or `snapshot/`) gets `-2`, `-3`: a note is never overwritten (the one exception is a verdict lane's own `write_verdict`).
 A write tool is listed only to a lane that may use it.
 
 Settings (YAML): `root` (holds `snapshot/`, the read-only copy kept by an external sync that the

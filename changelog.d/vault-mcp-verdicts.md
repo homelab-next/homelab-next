@@ -1,0 +1,4 @@
+---
+group: Added
+---
+`hnx vault mcp`: a lane may set `verdicts: true` to get `write_verdict(proposal, verdict, body, severity?)` in place of `write_finding`. It files the note under the proposal's own file name (`<findings_prefix><proposal>`, a name that exists in `proposed/` of the snapshot) with an unquoted `verdict: LABEL` front-matter line from the closed set `VALIDATED`, `VALIDATED-WITH-CAVEATS`, `STALE`, `SCOPE-MISMATCH`, `DUPLICATE`, `SUPERSEDED`, `NOT-URGENT`, `CONTRADICTED`, so the approvals console and an adjudicator's own "already judged" test find it by name again. A second verdict replaces the lane's own earlier note atomically (temporary file, then rename), the only overwrite the server makes; a name that exists only in the snapshot is refused. Documented in `docs/mcp-vault.md`.
