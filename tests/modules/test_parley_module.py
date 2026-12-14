@@ -166,3 +166,14 @@ def test_a_second_row_that_differs_from_the_module_is_still_named(tmp_path, caps
     (ov / "lab" / "services.yml").write_text(_dump(reg))
     code, out = _check(ov, capsys)
     assert code == 1 and "services.parley-tts" in out, out
+
+
+def test_the_registry_row_admits_lab_admins_only():
+    # PARLEY reads case notes, alerts and indicators aloud: a household account must not reach it
+    rows = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / "modules/parley/registry/services.yml").read_text()
+    )
+    row = next(iter(rows["services"].values())) if isinstance(rows.get("services"), dict) else None
+    if row is None:
+        row = next(v for v in rows.values() if isinstance(v, dict) and "roles" in v)
+    assert row["roles"] == {"user": ["lab-admins"]}
