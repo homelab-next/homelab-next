@@ -13,8 +13,8 @@ straight away whether the change holds.
 
 ## Examples are synthetic: adapt them
 
-Everything shipped here describes an invented lab: addresses from the documentation ranges
-(`192.0.2.0/24`, `198.51.100.0/24`), names under `example.internal`, role names such as `hv-01`.
+Everything shipped here describes an invented lab: addresses from the reserved documentation ranges
+(see CONTRIBUTING.md), names under `example.internal`, role names such as `hv-01`.
 None of it matches your hardware or network and none of it will work against them unchanged. The
 examples are the shape to copy, not values to use. Keep your real values out of this public tree: they
 belong in a private overlay ([private-overlay.md](private-overlay.md)), and `make leak-scan` refuses
