@@ -12,7 +12,7 @@ Requires={{ parley_firewall_unit }}
 Type=simple
 User={{ parley_user }}
 Group={{ parley_group }}
-SupplementaryGroups={{ parley_models_group }}{{ ' ' ~ parley_broker_group if parley_broker_group != '' else '' }}
+SupplementaryGroups={{ ((parley_models_group if parley_stt_service == '' else '') ~ ' ' ~ parley_broker_group) | trim }}
 ExecStart={{ parley_command }}
 # nothing is fetched at run time: the weights are the model store's
 Environment=HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
@@ -45,7 +45,7 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
 # it reads its settings, its key and the weights and writes nothing (nothing of a conversation is kept)
-ReadOnlyPaths={{ parley_config_dir }} {{ parley_store_root }}
+ReadOnlyPaths={{ parley_config_dir }}{{ ' ' ~ parley_store_root if parley_stt_service == '' else '' }}
 
 [Install]
 WantedBy=multi-user.target

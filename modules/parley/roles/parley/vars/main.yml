@@ -29,12 +29,10 @@ parley_settings_base:
   user: "{{ parley_user_name }}"
   llm: "{{ {'service': parley_llm_service, 'model': parley_llm_model, 'api_key_file': parley_llm_key_file} | combine({'tlp_ceiling': parley_llm_tlp_ceiling} if parley_llm_tlp_ceiling != '' else {}) }}"
   servers: "{{ parley_servers }}"
-  stt:
-    model_dir: "{{ parley_stt_dir }}"
-    revision: "{{ parley_stt_revision }}"
-    device: "{{ parley_stt_device }}"
-    compute_type: "{{ parley_stt_compute_type }}"
-    timeout_s: "{{ parley_stt_timeout_s | int }}"
+  stt: >-
+    {{ {'service': parley_stt_service, 'timeout_s': parley_stt_timeout_s | int} if parley_stt_service != ''
+       else {'model_dir': parley_stt_dir, 'revision': parley_stt_revision, 'device': parley_stt_device,
+             'compute_type': parley_stt_compute_type, 'timeout_s': parley_stt_timeout_s | int} }}
 parley_settings: >-
   {{ parley_settings_base
      | combine({'tts': {'service': parley_tts_service, 'speed': parley_tts_speed | float, 'pause_ms': parley_tts_pause_ms | int, 'timeout_s': parley_tts_timeout_s | int}} if parley_tts_service != '' else {})

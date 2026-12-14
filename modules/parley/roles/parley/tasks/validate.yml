@@ -13,8 +13,10 @@
       - parley_tts_timeout_s | int >= 1 and parley_tts_timeout_s | int <= 120
       - parley_stt_repo is match(parley_repo_pattern)
       # the weights are the model store's at a pinned commit; an all-zero revision is the unpinned template
-      - parley_stt_revision is match('^[0-9a-f]{40}\Z')
-      - parley_stt_revision != '0000000000000000000000000000000000000000'
+      # (not needed when the speech-to-text service does the work)
+      - parley_stt_service == '' or parley_stt_service is match(parley_id_pattern)
+      - parley_stt_service != '' or parley_stt_revision is match('^[0-9a-f]{40}\Z')
+      - parley_stt_service != '' or parley_stt_revision != '0000000000000000000000000000000000000000'
       - parley_stt_device in ['cpu', 'cuda']
       - parley_stt_compute_type is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z')
       - parley_stt_timeout_s | int >= 1 and parley_stt_timeout_s | int <= 60
@@ -36,7 +38,7 @@
       - parley_registry is match('^/?[A-Za-z0-9._/-]+\Z') and '..' not in parley_registry
     fail_msg: >-
       parley: a registry-style instance id, registry rows for the model and the voice, a secret reference (never a
-      value), a pinned 40-hex revision of the speech-to-text weights that is not all zeros, plain numbers in range,
+      value), a pinned 40-hex revision of the speech-to-text weights that is not all zeros (unless parley_stt_service names a service), plain numbers in range,
       plain account and group names and absolute canonical paths are required
   tags: [health, backup, restore, export, upgrade, readiness]
 - name: Validate the tools

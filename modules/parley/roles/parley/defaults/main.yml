@@ -45,8 +45,11 @@ parley_tts_speed: 1.0
 parley_tts_pause_ms: 300
 parley_tts_timeout_s: 10
 
-# speech to text: the model store's snapshot of the converted weights at a pinned revision. The role
-# computes the directory from these; nothing is fetched at run time.
+# speech to text. Empty parley_stt_service (the default): in this process, from the model store's snapshot of the
+# converted weights at a pinned revision (the role computes the directory from these; nothing is fetched at run
+# time). Set to the registry row of the lab's speech-to-text service (docs/stt-service.md): PARLEY posts each talk
+# window to it, and the weights, the model store's group and the speech packages are not needed on this guest.
+parley_stt_service: ""
 parley_store_root: /srv/models
 parley_stt_repo: Systran/faster-whisper-small
 parley_stt_revision: ""

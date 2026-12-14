@@ -11,6 +11,7 @@ from homelabnext.parley.llm import ModelUnavailable
 from homelabnext.parley.page import make_server
 from homelabnext.parley.service import build, build_speech
 from homelabnext.parley.settings import SettingsError, load_settings
+from homelabnext.parley.stt import HttpTranscriber, TranscriberUnavailable
 from homelabnext.registry import RegistryError, Resolver
 from homelabnext.registry import load as load_registry
 
@@ -22,7 +23,7 @@ LABEL = "hnx parley"
 def main(argv: list[str]) -> int:
     """``hnx parley --config FILE [--registry FILE] [--check]``: serve the page on the settings'
     loopback address until stopped, or with ``--check`` start the same way (servers read, every grant verified,
-    the model service resolved, the key file read, and the broker asked which actions it grants,
+    the model service resolved, the key file read, the speech-to-text service (when named) asked for its /health, and the broker asked which actions it grants,
     nothing sent) and exit. Exit 0, 2 on usage, settings or a
     refused start, 100 when ``--check`` could not finish."""
     if {"-h", "--help"} & set(argv):
@@ -52,6 +53,13 @@ def main(argv: list[str]) -> int:
         print(f"{LABEL}: {exc}", file=sys.stderr)
         return 100
     if checking:
+        transcriber = build_speech(settings, resolver)[1]
+        if isinstance(transcriber, HttpTranscriber):  # the speech-to-text service answers /health
+            try:
+                transcriber.check()
+            except TranscriberUnavailable as exc:
+                print(f"{LABEL}: {exc}", file=sys.stderr)
+                return 100
         print(
             f"{LABEL}: ok ({len(parley.tool_names)} tools granted, "
             f"broker notify.post: {parley.delivery_state()})"

@@ -88,6 +88,10 @@ argument_specs:
         type: str
         description: The model store's root.
         default: /srv/models
+      parley_stt_service:
+        type: str
+        description: The registry row of the speech-to-text service; empty keeps the in-process engine (and then the weights below are required).
+        default: ''
       parley_stt_repo:
         type: str
         description: The hub repository of the speech-to-text weights (the model store entry's source).

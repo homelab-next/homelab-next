@@ -369,6 +369,49 @@ def test_readiness_refuses_the_unpinned_template_revision(tmp_path):
     assert r.returncode != 0
 
 
+STT_ROW = {"parley_stt_service": "parley-stt", "parley_stt_revision": ""}
+
+
+def test_a_speech_to_text_service_needs_no_pinned_weights_and_must_be_a_row_name(tmp_path):
+    ok = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, **STT_ROW))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    for bad in ("Parley_STT", "a b", "x/y"):
+        r = run_role(
+            tmp_path,
+            ROLE,
+            "validate",
+            role_vars(tmp_path, **{**STT_ROW, "parley_stt_service": bad}),
+        )
+        assert r.returncode != 0
+    # without the service the pin is still required
+    r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, parley_stt_revision=""))
+    assert r.returncode != 0
+
+
+def test_the_settings_name_the_service_and_the_unit_leaves_the_model_store_out(tmp_path):
+    _v, results = converge(tmp_path, parley_stt_timeout_s=8, **STT_ROW)
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    s = load_settings(tmp_path / "etc" / "parley.yml")
+    assert s.stt is not None and (s.stt.service, s.stt.timeout_s) == ("parley-stt", 8.0)
+    assert s.stt.model_dir == "" and s.stt.revision == ""
+    unit = _unit(tmp_path, "parley-voice.service").splitlines()
+    assert f"ReadOnlyPaths={tmp_path}/etc" in unit
+    assert not any(str(tmp_path / "models") in line for line in unit)
+    assert not any(line.startswith("SupplementaryGroups=models") for line in unit)
+
+
+def test_with_a_service_readiness_and_health_skip_the_weights_and_the_speech_packages(tmp_path):
+    _fake_bins(tmp_path, import_rc=1)  # no speech packages, no weights anywhere
+    v, results = converge(tmp_path, **STT_ROW)
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    r = run_role(tmp_path, ROLE, "readiness", v, env=ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(tmp_path, ROLE, "health", v, env=ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    _fake_bins(tmp_path, check_rc=100)  # the command's --check asks the service and it is down
+    assert run_role(tmp_path, ROLE, "health", v, env=ENV).returncode != 0
+
+
 def test_upgrade_records_the_release(tmp_path):
     _fake_bins(tmp_path)
     (tmp_path / "etc").mkdir()

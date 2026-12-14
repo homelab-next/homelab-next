@@ -10,13 +10,13 @@ reads: tools are read-only MCP servers on loopback, and a code gate sits between
 | Row | `voice`, `auth: idp` with `roles`, public through the edge only; health `GET /health` (any `Host`, no data) |
 | Who may connect | the edge's address(es) (`parley_clients`); the unit's nft table drops every other source |
 | Page and socket | accept only `Host` = the public name and `Origin` = `parley_public_url` (https, scheme included); the upgrade also needs the edge's identity header (ADR-0034), whose name is the `user` of every record |
-| Speech to text | faster-whisper `small`, int8, CPU; the model store's snapshot at a pinned revision, loaded with local files only |
+| Speech to text | faster-whisper `small`, int8, CPU in this unit (the model store's snapshot at a pinned revision, local files only); or a GPU service by registry row, `parley_stt_service` ([docs](../../docs/stt-service.md)): then no weights here |
 | Voice | the `tts` module installed a second time (below); PARLEY names its registry row in `parley_tts_service` |
 | Secret | `secret:parley/llm-key`, PARLEY's own key on the model endpoint, an owner-only (0600) file |
 | Data, egress | none: nothing of a conversation is kept; no egress |
 
 ## The speech-to-text weights
-
+Only while `parley_stt_service` is empty (the default); with a service the role skips the weights, the speech packages and the model store's group, and `--check` asks `/health`.
 `schemas/platform/examples/model_store.stt.json` is the entry (`Systran/faster-whisper-small`, MIT, engine
 `stt-server`). **It is an unpinned template:** the revision and every sha256 and size are placeholders. Before
 the first apply, take the repository's commit and each file's hash from the lab's mirror, write them into the

@@ -37,7 +37,10 @@
       speed: 1.0                    # 0.5 to 2.0, pitch kept: the returned audio is time-stretched
       pause_ms: 300                 # between two sentences, 0 to 2000
       timeout_s: 10                 # one sentence's synthesis, 1 to 120; then the text on the page
-    stt:                            # speech to text, local: weights from the model store, never fetched
+    stt:                            # speech to text. Either local (the keys below: weights from the model
+                                    # store, never fetched) or a service: ``service: parley-stt`` names the
+                                    # registry row of the lab's ``stt_service`` (no address here, no other
+                                    # key but ``timeout_s``)
       model_dir: /path/to/model     # the store's directory of the converted weights
       revision: 0123456789abcdef0123456789abcdef01234567   # the pinned revision (40 hex)
       device: cpu                   # cpu or cuda
@@ -144,13 +147,15 @@ class Tts:
 
 @dataclass(frozen=True)
 class Stt:
-    """Speech to text: the model store's directory and the pinned revision it must be."""
+    """Speech to text: the model store's directory and the pinned revision it must be, or (``service``)
+    the registry row of the speech-to-text service, in which case the local keys are empty."""
 
-    model_dir: str
-    revision: str
+    model_dir: str = ""
+    revision: str = ""
     device: str = "cpu"
     compute_type: str = "int8"
     timeout_s: float = 5.0
+    service: str | None = None
 
 
 @dataclass(frozen=True)
@@ -345,8 +350,16 @@ def _tts(path: Any, doc: Any) -> Tts:
 
 
 def _stt(path: Any, doc: Any) -> Stt:
-    keys = {"model_dir", "revision", "device", "compute_type", "timeout_s"}
+    keys = {"model_dir", "revision", "device", "compute_type", "timeout_s", "service"}
     d = _mapping(path, doc, "stt", keys)
+    if "service" in d:
+        service = d["service"]
+        if not (isinstance(service, str) and _WORD.fullmatch(service)):
+            raise SettingsError(f"{path}: stt.service is a plain name")
+        if d.keys() - {"service", "timeout_s"}:
+            raise SettingsError(f"{path}: stt.service takes no local engine key")
+        timeout = _number(path, "stt.timeout_s", d.get("timeout_s", 5.0), 1, 60)
+        return Stt(service=service, timeout_s=timeout)
     model_dir = d.get("model_dir")
     if not (isinstance(model_dir, str) and _SOCKET.fullmatch(model_dir) and ".." not in model_dir):
         raise SettingsError(f"{path}: stt.model_dir is an absolute path")

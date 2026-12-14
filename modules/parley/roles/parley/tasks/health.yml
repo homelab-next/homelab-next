@@ -9,14 +9,13 @@
     - name: Stat the files and the weights
       ansible.builtin.stat:
         path: "{{ item }}"
-      loop:
-        - "{{ parley_config_file }}"
-        - "{{ parley_llm_key_file }}"
-        - "{{ parley_registry_file }}"
-        - "{{ parley_unit_dir }}/{{ parley_unit }}"
-        - "{{ parley_unit_dir }}/{{ parley_firewall_unit }}"
-        - "{{ parley_nft_file }}"
-        - "{{ parley_stt_dir }}/model.bin"
+      loop: "{{ [parley_config_file,
+                 parley_llm_key_file,
+                 parley_registry_file,
+                 parley_unit_dir ~ '/' ~ parley_unit,
+                 parley_unit_dir ~ '/' ~ parley_firewall_unit,
+                 parley_nft_file]
+                + ([parley_stt_dir ~ '/model.bin'] if parley_stt_service == '' else []) }}"
       register: parley_stats
     - name: They exist
       ansible.builtin.assert:
@@ -31,7 +30,7 @@
         fail_msg: "parley: {{ parley_llm_key_file }} is not 0600"
     # as the service account through runuser, not by becoming it: an unprivileged become makes Ansible hand its
     # module files over with ACLs, which a guest without the acl tools refuses (as role lake_mcp found live)
-    - name: PARLEY starts as the unit does (as the service account)
+    - name: PARLEY starts as the unit does (as the service account; with a speech-to-text service it also asks the service's /health)
       ansible.builtin.command:
         argv: "{{ (['runuser', '-u', parley_user, '--'] if parley_check_as_user | bool else [])
                   + [parley_hnx_bin, 'parley', '--config', parley_config_file, '--registry', parley_registry_file, '--check'] }}"

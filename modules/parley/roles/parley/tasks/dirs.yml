@@ -7,7 +7,7 @@
   ansible.builtin.user:
     name: "{{ parley_user }}"
     group: "{{ parley_group }}"
-    groups: "{{ ([parley_models_group] + ([parley_broker_group] if parley_broker_group != '' else [])) | join(',') }}"
+    groups: "{{ (([parley_models_group] if parley_stt_service == '' else []) + ([parley_broker_group] if parley_broker_group != '' else [])) | join(',') }}"
     append: true
     system: true
     shell: /usr/sbin/nologin

@@ -6,9 +6,7 @@
     - name: The runtime release's hnx command, the registry file and the speech-to-text weights
       ansible.builtin.stat:
         path: "{{ item }}"
-      loop:
-        - "{{ parley_hnx_bin }}"
-        - "{{ parley_stt_dir }}/model.bin"
+      loop: "{{ [parley_hnx_bin] + ([parley_stt_dir ~ '/model.bin'] if parley_stt_service == '' else []) }}"
       register: parley_have
     - name: The command is installed
       ansible.builtin.assert:
@@ -17,6 +15,7 @@
           parley: {{ parley_hnx_bin }} is missing. PARLEY is `hnx parley`, from the homelab-next runtime release:
           apply the hnx_runtime role to this guest first
     - name: The pinned weights are in the model store (at the pinned revision, never fetched at run time)
+      when: parley_stt_service == ''
       ansible.builtin.assert:
         that: parley_have.results[1].stat.exists
         fail_msg: >-
@@ -35,14 +34,16 @@
         fail_msg: >-
           parley: `{{ parley_hnx_bin }} parley --help` failed (exit {{ parley_help.rc }}): the installed runtime
           release does not carry PARLEY; bump the hnx_runtime pin to a release that does
-    - name: The runtime's interpreter has the speech packages (without them a talk window is "not understood")
+    - name: The runtime's interpreter has the speech packages (without them a talk window is "not understood"; not needed with a speech-to-text service)
       ansible.builtin.command:
         argv: ["{{ parley_python }}", -c, "import faster_whisper, numpy"]
       register: parley_speech
       changed_when: false
       check_mode: false
       failed_when: false
+      when: parley_stt_service == ''
     - name: They import
+      when: parley_stt_service == ''
       ansible.builtin.assert:
         that: parley_speech.rc == 0
         fail_msg: >-
