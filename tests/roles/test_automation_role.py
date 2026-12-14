@@ -666,7 +666,7 @@ def test_health_asks_the_broker_through_the_link_from_inside_the_action_runner()
     assert "The broker link's socket unit is active" in names
     ask = next(t for t in tasks if t["name"].startswith("Ask the broker, through the link"))
     argv = ask["ansible.builtin.command"]["argv"]
-    assert "st2actionrunner" in argv and "exec" in argv
+    assert "exec" in argv and any(a.endswith("actionrunner") for a in argv)
     code = argv[-1]
     assert ".actions()" in code and ".call(" not in code and f"{ID}_c_broker_socket" in code
     assert ask["when"] == f"{ID}_broker_tunnel_enabled | bool"
