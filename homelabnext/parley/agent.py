@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from homelabnext.parley import timing
 from homelabnext.parley.cancel import Cancel
 from homelabnext.parley.delivery import Delivery, facts, printable, render
 from homelabnext.parley.dispatch import Dispatcher, Turn
@@ -132,10 +133,18 @@ class Parley:
             session_id=self._writer.new_id(8), user=user or self._user, number=1,
             trace_id=self._writer.new_id(16), cancel=cancel,
         )  # fmt: skip
-        text, failed = self._run(turn, question)
-        if cancel is not None and cancel.is_set():
-            return Answer("", self._notes, "", cancelled=True)
-        return self._finish(turn, text, failed, speech)
+        # a spoken turn arrives with its speech-to-text time already in hand; a typed one starts here
+        timings = timing.current() or timing.TurnTimings()
+        with timing.running(timings):
+            text, failed = self._run(turn, question)
+            if cancel is not None and cancel.is_set():
+                return Answer("", self._notes, "", cancelled=True)
+            answer = self._finish(turn, text, failed, speech)
+        self._writer.write_timing(
+            session_id=turn.session_id, turn=turn.number, user=turn.user,
+            trace_id=turn.trace_id, timings=timings.as_dict(),
+        )  # fmt: skip
+        return answer
 
     def _run(self, turn: Turn, question: str) -> tuple[str, bool]:
         """The model's text for this turn, and whether it is a fixed failure sentence."""
@@ -145,12 +154,14 @@ class Parley:
             {"role": "user", "content": question},
         ]
         cancel = turn.cancel
+        timings = timing.current() or timing.TurnTimings()
         for _ in range(self._limits.max_rounds):
             if cancel is not None and cancel.is_set():
                 return "", False
             left = self._limits.model_turn_s - (self._clock() - started)
             if left <= 0:
                 return NOT_ANSWERING, True
+            asked = timings.clock()
             try:
                 reply = self._model.chat(
                     messages, self._tools,
@@ -161,11 +172,15 @@ class Parley:
                 return NOT_ANSWERING, True
             except ModelError:
                 return UNREADABLE, True
+            finally:
+                timings.add_model(timings.clock() - asked)
             if not reply.tool_calls:
                 return plain(reply.content) or NO_ANSWER, False
             messages.append(self._assistant(reply.content, reply.tool_calls))
             for i, call in enumerate(reply.tool_calls):
+                called = timings.clock()
                 outcome = self._dispatcher.dispatch(turn, call)
+                timings.add_tool(timings.clock() - called)
                 if cancel is not None and cancel.is_set():
                     return "", False
                 if turn.no_case is not None:  # no such case: the turn ends here

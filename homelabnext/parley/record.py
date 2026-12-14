@@ -9,6 +9,11 @@ granted tool's schema admits: a bounded whole number, a boolean or a word of an 
 text a model or a tool wrote is ever in a record. No result, transcript or model text is in it,
 and a credential cannot be: nothing but these fields is written.
 
+A turn also writes one timing line (``record: turn_timing``, :meth:`RecordWriter.write_timing`):
+``time``, ``session_id``, ``turn``, ``user``, ``trace_id`` and the whole numbers ``stt_ms`` (absent
+for a typed turn), ``model_ms``, ``tools_ms``, ``tool_calls``, ``first_audio_ms`` (absent when
+nothing was said), ``synth_ms`` and ``total_ms``; no text of the question or the answer.
+
 The record is one JSON line (:class:`RecordWriter`, to the service's standard output by default,
 the journal). The event leg (``homelabnext.agent.tool.call`` through the events forwarder) and the
 record's JSON Schema are drafts of a later step.
@@ -149,15 +154,19 @@ def _stdout_line(line: str) -> None:
 
 class RecordWriter:
     """Builds and writes the records of one process: one JSON line per call to ``sink``.
-    ``now`` is the clock and ``token_hex`` the identifier source (a test's seams)."""
+    ``now`` is the clock and ``token_hex`` the identifier source (a test's seams). The timing line
+    goes to ``timing_sink``, which is the service's standard output too, so a ``sink`` that
+    collects tool-call records collects only those."""
 
     def __init__(
         self,
         sink: Callable[[str], None] = _stdout_line,
         now: Callable[[], datetime] | None = None,
         token_hex: Callable[[int], str] = secrets.token_hex,
+        timing_sink: Callable[[str], None] = _stdout_line,
     ) -> None:
         self._sink = sink
+        self._timing_sink = timing_sink
         self._now = now or _utcnow
         self._hex = token_hex
 
@@ -198,3 +207,18 @@ class RecordWriter:
         validate_record(doc)
         self._sink(json.dumps(doc, separators=(",", ":"), sort_keys=True))
         return rec
+
+    def write_timing(
+        self, *, session_id: str, turn: int, user: str, trace_id: str, timings: Mapping[str, int]
+    ) -> None:
+        """The turn's one timing line: identifiers and whole numbers, nothing a person said."""
+        doc: dict[str, Any] = {
+            "record": "turn_timing",
+            "time": self._now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "session_id": session_id,
+            "turn": turn,
+            "user": user,
+            "trace_id": trace_id,
+            **{k: int(v) for k, v in timings.items()},
+        }
+        self._timing_sink(json.dumps(doc, separators=(",", ":"), sort_keys=True))

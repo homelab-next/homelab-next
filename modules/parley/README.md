@@ -61,6 +61,13 @@ The health check probes `/health` from `parley_health_from`, an inventory host t
 `parley_clients` (the edge): the admission table drops every other source, the guest's own probe
 included. Left empty, the check confirms only that the port listens on the declared address.
 
+## Pronunciation and timings
+
+`parley_pronunciation` (default `{}`: no file, no change) is a site list of respellings applied only to the text sent
+to the voice, never the screen; its format is the header of `homelabnext/parley/pronunciation.py`, and a bad file
+stops PARLEY from starting. Each turn writes one journal line, `record: turn_timing`, of numbers only (`stt_ms`,
+`model_ms`, `tools_ms`, `tool_calls`, `first_audio_ms`, `synth_ms`, `total_ms`).
+
 ## Licences
 
 PARLEY: Apache-2.0. faster-whisper and the Whisper weights: MIT. The voice model (XTTS-v2, non-commercial)

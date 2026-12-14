@@ -195,6 +195,56 @@ def test_the_settings_carry_the_optional_blocks_only_when_set(tmp_path):
     assert s.talk.key == "KeyT" and s.limits.max_tool_calls == 3 and s.tts.service is None
 
 
+PRONOUNCE = {
+    "letters": {"A": "Ay", "C": "See"},
+    "spell": ["ABC"],
+    "designators": [{"prefix": "ZZ", "digits": "each"}],
+    "words": {"Foo&Bar": "Foo and Bar"},
+    "replace": [{"kind": "ipv4", "say": "a remote server"}],
+}
+
+
+def test_the_pronunciation_list_is_a_file_the_settings_name_only_when_set(tmp_path):
+    _v, results = converge(tmp_path, parley_pronunciation=PRONOUNCE)
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    s = load_settings(tmp_path / "etc" / "parley.yml")  # the loader reads and checks the file too
+    assert s.pronunciation_file == str(tmp_path / "etc" / "pronunciation.yml")
+    assert s.pronunciation.apply("ABC at ZZ12") == "A B See at Z Z one two"
+    _v, results = converge(tmp_path)  # emptied: the file goes and the settings name none
+    assert all(r.returncode == 0 for r in results)
+    assert not (tmp_path / "etc" / "pronunciation.yml").exists()
+    assert load_settings(tmp_path / "etc" / "parley.yml").pronunciation_file is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"surprise": []},
+        {"letters": {"AB": "x"}},
+        {"letters": {"a": "x"}},
+        {"letters": {"A": 5}},
+        {"lead": {"A": "x" * 81}},
+        {"spell": ["abc"]},
+        {"spell": "ABC"},
+        {"designators": [{"prefix": "ZZ", "digits": "some"}]},
+        {"designators": [{"prefix": "ZZ"}]},
+        {"words": {"two words": "x"}},
+        {"words": {"k": "line\nbreak"}},
+        {"replace": [{"kind": "regex", "say": "x"}]},
+        {"replace": [{"kind": "cve"}]},
+        {"spell": ["AB"] * 501},
+    ],
+)
+def test_validate_refuses_a_pronunciation_list_of_the_wrong_shape(tmp_path, bad):
+    r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, parley_pronunciation=bad))
+    assert r.returncode != 0, r.stdout
+
+
+def test_validate_passes_a_good_pronunciation_list(tmp_path):
+    r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, parley_pronunciation=PRONOUNCE))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def _unit(tmp_path: Path, name: str) -> str:
     return (tmp_path / "units" / name).read_text()
 

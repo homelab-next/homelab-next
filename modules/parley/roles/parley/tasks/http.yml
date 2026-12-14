@@ -42,6 +42,6 @@
 - name: Enable and start PARLEY (restart when its unit, settings, registry or key changed)
   ansible.builtin.systemd_service:
     name: "{{ parley_unit }}"
-    state: "{{ 'restarted' if (parley_units is changed or parley_settings_written is changed or parley_registry_written is changed) else 'started' }}"
+    state: "{{ 'restarted' if (parley_units is changed or parley_settings_written is changed or parley_registry_written is changed or parley_pronunciation_written is changed) else 'started' }}"
     enabled: true
   when: parley_systemd_manage | bool and not ansible_check_mode

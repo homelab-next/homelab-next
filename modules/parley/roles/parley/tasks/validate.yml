@@ -54,6 +54,43 @@
       parley: servers is a map of at least one loopback http URL with the exact tool names granted; a server whose
       tools return case text needs the model endpoint declared red (parley_llm_tlp_ceiling)
   tags: [health, backup, restore, export, upgrade, readiness]
+# The pronunciation list is checked in shape here; PARLEY's own loader checks it again when it starts.
+- name: Validate the pronunciation list
+  ansible.builtin.assert:
+    that:
+      - parley_pronunciation is mapping
+      - parley_pronunciation | list | difference(['letters', 'lead', 'spell', 'designators', 'words', 'replace']) | length == 0
+      - parley_pronunciation.values() | map('length') | select('gt', 500) | list | length == 0
+      - parley_pronunciation.letters | default({}) is mapping and parley_pronunciation.lead | default({}) is mapping and parley_pronunciation.words | default({}) is mapping
+      - parley_pronunciation.spell | default([]) is sequence and parley_pronunciation.spell | default([]) is not string
+      - parley_pronunciation.designators | default([]) is sequence and parley_pronunciation.designators | default([]) is not string
+      - parley_pronunciation.replace | default([]) is sequence and parley_pronunciation.replace | default([]) is not string
+      - parley_pronunciation.letters | default({}) | list | reject('match', '^[A-Z]\Z') | list | length == 0
+      - parley_pronunciation.lead | default({}) | list | reject('match', '^[A-Z]\Z') | list | length == 0
+      - parley_pronunciation.letters | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - parley_pronunciation.letters | default({}) | dict2items | map(attribute='value') | reject('match', parley_say_pattern) | list | length == 0
+      - parley_pronunciation.lead | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - parley_pronunciation.lead | default({}) | dict2items | map(attribute='value') | reject('match', parley_say_pattern) | list | length == 0
+      - parley_pronunciation.words | default({}) | list | reject('match', '^[!-~]{1,40}\Z') | list | length == 0
+      - parley_pronunciation.words | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - parley_pronunciation.words | default({}) | dict2items | map(attribute='value') | reject('match', parley_say_pattern) | list | length == 0
+      - parley_pronunciation.spell | default([]) | reject('string') | list | length == 0
+      - parley_pronunciation.spell | default([]) | reject('match', '^[A-Z]{1,8}\Z') | list | length == 0
+      - parley_pronunciation.designators | default([]) | select('mapping') | list | length == parley_pronunciation.designators | default([]) | length
+      - parley_pronunciation.designators | default([]) | map('list') | map('sort') | reject('eq', ['digits', 'prefix']) | list | length == 0
+      - parley_pronunciation.designators | default([]) | map(attribute='prefix') | reject('string') | list | length == 0
+      - parley_pronunciation.designators | default([]) | map(attribute='prefix') | reject('match', '^[A-Z]{1,8}\Z') | list | length == 0
+      - parley_pronunciation.designators | default([]) | map(attribute='digits') | reject('in', ['number', 'each']) | list | length == 0
+      - parley_pronunciation.replace | default([]) | select('mapping') | list | length == parley_pronunciation.replace | default([]) | length
+      - parley_pronunciation.replace | default([]) | map('list') | map('sort') | reject('eq', ['kind', 'say']) | list | length == 0
+      - parley_pronunciation.replace | default([]) | map(attribute='kind') | reject('in', ['cve', 'ipv4']) | list | length == 0
+      - parley_pronunciation.replace | default([]) | map(attribute='say') | reject('string') | list | length == 0
+      - parley_pronunciation.replace | default([]) | map(attribute='say') | reject('match', parley_say_pattern) | list | length == 0
+    fail_msg: >-
+      parley: parley_pronunciation is a map with only the keys letters, lead (a capital letter to plain text of at most 80
+      characters), spell (1 to 8 capital letters each), designators ([{prefix, digits: number or each}]), words (a token to
+      plain text) and replace ([{kind: cve or ipv4, say}]), at most 500 entries in each
+  tags: [health, backup, restore, export, upgrade, readiness]
 # The page needs its public name, a real bind address, a port and at least one admitted client (the edge): with
 # no client the port would be dropped for everyone, with no name nothing could be refused by Origin.
 - name: Validate the page

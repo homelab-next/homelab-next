@@ -144,6 +144,12 @@ argument_specs:
         type: dict
         description: Optional limits (see the settings header of homelabnext/parley/settings.py).
         default: {}
+      parley_pronunciation:
+        type: dict
+        description: >-
+          Optional site pronunciation list (letters, lead, spell, designators, words, replace), written to
+          pronunciation.yml and applied only to the text sent to the voice. Empty: no file, no change.
+        default: {}
       parley_registry:
         type: str
         description: The lab's registry file on the controller, copied to the guest. Required.

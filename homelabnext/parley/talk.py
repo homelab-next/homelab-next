@@ -23,6 +23,7 @@ from array import array
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from homelabnext.parley import timing
 from homelabnext.parley.agent import Answer
 from homelabnext.parley.audio import has_speech, pcm16
 from homelabnext.parley.cancel import Cancel
@@ -133,12 +134,14 @@ class Conversation:
         if not samples or not self._detector(samples, RATE):  # an empty press calls nothing
             self._emit({"type": "empty", "message": NOT_HEARD})
             return
+        began = self._clock()  # the end of the operator's speech: the turn's first moment
         text = self._words(pcm)
+        stt_s = self._clock() - began
         if not text:
             self._emit({"type": "not_understood", "message": NOT_UNDERSTOOD})
             return
         self._emit({"type": "transcript", "text": text})
-        self._start_turn(text)
+        self._start_turn(text, timing.TurnTimings(self._clock, started=began, stt_s=stt_s))
 
     def _words(self, pcm: bytes) -> str:
         if self._transcriber is None:
@@ -180,13 +183,17 @@ class Conversation:
             self._voice.cancel()
         self._emit({"type": "interrupted"})
 
-    def _start_turn(self, text: str) -> None:
+    def _start_turn(self, text: str, timings: timing.TurnTimings | None = None) -> None:
         cancel = Cancel()
         self._emit({"type": "thinking"})
 
         def run() -> None:
             try:
-                answer = self._ask(text, cancel)
+                if timings is None:
+                    answer = self._ask(text, cancel)
+                else:  # the turn's thread carries the clock that began at the end of speech
+                    with timing.running(timings):
+                        answer = self._ask(text, cancel)
             except Exception:  # the turn's own failures are fixed sentences inside ask
                 answer = Answer("I could not answer that.", (), "")
             self._last = self._clock()
