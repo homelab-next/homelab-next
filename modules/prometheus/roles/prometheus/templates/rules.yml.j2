@@ -603,6 +603,24 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} hardware collector {{ $labels.collector }} cannot read its source (journalctl -u hnx-hardware-metrics)"
 {% endraw %}
+      # the GPU watchdog (role gpu_watchdog, control gpu-watchdog): its textfile says whether it can page and when it last ran
+      - alert: GpuWatchdogCannotPage
+        expr: hnx_gpu_watchdog_can_page == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the GPU watchdog cannot page (the notify server is unreachable, its token is missing or a page failed and none has got through): a GPU fault here would go unannounced; run its --check-notify and read the problems it names"
+{% endraw %}
+      - alert: GpuWatchdogStale
+        expr: time() - hnx_gpu_watchdog_last_tick_timestamp_seconds > 600
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the GPU watchdog has not run for over 10 minutes (its timer, journalctl -u on its service): nothing is repairing this host's GPUs or inference units"
+{% endraw %}
 {% if prometheus_inference_metric_prefix | length > 0 %}
   - name: hnx-llm-throughput
     rules:

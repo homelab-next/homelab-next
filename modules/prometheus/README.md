@@ -208,6 +208,7 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `RuntimeServiceOnReplacedRelease` | a service still runs a homelab-next runtime release other than the current one (see Runtime release alerts below) | 10m | critical |
 | `EventBridgeEventsQuarantined` | an event bridge refused to forward an event, which is not retried (see Runtime release alerts below) | 0 | critical |
 | `HardwareMetricsStale` / `HardwareCollectorDown` | the metrics file is over 5 minutes old / a collector cannot read its source | 5m / 10m | warning |
+| `GpuWatchdogCannotPage` / `GpuWatchdogStale` | the GPU watchdog's textfile (role `gpu_watchdog`) says the host cannot page (`hnx_gpu_watchdog_can_page` 0) / its last tick is over 10 minutes old | 15m / 0 | critical / warning |
 
 All of them go through the same state-diffed forwarder as every other alert. The rules are proved
 with `promtool test rules`, each firing on its series, silent on the healthy twin, and the event
