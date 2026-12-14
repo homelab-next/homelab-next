@@ -56,6 +56,7 @@ PARLEY sends its model key over plain http to loopback only. When the gateway is
 publish it there on loopback too (`gateway_bind_loopback: true`) and set `parley_llm_loopback_url` to
 the loopback address and the gateway's port: the unit and the role's `--check` then carry the registry's override variable
 (`parley_llm_endpoint_env`, default `HNX_ENDPOINT_INFERENCE`). The role refuses any other address.
+For "what proposals are waiting on me?" grant `list_proposals_waiting` of the vault server (`case_text: true`; its lane `proposals: true`, `listen_loopback: true` for the loopback URL: [mcp-vault](../../docs/mcp-vault.md)).
 
 The health check probes `/health` from `parley_health_from`, an inventory host that is one of
 `parley_clients` (the edge): the admission table drops every other source, the guest's own probe

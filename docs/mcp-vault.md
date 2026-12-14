@@ -1,6 +1,6 @@
 ---
-summary: "The scoped vault server: line, section and search reads, newest-first listing, verdicts named by proposal, and compare-and-swap state writes."
-summary_of: outline:sha256:0b929367a2ee8efa
+summary: "The scoped vault server: line, section and search reads, newest-first listing, verdicts, proposals waiting, a loopback listener and state writes."
+summary_of: outline:sha256:33a99d6d25610ed1
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -90,6 +90,41 @@ lanes:
   replaced verdict is not carried into the vault until that sync accepts a replacement of a lane's
   own verdict. An adjudicator should therefore skip a proposal that already has a verdict and
   replace one only when asked to.
+
+## Proposals waiting: `list_proposals_waiting()`
+
+For a reader that only has to say what is waiting on a person (PARLEY, the voice agent). A lane
+opts in with `proposals: true`; the tool takes no argument, so there is nothing to word a request
+with, and it reads only `proposed/` and `agents/findings/adjudication/`: the lane needs no `readable`
+entry (and gets no other read from the flag). The lane below can do nothing else but this:
+
+```yaml
+lanes:
+  real: {writable: [], proposals: true}
+```
+
+* **Which notes.** The plain `.md` files directly in `proposed/` of `outbox/` and `snapshot/`
+  (a link, a sub-folder or another extension is skipped), newest first, at most 50; `total` counts
+  all of them and `truncated` says more exist. Only the 200 newest names are read, and only the
+  first 4096 bytes of each (its front matter), so a large note costs the same as a small one.
+* **Each row.** `name` (the file name), `title` (the front matter's, else the name), `type`,
+  `severity`, `status`, `created` (UTC: the front matter's `date` and `time`, else the file's
+  modification time), `age_s` (seconds from `created` to now) and `verdict`: the label of the
+  verdict filed as `agents/findings/adjudication/<name>` (a `verdict: LABEL` line, or `Verdict:
+  LABEL`; `LABEL` is `[A-Z][A-Z-]+`), or `""` when there is none, so the proposal is not yet
+  validated. The label is not checked against the verdict set above: a person is the judge.
+* **Text is data.** A title is written by an agent; a client that passes it on treats it as
+  untrusted text.
+
+## Loopback for a caller that may only use loopback: `listen_loopback`
+
+`listen_host` stays the one address the server binds. `listen_loopback: true` (only with a
+`listen_host` that is not itself loopback) also binds the loopback address on the same `listen_port`, with
+the same vault, callers and lanes: one more listener, nothing else changes. Who is asking works
+as before, because a loopback connection has a table entry too (local = the peer, remote = the
+server, both loopback). PARLEY's settings accept only loopback server URLs, so its server URL is
+`http://<loopback address>:<listen_port>/mcp`; the deployment's firewall must not open the port to other
+hosts on loopback's behalf (loopback is not reachable from another host).
 
 ## State files: `write_state_file(path, body, expected_revision)`
 
