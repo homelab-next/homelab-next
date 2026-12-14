@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to upgrade (the watchdog keeps only its state, rewritten by the next tick)
+  ansible.builtin.debug:
+    msg: gpu_watchdog holds no data a upgrade hook must handle
+  tags: [upgrade]

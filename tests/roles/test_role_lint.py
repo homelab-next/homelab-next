@@ -70,6 +70,7 @@ SHIPPED = [
     "etckeeper",
     "events_bus",
     "example_service",
+    "gpu_watchdog",
     "greenbone_target",
     "hardware_metrics",
     "hnx_runtime",

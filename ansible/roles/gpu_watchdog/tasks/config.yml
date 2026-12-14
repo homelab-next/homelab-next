@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+# Split from main so it runs without the readiness check (and in the tests, against fake commands).
+- name: Validate the settings
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Ensure the configuration, libexec, state and textfile directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode | default(omit) }}"
+  loop:
+    # The conf dir is shared with other roles (needrestart keeps it 0700 for its token file): this role only
+    # makes sure it exists and never sets its mode, or two roles flip it on every run.
+    - {path: "{{ gpu_watchdog_conf_dir }}"}
+    - {path: "{{ gpu_watchdog_libexec_dir }}", mode: "0755"}
+    - {path: "{{ gpu_watchdog_state_dir }}", mode: "0755"}
+    - {path: "{{ gpu_watchdog_textfile_dir }}", mode: "0755"}
+
+- name: Write the publish token (owner-only)
+  when: gpu_watchdog_notify_auth_ref != ''
+  ansible.builtin.copy:
+    dest: "{{ gpu_watchdog_notify_auth_file }}"
+    content: "{{ lookup('hnx_secret', gpu_watchdog_notify_auth_ref) }}\n"
+    mode: "0600"
+  no_log: true
+
+- name: Install the watchdog
+  ansible.builtin.copy:
+    src: hnx-gpu-watchdog.py
+    dest: "{{ gpu_watchdog_script }}"
+    mode: "0700"
+
+- name: Write the watchdog's configuration
+  ansible.builtin.copy:
+    dest: "{{ gpu_watchdog_config }}"
+    mode: "0644"
+    content: "{{ gpu_watchdog_settings | to_nice_json }}\n"
+  vars:
+    gpu_watchdog_settings:
+      expected_cards: "{{ gpu_watchdog_expected_cards }}"
+      units: "{{ gpu_watchdog_units }}"
+      prereq_units: "{{ gpu_watchdog_prereq_units }}"
+      gpu_fault_action: "{{ gpu_watchdog_gpu_fault_action }}"
+      reboot_xids: "{{ gpu_watchdog_reboot_xids | map('int') | list }}"
+      watch_xids: "{{ gpu_watchdog_watch_xids | map('int') | list }}"
+      grace_seconds: "{{ gpu_watchdog_grace_seconds | int }}"
+      boot_settle_seconds: "{{ gpu_watchdog_boot_settle_seconds | int }}"
+      max_reboots: "{{ gpu_watchdog_max_reboots | int }}"
+      reboot_window_seconds: "{{ gpu_watchdog_reboot_window_seconds | int }}"
+      max_restarts: "{{ gpu_watchdog_max_restarts | int }}"
+      restart_window_seconds: "{{ gpu_watchdog_restart_window_seconds | int }}"
+      remind_seconds: "{{ gpu_watchdog_remind_seconds | int }}"
+      stopped_reminder_seconds: "{{ gpu_watchdog_stopped_reminder_seconds | int }}"
+      require_start_post: "{{ gpu_watchdog_require_start_post }}"
+      dry_run: "{{ gpu_watchdog_dry_run | bool }}"
+      ntfy_url: "{{ gpu_watchdog_notify_url }}"
+      ntfy_topics: "{{ gpu_watchdog_notify_topics }}"
+      ntfy_priority: "{{ gpu_watchdog_notify_priority | int }}"
+      ntfy_fallback_addr: "{{ gpu_watchdog_notify_fallback_addr }}"
+      ntfy_token_file: "{{ gpu_watchdog_notify_auth_file if gpu_watchdog_notify_auth_ref != '' else '' }}"
+      pause_file: "{{ gpu_watchdog_pause_file }}"
+      state_dir: "{{ gpu_watchdog_state_dir }}"
+      textfile_dir: "{{ gpu_watchdog_textfile_dir }}"
+      systemctl_cli: "{{ gpu_watchdog_systemctl_cli }}"
+      nvidia_smi_cli: "{{ gpu_watchdog_nvidia_smi_cli }}"
+      journalctl_cli: "{{ gpu_watchdog_journalctl_cli }}"
+  register: gpu_watchdog_cfg
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ gpu_watchdog_last_run_dir }}"
+    last_run_group: "{{ gpu_watchdog_last_run_group }}"
+    last_run_writer: "{{ gpu_watchdog_last_run_writer }}"
+
+- name: Install the service and timer
+  ansible.builtin.template:
+    src: "hnx-gpu-watchdog.{{ item }}.j2"
+    dest: "{{ gpu_watchdog_systemd_dir }}/{{ gpu_watchdog_unit }}.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: gpu_watchdog_units_written
+
+- name: Reload systemd when a unit changed
+  ansible.builtin.command:
+    argv: ["{{ gpu_watchdog_systemctl_cli }}", daemon-reload]
+  when: gpu_watchdog_units_written is changed
+  changed_when: true
+
+- name: Prove the paging path read-only (the notify server answers, the token is there, no page has failed)
+  ansible.builtin.command:
+    argv: ["{{ gpu_watchdog_script }}", --config, "{{ gpu_watchdog_config }}", --check-notify]
+  register: gpu_watchdog_paging
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Fail the play when this host cannot page
+  ansible.builtin.assert:
+    that: gpu_watchdog_paging is skipped or gpu_watchdog_paging.rc == 0
+    fail_msg: >-
+      gpu_watchdog: this host cannot page ({{ (gpu_watchdog_paging.stdout | default('') | trim) or (gpu_watchdog_paging.stderr | default('') | trim) }});
+      a watchdog that cannot tell anyone is not a control (LL-669)
+
+- name: Send one labelled TEST message when the configuration changed (skipped in check mode)
+  ansible.builtin.command:
+    argv: ["{{ gpu_watchdog_script }}", --config, "{{ gpu_watchdog_config }}", --test-notify, "role gpu_watchdog applied"]
+  register: gpu_watchdog_test
+  changed_when: true
+  failed_when: false
+  when:
+    - gpu_watchdog_notify_test_on_change | bool
+    - gpu_watchdog_cfg is changed
+    - not ansible_check_mode
+
+- name: Fail the play when the test message did not leave
+  ansible.builtin.assert:
+    that: gpu_watchdog_test is skipped or gpu_watchdog_test.rc == 0
+    fail_msg: >-
+      gpu_watchdog: the test message did not leave
+      ({{ (gpu_watchdog_test.stdout | default('') | trim) or (gpu_watchdog_test.stderr | default('') | trim) }})
+      (gpu_watchdog_notify_test_on_change: false skips the test)
+
+- name: Read whether the timer is enabled and active
+  ansible.builtin.command:
+    argv: ["{{ gpu_watchdog_systemctl_cli }}", "{{ item }}", "{{ gpu_watchdog_unit }}.timer"]
+  loop: [is-enabled, is-active]
+  register: gpu_watchdog_timer_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable and start the timer
+  ansible.builtin.command:
+    argv: ["{{ gpu_watchdog_systemctl_cli }}", enable, --now, "{{ gpu_watchdog_unit }}.timer"]
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - gpu_watchdog_timer_state.results[0].stdout | trim != 'enabled' or gpu_watchdog_timer_state.results[1].stdout | trim != 'active'

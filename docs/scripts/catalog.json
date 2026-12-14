@@ -1107,6 +1107,26 @@
     },
     {
       "exit": {
+        "0": "one tick ran (whatever it found), or a notify check or test succeeded",
+        "1": "the configuration could not be read, or the notify check or test failed"
+      },
+      "id": "gpu-watchdog",
+      "inputs": "the role's JSON configuration, the previous state file, nvidia-smi, the kernel log, systemctl show for each configured unit and each unit's health URL",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-gpu-watchdog",
+      "kind": "job",
+      "language": "python",
+      "outputs": "the state file, a node-exporter textfile, and notify messages on an action, an escalation or a unit stopped on request",
+      "owner": "platform",
+      "path": "ansible/roles/gpu_watchdog/files/hnx-gpu-watchdog.py",
+      "purpose": "Check a GPU host's cards, kernel Xid reports and inference units every minute and repair what it can within a budget (restart a unit, start a prerequisite, reboot the host or escalate), page on every action, and say whether the host can page at all.",
+      "status": "active",
+      "trigger": [
+        "timer:gpu_watchdog/hnx-gpu-watchdog",
+        "role:gpu_watchdog"
+      ]
+    },
+    {
+      "exit": {
         "0": "metrics written (a collector that failed says so in hw_collector_up, it does not fail the run)",
         "2": "the configuration could not be read or the metrics could not be written"
       },
@@ -1749,6 +1769,7 @@
         "timer:status_hub/hnx-hub-collect",
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
+        "timer:gpu_watchdog/hnx-gpu-watchdog",
         "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",

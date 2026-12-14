@@ -40,6 +40,7 @@
 #     - timer:status_hub/hnx-hub-collect
 #     - timer:status_hub/hnx-hub-login-token
 #     - timer:status_hub/hnx-hub-pull
+#     - timer:gpu_watchdog/hnx-gpu-watchdog
 #     - timer:thermal_guard/hnx-thermal-guard
 #     - timer:trino/lake-maintenance
 #     - timer:trivy/scan
