@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every line lands in /etc/modprobe.d, where a line is a command (blacklist, install, remove, softdep, alias):
+# refuse anything that is not an `options <module> <key>=<value>...` line, and anything that could add a line.
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - kernel_module_options_files is defined
+      - kernel_module_options_files is sequence and kernel_module_options_files is not string
+      - kernel_module_options_files | length > 0
+      - kernel_module_options_files | select('mapping') | list | length == kernel_module_options_files | length
+      - kernel_module_options_files | map(attribute='name') | map('string') | reject('match', kernel_module_options_name_pattern) | list | length == 0
+      - kernel_module_options_files | map(attribute='name') | unique | length == kernel_module_options_files | length
+      - kernel_module_options_files | map(attribute='lines') | select('sequence') | reject('string') | list | length == kernel_module_options_files | length
+      - kernel_module_options_files | map(attribute='lines') | map('length') | select('ge', 1) | list | length == kernel_module_options_files | length
+      - kernel_module_options_files | map(attribute='lines') | flatten | map('string') | reject('match', kernel_module_options_line_pattern) | list | length == 0
+      - kernel_module_options_expect_running is sequence and kernel_module_options_expect_running is not string
+      - kernel_module_options_expect_running | select('mapping') | list | length == kernel_module_options_expect_running | length
+      - kernel_module_options_expect_running | map(attribute='path') | map('string') | reject('match', kernel_module_options_path_pattern) | list | length == 0
+      - kernel_module_options_expect_running | map(attribute='key') | map('string') | reject('match', kernel_module_options_key_pattern) | list | length == 0
+      - kernel_module_options_expect_running | map(attribute='value') | map('string') | reject('match', kernel_module_options_value_pattern) | list | length == 0
+      - kernel_module_options_modprobe_dir is match(kernel_module_options_path_pattern)
+      - kernel_module_options_sys_module_dir is match(kernel_module_options_path_pattern)
+      - kernel_module_options_textfile_dir is match(kernel_module_options_path_pattern)
+      - kernel_module_options_conf_dir is match(kernel_module_options_path_pattern)
+      - kernel_module_options_libexec_dir is match(kernel_module_options_path_pattern)
+      - kernel_module_options_systemd_dir is match(kernel_module_options_path_pattern)
+      - kernel_module_options_last_run_dir is match(kernel_module_options_path_pattern)
+      - kernel_module_options_last_run_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - kernel_module_options_modinfo_cli is match(kernel_module_options_cli_pattern)
+      - kernel_module_options_systemctl_cli is match(kernel_module_options_cli_pattern)
+      - kernel_module_options_interval is match(kernel_module_options_calendar_pattern)
+    fail_msg: >-
+      kernel_module_options: files must be a non-empty list of {name, lines} with unique plain names and
+      lines that are exactly `options <module> <key>=<value>...` (no blacklist, install, remove, softdep,
+      alias, comment or blank line); expect_running entries need a plain absolute path, a key and a plain value;
+      plain absolute paths and command names and a plain systemd calendar
+  tags: [health, readiness]

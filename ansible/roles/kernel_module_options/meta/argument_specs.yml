@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Write checked module option files for modules the host already has, and install the read-only check and its timer; never loads or unloads a module.
+    options: &id001
+      kernel_module_options_files:
+        type: list
+        elements: dict
+        required: true
+        description: 'The files to write, a non-empty list of {name, lines}: name is the file name without .conf, lines are `options <module> <key>=<value>...` lines and nothing else (required).'
+      kernel_module_options_expect_running:
+        type: list
+        elements: dict
+        description: 'The values the running module must hold, [{path, key, value}]: path is a file under /proc or /sys, key the option, value what it must read (checked, never changed).'
+        default: []
+      kernel_module_options_modprobe_dir:
+        type: path
+        description: Where the module option files are written.
+        default: /etc/modprobe.d
+      kernel_module_options_sys_module_dir:
+        type: path
+        description: The kernel's module directory; a module with a directory here is one the host has.
+        default: /sys/module
+      kernel_module_options_modinfo_cli:
+        type: str
+        description: The tool that tells whether a module exists on disk (modinfo -n, a read only).
+        default: modinfo
+      kernel_module_options_textfile_dir:
+        type: path
+        description: The node exporter's textfile directory the metrics file is written to (control metrics-agent's textfile_dir).
+        default: /var/lib/homelabnext-textfile
+      kernel_module_options_interval:
+        type: str
+        description: systemd OnCalendar of the check's timer.
+        default: '*-*-* *:0/5:00 UTC'
+      kernel_module_options_conf_dir:
+        type: path
+        description: The directory of the check's configuration (shared with other roles; its mode is never set here).
+        default: /etc/homelabnext
+      kernel_module_options_libexec_dir:
+        type: path
+        description: Where the check is installed.
+        default: /usr/local/libexec/homelabnext
+      kernel_module_options_systemd_dir:
+        type: path
+        description: Where the check's units are written.
+        default: /etc/systemd/system
+      kernel_module_options_systemctl_cli:
+        type: str
+        description: The service manager's command.
+        default: systemctl
+      kernel_module_options_last_run_dir:
+        type: path
+        description: The shared per-host directory of last-run records (role last_run).
+        default: /var/lib/homelabnext/last-run
+      kernel_module_options_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+  config:
+    short_description: Write the option files, the check, its configuration and units (no readiness check; the module check still runs).
+    options: *id001
+  health:
+    short_description: Fail unless every file is in place with the checked content and every expected running value matches ("reload owed" otherwise).
+    options: *id001
+  readiness:
+    short_description: Refuse a module the host does not already have.
+    options: *id001
+  backup:
+    short_description: Nothing to back up.
+    options: *id001
+  restore:
+    short_description: Nothing to restore.
+    options: *id001
+  upgrade:
+    short_description: Nothing pinned.
+    options: *id001
+  export:
+    short_description: Nothing to export.
+    options: *id001

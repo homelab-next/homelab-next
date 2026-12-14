@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Control pci-reset-method: a udev rule keyed to vendor and device id, loaded with a rules reload only
+# (never a trigger), and a check that reads three cached sysfs files per device (never config space).
+- name: Refuse a host that is not Debian-family
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: "pci_reset_method supports Debian-family hosts only (got {{ ansible_facts['os_family'] }})"
+
+- name: Validate the settings and write the rule, the check and its timer
+  ansible.builtin.include_tasks: config.yml

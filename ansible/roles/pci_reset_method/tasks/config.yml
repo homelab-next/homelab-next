@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# Split from main so it runs without the OS assertion (and in the tests, against fake commands).
+# udev is told to reload its rules and nothing else: NO `udevadm trigger`, which would replay add events
+# on live cards. The rule takes effect for a device when it is next enumerated (the next boot, or a
+# re-plug), and the check says so until then.
+- name: Validate the settings
+  ansible.builtin.include_tasks: readiness.yml
+
+- name: Ensure the rules, configuration, libexec and textfile directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode | default(omit) }}"
+  loop:
+    # shared with the distribution and other roles: this role only makes sure the directories exist and
+    # never sets the mode of the rules or configuration directory
+    - {path: "{{ pci_reset_method_rules_dir }}"}
+    - {path: "{{ pci_reset_method_conf_dir }}"}
+    - {path: "{{ pci_reset_method_libexec_dir }}", mode: "0755"}
+    - {path: "{{ pci_reset_method_textfile_dir }}", mode: "0755"}
+
+- name: Write the udev rule
+  ansible.builtin.template:
+    src: 90-hnx-pci-reset-method.rules.j2
+    dest: "{{ pci_reset_method_rules_file }}"
+    mode: "0644"
+  register: pci_reset_method_rule
+
+- name: Make udev read its rules (a reload only; never a trigger)
+  ansible.builtin.command:
+    argv: ["{{ pci_reset_method_udevadm_cli }}", control, --reload]
+  when: pci_reset_method_rule is changed and not ansible_check_mode
+  changed_when: true
+
+- name: Install the check
+  ansible.builtin.copy:
+    src: hnx-pci-reset-check.py
+    dest: "{{ pci_reset_method_script }}"
+    mode: "0755"
+
+- name: Write the check's configuration
+  ansible.builtin.copy:
+    dest: "{{ pci_reset_method_config }}"
+    mode: "0644"
+    content: "{{ pci_reset_method_settings | to_nice_json }}\n"
+  vars:
+    pci_reset_method_settings:
+      sysfs_dir: "{{ pci_reset_method_sysfs_dir }}"
+      devices: "{{ pci_reset_method_devices }}"
+      textfile_dir: "{{ pci_reset_method_textfile_dir }}"
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ pci_reset_method_last_run_dir }}"
+    last_run_group: "{{ pci_reset_method_last_run_group }}"
+    last_run_writer: "{{ pci_reset_method_last_run_writer }}"
+
+- name: Install the service and timer
+  ansible.builtin.template:
+    src: "{{ pci_reset_method_unit }}.{{ item }}.j2"
+    dest: "{{ pci_reset_method_systemd_dir }}/{{ pci_reset_method_unit }}.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: pci_reset_method_units
+
+- name: Reload systemd when a unit changed
+  ansible.builtin.command:
+    argv: ["{{ pci_reset_method_systemctl_cli }}", daemon-reload]
+  when: pci_reset_method_units is changed
+  changed_when: true
+
+- name: Read whether the timer is enabled and active
+  ansible.builtin.command:
+    argv: ["{{ pci_reset_method_systemctl_cli }}", "{{ item }}", "{{ pci_reset_method_unit }}.timer"]
+  loop: [is-enabled, is-active]
+  register: pci_reset_method_timer_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable and start the timer
+  ansible.builtin.command:
+    argv: ["{{ pci_reset_method_systemctl_cli }}", enable, --now, "{{ pci_reset_method_unit }}.timer"]
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - pci_reset_method_timer_state.results[0].stdout | trim != 'enabled' or pci_reset_method_timer_state.results[1].stdout | trim != 'active'
+
+- name: Run the check once so the metrics file exists before the first timer tick (it reads three cached sysfs files per device)
+  ansible.builtin.command:
+    argv: ["{{ pci_reset_method_script }}", --config, "{{ pci_reset_method_config }}"]
+  changed_when: false
+  when: not ansible_check_mode
