@@ -241,6 +241,10 @@ argument_specs:
         elements: str
         description: Addresses a run unit may reach besides the gateway's and its granted servers' (the site's resolvers, when the body resolves names itself).
         default: []
+      orchestration_activity_token_ref:
+        type: str
+        description: "'secret:' reference of the token every agent run reports its live state to the status hub with (sealed with the host's key for each profile and loaded by every run unit); empty: no run reports. Give the body --activity-url too, and allow the hub's address in orchestration_agent_resolver_addresses."
+        default: ''
       orchestration_agent_probe:
         type: bool
         description: Health starts a transient unit under the installed template's own address and syscall properties and asks the gateway's /healthz (tasks/agent_network_probe.yml), so a run unit that cannot reach the gateway is a failed health check, not an empty journal.

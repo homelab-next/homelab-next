@@ -206,6 +206,28 @@
          or status_hub_tls_files is changed) else 'started' }}
   when: status_hub_start | bool
 
+# The push ingest (status_hub_ingest_senders): a second unit, started and restarted with the hub's
+# configuration and secrets (it reads the same agents.yml and secrets.env).
+- name: Write the push ingest's unit
+  ansible.builtin.template:
+    src: hnx-hub-ingest.service.j2
+    dest: "{{ status_hub_systemd_dir }}/hnx-hub-ingest.service"
+    owner: root
+    group: root
+    mode: "0644"
+  register: status_hub_ingest_unit
+  when: status_hub_ingest_senders | length > 0
+
+- name: Enable and start the push ingest, restarting it when its unit, configuration or secrets changed
+  ansible.builtin.systemd_service:
+    name: hnx-hub-ingest.service
+    enabled: true
+    daemon_reload: "{{ status_hub_ingest_unit is changed }}"
+    state: >-
+      {{ 'restarted' if (status_hub_ingest_unit is changed or status_hub_config is changed
+         or status_hub_env is changed or status_hub_tls_files is changed) else 'started' }}
+  when: status_hub_ingest_senders | length > 0 and status_hub_start | bool
+
 - name: Wait for the hub to answer (plain HTTP)
   ansible.builtin.uri:
     url: "http://{{ ('[' ~ status_hub_bind_address ~ ']') if ':' in status_hub_bind_address else status_hub_bind_address }}:{{ status_hub_port | int }}/status.json"

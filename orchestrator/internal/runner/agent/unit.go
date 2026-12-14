@@ -38,6 +38,11 @@ const (
 	// DefaultCredStore holds each profile's host-sealed gateway key,
 	// hnx-agent-<slug>.gateway-key (systemd-creds encrypt --name=gateway-key), root-only.
 	DefaultCredStore = "/etc/credstore.encrypted"
+	// CredentialActivityToken names the optional sealed credential
+	// hnx-agent-<slug>.activity-token: the runner body's bearer token for the status hub's push
+	// ingest (RenderConfig.ActivityToken). A deploy that sets it seals it for every profile, the
+	// service manager refusing to start a unit whose credential file is missing.
+	CredentialActivityToken = "activity-token"
 	// unitEndGrace bounds how long a stopped unit may take to end before the run is given up as
 	// Internal (the template's TimeoutStopSec= is well inside it).
 	unitEndGrace = 60 * time.Second
