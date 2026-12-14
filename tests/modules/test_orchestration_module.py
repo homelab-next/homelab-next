@@ -2,7 +2,7 @@
 """The orchestration provider module, ``modules/orchestration`` (README.md beside the manifest).
 
 * The public tree loads clean, and the module's ``roles/`` holds only its one contributed role.
-* The manifest declares no egress and the row an example public name (no route without the grant); the row's metrics credential, the
+* The manifest declares only an optional egress to the status hub and the row an example public name (no route without the grant); the row's metrics credential, the
   credentials the manifest lists and the role's default references are one set; the row's port is
   the role's default.
 * A fictional overlay that places it on a guest (every other required core slot an incumbent)
@@ -152,9 +152,17 @@ def test_roles_holds_only_the_contributed_role():
     assert [c["file"] for c in manifest["contributes"]["roles"]] == ["roles/orchestration"]
 
 
-def test_the_manifest_has_no_egress_and_the_row_no_public_route():
+def test_the_manifest_has_only_the_optional_hub_egress_and_the_row_no_public_route():
     manifest = ld.load_yaml(MODULE / "module.yml")
-    assert manifest["egress"] == "none"
+    # no route is owed: the one entry is the per-site option of the live agent view (status hub)
+    assert manifest["egress"] == [
+        {
+            "host": "server",
+            "to": ["svc:status-hub"],
+            "optional": True,
+            "purpose": manifest["egress"][0]["purpose"],
+        }
+    ]
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["orchestration"]
     assert row["public_hostname"].endswith(".example.internal") and row["auth"] == "own"
     assert "version" not in row  # a provider's row takes product.version
@@ -170,7 +178,8 @@ def test_the_row_port_credentials_and_references_are_one_set():
         "secret": defaults["orchestration_metrics_ref"],
     }
     listed = {c["secret"] for c in ld.load_yaml(MODULE / "module.yml")["credentials"]}
-    refs = {v for k, v in defaults.items() if k.endswith("_ref") and isinstance(v, str)}
+    # an optional reference defaults to "" (orchestration_activity_token_ref: the site names it)
+    refs = {v for k, v in defaults.items() if k.endswith("_ref") and isinstance(v, str) and v}
     assert refs == listed, refs ^ listed
     # the three a caller outside the module holds are granted, never the provider's alone
     holders = {c["secret"]: c["holder"] for c in ld.load_yaml(MODULE / "module.yml")["credentials"]}

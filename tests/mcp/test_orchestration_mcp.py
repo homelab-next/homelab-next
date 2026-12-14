@@ -223,6 +223,15 @@ def test_queue_now_with_nothing_queued_has_no_age(tmp_path, ctl):
     assert out["oldest_queued_age_seconds"] is None and out["active"] == []
 
 
+def test_queue_now_reads_a_null_active_list_as_empty(tmp_path, ctl):
+    # the controller's answer when nothing is in a now-state: `"active": null`, not `[]`
+    Fake.queue = {"by_state": {"done": 5, "failed": 2}, "active": None}
+    err, out = call(store(tmp_path, ctl), "orch_queue_now")
+    assert not err
+    assert out["now"] == {"queued": 0, "admitted": 0, "running": 0, "awaiting_inference": 0}
+    assert out["active"] == []
+
+
 def test_running_merges_both_states_longest_first_with_age_and_backend(tmp_path, ctl):
     err, out = call(store(tmp_path, ctl), "orch_running")
     assert not err and out["truncated"] is False and out["shown"] == 3

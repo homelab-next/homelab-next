@@ -17,7 +17,7 @@ prometheus_interval_pattern: '^[1-9][0-9]{0,3}[sm]\Z'
 # the rules the role ships, by name (health proves each is loaded)
 prometheus_base_rule_names: [Watchdog, TargetDown, NoTargets, DiskAlmostFull, FilesystemReadOnly, MemoryPressure, UpsOnBattery, UpsLowBattery, UpsReplaceBattery, UpsMonitorDown, UpsUnreadable, UpsCheckStale]
 # the hardware rules (always rendered: a host without the families never fires them)
-prometheus_hardware_rule_names: [CpuTemperatureHigh, CpuTemperatureCritical, NvmeTemperatureHigh, NvmeTemperatureCritical, GpuTemperatureHigh, GpuTemperatureCritical, GpuPowerOverCap, GpuPowerCapNotApplied, GpuLost, GpuCountDropped, GpuDriverError, GpuNotComputing, PoolUnhealthy, PoolDeviceErrors, PoolDataErrors, PoolAlmostFull, BoardSensorCritical, BoardSensorWarning, FanFailed, FanReadingLost, BoardCriticalEvent, GuestDown, HardwareMetricsStale, HardwareCollectorDown]
+prometheus_hardware_rule_names: [CpuTemperatureHigh, CpuTemperatureCritical, NvmeTemperatureHigh, NvmeTemperatureCritical, GpuTemperatureHigh, GpuTemperatureCritical, GpuPowerOverCap, GpuPowerCapNotApplied, GpuLost, GpuCountDropped, GpuDriverError, GpuNotComputing, PoolUnhealthy, PoolDeviceErrors, PoolDataErrors, PoolAlmostFull, BoardSensorCritical, BoardSensorWarning, FanFailed, FanReadingLost, BoardCriticalEvent, GuestDown, HardwareMetricsStale, HardwareCollectorDown, GpuWatchdogCannotPage, GpuWatchdogStale]
 prometheus_snmp_rule_names: [NetworkPortDown, NetworkPortErrors, NetworkPortSpeedDropped, NasDiskUnhealthy, NasDiskTemperatureHigh, NasVolumeNotReady, NasVolumeAlmostFull, NasFanStopped]
 prometheus_llm_rule_names: [LlmProbeFailed, LlmProbeSlow]
 # the model-server throughput rule (always rendered: it reads the llama.cpp servers' own metrics, no probe needed)

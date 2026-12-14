@@ -189,7 +189,7 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `GpuTemperatureHigh` / `Critical` | a GPU over 85 / 92 C (settings) | 5m / 1m | warning / critical |
 | `GpuPowerOverCap` | a GPU's draw (`hw:gpu_power_watts`: its reading, or the rate of its energy counter) over `prometheus_alert_gpu_power_cap_watts` (200) for the window (a spike during prefill is accepted) | 5m | warning |
 | `GpuPowerCapNotApplied` | a GPU's power limit in force is over the cap (a restarted guest whose cap script did not run) | 10m | critical |
-| `GpuLost` | the driver reports a card it cannot reach, or the host has more GPU PCI functions than the driver lists (fallen off the bus) | 2m | critical |
+| `GpuLost` | the driver reports a card it cannot reach, or the host has more GPU PCI functions than the driver lists (fallen off the bus; a display adapter the driver never lists is left out through the host's `gpu_ignore_pci_ids`) | 2m | critical |
 | `GpuCountDropped` | fewer GPUs are reachable than at any time in the last day | 5m | critical |
 | `GpuDriverError` | a new driver fault report (an Xid, a wedged device) in the kernel log; clears after `prometheus_alert_board_event_window` | 0 | critical |
 | `GpuNotComputing` | a host marked `expect_gpu_processes` has no process holding GPU memory: the inference server fell back to the CPU or stopped | `prometheus_alert_gpu_idle_for` (10m) | critical |
@@ -208,6 +208,7 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `RuntimeServiceOnReplacedRelease` | a service still runs a homelab-next runtime release other than the current one (see Runtime release alerts below) | 10m | critical |
 | `EventBridgeEventsQuarantined` | an event bridge refused to forward an event, which is not retried (see Runtime release alerts below) | 0 | critical |
 | `HardwareMetricsStale` / `HardwareCollectorDown` | the metrics file is over 5 minutes old / a collector cannot read its source | 5m / 10m | warning |
+| `GpuWatchdogCannotPage` / `GpuWatchdogStale` | the GPU watchdog's textfile (role `gpu_watchdog`) says the host cannot page (`hnx_gpu_watchdog_can_page` 0) / its last tick is over 10 minutes old | 15m / 0 | critical / warning |
 
 All of them go through the same state-diffed forwarder as every other alert. The rules are proved
 with `promtool test rules`, each firing on its series, silent on the healthy twin, and the event

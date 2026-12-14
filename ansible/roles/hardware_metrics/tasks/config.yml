@@ -39,6 +39,7 @@
       pci_dir: "{{ hardware_metrics_pci_dir }}"
       proc_dir: "{{ hardware_metrics_proc_dir }}"
       journal_cli: "{{ hardware_metrics_journal_cli }}"
+      gpu_ignore_pci_ids: "{{ hardware_metrics_gpu_ignore_pci_ids }}"
       expect_gpu_processes: "{{ hardware_metrics_expect_gpu_processes | bool }}"
       node: "{{ hardware_metrics_node | string }}"
       systemctl_cli: "{{ hardware_metrics_systemctl_cli }}"

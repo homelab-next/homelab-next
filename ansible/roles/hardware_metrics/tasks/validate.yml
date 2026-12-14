@@ -23,6 +23,8 @@
       - "'event_bridge' not in hardware_metrics_collectors or hardware_metrics_event_bridge_stats_files | length > 0"
       - hardware_metrics_journal_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_expect_gpu_processes is boolean
+      - hardware_metrics_gpu_ignore_pci_ids is sequence and hardware_metrics_gpu_ignore_pci_ids is not string
+      - hardware_metrics_gpu_ignore_pci_ids | reject('match', hardware_metrics_pci_id_pattern) | list | length == 0
       - hardware_metrics_guest_conf_dirs is sequence and hardware_metrics_guest_conf_dirs is not string
       - hardware_metrics_guest_conf_dirs | reject('match', hardware_metrics_path_pattern) | list | length == 0
       - hardware_metrics_last_run_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
@@ -41,5 +43,5 @@
       hardware_metrics: collectors must be a non-empty list without repeats of
       {{ hardware_metrics_known_collectors | join(', ') }}; plain absolute paths, plain command names,
       a plain systemd calendar, a host name for the node, a health age of at least 60 seconds, and for
-      event_bridge at least one statistics file
+      event_bridge at least one statistics file, and PCI ids to ignore written 0xVVVV:0xDDDD
   tags: [health, readiness]

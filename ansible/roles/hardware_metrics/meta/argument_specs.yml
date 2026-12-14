@@ -113,6 +113,11 @@ argument_specs:
         type: str
         description: The journal tool the GPU collectors read this boot's kernel log with (driver error reports).
         default: journalctl
+      hardware_metrics_gpu_ignore_pci_ids: &id032
+        type: list
+        elements: str
+        description: Display-class PCI functions the compute driver never lists, as 0xVENDOR:0xDEVICE ids, left out of hw_gpu_pci_devices (counted in hw_gpu_pci_ignored).
+        default: []
       hardware_metrics_expect_gpu_processes: &id021
         type: bool
         description: A workload is expected to compute on this host's GPUs at all times (an alert fires when none does).
@@ -150,6 +155,7 @@ argument_specs:
       hardware_metrics_runtime_prefix: *id030
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
+      hardware_metrics_gpu_ignore_pci_ids: *id032
       hardware_metrics_expect_gpu_processes: *id021
   health:
     short_description: Fail unless the metrics file is fresh and every chosen collector read its source.
@@ -184,6 +190,7 @@ argument_specs:
       hardware_metrics_runtime_prefix: *id030
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
+      hardware_metrics_gpu_ignore_pci_ids: *id032
       hardware_metrics_expect_gpu_processes: *id021
   readiness:
     short_description: Fail unless the settings hold and every chosen collector's command is on this host.
@@ -218,6 +225,7 @@ argument_specs:
       hardware_metrics_runtime_prefix: *id030
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
+      hardware_metrics_gpu_ignore_pci_ids: *id032
       hardware_metrics_expect_gpu_processes: *id021
   backup:
     short_description: Nothing to back up (no data of its own).

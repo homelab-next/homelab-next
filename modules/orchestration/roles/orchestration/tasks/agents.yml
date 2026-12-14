@@ -25,9 +25,26 @@
 - name: Seal each agent profile's gateway key on the host
   ansible.builtin.include_tasks: seal.yml
   loop: "{{ orchestration_agent_profiles }}"
+  vars:
+    orchestration_seal_ref: "{{ orchestration_agent_profile.gateway_key }}"
+    orchestration_seal_label: "{{ orchestration_agent_cred_label }}"
   loop_control:
     loop_var: orchestration_agent_profile
     label: "{{ orchestration_agent_profile.key }}"
+
+# The status hub's push token, one secret sealed once per profile (every unit loads it when the
+# controller's unit.activity_token is on: a unit whose credential file is missing does not start).
+- name: Seal the status hub's activity token for each agent profile
+  ansible.builtin.include_tasks: seal.yml
+  loop: "{{ orchestration_agent_profiles }}"
+  vars:
+    orchestration_seal_ref: "{{ orchestration_activity_token_ref }}"
+    orchestration_seal_label: activity-token
+  loop_control:
+    loop_var: orchestration_agent_profile
+    label: "{{ orchestration_agent_profile.key }}"
+  no_log: true
+  when: orchestration_activity_token_ref | length > 0
 
 # The render reads the configuration the controller is about to check (controller.check.yaml) and
 # the profiles just installed. --check writes nothing and exits 1 when a file differs or is

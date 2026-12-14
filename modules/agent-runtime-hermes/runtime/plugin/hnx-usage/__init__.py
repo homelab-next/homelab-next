@@ -6,7 +6,7 @@
 #   owner: platform
 #   trigger: [script:agent-runtime-hermes]
 #   inputs: the runtime's hook arguments; HNX_RUN_DIR, HNX_RUNNER_STATE, HNX_MODEL_ROLE and HNX_TOOL_MAP from the runner body
-#   outputs: lines appended to $HNX_RUN_DIR/usage.jsonl and to $HNX_RUNNER_STATE
+#   outputs: lines appended to $HNX_RUN_DIR/usage.jsonl and to $HNX_RUNNER_STATE; with HNX_ACTIVITY_SPOOL set, summary steps appended to $HNX_RUN_DIR/activity.jsonl
 #   exit:
 #     "0": not run as a program; the runtime imports it as a plugin from the run's home
 """The runtime-side half of the agent-runner provider: one usage record per model call and per
@@ -37,6 +37,8 @@ A hook never raises into the runtime. Standard library only.
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
 import json
 import os
 import re
@@ -47,6 +49,46 @@ import time
 _LOCK = threading.Lock()
 _BUDGETS = ("input_tokens", "output_tokens", "cost_usd", "tool_calls")
 _OUTCOMES = {"ok": "ok", "error": "error", "blocked": "refused", "cancelled": "error"}
+
+
+_SPOOL_TOTALS = {"records": 0, "bytes": 0}
+_LAST_BEAT = [0.0]
+#: seconds between two heartbeats of a streaming call (activity.HEARTBEAT_S)
+HEARTBEAT_S = 30
+
+
+def _activity():
+    """The sibling ``activity`` module, loaded by path (a plugin may not be a package)."""
+    mod = getattr(_activity, "cached", None)
+    if mod is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "activity.py")
+        spec = importlib.util.spec_from_file_location("hnx_usage_activity", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _activity.cached = mod
+    return mod
+
+
+def _tool(name):
+    try:
+        return _activity().tool_name(name)
+    except Exception:
+        return None
+
+
+def _spool(kind: str, **fields) -> None:
+    """One summary step for the hub (names and numbers only), only when the runner body turned
+    activity reporting on (``HNX_ACTIVITY_SPOOL``); the sender in the body forwards it."""
+    run_dir = os.environ.get("HNX_RUN_DIR")
+    if not run_dir or not os.environ.get("HNX_ACTIVITY_SPOOL"):
+        return
+    try:  # reporting must never cost the usage record that follows it
+        act = _activity()
+        record = {"kind": kind, "time": act.now_iso()}
+        record.update({k: v for k, v in fields.items() if v is not None})
+        act.spool_append(run_dir, record, _SPOOL_TOTALS)
+    except Exception:
+        return
 
 
 def _append(path: str | None, record: dict) -> None:
@@ -97,9 +139,18 @@ def on_call(usage=None, **_):
             if read:
                 record["cache_read_tokens"] = read
     _stream(record)
+    _spool(
+        "usage",
+        outcome="success" if record["sized"] else "info",
+        tokens_in=(record.get("input_tokens", 0) + record.get("cache_read_tokens", 0))
+        if record["sized"]
+        else None,
+        tokens_out=record.get("output_tokens") if record["sized"] else None,
+    )
 
 
 def on_error(status_code=None, reason=None, error=None, api_duration=None, **_):
+    _spool("error", outcome="error")
     kind = error.get("type") if isinstance(error, dict) else None
     event = {
         "event": "api_error",
@@ -145,7 +196,31 @@ def on_classify(status_code=None, error_code=None, error_body=None, **_):
     _state(event)
 
 
+def on_call_start(**_):
+    """A model call was sent and is not answered yet: the session's current step."""
+    _LAST_BEAT[0] = time.time()
+    _spool("prompt", outcome="pending")
+
+
+def on_tool_start(tool_name=None, **_):
+    _spool("tool_start", tool=_tool(tool_name), outcome="pending")
+
+
+def on_stream_delta(**_):
+    """Progress of a streaming call: at most one heartbeat per HEARTBEAT_S. A call that does not
+    stream never reaches this hook, so it is never reported as progressing."""
+    now = time.time()
+    if now - _LAST_BEAT[0] >= HEARTBEAT_S:
+        _LAST_BEAT[0] = now
+        _spool("heartbeat", outcome="info")
+
+
 def on_tool(tool_name=None, duration_ms=None, status=None, **_):
+    _spool(
+        "tool_end",
+        tool=_tool(tool_name),
+        outcome="success" if status == "ok" else "error",
+    )
     name = tool_name if isinstance(tool_name, str) else ""
     entry = next(
         ((sid, name[len(p) :]) for p, sid in _tool_map().items() if name.startswith(p)), None
@@ -196,3 +271,11 @@ def register(ctx):
     ctx.register_hook("transform_api_error_classification", _safe(on_classify))
     ctx.register_hook("post_tool_call", _safe(on_tool))
     ctx.register_hook("on_session_end", _safe(on_end))
+    # the hub's live view of the run (HNX_ACTIVITY_SPOOL); each is an observer, fail-open
+    for name, fn in (
+        ("pre_api_request", on_call_start),
+        ("on_tool_start", on_tool_start),
+        ("on_stream_delta", on_stream_delta),
+    ):
+        with contextlib.suppress(Exception):  # a runtime without the hook keeps the usage records
+            ctx.register_hook(name, _safe(fn))

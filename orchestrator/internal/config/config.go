@@ -231,6 +231,12 @@ type AgentUnit struct {
 	CPUQuota  string `yaml:"cpu_quota"`
 	// ResolverAddresses are allowed besides the gateway when the runner body resolves names itself.
 	ResolverAddresses []string `yaml:"resolver_addresses"`
+	// ActivityToken makes every run unit load the sealed credential "activity-token" beside the
+	// profile's gateway key (<credstore>/hnx-agent-<profile>.activity-token), which the runner
+	// body reads to report the run's live state to the status hub. Reporting stays off in a run
+	// whose body is given no --activity-url. The hub's address is allowed through
+	// resolver_addresses.
+	ActivityToken bool `yaml:"activity_token"`
 }
 
 // IsZero reports whether a sets nothing.
@@ -243,7 +249,7 @@ func (a AgentRunner) IsZero() bool {
 // IsZero reports whether u sets nothing.
 func (u AgentUnit) IsZero() bool {
 	return u.ControllerUser == "" && u.InputRoot == "" && u.OutputRoot == "" && u.ConfigRoot == "" && u.CredStore == "" &&
-		u.MemoryMax == "" && u.TasksMax == 0 && u.CPUQuota == "" && len(u.ResolverAddresses) == 0
+		u.MemoryMax == "" && u.TasksMax == 0 && u.CPUQuota == "" && len(u.ResolverAddresses) == 0 && !u.ActivityToken
 }
 
 // WithDefaults is u with every unset field at its default.

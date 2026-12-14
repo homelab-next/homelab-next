@@ -9,7 +9,7 @@ behind the agent-runner contract
 | Part | What it is |
 |---|---|
 | `runtime/runner_body.py` | the runner body: one session spec in, one run of the runtime, the contract's usage stream and answer out. Standard library only, run as `python3 -I` |
-| `runtime/plugin/hnx-usage/` | a runtime plugin: one `call` record per model call and one `tool_call` record per MCP tool call, written as they happen |
+| `runtime/plugin/hnx-usage/` | a runtime plugin: one `call` record per model call and one `tool_call` record per MCP tool call, written as they happen; with `--activity-url`, also the run's live steps for the status hub (`activity.py`, [docs/status.md](../../docs/status.md) "The agent runner's live view") |
 | `patches/0001-mcp-call-meta.patch` | the one source change (listed in `module.yml`, see [Patches](#patches)) |
 | `runtime/pin.yml`, `runtime/requirements.txt` | what "1.0.0" is, by hash, and the interpreter it runs on, by hash |
 | `roles/agent_runtime_hermes/`, `playbooks/` | the install on a guest (see [Installing on a guest](#installing-on-a-guest)) |

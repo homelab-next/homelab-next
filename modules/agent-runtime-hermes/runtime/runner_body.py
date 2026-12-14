@@ -69,6 +69,16 @@ characters dropped) to its own stderr and to ``$HNX_RUN_DIR/body.log``, which th
 reads into the run's error text. It is advisory: nothing classifies from it (the ``end`` record is
 still typed signals only), and a run that completes writes none.
 
+**Live state for the status hub** (optional). With ``--activity-url URL`` and a credential
+``activity-token`` the body reports the run's live state to the hub's push ingest, summary tier
+only: ``session_start`` before the runtime starts, one step per model call, tool and heartbeat
+(the usage plugin writes them to ``$HNX_RUN_DIR/activity.jsonl``; ``plugin/hnx-usage/activity.py``
+is the sender, which runs in a thread of this process and holds the token, never the runtime),
+then ``session_end`` when the turn completed or an ``error`` event when it did not. The run id is
+the session id and the profile's agent key the agent, so a hub session is the controller's job.
+A push that fails is dropped and counted (one line on stderr at the end); it never fails, delays
+or changes the run. ``--activity-allow-plain-http`` opts in to an ``http://`` URL.
+
 ``--no-usage-plugin`` runs the runtime as upstream ships it. Its only usage report is one total
 per run, written by a one-shot mode that takes the prompt in argv, which the contract forbids; so
 the stream then holds no call record and no typed ending at all. The module's conformance run
@@ -80,11 +90,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -105,6 +117,8 @@ EXIT_CLASSES = {
 RUN_TOKEN_HEADER = "X-HNX-Run-Token"
 TAG_HEADER = "X-HNX-Tag"
 PLUGIN = "hnx-usage"
+#: the sender's credential in $CREDENTIALS_DIRECTORY (optional: without it nothing is reported)
+ACTIVITY_CREDENTIAL = "activity-token"
 #: seconds the runtime's own gateway process may idle before it exits by itself (default 600)
 IDLE_EXIT_S = 5
 STOP_WAIT_S = 10.0
@@ -165,6 +179,51 @@ OFF: dict[str, Any] = {
     "mcp": {"auto_reload_on_config_change": False},
     "hooks_auto_accept": False,
 }
+
+
+def load_sender(plugin_dir: str):
+    """The activity module of the usage plugin's directory (not a package: loaded by path)."""
+    spec = importlib.util.spec_from_file_location(
+        "hnx_activity", os.path.join(plugin_dir, "activity.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def start_activity(argv: list[str], plugin_dir: str, spec: dict[str, Any], run_dir: str):
+    """The run's activity sender, started, or None when reporting is off or cannot be set up.
+    Never raises: the run does not depend on it."""
+    try:
+        url = argv[argv.index("--activity-url") + 1] if "--activity-url" in argv else ""
+        if not url:
+            return None
+        with open(
+            os.path.join(os.environ["CREDENTIALS_DIRECTORY"], ACTIVITY_CREDENTIAL), "rb"
+        ) as f:
+            token = f.read().decode().strip()
+        mod = load_sender(plugin_dir)
+        host = socket.gethostname().split(".")[0]
+        sender = mod.Sender(
+            url,
+            token,
+            run_dir,
+            {
+                "session_id": str(spec.get("run_id") or ""),
+                "agent": str(spec.get("agent_key") or ""),
+                "model": str((spec.get("target") or {}).get("model_role") or ""),
+                "host": host,
+                "runtime": "hermes",
+            },
+            allow_plain_http="--activity-allow-plain-http" in argv,
+        )
+        if not sender.enabled:
+            return None
+        sender.emit("session_start")
+        sender.start()
+        return sender
+    except Exception:
+        return None
 
 
 def refuse(why: str) -> int:
@@ -439,6 +498,8 @@ def main(argv: list[str]) -> int:
     # one home per run, never shared and never linked to another's (the runtime keeps its
     # gateway lock, socket and state there); a short path, because its socket lives in it
     home = tempfile.mkdtemp(prefix="hnx-", dir=tempfile.gettempdir())
+    sender = None
+    reported = False
     try:
         os.mkdir(os.path.join(home, "tmp"), 0o700)
         state = os.path.join(home, "runner-state.jsonl")
@@ -481,6 +542,9 @@ def main(argv: list[str]) -> int:
         }
         if token:
             env["HNX_RUN_TOKEN"] = token
+        sender = start_activity(argv, plugin_dir, spec, run_dir)
+        if sender is not None and use_plugin:
+            env["HNX_ACTIVITY_SPOOL"] = "1"
         # how the plugin turns the runtime's name for a tool back into (server id, tool)
         with open(tool_map, "w", encoding="utf-8") as f:
             json.dump({tool_prefix(s): s for s in wanted}, f)
@@ -532,6 +596,12 @@ def main(argv: list[str]) -> int:
                 open(os.path.join(run_dir, DIAG_FILE), "w", encoding="utf-8") as f,
             ):
                 f.write(why + "\n")
+        if sender is not None:
+            sender.emit(
+                "session_end" if status == 0 else "error",
+                outcome="success" if status == 0 else "error",
+            )
+            reported = True
         if backend_absent(events):
             with open(stream, "a", encoding="utf-8") as f:
                 f.write('{"type":"signal","signal":"backend_absent"}\n')
@@ -540,6 +610,16 @@ def main(argv: list[str]) -> int:
                 f.write(json.dumps(end, separators=(",", ":")) + "\n")
         return status
     finally:
+        if sender is not None:
+            with contextlib.suppress(Exception):
+                if not reported:  # the body itself failed: the hub should not show a live run
+                    sender.emit("error", outcome="error")
+                sender.close()
+                print(
+                    f"activity: sent {sender.sent}, dropped {sender.dropped}, "
+                    f"failed posts {sender.failed_posts}",
+                    file=sys.stderr,
+                )
         _stop_gateway(home)
         shutil.rmtree(home, ignore_errors=True)
 
