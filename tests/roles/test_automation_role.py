@@ -608,25 +608,65 @@ def _render(template: str, **vars_) -> str:
     return env.from_string((ROLE_DIR / "templates" / template).read_text()).render(**vars_)
 
 
+def _tasks(name: str) -> list[dict]:
+    return yaml.safe_load((ROLE_DIR / "tasks" / name).read_text())
+
+
 @pytest.mark.static
-def test_the_broker_forward_pins_the_host_key_and_binds_a_group_owned_socket():
+def test_the_broker_link_is_a_socket_whose_connections_are_stdio_ssh_logins():
     fixed = yaml.safe_load((ROLE_DIR / "vars" / "main.yml").read_text())
-    unit = _render(
-        "broker-tunnel.service.j2",
-        **{
-            v("broker_tunnel_user"): "hnx-fwd", v("broker_ssh_port"): 22, v("broker_ssh_user"): "agent-fwd",
-            v("broker_host"): "broker.example.internal", v("broker_socket_dir"): "/run/hnx-fwd",
-            v("broker_remote_socket"): "/run/hnx-broker/broker.sock", v("broker_socket_mask"): "0117",
-            v("broker_state_dir"): fixed[v("broker_state_dir")], v("broker_group"): fixed[v("broker_group")],
-        },
-    )  # fmt: skip
-    for must in ("-o StrictHostKeyChecking=yes", "-o IdentitiesOnly=yes", "-o BatchMode=yes",
-                 "-o ExitOnForwardFailure=yes", "-o GlobalKnownHostsFile=/dev/null",
-                 "-o StreamLocalBindMask=0117", "-o StreamLocalBindUnlink=yes",
-                 "-L /run/hnx-fwd/broker.sock:/run/hnx-broker/broker.sock", "agent-fwd@broker.example.internal",
-                 "NoNewPrivileges=yes", "ProtectSystem=strict", "Restart=always"):  # fmt: skip
+    common = {
+        v("broker_tunnel_user"): "hnx-fwd", v("broker_group"): fixed[v("broker_group")],
+        v("broker_socket_dir"): "/run/hnx-fwd", v("broker_socket_mode"): "0660",
+        v("broker_max_connections"): 8, v("broker_ssh_port"): 22, v("broker_ssh_user"): "agent-fwd",
+        v("broker_host"): "broker.example.internal", v("broker_state_dir"): fixed[v("broker_state_dir")],
+    }  # fmt: skip
+    sock = _render("broker.socket.j2", **common)
+    for must in ("ListenStream=/run/hnx-fwd/broker.sock", "SocketUser=hnx-fwd", f"SocketGroup={fixed[v('broker_group')]}",
+                 "SocketMode=0660", "Accept=yes", "MaxConnections=8"):  # fmt: skip
+        assert must in sock, must
+    unit = _render("broker@.service.j2", **common)
+    for must in ("StandardInput=socket", "StandardOutput=socket", "-o StrictHostKeyChecking=yes",
+                 "-o IdentitiesOnly=yes", "-o BatchMode=yes", "-o GlobalKnownHostsFile=/dev/null",
+                 "-o ClearAllForwardings=yes", "agent-fwd@broker.example.internal",
+                 "NoNewPrivileges=yes", "ProtectSystem=strict"):  # fmt: skip
         assert must in unit, must
-    assert "-N -T" in unit and "password" not in unit.lower() and "ssh-" not in unit
+    exec_line = next(x for x in unit.splitlines() if x.startswith("ExecStart="))
+    # a stdio login: no -N, no -L, no remote command (the broker host's key forces the relay)
+    assert " -T " in exec_line and " -N" not in unit and " -L " not in unit and "ssh-" not in unit
+    assert "password" not in unit.lower()
+    assert unit.rstrip().endswith("ProtectSystem=strict") or "Restart=always" not in unit
+    assert not (ROLE_DIR / "templates" / "broker-tunnel.service.j2").exists()
+    assert v("broker_remote_socket") not in yaml.safe_load((ROLE_DIR / "defaults" / "main.yml").read_text())
+
+
+@pytest.mark.static
+def test_the_socket_group_is_system_allocated_and_given_to_the_runner_by_number():
+    for name in ("tunnel.yml", "tunnel_group.yml"):
+        text = (ROLE_DIR / "tasks" / name).read_text()
+        assert "gid:" not in text, f"{name}: the socket's group must not take a fixed number"
+    group = _tasks("tunnel_group.yml")[0]["ansible.builtin.group"]
+    assert group["system"] is True and "gid" not in group
+    main = (ROLE_DIR / "tasks" / "main.yml").read_text()
+    assert main.index("tunnel_group.yml") < main.index("- name: Build the application spec")
+    app = (ROLE_DIR / "tasks" / "app.yml").read_text()
+    assert 'group_add: "{{ stackstorm_table_gids + stackstorm_broker_gids }}"' in app
+    assert "stackstorm_broker_gid" in app and "st2's own" in app  # refused when it equals st2's gid
+    assert not any("104" in str(x) for x in _tasks("tunnel.yml"))
+
+
+@pytest.mark.static
+def test_health_asks_the_broker_through_the_link_from_inside_the_action_runner():
+    tasks = _tasks("health.yml")[0]["block"]
+    names = [t["name"] for t in tasks]
+    assert "The broker link's socket unit is active" in names
+    ask = next(t for t in tasks if t["name"].startswith("Ask the broker, through the link"))
+    argv = ask["ansible.builtin.command"]["argv"]
+    assert "st2actionrunner" in argv and "exec" in argv
+    code = argv[-1]
+    assert ".actions()" in code and ".call(" not in code and "stackstorm_c_broker_socket" in code
+    assert ask["when"] == "stackstorm_broker_tunnel_enabled | bool"
+    assert names.index(ask["name"]) < names.index("Every action a live pin calls is among them")
 
 
 def test_the_bridge_unit_posts_to_loopback_and_carries_no_secret():
@@ -743,7 +783,7 @@ def test_the_bridge_and_forward_inputs_are_required_when_they_are_on(first):
     r = run_role(
         tmp_path, ROLE, "main", pv(tmp_path, **{v("broker_tunnel_enabled"): True}), env=SECRETS
     )
-    assert r.returncode != 0 and "forward" in r.stdout + r.stderr
+    assert r.returncode != 0 and "broker link" in r.stdout + r.stderr
     bad_key = {v("broker_tunnel_enabled"): True, v("broker_host"): "broker.example.internal",
                v("broker_host_key"): "no key line"}  # fmt: skip
     assert run_role(tmp_path, ROLE, "main", pv(tmp_path, **bad_key), env=SECRETS).returncode != 0

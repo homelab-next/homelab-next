@@ -5,8 +5,8 @@
 # shadow mode; the pack's runtime imports under Python 3.11; a no-op execution goes through the
 # API, the scheduler and the action runner to `succeeded` (a one-shot local command run, without a
 # shell action); the status key lists executions and cannot start one, the
-# bridge key cannot read; and the bridge and the broker forward run. Read-only except for the one
-# no-op execution.
+# bridge key cannot read; the bridge runs; and the broker link answers a read-only `actions` request from
+# inside the action runner. Read-only except for the one no-op execution.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -140,13 +140,13 @@
       changed_when: false
       check_mode: false
       when: stackstorm_bridge_enabled | bool
-    - name: The broker forward runs and its socket is there
+    - name: The broker link's socket unit is active
       ansible.builtin.command:
-        argv: [systemctl, is-active, hnx-st2-broker-tunnel.service]
+        argv: [systemctl, is-active, hnx-st2-broker.socket]
       changed_when: false
       check_mode: false
       when: stackstorm_broker_tunnel_enabled | bool
-    - name: The forward's socket exists
+    - name: The link's socket exists
       ansible.builtin.stat:
         path: "{{ stackstorm_broker_socket_dir }}/broker.sock"
       register: stackstorm_broker_sock
@@ -154,6 +154,51 @@
     - name: It is a socket
       ansible.builtin.assert:
         that: stackstorm_broker_sock.stat.exists and stackstorm_broker_sock.stat.issock
-        fail_msg: "stackstorm: {{ stackstorm_broker_socket_dir }}/broker.sock is not there: the forward is not connected (broker host, key, pinned host key)"
+        fail_msg: "stackstorm: {{ stackstorm_broker_socket_dir }}/broker.sock is not there: the link's socket unit is not listening"
       when: stackstorm_broker_tunnel_enabled | bool
+    # One read-only round trip through the whole link, from the action runner's own process: the socket
+    # and its group, the ssh login (key, pinned host key, the broker host's relay), the broker's manifest
+    # mapping. It lists what the pack's actor may do (the `actions` request changes nothing); every
+    # action a live pin calls must be in it. A shadow pin calls nothing, so with none live only the
+    # round trip itself is asserted.
+    - name: Ask the broker, through the link, what the pack's actor may do
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - -f
+          - "{{ stackstorm_dir }}/docker-compose.yml"
+          - exec
+          - -T
+          - st2actionrunner
+          - "{{ stackstorm_c_virtualenvs }}/{{ stackstorm_pack_ref }}/bin/python"
+          - -c
+          - |
+            import json, sys
+            from homelabnext.broker.client import BrokerClient
+            doc = BrokerClient("{{ stackstorm_c_broker_socket }}", timeout_s=30).actions()
+            print(json.dumps(sorted(a["action"] for a in doc["actions"])))
+      register: stackstorm_broker_actions
+      changed_when: false
+      check_mode: false
+      when: stackstorm_broker_tunnel_enabled | bool
+    - name: List the rendered pins
+      ansible.builtin.find:
+        paths: "{{ stackstorm_pack_src }}/{{ stackstorm_pack_ref }}/pinned"
+        patterns: "*.json"
+      delegate_to: localhost
+      become: false
+      register: stackstorm_pin_files
+      when: stackstorm_broker_tunnel_enabled | bool
+    - name: Every action a live pin calls is among them
+      vars:
+        _have: "{{ stackstorm_broker_actions.stdout | trim | from_json }}"
+        _pins: "{{ query('ansible.builtin.file', *(stackstorm_pin_files.files | map(attribute='path') | list)) | map('from_json') | list }}"
+        _need: >-
+          {{ _pins | selectattr('mode', 'equalto', 'live') | map(attribute='pack') | map(attribute='steps') | flatten
+             | selectattr('action', 'defined') | map(attribute='action') | unique | list }}
+      ansible.builtin.assert:
+        that: _need | difference(_have) | length == 0
+        fail_msg: "stackstorm: the broker does not list {{ _need | difference(_have) }} for the pack's actor (the broker's manifest, grants and caller for the login)"
+      when: stackstorm_broker_tunnel_enabled | bool and stackstorm_pin_files.files | length > 0
   tags: [health]

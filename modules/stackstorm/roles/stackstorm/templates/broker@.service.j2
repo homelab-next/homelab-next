@@ -1,0 +1,23 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role stackstorm); local changes are overwritten.
+[Unit]
+Description=homelabnext broker link connection %i (ssh to the broker host's stdio relay)
+
+[Service]
+User={{ stackstorm_broker_tunnel_user }}
+Group={{ stackstorm_broker_group }}
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# The broker has no network listener; the peer it sees is the relay process of this login's user on its
+# own host, which its manifest maps to the pack's actor. The host key is pinned (never trusted on first
+# use). No remote command is given: the broker host's key forces the relay, and no forwarding is asked.
+ExecStart=/usr/bin/ssh -T -p {{ stackstorm_broker_ssh_port | int }} \
+  -i {{ stackstorm_broker_state_dir }}/broker.key -o IdentitiesOnly=yes -o BatchMode=yes \
+  -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ stackstorm_broker_state_dir }}/known_hosts -o GlobalKnownHostsFile=/dev/null \
+  -o ClearAllForwardings=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+  {{ stackstorm_broker_ssh_user }}@{{ stackstorm_broker_host }}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

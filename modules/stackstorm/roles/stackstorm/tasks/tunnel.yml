@@ -1,14 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
-# The broker socket forward (docs/broker.md, "Remote agents"): the pack's actions reach the broker
-# only through this ssh -L, as the broker host's own user for StackStorm. The group is st2's numeric
-# group, so the action runner's container (which runs as it) can open the socket and nobody else can.
-- name: The group the socket belongs to (st2's numeric group)
-  ansible.builtin.group:
-    name: "{{ stackstorm_broker_group }}"
-    gid: "{{ stackstorm_gid | int }}"
-    system: true
+# The broker link (docs/broker.md, "Remote agents"): the pack's actions reach the broker only through
+# a local socket whose every connection runs one `ssh` login as the broker host's own user for
+# StackStorm; that login's forced command is the stdio relay to the broker's socket (the broker role's
+# `broker_remote_peers`). No forwarding is asked of sshd. The socket's group (tunnel_group.yml) is the
+# one the action runner's container is given, so it can open the socket and nobody else can.
+- name: The previous link (a long-running ssh -L service) is gone
+  ansible.builtin.systemd_service:
+    name: hnx-st2-broker-tunnel.service
+    state: stopped
+    enabled: false
+  failed_when: false
+  when: not ansible_check_mode
 
-- name: The forward's own user (no shell, no home)
+- name: Remove the previous link's unit
+  ansible.builtin.file:
+    path: "{{ stackstorm_unit_dir }}/hnx-st2-broker-tunnel.service"
+    state: absent
+  register: stackstorm_tunnel_old_unit
+
+- name: The relay's own user (no shell, no home)
   ansible.builtin.user:
     name: "{{ stackstorm_broker_tunnel_user }}"
     group: "{{ stackstorm_broker_group }}"
@@ -16,7 +26,7 @@
     shell: /usr/sbin/nologin
     create_home: false
 
-- name: The forward's directory
+- name: The relay's directory
   ansible.builtin.file:
     path: "{{ stackstorm_broker_state_dir }}"
     state: directory
@@ -24,7 +34,7 @@
     group: "{{ stackstorm_broker_group }}"
     mode: "0750"
 
-- name: Write the forward's key (owner-only)
+- name: Write the relay's key (owner-only)
   ansible.builtin.copy:
     dest: "{{ stackstorm_broker_state_dir }}/broker.key"
     content: "{{ lookup('hnx_secret', stackstorm_broker_key_ref) | trim }}\n"
@@ -32,7 +42,6 @@
     group: "{{ stackstorm_broker_group }}"
     mode: "0400"
   no_log: true
-  register: stackstorm_tunnel_key
 
 - name: Pin the broker host's key
   ansible.builtin.copy:
@@ -41,7 +50,6 @@
     owner: root
     group: "{{ stackstorm_broker_group }}"
     mode: "0644"
-  register: stackstorm_tunnel_hosts
 
 - name: Keep the socket's directory across restarts (tmpfiles, so the container's mount stays valid)
   ansible.builtin.copy:
@@ -58,19 +66,29 @@
   changed_when: stackstorm_tunnel_tmpfiles is changed
   when: not ansible_check_mode
 
-- name: Write the forward's unit
+- name: Write the relay's socket unit
   ansible.builtin.template:
-    src: broker-tunnel.service.j2
-    dest: "{{ stackstorm_unit_dir }}/hnx-st2-broker-tunnel.service"
+    src: broker.socket.j2
+    dest: "{{ stackstorm_unit_dir }}/hnx-st2-broker.socket"
+    owner: root
+    group: root
+    mode: "0644"
+  register: stackstorm_tunnel_socket_unit
+
+- name: Write the relay's connection unit (one per connection)
+  ansible.builtin.template:
+    src: broker@.service.j2
+    dest: "{{ stackstorm_unit_dir }}/hnx-st2-broker@.service"
     owner: root
     group: root
     mode: "0644"
   register: stackstorm_tunnel_unit
 
-- name: Start the forward
+# The key and the pinned host key are read by each connection's login, so changing them needs no restart.
+- name: Start the relay's socket
   ansible.builtin.systemd_service:
-    name: hnx-st2-broker-tunnel.service
+    name: hnx-st2-broker.socket
     enabled: true
-    state: "{{ 'restarted' if (stackstorm_tunnel_unit is changed or stackstorm_tunnel_key is changed or stackstorm_tunnel_hosts is changed) else 'started' }}"
-    daemon_reload: "{{ stackstorm_tunnel_unit is changed }}"
+    state: "{{ 'restarted' if (stackstorm_tunnel_socket_unit is changed or stackstorm_tunnel_unit is changed) else 'started' }}"
+    daemon_reload: "{{ stackstorm_tunnel_socket_unit is changed or stackstorm_tunnel_unit is changed or stackstorm_tunnel_old_unit is changed }}"
   when: stackstorm_start | bool and not ansible_check_mode

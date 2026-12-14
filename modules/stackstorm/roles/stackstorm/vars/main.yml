@@ -41,9 +41,6 @@ stackstorm_bridge_conf_dir: /etc/hnx-st2-bridge
 stackstorm_events_forward_state_dir: /etc/hnx-st2-events
 # the forward's loopback end on this guest: the bridge's endpoint without its scheme
 stackstorm_events_forward_local: "{{ stackstorm_events_endpoint | regex_replace('^nats://', '') }}"
-# StreamLocalBindMask is an umask: the socket's mode is its complement
-stackstorm_broker_socket_masks: {"0660": "0117", "0600": "0177"}
-stackstorm_broker_socket_mask: "{{ stackstorm_broker_socket_masks[stackstorm_broker_socket_mode] }}"
 # Who may do what with the pack (docs/stackstorm.md, "Who may run the pack's actions"): operators
 # and the status hub read, the bridge may only post webhooks, and nobody who signs in may run an
 # action. The user rules run executions as (stanley, which has no password and no token anyone

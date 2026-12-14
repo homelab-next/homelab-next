@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The group of the broker socket: a system group of its own, numbered by the guest (never a fixed
+# number: st2's own gid belongs to another group on some guests). The action runner gets it by number
+# (group_add), so only it and the relay's user reach the socket. Included before the application spec
+# is built, which names the number.
+- name: The group the broker socket belongs to (system-allocated)
+  ansible.builtin.group:
+    name: "{{ stackstorm_broker_group }}"
+    system: true
