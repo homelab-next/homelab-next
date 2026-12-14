@@ -1,0 +1,23 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role gpu_watchdog, control gpu-watchdog); local changes are overwritten.
+[Unit]
+Description=homelabnext GPU watchdog: cards, Xid reports and inference units, with capped auto-repair (control gpu-watchdog)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# the job's last-run record (role last_run), written on start and again on stop, whatever
+# the outcome; a writer problem never changes the job's own result (the - prefix)
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ gpu_watchdog_last_run_dir }} --group {{ gpu_watchdog_last_run_group }} --job timer:gpu_watchdog/hnx-gpu-watchdog --unit %n --calendar "{{ gpu_watchdog_interval }}" --delay 0
+ExecStart=/usr/local/libexec/homelabnext/hnx-gpu-watchdog --config {{ gpu_watchdog_config }}
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ gpu_watchdog_last_run_dir }} --group {{ gpu_watchdog_last_run_group }} --job timer:gpu_watchdog/hnx-gpu-watchdog --unit %n --calendar "{{ gpu_watchdog_interval }}" --delay 0
+# model-load health checks and the notify check wait on the network
+TimeoutStartSec=170
+Nice=-5
+# root: the GPU tool, the kernel log and the service manager. Read-only everywhere but the state, the
+# textfile and the last-run records
+ProtectSystem=strict
+ReadWritePaths={{ gpu_watchdog_state_dir }} {{ gpu_watchdog_textfile_dir }} {{ gpu_watchdog_last_run_dir }}
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

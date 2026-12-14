@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: A GPU host's repair watchdog - checks cards, kernel Xid reports and inference units every minute, repairs within a budget, pages, and reports whether it can page.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

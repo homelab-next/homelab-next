@@ -75,3 +75,6 @@ allow:
   - path: ansible/roles/thermal_guard/files/hnx-thermal-guard.py
     rule: state
     reason: a standalone stdlib script on a hypervisor with no homelabnext package; its state file is the one cycle-to-cycle record of the stage ladder (streaks, level) and an atomic replace is what keeps a crash from losing it
+  - path: ansible/roles/gpu_watchdog/files/hnx-gpu-watchdog.py
+    rule: state
+    reason: a standalone stdlib script on a GPU host with no homelabnext package; its state file is the one tick-to-tick record of the journal cursor, the restart and reboot budgets, the units seen running this boot and the stop reminders, and an atomic replace is what keeps a crash from losing it

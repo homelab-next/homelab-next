@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# GPU watchdog (control gpu-watchdog, applied per GPU host): a timer runs a small script every minute that
+# checks the host's cards (nvidia-smi serial list), the kernel's NVRM Xid reports and the inference units
+# named below, repairs what it can inside a budget, pages every action and every escalation, and says (a
+# textfile) whether the host can page at all and when it last ran.
+#   a card missing / a fatal Xid   gpu_fault_action reboot: reboot the host (at most gpu_watchdog_max_reboots
+#                                  per window); escalate: page and wait for whoever can power-cycle it
+#   a prerequisite unit not active start it, then restart the unit it guards
+#   a unit down or unhealthy       restart it (at most gpu_watchdog_max_restarts per unit per window)
+#   a unit stopped on request      NEVER restarted: inactive with Result=success after running in this
+#                                  boot (LL-666). One reminder page after gpu_watchdog_stopped_reminder_seconds.
+#                                  An enabled unit that never started this boot, or that failed, is a fault.
+# A pause file stops all repair (observe only). The first gpu_watchdog_boot_settle_seconds after boot, too.
+# gpu_watchdog_dry_run true decides and logs, and never restarts, starts, reboots or pages; it keeps its own
+# state and metrics, so a shadow run can be compared beside another watchdog (give it its own unit name,
+# state dir and textfile dir).
+#
+# Cards the host should see: [{serial: "<nvidia-smi serial>", bus: "01:00.0"}]. Empty: nothing to miss.
+gpu_watchdog_expected_cards: []
+# The units to keep healthy: [{unit: "a.service", health: "http://<host>:<port>/health"}].
+gpu_watchdog_units: []
+# [{unit: "a.service", before: "b.service"}]: a unit that must be active before the one it guards.
+gpu_watchdog_prereq_units: []
+# reboot | escalate
+gpu_watchdog_gpu_fault_action: reboot
+gpu_watchdog_reboot_xids: [79, 154]
+gpu_watchdog_watch_xids: [48, 62, 79, 119, 154]
+gpu_watchdog_grace_seconds: 1200
+gpu_watchdog_boot_settle_seconds: 600
+gpu_watchdog_max_reboots: 2
+gpu_watchdog_reboot_window_seconds: 21600
+gpu_watchdog_max_restarts: 3
+gpu_watchdog_restart_window_seconds: 3600
+# A standing escalation is paged again at most this often.
+gpu_watchdog_remind_seconds: 3600
+# One reminder page for a unit that has stayed stopped on request this long.
+gpu_watchdog_stopped_reminder_seconds: 3600
+# Optional: every configured unit's ExecStartPost must contain this text; the textfile says which do
+# (hnx_gpu_watchdog_unit_start_check{unit}). Empty: not asked.
+gpu_watchdog_require_start_post: ""
+gpu_watchdog_dry_run: false
+# Pages go straight from the host to the notify server (publish: POST <url>/<topic>, Title, Priority,
+# Tags), so they do not depend on any guest being up. The url and the topics are required: a watchdog that
+# cannot tell anyone is not a control (LL-669).
+# gpu_watchdog_notify_url (required, no default): the notify server's http(s) url
+gpu_watchdog_notify_topics: [gpu-critical]
+gpu_watchdog_notify_priority: 5
+# IP[:port] of the notify server, tried with the url's Host header when the name does not resolve or route.
+gpu_watchdog_notify_fallback_addr: ""
+# Empty: the topic is open. Else secret:<name> of a publish token (Bearer), written 0600 for root.
+gpu_watchdog_notify_auth_ref: ""
+gpu_watchdog_notify_allow_plain_http: false
+# Send one labelled TEST message (priority 2) when the configuration changed, and fail the play if it did not leave.
+gpu_watchdog_notify_test_on_change: true
+# The pause file: while it exists nothing is repaired.
+gpu_watchdog_pause_file: /etc/homelabnext/gpu-watchdog.pause
+# The service and timer name (the default is the usual one; a shadow run beside another install picks its own).
+gpu_watchdog_unit: hnx-gpu-watchdog
+gpu_watchdog_interval: "*-*-* *:*:00 UTC"
+gpu_watchdog_textfile_dir: /var/lib/homelabnext-textfile
+gpu_watchdog_state_dir: /var/lib/homelabnext/gpu-watchdog
+gpu_watchdog_conf_dir: /etc/homelabnext
+gpu_watchdog_libexec_dir: /usr/local/libexec/homelabnext
+gpu_watchdog_systemd_dir: /etc/systemd/system
+gpu_watchdog_systemctl_cli: systemctl
+gpu_watchdog_nvidia_smi_cli: nvidia-smi
+gpu_watchdog_journalctl_cli: journalctl
+# health: the state file is younger than this
+gpu_watchdog_health_max_age_seconds: 180
+# Each run's last-run record (role last_run, docs/role-interface.md section 8).
+gpu_watchdog_last_run_dir: /var/lib/homelabnext/last-run
+gpu_watchdog_last_run_group: root
