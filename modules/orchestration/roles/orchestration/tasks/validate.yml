@@ -300,6 +300,15 @@
         | select('in', (orchestration_callers | map(attribute='secret') | list)
                        + [orchestration_events_ref, orchestration_gateway_key_ref])
         | list | length == 0
+      # the status hub's token (orchestration_activity_token_ref): its own secret, never a key or token above
+      - orchestration_activity_token_ref is string
+      - >-
+        orchestration_activity_token_ref == ''
+        or (orchestration_activity_token_ref is match(orchestration_ref_pattern)
+            and orchestration_activity_token_ref not in
+              (orchestration_agent_profiles | map(attribute='gateway_key') | list)
+              + (orchestration_callers | map(attribute='secret') | list)
+              + [orchestration_events_ref, orchestration_gateway_key_ref])
       - orchestration_agent_body is sequence and orchestration_agent_body is not string
       - orchestration_agent_body | length >= 1
       - orchestration_agent_body | reject('string') | list | length == 0

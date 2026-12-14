@@ -49,6 +49,31 @@
       (when set) among status_hub_secret_refs so it is delivered
   when: status_hub_approvals_socket | length > 0
 
+- name: Validate the push ingest's settings
+  ansible.builtin.assert:
+    that:
+      - status_hub_ingest_senders is sequence and status_hub_ingest_senders is not string
+      - status_hub_ingest_senders | map(attribute='name', default='') | map('string') | select('match', '^[a-z][a-z0-9-]{0,62}\Z') | list | length == status_hub_ingest_senders | length
+      - status_hub_ingest_senders | map(attribute='name', default='') | unique | list | length == status_hub_ingest_senders | length
+      - status_hub_ingest_senders | map(attribute='token_ref', default='') | map('string') | select('in', status_hub_secret_refs) | list | length == status_hub_ingest_senders | length
+      - status_hub_ingest_senders | map(attribute='token_ref', default='') | unique | list | length == status_hub_ingest_senders | length
+      - status_hub_ingest_senders | map(attribute='runtimes', default=[]) | flatten | map('string') | select('match', '^[a-z][a-z0-9-]{0,31}\Z') | list | length == status_hub_ingest_senders | map(attribute='runtimes', default=[]) | flatten | list | length
+      - status_hub_ingest_senders | map('dict2items') | flatten | map(attribute='key') | difference(['name', 'token_ref', 'runtimes', 'detail']) | list | length == 0
+      - status_hub_ingest_port | int > 1023 and status_hub_ingest_port | int < 65536
+      - status_hub_ingest_bind_address is match('^[0-9a-f.:]+\Z') or status_hub_ingest_bind_address == 'localhost'
+      - status_hub_ingest_bind_address not in ['0.0.0.0', '::']  # no-raw-endpoint: allow refused wildcards
+      - status_hub_ingest_allowed_hosts | select('match', '^[a-z0-9][a-z0-9.-]{0,252}\Z') | list | length == status_hub_ingest_allowed_hosts | length
+      - status_hub_ingest_rate_per_min | int > 0
+      - status_hub_ingest_bind_address in status_hub_loopback or status_hub_ingest_allowed_hosts | length > 0
+      - status_hub_ingest_bind_address in status_hub_loopback or status_hub_tls | bool or status_hub_ingest_plain_http | bool
+    fail_msg: >-
+      status_hub: each push ingest sender needs a lower-case name (once), a token_ref that is also
+      listed in status_hub_secret_refs (and nobody else's), optional runtimes and detail; the port is
+      unprivileged, the bind address no wildcard, and off loopback the listener names the hosts senders
+      address it by (status_hub_ingest_allowed_hosts) and serves TLS (the hub's
+      certificates) or the explicit opt-in status_hub_ingest_plain_http
+  when: status_hub_ingest_senders | length > 0
+
 # The identity headers are trusted only from these hosts: never empty, never a wildcard or a range,
 # and every entry a registry host (by name, or by the address the registry gives it).
 - name: Validate the trusted proxies

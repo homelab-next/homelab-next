@@ -88,6 +88,9 @@ runner:
 {% if _unit_extra | length > 0 %}
       resolver_addresses: {{ _unit_extra | to_json }}
 {% endif %}
+{% if orchestration_activity_token_ref | length > 0 %}
+      activity_token: true
+{% endif %}
 {% endif %}
   timeout_seconds: {{ orchestration_runner_timeout_seconds | int }}
 {% if orchestration_runner_job_timeout_seconds | int > 0 %}

@@ -169,7 +169,7 @@ func renderAgentUnits(s *site, res addrResolver) (map[string]agentrunner.Rendere
 		ControllerUser: u.ControllerUser, Body: a.Body, GatewayURL: a.GatewayURL, GatewayAddrs: addrs,
 		ResolverAddrs: resolvers, InputRoot: u.InputRoot, OutputRoot: u.OutputRoot, ConfigRoot: u.ConfigRoot,
 		CredStore: u.CredStore, MemoryMax: u.MemoryMax, TasksMax: u.TasksMax, CPUQuota: u.CPUQuota,
-		RuntimeMax: ceiling + runtimeGrace,
+		RuntimeMax: ceiling + runtimeGrace, ActivityToken: u.ActivityToken,
 	}
 	var profiles []agentrunner.UnitProfile
 	for _, p := range agentProfiles(s.cfg, s.profiles.All()) {

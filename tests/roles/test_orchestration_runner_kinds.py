@@ -574,3 +574,54 @@ def test_the_gateway_container_addresses_are_plain_ipv4_addresses_or_refused(tmp
     cases = [{}] + [{"orchestration_agent_gateway_container_addresses": b} for b in bad]
     got = run_cases(tmp_path, ROLE, "validate", v, cases, parallel=True)
     assert [failed for failed, _ in got] == [False] + [True] * len(bad), got
+
+
+ACTIVITY_REF = "secret:orchestration/agents/activity-token"
+ACTIVITY_TOKEN = "dummy-" + "t" * 16  # obviously not a token
+
+
+def test_the_status_hubs_token_is_sealed_for_every_profile_and_every_unit_loads_it(tmp_path):
+    """The live view of agent runs: with orchestration_activity_token_ref the controller is told
+    to load the sealed credential in every run unit, and the role seals one for every profile
+    (a unit whose credential file is missing does not start); without it nothing changes."""
+    v = profile_vars(tmp_path, orchestration_activity_token_ref=ACTIVITY_REF)
+    env = {**agent_env(), "HNX_SECRET_ORCHESTRATION_AGENTS_ACTIVITY_TOKEN": ACTIVITY_TOKEN}
+    r = run_role(tmp_path, ROLE, "main", v, env=env, verbose=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert cfg["runner"]["agent"]["unit"]["activity_token"] is True
+    store = tmp_path / "etc" / "credstore.encrypted"
+    assert sorted(p.name for p in store.iterdir()) == sorted(
+        [f"hnx-agent-{k}.{n}" for k in AGENT_KEYS for n in ("gateway-key", "activity-token")]
+    )
+    seals = (tmp_path / "creds.log").read_text().splitlines()
+    assert sorted(seals) == sorted(
+        ["encrypt --with-key=host --name=gateway-key - -"] * 2
+        + ["encrypt --with-key=host --name=activity-token - -"] * 2
+    )
+    for k in AGENT_KEYS:
+        mode = (store / f"hnx-agent-{k}.activity-token").stat().st_mode & 0o777
+        assert oct(mode) == "0o600"
+    assert ACTIVITY_TOKEN not in tree_text(tmp_path) and ACTIVITY_TOKEN not in r.stdout + r.stderr
+    r = run_role(tmp_path, ROLE, "main", v, env=env, verbose=True)
+    assert r.returncode == 0 and "changed=0" in recap(r.stdout), recap(r.stdout)
+
+
+def test_without_the_status_hubs_token_no_unit_asks_for_one(tmp_path):
+    r = run_role(tmp_path, ROLE, "main", profile_vars(tmp_path), env=agent_env())
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert "activity_token" not in cfg["runner"]["agent"]["unit"]
+    assert not [p for p in (tmp_path / "etc" / "credstore.encrypted").iterdir() if "activity" in p.name]  # fmt: skip
+
+
+def test_the_status_hubs_token_is_its_own_secret(tmp_path):
+    v = profile_vars(tmp_path)
+    cases = [
+        {"orchestration_activity_token_ref": ACTIVITY_REF},
+        {"orchestration_activity_token_ref": "plain"},
+        {"orchestration_activity_token_ref": key_ref("triage")},
+        {"orchestration_activity_token_ref": "secret:orchestration/gateway-key"},
+    ]
+    got = run_cases(tmp_path, ROLE, "validate", v, cases, parallel=True)
+    assert [failed for failed, _ in got] == [False, True, True, True], got

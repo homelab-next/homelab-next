@@ -26,6 +26,23 @@
     },
     {
       "exit": {
+        "0": "not run as a program; the runner body imports it"
+      },
+      "id": "agent-runtime-hermes-activity-sender",
+      "inputs": "the run's activity spool ($HNX_RUN_DIR/activity.jsonl, written by the usage plugin); the ingest URL and the sender's bearer token from the runner body",
+      "kind": "job",
+      "language": "python",
+      "outputs": "POSTs to the hub's /ingest/agent-activity; nothing on stdout",
+      "owner": "platform",
+      "path": "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/activity.py",
+      "purpose": "Forward one agent run's live state (session start, each model call and tool, end) to the status hub's push ingest, summary tier only, never failing or slowing the run.",
+      "status": "active",
+      "trigger": [
+        "script:agent-runtime-hermes-usage-plugin"
+      ]
+    },
+    {
+      "exit": {
         "0": "not run as a program; the slot's adapter imports it"
       },
       "id": "agent-runtime-hermes-adapter",
@@ -108,7 +125,7 @@
       "inputs": "the runtime's hook arguments; HNX_RUN_DIR, HNX_RUNNER_STATE, HNX_MODEL_ROLE and HNX_TOOL_MAP from the runner body",
       "kind": "job",
       "language": "python",
-      "outputs": "lines appended to $HNX_RUN_DIR/usage.jsonl and to $HNX_RUNNER_STATE",
+      "outputs": "lines appended to $HNX_RUN_DIR/usage.jsonl and to $HNX_RUNNER_STATE; with HNX_ACTIVITY_SPOOL set, summary steps appended to $HNX_RUN_DIR/activity.jsonl",
       "owner": "platform",
       "path": "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/__init__.py",
       "purpose": "Inside the agent runtime's own process, append one usage record per model call and per MCP tool call to the run's usage stream.",

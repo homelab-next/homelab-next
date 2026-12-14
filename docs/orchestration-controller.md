@@ -594,6 +594,11 @@ render) writes the templates, the grants files and the polkit rule from the comp
 the grants catalog; the controller refuses a run whose servers differ from the deployed grants
 file (re-render after a profile or catalog change). The resource limits are
 `runner.agent.unit.memory_max`, `tasks_max` and `cpu_quota` (defaults 4G, 512, 200%).
+`runner.agent.unit.activity_token: true` makes every unit also load the sealed credential `activity-token`
+(`LoadCredentialEncrypted=` from `credstore`, `hnx-agent-<profile>.activity-token`, sealed by the deploy for
+every profile: a missing file stops the unit starting). The runner body reads it, with its own
+`--activity-url`, to report the run's live state to the status hub ([docs/status.md](status.md), "The agent
+runner's live view"); the hub's address is allowed through `resolver_addresses`.
 
 **Network MCP servers.** A catalog kind is a command to start, or a network server (streamable
 HTTP) a run connects to:

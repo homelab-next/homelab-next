@@ -57,6 +57,9 @@ type RenderConfig struct {
 	// ResolverAddrs are allowed too when the body resolves names itself (decision 7), and
 	// nothing else.
 	ResolverAddrs []netip.Addr
+	// ActivityToken adds the sealed "activity-token" credential to every unit (the runner body's
+	// bearer token for the status hub's push ingest; unit.go: CredentialActivityToken).
+	ActivityToken bool
 	InputRoot     string
 	OutputRoot    string
 	ConfigRoot    string
@@ -272,6 +275,10 @@ func renderTemplate(cfg RenderConfig, slug, grantsPin string, serverAddrs []neti
 	w("Environment=\"HNX_RUN_DIR=%s\"", runDir)
 	w("# the profile's gateway key, sealed to this host; plaintext only in this run's credentials")
 	w("LoadCredentialEncrypted=%s:%s", runner.CredentialGatewayKey, filepath.Join(cfg.CredStore, user+"."+runner.CredentialGatewayKey))
+	if cfg.ActivityToken {
+		w("# the token the body reports the run's live state to the status hub with (optional there)")
+		w("LoadCredentialEncrypted=%s:%s", CredentialActivityToken, filepath.Join(cfg.CredStore, user+"."+CredentialActivityToken))
+	}
 	w("# the run's inputs: the controller's 0600 files, copied by the service manager")
 	for _, n := range InputNames {
 		w("LoadCredential=%s:%s%s", n, in, n)

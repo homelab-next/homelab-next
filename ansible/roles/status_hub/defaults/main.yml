@@ -48,6 +48,21 @@ status_hub_health_client_name: ""
 # 0640 environment file: the front door's (the registry row's front_door.secret) and the
 # Approvals page's form-token key.
 status_hub_secret_refs: []
+# The push ingest (docs/status.md "Push ingest"): a second listener, `hnx status ingest`, on which agents
+# that are not on the hub's host report their sessions. Off while status_hub_ingest_senders is empty.
+# Each sender: {name, token_ref, runtimes (optional), detail (default false: summary tier only)}; the
+# token_ref is a secret: reference that must also be in status_hub_secret_refs (the unit reads it at run
+# time). The listener binds status_hub_ingest_bind_address (default: the hub's) and serves plain HTTP only
+# with the explicit opt-in status_hub_ingest_plain_http (the sender's bearer token then crosses the network in
+# clear; the opt-in wins over the hub's own certificates, which the senders' runners cannot present), else TLS
+# with client certificates when the hub's own certificates are set.
+status_hub_ingest_senders: []
+status_hub_ingest_port: 8098
+status_hub_ingest_bind_address: "{{ status_hub_bind_address }}"
+# The Host names senders address the ingest by (the address or alias in their URL): required off loopback.
+status_hub_ingest_allowed_hosts: []
+status_hub_ingest_plain_http: false
+status_hub_ingest_rate_per_min: 120
 # agents.yml: the private tier is on whenever the registry row has a front door.
 status_hub_retention_days: 30
 status_hub_detail: false

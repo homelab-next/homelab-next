@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agent activity, the collector, the mTLS edge hop, Approvals and the register pages.'
-summary_of: outline:sha256:a2abca1cd516f58b
+summary_of: outline:sha256:d8a2e27b33dea876
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -540,6 +540,45 @@ redacted copy, never a duplicate -- is also published as a `homelabnext.agent.ac
 (one attempt in the request; what fails stays pending and is flushed at the next start). It is a
 separate listener: the console never accepts a write. Cloud sessions reach it through a separate edge site **without** forward auth (bearer
 only).
+
+### The agent runner's live view
+
+Every run of the agent runner (`modules/agent-runtime-hermes`, started per job by the orchestration
+controller) can report itself to this ingest, so the Agents page shows each running agent with its state
+and current step. It is **summary tier only** (`detail: false` on its sender): names, kinds, outcomes and
+token counts, never a prompt, a tool's input or output.
+
+| Who | Sends |
+|---|---|
+| the runner body (`runner_body.py`) | `session_start` before the runtime starts; `session_end` (outcome success) when the turn completed, or an `error` (outcome error) when it did not |
+| the usage plugin in the runtime | `prompt` (outcome pending) when a model call is sent, `usage` (tokens) when it is answered, `tool_start` / `tool_end` with the tool's name, `error` for a failed request, `heartbeat` while a *streaming* call delivers tokens (at most one per 30 s) |
+
+The session id is the controller's run id and the agent the profile's key, so a hub session is the same
+job the controller lists. What the Agents page then shows: `working` while events arrive (the last
+`prompt` is a model call in progress, the last `tool_start` the tool running), `waiting` never (a run has
+nobody to hand back to), `errored` when the run failed, `done` when it ended, and `stuck` when nothing
+arrived for the threshold (`stuck_after_s` in `agents.yml`, default 900 s; set `hermes` lower when the
+runs are short). **A model call that does not stream shows no progress**: the plugin sends a heartbeat
+only when streamed tokens arrive, never from a timer, so a long non-streaming call looks quiet for its
+whole length and is `stuck` after the threshold. Turning streaming on for the runs makes the call visible.
+A run killed before it can report (out of memory, the runtime ceiling) sends no end, so it turns `stuck`.
+
+How it travels: the plugin appends each step to the run's `$HNX_RUN_DIR/activity.jsonl` (bounded at 5000
+records and 1 MiB; one append, never the network), and a daemon thread in the runner body reads that file
+and POSTs batches (every 5 s, at most 50 events, a 3 s timeout) to `--activity-url`. The bearer token is the
+systemd credential `activity-token` (`orchestration_activity_token_ref`, sealed per profile like the gateway
+key), read by the body alone: the runtime, whose tools can read their environment, never holds it. A push
+that fails (refused, timed out, 429, a redirect, which is never followed) drops that batch, counts it,
+and the sender stays quiet for 15 s; the run does not wait, change or fail, and the body prints one
+`activity: sent N, dropped M, failed posts K` line at the end. The only wait is a final flush of at most
+5 s. The sender rebuilds every event from a whitelist (kind, tool name, outcome, counts), so a line a tool
+wrote into the spool cannot add a field. The unit's firewall (`IPAddressDeny=any`) allows the hub through
+`orchestration_agent_resolver_addresses`; the egress is the optional
+`grants.egress.orchestration.server: [svc:status-hub]`. The hub side is the status hub role's
+`status_hub_ingest_senders` (one sender, `detail: false`, `runtimes: [hermes]`) and its `hnx-hub-ingest`
+unit; off loopback the ingest serves TLS with client certificates, or plain HTTP only by the explicit
+opt-in `status_hub_ingest_plain_http` (and then `--activity-allow-plain-http` on the body: the token
+crosses the network in clear).
 
 ### The Claude Code hook
 
