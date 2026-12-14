@@ -637,7 +637,9 @@ def test_the_broker_link_is_a_socket_whose_connections_are_stdio_ssh_logins():
     assert "password" not in unit.lower()
     assert unit.rstrip().endswith("ProtectSystem=strict") or "Restart=always" not in unit
     assert not (ROLE_DIR / "templates" / "broker-tunnel.service.j2").exists()
-    assert v("broker_remote_socket") not in yaml.safe_load((ROLE_DIR / "defaults" / "main.yml").read_text())
+    assert v("broker_remote_socket") not in yaml.safe_load(
+        (ROLE_DIR / "defaults" / "main.yml").read_text()
+    )
 
 
 @pytest.mark.static
@@ -650,8 +652,10 @@ def test_the_socket_group_is_system_allocated_and_given_to_the_runner_by_number(
     main = (ROLE_DIR / "tasks" / "main.yml").read_text()
     assert main.index("tunnel_group.yml") < main.index("- name: Build the application spec")
     app = (ROLE_DIR / "tasks" / "app.yml").read_text()
-    assert 'group_add: "{{ stackstorm_table_gids + stackstorm_broker_gids }}"' in app
-    assert "stackstorm_broker_gid" in app and "st2's own" in app  # refused when it equals st2's gid
+    assert f'group_add: "{{{{ {ID}_table_gids + {ID}_broker_gids }}}}"' in app
+    assert (
+        f"{ID}_broker_gid" in app and "own group" in app
+    )  # refused when it has the services' own number
     assert not any("104" in str(x) for x in _tasks("tunnel.yml"))
 
 
@@ -664,8 +668,8 @@ def test_health_asks_the_broker_through_the_link_from_inside_the_action_runner()
     argv = ask["ansible.builtin.command"]["argv"]
     assert "st2actionrunner" in argv and "exec" in argv
     code = argv[-1]
-    assert ".actions()" in code and ".call(" not in code and "stackstorm_c_broker_socket" in code
-    assert ask["when"] == "stackstorm_broker_tunnel_enabled | bool"
+    assert ".actions()" in code and ".call(" not in code and f"{ID}_c_broker_socket" in code
+    assert ask["when"] == f"{ID}_broker_tunnel_enabled | bool"
     assert names.index(ask["name"]) < names.index("Every action a live pin calls is among them")
 
 

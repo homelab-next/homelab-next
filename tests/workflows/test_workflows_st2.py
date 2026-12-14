@@ -37,7 +37,7 @@ from homelabnext.workflows import (
     st2_runtime,
     triggered,
 )
-from homelabnext.workflows.st2 import render, render_repo
+from homelabnext.workflows.st2 import evidence_tracked, render, render_repo
 from homelabnext.workflows.tables import TableError, read_table
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
@@ -494,17 +494,18 @@ def test_evidence_of_a_binding_outside_the_checkout_is_looked_up_in_its_own_repo
     _git(site, "init", "-q")
     _git(site, "add", "lab/binding.yml", "lab/parity.md")
     _git(site, "commit", "-q", "-m", "x")
-    tracked = st2.evidence_tracked(ROOT, site / "lab" / "binding.yml")
+    tracked = evidence_tracked(ROOT, site / "lab" / "binding.yml")
     assert tracked("lab/parity.md")
     assert not tracked("lab/untracked.md")  # on disk, not in the index
-    assert not tracked("workflows/stackstorm.yml")  # the checkout's own files are not the site's
+    own = BINDING.relative_to(ROOT).as_posix()
+    assert not tracked(own)  # the checkout's own files are not the site's
     # a binding in the checkout is still looked up in the checkout's index
-    assert st2.evidence_tracked(ROOT, BINDING)("workflows/stackstorm.yml")
+    assert evidence_tracked(ROOT, BINDING)(own)
     # a binding that no repository holds has no tracked evidence
     loose = tmp_path / "loose"
     loose.mkdir()
     (loose / "b.yml").write_text("x: 1\n")
-    assert not st2.evidence_tracked(ROOT, loose / "b.yml")("b.yml")
+    assert not evidence_tracked(ROOT, loose / "b.yml")("b.yml")
 
 
 def test_agent_dispatch_must_coalesce_and_retries_must_be_bounded():
