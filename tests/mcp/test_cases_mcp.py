@@ -39,8 +39,9 @@ ALERTS = [
      "alert_source_content": {"raw": "x" * 100}}
     for i in range(1, 6)
 ]  # fmt: skip
-CASES = [{"case_id": i, "case_name": f"#{i} - case", "case_open_date": "2027-01-01",
-          "case_close_date": None, "state_name": "Open", "owner": {"user_name": "analyst"}}
+# the rows of /manage/cases/filter, the product's own field names there
+CASES = [{"case_id": i, "name": f"#{i} - case", "open_date": "2027-01-01",
+          "close_date": None, "state": {"state_name": "Open"}, "owner": {"user_name": "analyst"}}
          for i in (3, 9, 5)]  # fmt: skip
 NOTE_DIRS = [{"id": 1, "name": "root", "notes": [{"id": 11, "title": "first"}],
               "subdirectories": [{"id": 2, "name": "sub", "notes": [{"id": 12, "title": "deep"}],
@@ -87,8 +88,13 @@ class FakeIris(BaseHTTPRequestHandler):
                                         "next_page": None}))  # fmt: skip
         if parts[0] == "alerts" and len(parts) == 2:
             return self._reply(200, ok(ALERTS[int(parts[1]) - 1]))
-        if u.path == "/manage/cases/list":
-            return self._reply(200, ok(CASES))
+        if u.path == "/manage/cases/list":  # asks for standard_user: a read-only key is refused
+            return self._reply(403, {"status": "error", "message": "Permission denied"})
+        if u.path == "/manage/cases/filter":  # lists by the key's case access, paged
+            per, page = int(q["per_page"][0]), int(q["page"][0])
+            last = max(1, -(-len(CASES) // per))
+            return self._reply(200, ok({"cases": CASES[(page - 1) * per:page * per], "total": len(CASES),
+                                        "current_page": page, "last_page": last}))  # fmt: skip
         if u.path == "/case/ioc/list":
             return self._reply(200, ok({"ioc": [{"ioc_id": 1, "ioc_value": IOC,
                                                  "ioc_type": {"type_name": "ip-dst"}}]}))  # fmt: skip
@@ -262,6 +268,21 @@ def test_bounds_and_unknown_arguments_are_refused_before_any_request(tmp_path, c
     for name, args in bad:
         assert call(st, name, args)[0], (name, args)
     assert not FakeIris.seen
+
+
+def test_cases_are_listed_by_access_and_every_page_is_read(tmp_path, cert, iris, monkeypatch):
+    # /manage/cases/list asks for standard_user (create and close cases): a reader is refused there
+    # (403 live), so the cases come from /manage/cases/filter, every page, newest first
+    import homelabnext.cases_mcp as cm
+
+    monkeypatch.setattr(cm, "_CASE_PAGE", 2)
+    st = store(tmp_path, iris, cert)
+    FakeIris.seen.clear()
+    err, out = call(st, "iris_list_cases", {"limit": 10})
+    assert not err and [c["id"] for c in out["cases"]] == [9, 5, 3]
+    asked = [(p, q.get("page")) for _, p, q, _ in FakeIris.seen]
+    assert asked == [("/manage/cases/filter", ["1"]), ("/manage/cases/filter", ["2"])]
+    assert out["cases"][0]["name"] == "#9 - case" and out["cases"][0]["open_date"] == "2027-01-01"
 
 
 def test_a_non_success_answer_is_an_error_never_an_empty_list(tmp_path, cert, iris):
