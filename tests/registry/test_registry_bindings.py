@@ -378,7 +378,8 @@ def test_the_controller_packs_target_its_row(capsys):
     for name in ("agent-job-retry", "proposal-validate"):
         doc = yaml.safe_load((ROOT / "workflows/packs" / f"{name}.yml").read_text())
         targets = {s["target"] for s in doc["steps"] if "target" in s}
-        assert targets == {"svc:orchestrator"}, (name, targets)
+        # agent-job-retry also pages the operator (notify.page) after a retry
+        assert targets - {"svc:notify"} == {"svc:orchestrator"}, (name, targets)
     reg = yaml.safe_load((ROOT / "examples/services.yml").read_text())["services"]
     assert reg["orchestrator"]["capability"] == "orchestration"
     assert "agent-runtime" not in reg  # the runner slot: found by host role, no service row

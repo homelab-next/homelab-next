@@ -397,6 +397,68 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
 
 
+def _promo(live_from, **more):
+    return {
+        "shadow_from": "2026-01-01",
+        "live_from": live_from,
+        "evidence": "docs/parity/a02.md",
+        **more,
+    }
+
+
+def _refused(b):
+    return any(c.endswith("-live") and n == "agent-job-retry" for c, n in _problems(b))
+
+
+def _schema_refused(b):
+    return any(c.endswith("-binding") for c, _ in _problems(b))
+
+
+RULING = {"by": "operator", "on": "2026-12-14", "why": "one day is enough for this rule"}
+
+
+def test_a_rule_may_ask_for_a_longer_window_without_a_ruling():
+    b = binding()
+    _a02(b)["mode"] = "live"
+    _a02(b)["promotion"] = _promo("2026-01-08", min_shadow_days=10)
+    assert _refused(b)
+    _a02(b)["promotion"] = _promo("2026-01-11", min_shadow_days=10)
+    assert go(b).problems == []
+
+
+def test_one_day_window_with_a_ruling_passes_and_without_one_fails():
+    b = binding()
+    _a02(b)["mode"] = "live"
+    _a02(b)["promotion"] = _promo("2026-01-02", min_shadow_days=1)
+    assert _refused(b)  # no ruling
+    _a02(b)["promotion"] = _promo("2026-01-02", min_shadow_days=1, ruling=RULING)
+    assert go(b).problems == []
+    assert go(b).files["homelabnext/pinned/agent_job_retry.json"]
+    # the rule's own minimum still binds: a same-day promotion is shorter than one day
+    _a02(b)["promotion"] = _promo("2026-01-01", min_shadow_days=1, ruling=RULING)
+    assert _refused(b)
+
+
+def test_a_zero_or_non_integer_window_is_refused_even_with_a_ruling():
+    for bad in (0, -1, 1.5, "1", True):
+        b = binding()
+        _a02(b)["mode"] = "live"
+        _a02(b)["promotion"] = _promo("2026-02-01", min_shadow_days=bad, ruling=RULING)
+        assert _refused(b) or _schema_refused(b), bad  # the schema first, the check second
+
+
+def test_the_binding_schema_refuses_a_zero_window_and_a_ruling_with_a_gap():
+    def errs(**more):
+        b = binding()
+        _a02(b)["mode"] = "live"
+        _a02(b)["promotion"] = _promo("2026-01-02", **more)
+        return _schema_refused(b)
+
+    assert not errs(min_shadow_days=1, ruling=RULING)
+    assert errs(min_shadow_days=0, ruling=RULING)
+    assert errs(min_shadow_days=1, ruling={"by": "operator"})
+
+
 def test_live_needs_a_week_of_shadow_and_tracked_evidence():
     b = binding()
     _a02(b)["mode"] = "live"
@@ -727,7 +789,7 @@ def _live_a02() -> dict:
 def test_live_calls_or_submits_through_the_broker_only(tmp_path):
     a02 = pack("agent-job-retry")
     ev = a02["fixtures"][0]["event"]
-    [st] = workflow_steps("agent-job-retry")
+    [st, *_] = workflow_steps("agent-job-retry")
     pdir = pinned_dir(tmp_path, _live_a02())
     enc = st2_runtime.encode(ev)
     fb = FakeBroker()
@@ -761,6 +823,75 @@ def test_live_calls_or_submits_through_the_broker_only(tmp_path):
         st2_runtime.run_step(**(kw | {"mode": "dry-run"}))
     with pytest.raises(st2_runtime.UnsupportedStep):
         st2_runtime.run_step(**(kw | {"step": {"id": "d", "kind": "decide"}}))
+
+
+class AnsweringBroker(FakeBroker):
+    """A broker whose handler answered with ``output`` (the broker service's ``call`` result)."""
+
+    def __init__(self, output):
+        super().__init__()
+        self.output = output
+
+    def call(self, action, params=None, *, target=None):
+        super().call(action, params, target=target)
+        return {"exit_code": 0, "output": self.output}
+
+
+_run_step = next(
+    m.run_step
+    for n, m in sys.modules.items()
+    if n.startswith("homelabnext.workflows.") and n.endswith("_runtime") and hasattr(m, "run_step")
+)
+
+
+def _a02_pages(output, mode="live"):
+    a02 = pack("agent-job-retry")
+    ev = a02["fixtures"][0]["event"]
+    steps = {s["id"]: s for s in a02["steps"]}
+    kw = {"pack": a02["pack"], "actor": a02["actor"], "event": ev, "mode": mode}
+    bk = AnsweringBroker(output)
+    run = _run_step
+    got = run(step=steps["resubmit"], broker=bk, risky=False, **kw)
+    for sid in ("page-resubmitted", "page-refused"):
+        got = run(
+            step=steps[sid], steps=got["steps"], calls=got["calls"], broker=bk, risky=False, **kw
+        )
+    return [c for c in got["calls"] if c["action"] == "notify.page"]
+
+
+def test_a02_pages_the_operator_after_a_resubmit_with_the_new_run_id():
+    [page] = _a02_pages({"run_id": "run-0042"})
+    assert page["step"] == "page-resubmitted" and page["result"] == "executed"
+    assert page["params"] == {
+        "rota": "lab-watch",
+        "alert_id": "run-0001",
+        "title": "agent job resubmitted",
+        "agent": "triage",
+        "run_id": "run-0001",
+        "reason": "capacity",
+        "new_run_id": "run-0042",
+    }
+
+
+def test_a02_pages_the_operator_when_the_resubmit_is_refused():
+    [page] = _a02_pages({"refused": True, "status": 409, "reason": "retry_chain_spent"})
+    assert page["step"] == "page-refused"
+    assert page["params"]["refusal"] == "retry_chain_spent"
+    assert page["params"]["title"] == "agent job resubmit refused"
+
+
+def test_a02_back_pressure_skip_pages_nobody_and_shadow_records_the_page():
+    assert _a02_pages({"skipped": "back-pressure", "status": 429}) == []
+    pages = _a02_pages(None, mode="shadow")
+    assert [(p["step"], p["result"]) for p in pages] == [("page-resubmitted", "shadow")]
+
+
+def test_a02_pages_hold_no_secret_and_name_only_the_notify_action():
+    a02 = pack("agent-job-retry")
+    pages = [s for s in a02["steps"] if s["action"] == "notify.page"]
+    assert len(pages) == 2 and {s["target"] for s in pages} == {"svc:notify"}
+    text = json.dumps(pages).lower()
+    assert "token" not in text and "http" not in text
 
 
 def test_skipped_and_enrich_steps_match_the_offline_runner():

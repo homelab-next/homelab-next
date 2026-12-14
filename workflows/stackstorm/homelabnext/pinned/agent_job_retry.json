@@ -3,7 +3,7 @@
     "key": "$event.data.agent_key",
     "window_s": 600
   },
-  "digest": "sha256:c87319aa0a6a3ce2458f31dd6ee541fa1e0f858e11dce67e1e2f5a0fbb68af1d",
+  "digest": "sha256:b130f7166f49b906a63cfd21b854baec564bf3eb4576d8c07b39d0e8115b3d3a",
   "mode": "shadow",
   "pack": {
     "actor": "profile:workflow-agents",
@@ -41,10 +41,29 @@
               },
               "result": "executed",
               "target": "svc:orchestrator"
+            },
+            {
+              "action": "notify.page",
+              "params": {
+                "agent": "triage",
+                "alert_id": "run-0001",
+                "new_run_id": "run-0011",
+                "reason": "capacity",
+                "rota": "lab-watch",
+                "run_id": "run-0001",
+                "title": "agent job resubmitted"
+              },
+              "result": "executed",
+              "target": "svc:notify"
             }
           ]
         },
-        "name": "capacity-failure-resubmitted"
+        "name": "capacity-failure-resubmitted",
+        "outputs": {
+          "resubmit": {
+            "run_id": "run-0011"
+          }
+        }
       },
       {
         "event": {
@@ -176,6 +195,20 @@
               },
               "result": "executed",
               "target": "svc:orchestrator"
+            },
+            {
+              "action": "notify.page",
+              "params": {
+                "agent": "triage",
+                "alert_id": "run-0007",
+                "new_run_id": null,
+                "reason": "capacity",
+                "rota": "lab-watch",
+                "run_id": "run-0007",
+                "title": "agent job resubmitted"
+              },
+              "result": "executed",
+              "target": "svc:notify"
             }
           ]
         },
@@ -204,6 +237,105 @@
           "triggered": false
         },
         "name": "another-producer-not-retried"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "triage",
+            "attempts": 1,
+            "failure_class": "stall",
+            "reason": "stall",
+            "resubmits": 0,
+            "run_id": "run-0009",
+            "state": "failed"
+          },
+          "id": "evt-job-0009",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0009",
+          "time": "2026-01-01T00:25:00Z",
+          "type": "homelabnext.agent.job.failed"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "agent.job.submit",
+              "params": {
+                "agent_key": "triage",
+                "idempotency_key": "run-0009",
+                "priority": 90,
+                "reason": "stall",
+                "retry_of_run_id": "run-0009"
+              },
+              "result": "executed",
+              "target": "svc:orchestrator"
+            },
+            {
+              "action": "notify.page",
+              "params": {
+                "agent": "triage",
+                "alert_id": "run-0009",
+                "reason": "stall",
+                "refusal": "retry_chain_spent",
+                "rota": "lab-watch",
+                "run_id": "run-0009",
+                "title": "agent job resubmit refused"
+              },
+              "result": "executed",
+              "target": "svc:notify"
+            }
+          ]
+        },
+        "name": "refused-resubmit-pages-with-the-controllers-reason",
+        "outputs": {
+          "resubmit": {
+            "reason": "retry_chain_spent",
+            "refused": true,
+            "status": 409
+          }
+        }
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "triage",
+            "attempts": 1,
+            "failure_class": "timeout",
+            "reason": "timeout",
+            "resubmits": 0,
+            "run_id": "run-0010",
+            "state": "failed"
+          },
+          "id": "evt-job-0010",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0010",
+          "time": "2026-01-01T00:35:00Z",
+          "type": "homelabnext.agent.job.failed"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "agent.job.submit",
+              "params": {
+                "agent_key": "triage",
+                "idempotency_key": "run-0010",
+                "priority": 90,
+                "reason": "timeout",
+                "retry_of_run_id": "run-0010"
+              },
+              "result": "executed",
+              "target": "svc:orchestrator"
+            }
+          ]
+        },
+        "name": "back-pressure-skip-pages-nobody",
+        "outputs": {
+          "resubmit": {
+            "skipped": "back-pressure",
+            "status": 429
+          }
+        }
       }
     ],
     "pack": "agent-job-retry",
@@ -220,6 +352,60 @@
           "retry_of_run_id": "$event.data.run_id"
         },
         "target": "svc:orchestrator"
+      },
+      {
+        "action": "notify.page",
+        "id": "page-resubmitted",
+        "kind": "action",
+        "params": {
+          "agent": "$event.data.agent_key",
+          "alert_id": "$event.data.run_id",
+          "new_run_id": "$steps.resubmit.output.run_id",
+          "reason": "$event.data.reason",
+          "rota": "lab-watch",
+          "run_id": "$event.data.run_id",
+          "title": "agent job resubmitted"
+        },
+        "target": "svc:notify",
+        "when": [
+          {
+            "in": [
+              "shadow",
+              "executed",
+              "submitted"
+            ],
+            "ref": "$steps.resubmit.result"
+          },
+          {
+            "exists": false,
+            "ref": "$steps.resubmit.output.refused"
+          },
+          {
+            "exists": false,
+            "ref": "$steps.resubmit.output.skipped"
+          }
+        ]
+      },
+      {
+        "action": "notify.page",
+        "id": "page-refused",
+        "kind": "action",
+        "params": {
+          "agent": "$event.data.agent_key",
+          "alert_id": "$event.data.run_id",
+          "reason": "$event.data.reason",
+          "refusal": "$steps.resubmit.output.reason",
+          "rota": "lab-watch",
+          "run_id": "$event.data.run_id",
+          "title": "agent job resubmit refused"
+        },
+        "target": "svc:notify",
+        "when": [
+          {
+            "equals": true,
+            "ref": "$steps.resubmit.output.refused"
+          }
+        ]
       }
     ],
     "trigger": {
@@ -261,6 +447,8 @@
     "version": 1
   },
   "risky": {
+    "page-refused": false,
+    "page-resubmitted": false,
     "resubmit": false
   }
 }

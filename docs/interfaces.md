@@ -599,8 +599,8 @@ change until its ADR is accepted):
 | `strategy/rfi` | 2.0 | `schemas/strategy/rfi.schema.json` | stable |
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
-| `workflows/pack` | 1.1 | `schemas/workflows/pack.schema.json` | stable |
-| `workflows/stackstorm` | 1.2 | `schemas/workflows/stackstorm.schema.json` | stable |
+| `workflows/pack` | 1.2 | `schemas/workflows/pack.schema.json` | stable |
+| `workflows/stackstorm` | 1.3 | `schemas/workflows/stackstorm.schema.json` | stable |
 <!-- /hnx:gen -->
 
 ## 6. Version policy
