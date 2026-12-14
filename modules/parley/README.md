@@ -57,6 +57,10 @@ publish it there on loopback too (`gateway_bind_loopback: true`) and set `parley
 the loopback address and the gateway's port: the unit and the role's `--check` then carry the registry's override variable
 (`parley_llm_endpoint_env`, default `HNX_ENDPOINT_INFERENCE`). The role refuses any other address.
 
+The health check probes `/health` from `parley_health_from`, an inventory host that is one of
+`parley_clients` (the edge): the admission table drops every other source, the guest's own probe
+included. Left empty, the check confirms only that the port listens on the declared address.
+
 ## Licences
 
 PARLEY: Apache-2.0. faster-whisper and the Whisper weights: MIT. The voice model (XTTS-v2, non-commercial)
