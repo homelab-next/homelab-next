@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -1074,6 +1075,30 @@ def tree_problems(files: Mapping[str, str], ref: str) -> list[Problem]:
 
 
 # ---------------------------------------------------------------- the repository
+def evidence_tracked(root: Path, binding: Path) -> Callable[[str], bool]:
+    """Whether git tracks a promotion evidence path.  A binding inside the checkout is looked up
+    in the checkout's index.  A binding outside it (a site's own repository) is the site's: its
+    evidence is a path in the git repository that holds the binding file, and is looked up
+    there (still only when tracked).  A binding that no repository holds has no tracked file."""
+    binding = binding.resolve()
+    if binding.is_relative_to(root.resolve()):
+        files = set(git_files(root, "--cached"))
+    else:
+        try:
+            top = subprocess.run(
+                ["git", "-C", str(binding.parent), "rev-parse", "--show-toplevel"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError:
+            return lambda _p: False
+        if top.returncode != 0 or not top.stdout.strip():
+            return lambda _p: False
+        files = set(git_files(Path(top.stdout.strip()), "--cached"))
+    return lambda p: p in files
+
+
 def render_repo(
     root: Path, binding_path: Path | None = None
 ) -> tuple[Rendered, Mapping[str, Any] | None]:
@@ -1092,14 +1117,14 @@ def render_repo(
     deploy = load_doc(root / deploy_rel) if (root / deploy_rel).is_file() else {"pins": []}
     pins = {p["pack"]: p["digest"] for p in deploy.get("pins", [])}
     uni: Universe = load_universe(root)
-    tracked_set = set(git_files(root, "--cached"))
+    tracked = evidence_tracked(root, bpath)
     res = render(
         binding,
         packs,
         pins=pins,
         manifests=lambda r: uni.manifest(r)[0],
         clean=rep.clean,
-        tracked=lambda p: p in tracked_set,
+        tracked=tracked,
         handlers=lambda m, h: handler_problem(root, m, h),
         binding_path=rel,
     )
