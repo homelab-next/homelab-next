@@ -46,7 +46,7 @@ fails the registry equality check). `parley_tts_service: parley-tts` names the r
 ## Overlay checklist
 
 The registry rows and values are the site's: `lab/modules.yml` (`voice` selection, `server` on a guest with the
-runtime release and speech packages), `lab/services.yml` (the row as bound plus `public_hostname`), group
+runtime release and speech packages: that host's `hnx_runtime_extras: [core, mcp, nats, speech]`), `lab/services.yml` (the row as bound plus `public_hostname`), group
 variables `parley_*` (`parley_public_url`, `parley_listen_host`, `parley_listen_port`, `parley_clients` = the
 edge, `parley_llm_service`, `parley_llm_model`, `parley_llm_tlp_ceiling`, `parley_servers`,
 `parley_tts_service`, `parley_stt_revision`, `parley_registry`), the secret `parley/llm-key`, the realm

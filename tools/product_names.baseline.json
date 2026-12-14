@@ -638,10 +638,6 @@
   "homelabnext/workflows/st2_runtime.py": {
    "stackstorm": 12
   },
-  "pyproject.toml": {
-   "trino": 2,
-   "wazuh": 1
-  },
   "schemas/events/examples/project.changed.openproject.json": {
    "openproject": 3
   },

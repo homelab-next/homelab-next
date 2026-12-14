@@ -303,3 +303,7 @@ allow:
   - path: "schemas/platform/examples/model_store.stt.json"
     products: [faster-whisper]
     reason: "the model store entry of the speech-to-text weights of modules/parley: a hub repository named for the engine that loads it"
+  - path: "pyproject.toml"
+    reason: "the package's dependency lists and extras name the packages they install: a dependency is named by its package name, which may be a product's"
+  - path: "constraints/ci.txt"
+    reason: "the hash-locked lock file generated from pyproject.toml's dependency lists: it names every package it pins"

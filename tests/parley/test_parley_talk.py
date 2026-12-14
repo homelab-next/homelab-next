@@ -6,6 +6,7 @@ or from another origin, and a spoken question answered. All audio is generated (
 from __future__ import annotations
 
 import json
+import sys
 import threading
 
 import pytest
@@ -316,13 +317,11 @@ def test_the_page_script_sets_text_nodes_only_and_the_engine_is_loaded_from_loca
     assert b"/talk.js" in page._ASSETS["/"][0] and b'id="talk"' in page._ASSETS["/"][0]
 
 
-def test_without_the_speech_to_text_package_the_engine_says_so_and_a_window_is_not_understood():
-    try:
-        import faster_whisper  # noqa: F401
-    except ImportError:
-        pass
-    else:
-        pytest.skip("faster-whisper is installed here")
+def test_without_the_speech_to_text_package_the_engine_says_so_and_a_window_is_not_understood(
+    monkeypatch,
+):
+    # the package is made unimportable, so the test holds whether the `speech` extra is installed or not
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
     from homelabnext.parley.settings import Stt
     from homelabnext.parley.stt import FasterWhisperTranscriber, TranscriberUnavailable
 
