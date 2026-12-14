@@ -16,6 +16,8 @@ feature modules turn the contracts into running services. It is pre-alpha: expec
 and see [docs/checklist.md](docs/checklist.md) for what is proven and what still needs a real server.
 To set up your own lab, use an AI coding agent: [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md).
 
+What the project is, why it is built this way and what it covers: [OVERVIEW.md](OVERVIEW.md).
+
 ## Quick start
 
 Python 3.11 or newer.
