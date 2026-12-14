@@ -15,7 +15,7 @@ are listed as such in [docs/checklist.md](docs/checklist.md).
 > linter, detections as code, register and invariant tooling, shared libraries with in-memory fakes
 > (lake, notify, state, records, decision cascade, golden tasks), the site/network, guest/compute
 > and customization models, the **swap kit** (`hnx swap`, parity tools), the **conformance harness**
-> (`hnx conform`, 18 capability suites) and the **lab-in-a-box** compose environment. All of it is
+> (`hnx conform`, 18 capability suites, 2 of them frozen) and the **lab-in-a-box** compose environment. All of it is
 > proven by unit tests, golden files and fakes on a laptop or CI runner. **Nothing has been tested
 > on real hardware or against a live deployment**; the only thing that has run against real
 > containers is the lab-in-a-box smoke test, on a laptop-class host. Parts that need a real server
@@ -56,6 +56,8 @@ The authoritative list and the Python interfaces are in [docs/interfaces.md](doc
 The vocabulary is in [docs/glossary.md](docs/glossary.md).
 
 ## Quick start
+
+The recommended way to set up a real lab is with an AI coding agent that adapts the examples to your hardware and network; see [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md).
 
 <!-- quick-start:begin (owned by the lab-in-a-box task; do not edit outside this marker pair) -->
 Python 3.11 or newer. The core install has no dependencies; the `dev` extra adds PyYAML, jsonschema,
@@ -124,6 +126,17 @@ memory budget) and skips the parts that need a daemon. The architecture behind i
 [docs/architecture.md](docs/architecture.md) and the build order in
 [docs/build-order.md](docs/build-order.md).
 <!-- quick-start:end -->
+
+## Part of a family
+
+HomelabNext is the base: contracts, libraries and conformance tests for the lab itself. Beside it sit
+sibling repositories under [github.com/homelab-next](https://github.com/homelab-next) that are
+separate projects, not part of this tree: [HUB](https://github.com/homelab-next/HUB) is the family's
+orchestrator (the shared phase-document contract, the registry of modules, the case folder and the
+loop runner; it takes no action of its own); [CASE](https://github.com/homelab-next/CASE) is an
+analyst workbench with a browser page, where agents plan and run queries and you approve at the
+gates; [PATH](https://github.com/homelab-next/PATH) finds routes between the data you have and the
+answers you want. HUB's `docs/family.md` lists every repository and what to copy for which job.
 
 ## Repository map
 
