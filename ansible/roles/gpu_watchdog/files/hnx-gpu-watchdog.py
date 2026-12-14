@@ -393,7 +393,6 @@ def save_notify_only():
     tmp = STATE + ".tmp-notify"
     with open(tmp, "w") as f:
         json.dump(state, f, indent=1, default=str)
-    os.chmod(tmp, 0o644)
     os.replace(tmp, STATE)
 
 
@@ -429,7 +428,6 @@ def write_metrics(cfg, can_page, units, stopped, escalate, paused, dry, now):
     try:
         with open(tmp, "w") as f:
             f.write("\n".join(lines) + "\n")
-        os.chmod(tmp, 0o644)
         os.replace(tmp, os.path.join(d, "gpu_watchdog.prom"))
     except OSError as e:
         print(f"[!] cannot write the textfile: {e}", file=sys.stderr)
@@ -790,7 +788,6 @@ def main(argv=None):
         tmp = STATE + ".tmp"
         with open(tmp, "w") as f:
             json.dump(new_state, f, indent=1, default=str)
-        os.chmod(tmp, 0o644)
         os.replace(tmp, STATE)
     if persist and not dry and any(x["action"] == "reboot" for x in actions):
         time.sleep(3)  # let the page leave
