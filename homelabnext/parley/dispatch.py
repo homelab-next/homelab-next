@@ -218,6 +218,8 @@ class Dispatcher:
     def label(self, server: str) -> str:
         """How a failed server is named aloud."""
         grant = self._grants.get(server)
+        if grant is not None and "list_proposals_waiting" in grant.tools:
+            return "the note vault"
         return "the case manager" if grant is not None and grant.case_text else "the orchestrator"
 
     def _case_names(self, turn: Turn) -> dict[int, str] | None:

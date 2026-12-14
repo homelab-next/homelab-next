@@ -301,6 +301,47 @@ def _alert(raw: str, ctx: _Ctx) -> dict[str, Any]:
     })  # fmt: skip
 
 
+# ----------------------------------------------------------------------------- the vault server
+_LABEL = re.compile(r"[A-Z][A-Z-]{1,40}")
+
+
+def _age_words(seconds: int) -> str:
+    """An age the voice can say: "under a minute", "5 minutes", "2 hours", "3 days"."""
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            n = seconds // size
+            return f"{n} {unit}{'' if n == 1 else 's'}"
+    return "under a minute"
+
+
+def _proposals(raw: str, ctx: _Ctx) -> dict[str, Any]:
+    """Proposals waiting on the operator: title, type, severity, age in words, and whether an
+    adjudication verdict exists (its label). The titles are agent-written text, so they pass the
+    same screening as a case name; the file name, the status and the dates are not passed on."""
+    doc = _doc(raw)
+    rows = _rows(doc, "proposals", ctx)
+    total = ctx.num(doc.get("total"))
+    shown = rows[:MAX_ROWS]
+    out = []
+    for r in shown:
+        t = ctx.row(r, {"title": _NAME_CAP, "type": 40, "severity": 20})
+        label = r.get("verdict")
+        label = label if isinstance(label, str) and _LABEL.fullmatch(label) else None
+        age = ctx.num(r.get("age_s"))
+        out.append(_clean({"title": t["title"], "type": t["type"], "severity": t["severity"],
+                           "age": _age_words(age) if age is not None else None,
+                           "validated": label is not None,
+                           "verdict": label}))  # fmt: skip
+    count = total if total is not None and total >= len(rows) else len(rows)
+    return _clean({
+        "count": count,
+        "validated": sum(1 for r in rows if isinstance(r.get("verdict"), str)
+                         and _LABEL.fullmatch(r["verdict"])),
+        "proposals": out,
+        "more": (count - len(out)) or None,
+    })  # fmt: skip
+
+
 _SHAPES: dict[str, tuple[Callable[[str, _Ctx], dict[str, Any]], str | None]] = {
     "orch_queue_now": (_queue_now, "active"),
     "orch_running": (_running, "running"),
@@ -312,6 +353,7 @@ _SHAPES: dict[str, tuple[Callable[[str, _Ctx], dict[str, Any]], str | None]] = {
     "iris_list_case_notes": (_notes, "notes"),
     "iris_get_case_note": (_note, None),
     "iris_get_alert": (_alert, None),
+    "list_proposals_waiting": (_proposals, "proposals"),
 }
 
 

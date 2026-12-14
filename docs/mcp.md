@@ -280,6 +280,9 @@ agents from each other, not an account from itself.
 * `write_verdict(proposal, verdict, body, severity?)`: only for a lane with `verdicts: true` (which
   then has no `write_finding`); files `<findings_prefix><proposal>` with a `verdict:` line, and
   replaces the lane's own earlier verdict on that proposal; see [mcp-vault](mcp-vault.md).
+* `list_proposals_waiting()`: only for a lane with `proposals: true`; the notes of `proposed/`, newest
+  first, with the label of each one's verdict; see [mcp-vault](mcp-vault.md). `listen_loopback: true`
+  also binds the loopback address on the same port.
 * `write_proposal(type, status, title, body, severity?, related?)`: only for a lane whose `writable`
   covers `proposed/`; creates `proposed/<YYYY-MM-DD>-<agent>-<slug>.md` (frontmatter `type`,
   `producer_tier: local`, `status`, `agent`, `date`, `time`, `severity`, `title`, `related`, at most

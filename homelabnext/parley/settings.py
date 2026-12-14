@@ -23,6 +23,10 @@
       orchestration:
         url: http://LOOPBACK:PORT/mcp
         tools: [orch_queue_now, orch_running]
+      vault:                        # the vault server's loopback listener (``listen_loopback``)
+        url: http://LOOPBACK:PORT/mcp
+        case_text: true             # agent-written titles: unlabelled data is red (ADR-0033)
+        tools: [list_proposals_waiting]
     notify:                         # optional: where the details go (ADR-0059 decision 11), as the
       broker_socket: /run/broker.sock   # broker's ``notify.post``, which holds the operator's one ntfy
       channel: parley               # topic, the TLP gate (the site declares the channel ``red``) and

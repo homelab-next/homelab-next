@@ -14,6 +14,11 @@ and lane (a write tool is not even listed to a lane that may not use it):
 * ``list_vault_files(prefix, order?, offset?, limit?)``: the names (``dir/`` first, then files)
   directly under a directory prefix, newest first (name descending) by default, paged by
   ``offset``/``limit`` (at most ``list_max``), with ``total`` and ``next_offset``.
+* ``list_proposals_waiting()``: only for a lane with ``proposals: true``; no arguments. Every note
+  directly in ``proposed/``, newest first (at most :data:`PROPOSALS_MAX`), each with its title,
+  type, severity, status, creation time, age and the label of its adjudication verdict (``""``
+  when none). It reads only ``proposed/`` and ``agents/findings/adjudication/``, whatever the
+  lane's ``readable`` entries (:meth:`Vault.list_proposals_waiting`).
 * ``write_finding(title, status, body, severity?, escalate?)``: a new note under the lane's
   ``findings_prefix``.
 * ``write_verdict(proposal, verdict, body, severity?)``: only for a lane with ``verdicts: true``
@@ -60,8 +65,9 @@ Why it cannot do more than it says:
 Settings (YAML, :func:`load_settings`): ``root``, ``listen_host``, ``listen_port``,
 ``read_max_bytes``, ``list_max``, ``timeout_s``, ``callers`` (a list of ``{user, agent, lanes}``;
 ``lanes`` maps ``real`` or ``shadow`` to
-``{findings_prefix?, writable, readable?, state_files?, verdicts?}``)
-and ``paths``
+``{findings_prefix?, writable, readable?, state_files?, verdicts?, proposals?}``),
+``listen_loopback`` (true: also answer on loopback at ``listen_port``, for a caller that may
+only use loopback) and ``paths``
 (URL path to lane name, default ``{"/mcp": "real"}``). ``agent`` is ``[a-z0-9][a-z0-9_-]{0,63}``
 and is never ``claude`` or ``claude-*``.
 """
@@ -69,6 +75,7 @@ and is never ``claude`` or ``claude-*``.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
 import hashlib
 import ipaddress
@@ -114,6 +121,7 @@ __all__ = [
 ]
 
 SERVER_NAME = "hnx-vault"
+LOOPBACK = str(ipaddress.IPv4Address(0x7F000001))
 READ_HARD_MAX = 64000
 BODY_MAX = 64000
 #: a whole file a line read, ``md_section``, ``md_find`` or a revision may take in (bytes)
@@ -144,7 +152,17 @@ VERDICTS = (
     "NOT-URGENT",
     "CONTRADICTED",
 )
+#: the most proposals ``list_proposals_waiting`` returns, the most notes it reads to find them, and
+#: the bytes of each note it reads (front matter only)
+PROPOSALS_MAX = 50
+PROPOSALS_SCAN = 200
+PROPOSAL_HEAD = 4096
+ADJUDICATION = "agents/findings/adjudication/"
 _PROPOSAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
+_VERDICT_LINE = re.compile(
+    r"^[ \t]*verdict[ \t]*:[ \t]*\"?([A-Za-z][A-Za-z-]{1,40})\"?[ \t]*$", re.I | re.M
+)
+_LABEL = re.compile(r"[A-Z][A-Z-]{1,40}")
 _AGENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 _LANE = re.compile(r"[a-z][a-z0-9_-]{0,15}")
@@ -173,6 +191,7 @@ class Lane:
     findings_prefix: str | None = None
     state_files: bool = False
     verdicts: bool = False
+    proposals: bool = False
 
 
 @dataclass(frozen=True)
@@ -192,6 +211,7 @@ class Settings:
     list_max: int = 200
     timeout_s: int = 20
     paths: Mapping[str, str] = field(default_factory=lambda: {"/mcp": "real"})
+    listen_loopback: bool = False
 
 
 @dataclass(frozen=True)
@@ -266,9 +286,11 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
         "readable",
         "state_files",
         "verdicts",
+        "proposals",
     }:
         raise SettingsError(
-            f"{path}: {who} is {{findings_prefix?, writable, readable?, state_files?, verdicts?}}"
+            f"{path}: {who} is "
+            "{findings_prefix?, writable, readable?, state_files?, verdicts?, proposals?}"
         )
     if "writable" not in raw:
         raise SettingsError(f"{path}: {who}: writable is required (it may be empty)")
@@ -299,7 +321,10 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
         raise SettingsError(f"{path}: {who}: verdicts needs a findings_prefix")
     if verdicts and matches(writable, "proposed/x.md"):
         raise SettingsError(f"{path}: {who}: a verdicts lane cannot write proposals")
-    return Lane(writable, readable, prefix, state_files, verdicts)
+    proposals = raw.get("proposals", False)
+    if type(proposals) is not bool:
+        raise SettingsError(f"{path}: {who}: proposals is true or false")
+    return Lane(writable, readable, prefix, state_files, verdicts, proposals)
 
 
 def _caller(
@@ -392,12 +417,27 @@ def common_settings(
 
 def load_settings(path: str | Path) -> Settings:
     doc = read_settings_mapping(path, SettingsError)
-    allowed = {"root", "listen_host", "listen_port", "callers", "paths", *_LIMITS}
+    allowed = {
+        "root",
+        "listen_host",
+        "listen_port",
+        "listen_loopback",
+        "callers",
+        "paths",
+        *_LIMITS,
+    }
     check_keys(path, doc, allowed, SettingsError)
     root, callers, paths = common_settings(path, doc, _LIMITS, SettingsError, _lane)
+    host = ipaddress.ip_address(str(doc["listen_host"]))
+    loopback = doc.get("listen_loopback", False)
+    if type(loopback) is not bool:
+        raise SettingsError(f"{path}: listen_loopback is true or false")
+    if loopback and host.is_loopback:
+        raise SettingsError(f"{path}: listen_loopback is for a listen_host that is not loopback")
     return Settings(
         root=root,
-        listen_host=str(ipaddress.ip_address(str(doc["listen_host"]))),
+        listen_host=str(host),
+        listen_loopback=loopback,
         listen_port=doc["listen_port"],
         callers=callers,
         paths=paths,
@@ -771,6 +811,17 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
             },
         },
     }
+    if lane.proposals:
+        tools["list_proposals_waiting"] = {
+            "description": (
+                "The proposals waiting on the operator: every note directly in proposed/, newest "
+                f"first, at most {PROPOSALS_MAX}. Each has name, title, type, severity, status, "
+                "created (UTC), age_s and verdict (the label of its adjudication verdict, or '' "
+                "when it has none: not yet validated). No arguments; the answer has total and "
+                "truncated."
+            ),
+            "inputSchema": {**obj, "properties": {}},
+        }
     write = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False}
     if lane.verdicts:
         tools["write_verdict"] = {
@@ -1132,6 +1183,106 @@ class Vault(CallerAuth):
         more = end < len(ordered)
         return {"prefix": prefix, "entries": page, "total": len(ordered), "offset": offset,
                 "next_offset": end if more else None, "truncated": more}  # fmt: skip
+
+    # -- proposals waiting
+
+    @staticmethod
+    def _head(base: int, path: str) -> tuple[bytes, float] | None:
+        """``(first PROPOSAL_HEAD bytes, mtime)`` of a plain file, or None when there is none."""
+        try:
+            fd = _open_file(base, path)
+        except (FileNotFoundError, NotADirectoryError, _Refused):
+            return None
+        try:
+            return os.pread(fd, PROPOSAL_HEAD, 0), os.fstat(fd).st_mtime
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _front(head: bytes) -> dict[str, str]:
+        """The ``key: value`` lines of a note's front matter (none when it has none); a value
+        in double quotes is read as the JSON string the server wrote."""
+        lines = head.decode("utf-8", "replace").replace("\r", "").split("\n")
+        if lines[0].strip() != "---":
+            return {}
+        out: dict[str, str] = {}
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            key, sep, val = line.partition(":")
+            if not sep or not key or key != key.strip() or " " in key or key in out:
+                continue
+            val = val.strip()
+            if val.startswith('"'):
+                with contextlib.suppress(ValueError):
+                    val = str(json.loads(val))
+            out[key] = _NO_CTRL.sub(" ", val)[:TITLE_MAX]
+        return out
+
+    def _verdict_label(self, bases: Sequence[int], name: str) -> str:
+        """The label of the verdict filed under the proposal's own name ('' when none)."""
+        for base in bases:
+            got = self._head(base, ADJUDICATION + name)
+            if got is None:
+                continue
+            for key, val in self._front(got[0]).items():
+                if key.lower() == "verdict" and _LABEL.fullmatch(val):
+                    return val
+            m = _VERDICT_LINE.search(got[0].decode("utf-8", "replace"))
+            if m and _LABEL.fullmatch(m.group(1).upper()):
+                return m.group(1).upper()
+        return ""
+
+    @staticmethod
+    def _created(front: Mapping[str, str], mtime: float, now: datetime) -> datetime:
+        """From the front matter's ``date`` and ``time`` (``HHMMZ``), else the file's mtime."""
+        date = front.get("date", "")
+        clock = front.get("time", "").removesuffix("Z")
+        for text, fmt in ((f"{date} {clock}", "%Y-%m-%d %H%M"), (date, "%Y-%m-%d")):
+            try:
+                return datetime.strptime(text, fmt).replace(tzinfo=UTC)
+            except ValueError:
+                continue
+        try:
+            return datetime.fromtimestamp(mtime, UTC)
+        except (OSError, ValueError, OverflowError):
+            return now
+
+    def list_proposals_waiting(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
+        """The notes directly in ``proposed/`` (of ``outbox/`` and ``snapshot/``), newest first,
+        each with its front-matter facts and its adjudication label. Reads only ``proposed/`` and
+        :data:`ADJUDICATION`: at most :data:`PROPOSALS_SCAN` front matters of at most
+        :data:`PROPOSAL_HEAD` bytes; returns at most :data:`PROPOSALS_MAX`."""
+        if not scope.lane_scope.proposals:
+            raise ToolError("this lane cannot list proposals")
+        now = self._now().astimezone(UTC)
+        names: set[str] = set()
+        rows: list[dict[str, Any]] = []
+        with _trees(self.s.root) as (snap, out):
+            for base in (out, snap):
+                try:
+                    names.update(n for n in _scan(base, "proposed/") if _PROPOSAL.fullmatch(n))
+                except (FileNotFoundError, NotADirectoryError, _Refused):
+                    continue
+            for name in sorted(names, reverse=True)[:PROPOSALS_SCAN]:
+                got = self._head(out, "proposed/" + name) or self._head(snap, "proposed/" + name)
+                if got is None:
+                    continue
+                front = self._front(got[0])
+                created = self._created(front, got[1], now)
+                rows.append({
+                    "name": name,
+                    "title": front.get("title") or name,
+                    "type": front.get("type", ""),
+                    "severity": front.get("severity", ""),
+                    "status": front.get("status", ""),
+                    "created": created.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "age_s": max(0, int((now - created).total_seconds())),
+                    "verdict": self._verdict_label((out, snap), name),
+                })  # fmt: skip
+        rows.sort(key=lambda r: (r["created"], r["name"]), reverse=True)
+        return {"proposals": rows[:PROPOSALS_MAX], "total": len(names),
+                "truncated": len(names) > PROPOSALS_MAX}  # fmt: skip
 
     # -- writes
 
@@ -1538,8 +1689,12 @@ def check(settings: Settings) -> int:
 
 
 def serve(settings: Settings) -> int:
-    """Answer on the settings' listener until stopped."""
-    return serve_until_stopped(make_server(settings), settings, "hnx vault mcp")
+    """Answer on the settings' listener until stopped; with ``listen_loopback`` also on loopback."""
+    vault = Vault(settings)
+    if settings.listen_loopback:
+        extra = make_server(dataclasses.replace(settings, listen_host=LOOPBACK), vault)
+        threading.Thread(target=extra.serve_forever, daemon=True).start()
+    return serve_until_stopped(make_server(settings, vault), settings, "hnx vault mcp")
 
 
 def main(argv: list[str]) -> int:
