@@ -261,7 +261,7 @@
       "inputs": "docs/brand/brand.yml; the fonts under tools/brand/fonts/; the brand extra (fonttools, cairosvg)",
       "kind": "tool",
       "language": "python",
-      "outputs": "the files under docs/brand/ (mark, favicon, banner and social SVGs, the social preview PNGs, favicon.ico, apple-touch-icon.png, org-avatar.png)",
+      "outputs": "the files under docs/brand/ (mark, favicon, banner and social SVGs, the social preview PNGs, favicon.ico, apple-touch-icon.png, org-avatar.png from the 2x2 favicon)",
       "owner": "maintainers",
       "path": "tools/brand_assets.py",
       "purpose": "Generate the logo mark, favicon, banner and social card (SVG, PNG, ICO) of the \"Registry\" brand from docs/brand/brand.yml, with the text converted to paths from the vendored fonts.",

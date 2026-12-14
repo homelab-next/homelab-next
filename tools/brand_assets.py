@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [make:brand]
 #   inputs: docs/brand/brand.yml; the fonts under tools/brand/fonts/; the brand extra (fonttools, cairosvg)
-#   outputs: the files under docs/brand/ (mark, favicon, banner and social SVGs, the social preview PNGs, favicon.ico, apple-touch-icon.png, org-avatar.png)
+#   outputs: the files under docs/brand/ (mark, favicon, banner and social SVGs, the social preview PNGs, favicon.ico, apple-touch-icon.png, org-avatar.png from the 2x2 favicon)
 #   exit:
 #     "0": every file written
 #     "2": the settings file is missing or malformed, or the brand extra is not installed
@@ -302,6 +302,21 @@ def avatar_svg(cfg: dict, size: int) -> str:
     return svg(size, size, body, f"{cfg['prefix']}{cfg['suffix']}", AVATAR_BG)
 
 
+# The favicon's cells span x 8..98 and y 6..100 of its 100-unit box, so the avatar centres that box,
+# not the viewBox: the lifted cell would otherwise pull the mark off centre.
+FAVICON_BOX = (8, 6, 98, 100)
+
+
+def favicon_avatar_svg(cfg: dict, size: int) -> str:
+    """The 2x2 favicon at 78% on a solid square: the org avatar, which GitHub shows at about 20 px."""
+    x0, y0, x1, y1 = FAVICON_BOX
+    scale = 0.78 * size / max(x1 - x0, y1 - y0)
+    tx = (size - (x1 - x0) * scale) / 2 - x0 * scale
+    ty = (size - (y1 - y0) * scale) / 2 - y0 * scale
+    body = f'<g transform="translate({num(tx)} {num(ty)}) scale({num(scale)})">{favicon_body(PALETTE["dark"])}</g>'
+    return svg(size, size, body, f"{cfg['prefix']}{cfg['suffix']}", AVATAR_BG)
+
+
 def png(markup: str, width: int, height: int) -> bytes:
     return cairosvg.svg2png(bytestring=markup.encode(), output_width=width, output_height=height)
 
@@ -333,7 +348,7 @@ def build(cfg: dict) -> dict[str, bytes | str]:
         files[f"social-preview-{theme}.png"] = png(card, 1280, 640)
     files["favicon.ico"] = ico([(n, png(files["favicon-light.svg"], n, n)) for n in (16, 32, 48)])
     files["apple-touch-icon.png"] = png(avatar_svg(cfg, 180), 180, 180)
-    files["org-avatar.png"] = png(avatar_svg(cfg, 500), 500, 500)
+    files["org-avatar.png"] = png(favicon_avatar_svg(cfg, 500), 500, 500)
     return files
 
 
