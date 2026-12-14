@@ -515,6 +515,20 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 	for _, agent := range agents {
 		m.Sample(metrics.Name("agent_jobs_failed_total"), float64(c.FailedByAgent[agent]), metrics.Label{Name: "agent", Value: agent})
 	}
+	// how each agent's latest job ended, so a failure a later job answered is told from one nothing did
+	// (the lab's invariant: no agent's latest job stays failed for 30 minutes)
+	m.Family(metrics.Name("agent_last_job_failed"), "gauge", "1 when the agent's most recent finished job ended failed, 0 when it did not, since the controller started.")
+	m.Family(metrics.Name("agent_last_job_finished_timestamp_seconds"), "gauge", "When the agent's most recent job finished (Unix seconds), since the controller started.")
+	last := make([]string, 0, len(c.LastByAgent))
+	for agent := range c.LastByAgent {
+		last = append(last, agent)
+	}
+	sort.Strings(last)
+	for _, agent := range last {
+		l := c.LastByAgent[agent]
+		m.Sample(metrics.Name("agent_last_job_failed"), metrics.Bool(l.Failed), metrics.Label{Name: "agent", Value: agent})
+		m.Sample(metrics.Name("agent_last_job_finished_timestamp_seconds"), float64(l.At.Unix()), metrics.Label{Name: "agent", Value: agent})
+	}
 	m.Family(metrics.Name("backend_up"), "gauge", "Whether the backend's last health probe answered (1) or not (0).")
 	m.Family(metrics.Name("backend_in_flight"), "gauge", "Sessions the controller has running on the backend.")
 	for _, h := range pool.HealthSnapshot() {

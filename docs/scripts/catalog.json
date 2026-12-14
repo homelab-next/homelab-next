@@ -61,7 +61,7 @@
     {
       "exit": {
         "0": "the turn answered",
-        "1": "the turn failed; the end record says how when a typed signal did",
+        "1": "the turn failed; the end record says how when a typed signal did (class Stalled when no chunk of a model reply came within the stall window)",
         "69": "a model call got no HTTP answer from the gateway",
         "70": "refused before the runtime ran (another gateway, a grants file off its pin, an unlisted server), or the runtime never ran the turn",
         "75": "the gateway refused for concurrency"

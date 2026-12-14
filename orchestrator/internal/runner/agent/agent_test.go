@@ -215,6 +215,7 @@ func TestRun_ClaimsNeedTheGateway(t *testing.T) {
 		"TurnCap":            runner.TurnCap,
 		"ToolCallParse":      runner.ToolCallParse,
 		"ConcurrencyLimited": runner.ConcurrencyLimited, // never corroborated: still a wait
+		"Stalled":            runner.Stalled,            // the runtime's own no-chunk timer: uncorroborated, a fault of the environment
 	} {
 		_, err := withBody(r, "claim", claim).Run(context.Background(), session())
 		if got := runner.ClassOf(err); got != want {

@@ -573,9 +573,19 @@ type Counters struct {
 	// FailedByAgent counts the runs that ended failed, per agent key: the series an alert reads
 	// to name the agent whose job failed, at the time it failed.
 	FailedByAgent map[string]uint64
+	// LastByAgent is, per agent key, how the agent's most recent job ended (failed or not) and
+	// when: what an alert reads to tell a failure a later job answered from one nothing did.
+	LastByAgent map[string]LastFinish
 	// Attempts sums the attempt-chain runs of the finished jobs; Attempts minus the sum of
 	// Finished is the retries.
 	Attempts uint64
+}
+
+// LastFinish is how an agent's latest finished job ended: Failed for state failed, At when it
+// was recorded.
+type LastFinish struct {
+	Failed bool
+	At     time.Time
 }
 
 type counters struct {
@@ -583,6 +593,7 @@ type counters struct {
 	admitted uint64
 	finished map[store.State]uint64
 	failed   map[string]uint64
+	last     map[string]LastFinish
 	attempts uint64
 }
 
@@ -599,6 +610,10 @@ func (c *counters) record(agent string, s store.State, attempts int) {
 		c.finished = map[store.State]uint64{}
 	}
 	c.finished[s]++
+	if c.last == nil {
+		c.last = map[string]LastFinish{}
+	}
+	c.last[agent] = LastFinish{Failed: s == store.StateFailed, At: time.Now().UTC()}
 	if s == store.StateFailed {
 		if c.failed == nil {
 			c.failed = map[string]uint64{}
@@ -614,7 +629,10 @@ func (sch *Scheduler) Counters() Counters {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := Counters{Admitted: c.admitted, Attempts: c.attempts, Finished: make(map[store.State]uint64, len(c.finished)),
-		FailedByAgent: make(map[string]uint64, len(c.failed))}
+		FailedByAgent: make(map[string]uint64, len(c.failed)), LastByAgent: make(map[string]LastFinish, len(c.last))}
+	for k, v := range c.last {
+		out.LastByAgent[k] = v
+	}
 	for k, v := range c.finished {
 		out.Finished[k] = v
 	}
