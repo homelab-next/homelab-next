@@ -423,6 +423,40 @@ def test_a_card_the_tool_cannot_reach_is_counted_lost_and_the_others_still_repor
     assert "hw_gpu_processes_expected" not in prom  # not asked for
 
 
+def _two_display_functions(tmp_path: Path) -> str:
+    pci = tmp_path / "pci2"
+    for addr, dev in (("0000:01:00.0", "0x2204"), ("0000:07:00.0", "0x1234")):
+        (pci / addr).mkdir(parents=True)
+        (pci / addr / "vendor").write_text("0x10de\n")
+        (pci / addr / "class").write_text("0x030000\n")
+        (pci / addr / "device").write_text(dev + "\n")
+    return str(pci)
+
+
+def test_an_ignored_display_adapter_is_not_counted_among_the_pci_devices(tmp_path):
+    pci = _two_display_functions(tmp_path)
+    r, prom = _collect(tmp_path, ["nvidia"], pci_dir=pci, gpu_ignore_pci_ids=["0x10de:0x1234"])
+    assert r.returncode == 0, r.stderr
+    assert 'hw_gpu_pci_devices{driver="nvidia"} 1' in prom
+    assert 'hw_gpu_pci_ignored{driver="nvidia"} 1' in prom
+
+
+def test_without_the_ignore_list_every_display_function_counts(tmp_path):
+    pci = _two_display_functions(tmp_path)
+    r, prom = _collect(tmp_path, ["nvidia"], pci_dir=pci)
+    assert r.returncode == 0, r.stderr
+    assert 'hw_gpu_pci_devices{driver="nvidia"} 2' in prom
+    assert 'hw_gpu_pci_ignored{driver="nvidia"} 0' in prom
+
+
+def test_the_ignore_list_reaches_the_collector_configuration(tmp_path):
+    v = _vars(tmp_path, hardware_metrics_gpu_ignore_pci_ids=["0x10de:0x1234"])
+    r = run_role(tmp_path, "hardware_metrics", "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = json.loads((tmp_path / "etc/hardware-metrics.json").read_text())
+    assert cfg["gpu_ignore_pci_ids"] == ["0x10de:0x1234"]
+
+
 def test_the_sysfs_gpu_collector_counts_the_processes_holding_device_memory(tmp_path):
     r, prom = _collect(tmp_path, ["xe"])
     assert r.returncode == 0, r.stderr
@@ -539,6 +573,9 @@ def test_a_setting_that_could_add_a_line_or_name_no_collector_is_refused(tmp_pat
         {"hardware_metrics_guest_conf_dirs": ["/etc/../tmp"]},
         {"hardware_metrics_runtime_prefix": "/opt/../etc"},
         {"hardware_metrics_event_bridge_stats_files": ["stats.json"]},
+        {"hardware_metrics_gpu_ignore_pci_ids": ["0000:01:00.0"]},  # an address, not an id
+        {"hardware_metrics_gpu_ignore_pci_ids": ["10de:1234"]},
+        {"hardware_metrics_gpu_ignore_pci_ids": "0x10de:0x1234"},
         # the collector without a file to read would report nothing for ever
         {"hardware_metrics_collectors": ["event_bridge"]},
     ]

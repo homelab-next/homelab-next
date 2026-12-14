@@ -66,3 +66,7 @@ hardware_metrics_health_max_age_seconds: 300
 # per-host directory the status hub's job-last-run mapping reads, and the group that may read it.
 hardware_metrics_last_run_dir: /var/lib/homelabnext/last-run
 hardware_metrics_last_run_group: root
+# Display-class PCI functions the compute driver never lists (a legacy adapter used only for console
+# output), as "0xVENDOR:0xDEVICE" ids: left out of hw_gpu_pci_devices so alert GpuLost does not fire
+# for them (hw_gpu_pci_ignored counts what was left out). A compute card is never listed here.
+hardware_metrics_gpu_ignore_pci_ids: []
