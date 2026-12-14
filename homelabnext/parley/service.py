@@ -10,17 +10,22 @@ from homelabnext.parley.agent import Parley
 from homelabnext.parley.delivery import Delivery
 from homelabnext.parley.dispatch import Dispatcher
 from homelabnext.parley.gate import Gate, GatedSpeech, Speaker
-from homelabnext.parley.llm import ModelClient, resolve_model_url
+from homelabnext.parley.llm import ModelClient, ModelUnavailable, resolve_model_url
 from homelabnext.parley.mcp_client import HttpMcpClient, McpClient
 from homelabnext.parley.pronunciation import RespellingSynthesizer
 from homelabnext.parley.record import RecordWriter
 from homelabnext.parley.reducers import REDUCERS, Reducer
 from homelabnext.parley.settings import Settings, read_api_key
 from homelabnext.parley.speech import HttpSynthesizer, Synthesizer, service_url
-from homelabnext.parley.stt import FasterWhisperTranscriber, Transcriber
+from homelabnext.parley.stt import (
+    FasterWhisperTranscriber,
+    HttpTranscriber,
+    Transcriber,
+    TranscriberUnavailable,
+)
 from homelabnext.registry import Resolver
 
-__all__ = ["CASE_TOOLS_OFF", "build", "build_speech"]
+__all__ = ["CASE_TOOLS_OFF", "build", "build_speech", "stt_service_url"]
 
 BROKER_TIMEOUT_S = 10.0
 CASE_TOOLS_OFF = (
@@ -75,9 +80,10 @@ def build_speech(
     settings: Settings, resolver: Resolver
 ) -> tuple[Synthesizer | None, Transcriber | None]:
     """The speech service (named by its registry row ``tts.service``, asked for its address at each
-    sentence; no other voice exists) and the local speech-to-text engine, each ``None`` when its
+    sentence; no other voice exists) and the speech-to-text engine (the service ``stt.service``, or
+    the local one when only the weights are set), each ``None`` when its
     settings are absent. Nothing is loaded or called here."""
-    tts, stt = settings.tts, settings.stt
+    tts = settings.tts
     synth: Synthesizer | None = None
     if tts.service:
         name = tts.service
@@ -86,7 +92,27 @@ def build_speech(
             not settings.pronunciation.empty
         ):  # the site's respellings: the voice only, never the screen
             synth = RespellingSynthesizer(synth, settings.pronunciation)
-    return synth, FasterWhisperTranscriber(stt) if stt else None
+    return synth, _transcriber(settings, resolver)
+
+
+def stt_service_url(service: str, resolver: Resolver) -> str:
+    """The registry row's address for the speech-to-text service (the voice's twin)."""
+    try:
+        return resolve_model_url(service, resolver)
+    except ModelUnavailable:
+        raise TranscriberUnavailable("the speech-to-text service does not resolve") from None
+
+
+def _transcriber(settings: Settings, resolver: Resolver) -> Transcriber | None:
+    """The speech-to-text service by its registry row (``stt.service``, asked for its address at
+    each window) when named; otherwise the in-process engine; ``None`` with no ``stt`` settings."""
+    stt = settings.stt
+    if stt is None:
+        return None
+    if stt.service:
+        name = stt.service
+        return HttpTranscriber(lambda: stt_service_url(name, resolver), timeout_s=stt.timeout_s)
+    return FasterWhisperTranscriber(stt)
 
 
 def _delivery(settings: Settings) -> Delivery:

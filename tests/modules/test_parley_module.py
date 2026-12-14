@@ -85,6 +85,7 @@ def test_there_is_no_default_address_port_edge_or_pinned_revision():
     assert v["parley_listen_host"] == "" and v["parley_listen_port"] == 0
     assert v["parley_clients"] == [] and v["parley_public_url"] == ""
     assert v["parley_stt_revision"] == "" and v["parley_servers"] == {}
+    assert v["parley_stt_service"] == ""  # the in-process engine stays the default
 
 
 @pytest.mark.static

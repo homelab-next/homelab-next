@@ -20,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from homelabnext._http_body import checked_length
+
 from . import gates
 from .contract import (
     DEFAULT_MAX_TEXT_CHARS,
@@ -219,17 +221,8 @@ def make_handler(
             if self._path() != "/synthesize":
                 self._json(404, {"detail": "Not Found"})
                 return
-            try:
-                length = int(self.headers.get("Content-Length", "-1"))
-            except ValueError:
-                length = -1
-            if length < 0:
-                self._json(411, {"detail": "Content-Length is required"})
-                self.close_connection = True
-                return
-            if length > MAX_BODY_BYTES:
-                self._json(413, {"detail": "request body too large"})
-                self.close_connection = True
+            length = checked_length(self, MAX_BODY_BYTES)
+            if length is None:
                 return
             try:
                 body = self.rfile.read(length)
