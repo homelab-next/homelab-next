@@ -132,11 +132,6 @@ swapped on its own.
 
 **Takeaway: a few simple mechanisms make those outcomes possible.**
 
-The outcomes above are possible because of the following.
-
-
-**Takeaway: a few simple mechanisms underlie all of the above.**
-
 - **Contracts.** A **contract** is the shape of a slot, a written schema or protocol kept in git and
   evolved only by adding. Where an open standard is well implemented, the contract simply is that
   standard.
