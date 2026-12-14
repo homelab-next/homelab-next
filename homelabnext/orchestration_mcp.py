@@ -371,6 +371,9 @@ class OrchestrationStore:
         # began, not "now": only the four that a job can only be in now are read
         now_counts = {s: _count(by_state.get(s, 0)) for s in NOW_STATES}
         active_raw = doc.get("active", [])
+        if active_raw is None:
+            # the controller answers `"active": null` when no job is in a now-state (an empty Go slice)
+            active_raw = []
         if not isinstance(active_raw, list):
             raise ToolError(f"{_QUEUE_PATH}: the controller answered an unexpected shape")
         active = []
