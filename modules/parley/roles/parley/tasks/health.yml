@@ -47,11 +47,22 @@
             argv: [systemctl, is-active, "{{ parley_unit }}"]
           changed_when: false
           check_mode: false
-        - name: The page answers /health on the declared address
+        - name: The page listens on the declared address
+          ansible.builtin.command:
+            argv: [ss, -Htln, "sport = :{{ parley_listen_port }}"]
+          register: parley_listen
+          changed_when: false
+          failed_when: (parley_listen_host ~ ':' ~ parley_listen_port) not in parley_listen.stdout
+          check_mode: false
+        # only an admitted client reaches the port (the admission table drops the guest's own probe)
+        - name: The page answers /health from the edge
           ansible.builtin.uri:
             url: "http://{{ parley_listen_host }}:{{ parley_listen_port }}/health"
             status_code: 200
+          delegate_to: "{{ parley_health_from or inventory_hostname }}"  # resolved before `when`: never empty
+          become: false
           check_mode: false
+          when: parley_health_from != ''
     - name: Report
       ansible.builtin.debug:
         msg: "{{ parley_check.stdout | trim }}"

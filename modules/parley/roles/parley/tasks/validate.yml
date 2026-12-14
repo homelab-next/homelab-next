@@ -23,6 +23,7 @@
       # loopback only: the point is that the key never leaves the guest over plain http
       - parley_llm_loopback_url == '' or (parley_llm_loopback_url is match('^http://127\.0\.0\.1:[0-9]{2,5}/?\Z'))
       - parley_llm_endpoint_env is match('^HNX_ENDPOINT_[A-Z0-9_]{1,64}\Z')
+      - parley_health_from is string and (parley_health_from == '' or parley_health_from is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,252}\Z'))
       - parley_notify_channel is match(parley_id_pattern)
       - parley_broker_group == '' or parley_broker_group is match(parley_name_pattern)
       - parley_talk is mapping and parley_limits is mapping

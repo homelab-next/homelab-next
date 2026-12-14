@@ -116,6 +116,10 @@ argument_specs:
         type: str
         description: 'The broker''s socket for notify.post (empty: details on the page only).'
         default: ''
+      parley_health_from:
+        type: str
+        description: 'The inventory host (the edge) the health check probes /health from; the admission table drops every other source (empty: the check confirms the listener only).'
+        default: ''
       parley_llm_loopback_url:
         type: str
         description: 'The model on this guest''s loopback (an http URL of the loopback address and a port), set as parley_llm_endpoint_env for the unit and the --check (empty: the registry''s address).'

@@ -208,3 +208,33 @@ def test_the_model_may_be_named_on_this_guests_loopback_and_only_there():
         "environment: \"{{ {parley_llm_endpoint_env: parley_llm_loopback_url} if parley_llm_loopback_url != '' else {} }}\""
         in health
     )
+
+
+def _tasks(tasks):
+    for t in tasks:
+        yield t
+        yield from _tasks(t.get("block", []))
+
+
+def test_the_health_probe_runs_from_an_admitted_client_never_the_guest_itself():
+    # the admission table admits parley_clients (the edge) and drops every other source, the guest's
+    # own address included: a probe of /health from the guest timed out live and could never pass
+    defaults = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
+    assert defaults["parley_health_from"] == ""
+    tasks = list(_tasks(yaml.safe_load((ROLE / "tasks" / "health.yml").read_text())))
+    probes = [
+        t
+        for t in tasks
+        if "ansible.builtin.uri" in t and "/health" in t["ansible.builtin.uri"]["url"]
+    ]
+    assert len(probes) == 1
+    probe = probes[0]
+    assert probe["delegate_to"] == "{{ parley_health_from or inventory_hostname }}"
+    assert probe["when"] == "parley_health_from != ''" and probe["become"] is False
+    listen = next(t for t in tasks if t.get("name") == "The page listens on the declared address")
+    assert listen["ansible.builtin.command"]["argv"][0] == "ss"
+    assert "parley_listen_host ~ ':' ~ parley_listen_port" in listen["failed_when"]
+    checks = yaml.safe_load((ROLE / "tasks" / "validate.yml").read_text())[0][
+        "ansible.builtin.assert"
+    ]["that"]
+    assert any(c.startswith("parley_health_from is string") for c in checks)

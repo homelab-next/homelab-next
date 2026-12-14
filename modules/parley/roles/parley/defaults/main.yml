@@ -22,6 +22,10 @@ parley_public_url: ""
 parley_listen_host: ""
 parley_listen_port: 0
 parley_clients: []
+# the health check's probe of /health runs on this inventory host (the edge, one of parley_clients): the
+# guest's admission table drops every other source, the guest itself included. Empty: the check confirms
+# only that the port listens on the declared address.
+parley_health_from: ""
 
 # the model: a registry row of the inference capability, the model or role alias, PARLEY's own key
 # by secret reference, and the endpoint's declared TLP ceiling (case text goes only to `red`)
