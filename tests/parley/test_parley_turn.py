@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import socket
+from pathlib import Path
 
 import pytest
 import yaml
@@ -204,6 +205,31 @@ def test_the_service_name_resolves_through_the_registry_resolver_and_not_a_setti
     )
     with pytest.raises(ModelUnavailable, match="does not resolve"):
         resolve_model_url("engine-z", Resolver(domain="invalid", environ={}))
+
+
+def test_a_primary_model_row_resolves_by_its_capability():
+    # the lab's gateway row is the primary of `inference`: a primary answers by its capability,
+    # and resolving it by row name alone refused it ("the model service does not resolve")
+    from homelabnext.registry import load
+
+    reg = load(Path(__file__).resolve().parents[2] / "examples" / "services.yml")
+    row = reg.row("inference", "primary")
+    assert row is not None
+    over = Resolver(reg, environ={row.endpoint_env_var: f"http://{LOOP}:4243"})
+    assert resolve_model_url("inference", over) == f"http://{LOOP}:4243"
+
+    asked: list[str] = []
+
+    class Recording(Resolver):
+        def resolve(self, capability, *a, **k):
+            asked.append(capability)
+            return super().resolve(capability, *a, **k)
+
+    rec = Recording(reg, environ={row.endpoint_env_var: f"http://{LOOP}:4244"})
+    assert resolve_model_url("inference", rec) == f"http://{LOOP}:4244"
+    assert asked == ["inference"]
+    with pytest.raises(ModelUnavailable, match="does not resolve"):
+        resolve_model_url("no-such-row", Resolver(reg, environ={}))
 
 
 # ----------------------------------------------------------------------------- hostile model
