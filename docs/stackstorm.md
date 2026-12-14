@@ -192,6 +192,18 @@ run), or 409 `already_retried` or `retry_chain_spent`, and
 `input` (400 `input_unsupported`), so a dispatch step never sends either, and a resubmit sends no
 `task_description` (`st2-bound`).
 
+**A02 pages the operator on every retry.** After the resubmit, `page-resubmitted` sends one
+`notify.page` (`svc:notify`, rota `lab-watch`) with the agent, the failed run id, the failure
+reason and the new run id (the `run_id` of the controller's answer, when it names one), and
+`page-refused` sends one when the controller refused the resubmit for good, with its reason. A
+back-pressure skip (nothing resubmitted, nothing refused) and a broker denial are not paged: the
+first is a drop by design, the second is in the broker's audit. In shadow both pages are recorded
+as would-act, like the resubmit. The page topic and its publish token are the broker's secrets,
+resolved by name for the handler; the pack carries none. A later step reads an earlier action's
+handler answer as `$steps.<id>.output.<path>` (the object its stdout parses to; in a pack
+fixture, the `outputs` key gives it). `notify.page` takes the optional params `agent`, `run_id`,
+`reason`, `new_run_id` and `refusal` for this.
+
 **Bounds the renderer enforces:**
 
 - `st2-coalesce`: a rule whose pack dispatches agent work has a coalesce window.
@@ -512,7 +524,7 @@ its result carries `result: shadow` and the encoded state with the call record (
 them for `stackstorm_retention_days`. The status hub counts them per rule
 (`poll-stackstorm` with `builtin: automation-shadow`, [status](status.md) section 7, the
 module's source `stackstorm-shadow`): would-act, quiet and failed runs and the first and latest
-record over 7 days, which is what a promotion review reads before it writes the parity evidence.
+record over the source's window (7 days by default), which is what a promotion review reads before it writes the parity evidence.
 
 To promote a rule, change `mode: live` in `workflows/stackstorm.yml` and add:
 
@@ -520,8 +532,25 @@ To promote a rule, change `mode: live` in `workflows/stackstorm.yml` and add:
 promotion: {shadow_from: "2026-01-01", live_from: "2026-01-08", evidence: docs/parity/a02.md}
 ```
 
-`st2-live` requires a shadow window of at least 7 days and evidence that git tracks: the parity
-comparison that justified the change. Re-render and commit the tree in the same change. Retire the
+`st2-live` requires a shadow window of at least the rule's own minimum and evidence that git
+tracks: the parity comparison that justified the change. The minimum is 7 days unless the
+promotion says otherwise with `min_shadow_days` (an integer of at least 1; longer than 7 needs
+nothing). A minimum below 7 needs a `ruling` (`by`, `on`, `why`: who decided it, when and why), and
+the check refuses one without it:
+
+```yaml
+promotion:
+  shadow_from: "2026-12-14"
+  live_from: "2026-12-15"
+  evidence: docs/parity/a02.md
+  min_shadow_days: 1
+  ruling: {by: operator, on: "2026-12-14", why: "one day of shadow is enough for the A02 resubmit"}
+```
+
+The hub's shadow counter stays a fixed rolling window (7 days, `mapping.window_s` of its source
+when the site sets one): one source reads every rule over one window, and the window is what the
+counter shows, not the gate. A rule with a shorter minimum is read in the same counter and the
+review reads its first and latest record against its own `shadow_from`. Re-render and commit the tree in the same change. Retire the
 timer that the rule replaces only after the rule has run in shadow beside it and matched it.
 
 ## Secrets

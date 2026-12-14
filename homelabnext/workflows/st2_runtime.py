@@ -454,6 +454,7 @@ def run_step(
         rec["target"] = req["target"]
     if digest:
         rec["pack_digest"] = digest
+    answer: Any = None
     if mode == "shadow":
         rec.update(result="shadow", reason=SHADOW_REASON)
     elif broker is None:
@@ -479,11 +480,14 @@ def run_step(
                     reason="awaiting-approval" if held else str(got.get("state", "submitted")),
                 )
             else:
-                broker.call(req["action"], req["params"], target=req.get("target"))
+                got = broker.call(req["action"], req["params"], target=req.get("target"))
+                answer = got.get("output") if isinstance(got, Mapping) else None
                 rec.update(result="executed", reason="allowed")
         except Denied as exc:
             rec.update(result="denied", reason=str(getattr(exc, "reason", "denied")))
     outputs[sid] = {"result": rec["result"], "reason": rec["reason"]}
+    if isinstance(answer, Mapping):
+        outputs[sid]["output"] = dict(answer)  # what a later step reads: $steps.<id>.output.<path>
     made.append(rec)
     return {"steps": outputs, "calls": made, "skipped": False}
 

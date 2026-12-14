@@ -85,7 +85,10 @@ ST2_DEFAULT_WINDOW_S = 3600
 ST2_MAX_LIMIT = 100  # api.max_page_size: the most a non-admin key may ask for
 AUTOMATION_SHADOW = "automation-shadow"
 SHADOW_STEP_ACTION = "homelabnext.step"  # the rendered pack's one step action
-SHADOW_WINDOW_S = 604800  # seven days: the shadow window st2-live asks for before a promotion
+# seven days: the hub's rolling display window of shadow evidence.  It is not the promotion gate:
+# st2-live enforces each rule's own min_shadow_days; one source reads every rule over one window,
+# so a shorter-window rule is read in the same counter (a source may set mapping.window_s)
+SHADOW_WINDOW_S = 604800
 SHADOW_MAX_PAGES = 50  # a bound on one poll: 50 pages of `limit` executions
 SHADOW_PAGE = 100  # the default page: api.max_page_size, the most a non-admin key may ask for
 RUN_FAILED = ("failed", "timeout", "abandoned")

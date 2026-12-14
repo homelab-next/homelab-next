@@ -3,8 +3,8 @@
 # `hnx workflows st2 render` turns this file, workflows/deploy.yml and the packs into the pack under
 # workflows/stackstorm/; `make workflows` fails when that tree drifts.  Guide: docs/stackstorm.md.
 # Every rule starts in shadow: it logs the broker request it would make and submits nothing.
-# Going live is a reviewed change of `mode` with `promotion` (a >= 7-day shadow window and the
-# parity evidence, tracked in git).
+# Going live is a reviewed change of `mode` with `promotion` (a shadow window of the rule's own
+# `min_shadow_days`, 7 unless a ruling says less, and the parity evidence, tracked in git).
 st2_pack: homelabnext
 version: 0.1.0
 deploy: workflows/deploy.yml

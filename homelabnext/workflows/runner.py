@@ -16,7 +16,9 @@ A step whose ``when`` does not hold is skipped and its output is ``null``.
 
 Step outputs: ``pick`` -> ``{values, first, count}``; ``lookup`` -> ``{key, found, row}``;
 ``extract-iocs`` -> ``{urls, domains, ipv4, sha256, count}`` (sorted, unique, defanged forms
-refanged); ``decide`` -> ``{label, confidence}``; ``prompt`` -> the fixture's object.
+refanged); ``decide`` -> ``{label, confidence}``; ``prompt`` -> the fixture's object; an action ->
+``{result, reason}`` and, when the fixture's ``outputs`` gives that step's handler answer,
+``output`` (on StackStorm a handler that ran and printed a JSON object gives it the same way).
 """
 
 from __future__ import annotations
@@ -386,6 +388,7 @@ def run_fixture(
     now = fixture.get("now") or event.get("time")
     executor = executor_factory(manifest, now=now)
     model = fixture.get("model", {})
+    handler_outputs = fixture.get("outputs", {})
     lookups = fixture.get("lookups", {})
     given = list(fixture.get("approvals", []) if approvals is None else approvals)
     by_request = {a["request_id"]: a for a in given}
@@ -414,6 +417,8 @@ def run_fixture(
                 used_approvals.add(req["request_id"])
             out = executor.execute(req, approval)
             res.outputs[sid] = {"result": out.result, "reason": out.reason}
+            if sid in handler_outputs:
+                res.outputs[sid]["output"] = copy.deepcopy(handler_outputs[sid])
             res.calls.append(
                 Call(
                     sid,

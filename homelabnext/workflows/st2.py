@@ -57,8 +57,9 @@ Rules (``<path>: <rule>: <detail>``, exit 1 on any):
                  is event-triggered and has no ``schedule``.
 ``st2-cron``     a schedule is five valid cron fields (UTC), and does not restrict both day of month and
                  day of week (cron fires when either matches, the CronTimer only when both do).
-``st2-live``     a ``live`` rule carries ``promotion``: a shadow window of at least
-                 :data:`MIN_SHADOW_DAYS` days and parity evidence tracked in git.
+``st2-live``     a ``live`` rule carries ``promotion``: a shadow window of at least the rule's
+                 own ``min_shadow_days`` (:data:`DEFAULT_MIN_SHADOW_DAYS` when absent; a lower
+                 one needs a ``ruling`` note: who, when, why) and parity evidence tracked in git.
 ``st2-coalesce`` a rule whose pack dispatches agent work (:data:`DISPATCH_ACTIONS`) coalesces.
 ``st2-bound``    a pack that reacts to ``homelabnext.agent.job.failed`` by dispatching agent work
                  bounds it: its trigger pins ``$event.data.resubmits`` to integers below
@@ -127,7 +128,8 @@ DISPATCH_ACTIONS = ("agent.job.submit",)
 #: ``resubmits`` (it counts a run's lineage itself)
 DISPATCH_REFUSED = ("input", "resubmits")
 MAX_RESUBMITS = 3
-MIN_SHADOW_DAYS = 7
+#: the shadow window a promotion needs unless it carries a ruling for a shorter one
+DEFAULT_MIN_SHADOW_DAYS = 7
 SHIMS = ("admit", "step")
 RUNNERS = ("python-script", "orquesta")
 WEBHOOK_TRIGGER = "core.st2.webhook"
@@ -932,8 +934,19 @@ def _check_rule(rule, pack, binding, tracked, bad) -> None:
             days = (
                 date.fromisoformat(pr["live_from"]) - date.fromisoformat(pr["shadow_from"])
             ).days
-            if days < MIN_SHADOW_DAYS:
-                bad("st2-live", f"{name}: shadow window {days}d < {MIN_SHADOW_DAYS}d")
+            live = "st2-live"
+            want = pr.get("min_shadow_days", DEFAULT_MIN_SHADOW_DAYS)
+            if type(want) is not int or want < 1:
+                bad(live, f"{name}: min_shadow_days must be an integer >= 1, not {want!r}")
+            else:
+                if want < DEFAULT_MIN_SHADOW_DAYS and not pr.get("ruling"):
+                    bad(
+                        live,
+                        f"{name}: min_shadow_days {want} < {DEFAULT_MIN_SHADOW_DAYS} needs a "
+                        "ruling (by, on, why)",
+                    )
+                if days < want:
+                    bad(live, f"{name}: shadow window {days}d < {want}d")
             if not tracked(pr["evidence"]):
                 bad("st2-live", f"{name}: evidence {pr['evidence']} is not tracked by git")
     dispatch = [s for s in pack["steps"] if s.get("action") in DISPATCH_ACTIONS]
