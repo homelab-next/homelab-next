@@ -12,7 +12,7 @@ ROLES := $(wildcard ansible/roles/*)
 PLAYBOOKS := $(wildcard ansible/playbooks/*.yml)
 REGISTERS_OUT := build/registers
 
-.PHONY: help check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-eval models-canary agent-lint prompts-lint memory-replay injection-check injection-report injection-eval workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check changelog-compile constraints clean lab-up lab-down lab-smoke lab-broker
+.PHONY: help check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-eval models-canary agent-lint prompts-lint memory-replay injection-check injection-report injection-eval workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check changelog-compile constraints brand clean lab-up lab-down lab-smoke lab-broker
 
 help:
 	@echo "targets: check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-canary agent-lint prompts-lint memory-replay injection-check injection-report workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check licence-check clean"
@@ -512,10 +512,10 @@ spdx:
 # to also check run-time terms that must never be published (the file itself is never committed;
 # see CONTRIBUTING.md "The leak scan").
 leak-scan:
-	$(PY) tools/leak_scan.py .
+	$(PY) tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
 
 secret-scan:
-	$(PY) tools/leak_scan.py --groups secret .
+	$(PY) tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
 
 # the reverse guard of the public/private split (ADR-0021): nothing of a private overlay (its
 # marker, its layout paths, a .sops.yaml, SOPS ciphertext, a decryption key) is committed here.
@@ -655,3 +655,10 @@ lab-broker:
 	$(LAB_COMPOSE) up -d --build --wait --wait-timeout 180 broker status-hub broker-edge
 	$(LAB_COMPOSE) exec -T broker-edge python /src/compose/lab-in-a-box/broker_e2e.py run; \
 	  rc=$$?; $(LAB_COMPOSE) down --volumes --remove-orphans; exit $$rc
+
+# the logo, banner and social card, regenerated from docs/brand/brand.yml (needs the brand extra:
+# pip install -e '.[brand]'; not part of check, CI does not install it; tools/tests/test_brand_assets.py
+# proves a rerun is byte for byte the same where the extra is present)
+.PHONY: brand
+brand:
+	$(PY) tools/brand_assets.py

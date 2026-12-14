@@ -60,6 +60,8 @@ mcp = ["mcp>=1.29,<3", "PyYAML>=6", "jsonschema>=4.18", "referencing>=0.30"]
 # PARLEY's speech to text (homelabnext/parley/stt.py imports faster_whisper and numpy at run time,
 # inside the engine's load; opt-in because ctranslate2 and onnxruntime are large)
 speech = ["faster-whisper>=1.2", "numpy>=1.26"]
+# the brand generator (tools/brand_assets.py, `make brand`): fonts to outline paths, SVG to PNG
+brand = ["fonttools>=4.50", "cairosvg>=2.7"]
 
 [project.scripts]
 hnx = "homelabnext.cli:main"

@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
+  <img src="docs/brand/banner-light.svg" alt="homelab-next: contracts, libraries and conformance tests for a swappable homelab" width="100%">
+</picture>
+
 # HomelabNext
 
 A modular, swappable security-and-AI platform for a homelab. Every capability (query, inference,

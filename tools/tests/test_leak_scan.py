@@ -98,7 +98,9 @@ def test_clean_tree_exits_zero(tmp_path: Path):
 
 @pytest.mark.static
 def test_repo_scans_itself_clean():
-    r = run_scan(str(ROOT / "tools"))
+    # the vendored brand fonts are binary; the Makefile's leak-scan names them in --allow-skip
+    skips = [f"--allow-skip={p.name}" for p in (ROOT / "tools/brand/fonts").glob("*.ttf")]
+    r = run_scan(*skips, str(ROOT / "tools"))
     assert r.returncode == 0, r.stdout
 
 
