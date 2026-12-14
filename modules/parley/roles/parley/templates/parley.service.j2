@@ -16,6 +16,10 @@ SupplementaryGroups={{ parley_models_group }}{{ ' ' ~ parley_broker_group if par
 ExecStart={{ parley_command }}
 # nothing is fetched at run time: the weights are the model store's
 Environment=HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+{% if parley_llm_loopback_url != '' %}
+# the model on this guest's loopback (the registry's override variable; the key never crosses plain http beyond it)
+Environment={{ parley_llm_endpoint_env }}={{ parley_llm_loopback_url }}
+{% endif %}
 Restart=on-failure
 RestartSec=5
 UMask=0077

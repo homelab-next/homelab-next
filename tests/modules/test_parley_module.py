@@ -177,3 +177,34 @@ def test_the_registry_row_admits_lab_admins_only():
     if row is None:
         row = next(v for v in rows.values() if isinstance(v, dict) and "roles" in v)
     assert row["roles"] == {"user": ["lab-admins"]}
+
+
+def test_the_model_may_be_named_on_this_guests_loopback_and_only_there():
+    # the lab's gateway is on PARLEY's own guest; PARLEY sends its key over plain http to loopback only,
+    # so the role can name the model on loopback through the registry's override variable (ADR-0059 decision 5)
+    import ipaddress
+    import re
+
+    loop = str(ipaddress.IPv4Address(0x7F000001))
+    doc = str(ipaddress.IPv4Address(0xC000020A))  # a documentation address
+    defaults = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
+    assert defaults["parley_llm_loopback_url"] == ""
+    assert defaults["parley_llm_endpoint_env"] == "HNX_ENDPOINT_INFERENCE"
+    checks = yaml.safe_load((ROLE / "tasks" / "validate.yml").read_text())[0][
+        "ansible.builtin.assert"
+    ]["that"]
+    rule = next(c for c in checks if c.startswith("parley_llm_loopback_url == ''"))
+    pattern = re.search(r"match\('(.+)'\)\)", rule).group(1)
+    for good in (f"http://{loop}:4100", f"http://{loop}:4100/"):
+        assert re.match(pattern, good), good
+    for bad in (f"http://{doc}:4100", f"https://{loop}:4100", "http://localhost" + ":4100",
+                f"http://{loop}.example.test:4100", f"http://{loop}:4100/v1"):  # fmt: skip
+        assert not re.match(pattern, bad), bad
+    unit = (ROLE / "templates" / "parley.service.j2").read_text()
+    assert "{% if parley_llm_loopback_url != '' %}" in unit
+    assert "Environment={{ parley_llm_endpoint_env }}={{ parley_llm_loopback_url }}" in unit
+    health = (ROLE / "tasks" / "health.yml").read_text()
+    assert (
+        "environment: \"{{ {parley_llm_endpoint_env: parley_llm_loopback_url} if parley_llm_loopback_url != '' else {} }}\""
+        in health
+    )

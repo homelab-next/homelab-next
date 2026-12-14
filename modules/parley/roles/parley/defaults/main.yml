@@ -55,6 +55,11 @@ parley_models_group: models
 # where the details go (the broker's notify.post; empty: the page only) and the group that may use
 # the broker's socket
 parley_notify_socket: ""
+# The model on this guest's loopback (ADR-0059 decision 5: the address comes from the registry or its override
+# variable): when set, the unit and the role's --check carry parley_llm_endpoint_env=<this URL>, so PARLEY reaches a
+# gateway on the same guest over loopback and its key never crosses plain http beyond loopback. Empty: the registry's.
+parley_llm_loopback_url: ""
+parley_llm_endpoint_env: HNX_ENDPOINT_INFERENCE
 parley_notify_channel: parley
 parley_broker_group: ""
 
