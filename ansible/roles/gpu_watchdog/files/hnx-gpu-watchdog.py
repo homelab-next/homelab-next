@@ -78,7 +78,7 @@ JOURNALCTL = "journalctl"
 PROC = "/proc"
 DEFAULTS = {
     "expected_cards": [],  # [{"serial": "...", "bus": "01:00.0"}]
-    "units": [],  # [{"unit": "...", "health": "http://127.0.0.1:8000/health"}]
+    "units": [],  # [{"unit": "...", "health": "http://<host>:<port>/health"}]
     "grace_seconds": 1200,  # model load (host-RAM rows) can take several minutes
     "boot_settle_seconds": 600,  # driver + model start after boot: observe only
     "prereq_units": [],  # [{"unit": "a.service", "before": "b.service"}]
@@ -92,11 +92,11 @@ DEFAULTS = {
     "remind_seconds": 3600,  # re-page a standing escalation at most this often
     "stopped_reminder_seconds": 3600,  # one reminder page for a unit stopped on request this long
     "require_start_post": "",  # a unit's ExecStartPost must contain this (metric unit_start_check)
-    "ntfy_url": "",
-    "ntfy_fallback_addr": "",  # IP[:port] of the ntfy server, tried with Host: <ntfy_url host> when the name fails
-    "ntfy_topics": ["gpu-critical"],
-    "ntfy_priority": 5,
-    "ntfy_token_file": "",
+    "notify_url": "",
+    "notify_fallback_addr": "",  # IP[:port] of the notify server, tried with Host: <notify_url host> when the name fails
+    "notify_topics": ["gpu-critical"],
+    "notify_priority": 5,
+    "notify_token_file": "",
     "pause_file": "/etc/homelabnext/gpu-watchdog.pause",
     "dry_run": False,
     "textfile_dir": "",
@@ -240,33 +240,33 @@ def _post(url, body, headers, host_header=None):
 
 
 def notify(cfg, title, body, dry_run, priority=None):
-    """POST to every ntfy topic. A page that cannot leave the host must not be silent, and must not depend on DNS:
+    """POST to every notify topic. A page that cannot leave the host must not be silent, and must not depend on DNS:
     on a transport failure (URLError: no name, no route, firewall timeout) it retries the same request against
-    ntfy_fallback_addr with the Host header of ntfy_url (LL-669: a host resolved nothing and the notify server's
+    notify_fallback_addr with the Host header of notify_url (LL-669: a host resolved nothing and the notify server's
     firewall refused it, so every page it ever sent failed). Outcomes go to NOTIFY_LOG -> state.json "notify", and
     `--check-notify` (the invariant's observable) fails on an unrecovered failure."""
     if dry_run:
         print(
-            f"[dry-run] WOULD notify {cfg['ntfy_topics']} p{priority or cfg['ntfy_priority']}: {title} | {body}"
+            f"[dry-run] WOULD notify {cfg['notify_topics']} p{priority or cfg['notify_priority']}: {title} | {body}"
         )
         return "dry-run"
     try:
-        with open(cfg["ntfy_token_file"]) as f:
+        with open(cfg["notify_token_file"]) as f:
             token = f.read().strip()
     except OSError:
         token = ""
-    base = cfg["ntfy_url"].rstrip("/")
+    base = cfg["notify_url"].rstrip("/")
     host_header = urllib.parse.urlsplit(base).netloc
-    fallback = (cfg.get("ntfy_fallback_addr") or "").strip()
+    fallback = (cfg.get("notify_fallback_addr") or "").strip()
     headers = {
         "Title": title[:200],
-        "Priority": str(priority or cfg["ntfy_priority"]),
+        "Priority": str(priority or cfg["notify_priority"]),
         "Tags": "rotating_light,gpu",
         **({"Authorization": f"Bearer {token}"} if token else {}),
     }
     data = body[:3900].encode()
     results, ok = [], True
-    for topic in cfg["ntfy_topics"]:
+    for topic in cfg["notify_topics"]:
         try:
             results.append(f"{topic}:{_post(base + '/' + topic, data, headers)}")
             continue
@@ -310,13 +310,13 @@ def notify_state(prev):
 
 
 def check_notify_report(cfg):
-    """Can this host page right now (the name, else ntfy_fallback_addr, exactly as notify() would), and has no
-    page failed since the last one that got through?  Read-only: GETs ntfy's unauthenticated /v1/health and
+    """Can this host page right now (the name, else notify_fallback_addr, exactly as notify() would), and has no
+    page failed since the last one that got through?  Read-only: GETs notify's unauthenticated /v1/health and
     posts nothing.  A name that fails while the fallback works is reported under "degraded" (the page still
     leaves) but does not fail the check."""
     problems, degraded = [], []
-    base = cfg["ntfy_url"].rstrip("/")
-    fallback = (cfg.get("ntfy_fallback_addr") or "").strip()
+    base = cfg["notify_url"].rstrip("/")
+    fallback = (cfg.get("notify_fallback_addr") or "").strip()
 
     def get(url, host_header=None):
         req = urllib.request.Request(url, headers={"Host": host_header} if host_header else {})
@@ -343,13 +343,13 @@ def check_notify_report(cfg):
             f"{base}/v1/health -> {code}, fallback {fallback or '(none)'} -> {fb_code} "
             "(DNS, route or the server's firewall: the host cannot page)"
         )
-    if cfg["ntfy_token_file"]:  # empty: the topic is open, there is no token to hold
+    if cfg["notify_token_file"]:  # empty: the topic is open, there is no token to hold
         try:
-            with open(cfg["ntfy_token_file"]) as f:
+            with open(cfg["notify_token_file"]) as f:
                 if not f.read().strip():
-                    problems.append(f"{cfg['ntfy_token_file']} is empty")
+                    problems.append(f"{cfg['notify_token_file']} is empty")
         except OSError as e:
-            problems.append(f"{cfg['ntfy_token_file']} unreadable: {type(e).__name__}")
+            problems.append(f"{cfg['notify_token_file']} unreadable: {type(e).__name__}")
     try:
         with open(STATE) as f:
             rec = json.load(f).get("notify") or {}
@@ -364,7 +364,7 @@ def check_notify_report(cfg):
         )
     return {
         "host": socket.gethostname(),
-        "ntfy_health": code,
+        "notify_health": code,
         "fallback": fallback or None,
         "fallback_health": fb_code,
         "failures_total": rec.get("failures_total", 0),
@@ -389,7 +389,7 @@ def save_notify_only():
     except (OSError, ValueError):
         state = {}
     state["notify"] = notify_state(state.get("notify"))
-    os.makedirs(STATE_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp-notify"
     with open(tmp, "w") as f:
         json.dump(state, f, indent=1, default=str)
@@ -786,7 +786,7 @@ def main(argv=None):
         )
     )
     if persist:
-        os.makedirs(STATE_DIR, exist_ok=True)
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
         tmp = STATE + ".tmp"
         with open(tmp, "w") as f:
             json.dump(new_state, f, indent=1, default=str)

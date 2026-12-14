@@ -17,7 +17,7 @@
 #
 # Cards the host should see: [{serial: "<nvidia-smi serial>", bus: "01:00.0"}]. Empty: nothing to miss.
 gpu_watchdog_expected_cards: []
-# The units to keep healthy: [{unit: "a.service", health: "http://127.0.0.1:8000/health"}].
+# The units to keep healthy: [{unit: "a.service", health: "http://<host>:<port>/health"}].
 gpu_watchdog_units: []
 # [{unit: "a.service", before: "b.service"}]: a unit that must be active before the one it guards.
 gpu_watchdog_prereq_units: []

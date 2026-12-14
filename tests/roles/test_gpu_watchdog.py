@@ -36,7 +36,7 @@ wd = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wd)
 
 
-class _Ntfy(http.server.BaseHTTPRequestHandler):
+class _Notify(http.server.BaseHTTPRequestHandler):
     """A notify server (publish and /v1/health) and, on /health, a unit's health address."""
 
     seen: ClassVar[list] = []
@@ -45,7 +45,7 @@ class _Ntfy(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(n).decode()
-        _Ntfy.seen.append(
+        _Notify.seen.append(
             {
                 "path": self.path,
                 "host": self.headers.get("Host"),
@@ -60,7 +60,7 @@ class _Ntfy(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"{}")
 
     def do_GET(self):
-        code = {"/v1/health": 200, "/health": _Ntfy.health_code}.get(self.path, 404)
+        code = {"/v1/health": 200, "/health": _Notify.health_code}.get(self.path, 404)
         self.send_response(code)
         self.end_headers()
         self.wfile.write(b'{"healthy":true}')
@@ -70,12 +70,12 @@ class _Ntfy(http.server.BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def ntfy():
-    _Ntfy.seen = []
-    _Ntfy.health_code = 200
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Ntfy)
+def notify():
+    _Notify.seen = []
+    _Notify.health_code = 200
+    srv = http.server.ThreadingHTTPServer(("localhost", 0), _Notify)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield f"127.0.0.1:{srv.server_address[1]}"
+    yield f"localhost:{srv.server_address[1]}"
     srv.shutdown()
 
 
@@ -87,7 +87,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(wd, "STATE_DIR", str(tmp_path))
     monkeypatch.setattr(wd, "STATE", str(tmp_path / "state.json"))
     monkeypatch.setattr(wd, "NOTIFY_LOG", [])
-    tok = tmp_path / "ntfy.token"
+    tok = tmp_path / "notify.token"
     tok.write_text("tk_test_not_a_secret\n")
     return tmp_path, str(tok)
 
@@ -95,10 +95,10 @@ def env(tmp_path, monkeypatch):
 def _cfg(url, tok, fallback=""):
     return {
         **wd.DEFAULTS,
-        "ntfy_url": url,
-        "ntfy_topics": ["gpu-critical", "proxmox-alerts"],
-        "ntfy_token_file": tok,
-        "ntfy_fallback_addr": fallback,
+        "notify_url": url,
+        "notify_topics": ["gpu-critical", "ops-alerts"],
+        "notify_token_file": tok,
+        "notify_fallback_addr": fallback,
     }
 
 
@@ -108,28 +108,28 @@ def _closed_port_url():
     import socket
 
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return f"http://127.0.0.1:{sock.getsockname()[1]}"
+        sock.bind(("localhost", 0))
+        return f"http://localhost:{sock.getsockname()[1]}"
 
 
 DEAD = _closed_port_url()
 
 
-def test_primary_path_delivers_without_fallback(ntfy, env):
+def test_primary_path_delivers_without_fallback(notify, env):
     _, tok = env
-    out = wd.notify(_cfg(f"http://{ntfy}", tok), "t", "b", False)
-    assert out == "gpu-critical:200,proxmox-alerts:200"
-    assert [s["path"] for s in _Ntfy.seen] == ["/gpu-critical", "/proxmox-alerts"]
+    out = wd.notify(_cfg(f"http://{notify}", tok), "t", "b", False)
+    assert out == "gpu-critical:200,ops-alerts:200"
+    assert [s["path"] for s in _Notify.seen] == ["/gpu-critical", "/ops-alerts"]
     assert wd.NOTIFY_LOG[-1]["ok"] is True
 
 
-def test_unreachable_name_falls_back_to_address_with_host_header(ntfy, env):
+def test_unreachable_name_falls_back_to_address_with_host_header(notify, env):
     _, tok = env
-    out = wd.notify(_cfg(DEAD, tok, fallback=ntfy), "GPU ESCALATION", "body", False)
+    out = wd.notify(_cfg(DEAD, tok, fallback=notify), "GPU ESCALATION", "body", False)
     assert "gpu-critical:URLError->via-" in out and out.endswith(":200")
-    assert len(_Ntfy.seen) == 2
-    assert all(s["host"] == DEAD.removeprefix("http://") for s in _Ntfy.seen)
-    assert all(s["auth"] == "Bearer tk_test_not_a_secret" for s in _Ntfy.seen)
+    assert len(_Notify.seen) == 2
+    assert all(s["host"] == DEAD.removeprefix("http://") for s in _Notify.seen)
+    assert all(s["auth"] == "Bearer tk_test_not_a_secret" for s in _Notify.seen)
     assert wd.NOTIFY_LOG[-1]["ok"] is True
 
 
@@ -143,7 +143,7 @@ def test_failure_is_recorded_and_never_prints_the_token(env, capsys):
     assert "tk_test_not_a_secret" not in json.dumps(rec)
 
 
-def test_failed_since_holds_until_a_page_gets_through(ntfy, env):
+def test_failed_since_holds_until_a_page_gets_through(notify, env):
     _, tok = env
     wd.notify(_cfg(DEAD, tok), "a", "b", False)
     rec = wd.notify_state({})
@@ -153,27 +153,27 @@ def test_failed_since_holds_until_a_page_gets_through(ntfy, env):
     rec = wd.notify_state(rec)
     assert rec["failed_since"] == first and rec["failures_total"] == 2
     wd.NOTIFY_LOG.clear()
-    wd.notify(_cfg(f"http://{ntfy}", tok), "ok", "b", False)
+    wd.notify(_cfg(f"http://{notify}", tok), "ok", "b", False)
     rec = wd.notify_state(rec)
     assert "failed_since" not in rec and rec["failures_total"] == 2 and rec["last_ok_at"]
 
 
-def test_check_notify_red_when_no_path_reaches_ntfy(env):
+def test_check_notify_red_when_no_path_reaches_notify(env):
     _, tok = env
-    assert wd.check_notify(_cfg(DEAD, tok, fallback="127.0.0.1:9")) == 1
+    assert wd.check_notify(_cfg(DEAD, tok, fallback=DEAD.removeprefix("http://"))) == 1
     assert wd.check_notify(_cfg(DEAD, tok)) == 1
 
 
-def test_check_notify_green_but_degraded_via_fallback(ntfy, env, capsys):
+def test_check_notify_green_but_degraded_via_fallback(notify, env, capsys):
     _, tok = env
-    assert wd.check_notify(_cfg(DEAD, tok, fallback=ntfy)) == 0
+    assert wd.check_notify(_cfg(DEAD, tok, fallback=notify)) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["fallback_health"] == 200 and out["degraded"]
 
 
-def test_check_notify_red_on_unrecovered_failure_then_green(ntfy, env, capsys):
+def test_check_notify_red_on_unrecovered_failure_then_green(notify, env, capsys):
     tmp, tok = env
-    cfg = _cfg(f"http://{ntfy}", tok)
+    cfg = _cfg(f"http://{notify}", tok)
     (tmp / "state.json").write_text(
         json.dumps(
             {
@@ -191,25 +191,29 @@ def test_check_notify_red_on_unrecovered_failure_then_green(ntfy, env, capsys):
     assert wd.check_notify(cfg) == 0
 
 
-def test_check_notify_red_on_missing_token_but_an_open_topic_needs_none(ntfy, env):
+def test_check_notify_red_on_missing_token_but_an_open_topic_needs_none(notify, env):
     tmp, _ = env
-    assert wd.check_notify(_cfg(f"http://{ntfy}", str(tmp / "absent.token"))) == 1
-    assert wd.check_notify(_cfg(f"http://{ntfy}", "")) == 0
+    assert wd.check_notify(_cfg(f"http://{notify}", str(tmp / "absent.token"))) == 1
+    assert wd.check_notify(_cfg(f"http://{notify}", "")) == 0
 
 
-def test_test_notify_is_labelled_low_priority_and_recorded(ntfy, env, monkeypatch):
+def test_test_notify_is_labelled_low_priority_and_recorded(notify, env, monkeypatch):
     tmp, tok = env
     cfgf = tmp / "config.json"
     cfgf.write_text(
         json.dumps(
-            {"ntfy_url": f"http://{ntfy}", "ntfy_topics": ["gpu-critical"], "ntfy_token_file": tok}
+            {
+                "notify_url": f"http://{notify}",
+                "notify_topics": ["gpu-critical"],
+                "notify_token_file": tok,
+            }
         )
     )
     (tmp / "state.json").write_text(
         json.dumps({"mode": "act", "notify": {"failed_since": 1, "failures_total": 9}})
     )
     assert wd.main(["--config", str(cfgf), "--test-notify", "why"]) == 0
-    assert _Ntfy.seen[0]["title"].startswith("TEST ") and _Ntfy.seen[0]["priority"] == "2"
+    assert _Notify.seen[0]["title"].startswith("TEST ") and _Notify.seen[0]["priority"] == "2"
     state = json.loads((tmp / "state.json").read_text())
     assert state["mode"] == "act" and "failed_since" not in state["notify"]
 
@@ -226,9 +230,9 @@ GUARD = "serve-a-prep.service"
 class Lab:
     """A fake host: units with a state you set, cards, a kernel log, commands that log, a notify server."""
 
-    def __init__(self, tmp: Path, ntfy_addr: str, **over):
+    def __init__(self, tmp: Path, notify_addr: str, **over):
         self.tmp = tmp
-        self.addr = ntfy_addr
+        self.addr = notify_addr
         self.state = tmp / "state"
         self.text = tmp / "textfile"
         self.text.mkdir()
@@ -272,11 +276,11 @@ class Lab:
         )
         self.cfg = {
             "expected_cards": [{"serial": GPU0, "bus": "01:00.0"}],
-            "units": [{"unit": UNIT, "health": f"http://{ntfy_addr}/health"}],
+            "units": [{"unit": UNIT, "health": f"http://{notify_addr}/health"}],
             "max_restarts": 2,
-            "ntfy_url": f"http://{ntfy_addr}",
-            "ntfy_topics": ["gpu-critical"],
-            "ntfy_token_file": "",
+            "notify_url": f"http://{notify_addr}",
+            "notify_topics": ["gpu-critical"],
+            "notify_token_file": "",
             "pause_file": str(self.pause),
             "state_dir": str(self.state),
             "textfile_dir": str(self.text),
@@ -335,15 +339,15 @@ class Lab:
         return (self.text / "gpu_watchdog.prom").read_text()
 
     def titles(self):
-        return [s["title"] for s in _Ntfy.seen if s["path"] == "/gpu-critical"]
+        return [s["title"] for s in _Notify.seen if s["path"] == "/gpu-critical"]
 
     def systemctl_calls(self):
         return [c for c in calls(self.tmp) if c.startswith("systemctl")]
 
 
 @pytest.fixture
-def lab(tmp_path, ntfy):
-    return Lab(tmp_path, ntfy)
+def lab(tmp_path, notify):
+    return Lab(tmp_path, notify)
 
 
 def verdict(lb, unit=UNIT):
@@ -353,7 +357,7 @@ def verdict(lb, unit=UNIT):
 def test_a_healthy_host_does_nothing_and_says_so_in_the_textfile(lab):
     lab.tick()
     assert verdict(lab) == "ok" and lab.st()["mode"] == "act"
-    assert _Ntfy.seen == [] and lab.systemctl_calls() == []
+    assert _Notify.seen == [] and lab.systemctl_calls() == []
     prom = lab.prom()
     assert "hnx_gpu_watchdog_can_page 1" in prom
     assert "hnx_gpu_watchdog_last_tick_timestamp_seconds " in prom
@@ -367,7 +371,9 @@ def test_a_clean_stop_is_not_restarted_and_gets_one_reminder_page(lab):
     lab.set_unit(UNIT, active="inactive", sub="dead", result="success", down_for=2 * HOUR)
     lab.tick(n=3)
     assert verdict(lab) == "stopped-on-request"
-    assert lab.systemctl_calls() == [] and _Ntfy.seen == []  # not yet stopped long enough to remind
+    assert (
+        lab.systemctl_calls() == [] and _Notify.seen == []
+    )  # not yet stopped long enough to remind
     assert f'hnx_gpu_watchdog_unit_stopped_on_request{{unit="{UNIT}"}} 1' in lab.prom()
     lab.cfg["stopped_reminder_seconds"] = (
         HOUR  # the stop has now lasted longer than the reminder time
@@ -375,7 +381,7 @@ def test_a_clean_stop_is_not_restarted_and_gets_one_reminder_page(lab):
     lab.tick(n=3)
     assert lab.systemctl_calls() == []  # still never restarted
     assert len(lab.titles()) == 1 and "has been stopped" in lab.titles()[0]
-    assert _Ntfy.seen[0]["priority"] == "3" and UNIT in _Ntfy.seen[0]["body"]
+    assert _Notify.seen[0]["priority"] == "3" and UNIT in _Notify.seen[0]["body"]
     assert lab.st()["stopped"][UNIT]["reminded_at"]
 
 
@@ -409,14 +415,14 @@ def test_a_crash_is_restarted_and_paged(lab):
 
 
 def test_an_unhealthy_active_unit_past_grace_is_restarted(lab):
-    _Ntfy.health_code = 503
+    _Notify.health_code = 503
     lab.tick()
     assert verdict(lab) == "unhealthy"
     assert lab.systemctl_calls() == [f"systemctl restart --no-block {UNIT}"]
 
 
 def test_a_loading_unit_is_left_alone(lab):
-    _Ntfy.health_code = 503
+    _Notify.health_code = 503
     lab.set_unit(UNIT, up_for=60)
     lab.tick()
     assert verdict(lab) == "loading" and lab.systemctl_calls() == []
@@ -438,7 +444,7 @@ def test_a_unit_being_stopped_is_not_fought(lab):
 def test_a_disabled_unit_is_ignored(lab):
     lab.set_unit(UNIT, active="inactive", sub="dead", enabled="disabled", ran=False)
     lab.tick()
-    assert verdict(lab) == "disabled-ignored" and lab.systemctl_calls() == [] and _Ntfy.seen == []
+    assert verdict(lab) == "disabled-ignored" and lab.systemctl_calls() == [] and _Notify.seen == []
 
 
 def test_the_pause_file_is_honoured(lab):
@@ -446,7 +452,7 @@ def test_the_pause_file_is_honoured(lab):
     lab.set_unit(UNIT, active="failed", sub="failed", result="exit-code")
     lab.gpu.write_text("")  # and a card is missing
     lab.tick()
-    assert lab.st()["mode"] == "paused" and lab.systemctl_calls() == [] and _Ntfy.seen == []
+    assert lab.st()["mode"] == "paused" and lab.systemctl_calls() == [] and _Notify.seen == []
     assert "hnx_gpu_watchdog_paused 1" in lab.prom()
     lab.pause.unlink()
     lab.cfg["gpu_fault_action"] = "escalate"
@@ -508,7 +514,7 @@ def test_dry_run_never_acts_and_never_pages_but_keeps_its_own_state_and_metrics(
     lab.gpu.write_text("")
     lab.cfg["gpu_fault_action"] = "reboot"
     r = lab.tick(n=3)
-    assert lab.systemctl_calls() == [] and _Ntfy.seen == []
+    assert lab.systemctl_calls() == [] and _Notify.seen == []
     assert "[dry-run] WOULD notify" in r.stdout
     st = lab.st()
     assert st["dry_run"] is True and st["reboots"] == [] and st["restarts"] == {}
@@ -528,8 +534,8 @@ def test_the_dry_run_flag_is_a_one_off_look_that_writes_nothing(lab):
     assert not (lab.text / "gpu_watchdog.prom").exists()
 
 
-def test_the_textfile_says_the_host_cannot_page_when_ntfy_is_unreachable(lab):
-    lab.cfg["ntfy_url"] = DEAD
+def test_the_textfile_says_the_host_cannot_page_when_notify_is_unreachable(lab):
+    lab.cfg["notify_url"] = DEAD
     lab.tick()
     assert "hnx_gpu_watchdog_can_page 0" in lab.prom()
 
@@ -580,7 +586,7 @@ def _vars(tmp_path: Path, addr: str, **kw) -> dict:
         "ansible_facts": {"os_family": "Debian"},
         "gpu_watchdog_notify_url": f"http://{addr}",
         "gpu_watchdog_expected_cards": [{"serial": GPU0, "bus": "01:00.0"}],
-        "gpu_watchdog_units": [{"unit": UNIT, "health": "http://127.0.0.1:8000/health"}],
+        "gpu_watchdog_units": [{"unit": UNIT, "health": "http://example.test/health"}],
         "gpu_watchdog_conf_dir": str(tmp_path / "etc"),
         "gpu_watchdog_libexec_dir": str(tmp_path / "libexec"),
         "gpu_watchdog_state_dir": str(tmp_path / "state"),
@@ -595,10 +601,10 @@ def _vars(tmp_path: Path, addr: str, **kw) -> dict:
 
 
 @ROLE
-def test_config_installs_the_watchdog_proves_paging_and_is_idempotent(tmp_path, ntfy):
+def test_config_installs_the_watchdog_proves_paging_and_is_idempotent(tmp_path, notify):
     v = _vars(
         tmp_path,
-        ntfy,
+        notify,
         gpu_watchdog_gpu_fault_action="escalate",
         gpu_watchdog_require_start_post="splitcheck",
     )
@@ -606,7 +612,7 @@ def test_config_installs_the_watchdog_proves_paging_and_is_idempotent(tmp_path, 
     assert r.returncode == 0, r.stdout + r.stderr
     cfg = json.loads((tmp_path / "etc/gpu-watchdog.json").read_text())
     assert cfg["dry_run"] is False and cfg["gpu_fault_action"] == "escalate"
-    assert cfg["ntfy_topics"] == ["gpu-critical"] and cfg["ntfy_token_file"] == ""
+    assert cfg["notify_topics"] == ["gpu-critical"] and cfg["notify_token_file"] == ""
     assert cfg["require_start_post"] == "splitcheck" and cfg["stopped_reminder_seconds"] == 3600
     assert (tmp_path / "libexec/hnx-gpu-watchdog").exists()
     timer = (tmp_path / "units/hnx-gpu-watchdog.timer").read_text()
@@ -614,25 +620,25 @@ def test_config_installs_the_watchdog_proves_paging_and_is_idempotent(tmp_path, 
     service = (tmp_path / "units/hnx-gpu-watchdog.service").read_text()
     assert "--job timer:gpu_watchdog/hnx-gpu-watchdog" in service
     # one labelled TEST page on the first apply, none on the second
-    tests = [s for s in _Ntfy.seen if s["title"].startswith("TEST ")]
+    tests = [s for s in _Notify.seen if s["title"].startswith("TEST ")]
     assert len(tests) == 1 and tests[0]["priority"] == "2"
     r2 = run_role(tmp_path, "gpu_watchdog", "config", v)
     assert r2.returncode == 0, r2.stdout + r2.stderr
     assert json.loads((tmp_path / "etc/gpu-watchdog.json").read_text()) == cfg
-    assert len([s for s in _Ntfy.seen if s["title"].startswith("TEST ")]) == 1
+    assert len([s for s in _Notify.seen if s["title"].startswith("TEST ")]) == 1
 
 
 @ROLE
-def test_config_fails_when_the_host_cannot_page(tmp_path, ntfy):
-    v = _vars(tmp_path, "127.0.0.1:9")
+def test_config_fails_when_the_host_cannot_page(tmp_path, notify):
+    v = _vars(tmp_path, DEAD.removeprefix("http://"))
     r = run_role(tmp_path, "gpu_watchdog", "config", v)
     assert r.returncode != 0 and "cannot page" in r.stdout
 
 
 @ROLE
-def test_a_shadow_install_has_its_own_unit_state_and_dry_run(tmp_path, ntfy):
+def test_a_shadow_install_has_its_own_unit_state_and_dry_run(tmp_path, notify):
     v = _vars(
-        tmp_path, ntfy, gpu_watchdog_unit="hnx-gpu-watchdog-shadow", gpu_watchdog_dry_run=True
+        tmp_path, notify, gpu_watchdog_unit="hnx-gpu-watchdog-shadow", gpu_watchdog_dry_run=True
     )
     r = run_role(tmp_path, "gpu_watchdog", "config", v)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -656,7 +662,7 @@ def test_a_shadow_install_has_its_own_unit_state_and_dry_run(tmp_path, ntfy):
         {
             "gpu_watchdog_notify_auth_ref": "secret:t",
             "gpu_watchdog_notify_url": "https://x",
-            "gpu_watchdog_notify_fallback_addr": "10.0.0.1",
+            "gpu_watchdog_notify_fallback_addr": "fallback.example.test",
         },
         {"gpu_watchdog_notify_auth_ref": "token-literal"},
         {"gpu_watchdog_units": [{"unit": "a.service; reboot", "health": "http://x/health"}]},
@@ -673,15 +679,15 @@ def test_a_shadow_install_has_its_own_unit_state_and_dry_run(tmp_path, ntfy):
     ],
     ids=lambda o: ",".join(o),
 )
-def test_validate_refuses_values_that_could_add_a_line(tmp_path, ntfy, bad):
-    r = run_role(tmp_path, "gpu_watchdog", "config", _vars(tmp_path, ntfy, **bad))
+def test_validate_refuses_values_that_could_add_a_line(tmp_path, notify, bad):
+    r = run_role(tmp_path, "gpu_watchdog", "config", _vars(tmp_path, notify, **bad))
     assert r.returncode != 0
     assert not (tmp_path / "etc/gpu-watchdog.json").exists()
 
 
 @ROLE
-def test_readiness_refuses_a_host_without_the_commands(tmp_path, ntfy):
-    ok = _vars(tmp_path, ntfy)
+def test_readiness_refuses_a_host_without_the_commands(tmp_path, notify):
+    ok = _vars(tmp_path, notify)
     ok.update(
         gpu_watchdog_journalctl_cli=fake(tmp_path / "journalctl", "pass\n"),
         gpu_watchdog_nvidia_smi_cli=fake(tmp_path / "nvidia-smi", "pass\n"),
@@ -693,8 +699,8 @@ def test_readiness_refuses_a_host_without_the_commands(tmp_path, ntfy):
 
 
 @ROLE
-def test_health_wants_a_recent_state_and_no_unrecovered_failed_page(tmp_path, ntfy):
-    v = _vars(tmp_path, ntfy)
+def test_health_wants_a_recent_state_and_no_unrecovered_failed_page(tmp_path, notify):
+    v = _vars(tmp_path, notify)
     state = tmp_path / "state"
     state.mkdir()
     assert run_role(tmp_path, "gpu_watchdog", "health", v).returncode != 0  # no state: never ran
