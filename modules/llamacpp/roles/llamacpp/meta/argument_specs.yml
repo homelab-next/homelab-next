@@ -136,6 +136,27 @@ argument_specs:
         type: str
         description: The systemctl command.
         default: systemctl
+      llamacpp_startup_log_checks: &a_startup_log_checks
+        type: list
+        elements: dict
+        description: 'Start-log checks, [{line, every_match, timeout_s}]: line is a regular expression selecting the server''s own log lines, every_match one that every selected line must also match, timeout_s how long the first selected line may take. The unit''s ExecStartPost fails the start when a line is missing, does not match, or the server exits first. Empty: no ExecStartPost.'
+        default: []
+      llamacpp_startup_log_until: &a_startup_log_until
+        type: str
+        description: A regular expression for the log line that ends the start check early once every check has seen its line (the server is listening).
+        default: server is listening
+      llamacpp_startcheck_bin: &a_startcheck_bin
+        type: path
+        description: Where the start-log check is installed (only when llamacpp_startup_log_checks is not empty).
+        default: /usr/local/libexec/homelabnext/hnx-llamacpp-startcheck
+      llamacpp_startcheck_config: &a_startcheck_config
+        type: path
+        description: The start-log check's JSON configuration.
+        default: /etc/homelabnext/llamacpp-startcheck.json
+      llamacpp_journalctl_cli: &a_journalctl_cli
+        type: str
+        description: The journal reader the start-log check runs (a read only).
+        default: journalctl
       llamacpp_start_timeout_s: &a_start_timeout_s
         type: int
         description: 'The unit''s start timeout in seconds: it reads every byte of the weights first.'
@@ -201,6 +222,11 @@ argument_specs:
       llamacpp_unit_dir: *a_unit_dir
       llamacpp_systemctl_cli: *a_systemctl_cli
       llamacpp_start_timeout_s: *a_start_timeout_s
+      llamacpp_startup_log_checks: *a_startup_log_checks
+      llamacpp_startup_log_until: *a_startup_log_until
+      llamacpp_startcheck_bin: *a_startcheck_bin
+      llamacpp_startcheck_config: *a_startcheck_config
+      llamacpp_journalctl_cli: *a_journalctl_cli
       llamacpp_start: *a_start
       llamacpp_validate_with_docker: *a_validate_with_docker
       llamacpp_health_timeout: *a_health_timeout
@@ -244,6 +270,11 @@ argument_specs:
       llamacpp_unit_dir: *a_unit_dir
       llamacpp_systemctl_cli: *a_systemctl_cli
       llamacpp_start_timeout_s: *a_start_timeout_s
+      llamacpp_startup_log_checks: *a_startup_log_checks
+      llamacpp_startup_log_until: *a_startup_log_until
+      llamacpp_startcheck_bin: *a_startcheck_bin
+      llamacpp_startcheck_config: *a_startcheck_config
+      llamacpp_journalctl_cli: *a_journalctl_cli
       llamacpp_start: *a_start
       llamacpp_validate_with_docker: *a_validate_with_docker
       llamacpp_health_timeout: *a_health_timeout
@@ -296,6 +327,11 @@ argument_specs:
       llamacpp_unit_dir: *a_unit_dir
       llamacpp_systemctl_cli: *a_systemctl_cli
       llamacpp_start_timeout_s: *a_start_timeout_s
+      llamacpp_startup_log_checks: *a_startup_log_checks
+      llamacpp_startup_log_until: *a_startup_log_until
+      llamacpp_startcheck_bin: *a_startcheck_bin
+      llamacpp_startcheck_config: *a_startcheck_config
+      llamacpp_journalctl_cli: *a_journalctl_cli
       llamacpp_start: *a_start
       llamacpp_validate_with_docker: *a_validate_with_docker
       llamacpp_health_timeout: *a_health_timeout

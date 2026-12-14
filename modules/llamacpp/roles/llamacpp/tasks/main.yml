@@ -40,6 +40,38 @@
     dest: "{{ llamacpp_precheck_bin }}"
     mode: "0755"
 
+- name: Install the start-log check and its configuration (only when checks are configured)
+  when: llamacpp_startup_log_checks | length > 0
+  block:
+    - name: Create the directories of the start-log check and of its configuration
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+      loop: ["{{ llamacpp_startcheck_bin | dirname }}", "{{ llamacpp_startcheck_config | dirname }}"]
+
+    - name: Install the start-log check
+      ansible.builtin.copy:
+        src: hnx-llamacpp-startcheck
+        dest: "{{ llamacpp_startcheck_bin }}"
+        mode: "0755"
+
+    - name: Write the start-log check's configuration
+      ansible.builtin.copy:
+        dest: "{{ llamacpp_startcheck_config }}"
+        mode: "0644"
+        content: "{{ llamacpp_startcheck_settings | to_nice_json }}\n"
+      vars:
+        llamacpp_startcheck_settings:
+          checks: "{{ llamacpp_startup_log_checks }}"
+          until: "{{ llamacpp_startup_log_until }}"
+          journalctl: "{{ llamacpp_journalctl_cli }}"
+
+    - name: Refuse a pattern that is not a regular expression before the unit is written
+      ansible.builtin.command:
+        argv: ["{{ llamacpp_startcheck_bin }}", --config, "{{ llamacpp_startcheck_config }}", --validate]
+      changed_when: false
+      check_mode: false
+
 - name: Load the pinned image from the local archive when the daemon lacks it
   ansible.builtin.include_tasks: image.yml
   when: llamacpp_image_archive != ''

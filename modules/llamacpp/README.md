@@ -29,6 +29,17 @@ address, VM id or secret value.
   foreground and is the only thing that starts the container (`restart: "no"`, so docker never
   brings it back by itself). A crash, a restart and a reboot all go through the unit's
   `ExecStartPre`.
+- **The start-log check (optional).** `llamacpp_startup_log_checks` is a list of
+  `{line, every_match, timeout_s}` (default empty: no `ExecStartPost`, the unit is unchanged).
+  When it is not empty the unit gains an `ExecStartPost` that runs `hnx-llamacpp-startcheck`, which
+  reads only this start's journal (`_SYSTEMD_INVOCATION_ID`) and fails the start unless the server's
+  own log has a line matching each `line` (a regular expression) within `timeout_s` seconds and
+  **every** such line also matches `every_match`; the server exiting first fails it too. It catches
+  what a loaded model says about itself that the health probe cannot see: for example a model loaded
+  in two pieces beside a projector loaded in one (`line: 'splits = [0-9]+'`, `every_match:
+  'splits = 1\b'`). It ends early once every line was seen and the server logged
+  `llamacpp_startup_log_until` (default `server is listening`), else when the longest timeout runs
+  out; it never signals or restarts anything, a failed `ExecStartPost` is what stops the unit.
 - **The power-cap rule (the operator's).** `hnx-llamacpp-precheck` refuses to start unless the
   card's power cap is at or under `llamacpp_power_cap_max_watts` (default **200 W**). On Intel
   (vulkan, sycl) it reads each hwmon attribute of `llamacpp_power_cap_attrs` (default

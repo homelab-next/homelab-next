@@ -16,6 +16,11 @@ Type=simple
 # bytes (minutes per hundred GB: within TimeoutStartSec).
 ExecStartPre={{ llamacpp_precheck_bin }} {{ llamacpp_precheck_full | join(' ') }}
 ExecStart=/usr/bin/docker compose -f {{ llamacpp_dir }}/docker-compose.yml up --no-color --no-log-prefix --abort-on-container-exit
+{% if llamacpp_startup_log_checks | length > 0 %}
+# The server's own start log is read once it is running: the start fails (and the unit stops) unless
+# every configured line appears and every occurrence matches (llamacpp_startup_log_checks).
+ExecStartPost={{ llamacpp_startcheck_bin }} --config {{ llamacpp_startcheck_config }}
+{% endif %}
 ExecStop=/usr/bin/docker compose -f {{ llamacpp_dir }}/docker-compose.yml stop --timeout 30
 Restart=on-failure
 RestartSec=30

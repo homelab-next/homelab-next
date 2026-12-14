@@ -1855,6 +1855,26 @@
     },
     {
       "exit": {
+        "0": "every named line appeared and every occurrence of it matched",
+        "1": "a named line did not appear within its timeout, an occurrence did not match, the journal could not be read, or the server exited first",
+        "2": "usage error, an unreadable configuration or a pattern that is not a regular expression"
+      },
+      "id": "llamacpp-startcheck",
+      "inputs": "the role's JSON configuration (llamacpp_startup_log_checks), the unit's invocation id and main pid from the environment, and the journal of exactly that invocation",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-llamacpp-startcheck",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one line on stdout per check that passed; the refusal on stderr",
+      "owner": "platform",
+      "path": "modules/llamacpp/roles/llamacpp/files/hnx-llamacpp-startcheck",
+      "purpose": "After the inference server starts, read this start's own journal and fail the start unless each configured log line appears within its timeout and every occurrence of it matches the pattern the site requires (a server that loaded its model in the wrong shape never serves).",
+      "status": "active",
+      "trigger": [
+        "role:llamacpp"
+      ]
+    },
+    {
+      "exit": {
         "0": "checked (and alerted, if the set changed)",
         "1": "neither dpkg --verify nor debsums could run; the result is not rewritten (or, with --test, the channel did not deliver)",
         "2": "the alert could not be sent; it stays owed to the next run"
