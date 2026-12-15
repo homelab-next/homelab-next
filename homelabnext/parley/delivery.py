@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Protocol
 
 from homelabnext.parley.dispatch import Detail
@@ -84,14 +84,46 @@ def _lines(value: Any, indent: int, out: list[str]) -> None:
         out.append(f"{pad}{value}")
 
 
+def _proposal_titles(doc: Any) -> str | None:
+    """The proposals waiting, as their titles only (the operator asks for more by voice): no file
+    names, dates or status on the page. None when the answer is not the expected shape."""
+    rows = doc.get("proposals") if isinstance(doc, Mapping) else None
+    if not isinstance(rows, list):
+        return None
+    titles = [
+        " ".join(str(r.get("title") or "(no title)").split())
+        for r in rows
+        if isinstance(r, Mapping)
+    ]
+    total = doc.get("total")
+    count = total if type(total) is int and total >= len(titles) else len(titles)
+    head = f"{count} proposal{'' if count == 1 else 's'} waiting"
+    more = f"\n... and {count - len(titles)} more" if count > len(titles) else ""
+    return (
+        "\n".join([head + (":" if titles else ""), *(f"{i}. {t}" for i, t in enumerate(titles, 1))])
+        + more
+    )
+
+
+#: a tool whose page shows a short form of its answer, not every field
+_PAGE_FORMS: dict[str, Callable[[Any], str | None]] = {"list_proposals_waiting": _proposal_titles}
+
+
 def render(details: Iterable[Detail]) -> str:
     """The stored results as plain text, one block per result: the tool's name, then ``key: value``
-    lines (a list as ``-`` lines). An answer that is not JSON is shown as the text it is."""
+    lines (a list as ``-`` lines), or the tool's short page form (:data:`_PAGE_FORMS`). An answer
+    that is not JSON is shown as the text it is."""
     blocks = []
     for d in details:
         try:
+            doc = json.loads(d.text)
+            form = _PAGE_FORMS.get(d.tool)
+            short = form(doc) if form else None
+            if short is not None:
+                blocks.append(short)
+                continue
             body: list[str] = []
-            _lines(json.loads(d.text), 0, body)
+            _lines(doc, 0, body)
             text = "\n".join(body)
         except (ValueError, RecursionError):
             text = d.text
