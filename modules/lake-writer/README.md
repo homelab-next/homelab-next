@@ -20,7 +20,7 @@ store, catalog and query service are the site's selection.
 
 ## The tables
 
-Ten tables, all in the namespace **`soc`**, all created fresh (nothing is imported or backfilled: the
+Eleven tables, all in the namespace **`soc`**, all created fresh (nothing is imported or backfilled: the
 old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and stays in the archive):
 
 | Table | Class | Pinned in |
@@ -28,6 +28,7 @@ old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and st
 | `authentication`, `detection_finding`, `dns_activity`, `network_activity`, `vulnerability_finding` | OCSF 3002, 2004, 4003, 4001, 2002 | the core's `schemas/ocsf` |
 | `compliance_finding`, `file_activity`, `http_activity`, `process_activity` | OCSF 2003, 1001, 4002, 1007 | this module, `roles/lake_writer/files/schemas/` |
 | `raw_archive` | none (the platform's own, class uid 0): every event the SIEM manager archived, before the remap | this module |
+| `agent_audit` | none (the platform's own, class uid 0): one AI-agent tool call per row, tagged with its ATT&CK tactic and technique; staged by the [`agent-audit`](../agent-audit/README.md) module's receiver | this module |
 
 `raw_archive` is the table the source census reads (`location` and `decoder_name` are its source
 key, `time` the manager's event time). Every table has the `uid` content key, a `tlp` column and

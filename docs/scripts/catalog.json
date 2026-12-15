@@ -3,6 +3,25 @@
   "scripts": [
     {
       "exit": {
+        "0": "stopped on SIGTERM (the spool was flushed when the store answered)",
+        "2": "refused to start (a setting is missing or malformed)"
+      },
+      "id": "agent-audit",
+      "inputs": "canonical agent audit events (JSON objects) posted to /api/v1/audit/ingest with an X-API-Key header, the spool directory, the object store endpoint HNX_ENDPOINT_OBJECT_STORE and the object store key pair in the root-only credentials file; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-agent-audit",
+      "kind": "service",
+      "language": "python",
+      "outputs": "one spool line per accepted event (fsynced before the 202), one gzip NDJSON object per flush under <prefix>agent_audit/dt=YYYY-MM-DD/hour=HH/ in the staging bucket, and journal lines",
+      "owner": "operator",
+      "path": "modules/agent-audit/roles/agent_audit/files/hnx_agent_audit.py",
+      "purpose": "Receive AI-agent tool-call audit events over an authenticated HTTP endpoint, tag each with its MITRE ATT&CK tactic and technique, keep it in a local spool and stage the spool as gzip NDJSON batches in the object store for the lake writer's agent_audit table.",
+      "status": "active",
+      "trigger": [
+        "role:agent_audit"
+      ]
+    },
+    {
+      "exit": {
         "0": "the step passed",
         "1": "a digest did not match, a check of the provider did not pass, or upstream as shipped passed a check the module exists for",
         "2": "usage error"

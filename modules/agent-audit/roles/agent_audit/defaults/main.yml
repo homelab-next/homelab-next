@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# The agent audit receiver as one module role (modules/agent-audit): a service that accepts AI-agent
+# tool-call audit events over an authenticated HTTP endpoint, tags each with its MITRE ATT&CK tactic and
+# technique, keeps it in a local spool and stages the spool as gzip NDJSON batches in the object store,
+# where the lake writer commits them to soc.agent_audit. It runs under the homelab-next runtime release
+# (role hnx_runtime, applied to the guest first). Nothing here is a lab value: the guest, its address,
+# the object store and every secret reference are the site's.
+# agent_audit_logical_id (required): the instance id, e.g. agent-audit
+# agent_audit_listen_address (required): the address the endpoint binds: loopback (the edge, which serves the TLS,
+#   forwards to it) or an address named in agent_audit_edge_link_addresses; a plain LAN address is refused
+# agent_audit_s3_region (required): the object store's region name (the site's)
+# agent_audit_object_store_id / agent_audit_object_store_url: the registry row of the object store, or its URL
+#   (one of the two is required)
+agent_audit_config_dir: "/etc/hnx/{{ agent_audit_logical_id }}"
+# the module's data root (docs/modules/data.md): spool/ (events not yet staged), export/
+agent_audit_data_root: "/var/lib/hnx-modules/{{ agent_audit_logical_id }}"
+agent_audit_bin_dir: /usr/local/libexec/homelabnext
+agent_audit_owner: root
+agent_audit_owner_group: root
+agent_audit_user: "hnx-{{ agent_audit_logical_id }}"
+agent_audit_group: "hnx-{{ agent_audit_logical_id }}"
+agent_audit_manage_accounts: true
+agent_audit_port: 8481
+# Addresses of this guest, besides loopback, that the edge reaches this plain-HTTP listener on (an overlay
+# address): empty by default; a plain LAN address is refused (hnx_edge_bind_problem)
+agent_audit_edge_link_addresses: []
+
+# the object store the batches are staged in (a registry row, or a URL that overrides it) and the staging
+# bucket and prefix the lake writer reads (its lake_writer_staging_bucket and lake_writer_staging_prefix)
+agent_audit_object_store_id: ""
+agent_audit_object_store_url: ""
+# true: the object store may be plain http (S3 requests are signed: the secret key is never sent)
+agent_audit_object_store_allow_plaintext: false
+agent_audit_staging_bucket: soc-staging
+agent_audit_staging_prefix: lake-writer/staging/
+
+# the key a sender presents in X-API-Key, and the object store key pair (it may put under the staging
+# prefix and nothing else)
+agent_audit_ingest_key_ref: secret:agent-audit/ingest-key
+agent_audit_s3_id_ref: secret:agent-audit/s3-access-key
+agent_audit_s3_key_ref: secret:agent-audit/s3-secret-key
+
+# the TLP 2.0 label every staged row carries (labels.hnx_tlp): amber, the audit trail's default; the commands
+# an agent ran can name internal hosts and paths
+agent_audit_tlp: amber
+# the spool is staged every N seconds, or sooner when M rows wait
+agent_audit_flush_s: 30
+agent_audit_flush_rows: 500
+
+# restore: the directory a prior export wrote (the spool's files)
+agent_audit_restore_source: ""
+
+agent_audit_start: true
+agent_audit_unit_dir: /etc/systemd/system
+agent_audit_systemctl_cli: systemctl
+agent_audit_health_timeout: 10
+# the homelab-next runtime release's interpreter (role hnx_runtime)
+agent_audit_runtime_python: /opt/hnx/current/bin/python

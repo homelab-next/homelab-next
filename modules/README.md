@@ -32,6 +32,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [suricata](suricata/README.md) | network sensor (IDS) on a capture host |
 | [zeek](zeek/README.md) | network sensor (traffic logs), one container per capture interface |
 | [alert-intake](alert-intake/README.md) | turns SIEM alerts into deduplicated alert records |
+| [agent-audit](agent-audit/README.md) | AI-agent audit events with ATT&CK tags into the lake |
 | [source-census](source-census/README.md) | flags log sources that went silent |
 | [honeypot](honeypot/README.md) | ingests honeypot events and writes a daily intel report |
 | [velociraptor](velociraptor/README.md) | endpoint forensics |

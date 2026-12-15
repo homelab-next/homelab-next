@@ -97,6 +97,7 @@ CORE_TABLES = (
     "vulnerability_finding",
 )
 OWN_TABLES = (
+    "agent_audit",
     "compliance_finding",
     "file_activity",
     "http_activity",

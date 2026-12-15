@@ -59,6 +59,7 @@ argument_specs:
           has exactly one writer).
         elements: str
         default:
+        - agent_audit
         - authentication
         - compliance_finding
         - detection_finding
