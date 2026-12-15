@@ -144,7 +144,8 @@ def test_a_missing_or_wrong_key_is_refused_and_nothing_is_kept(server, tmp_path,
 
 def test_the_key_is_compared_in_constant_time():
     text = SCRIPT.read_text()
-    assert "hmac.compare_digest" in text and "hashlib.sha256" in text
+    # bytes compared, no hash (CodeQL py/weak-sensitive-data-hashing)
+    assert "hmac.compare_digest" in text and "hashlib" not in text
 
 
 @pytest.mark.parametrize(

@@ -36,7 +36,6 @@ crash is picked up at start.  The lake writer's content key (``uid``) absorbs a 
 from __future__ import annotations
 
 import gzip
-import hashlib
 import hmac
 import http.server
 import json
@@ -206,7 +205,7 @@ def _fsync_dir(directory: Path) -> None:
 
 
 def _handler(spool: Spool, key: str) -> type[http.server.BaseHTTPRequestHandler]:
-    expected = hashlib.sha256(key.encode("utf-8")).digest()
+    expected = key.encode("utf-8")
 
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "agent-audit"
@@ -241,8 +240,8 @@ def _handler(spool: Spool, key: str) -> type[http.server.BaseHTTPRequestHandler]
             if self.path != INGEST_PATH:
                 self._send(404, {"error": "not found"})
                 return
-            given = hashlib.sha256((self.headers.get("X-API-Key") or "").encode("utf-8")).digest()
-            if not hmac.compare_digest(given, expected):  # digests: the same length, constant time
+            given = (self.headers.get("X-API-Key") or "").encode("utf-8")
+            if not hmac.compare_digest(given, expected):  # constant time for an equal-length guess
                 self._send(401, {"error": "unauthorised"})
                 return
             length = self._declared_length()
