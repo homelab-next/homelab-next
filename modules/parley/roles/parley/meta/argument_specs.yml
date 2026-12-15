@@ -120,6 +120,10 @@ argument_specs:
         type: str
         description: 'The broker''s socket for notify.post (empty: details on the page only).'
         default: ''
+      parley_approvals_socket:
+        type: str
+        description: 'The broker''s socket for the tool list_approvals_waiting, the read-only approvals-waiting (empty: no such tool; the manifest''s caller entry needs approvals_view).'
+        default: ''
       parley_health_from:
         type: str
         description: 'The inventory host (the edge) the health check probes /health from; the admission table drops every other source (empty: the check confirms the listener only).'

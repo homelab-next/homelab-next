@@ -342,6 +342,46 @@ def _proposals(raw: str, ctx: _Ctx) -> dict[str, Any]:
     })  # fmt: skip
 
 
+#: a broker action name (manifest ``actions[].action``): manifest text, not an agent's
+_ACTION_NAME = re.compile(r"[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+")
+#: a kind-prefixed id (``svc:tasks``, ``profile:planner``): the kind is dropped
+_KIND_ID = re.compile(r"[a-z][a-z0-9_-]{0,31}:([a-z0-9][a-z0-9._-]{0,95})")
+
+
+def _words(name: Any) -> Any:
+    """A manifest action name said as words (``ticket.open`` -> ``ticket open``), so it is neither
+    read as a domain nor withheld; anything else is left for the screening."""
+    if isinstance(name, str) and _ACTION_NAME.fullmatch(name):
+        return " ".join(name.replace("-", " ").split("."))
+    return name
+
+
+def _bare(value: Any) -> Any:
+    """The id without its kind; a target is the asking agent's text, so it is still screened."""
+    m = _KIND_ID.fullmatch(value) if isinstance(value, str) else None
+    return m.group(1) if m else value
+
+
+def _approvals(raw: str, ctx: _Ctx) -> dict[str, Any]:
+    """Requests waiting for the operator's approval: the action, the agent that asked (its profile
+    name), the target, the age in words and whether it is approved. Each is screened like a case
+    name; the broker sends no params, digest or note."""
+    doc = _doc(raw)
+    rows = _rows(doc, "approvals", ctx)
+    out = []
+    for r in rows[:MAX_ROWS]:
+        r = {**r, "action": _words(r.get("action")), "actor": _bare(r.get("actor")),
+             "target": _bare(r.get("target"))}  # fmt: skip
+        t = ctx.row(r, {"action": 80, "actor": 64, "target": 80})
+        age = ctx.num(r.get("age_s"))
+        out.append(_clean({"action": t["action"], "agent": t["actor"], "target": t["target"],
+                           "age": _age_words(age) if age is not None else None,
+                           "approved": r.get("approved") is True}))  # fmt: skip
+    total = ctx.num(doc.get("total"))
+    count = total if total is not None and total >= len(rows) else len(rows)
+    return _clean({"count": count, "approvals": out, "more": (count - len(out)) or None})
+
+
 _SHAPES: dict[str, tuple[Callable[[str, _Ctx], dict[str, Any]], str | None]] = {
     "orch_queue_now": (_queue_now, "active"),
     "orch_running": (_running, "running"),
@@ -354,6 +394,7 @@ _SHAPES: dict[str, tuple[Callable[[str, _Ctx], dict[str, Any]], str | None]] = {
     "iris_get_case_note": (_note, None),
     "iris_get_alert": (_alert, None),
     "list_proposals_waiting": (_proposals, "proposals"),
+    "list_approvals_waiting": (_approvals, "approvals"),
 }
 
 

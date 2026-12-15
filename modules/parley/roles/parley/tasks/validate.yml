@@ -22,6 +22,7 @@
       - parley_stt_timeout_s | int >= 1 and parley_stt_timeout_s | int <= 60
       - parley_models_group is match(parley_name_pattern)
       - parley_notify_socket == '' or (parley_notify_socket is match(parley_path_pattern))
+      - parley_approvals_socket == '' or (parley_approvals_socket is match(parley_path_pattern))
       # loopback only: the point is that the key never leaves the guest over plain http
       - parley_llm_loopback_url == '' or (parley_llm_loopback_url is match('^http://127\.0\.0\.1:[0-9]{2,5}/?\Z'))
       - parley_llm_endpoint_env is match('^HNX_ENDPOINT_[A-Z0-9_]{1,64}\Z')

@@ -37,7 +37,7 @@ ProtectHostname=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes
 RestrictNamespaces=yes
-RestrictAddressFamilies=AF_INET AF_INET6{{ ' AF_UNIX' if parley_notify_socket != '' else '' }}
+RestrictAddressFamilies=AF_INET AF_INET6{{ ' AF_UNIX' if (parley_notify_socket != '' or parley_approvals_socket != '') else '' }}
 LockPersonality=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

@@ -31,6 +31,9 @@
       broker_socket: /run/broker.sock   # broker's ``notify.post``, which holds the operator's one ntfy
       channel: parley               # topic, the TLP gate (the site declares the channel ``red``) and
                                     # the audit; PARLEY holds no ntfy address, topic or token
+    approvals:                      # optional: the tool list_approvals_waiting, the broker's read-only
+      broker_socket: /run/broker.sock   # ``approvals-waiting`` (its caller entry needs approvals_view);
+                                    # the server name ``approvals`` is then reserved
     tts:                            # speech: the lab's ``tts`` service installed for PARLEY alone,
       service: parley-tts           # named by its registry row (no address here); the voice is that
       voice: example                # service's own (reserved: the service has one voice)
@@ -88,6 +91,7 @@ from homelabnext.parley.pronunciation import (
 )
 
 __all__ = [
+    "Approvals",
     "Limits",
     "Llm",
     "Notify",
@@ -174,6 +178,13 @@ class Notify:
 
 
 @dataclass(frozen=True)
+class Approvals:
+    """The broker socket ``list_approvals_waiting`` reads (``approvals-waiting``, manifest 1.12)."""
+
+    broker_socket: str
+
+
+@dataclass(frozen=True)
 class Limits:
     max_tool_calls: int = 4
     max_rounds: int = 3
@@ -213,6 +224,7 @@ class Settings:
     stt: Stt | None = None
     talk: Talk = field(default_factory=Talk)
     notify: Notify | None = None
+    approvals: Approvals | None = None
     limits: Limits = field(default_factory=Limits)
     pronunciation_file: str | None = None
     pronunciation: Pronunciation = IDENTITY  # the file's rules, checked when the settings load
@@ -397,6 +409,14 @@ def _notify(path: Any, doc: Any) -> Notify:
     return Notify(sock, channel)
 
 
+def _approvals(path: Any, doc: Any) -> Approvals:
+    d = _mapping(path, doc, "approvals", {"broker_socket"})
+    sock = d.get("broker_socket")
+    if not (isinstance(sock, str) and _SOCKET.fullmatch(sock) and ".." not in sock):
+        raise SettingsError(f"{path}: approvals.broker_socket is an absolute path")
+    return Approvals(sock)
+
+
 def _limits(path: Any, doc: Any) -> Limits:
     d = _mapping(path, doc, "limits", set(_LIMIT_RANGES))
     out: dict[str, Any] = {}
@@ -422,6 +442,7 @@ def load_settings(path: str | Path) -> Settings:
         "stt",
         "talk",
         "notify",
+        "approvals",
         "limits",
         "pronunciation_file",
     }
@@ -458,17 +479,22 @@ def load_settings(path: str | Path) -> Settings:
             pron = load_pronunciation(pron_file)
         except PronunciationError as exc:
             raise SettingsError(f"{path}: {exc}") from None
+    servers = _servers(path, doc["servers"])
+    approvals = _approvals(path, doc["approvals"]) if "approvals" in doc else None
+    if approvals is not None and any(g.name == "approvals" for g in servers):
+        raise SettingsError(f"{path}: servers.approvals is reserved for the approvals setting")
     return Settings(
         listen_host=str(host),
         listen_port=port,
         llm=_llm(path, doc["llm"]),
-        servers=_servers(path, doc["servers"]),
+        servers=servers,
         user=user,
         public_url=public,
         tts=_tts(path, doc["tts"]) if "tts" in doc else Tts(),
         stt=_stt(path, doc["stt"]) if "stt" in doc else None,
         talk=_talk(path, doc["talk"]) if "talk" in doc else Talk(),
         notify=_notify(path, doc["notify"]) if "notify" in doc else None,
+        approvals=approvals,
         limits=_limits(path, doc["limits"]) if "limits" in doc else Limits(),
         pronunciation_file=pron_file,
         pronunciation=pron,

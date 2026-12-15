@@ -418,3 +418,21 @@ def test_upgrade_records_the_release(tmp_path):
     r = run_role(tmp_path, ROLE, "upgrade", role_vars(tmp_path), env=ENV)
     assert r.returncode == 0, r.stdout + r.stderr
     assert (tmp_path / "etc" / "release.json").is_file()
+
+
+def test_the_approvals_tool_has_its_own_socket_and_needs_no_notify(tmp_path):
+    _v, results = converge(tmp_path, parley_approvals_socket="/run/broker/broker.sock")
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    s = load_settings(tmp_path / "etc" / "parley.yml")
+    assert s.approvals is not None and s.approvals.broker_socket == "/run/broker/broker.sock"
+    assert s.notify is None
+    assert "AF_UNIX" in _unit(tmp_path, "parley-voice.service")
+    for bad in ("relative.sock", "/a b"):
+        r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, parley_approvals_socket=bad))
+        assert r.returncode != 0, bad
+
+
+def test_without_the_socket_the_settings_have_no_approvals(tmp_path):
+    _v, results = converge(tmp_path)
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    assert load_settings(tmp_path / "etc" / "parley.yml").approvals is None
