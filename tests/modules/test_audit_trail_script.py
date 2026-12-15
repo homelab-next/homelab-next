@@ -389,6 +389,37 @@ def test_a_complete_environment_builds_and_a_bad_one_is_refused_with_exit_2(tmp_
         assert aa.main(env(tmp_path, **{name: value})) == 2
 
 
+def test_the_unit_environment_alone_reaches_the_object_store(tmp_path, monkeypatch):
+    """No injected store: the receiver opens its own, from the variables the unit sets, and stages
+    through it (a signature-checking loopback server)."""
+    s3 = _load("fake_s3", ROOT / "tests/conform/fake_s3.py")
+    access = "GKfade0000000000000000face"
+    secret = "fake-secret-" + "fade" * 13
+    with s3.FakeS3(access, secret, "region-1") as server:
+        unit = {
+            "HNX_ENDPOINT_OBJECT_STORE": server.url,
+            "HNX_AA_S3_REGION": "region-1",
+            "HNX_AA_S3_ACCESS_KEY": access,
+            "HNX_AA_S3_SECRET_KEY": secret,
+        }
+        for name, value in unit.items():
+            monkeypatch.setenv(name, value)
+        spool, httpd, _ = aa.build(env(tmp_path, HNX_AA_LISTEN_PORT=str(free_port()), **unit))
+        try:
+            spool.store.create_bucket(BUCKET)
+            spool.append(event(1))
+            spool.flush()
+            assert len([k for k in server.buckets[BUCKET] if k.startswith(PREFIX)]) == 1
+        finally:
+            httpd.server_close()
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind((LOOPBACK, 0))
+        return s.getsockname()[1]
+
+
 def test_the_flusher_survives_a_failing_flush_and_stops_when_told(tmp_path):
     spool, _ = make_spool(tmp_path)
     calls = []

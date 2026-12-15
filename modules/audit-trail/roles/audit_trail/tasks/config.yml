@@ -66,3 +66,14 @@
     enabled: true
     state: "{{ 'restarted' if (audit_trail_script_copy.changed or audit_trail_env.changed or audit_trail_logins_copy.changed or audit_trail_unit_file.changed) else 'started' }}"
   when: not ansible_check_mode and audit_trail_start | bool
+
+# systemd calls a service that dies after its exec "started": only an answer proves it runs
+- name: The endpoint answers after the start
+  ansible.builtin.uri:
+    url: "http://{{ audit_trail_listen_address }}:{{ audit_trail_port }}/healthz"
+    timeout: "{{ audit_trail_health_timeout }}"
+  register: audit_trail_started
+  until: audit_trail_started.status | default(0) == 200
+  retries: 10
+  delay: 2
+  when: not ansible_check_mode and audit_trail_start | bool
