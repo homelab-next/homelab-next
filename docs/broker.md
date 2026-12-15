@@ -852,6 +852,17 @@ refuses to start there rather than accept an unauthenticated caller.
   `requesting_agent` of a filed proposal.
 - **Only a relay approves or denies**, for the human it names; an agent's peer gets
   `not-an-approval-relay`, a relay asking to act gets `not-a-caller`.
+- **A caller may be a viewer of the approvals queue** (manifest 1.12, `approvals_view: true` on its
+  `callers` entry; absent means false). It may then ask one more read-only operation,
+  `approvals-waiting` (`BrokerClient.approvals_waiting()`, no fields): the requests waiting for
+  an approver, each only as `request_id`, `action`, `actor`, `target`, `created`, `approved` and
+  `approval_state`, never the params, the digest or a note. It is the relay's `pending` without
+  its params and without its side effect (it pages no one). A caller without the flag gets
+  `not-an-approvals-viewer`, audited like any refusal; a relay, operator, runner or sandbox
+  asking gets `not-a-caller` (or its own role's reason). Each answer is audited (audit 1.7,
+  `operation: approvals-waiting`, outcome `ok`; the record names no request). The flag only
+  lets the peer look: it cannot approve, deny or read a request's content. A voice or chat agent
+  that must stay read-only is the use.
 - **Every audit record carries the peer** as `via: uid:<n>`.
 - **An operator is only a peer the manifest lists** in `operators` (manifest 1.8, `[{uid | user}]`,
   empty by default). No peer is an operator otherwise, root included: an unlisted uid 0 (a

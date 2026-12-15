@@ -1000,3 +1000,123 @@ def test_one_peer_cannot_hold_every_connection_slot(tmp_path):
     assert BrokerServer(svc, sock).max_per_uid == 8
     with pytest.raises(ValueError, match="max_per_uid"):
         BrokerServer(svc, sock, max_per_uid=0)
+
+
+# -- approvals-waiting: the read-only view of the approvals queue (manifest 1.12) ------------------
+
+VIEWER_UID = 4_000_006  # a caller with approvals_view
+WAITING_FIELDS = {
+    "request_id",
+    "action",
+    "actor",
+    "target",
+    "created",
+    "approved",
+    "approval_state",
+}
+
+
+def _viewer_service(tmp_path):
+    svc = _service(
+        tmp_path,
+        callers=[
+            *_NOT_ROOT,
+            {"uid": VIEWER_UID, "profile": "profile:reader", "approvals_view": True},
+        ],
+        operators=[{"uid": OPERATOR_UID}],
+    )
+    return svc
+
+
+def _ask_op(svc, peers, uid, op="approvals-waiting", **fields):
+    return handle_request(svc, peers, uid, json.dumps({"op": op, **fields}).encode())
+
+
+def test_the_peer_map_carries_approvals_view_for_a_caller_only(tmp_path):
+    svc = _viewer_service(tmp_path)
+    peers = PeerMap(svc.manifest)
+    assert peers.lookup(VIEWER_UID).approvals_view is True
+    assert peers.lookup(READER_UID).approvals_view is False  # absent means false
+    assert peers.lookup(OPERATOR_UID).approvals_view is False
+    explicit = PeerMap({"callers": [{"uid": 7, "profile": "profile:x", "approvals_view": False}]})
+    assert explicit.lookup(7).approvals_view is False
+
+
+def test_a_viewer_lists_the_waiting_requests_without_params_or_digest(tmp_path):
+    svc = _viewer_service(tmp_path)
+    peers = PeerMap(svc.manifest)
+    rid = svc.submit("profile:triage", "service.restart", {"grace_s": 7}, target="svc:queue")
+    svc.submit("profile:triage", "service.status", {}, target="svc:queue")  # allowed: not waiting
+    resp = _ask_op(svc, peers, VIEWER_UID)
+    assert resp["ok"] is True
+    (row,) = resp["result"]["requests"]
+    assert set(row) == WAITING_FIELDS
+    assert (row["request_id"], row["action"], row["actor"]) == (
+        rid,
+        "service.restart",
+        "profile:triage",
+    )
+    assert row["approved"] is False and row["approval_state"] == "none"
+    assert row["target"] == "svc:queue" and "grace_s" not in json.dumps(resp)
+    assert "digest" not in json.dumps(resp) and "params" not in json.dumps(resp)
+    (rec,) = _audit(svc, operation="approvals-waiting")
+    assert (rec["caller"], rec["outcome"], rec["via"]) == (
+        "profile:reader",
+        "ok",
+        f"uid:{VIEWER_UID}",
+    )
+    assert schema_errors("broker", "audit", rec) == []
+    assert _ask_op(svc, peers, VIEWER_UID, tail=1)["error"] == "request-invalid"
+
+
+def test_the_listing_pages_no_one(tmp_path, monkeypatch):
+    svc = _viewer_service(tmp_path)
+    peers = PeerMap(svc.manifest)
+    svc.submit("profile:triage", "service.restart", {"grace_s": 7}, target="svc:queue")
+    polled = []
+    monkeypatch.setattr(svc, "poll_pages", lambda *a, **k: polled.append(a))
+    svc.notifier = object()  # pending() would poll with a notifier; this must not
+    assert len(_ask_op(svc, peers, VIEWER_UID)["result"]["requests"]) == 1
+    assert polled == []
+    svc.pending()
+    assert len(polled) == 1  # the relay's listing still does
+
+
+def test_a_caller_without_the_flag_is_refused_and_audited(tmp_path):
+    svc = _viewer_service(tmp_path)
+    peers = PeerMap(svc.manifest)
+    resp = _ask_op(svc, peers, READER_UID)
+    assert resp["ok"] is False and resp["kind"] == "Denied"
+    assert resp["error"] == "not-an-approvals-viewer"
+    (rec,) = _audit(svc, reason="not-an-approvals-viewer")
+    assert (rec["operation"], rec["outcome"], rec["caller"]) == (
+        "approvals-waiting",
+        "denied",
+        "profile:reader",
+    )
+
+
+def test_no_other_role_may_ask_approvals_waiting(tmp_path):
+    svc = _viewer_service(tmp_path)
+    cm = {
+        "runners": [{"uid": 4_000_007, "service": "svc:codemode-runner"}],
+        "sandboxes": [{"uid": 4_000_008}],
+    }
+    peers = PeerMap({**svc.manifest, "codemode": cm})
+    for uid in (RELAY_UID, OPERATOR_UID, 4_000_007, 4_000_008):
+        resp = _ask_op(svc, peers, uid)
+        assert resp["ok"] is False and resp["kind"] == "Denied", (uid, resp)
+        assert resp["error"] != "not-an-approvals-viewer", (uid, resp)
+    assert _ask_op(svc, peers, RELAY_UID)["error"] == "not-a-caller"
+    assert _ask_op(svc, peers, STRANGER_UID)["error"] == "unknown-caller"
+
+
+def test_the_client_lists_the_waiting_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("HNX_BROKER_SECRET_DEMO_API_TOKEN", "fake-socket-token")
+    svc = _service(
+        tmp_path, callers=[{"uid": ME, "profile": "profile:reader", "approvals_view": True}]
+    )
+    rid = svc.submit("profile:triage", "service.restart", {"grace_s": 7}, target="svc:queue")
+    with BrokerServer(svc, tmp_path / "run" / "broker.sock") as srv:
+        rows = BrokerClient(srv.path).approvals_waiting()
+    assert [r["request_id"] for r in rows] == [rid] and set(rows[0]) == WAITING_FIELDS

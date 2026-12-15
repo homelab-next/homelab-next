@@ -86,6 +86,19 @@ def test_factory_gives_each_check_a_private_state_dir():
 # -- the manifest ---------------------------------------------------------------------------------
 
 
+def test_approvals_view_is_a_boolean_and_the_example_uses_it():
+    """Manifest 1.12: a caller's optional approvals_view; a non-boolean is refused."""
+    manifest, _ = load_manifest(EXAMPLE.parent / "manifest.production.yml")
+    assert [c.get("approvals_view") for c in manifest["callers"]] == [None, True]
+    assert schema_errors("broker", "manifest", manifest) == []
+    manifest["callers"][1]["approvals_view"] = "yes"
+    assert schema_errors("broker", "manifest", manifest)
+    negative = json.loads(
+        (ROOT / "schemas/broker/negative/manifest.approvals-view-not-boolean.json").read_text()
+    )
+    assert any("approvals_view" in str(e) for e in schema_errors("broker", "manifest", negative))
+
+
 def test_example_manifest_validates():
     manifest, docs = load_manifest(EXAMPLE)
     assert {d["action"] for d in docs} == {

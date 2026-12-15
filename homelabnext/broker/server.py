@@ -50,6 +50,7 @@ op                        peer    fields
 ``status`` / ``run`` /    caller  ``request_id``
 ``cancel``
 ``pending-for-me``        caller  -
+``approvals-waiting``     caller  - (only a caller with ``approvals_view``, manifest 1.12)
 ``approve`` / ``deny``    relay   ``request_id``, ``approver: {issuer, subject}``, ``note``;
                                   ``approve`` also ``modified_text``,
                                   ``modified_param``, ``modified_digest``
@@ -198,6 +199,7 @@ CALLER_OPS: dict[str, frozenset[str]] = {
     "run": frozenset({"request_id"}),
     "cancel": frozenset({"request_id"}),
     "pending-for-me": frozenset(),
+    "approvals-waiting": frozenset(),
 }
 #: what an approval relay may ask
 RELAY_OPS: dict[str, frozenset[str]] = {
@@ -250,6 +252,7 @@ _AUDIT_OPS = frozenset(
         "token-issue",
         "token-spend",
         "agents",
+        "approvals-waiting",
     }
 )
 #: a transport refusal of a token op is audited as the operation it carries
@@ -283,6 +286,8 @@ class Identity:
     issuer: str | None = None
     service: str | None = None
     sandbox_id: str | None = None
+    #: a caller the manifest lets ask ``approvals-waiting`` (manifest 1.12 ``approvals_view``)
+    approvals_view: bool = False
 
 
 class PeerMap:
@@ -325,6 +330,7 @@ class PeerMap:
                     issuer=entry.get("issuer"),
                     service=entry.get("service"),
                     sandbox_id=entry.get("sandbox_id"),
+                    approvals_view=role == "caller" and entry.get("approvals_view") is True,
                 )
         if problems:
             raise ManifestError(problems)
@@ -623,6 +629,17 @@ def _handle(
             else "not-a-caller"
         )
         return _refuse(svc, who, uid, op, "denied", reason, f"this peer may not {op}", body)
+    if op == "approvals-waiting" and not who.approvals_view:
+        return _refuse(
+            svc,
+            who,
+            uid,
+            op,
+            "denied",
+            "not-an-approvals-viewer",
+            "this caller may not list the requests waiting for an approver",
+            body,
+        )
     extra = set(body) - table[op] - {"v", "op"}
     if extra:
         return _refuse(
@@ -696,6 +713,8 @@ def _caller_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, An
         return {"caller": caller, "actions": svc.actions_for(caller)}
     if op == "pending-for-me":
         return {"requests": svc.pending_for(caller)}
+    if op == "approvals-waiting":
+        return {"requests": svc.approvals_waiting(viewer=caller)}
     if op in ("call", "submit"):
         action, params = body.get("action"), body.get("params", {})
         if not isinstance(action, str) or not action:

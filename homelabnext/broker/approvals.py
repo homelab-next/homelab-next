@@ -127,6 +127,30 @@ class _ApprovalsMixin:
             for r in self._open_rows(lambda rec: rec["verdict"] == "needs-approval")
         ]
 
+    def approvals_waiting(self, viewer: str | None = None) -> list[dict[str, Any]]:
+        """The requests waiting for an approver, for a caller that may only look (manifest 1.12
+        ``approvals_view``): the rows :meth:`pending` lists, with only ``request_id``, ``action``,
+        ``actor``, ``target``, ``created``, ``approved`` and ``approval_state``: never the params,
+        the digest or a note.  Unlike :meth:`pending` it pages no one (``poll_pages`` is the
+        relay's poll).  With ``viewer`` (the asking profile) the answer is audited, operation
+        ``approvals-waiting``; the record names no request."""
+        fields = (
+            "request_id",
+            "action",
+            "actor",
+            "target",
+            "created",
+            "approved",
+            "approval_state",
+        )
+        rows = [
+            {k: r[k] for k in fields}
+            for r in self._open_rows(lambda rec: rec["verdict"] == "needs-approval")
+        ]
+        if viewer is not None:
+            self._audit(viewer, "", "approvals-waiting", "ok")
+        return rows
+
     def pending_for(self, caller: str) -> list[dict[str, Any]]:
         """``caller``'s own requests still ``pending`` (awaiting approval, or approved and not yet
         run, or allowed and not yet run): what an agent may still run or cancel."""
