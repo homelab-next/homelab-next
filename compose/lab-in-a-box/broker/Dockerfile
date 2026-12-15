@@ -33,6 +33,8 @@ RUN groupadd --system --gid 10020 hnx-broker-clients \
  && useradd --system --uid 10012 --gid 10012 -G hnx-broker-clients --no-create-home hnx-hub \
  && groupadd --system --gid 10014 hnx-agent-reader \
  && useradd --system --uid 10014 --gid 10014 -G hnx-broker-clients --no-create-home hnx-agent-reader \
+ && groupadd --system --gid 10016 hnx-voice \
+ && useradd --system --uid 10016 --gid 10016 -G hnx-broker-clients --no-create-home hnx-voice \
  && groupadd --system --gid 10015 hnx-broker-relay \
  && useradd --system --uid 10015 --gid 10015 --no-create-home hnx-broker-relay \
  && install -d -o hnx-broker -g hnx-broker-clients -m 0750 /run/hnx-broker \
