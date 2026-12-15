@@ -76,7 +76,10 @@ def converge(tmp_path: Path, **kw):
         (tmp_path / d).chmod(mode)
     (tmp_path / "services.yml").write_text("services: {}\n")
     v = role_vars(tmp_path, **kw)
-    out = [run_role(tmp_path, ROLE, hook, v, env=ENV) for hook in ("credentials", "config", "http")]
+    out = [
+        run_role(tmp_path, ROLE, hook, v, env=ENV)
+        for hook in ("link", "credentials", "config", "http")
+    ]
     return v, out
 
 
@@ -435,4 +438,103 @@ def test_the_approvals_tool_has_its_own_socket_and_needs_no_notify(tmp_path):
 def test_without_the_socket_the_settings_have_no_approvals(tmp_path):
     _v, results = converge(tmp_path)
     assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    assert load_settings(tmp_path / "etc" / "parley.yml").approvals is None
+
+
+HOST_KEY = "broker.example.internal ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExample0"
+LINK_ENV = {**ENV, "HNX_SECRET_PARLEY_BROKER_SSH_KEY": "lk" * 14}
+
+
+def link_kw(tmp_path: Path, **kw) -> dict:
+    """The link's values for a run without root: the relay's user and group are the test's own."""
+    (tmp_path / "tmpfiles").mkdir(exist_ok=True)
+    v = {
+        "parley_broker_link_host": "broker.example.internal",
+        "parley_broker_link_host_key": HOST_KEY,
+        "parley_broker_link_group": USER,
+        "parley_broker_link_user": USER,
+        "parley_tmpfiles_dir": str(tmp_path / "tmpfiles"),
+        "parley_broker_link_state_dir": str(tmp_path / "link"),
+    }
+    v.update(kw)
+    return v
+
+
+def converge_with_link(tmp_path: Path, **kw):
+    for d, mode in (("etc/credentials", 0o700), ("units", 0o755)):
+        (tmp_path / d).mkdir(parents=True, exist_ok=True)
+        (tmp_path / d).chmod(mode)
+    (tmp_path / "services.yml").write_text("services: {}\n")
+    v = role_vars(tmp_path, **link_kw(tmp_path, **kw))
+    return [
+        run_role(tmp_path, ROLE, hook, v, env=LINK_ENV)
+        for hook in ("link", "credentials", "config", "http")
+    ]
+
+
+def test_a_broker_host_writes_the_link_and_wires_parley_to_it(tmp_path):
+    results = converge_with_link(tmp_path)
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    units = tmp_path / "units"
+    assert (
+        "ListenStream=/run/hnx-parley-broker/broker.sock"
+        in (units / "hnx-parley-broker.socket").read_text()
+    )
+    svc = (units / "hnx-parley-broker@.service").read_text()
+    assert "hnx-parley@broker.example.internal" in svc and "StrictHostKeyChecking=yes" in svc
+    key = tmp_path / "link" / "broker.key"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o400
+    assert (tmp_path / "link" / "known_hosts").read_text() == HOST_KEY + "\n"
+    unit = _unit(tmp_path, "parley-voice.service").splitlines()
+    assert f"SupplementaryGroups=models {USER}" in unit
+    assert "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX" in unit
+    s = load_settings(tmp_path / "etc" / "parley.yml")
+    assert s.approvals is not None
+    assert s.approvals.broker_socket == "/run/hnx-parley-broker/broker.sock"
+    assert (tmp_path / "tmpfiles" / "hnx-parley-broker.conf").is_file()
+
+
+def test_the_link_keeps_an_explicit_approvals_socket_out(tmp_path):
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "validate",
+        role_vars(tmp_path, **link_kw(tmp_path, parley_approvals_socket="/run/other/broker.sock")),
+    )
+    assert r.returncode != 0
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "validate",
+        role_vars(tmp_path, **link_kw(tmp_path, parley_broker_group="other-group")),
+    )
+    assert r.returncode != 0
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"parley_broker_link_host_key": ""},
+        {"parley_broker_link_host_key": "no-key-type here"},
+        {"parley_broker_link_key_ref": "a-value-not-a-reference"},
+        {"parley_broker_link_host": "bad host"},
+        {"parley_broker_link_ssh_port": 0},
+        {"parley_broker_link_group": "Bad Group"},
+    ],
+)
+def test_a_bad_link_setting_is_refused(tmp_path, over):
+    r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, **link_kw(tmp_path, **over)))
+    assert r.returncode != 0, over
+
+
+def test_without_a_broker_host_there_is_no_link(tmp_path):
+    (tmp_path / "tmpfiles").mkdir()
+    _v, results = converge(tmp_path, parley_tmpfiles_dir=str(tmp_path / "tmpfiles"))
+    assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
+    assert sorted(p.name for p in (tmp_path / "units").iterdir()) == [
+        "parley-voice-firewall.service",
+        "parley-voice.service",
+    ]
+    assert list((tmp_path / "tmpfiles").iterdir()) == []
+    assert "SupplementaryGroups=models" in _unit(tmp_path, "parley-voice.service").splitlines()
     assert load_settings(tmp_path / "etc" / "parley.yml").approvals is None

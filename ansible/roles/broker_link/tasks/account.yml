@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The group the broker socket belongs to (system-allocated)
+  ansible.builtin.group:
+    name: "{{ broker_link_group }}"
+    system: true
+
+- name: The relay's own user (no shell, no home)
+  ansible.builtin.user:
+    name: "{{ broker_link_user }}"
+    group: "{{ broker_link_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false

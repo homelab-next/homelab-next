@@ -22,6 +22,12 @@ parley_mcp_url_pattern: '^http://[0-9.]+:[0-9]{4,5}/[A-Za-z0-9._~/-]{0,63}\Z'
 parley_repo_pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}\Z'
 parley_tool_pattern: '^[a-z][a-z0-9_]{0,63}\Z'
 parley_notify_settings: "{{ {'broker_socket': parley_notify_socket, 'channel': parley_notify_channel} if parley_notify_socket != '' else {} }}"
+parley_link_on: "{{ parley_broker_link_host != '' }}"
+parley_link_name: hnx-parley-broker
+parley_link_socket_dir: /run/hnx-parley-broker
+# what the unit and the settings use: the link's group and socket stand in when their own settings are empty
+parley_broker_group_used: "{{ parley_broker_group if parley_broker_group != '' else (parley_broker_link_group if parley_link_on | bool else '') }}"
+parley_approvals_socket_used: "{{ parley_approvals_socket if parley_approvals_socket != '' else (parley_link_socket_dir ~ '/broker.sock' if parley_link_on | bool else '') }}"
 parley_settings_base:
   listen_host: "{{ parley_listen_host }}"
   listen_port: "{{ parley_listen_port | int }}"
@@ -37,7 +43,7 @@ parley_settings: >-
   {{ parley_settings_base
      | combine({'tts': {'service': parley_tts_service, 'speed': parley_tts_speed | float, 'pause_ms': parley_tts_pause_ms | int, 'timeout_s': parley_tts_timeout_s | int}} if parley_tts_service != '' else {})
      | combine({'notify': parley_notify_settings} if parley_notify_socket != '' else {})
-     | combine({'approvals': {'broker_socket': parley_approvals_socket}} if parley_approvals_socket != '' else {})
+     | combine({'approvals': {'broker_socket': parley_approvals_socket_used}} if parley_approvals_socket_used != '' else {})
      | combine({'talk': parley_talk} if parley_talk | length > 0 else {})
      | combine({'limits': parley_limits} if parley_limits | length > 0 else {})
      | combine({'pronunciation_file': parley_pronunciation_file} if parley_pronunciation | length > 0 else {}) }}

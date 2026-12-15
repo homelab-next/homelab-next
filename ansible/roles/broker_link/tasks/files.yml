@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The relay's directory
+  ansible.builtin.file:
+    path: "{{ broker_link_state_dir }}"
+    state: directory
+    owner: "{{ broker_link_root_owner }}"
+    group: "{{ broker_link_group }}"
+    mode: "0750"
+
+- name: Write the relay's key (owner-only)
+  ansible.builtin.copy:
+    dest: "{{ broker_link_state_dir }}/broker.key"
+    content: "{{ lookup('hnx_secret', broker_link_key_ref) | trim }}\n"
+    owner: "{{ broker_link_user }}"
+    group: "{{ broker_link_group }}"
+    mode: "0400"
+  no_log: true
+
+- name: Pin the broker host's key
+  ansible.builtin.copy:
+    dest: "{{ broker_link_state_dir }}/known_hosts"
+    content: "{{ broker_link_host_key }}\n"
+    owner: "{{ broker_link_root_owner }}"
+    group: "{{ broker_link_group }}"
+    mode: "0644"
+
+- name: Keep the socket's directory across restarts (tmpfiles, so a mount of it stays valid)
+  ansible.builtin.copy:
+    dest: "{{ broker_link_tmpfiles_dir }}/{{ broker_link_name }}.conf"
+    content: "d {{ broker_link_socket_dir }} 0750 {{ broker_link_user }} {{ broker_link_group }} -\n"
+    owner: "{{ broker_link_root_owner }}"
+    group: "{{ broker_link_group }}"
+    mode: "0644"
+  register: broker_link_tmpfiles
+
+- name: Create the socket's directory now
+  ansible.builtin.command:
+    argv: [systemd-tmpfiles, --create, "{{ broker_link_tmpfiles_dir }}/{{ broker_link_name }}.conf"]
+  changed_when: broker_link_tmpfiles is changed
+  when: broker_link_start | bool and not ansible_check_mode
+
+- name: Write the relay's socket unit
+  ansible.builtin.template:
+    src: broker.socket.j2
+    dest: "{{ broker_link_unit_dir }}/{{ broker_link_name }}.socket"
+    owner: "{{ broker_link_root_owner }}"
+    group: "{{ broker_link_group }}"
+    mode: "0644"
+  register: broker_link_socket_unit
+
+- name: Write the relay's connection unit (one per connection)
+  ansible.builtin.template:
+    src: broker@.service.j2
+    dest: "{{ broker_link_unit_dir }}/{{ broker_link_name }}@.service"
+    owner: "{{ broker_link_root_owner }}"
+    group: "{{ broker_link_group }}"
+    mode: "0644"
+  register: broker_link_service_unit
+
+# The key and the pinned host key are read by each connection's login, so changing them needs no restart.
+- name: Start the relay's socket
+  ansible.builtin.systemd_service:
+    name: "{{ broker_link_name }}.socket"
+    enabled: true
+    state: "{{ 'restarted' if (broker_link_socket_unit is changed or broker_link_service_unit is changed) else 'started' }}"
+    daemon_reload: "{{ broker_link_socket_unit is changed or broker_link_service_unit is changed }}"
+  when: broker_link_start | bool and not ansible_check_mode

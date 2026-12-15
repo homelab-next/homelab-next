@@ -61,6 +61,7 @@ SHIPPED = [
     "aide",
     "auditd",
     "broker",
+    "broker_link",
     "chrony",
     "clamav",
     "compose_app",

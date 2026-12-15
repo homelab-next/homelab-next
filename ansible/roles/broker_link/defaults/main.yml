@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Required (no default): broker_link_name, broker_link_host, broker_link_ssh_user, broker_link_host_key,
+# broker_link_key_ref, broker_link_socket_dir, broker_link_user, broker_link_group, broker_link_state_dir.
+broker_link_ssh_port: 22
+broker_link_socket_mode: "0660"
+broker_link_max_connections: 8
+broker_link_unit_dir: /etc/systemd/system
+broker_link_start: true
+broker_link_systemctl_cli: /usr/bin/systemctl
+broker_link_tmpfiles_dir: /etc/tmpfiles.d
+broker_link_root_owner: root
+broker_link_accounts: true

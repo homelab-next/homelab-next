@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: No dependency of its own (the broker host is reached when a connection is made)
+  ansible.builtin.debug:
+    msg: broker_link has no dependency to wait for
+  tags: [readiness]

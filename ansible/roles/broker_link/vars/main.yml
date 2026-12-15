@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+broker_link_ref_pattern: '^secret:[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)*\Z'
+broker_link_account_pattern: '^[a-z][a-z0-9_-]{1,31}\Z'
+broker_link_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+)+\Z'

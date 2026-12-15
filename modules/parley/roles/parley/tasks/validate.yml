@@ -29,6 +29,9 @@
       - parley_health_from is string and (parley_health_from == '' or parley_health_from is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,252}\Z'))
       - parley_notify_channel is match(parley_id_pattern)
       - parley_broker_group == '' or parley_broker_group is match(parley_name_pattern)
+      - parley_broker_link_host is string
+      - parley_tmpfiles_dir is match(parley_path_pattern)
+      - parley_broker_link_state_dir is match(parley_path_pattern)
       - parley_talk is mapping and parley_limits is mapping
       - parley_user_name is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z')
       - parley_user is match(parley_name_pattern)
@@ -41,6 +44,26 @@
       parley: a registry-style instance id, registry rows for the model and the voice, a secret reference (never a
       value), a pinned 40-hex revision of the speech-to-text weights that is not all zeros (unless parley_stt_service names a service), plain numbers in range,
       plain account and group names and absolute canonical paths are required
+  tags: [health, backup, restore, export, upgrade, readiness]
+# The link's own inputs are checked by broker_link; here only what PARLEY decides: it is all or nothing, and the
+# unit's broker group is the link's (the socket is reachable by that group alone).
+- name: Validate the broker link
+  ansible.builtin.assert:
+    that:
+      - parley_broker_link_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*\Z')
+      - parley_broker_link_host_key is match('^[A-Za-z0-9.,:\[\]-]+ ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+\Z')
+      - parley_broker_link_key_ref is match(parley_ref_pattern)
+      - parley_broker_link_ssh_user is match(parley_name_pattern)
+      - parley_broker_link_ssh_port | int >= 1 and parley_broker_link_ssh_port | int <= 65535
+      - parley_broker_link_group is match(parley_name_pattern)
+      - parley_broker_link_user is match(parley_name_pattern)
+      - parley_broker_group in ['', parley_broker_link_group]
+      - parley_approvals_socket in ['', parley_link_socket_dir ~ '/broker.sock']
+    fail_msg: >-
+      parley: the broker link needs the broker host, its pinned public key line (`name ssh-ed25519 AAAA...`), a
+      secret reference for the key, plain login, user and group names and a port; parley_broker_group and
+      parley_approvals_socket stay empty (or name the link's own group and socket) when the link is set
+  when: parley_broker_link_host != ''
   tags: [health, backup, restore, export, upgrade, readiness]
 - name: Validate the tools
   ansible.builtin.assert:
