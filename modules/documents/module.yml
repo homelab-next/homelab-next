@@ -23,7 +23,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: paperless-ngx
-  version: 3.4.2
+  version: 3.5.1
 licence:
   kind: open-source
   spdx: GPL-3.0-only

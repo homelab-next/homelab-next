@@ -654,14 +654,14 @@ def test_upgrade_records_a_newer_pinned_target_and_refuses_the_rest(first):
     first_result, tmp_path = first
     v = first.setup["v"]
     assert first_result.returncode == 0
-    newer = REPO + ":3.5.0@sha256:" + "b" * 64
+    newer = REPO + ":3.6.0@sha256:" + "b" * 64
     ok = run_role(tmp_path, ROLE, "upgrade", {**v, "documents_target_image": newer}, env=SECRETS)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     for bad in (
         REPO + ":3.4.1@sha256:" + "c" * 64,  # older: the database cannot go back
         REPO + ":3.3.9@sha256:" + "c" * 64,
         REPO + ":latest@sha256:" + "c" * 64,
-        REPO + ":3.5.0",  # no digest
+        REPO + ":3.6.0",  # no digest
         "docker.io/library/redis:7.2.16@sha256:" + "c" * 64,  # another repository
     ):
         r = run_role(tmp_path, ROLE, "upgrade", {**v, "documents_target_image": bad}, env=SECRETS)
