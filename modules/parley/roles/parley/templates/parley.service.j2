@@ -12,7 +12,7 @@ Requires={{ parley_firewall_unit }}
 Type=simple
 User={{ parley_user }}
 Group={{ parley_group }}
-SupplementaryGroups={{ ((parley_models_group if parley_stt_service == '' else '') ~ ' ' ~ parley_broker_group) | trim }}
+SupplementaryGroups={{ ((parley_models_group if parley_stt_service == '' else '') ~ ' ' ~ parley_broker_group_used) | trim }}
 ExecStart={{ parley_command }}
 # nothing is fetched at run time: the weights are the model store's
 Environment=HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
@@ -37,7 +37,7 @@ ProtectHostname=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes
 RestrictNamespaces=yes
-RestrictAddressFamilies=AF_INET AF_INET6{{ ' AF_UNIX' if (parley_notify_socket != '' or parley_approvals_socket != '') else '' }}
+RestrictAddressFamilies=AF_INET AF_INET6{{ ' AF_UNIX' if (parley_notify_socket != '' or parley_approvals_socket_used != '') else '' }}
 LockPersonality=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

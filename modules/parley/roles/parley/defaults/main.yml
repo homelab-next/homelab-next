@@ -74,6 +74,21 @@ parley_notify_channel: parley
 parley_approvals_socket: ""
 parley_broker_group: ""
 
+# The broker link (the shared role broker_link; empty host: no link). When set, this guest runs a local
+# socket whose every connection is one pinned ssh login to the broker host's stdio relay (docs/broker.md,
+# "Remote agents": a broker_remote_peers entry there for parley_broker_link_ssh_user). The unit then joins the
+# link's group (parley_broker_group, if set, must be that group) and parley_approvals_socket defaults to the
+# link's socket. With parley_systemd_manage false the link's files are written and nothing is created or started.
+parley_broker_link_host: ""
+parley_broker_link_ssh_user: hnx-parley
+parley_broker_link_ssh_port: 22
+parley_broker_link_host_key: ""
+parley_broker_link_key_ref: secret:parley/broker-ssh-key
+parley_broker_link_group: hnx-parley-broker
+parley_broker_link_user: hnx-parley-broker
+parley_broker_link_state_dir: /var/lib/hnx-parley-broker
+parley_tmpfiles_dir: /etc/tmpfiles.d
+
 # optional settings of PARLEY's own (talk: {key, max_talk_s, idle_close_s}; limits: {...}); see the
 # header of homelabnext/parley/settings.py
 parley_talk: {}

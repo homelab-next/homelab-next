@@ -144,6 +144,42 @@ argument_specs:
         type: str
         description: 'The group that may use the broker''s socket (empty: none).'
         default: ''
+      parley_broker_link_host:
+        type: str
+        description: 'The broker host: set, the shared role broker_link runs a local socket to its relay, the unit joins the link''s group and parley_approvals_socket defaults to the link''s socket (empty: no link).'
+        default: ''
+      parley_broker_link_ssh_user:
+        type: str
+        description: 'The login on the broker host that its manifest maps to PARLEY (a broker_remote_peers entry there).'
+        default: hnx-parley
+      parley_broker_link_ssh_port:
+        type: int
+        description: The broker host's ssh port.
+        default: 22
+      parley_broker_link_host_key:
+        type: str
+        description: 'The broker host''s public key line (`name ssh-ed25519 AAAA...`), pinned; required with the link.'
+        default: ''
+      parley_broker_link_key_ref:
+        type: str
+        description: 'secret:<name> of the link''s OpenSSH private key.'
+        default: secret:parley/broker-ssh-key
+      parley_broker_link_group:
+        type: str
+        description: 'The link socket''s system group; the unit joins it.'
+        default: hnx-parley-broker
+      parley_broker_link_user:
+        type: str
+        description: 'The link relay''s local system user.'
+        default: hnx-parley-broker
+      parley_broker_link_state_dir:
+        type: path
+        description: Where the link's key and pinned known_hosts file are kept.
+        default: /var/lib/hnx-parley-broker
+      parley_tmpfiles_dir:
+        type: path
+        description: Where the link's tmpfiles.d entry is written.
+        default: /etc/tmpfiles.d
       parley_talk:
         type: dict
         description: Optional talk settings (key, max_talk_s, idle_close_s).

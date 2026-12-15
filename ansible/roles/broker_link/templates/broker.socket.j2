@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role broker_link, link {{ broker_link_name }}); local changes are overwritten.
+[Unit]
+Description=homelabnext broker link {{ broker_link_name }} (a local socket; each connection is one ssh login to the broker's relay)
+
+[Socket]
+ListenStream={{ broker_link_socket_dir }}/broker.sock
+SocketUser={{ broker_link_user }}
+SocketGroup={{ broker_link_group }}
+SocketMode={{ broker_link_socket_mode }}
+Accept=yes
+MaxConnections={{ broker_link_max_connections | int }}
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: A local socket whose every connection is one pinned ssh login to the broker host's stdio relay.
+    options:
+      broker_link_name: &name
+        type: str
+        description: "The link's unit and tmpfiles name (units <name>.socket and <name>@.service, /etc/tmpfiles.d/<name>.conf)."
+        required: true
+      broker_link_host: &host
+        type: str
+        description: The broker host's name or address.
+        required: true
+      broker_link_ssh_user: &sshuser
+        type: str
+        description: The login on the broker host that its manifest maps to the caller (a broker_remote_peers entry there).
+        required: true
+      broker_link_ssh_port: &sshport
+        type: int
+        description: The broker host's ssh port.
+        default: 22
+      broker_link_host_key: &hostkey
+        type: str
+        description: The broker host's public key line (`name ssh-ed25519 AAAA...`), pinned.
+        required: true
+      broker_link_key_ref: &keyref
+        type: str
+        description: secret:<name> of the link's OpenSSH private key.
+        required: true
+      broker_link_socket_dir: &sockdir
+        type: path
+        description: Where the socket (broker.sock) appears on this guest.
+        required: true
+      broker_link_user: &user
+        type: str
+        description: The relay's local system user (no shell, no home).
+        required: true
+      broker_link_group: &group
+        type: str
+        description: The socket's system group; the caller's unit joins it and nobody else reaches the socket.
+        required: true
+      broker_link_socket_mode: &mode
+        type: str
+        description: The socket's mode (0660 or 0600).
+        default: "0660"
+      broker_link_max_connections: &maxconn
+        type: int
+        description: How many connections the socket accepts at once (1 to 64); each is one ssh login.
+        default: 8
+      broker_link_state_dir: &statedir
+        type: path
+        description: Where the key and the pinned known_hosts file are kept (root:<group> 0750).
+        required: true
+      broker_link_unit_dir: &unitdir
+        type: path
+        description: Where the units are written.
+        default: /etc/systemd/system
+      broker_link_tmpfiles_dir: &tmpdir
+        type: path
+        description: Where the tmpfiles.d entry that keeps the socket's directory is written.
+        default: /etc/tmpfiles.d
+      broker_link_root_owner: &rootowner
+        type: str
+        description: The owner of the files the role writes for root (root; only a test changes it).
+        default: root
+      broker_link_accounts: &accounts
+        type: bool
+        description: "Create the group and the relay's user (false: they exist already, or the run is unprivileged and writes files only)."
+        default: true
+      broker_link_start: &start
+        type: bool
+        description: "Enable and start the socket (false: write the files only)."
+        default: true
+      broker_link_systemctl_cli: &systemctl
+        type: path
+        description: The systemctl the health hook asks.
+        default: /usr/bin/systemctl
+  health:
+    short_description: Fail unless the link's socket is active.
+    options:
+      broker_link_name: *name
+      broker_link_start: *start
+      broker_link_systemctl_cli: *systemctl
+  readiness:
+    short_description: No dependency; succeeds.
+    options: {}
+  backup:
+    short_description: Nothing to back up; the key is the secret store's and the units are rendered.
+    options: {}
+  restore:
+    short_description: Nothing to restore; re-run main.
+    options: {}
+  upgrade:
+    short_description: Nothing pinned; the link uses the guest's own ssh client.
+    options: {}
+  export:
+    short_description: Nothing to export.
+    options: {}

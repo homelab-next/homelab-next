@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The broker link: the shared role, with PARLEY's values. It runs before dirs.yml, which adds the service account to
+# the link's group, so the group exists by then.
+- name: The broker link (a local socket to the broker host's relay)
+  ansible.builtin.include_role:
+    name: broker_link
+  vars:
+    broker_link_name: "{{ parley_link_name }}"
+    broker_link_host: "{{ parley_broker_link_host }}"
+    broker_link_ssh_user: "{{ parley_broker_link_ssh_user }}"
+    broker_link_ssh_port: "{{ parley_broker_link_ssh_port | int }}"
+    broker_link_host_key: "{{ parley_broker_link_host_key }}"
+    broker_link_key_ref: "{{ parley_broker_link_key_ref }}"
+    broker_link_socket_dir: "{{ parley_link_socket_dir }}"
+    broker_link_state_dir: "{{ parley_broker_link_state_dir }}"
+    broker_link_user: "{{ parley_broker_link_user }}"
+    broker_link_group: "{{ parley_broker_link_group }}"
+    broker_link_socket_mode: "0660"
+    broker_link_unit_dir: "{{ parley_unit_dir }}"
+    broker_link_tmpfiles_dir: "{{ parley_tmpfiles_dir }}"
+    broker_link_root_owner: "{{ parley_root_owner }}"
+    broker_link_accounts: "{{ parley_systemd_manage | bool }}"
+    broker_link_start: "{{ parley_systemd_manage | bool }}"
+  when: parley_link_on | bool

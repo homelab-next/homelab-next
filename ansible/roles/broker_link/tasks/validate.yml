@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the broker link's inputs
+  ansible.builtin.assert:
+    that:
+      - broker_link_name is match('^[a-z][a-z0-9-]{1,63}\Z')
+      - broker_link_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*\Z')
+      - broker_link_ssh_user is match(broker_link_account_pattern)
+      - broker_link_ssh_port | int >= 1 and broker_link_ssh_port | int <= 65535
+      - broker_link_host_key is match('^[A-Za-z0-9.,:\[\]-]+ ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+\Z')
+      - broker_link_key_ref is match(broker_link_ref_pattern)
+      - broker_link_user is match(broker_link_account_pattern)
+      - broker_link_group is match(broker_link_account_pattern)
+      - broker_link_socket_mode in ['0660', '0600']
+      - broker_link_max_connections | int >= 1 and broker_link_max_connections | int <= 64
+      - >-
+        [broker_link_socket_dir, broker_link_state_dir, broker_link_unit_dir]
+        | reject('match', broker_link_path_pattern) | list | length == 0
+    fail_msg: >-
+      broker_link: needs a link name (lower-case, digits and hyphens), the broker host, the user the broker
+      maps to the caller (a `broker_remote_peers` login there), the host's pinned public key line (`name
+      ssh-ed25519 AAAA...`, never trusted on first use), a secret:<name> reference for the private key,
+      plain account and group names, absolute canonical paths, a socket mode of 0660 or 0600 and 1 to 64
+      connections at once
