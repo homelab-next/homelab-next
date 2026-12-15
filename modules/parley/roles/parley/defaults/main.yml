@@ -68,9 +68,10 @@ parley_notify_socket: ""
 parley_llm_loopback_url: ""
 parley_llm_endpoint_env: HNX_ENDPOINT_INFERENCE
 parley_notify_channel: parley
-# the tool list_approvals_waiting (the broker's read-only approvals-waiting, over parley_notify_socket):
-# the broker manifest's caller entry for PARLEY needs approvals_view: true (manifest 1.12)
-parley_approvals: false
+# the broker's socket for the tool list_approvals_waiting (the read-only approvals-waiting; empty: no
+# such tool). The broker manifest's caller entry for PARLEY needs approvals_view: true (manifest 1.12),
+# and parley_broker_group the socket's group. Independent of parley_notify_socket (no notify.post needed).
+parley_approvals_socket: ""
 parley_broker_group: ""
 
 # optional settings of PARLEY's own (talk: {key, max_talk_s, idle_close_s}; limits: {...}); see the

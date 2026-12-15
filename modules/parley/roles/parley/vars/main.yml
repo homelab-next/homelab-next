@@ -37,7 +37,7 @@ parley_settings: >-
   {{ parley_settings_base
      | combine({'tts': {'service': parley_tts_service, 'speed': parley_tts_speed | float, 'pause_ms': parley_tts_pause_ms | int, 'timeout_s': parley_tts_timeout_s | int}} if parley_tts_service != '' else {})
      | combine({'notify': parley_notify_settings} if parley_notify_socket != '' else {})
-     | combine({'approvals': {'broker_socket': parley_notify_socket}} if parley_approvals | bool else {})
+     | combine({'approvals': {'broker_socket': parley_approvals_socket}} if parley_approvals_socket != '' else {})
      | combine({'talk': parley_talk} if parley_talk | length > 0 else {})
      | combine({'limits': parley_limits} if parley_limits | length > 0 else {})
      | combine({'pronunciation_file': parley_pronunciation_file} if parley_pronunciation | length > 0 else {}) }}

@@ -420,18 +420,19 @@ def test_upgrade_records_the_release(tmp_path):
     assert (tmp_path / "etc" / "release.json").is_file()
 
 
-def test_the_approvals_tool_is_set_only_with_the_broker_socket(tmp_path):
-    _v, results = converge(
-        tmp_path, parley_notify_socket="/run/broker/broker.sock", parley_approvals=True
-    )
+def test_the_approvals_tool_has_its_own_socket_and_needs_no_notify(tmp_path):
+    _v, results = converge(tmp_path, parley_approvals_socket="/run/broker/broker.sock")
     assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
     s = load_settings(tmp_path / "etc" / "parley.yml")
     assert s.approvals is not None and s.approvals.broker_socket == "/run/broker/broker.sock"
-    r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, parley_approvals=True))
-    assert r.returncode != 0  # no socket to read it over
+    assert s.notify is None
+    assert "AF_UNIX" in _unit(tmp_path, "parley-voice.service")
+    for bad in ("relative.sock", "/a b"):
+        r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, parley_approvals_socket=bad))
+        assert r.returncode != 0, bad
 
 
-def test_without_the_flag_the_settings_have_no_approvals(tmp_path):
-    _v, results = converge(tmp_path, parley_notify_socket="/run/broker/broker.sock")
+def test_without_the_socket_the_settings_have_no_approvals(tmp_path):
+    _v, results = converge(tmp_path)
     assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]
     assert load_settings(tmp_path / "etc" / "parley.yml").approvals is None
