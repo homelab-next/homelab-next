@@ -119,6 +119,19 @@ argument_specs:
         type: str
         description: "The status hub's Approvals page (https URL, no query); requests' events and pages link to it. Empty: none."
         default: ""
+      broker_risk_policy: &riskpolicy
+        type: str
+        description: "The risk gate's policy file on the controller (schemas/broker/risk_policy, ADR-0054): installed root-owned as <config_dir>/risk-policy.yml, checked by hnx broker validate with the manifest, re-read by the broker on every request. Empty: none."
+        default: ""
+      broker_risk_mode: &riskmode
+        type: str
+        description: "off (default: today's behaviour), shadow (every request judged and recorded, nothing changes) or enforce (the gate's verdict is the broker's, while the policy's own mode is enforce too). shadow and enforce need broker_risk_policy."
+        choices: ["off", "shadow", "enforce"]
+        default: "off"
+      broker_risk_emergency_file: &riskfile
+        type: str
+        description: "A path on the host under /etc, /var/lib or /run: while the file exists the emergency switch is on (checked on every request; hnx broker gate emergency on|off --file PATH). Empty: no switch."
+        default: ""
       broker_network: &network
         type: bool
         description: "Give the broker a network (false: PrivateNetwork, the socket is its only door); a handler's network is its entry's in broker_handler_units."

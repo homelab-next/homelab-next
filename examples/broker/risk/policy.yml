@@ -30,4 +30,4 @@ rate:
   max_unapproved_per_action_per_hour: 6
   actions: {agent.job.submit: 60}
 # paging and case opening still run while the emergency switch is on
-lockdown_exempt: [notify.page, case.open]
+lockdown_exempt: [notify.page, notify.post, case.open]
