@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The agent audit receiver: accept AI-agent tool-call audit events, tag them with MITRE ATT&CK and stage them for the lake's agent_audit table."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []
