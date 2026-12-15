@@ -805,3 +805,39 @@ def test_the_vault_server_is_named_aloud_as_the_vault_and_the_prompt_knows_the_t
     d._grants = grants
     assert d.label("vault") == "the note vault" and d.label("cases") == "the case manager"
     assert "list_proposals_waiting" in SYSTEM_PROMPT and "waiting on" in SYSTEM_PROMPT
+
+
+def test_the_page_shows_the_proposals_titles_only():
+    # the operator asked for titles by default; severity, age and validation are asked for by voice
+    rows = [_row(), _row("Retire the old example job", verdict="VALIDATED")]
+    page = render([Detail("vault", "list_proposals_waiting", json.dumps(_waiting(rows, total=4)))])
+    assert page == (
+        "4 proposals waiting:\n1. Rotate the example keys\n2. Retire the old example job\n... and 2 more"
+    )
+    for hidden in (
+        "2027-01-10-a-x.md",
+        "2027-01-10T09:00:00Z",
+        "open",
+        "high",
+        "idea",
+        "VALIDATED",
+    ):
+        assert hidden not in page, hidden
+    one = render([Detail("vault", "list_proposals_waiting", json.dumps(_waiting([_row()])))])
+    assert one == "1 proposal waiting:\n1. Rotate the example keys"
+    assert render([Detail("vault", "list_proposals_waiting", json.dumps(_waiting([])))]) == (
+        "0 proposals waiting"
+    )
+
+
+def test_a_proposals_answer_of_another_shape_is_shown_as_its_fields():
+    odd = render([Detail("vault", "list_proposals_waiting", json.dumps({"other": 1}))])
+    assert odd == "list_proposals_waiting\nother: 1"
+
+
+def test_the_model_is_told_to_read_titles_only_unless_asked():
+    from homelabnext.parley.agent import SYSTEM_PROMPT
+
+    assert (
+        "read only their titles" in SYSTEM_PROMPT and "only when the operator asks" in SYSTEM_PROMPT
+    )
