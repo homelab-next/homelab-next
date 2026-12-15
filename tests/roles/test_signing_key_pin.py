@@ -28,7 +28,7 @@ def _tasks(path):
 
 @pytest.mark.static
 def test_the_vendor_key_roles_are_all_found():
-    assert len(ROLES) >= 5, ROLES  # the five that existed when this pin was written
+    assert len(ROLES) >= 4, ROLES  # trivy, once the fifth, installs a release package by sha256
 
 
 @pytest.mark.static

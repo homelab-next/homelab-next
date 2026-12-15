@@ -4,36 +4,20 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
-- name: Refuse a host that is not Debian-family (the role installs from the vendor apt repository)
+- name: Refuse a host that is not Debian-family (the role installs the vendor's .deb)
   ansible.builtin.assert:
     that: ansible_facts['os_family'] == 'Debian'
     fail_msg: "trivy supports Debian-family guests only (got {{ ansible_facts['os_family'] }})"
 
-- name: Install gpg (it checks the vendor key's fingerprint)
-  ansible.builtin.apt:
-    name: gpg
-    state: present
+- name: Install the pinned release package
+  ansible.builtin.include_tasks: install.yml
 
-- name: Fetch the vendor signing key and check it against the pinned fingerprints
-  ansible.builtin.include_tasks: signing_key.yml
-
-- name: Add the vendor apt repository, signed by the checked vendor key
-  ansible.builtin.deb822_repository:
-    name: trivy
-    types: deb
-    uris: "{{ trivy_repository }}"
-    suites: generic
-    components: main
-    signed_by: "{{ trivy_keyring }}"
-
-# A pinned package is held; moving it to a new pin must be allowed to change that one package.
-- name: Install Trivy (the pinned version)
-  ansible.builtin.apt:
-    name: "trivy={{ trivy_version }}"
-    allow_change_held_packages: true
-    # a guest that took the repository's newest before the pin may hold a newer package
-    allow_downgrade: true
-    update_cache: true
+# Earlier versions of this role installed from the vendor's apt repository.
+- name: Remove the vendor apt repository and its key (no longer used)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ trivy_retired_apt_files }}"
 
 - name: Hold the pinned version
   ansible.builtin.dpkg_selections:

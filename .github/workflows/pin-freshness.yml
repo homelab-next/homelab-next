@@ -2,7 +2,7 @@
 name: pin-freshness
 
 # Once a week, compares the version pins dependabot cannot parse (role defaults, CI version and
-# checksum pairs, GO_VERSION, the Terraform provider constraint, unpinned uv and trivy) with each
+# checksum pairs, GO_VERSION, the Terraform provider constraint, unpinned uv) with each
 # upstream's newest release past the same 14-day cooldown, and writes the result into one tracking
 # issue (tools/pin_freshness.py decides; its tests pin each case).  Scheduled and manual only, from
 # the default branch: it never runs on a pull request, so an upstream release never turns one red,
