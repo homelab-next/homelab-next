@@ -25,6 +25,7 @@ __all__ = [
     "GateResult",
     "GatedSpeech",
     "Speaker",
+    "lead_piece",
     "sentences",
 ]
 
@@ -34,6 +35,27 @@ _ITEM = re.compile(r"^\s*(?:[-*+•]|\d{1,3}[.)])\s+(.*)$")
 _TABLE = re.compile(r"^\s*\|")
 _TABLE_RULE = re.compile(r"^[\s|:\-]+$")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# The first piece of an answer is voiced before anything plays, so a long first sentence is a long
+# silence (2-4.5 s live, 2026-12-14). It is voiced in two parts at its first clause break (a comma,
+# semicolon, colon or dash) when the lead has at least _LEAD_MIN words and at most _LEAD_MAX; the speaker
+# voices the rest while the lead plays. Never mid-phrase: a sentence with no such break is said whole.
+_CLAUSE_BREAK = re.compile(r"(?<=[,;:])\s+|\s+(?:-|\u2013|\u2014)\s+")
+_LEAD_MIN, _LEAD_MAX, _SPLIT_FROM = 3, 12, 9
+
+
+def lead_piece(sentence: str) -> list[str]:
+    """``sentence`` as [lead, rest] at its first clause break, or [sentence] when it is short
+    (under ``_SPLIT_FROM`` words) or has no break that leaves a lead of ``_LEAD_MIN``-``_LEAD_MAX`` words."""
+    if len(sentence.split()) < _SPLIT_FROM:
+        return [sentence]
+    for m in _CLAUSE_BREAK.finditer(sentence):
+        lead, rest = sentence[: m.start()].strip(), sentence[m.end() :].strip()
+        n = len(lead.split())
+        if n > _LEAD_MAX:
+            break
+        if n >= _LEAD_MIN and len(rest.split()) >= _LEAD_MIN:
+            return [lead, rest]
+    return [sentence]
 
 
 class Speaker(Protocol):
@@ -109,15 +131,17 @@ class GatedSpeech:
         self.__speaker = speaker
 
     def say(self, text: str, cancel: Cancel | None = None) -> int:
-        """Say ``text`` one sentence at a time; the number of sentences handed to the engine. A
+        """Say ``text`` one sentence at a time (the first in two at a clause break, :func:`lead_piece`);
+        the number of pieces handed to the engine. A
         ``cancel`` that is set (barge-in) ends it before the next sentence."""
         said = 0
         clean, _ = scrub(text, remove=True)  # the whole text first: a token may span a full stop
-        for sentence in sentences(clean):
-            if cancel is not None and cancel.is_set():
-                break
+        for i, sentence in enumerate(sentences(clean)):
             sentence = " ".join(sentence.split())
-            if sentence:
-                self.__speaker.speak(sentence)
+            # the first sentence in two parts at a clause break: the first sound comes sooner
+            for piece in (lead_piece(sentence) if i == 0 else [sentence]) if sentence else []:
+                if cancel is not None and cancel.is_set():
+                    return said
+                self.__speaker.speak(piece)
                 said += 1
         return said

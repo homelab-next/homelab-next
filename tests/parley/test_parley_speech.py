@@ -28,7 +28,7 @@ from parley_fakes import (
 
 from homelabnext.parley.agent import SPEECH_DOWN
 from homelabnext.parley.audio import AudioError, duration_s, read_wav, stretch_wav, write_wav
-from homelabnext.parley.gate import GatedSpeech
+from homelabnext.parley.gate import GatedSpeech, lead_piece
 from homelabnext.parley.service import build_speech
 from homelabnext.parley.settings import Tts
 from homelabnext.parley.speech import HttpSynthesizer, PacedSpeaker, SpeechUnavailable
@@ -241,3 +241,60 @@ def test_a_speech_service_that_fails_gives_the_text_and_one_line_and_no_other_vo
     assert answer.notes.count(SPEECH_DOWN) == 1 and len(answer.notes) == 1
     assert len(synth.texts) == fail_at  # nothing asked of the service again after it failed
     assert [k for k, _ in sink.events].count("play") == fail_at - 1  # only its own audio, no other
+
+
+class RecordingSpeaker:
+    def __init__(self) -> None:
+        self.pieces: list[str] = []
+
+    def speak(self, sentence: str) -> None:
+        self.pieces.append(sentence)
+
+
+def test_a_long_first_sentence_is_voiced_in_two_at_its_first_clause_break_and_only_the_first():
+    # the first sound waits for the first piece's synthesis (2-4.5 s live for a whole first sentence)
+    speaker = RecordingSpeaker()
+    n = GatedSpeech(speaker).say(
+        "The queue is empty right now: nothing is queued, admitted or running. "
+        "Two jobs failed earlier today, one at noon, one at three in the afternoon."
+    )
+    assert speaker.pieces == [
+        "The queue is empty right now:",
+        "nothing is queued, admitted or running.",
+        "Two jobs failed earlier today, one at noon, one at three in the afternoon.",
+    ]
+    assert n == 3
+
+
+def test_a_first_sentence_is_never_cut_mid_phrase():
+    # short, no clause break, a lead too short or too long: said whole
+    for s in (
+        "Case 1 is open.",
+        "Nothing is queued and nothing has failed in the last day or the last week either.",
+        "Yes, the queue is empty and nothing has failed in the last day at all.",
+        "One two three four five six seven eight nine ten eleven twelve thirteen, and then the rest of it.",
+    ):
+        assert lead_piece(s) == [s], s
+    assert lead_piece(
+        "Right now the queue is empty - nothing queued, nothing admitted, nothing waiting."
+    ) == [
+        "Right now the queue is empty",
+        "nothing queued, nothing admitted, nothing waiting.",
+    ]
+
+
+def test_a_cancel_between_the_two_pieces_stops_before_the_second():
+    from homelabnext.parley.cancel import Cancel
+
+    cancel = Cancel()
+
+    class Stopping(RecordingSpeaker):
+        def speak(self, sentence: str) -> None:
+            super().speak(sentence)
+            cancel.set()
+
+    speaker = Stopping()
+    n = GatedSpeech(speaker).say(
+        "The queue is empty right now: nothing is queued, admitted or running.", cancel
+    )
+    assert speaker.pieces == ["The queue is empty right now:"] and n == 1
