@@ -18,6 +18,10 @@ Third-party material
   decoding and the tool-failure test), Copyright 2026 blitzcrieg1, licensed under the Apache
   License, Version 2.0; modified. Agentmetry itself remains an optional external application
   the status hub can read from; it is not part of this product.
+- homelabnext/agent_audit/attack.py: the MITRE ATT&CK mapping of agent tool calls is adapted from
+  Agentmetry (apps/orchestrator/core/audit/mitre.py), Copyright 2026 blitzcrieg1, licensed under the
+  Apache License, Version 2.0; rewritten and modified (the tool and content tables are kept, the code
+  and the tests are this project's).
 
 Separately run software (ADR-0011 decision 4)
 ---------------------------------------------

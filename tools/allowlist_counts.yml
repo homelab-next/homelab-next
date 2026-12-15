@@ -17,8 +17,8 @@ counts:
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 52
-  scrub-allow-markers: 72
-  no-raw-endpoint-markers: 396
+  scrub-allow-markers: 78
+  no-raw-endpoint-markers: 400
   rl009-floating-markers: 7
 digests:
   product-names-allow: sha256:c87e2a7a5c347567cfe64776ddbcf142f842340632e82adcbf8aaba6c2b9836b
