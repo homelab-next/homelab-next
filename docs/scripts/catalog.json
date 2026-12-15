@@ -22,6 +22,24 @@
     },
     {
       "exit": {
+        "0": "done (for stage, rejected rows are reported in the summary, not an error)",
+        "2": "usage error, an unreadable database, a mismatching checkpoint or a failed upload"
+      },
+      "id": "agent-audit-backfill",
+      "inputs": "the archived audit database (opened read-only); a staging directory named on the command line; for upload, a bucket and prefix named on the command line, the object store endpoint and the key pair by environment variable name (HNX_ENDPOINT_OBJECT_STORE, HNX_AA_S3_REGION, HNX_AA_S3_ACCESS_KEY, HNX_AA_S3_SECRET_KEY; the names can be changed with HNX_AA_S3_*_VAR)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "for plan, the counts as JSON; for stage, gzip NDJSON objects under <out>/agent_audit/dt=YYYY-MM-DD/hour=HH/, a checkpoint, a rejected-rows file and a JSON summary; for upload, objects in the staging bucket and a JSON summary",
+      "owner": "maintainers",
+      "path": "tools/migrate/agent_audit_backfill.py",
+      "purpose": "Turn an archived agentmetry SQLite audit database into staged gzip NDJSON batches for the lake's agent_audit table (plan the archive, stage the batches in a local directory, upload them to the staging bucket), so the old audit events land in the same table the receiver fills.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the step passed",
         "1": "a digest did not match, a check of the provider did not pass, or upstream as shipped passed a check the module exists for",
         "2": "usage error"

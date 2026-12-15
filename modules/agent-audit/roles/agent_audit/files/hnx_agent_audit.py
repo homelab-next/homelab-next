@@ -54,37 +54,18 @@ from typing import Any
 from homelabnext import tlp as tlp_labels
 from homelabnext._http import send_json
 from homelabnext.agent_audit import row_from_event
+from homelabnext.agent_audit.staging import TABLE, staged_line, staging_key
 
 LOG = logging.getLogger("agent-audit")
-TABLE = "agent_audit"
 INGEST_PATH = "/api/v1/audit/ingest"
 HEALTH_PATH = "/healthz"
 MAX_BODY = 1024 * 1024
 CURRENT = "current.ndjson"
 BATCH_RE = re.compile(r"^batch-(\d{8}T\d{6}Z)-([0-9a-f]{32})\.ndjson$")
-#: the line of a staged object is the row without its own ``tlp`` plus ``labels.hnx_tlp`` (the lake
-#: writer takes the row's label from the label alone)
-LABELS = "labels"
-LABEL_KEY = "hnx_tlp"
 
 
 class Refused(Exception):
     """A setting is missing or malformed (the service does not start)."""
-
-
-def staging_key(prefix: str, table: str, when: datetime, name: str, gz: bool = True) -> str:
-    """The key of a staged object in the lake writer's ``STAGING_LAYOUT``
-    (``<prefix><table>/dt=YYYY-MM-DD/hour=HH/<id>.ndjson.gz``), ``when`` in UTC.  The same text as
-    ``staging_key`` of ``hnx_lake_writer.py``, which lives in another role's script and cannot be
-    imported on this guest; a test runs both and compares them."""
-    stamp = when.strftime("dt=%Y-%m-%d/hour=%H")
-    return f"{prefix}{table}/{stamp}/{name}.ndjson" + (".gz" if gz else "")
-
-
-def staged_line(row: Mapping[str, Any], tlp: str) -> str:
-    line = {k: v for k, v in row.items() if k != "tlp"}
-    line[LABELS] = {LABEL_KEY: tlp}
-    return json.dumps(line, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 class Spool:

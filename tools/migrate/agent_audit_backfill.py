@@ -52,12 +52,10 @@ from typing import Any
 
 from homelabnext import tlp as tlp_labels
 from homelabnext.agent_audit import row_from_event
+from homelabnext.agent_audit.staging import TABLE, staged_line, staging_key
 
-TABLE = "agent_audit"
 CHECKPOINT = "_checkpoint.json"
 REJECTED = "_rejected.ndjson"
-LABELS = "labels"
-LABEL_KEY = "hnx_tlp"
 DEFAULT_BATCH_ROWS = 20000
 _SUFFIX = ".ndjson.gz"
 
@@ -67,20 +65,6 @@ class BackfillError(Exception):
 
 
 # ----------------------------------------------------------------------------- shared forms
-
-
-def staging_key(prefix: str, table: str, when: datetime, name: str, gz: bool = True) -> str:
-    """The lake writer's ``STAGING_LAYOUT`` key (the same text as the receiver's copy of
-    ``staging_key``; a test compares them), ``when`` in UTC."""
-    stamp = when.strftime("dt=%Y-%m-%d/hour=%H")
-    return f"{prefix}{table}/{stamp}/{name}.ndjson" + (".gz" if gz else "")
-
-
-def staged_line(row: Mapping[str, Any], tlp: str) -> str:
-    """The line the receiver writes: the row without its own ``tlp`` plus ``labels.hnx_tlp``."""
-    line = {k: v for k, v in row.items() if k != "tlp"}
-    line[LABELS] = {LABEL_KEY: tlp}
-    return json.dumps(line, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _parse_time(text: str) -> datetime | None:
