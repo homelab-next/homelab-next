@@ -365,7 +365,8 @@ def _bare(value: Any) -> Any:
 def _approvals(raw: str, ctx: _Ctx) -> dict[str, Any]:
     """Requests waiting for the operator's approval: the action, the agent that asked (its profile
     name), the target, the age in words and whether it is approved. Each is screened like a case
-    name; the broker sends no params, digest or note."""
+    name; the broker sends no params, digest or note. Proposals filed again for their verdict are a
+    number only: they are in the proposals list already."""
     doc = _doc(raw)
     rows = _rows(doc, "approvals", ctx)
     out = []
@@ -379,7 +380,8 @@ def _approvals(raw: str, ctx: _Ctx) -> dict[str, Any]:
                            "approved": r.get("approved") is True}))  # fmt: skip
     total = ctx.num(doc.get("total"))
     count = total if total is not None and total >= len(rows) else len(rows)
-    return _clean({"count": count, "approvals": out, "more": (count - len(out)) or None})
+    return _clean({"count": count, "approvals": out, "more": (count - len(out)) or None,
+                   "proposals_ready_for_a_verdict": ctx.num(doc.get("proposals_on_page"))})  # fmt: skip
 
 
 _SHAPES: dict[str, tuple[Callable[[str, _Ctx], dict[str, Any]], str | None]] = {

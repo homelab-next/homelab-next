@@ -43,7 +43,7 @@ def build(
     reducers: Mapping[str, Reducer] = REDUCERS,
     make_client: Callable[..., McpClient] = HttpMcpClient,
     speaker: Speaker | None = None,
-    make_approvals: Callable[[str], McpClient] = approvals.BrokerApprovals,
+    make_approvals: Callable[..., McpClient] = approvals.BrokerApprovals,
 ) -> Parley:
     """A started :class:`Parley`; raises ``StartError`` (a grant that is missing, not ``read``, has
     no reducer or open arguments), ``SettingsError`` (the key file) or ``ModelUnavailable`` (the
@@ -64,7 +64,9 @@ def build(
     }
     if settings.approvals is not None:  # the broker's read-only list, by PARLEY's own socket
         grants[approvals.SERVER] = ServerGrant(approvals.SERVER, "", (approvals.TOOL,))
-        clients[approvals.SERVER] = make_approvals(settings.approvals.broker_socket)
+        clients[approvals.SERVER] = make_approvals(
+            settings.approvals.broker_socket, proposal_actions=settings.approvals.proposal_actions
+        )
     dispatcher = Dispatcher(clients, grants, reducers, writer, lim)
     tools = dispatcher.start()
     delivery = _delivery(settings)

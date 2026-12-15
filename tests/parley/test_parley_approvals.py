@@ -143,8 +143,9 @@ def test_a_turn_reads_the_approvals_and_the_page_lists_them(tmp_path):
         sink: list[str] = []
         made: list[str] = []
 
-        def make_approvals(sock):
+        def make_approvals(sock, *, proposal_actions):
             made.append(sock)
+            assert proposal_actions == ()
             return client()
 
         p = build(st, resolver(**{"engine-a": srv.url}), writer(sink),
@@ -168,3 +169,32 @@ def test_a_target_is_the_agents_text_and_is_still_screened():
     rows[0].update(target="svc:tasks", action="Evil.Example.com")
     out = reduce_tool("list_approvals_waiting", json.dumps({"approvals": rows, "total": 1}))
     assert "Evil" not in out.text
+
+
+def test_a_proposal_filed_again_for_its_verdict_is_counted_once():
+    from datetime import UTC, datetime
+
+    now = datetime(2027, 1, 15, 8, 0, tzinfo=UTC).timestamp()
+    c = approvals.BrokerApprovals("/run/b.sock", proposal_actions=("ticket.open",),
+                                  make_broker=Broker, wall=lambda: now)  # fmt: skip
+    raw = c.call_tool("list_approvals_waiting", {}, 1.0).text
+    doc = json.loads(raw)
+    assert doc["total"] == 1 and doc["proposals_on_page"] == 1
+    assert [r["action"] for r in doc["approvals"]] == ["service.restart"]
+    got = json.loads(reduce_tool("list_approvals_waiting", raw).text)
+    assert got["count"] == 1 and got["proposals_ready_for_a_verdict"] == 1
+    page = render([Detail("approvals", "list_approvals_waiting", raw)])
+    assert page == (
+        "1 approval waiting:\n1. triage: service.restart (approved, not yet run)\n"
+        "(1 of the proposals is ready for your verdict)"
+    )
+    assert "never add the two numbers" in SYSTEM_PROMPT
+
+
+def test_the_settings_name_the_proposal_actions(tmp_path):
+    ok = {"broker_socket": "/run/b.sock", "proposal_actions": ["vault.gate"]}
+    st = load_settings(_doc(tmp_path, approvals=ok))
+    assert st.approvals == Approvals("/run/b.sock", ("vault.gate",))
+    for bad in ("vault.gate", ["Vault"], ["nodot"], [1]):
+        with pytest.raises(SettingsError, match="proposal_actions"):
+            load_settings(_doc(tmp_path, approvals={**ok, "proposal_actions": bad}))

@@ -72,6 +72,9 @@ parley_notify_channel: parley
 # such tool). The broker manifest's caller entry for PARLEY needs approvals_view: true (manifest 1.12),
 # and parley_broker_group the socket's group. Independent of parley_notify_socket (no notify.post needed).
 parley_approvals_socket: ""
+# broker actions that file a waiting proposal again for its verdict (e.g. [vault.gate]): PARLEY counts them
+# with the proposals and does not list them as approvals too
+parley_approvals_proposal_actions: []
 parley_broker_group: ""
 
 # The broker link (the shared role broker_link; empty host: no link). When set, this guest runs a local
