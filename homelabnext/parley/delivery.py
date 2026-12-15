@@ -105,8 +105,35 @@ def _proposal_titles(doc: Any) -> str | None:
     )
 
 
+def _approval_lines(doc: Any) -> str | None:
+    """The requests waiting for approval, one line each: who asked, for what, on what, and whether
+    it is approved already. None when the answer is not the expected shape."""
+    rows = doc.get("approvals") if isinstance(doc, Mapping) else None
+    if not isinstance(rows, list):
+        return None
+    lines = []
+    for r in rows:
+        if not isinstance(r, Mapping):
+            continue
+        actor = str(r.get("actor") or "an agent").removeprefix("profile:")
+        line = f"{actor}: {r.get('action') or '(no action)'}"
+        if r.get("target"):
+            line += f" on {r['target']}"
+        if r.get("approved") is True:
+            line += " (approved, not yet run)"
+        lines.append(" ".join(line.split()))
+    n = len(lines)
+    head = f"{n} approval{'' if n == 1 else 's'} waiting"
+    return "\n".join(
+        [head + (":" if lines else ""), *(f"{i}. {t}" for i, t in enumerate(lines, 1))]
+    )
+
+
 #: a tool whose page shows a short form of its answer, not every field
-_PAGE_FORMS: dict[str, Callable[[Any], str | None]] = {"list_proposals_waiting": _proposal_titles}
+_PAGE_FORMS: dict[str, Callable[[Any], str | None]] = {
+    "list_proposals_waiting": _proposal_titles,
+    "list_approvals_waiting": _approval_lines,
+}
 
 
 def render(details: Iterable[Detail]) -> str:

@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 
 from homelabnext.broker.client import BrokerClient
+from homelabnext.parley import approvals
 from homelabnext.parley.agent import Parley
 from homelabnext.parley.delivery import Delivery
 from homelabnext.parley.dispatch import Dispatcher
@@ -15,7 +16,7 @@ from homelabnext.parley.mcp_client import HttpMcpClient, McpClient
 from homelabnext.parley.pronunciation import RespellingSynthesizer
 from homelabnext.parley.record import RecordWriter
 from homelabnext.parley.reducers import REDUCERS, Reducer
-from homelabnext.parley.settings import Settings, read_api_key
+from homelabnext.parley.settings import ServerGrant, Settings, read_api_key
 from homelabnext.parley.speech import HttpSynthesizer, Synthesizer, service_url
 from homelabnext.parley.stt import (
     FasterWhisperTranscriber,
@@ -42,6 +43,7 @@ def build(
     reducers: Mapping[str, Reducer] = REDUCERS,
     make_client: Callable[..., McpClient] = HttpMcpClient,
     speaker: Speaker | None = None,
+    make_approvals: Callable[[str], McpClient] = approvals.BrokerApprovals,
 ) -> Parley:
     """A started :class:`Parley`; raises ``StartError`` (a grant that is missing, not ``read``, has
     no reducer or open arguments), ``SettingsError`` (the key file) or ``ModelUnavailable`` (the
@@ -56,10 +58,13 @@ def build(
             notes += (CASE_TOOLS_OFF,)
             continue
         grants[g.name] = g
-    clients = {
+    clients: dict[str, McpClient] = {
         n: make_client(g.url, max_bytes=lim.max_result_bytes, timeout_s=lim.tool_timeout_s)
         for n, g in grants.items()
     }
+    if settings.approvals is not None:  # the broker's read-only list, by PARLEY's own socket
+        grants[approvals.SERVER] = ServerGrant(approvals.SERVER, "", (approvals.TOOL,))
+        clients[approvals.SERVER] = make_approvals(settings.approvals.broker_socket)
     dispatcher = Dispatcher(clients, grants, reducers, writer, lim)
     tools = dispatcher.start()
     delivery = _delivery(settings)
