@@ -63,3 +63,17 @@ event is one row (the lake writer's `uid` key).
 `ansible-playbook -i <inventory with --selection> modules/agent-audit/playbooks/install.yml`, or the apply path.
 `health` proves the files, the unit, `/healthz`, a 401 for a caller with no key and the spool's form; it does not call
 the object store. `export` copies the spool's files under `export/<stamp>/`; `restore` adds them to the live spool.
+
+## Backfill
+
+`tools/migrate/agent_audit_backfill.py` brings an archived agentmetry audit database (SQLite, `audit_events` with the
+canonical `event_json`) into the same table. `plan --db` counts the archive read-only (rows, oldest and newest event,
+rows per source app and per UTC day). `stage --db --out DIR` reads it in id order, streaming, and writes the receiver's
+gzip NDJSON objects under `DIR/agent_audit/dt=.../hour=.../backfill-<first id>-<last id>.ndjson.gz`: one object per UTC
+hour and at most `--batch-rows` (20000) rows, each line the receiver's row plus `labels.hnx_tlp` (`--tlp`, default
+`amber`). The names and the gzip bytes depend only on the data, so a rerun makes the same objects and the lake writer's
+`uid` key makes a replay add nothing; `_checkpoint.json` lets a stopped run resume, and a row whose `event_json` is not a
+JSON object goes to `_rejected.ndjson` with its id and the reason. A row with no readable time takes the time of the row
+before it. `upload --out DIR --bucket B [--prefix P]` puts the objects into the staging bucket through the receiver's
+object-store adapter and credential variable names (`HNX_AA_S3_*`), skipping any key already there and deleting nothing;
+the `lake-writer` then commits them like any other staged batch.
