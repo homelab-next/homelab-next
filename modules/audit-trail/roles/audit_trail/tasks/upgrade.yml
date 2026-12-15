@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# The module pins no artefact or image: its script ships with the role, so an upgrade is the role's own
+# re-converge. This hook validates the inputs and the secrets, checks the runtime release can still run the
+# script, and refuses a live spool that is not this module's form (a new script must not meet files it cannot
+# read); the converge is the install.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Every secret resolves, in its form
+      ansible.builtin.include_tasks: credentials.yml
+    - name: Resolve the object store's URL
+      ansible.builtin.include_tasks: resolve.yml
+    - name: List the live spool
+      ansible.builtin.find:
+        paths: "{{ audit_trail_spool_dir }}"
+        file_type: file
+        hidden: true
+      register: audit_trail_spool_listing
+    - name: It is this module's form
+      ansible.builtin.include_tasks: state_check.yml
+  tags: [upgrade]

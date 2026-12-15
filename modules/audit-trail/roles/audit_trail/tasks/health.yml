@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the script, the environment and the credentials are in place, the unit is active, the
+# endpoint answers /healthz and refuses a caller with no key, and the spool holds only its own files. The object
+# store is not called: whether a batch was staged is the unit's own journal, and the lake writer's backlog
+# and freshness judge the rest.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Every secret resolves, in its form
+      ansible.builtin.include_tasks: credentials.yml
+    - name: Look for the files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: audit_trail_files
+      loop: "{{ [audit_trail_script, audit_trail_env_file, audit_trail_logins_env_file, audit_trail_spool_dir] }}"
+    - name: They are all there
+      ansible.builtin.assert:
+        that: audit_trail_files.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: "audit-trail: missing {{ audit_trail_files.results | rejectattr('stat.exists') | map(attribute='item') | list }} (run the install)"
+    - name: Ask systemd about the unit
+      ansible.builtin.command:
+        argv: "{{ [audit_trail_systemctl_cli, 'is-active', audit_trail_unit] }}"
+      register: audit_trail_active
+      changed_when: false
+      failed_when: false
+    - name: The unit is active
+      ansible.builtin.assert:
+        that: audit_trail_active.rc == 0
+        fail_msg: "audit-trail: the unit {{ audit_trail_unit }} is not active ({{ audit_trail_active.stdout }})"
+    - name: The endpoint answers its health path
+      ansible.builtin.uri:
+        url: "http://{{ audit_trail_listen_address }}:{{ audit_trail_port }}/healthz"
+        return_content: true
+        timeout: "{{ audit_trail_health_timeout }}"
+      register: audit_trail_healthz
+      until: audit_trail_healthz.status | default(0) == 200
+      retries: 6
+      delay: 2
+    - name: The endpoint refuses a caller with no key
+      ansible.builtin.uri:
+        url: "http://{{ audit_trail_listen_address }}:{{ audit_trail_port }}/api/v1/audit/ingest"
+        method: POST
+        body: "{}"
+        status_code: 401
+        timeout: "{{ audit_trail_health_timeout }}"
+    - name: List the spool
+      ansible.builtin.find:
+        paths: "{{ audit_trail_spool_dir }}"
+        file_type: file
+        hidden: true
+      register: audit_trail_spool_listing
+    - name: The spool is this module's form
+      ansible.builtin.include_tasks: state_check.yml
+  tags: [health]

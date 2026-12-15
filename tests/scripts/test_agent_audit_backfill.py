@@ -19,7 +19,7 @@ from homelabnext.lake import FakeLake
 
 ROOT = Path(__file__).resolve().parents[2]
 LW_FILES = ROOT / "modules/lake-writer/roles/lake_writer/files"
-AA_SCRIPT = ROOT / "modules/agent-audit/roles/agent_audit/files/hnx_agent_audit.py"
+AA_SCRIPT = ROOT / "modules/audit-trail/roles/audit_trail/files/hnx_audit_trail.py"
 
 
 def _load(name: str, path: Path):
@@ -32,7 +32,7 @@ def _load(name: str, path: Path):
 
 bf = _load("agent_audit_backfill", ROOT / "tools/migrate/agent_audit_backfill.py")
 lw = _load("hnx_lake_writer", LW_FILES / "hnx_lake_writer.py")
-aa = _load("hnx_agent_audit", AA_SCRIPT)
+aa = _load("hnx_audit_trail", AA_SCRIPT)
 
 SCHEMA = (
     "CREATE TABLE audit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE NOT NULL,"

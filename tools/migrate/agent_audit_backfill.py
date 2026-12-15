@@ -12,7 +12,7 @@
 #     "0": done (for stage, rejected rows are reported in the summary, not an error)
 #     "2": usage error, an unreadable database, a mismatching checkpoint or a failed upload
 """Backfill the lake's ``agent_audit`` table from an archived agentmetry audit database
-(docs: ``modules/agent-audit/README.md``, "Backfill").
+(docs: ``modules/audit-trail/README.md``, "Backfill").
 
 * ``plan`` -- **read-only** (the database is opened by a ``mode=ro`` URI): row count, the oldest and
   newest event time, rows per source application and rows per UTC day.

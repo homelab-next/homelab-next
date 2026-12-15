@@ -25,7 +25,7 @@ uncalled:
     "Migrating in"), once per target, from the workstation over ssh; no unit or workflow calls it
   agent-audit-backfill: >-
     the operator runs it by hand once, to backfill the old lab's archived agent audit database into
-    soc.agent_audit (modules/agent-audit/README.md, "Backfill"); no unit or workflow calls it
+    soc.agent_audit (modules/audit-trail/README.md, "Backfill"); no unit or workflow calls it
   media-config-import: >-
     the operator runs it by hand at the media cutover (modules/media/README.md, "Migration"), once,
     on a stopped copy of the old server's config directory; no unit or workflow calls it

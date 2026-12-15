@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Create the script and configuration directories (root's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ audit_trail_owner }}"
+    group: "{{ audit_trail_owner_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ audit_trail_bin_dir }}", mode: "0755"}
+    - {path: "{{ audit_trail_config_dir }}", mode: "0755"}
+    - {path: "{{ audit_trail_auth_dir }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+# the script runs under the runtime release's interpreter (its shebang), which carries the platform's
+# agent_audit, tlp and object store client modules: nothing else is copied to the guest
+- name: Install the script
+  ansible.builtin.copy:
+    src: hnx_audit_trail.py
+    dest: "{{ audit_trail_script }}"
+    owner: "{{ audit_trail_owner }}"
+    group: "{{ audit_trail_owner_group }}"
+    mode: "0755"
+  register: audit_trail_script_copy
+
+- name: Write the environment (no secret in it)
+  ansible.builtin.template:
+    src: audit-trail.env.j2
+    dest: "{{ audit_trail_env_file }}"
+    owner: "{{ audit_trail_owner }}"
+    group: "{{ audit_trail_owner_group }}"
+    mode: "0644"
+  register: audit_trail_env
+
+- name: Write the secrets for the unit (an environment file, root-only; systemd reads it as root)
+  ansible.builtin.copy:
+    content: |
+      HNX_AA_INGEST_KEY={{ lookup('hnx_secret', audit_trail_ingest_key_ref) }}
+      HNX_AA_S3_ACCESS_KEY={{ lookup('hnx_secret', audit_trail_s3_id_ref) }}
+      HNX_AA_S3_SECRET_KEY={{ lookup('hnx_secret', audit_trail_s3_key_ref) }}
+    dest: "{{ audit_trail_logins_env_file }}"
+    owner: "{{ audit_trail_owner }}"
+    group: "{{ audit_trail_owner_group }}"
+    mode: "0600"
+  no_log: true
+  register: audit_trail_logins_copy
+
+- name: Write the unit
+  ansible.builtin.template:
+    src: audit-trail.service.j2
+    dest: "{{ audit_trail_unit_dir }}/{{ audit_trail_unit }}"
+    owner: "{{ audit_trail_owner }}"
+    group: "{{ audit_trail_owner_group }}"
+    mode: "0644"
+  register: audit_trail_unit_file
+
+- name: Reload systemd after the unit changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: audit_trail_unit_file.changed | bool and not ansible_check_mode and audit_trail_start | bool
+
+- name: Enable the service (restarted only when something it reads changed)
+  ansible.builtin.systemd_service:
+    name: "{{ audit_trail_unit }}"
+    enabled: true
+    state: "{{ 'restarted' if (audit_trail_script_copy.changed or audit_trail_env.changed or audit_trail_logins_copy.changed or audit_trail_unit_file.changed) else 'started' }}"
+  when: not ansible_check_mode and audit_trail_start | bool

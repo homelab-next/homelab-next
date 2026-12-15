@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The staged form of ``soc.agent_audit`` rows, shared by the receiver (module ``agent-audit``) and
+"""The staged form of ``soc.agent_audit`` rows, shared by the receiver (module ``audit-trail``) and
 the backfill tool (``tools/migrate/agent_audit_backfill.py``).
 
 * :func:`staging_key` is the lake writer's ``STAGING_LAYOUT``
