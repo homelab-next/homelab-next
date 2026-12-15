@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Refuse a bad input before anything is read or written: the names that end up in unit names, paths and
+# the environment file are checked here, so no later task has to trust them.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - audit_trail_logical_id is match('^[a-z][a-z0-9-]{0,30}\Z')
+      - audit_trail_listen_address | hnx_edge_bind_problem(audit_trail_edge_link_addresses) == ''
+      - audit_trail_port | int >= 1024 and audit_trail_port | int <= 65535
+      - audit_trail_s3_region is match('^[a-z0-9][a-z0-9-]{0,30}\Z')
+      - audit_trail_object_store_url == '' or audit_trail_object_store_url is match('^https?://[^ ]+\Z')
+      - audit_trail_object_store_url != '' or audit_trail_object_store_id != ''
+      - audit_trail_object_store_allow_plaintext is boolean
+      - audit_trail_staging_bucket is match('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z')
+      - audit_trail_staging_prefix is match('^([a-z0-9][a-z0-9._-]*/)+\Z')
+      - audit_trail_ingest_key_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - audit_trail_s3_id_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - audit_trail_s3_key_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - audit_trail_s3_id_ref != audit_trail_s3_key_ref
+      # the senders' key is its own: never the object store's
+      - audit_trail_ingest_key_ref != audit_trail_s3_id_ref
+      - audit_trail_ingest_key_ref != audit_trail_s3_key_ref
+      - audit_trail_tlp in audit_trail_tlp_labels
+      - audit_trail_flush_s | int >= 1 and audit_trail_flush_s | int <= 86400
+      - audit_trail_flush_rows | int >= 1 and audit_trail_flush_rows | int <= 1000000
+      - audit_trail_runtime_python is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
+      - >-
+        [audit_trail_config_dir, audit_trail_data_root]
+        | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z') | list | length == 0
+      - audit_trail_restore_source == '' or audit_trail_restore_source is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
+    fail_msg: >-
+      audit-trail: an input is invalid (the instance id, the listen address (loopback or an edge link address, never a plain LAN address),
+      the port (1024 or above), the object store's region and registry row or URL, the staging bucket and prefix, secret
+      references (the ingest key must differ from the object store pair), the TLP label, the flush bounds and absolute paths of
+      at least two components are all checked)
+  tags: [readiness, health, backup, export, restore, upgrade]

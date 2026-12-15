@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Refuse a spool that is not this module's form before it is exported from, restored into or upgraded over:
+# the directory holds only the open spool (current.ndjson) and closed batches (batch-<UTC stamp>-<32 hex>.ndjson),
+# each one JSON object per line. An unknown file is an error, never a quiet skip (the receiver would stage it, or
+# a restore would copy it). The key of a batch's object is its file name, so a renamed batch would be staged twice.
+# Input: audit_trail_spool_listing (a find result over the spool directory).
+- name: The spool holds only its own files
+  ansible.builtin.assert:
+    that:
+      - audit_trail_spool_listing.files | map(attribute='path') | map('basename') | reject('match', audit_trail_spool_file_pattern) | list | length == 0
+    fail_msg: >-
+      audit-trail: the spool is not this module's form: {{ audit_trail_spool_listing.files | map(attribute='path') | map('basename') | reject('match', audit_trail_spool_file_pattern) | list }}
+      are not current.ndjson or batch-<stamp>-<id>.ndjson

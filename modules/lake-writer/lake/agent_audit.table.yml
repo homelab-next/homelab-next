@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# The platform/lake_table record of soc.agent_audit, owned by lake-writer (the sole writer); the agent-audit module's
-# receiver stages its batches (modules/agent-audit).
+# The platform/lake_table record of soc.agent_audit, owned by lake-writer (the sole writer); the audit-trail module's
+# receiver stages its batches (modules/audit-trail).
 id: table:soc.agent_audit
 owner: lake-writer
 schema: roles/lake_writer/files/schemas/agent_audit.v1.json
