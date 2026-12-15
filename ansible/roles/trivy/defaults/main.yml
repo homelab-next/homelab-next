@@ -1,20 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-# Package scan (control package-scan, applied per guest): Trivy from the vendor's apt repository
-# (signed by its key, fetched and installed only if its primary key is a pinned fingerprint). A
+# Package scan (control package-scan, applied per guest): Trivy from the vendor's release
+# package (a .deb checked against its pinned sha256). A
 # timer scans the root filesystem (trivy rootfs) for vulnerabilities at or above trivy_severity
 # and writes a CycloneDX SBOM of it; with trivy_scan_containers it also scans the image of every
 # running container where docker or podman runs. For an offline lab, trivy_skip_db_update keeps
 # the database as it is and trivy_db_repository points at a mirror. Health fails when the run is
 # stale or more than trivy_max_findings findings were reported.
-# pinned and held; v0.76.1 was tagged 2026-10-21 (past the 14-day cooldown); tools/pin_freshness.py
-# tracks it, and the upgrade entry point moves it
-trivy_version: "0.76.2"
-trivy_repository: "https://get.trivy.dev/deb"
-# The primary-key fingerprints the repository's signing key (<repository>/public.key) must carry:
-# "trivy-repo (Aqua Security)", as published in the vendor's aquasecurity/trivy-repo
-# repository (deb/public.key). A key rotation adds the new fingerprint here.
-trivy_key_fingerprints:
-  - "825AD9036F7C850E6A6FED4935B8ACA44FD9CA9F"
+# Pinned and held; v0.77.0 was published 2026-12-01 (past the 14-day cooldown). Move the version,
+# trivy_checksums_release and trivy_checksums together, the sums from the release's own
+# trivy_<version>_checksums.txt; tools/pin_freshness.py tracks it.
+trivy_version: "0.77.0"
+# The release download root; a lab mirror with the same layout may stand in for it.
+trivy_release_url: "https://github.com/aquasecurity/trivy/releases/download"
+# The version the sums below belong to (a version moved without them is refused).
+trivy_checksums_release: "0.77.0"
+trivy_checksums:
+  x86_64: 3f33e06f2c6b6b287de5b5dcfd0d901d0f58d96551bd7cb6d461ad17792e7d77
+  aarch64: f09233ab6d8cd95cf11182f90e87a05f2d0962154201b1fef8345fbb23048ee5
 trivy_max_findings: 0
 trivy_sbom: true
 trivy_scan_containers: false

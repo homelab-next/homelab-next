@@ -288,8 +288,8 @@ and an entry that no longer excuses anything fails the lint.
 
 ## Keeping pins current
 
-Every third-party version is pinned exactly where it can be (the exceptions, such as uv and
-trivy, are reported as unpinned below): actions by commit SHA with a version comment,
+Every third-party version is pinned exactly where it can be (the exceptions, such as uv,
+are reported as unpinned below): actions by commit SHA with a version comment,
 packages by hash (`constraints/ci.txt`), images by `tag@sha256`, downloaded tools by version and
 checksum. A release younger than 14 days is left alone (dependabot's `cooldown`, `make
 constraints`' `--exclude-newer`), so a bad release has time to be pulled first.
@@ -322,7 +322,7 @@ constraints`' `--exclude-newer`), so a bad release has time to be pulled first.
   SHAs, a version a document names). A dependabot pull request that moves one copy fails it;
   finish it in the same pull request.
 - **What dependabot cannot parse** (role `*_version`/`*_image` defaults, CI `*_VERSION` and
-  checksum pairs, `GO_VERSION`, the Terraform provider constraint, unpinned uv and trivy):
+  checksum pairs, `GO_VERSION`, the Terraform provider constraint, unpinned uv):
   `tools/pin_freshness.py report` compares each with its upstream past the same cooldown, and the
   weekly `pin-freshness` workflow keeps the result in one issue ("Pin freshness"). It never fails
   a pull request. A new pin of that kind needs its upstream in `SOURCES` in that file

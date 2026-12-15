@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-# Fixed, not settings: where the checked vendor signing key is installed for apt (the repository's
-# Signed-By; the vendor serves it ASCII-armoured), and the severities from the threshold up.
-trivy_keyring: /etc/apt/keyrings/hnx-trivy.asc
+# Fixed, not settings: the release package for this host, what the role's former apt source left
+# behind, and the severities from the threshold up.
+trivy_architecture: "{{ ansible_facts['architecture'] }}"
+trivy_package_names: {x86_64: Linux-64bit, aarch64: Linux-ARM64}
+trivy_package_url: "{{ trivy_release_url }}/v{{ trivy_version }}/trivy_{{ trivy_version }}_{{ trivy_package_names[trivy_architecture] }}.deb"
+trivy_retired_apt_files: [/etc/apt/sources.list.d/trivy.sources, /etc/apt/keyrings/hnx-trivy.asc]
 trivy_severities: [UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL]
 trivy_severity_list: "{{ trivy_severities[trivy_severities.index(trivy_severity):] }}"
 # Fixed, not a setting: where the scan script is installed (the service's ExecStart names it).

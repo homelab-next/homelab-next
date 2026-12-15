@@ -2939,8 +2939,10 @@ def _first(tmp_path):
             # pinned only: an empty version (the repository's newest) is refused for every profile
             {"trivy_version": ""},
             {"trivy_db_repository": "mirror db"},
-            {"trivy_repository": "http://mirror.example.internal/deb"},
-            {"trivy_key_fingerprints": []},
+            {"trivy_release_url": "http://mirror.example.internal/trivy"},
+            # a version moved without its sums, and a sum that is not one
+            {"trivy_version": "0.78.0"},
+            {"trivy_checksums": {"x86_64": "abc", "aarch64": "0" * 64}},
         ],
     }
 
@@ -2959,10 +2961,12 @@ def test_trivy_installs_the_pinned_version_and_holds_it():
 
     role = Path(__file__).resolve().parents[2] / "ansible" / "roles" / "trivy"
     tasks = yaml.safe_load((role / "tasks" / "main.yml").read_text(encoding="utf-8"))
-    installs = [t["ansible.builtin.apt"] for t in tasks if "ansible.builtin.apt" in t]
-    assert [i["name"] for i in installs if "trivy" in str(i.get("name"))] == [
-        "trivy={{ trivy_version }}"
-    ]
+    install = yaml.safe_load((role / "tasks" / "install.yml").read_text(encoding="utf-8"))
+    (block,) = [t["block"] for t in install if "block" in t]
+    (fetch,) = [t["ansible.builtin.get_url"] for t in block if "ansible.builtin.get_url" in t]
+    assert fetch["checksum"] == "sha256:{{ trivy_checksums[trivy_architecture] }}"
+    (apt,) = [t["ansible.builtin.apt"] for t in block if "ansible.builtin.apt" in t]
+    assert apt["deb"] == fetch["dest"] and apt["allow_change_held_packages"] is True
     holds = [
         t["ansible.builtin.dpkg_selections"]
         for t in tasks
@@ -2971,6 +2975,16 @@ def test_trivy_installs_the_pinned_version_and_holds_it():
     assert holds == [{"name": "trivy", "selection": "hold"}]
     defaults = yaml.safe_load((role / "defaults" / "main.yml").read_text(encoding="utf-8"))
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", defaults["trivy_version"])
+    assert defaults["trivy_checksums_release"] == defaults["trivy_version"]
+    spec = yaml.safe_load((role / "meta" / "argument_specs.yml").read_text(encoding="utf-8"))
+    options = spec["argument_specs"]["main"]["options"]
+    for name in (
+        "trivy_version",
+        "trivy_release_url",
+        "trivy_checksums_release",
+        "trivy_checksums",
+    ):
+        assert options[name]["default"] == defaults[name], name
 
 
 # ---------------------------------------------------------------- auditd

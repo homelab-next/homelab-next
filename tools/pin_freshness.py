@@ -434,6 +434,10 @@ NOTES: dict[str, str] = {
         "an image (modules/caddy): bump the tag and its digest together, with product.version in "
         "modules/caddy/module.yml, the lab registry's version and the CI CADDY_VERSION/CADDY_SHA512"
     ),
+    "role:trivy/trivy_version": (
+        "moves with trivy_checksums_release and trivy_checksums (x86_64 and aarch64), taken from the "
+        "release's trivy_<version>_checksums.txt"
+    ),
     "role:caddy/caddy_lego_version": (
         "moves with caddy_lego_checksums and caddy_lego_checksums_release, and with role openbao's "
         "lego pin (tools/tests/test_pin_consistency.py holds them equal)"
