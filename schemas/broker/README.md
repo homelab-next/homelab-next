@@ -55,6 +55,11 @@ attributes in the manifest".
 Manifest 1.11 adds `quotas.pending_overrides` (`{profile:<id>: <n>}`): a profile's own limit on
 pending requests in place of `pending_per_actor`. A 1.10 manifest stays valid; a manifest that
 has it cannot be loaded by a broker older than 1.11.
+Manifest 1.12 adds a caller's optional `approvals_view` (boolean, default false): when true, that
+caller may ask the read-only `approvals-waiting` (the requests waiting for an approver: action,
+actor, target, created, approved, approval_state; never params, digest or notes). A 1.11 manifest
+stays valid; a manifest that has it cannot be loaded by a broker older than 1.12.
+Audit 1.7 adds the operation `approvals-waiting`.
 Audit 1.3 adds the operations `token-issue`, `token-pause` and `token-spend` and `token_id` and
 `execution_id`,
 carried by every record of a call made with a token (`docs/broker.md`, "Code Mode capability

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Example production broker manifest (schemas/broker/manifest 1.10): the walkthrough's actions, with
+# Example production broker manifest (schemas/broker/manifest 1.12): the walkthrough's actions, with
 # callers authenticated on the socket instead of asserted.  Deploying it: docs/broker.md.
 #   hnx broker validate examples/broker/manifest.production.yml
 #   hnx broker serve --manifest examples/broker/manifest.production.yml \
@@ -17,6 +17,9 @@ approvers:
 callers:
   - {user: hnx-agent-triage, profile: profile:triage}
   - {user: hnx-agent-reader, profile: profile:reader}
+# approvals_view (1.12): a voice assistant that reads the operator what is waiting for an approver
+# (approvals-waiting: no params, no digest); it never approves. Give it to no ordinary agent.
+  - {user: hnx-voice, profile: profile:voice, approvals_view: true}
 # the hub behind the SSO front door files approvals for the person it authenticated (issuer sso)
 approval_relays:
   - {user: hnx-hub, issuer: sso}
