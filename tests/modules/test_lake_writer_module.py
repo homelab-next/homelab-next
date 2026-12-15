@@ -34,6 +34,7 @@ MANIFEST = ld.load_yaml(MODULE / "module.yml")
 DEFAULTS = ld.load_yaml(ROLE / "defaults" / "main.yml")
 VARS = ld.load_yaml(ROLE / "vars" / "main.yml")
 TABLES = {
+    "agent_audit",
     "authentication",
     "compliance_finding",
     "detection_finding",

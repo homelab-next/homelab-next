@@ -1011,7 +1011,14 @@ def _process_schema():
     return lake_tables.schema_from_json(doc)
 
 
-MODULE_PINNED = sorted(p.name.split(".")[0] for p in LAKE_WRITER_SCHEMAS.glob("*.v1.json"))
+#: tables of the lake writer that the log pipeline does not produce: the agent-audit module's receiver stages
+#: them itself (tests/modules/test_agent_audit_script.py commits its rows through the writer)
+NOT_FROM_THE_PIPELINE = {"agent_audit"}
+MODULE_PINNED = sorted(
+    p.name.split(".")[0]
+    for p in LAKE_WRITER_SCHEMAS.glob("*.v1.json")
+    if p.name.split(".")[0] not in NOT_FROM_THE_PIPELINE
+)
 
 
 @pytest.mark.parametrize("table", MODULE_PINNED)

@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/lake-writer/agent_audit/1.0",
+  "title": "Agent audit event",
+  "description": "One tool call (or other audited action) of an AI agent, tagged with its MITRE ATT&CK tactic and technique: the agent audit table of the soc namespace, staged by the agent-audit module's receiver. Not an OCSF class (class uid 0: the platform's own, in these conventions).",
+  "x-lake": {
+    "table": "agent_audit",
+    "ocsf_class": "agent_audit",
+    "ocsf_class_uid": 0,
+    "ocsf_version": "1.3.0",
+    "key": [
+      "uid"
+    ],
+    "time_column": "time",
+    "partition": "day(time)"
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "uid",
+    "time"
+  ],
+  "properties": {
+    "uid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "The event's event_id, else the SHA-256 of its canonical JSON; the idempotency (content) key."
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "The event's timestamp_utc (the receive time when it has none), RFC 3339 with an explicit offset; stored as UTC."
+    },
+    "tlp": {
+      "type": "string",
+      "enum": [
+        "clear",
+        "green",
+        "amber",
+        "amber+strict",
+        "red"
+      ],
+      "description": "The row's TLP 2.0 label, set from the staged event's labels.hnx_tlp by the receiver's configuration; the lake refuses a row without one. Not an OCSF attribute."
+    },
+    "session_id": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "The agent session the call belongs to."
+    },
+    "correlation_id": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "The sender's id tying one request to its events."
+    },
+    "source_app": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "The sender's application (claude, hermes, tetragon, cursor, codex, mcp_proxy, opensre, agentmetry ...)."
+    },
+    "host_id": {
+      "type": "string",
+      "maxLength": 253,
+      "description": "The host the agent ran on, as the sender names it."
+    },
+    "actor_type": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "The kind of actor (for example agent, human, system)."
+    },
+    "actor_id": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "The actor's id as the sender names it."
+    },
+    "action_type": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "The kind of action (for example tool_call)."
+    },
+    "action_outcome": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "The outcome the sender recorded (for example success, error, blocked)."
+    },
+    "tool_name": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "The tool's short name."
+    },
+    "tool_qualified": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "The tool's qualified name (driver.method); the ATT&CK mapping reads its method."
+    },
+    "mcp_server": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "The MCP server the tool belongs to, when it is an MCP tool."
+    },
+    "model_id": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "The model the agent ran on."
+    },
+    "attack_tactic_id": {
+      "type": "string",
+      "maxLength": 16,
+      "description": "MITRE ATT&CK tactic id (for example TA0002)."
+    },
+    "attack_tactic": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "MITRE ATT&CK tactic name."
+    },
+    "attack_technique_id": {
+      "type": "string",
+      "maxLength": 16,
+      "description": "MITRE ATT&CK technique id (for example T1059.004)."
+    },
+    "attack_technique": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "MITRE ATT&CK technique name."
+    },
+    "policy_rule_id": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "The tool policy rule that matched, when one did."
+    },
+    "policy_action": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "The tool policy's action (for example allow, deny)."
+    },
+    "policy_blocked": {
+      "type": "boolean",
+      "description": "Whether the tool policy blocked the call."
+    },
+    "raw_data": {
+      "type": "string",
+      "maxLength": 262144,
+      "description": "The event as received (canonical JSON; the sender has already redacted it), cut at 256 KiB."
+    }
+  }
+}

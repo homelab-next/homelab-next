@@ -4,6 +4,7 @@ lake_writer_marker: "managed by homelab-next (modules/lake-writer)"
 # the one lake namespace this writer writes (the script refuses any other, and so does validate)
 lake_writer_namespace: soc
 lake_writer_known_tables:
+  - agent_audit
   - authentication
   - compliance_finding
   - detection_finding
