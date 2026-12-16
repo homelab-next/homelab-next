@@ -2828,6 +2828,50 @@ def test_clamav_scans_the_paths_that_exist_and_health_wants_fresh_signatures(fir
 
 
 def _first(tmp_path):
+    share = tmp_path / "share"
+    share.mkdir()
+    db = tmp_path / "clamdb"
+    db.mkdir()
+    # as clamscan does: append to the --log file, one line for each hit of this run
+    cli = fake(
+        tmp_path / "clamscan",
+        f"""import os, sys
+log = next(a for a in sys.argv if a.startswith("--log="))[6:]
+hit = os.path.exists({str(tmp_path / "hit")!r})
+open(log, "a").write("/srv/x: Sample FOUND\\n" if hit else "\\n")
+sys.exit(1 if hit else 0)
+""",
+    )
+    v = scanner_vars(tmp_path, "clamav", clamav_paths=[str(share)], clamav_cli=cli, clamav_database_dir=str(db),
+                     clamav_freshclam_config=str(tmp_path / "freshclam.conf"),
+                     clamav_known_files=[{"sha256": "ab" * 32, "size": 42, "reason": "a research sample"}])  # fmt: skip
+    return {"role": "clamav", "tasks_from": "config", "extra_vars": v, "setup": {"v": v, "db": db}}
+
+
+@first_run(_first)
+def test_clamav_report_holds_one_run_and_known_files_are_exact(first):
+    r, tmp_path = first
+    v, known = first.setup["v"], first.setup["db"] / "hnx-known-files.sfp"
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert known.read_text() == "ab" * 32 + ":42:known-file-1\n"
+    report = Path(v["clamav_state_dir"]) / "clamscan.log"
+    (tmp_path / "hit").write_text("")
+    run_scan(tmp_path)
+    run_scan(tmp_path)
+    assert report.read_text().count("FOUND") == 1  # two runs, one file
+    (tmp_path / "hit").unlink()
+    run_scan(tmp_path)
+    assert "FOUND" not in report.read_text()  # the file is gone, and so is the find
+    bad = run_role(
+        tmp_path, "clamav", "config",
+        {**v, "clamav_known_files": [{"sha256": "AB" * 32, "size": 42, "reason": "x"}]},
+    )  # fmt: skip
+    assert bad.returncode != 0 and "64 lower-case hexadecimal" in " ".join(bad.stdout.split())
+    cleared = run_role(tmp_path, "clamav", "config", {**v, "clamav_known_files": []})
+    assert cleared.returncode == 0 and not known.exists()
+
+
+def _first(tmp_path):
     conf = tmp_path / "freshclam.conf"
     conf.write_text("DatabaseMirror database.clamav.net\n")
     v = scanner_vars(tmp_path, "clamav", clamav_paths=["/srv"], clamav_freshclam_config=str(conf),
