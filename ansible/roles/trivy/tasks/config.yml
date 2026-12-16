@@ -34,6 +34,7 @@
         content: |
           # Managed by homelabnext (role trivy); local changes are overwritten.
           url={{ trivy_intake_url }}
+          host={{ trivy_intake_effective_host }}
           key={{ lookup('hnx_secret', trivy_intake_key_ref) }}
         dest: "{{ trivy_intake_config }}"
         mode: "0600"

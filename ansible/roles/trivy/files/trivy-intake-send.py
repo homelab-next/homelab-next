@@ -14,13 +14,14 @@
 """Send the Trivy scan to the vulnerability-intake receiver (role ``trivy``, ``trivy_intake_url``).
 
 Standard library only.  The configuration file is ``url=<https address of the receiver's ingest path>`` and
-``key=<the ingest key>`` (one per line, ``#`` comments), root-only.  No file: the sender is off and exits 0.
+``key=<the ingest key>`` and ``host=<the short host name>`` (one per line, ``#`` comments), root-only.  No file: the sender is off and exits 0.
 
 One POST is the host's whole scan, a snapshot ``{schema_version, host, scanned_at, findings[]}``: a finding
-absent from a later snapshot is read as fixed, so a partial scan is never sent.  Nothing is sent when the
-scan's ``last-run`` is missing or not ``0`` (the scan, an image scan or the SBOM failed) or ``rootfs.json``
-is missing or unreadable; the next night's scan is the retry.  A clean scan (no findings) is sent: it is the
-proof the host was scanned.
+absent from a later snapshot is read as fixed, but only for what the scan covered.  A partial scan is
+sent with ``not_scanned``: the images the scan wrote to ``images/failed``, ``rootfs`` when the root
+filesystem scan failed (its old report on disk is then not read, and ``scanned_at`` is the time of
+``last-run``), and any report that cannot be read.  Only a missing ``last-run`` (the scan did not
+finish) sends nothing.  A clean scan (no findings) is sent: it is the proof the host was scanned.
 """
 
 from __future__ import annotations
@@ -106,25 +107,51 @@ def load(path: Path) -> dict[str, Any]:
     return doc
 
 
-def snapshot(state: Path, host: str) -> dict[str, Any]:
-    """The whole scan as one snapshot, or :class:`Skip` when the scan was not whole."""
+def failed_names(state: Path) -> list[str]:
+    """What the scan wrote to ``images/failed``: the images it could not scan, and ``rootfs``."""
     try:
-        status = (state / "last-run").read_text(encoding="utf-8").strip()
+        lines = (state / "images" / "failed").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [x.strip() for x in lines if x.strip()]
+
+
+def snapshot(state: Path, host: str) -> dict[str, Any]:
+    """What the scan covered, as one snapshot, with ``not_scanned`` naming what it did not (an image
+    that failed, a report that cannot be read, ``rootfs``).  Only a scan that left no ``last-run`` is
+    :class:`Skip`: it did not finish, there is nothing to say."""
+    last_run = state / "last-run"
+    try:
+        last_run.read_text(encoding="utf-8")
+        finished = last_run.stat().st_mtime
     except OSError:
         raise Skip("no last-run record: the scan did not finish") from None
-    if status != "0":
-        raise Skip(f"the scan reported status {status}: a partial scan is not sent")
+    not_scanned = failed_names(state)
+    findings: list[dict[str, Any]] = []
     rootfs = state / "rootfs.json"
-    findings = findings_of(load(rootfs), "")
+    scanned = (
+        finished  # when rootfs failed, its report on disk is an older run's: not read, not dated
+    )
+    if "rootfs" not in not_scanned:
+        try:
+            findings = findings_of(load(rootfs), "")
+            scanned = rootfs.stat().st_mtime
+        except (Skip, OSError):
+            not_scanned.append("rootfs")
     for path in sorted((state / "images").glob("*.json")):
-        report = load(path)
+        try:
+            report = load(path)
+        except Skip:
+            not_scanned.append(path.stem)
+            continue
         findings += findings_of(report, str(report.get("ArtifactName") or path.stem))
-    scanned = datetime.fromtimestamp(rootfs.stat().st_mtime, UTC).replace(microsecond=0)
+    stamp = datetime.fromtimestamp(scanned, UTC).replace(microsecond=0)
     return {
         "schema_version": SCHEMA_VERSION,
         "host": host,
-        "scanned_at": scanned.isoformat().replace("+00:00", "Z"),
+        "scanned_at": stamp.isoformat().replace("+00:00", "Z"),
         "findings": findings,
+        "not_scanned": list(dict.fromkeys(not_scanned)),
     }
 
 
@@ -178,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         conf = read_config(args.config)
         if not conf.get("url") or not conf.get("key"):
             raise Skip("the configuration file needs url= and key=")
-        host = args.host or conf.get("host") or socket.getfqdn()
+        host = args.host or conf.get("host") or socket.gethostname().split(".")[0]
         doc = snapshot(args.state, host)
         answer = post(conf["url"], conf["key"], doc, args.timeout)
         print(f"trivy-intake-send: sent {len(doc['findings'])} findings of {host}: {answer}")

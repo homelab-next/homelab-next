@@ -12,6 +12,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -87,6 +88,9 @@ def test_set_it_installs_the_sender_a_root_only_file_and_the_unit_line_without_t
     conf = tmp_path / "etc" / "trivy-intake.conf"
     assert oct(conf.stat().st_mode & 0o777) == "0o600"
     assert f"url={URL}\n" in conf.read_text() and f"key={KEY}\n" in conf.read_text()
+    assert (
+        "host=localhost\n" in conf.read_text()
+    )  # no host facts in the test: the inventory's short name
     script = tmp_path / "bin" / "intake-send"
     assert oct(script.stat().st_mode & 0o777) == "0o750"
     assert script.read_text() == SENDER.read_text()
@@ -312,24 +316,101 @@ def test_an_unreachable_receiver_a_bad_address_and_a_garbled_config_never_fail_t
     assert send.main(["--no-such-flag"]) == 0
 
 
-@pytest.mark.parametrize(
-    "case", ["no-last-run", "failed-run", "no-rootfs", "damaged-rootfs", "damaged-image"]
-)
-def test_a_scan_that_was_not_whole_is_never_sent(tmp_path, capture, capsys, case):
+def test_no_last_run_means_the_scan_did_not_finish_and_nothing_is_sent(tmp_path, capture, capsys):
+    _srv, h = capture
+    write_scan(tmp_path / "state", rootfs=[vuln("CVE-2099-0001", "p", "1")], last_run=None)
+    assert run_sender(tmp_path, config(tmp_path, url_of(_srv))) == 0
+    assert h.seen == [] and "nothing sent" in capsys.readouterr().err
+
+
+def sent(h) -> dict:
+    return json.loads(gzip.decompress(h.seen[-1][2]))
+
+
+def test_one_failed_image_still_sends_the_rest_and_names_the_image(tmp_path, capture):
     srv, h = capture
     state = tmp_path / "state"
     write_scan(
         state,
-        rootfs=None if case == "no-rootfs" else [vuln("CVE-2099-0001", "p", "1")],
-        images={"registry.example.com/x:1": []},
-        last_run=None if case == "no-last-run" else ("1" if case == "failed-run" else "0"),
+        rootfs=[vuln("CVE-2099-0001", "p", "1")],
+        images={"registry.example.com/ok:1": [vuln("CVE-2099-0002", "q", "2")]},
+        last_run="1",  # the scan reported a failure: one image
     )
-    if case == "damaged-rootfs":
-        (state / "rootfs.json").write_text("{not json")
-    if case == "damaged-image":
-        (state / "images" / "image-0.json").write_text("{not json")
+    (state / "images" / "failed").write_text("registry.example.com/big:9\n")
     assert run_sender(tmp_path, config(tmp_path, url_of(srv))) == 0
-    assert h.seen == [] and "nothing sent" in capsys.readouterr().err
+    doc = sent(h)
+    assert sorted(f["cve"] for f in doc["findings"]) == ["CVE-2099-0001", "CVE-2099-0002"]
+    assert doc["not_scanned"] == ["registry.example.com/big:9"]
+
+
+def test_a_failed_rootfs_scan_with_an_old_report_is_not_sent_as_todays(tmp_path, capture):
+    srv, h = capture
+    state = tmp_path / "state"
+    write_scan(
+        state,
+        rootfs=[vuln("CVE-2099-0001", "old", "1")],
+        images={"registry.example.com/ok:1": [vuln("CVE-2099-0002", "q", "2")]},
+        last_run="1",
+    )
+    (state / "images" / "failed").write_text("rootfs\n")
+    old = datetime(2026, 11, 1, 3, 0, tzinfo=UTC).timestamp()
+    new = datetime(2026, 12, 1, 3, 20, tzinfo=UTC).timestamp()
+    os.utime(state / "rootfs.json", (old, old))  # last night's, or older
+    os.utime(state / "last-run", (new, new))
+    assert run_sender(tmp_path, config(tmp_path, url_of(srv))) == 0
+    doc = sent(h)
+    assert [f["cve"] for f in doc["findings"]] == [
+        "CVE-2099-0002"
+    ]  # the old rootfs findings are out
+    assert doc["not_scanned"] == ["rootfs"]
+    assert doc["scanned_at"] == "2026-12-01T03:20:00Z"  # last-run's time, not the old report's
+
+
+def test_nothing_scanned_at_all_is_still_sent_with_the_list(tmp_path, capture):
+    srv, h = capture
+    state = tmp_path / "state"
+    write_scan(state, rootfs=None, last_run="1")
+    (state / "images" / "failed").write_text("rootfs\nregistry.example.com/big:9\nrootfs\n")
+    assert run_sender(tmp_path, config(tmp_path, url_of(srv))) == 0
+    doc = sent(h)
+    assert doc["findings"] == [] and doc["not_scanned"] == ["rootfs", "registry.example.com/big:9"]
+
+
+def test_a_nonzero_last_run_with_no_failed_file_sends_and_lists_nothing(tmp_path, capture):
+    srv, h = capture
+    write_scan(tmp_path / "state", rootfs=[vuln("CVE-2099-0001", "p", "1")], last_run="1")
+    assert run_sender(tmp_path, config(tmp_path, url_of(srv))) == 0  # e.g. only the SBOM failed
+    assert sent(h)["not_scanned"] == [] and len(sent(h)["findings"]) == 1
+
+
+@pytest.mark.parametrize("which", ["rootfs", "image"])
+def test_an_unreadable_report_is_listed_not_scanned_and_the_rest_is_sent(tmp_path, capture, which):
+    srv, h = capture
+    state = tmp_path / "state"
+    write_scan(
+        state,
+        rootfs=[vuln("CVE-2099-0001", "p", "1")],
+        images={"registry.example.com/x:1": [vuln("CVE-2099-0002", "q", "2")]},
+    )
+    path = state / ("rootfs.json" if which == "rootfs" else "images/image-0.json")
+    path.write_text("{not json")
+    assert run_sender(tmp_path, config(tmp_path, url_of(srv))) == 0
+    doc = sent(h)
+    assert doc["not_scanned"] == ["rootfs" if which == "rootfs" else "image-0"]
+    assert len(doc["findings"]) == 1
+
+
+def test_the_host_is_the_configured_one_else_the_short_name(tmp_path, capture, monkeypatch):
+    srv, h = capture
+    write_scan(tmp_path / "state", rootfs=[])
+    conf = tmp_path / "c.conf"
+    conf.write_text(f"url={url_of(srv)}\nkey={KEY}\nhost=short-01\n")
+    assert send.main(["--config", str(conf), "--state", str(tmp_path / "state")]) == 0
+    assert sent(h)["host"] == "short-01"
+    conf.write_text(f"url={url_of(srv)}\nkey={KEY}\n")
+    monkeypatch.setattr(send.socket, "gethostname", lambda: "short-02.example.com")
+    assert send.main(["--config", str(conf), "--state", str(tmp_path / "state")]) == 0
+    assert sent(h)["host"] == "short-02"
 
 
 def test_the_sender_uses_the_standard_library_only_and_reads_no_proxy():
@@ -342,3 +423,56 @@ def test_the_sender_uses_the_standard_library_only_and_reads_no_proxy():
     assert roots <= set(sys.stdlib_module_names), roots - set(sys.stdlib_module_names)
     assert "ProxyHandler({})" in SENDER.read_text()
     assert os.access(SENDER, os.R_OK)
+
+
+def test_the_host_in_the_configuration_is_the_variable(tmp_path):
+    v = role_vars(tmp_path, **ON, trivy_intake_host="short-01")
+    assert run_role(tmp_path, "trivy", "config", v, env=SECRET).returncode == 0
+    assert "host=short-01\n" in (tmp_path / "etc" / "trivy-intake.conf").read_text()
+    bad = run_role(tmp_path, "trivy", "config", {**v, "trivy_intake_host": "a b"}, env=SECRET)
+    assert bad.returncode != 0
+
+
+def test_every_trivy_call_carries_the_timeout_and_the_unit_has_no_start_limit(tmp_path):
+    v = role_vars(tmp_path, trivy_timeout="1h30m", trivy_scan_containers=True)
+    assert run_role(tmp_path, "trivy", "config", v, env=SECRET).returncode == 0
+    script = (tmp_path / "bin" / "scan").read_text()
+    calls = [x for x in script.splitlines() if re.match(r"\s*trivy (rootfs|image) ", x)]
+    assert "--timeout 1h30m" in script.split("OPTS=")[1].splitlines()[0]
+    assert len(calls) == 3 and all("$OPTS" in x for x in calls)  # scan, SBOM, image
+    assert "TimeoutStartSec=infinity" in (tmp_path / "units" / "hnx-trivy.service").read_text()
+    (tmp_path / "d").mkdir()
+    default = role_vars(tmp_path / "d")
+    assert run_role(tmp_path / "d", "trivy", "config", default, env=SECRET).returncode == 0
+    assert "--timeout 30m" in (tmp_path / "d" / "bin" / "scan").read_text()
+
+
+@pytest.mark.parametrize("value", ["", "30", "30 m", "1d", "30m; rm -rf /", "-5m"])
+def test_a_timeout_that_is_not_a_go_duration_is_refused(tmp_path, value):
+    r = run_role(tmp_path, "trivy", "config", role_vars(tmp_path, trivy_timeout=value), env=SECRET)
+    assert r.returncode != 0 and "trivy:" in r.stdout + r.stderr
+
+
+def test_a_failed_rootfs_scan_is_written_to_the_failed_list_but_a_failed_sbom_is_not(tmp_path):
+    import subprocess
+
+    fake_cli = tmp_path / "trivy-cli"
+    fake_cli.write_text(
+        '#!/bin/sh\ncase "$*" in *cyclonedx*) exit 4;; *--scanners*) [ -e "$FAIL_ROOTFS" ] && exit 5;; esac\n'
+        'out=""; while [ $# -gt 0 ]; do [ "$1" = --output ] && out="$2"; shift; done\n'
+        '[ -n "$out" ] && echo \'{}\' > "$out"; exit 0\n'
+    )
+    fake_cli.chmod(0o755)
+    v = role_vars(tmp_path, trivy_cli=str(fake_cli), trivy_skip_db_update=True)
+    assert run_role(tmp_path, "trivy", "config", v, env=SECRET).returncode == 0
+    state = tmp_path / "state"
+    fail = tmp_path / "fail-rootfs"
+    env = {**os.environ, "FAIL_ROOTFS": str(fail)}
+    subprocess.run(["sh", str(tmp_path / "bin" / "scan")], check=True, capture_output=True, env=env)
+    assert (state / "last-run").read_text().strip() == "4"  # the SBOM failed: not a partial scan
+    assert not (state / "images" / "failed").exists()
+    (state / "rootfs.json").write_text('{"old": true}')
+    fail.write_text("")
+    subprocess.run(["sh", str(tmp_path / "bin" / "scan")], check=True, capture_output=True, env=env)
+    assert (state / "images" / "failed").read_text().splitlines() == ["rootfs"]
+    assert (state / "rootfs.json").read_text() == '{"old": true}'  # still the old report on disk

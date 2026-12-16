@@ -13,6 +13,9 @@ ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ trivy_l
 # of a 4 GB guest and put a web app in a restart loop (2026-11-28). Disk, not memory.
 Environment=TMPDIR=/var/tmp
 ExecStart=/usr/local/libexec/homelabnext/trivy-scan
+# a oneshot service has no start timeout by default; said here so it stays that way: every trivy call is bounded by
+# its own --timeout (trivy_timeout), and the sender by its HTTP timeout, so a long image scan is never cut by the unit
+TimeoutStartSec=infinity
 Nice=10
 IOSchedulingClass=idle
 {% if trivy_intake_url != '' %}
