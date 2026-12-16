@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "MISP"
+link: https://www.misp-project.org
+status: cleared
+licence: "CC-BY-4.0"
+terms: "https://github.com/MISP/MISP/blob/2.5/INSTALL/logos/README.md (saved as misp/README.md)"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: CC BY 4.0 attribution: credit the MISP Project, link the licence, say if changed. CC BY does not license trademark rights, so use only to identify MISP, unmodified, without implying endorsement."
+credit: "MISP logo by the MISP Project, licensed CC BY 4.0."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/MISP/MISP/2.5/INSTALL/logos/misp-logo.svg
+    sha256: 0a6fa909c80a333a69abc9328736fa49b7f39ec0f424ef1f12f1004b0b16d62f
+  - file: icon.png
+    source: https://raw.githubusercontent.com/MISP/MISP/2.5/INSTALL/logos/misp-square.png
+    sha256: ccf6f5da55c3224c4dd575629942faa24c59da126d73cfb64e3ea4e59952fdf8

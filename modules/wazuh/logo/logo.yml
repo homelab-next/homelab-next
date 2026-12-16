@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Wazuh"
+link: https://wazuh.com
+status: cleared
+licence: "trademark policy (see terms)"
+terms: "https://wazuh.com/docs/legal-resources/Trademark_and_Brand_Policy_May_2024.pdf (linked from https://wazuh.com/legal-resources/trademark-policy/)"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: Use only to identify Wazuh; unmodified official artwork; no implied sponsorship/affiliation; no confusion; follow Wazuh Usage Guidelines (wazuh.com/legal-resources/trademark-overall-guidelines and trademark-area-and-limits: clear space/minimum size)."
+credit: "Wazuh and the Wazuh logo are trademarks of Wazuh, Inc."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.png
+    source: https://raw.githubusercontent.com/wazuh/wazuh-documentation/main/source/_themes/wazuh_doc_theme_v3/static/images/wazuh-logo.png
+    sha256: 24bc67c97b9c760e14c3edc0f7ca7df953725ddd5e39fdf72e77835386b46776

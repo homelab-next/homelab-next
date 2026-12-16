@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `dfir-iris`: the case-management provider
 
+<a href="https://docs.dfir-iris.org"><img src="logo/logo.png" alt="DFIR-IRIS logo" height="48"></a>
+
+<sub>DFIR-IRIS and its logo belong to the DFIR-IRIS project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module (id `dfir-iris`, the product's, as `keycloak` and `ntfy` are: `case-management` is
 the slot and the instance) ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that
 fills the `case-management` slot with [DFIR-IRIS](https://docs.dfir-iris.org), the incident case

@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `caddy`: the edge provider
 
+<sub>Caddy and its logo are trademarks of Stack Holdings GmbH.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `edge` slot, the front door of **one deployment**, with stock [Caddy](https://caddyserver.com)
 and a forward-auth proxy ([oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/)) in front

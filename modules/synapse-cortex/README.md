@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `synapse-cortex`: the graph store
 
+<a href="https://github.com/vertexproject/synapse"><img src="logo/logo.svg" alt="Synapse (The Vertex Project) logo" height="48"></a>
+
+<sub>Synapse and The Vertex Project logo belong to The Vertex Project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft) that fills the `graph-store`
 slot with **Synapse Cortex**, the hypergraph server (a Vertex Synapse service) the CTI graph lives
 in. The CTI pipeline's graph sync writes indicators, actors and their relationships into it and its

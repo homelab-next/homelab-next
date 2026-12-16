@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Seerr"
+link: https://github.com/seerr-team/seerr
+status: credited
+licence: "none stated for the logo (code licence: Sonarr, Radarr, Lidarr, Prowlarr: GPL-3.0)"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Seerr and its logo belong to the Seerr team; Sonarr, Radarr, Lidarr and Prowlarr to their projects."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/seerr-team/seerr/develop/public/logo_full.svg
+    sha256: 4818e9ece809ec5be71ecc7df0834d8cdced585d6b9cbceeb19d1776865585d4
+  - file: icon.png
+    source: https://raw.githubusercontent.com/seerr-team/seerr/develop/public/android-chrome-512x512.png
+    sha256: ececf1ed2929003907b9a09fc88bedd8422a4bfaee5c212e0e25786bee204f25

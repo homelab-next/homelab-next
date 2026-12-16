@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "llama.cpp"
+link: https://github.com/ggml-org/llama.cpp
+status: cleared
+licence: "CC-BY-NC-4.0 with the llama-brand identification grant"
+terms: "https://github.com/ggml-org/llama-brand/blob/master/BRAND-USAGE.md"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: Name github.com/ggml-org/llama-brand as the source in a README/credits file; only rescale/recolour-to-mono/format-convert; no other alteration or combining with other marks; no merchandise; no implied sponsorship/endorsement/affiliation."
+credit: "llama.cpp logo from github.com/ggml-org/llama-brand, owned by ggml-org."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo-light.svg
+    source: https://raw.githubusercontent.com/ggml-org/llama-brand/master/logo/svg/lockup/llama-cpp/logo-llama-cpp-light.svg
+    sha256: 2f4ac06d3334d04a3c3f1c7bc4884eac1c89198126dc866cb02ab14554c17790
+  - file: logo-dark.svg
+    source: https://raw.githubusercontent.com/ggml-org/llama-brand/master/logo/svg/lockup/llama-cpp/logo-llama-cpp-dark.svg
+    sha256: b38669380c6015e3d44052852f09cc9a36de500f1c5d531457e827480e87d3f2
+  - file: icon-light.svg
+    source: https://raw.githubusercontent.com/ggml-org/llama-brand/master/logo/svg/icon/icon-light.svg
+    sha256: ce48c0f8e98aa4099b6f04a65b76bc32bc00c8fa39d58f15da9b73905f1918f1
+  - file: icon-dark.svg
+    source: https://raw.githubusercontent.com/ggml-org/llama-brand/master/logo/svg/icon/icon-dark.svg
+    sha256: 78bbb16ce08f25baf0bc2c8f0c765e85d933f537ba92625b844528cb02aa249b

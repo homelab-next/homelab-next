@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Prometheus"
+link: https://prometheus.io
+status: cleared
+licence: "trademark policy (see terms)"
+terms: "https://www.linuxfoundation.org/legal/trademark-usage"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: Use the official file unmodified (no recolouring, no overlays, keep proportions); link the logo to the project's home page; do not state or imply LF/CNCF/project endorsement; add a trademark notice/acknowledgement (e.g. '<Name> is a trademark of The Linux Foundation') at first or most prominent use; not on marketing materials promoting your own products without LF written permission."
+credit: "Prometheus is a trademark of The Linux Foundation."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/cncf/artwork/main/projects/prometheus/horizontal/color/prometheus-horizontal-color.svg
+    sha256: a0ff76d664ebeef1e1a0e18f7ffd60747470ad6a201dd39ab1a830c818979736
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/cncf/artwork/main/projects/prometheus/icon/color/prometheus-icon-color.svg
+    sha256: a96d48cc7f1c91de940dacbf30581850fd2c0ed4afaf1b0b94fb86eb1d0aef6e

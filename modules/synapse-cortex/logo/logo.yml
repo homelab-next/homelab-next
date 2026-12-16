@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Synapse (The Vertex Project)"
+link: https://github.com/vertexproject/synapse
+status: credited
+licence: "none stated for the logo (code licence: Apache-2.0)"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Synapse and The Vertex Project logo belong to The Vertex Project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/vertexproject/synapse/master/docs/_static/logo.svg
+    sha256: 67e340d66b4251311fe2cae726eb828500dd5445577b32e04b21da10c8e1db14
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/vertexproject/synapse/master/docs/_static/favicon.svg
+    sha256: 4ede5b6d0e06b9326606efc30f1ca4e1fffed04fb9033c933fdba0eb22beea54

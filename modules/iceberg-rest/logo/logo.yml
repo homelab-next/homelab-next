@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Apache Iceberg"
+link: https://iceberg.apache.org
+status: cleared
+licence: "Apache-2.0"
+terms: "https://www.apache.org/foundation/marks/ ; https://www.apache.org/foundation/marks/faq/"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: Use the unmodified official file; do not combine it with other images or recolour it; make each logo a hyperlink to the project's apache.org homepage; name it \"Apache <Project>\" in text; add a trademark attribution line (e.g. \"Apache, Apache <Project> and the <Project> logo are trademarks of The Apache Software Foundation\"); no implied endorsement or affiliation; keep the Apache License (the logo files' copyright licence) with the copies."
+credit: "Apache, Apache Iceberg and the Apache Iceberg logo are trademarks of The Apache Software Foundation."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://www.apache.org/logos/originals/iceberg.svg
+    sha256: 752dc874fb32746404f4de441958993459e8fcbe4f1805517f7d62d30db20759

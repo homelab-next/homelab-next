@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `caldera`: adversary-emulation control validation on an isolated guest
 
+<sub>Apache Caldera (incubating) and its logo belong to The Apache Software Foundation. Shown only to identify the project. No endorsement implied.</sub>
+
 A feature module ([module manifest](../../docs/modules.md)) that runs the
 [Caldera](https://github.com/apache/caldera) adversary-emulation server (the Apache project MITRE
 donated it to) as **one compose_app container**, built on the guest from a pinned source tag,

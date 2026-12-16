@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `stratus`: self-validation of the lab's own cloud detections
 
+<sub>The Stratus Red Team name belongs to Datadog, Inc.</sub>
+
 A feature module ([module manifest](../../docs/modules.md)) that packages the
 [Stratus Red Team](https://github.com/DataDog/stratus-red-team) CLI (Apache-2.0, by Datadog) so the
 lab can validate its **own** cloud detections against its **own** cloud account: the operator runs a

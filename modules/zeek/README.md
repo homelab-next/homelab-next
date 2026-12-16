@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # zeek: the network monitor
 
+<sub>The Zeek name belongs to the Zeek Project.</sub>
+
 Fills the `network-sensor` slot (provisional, [ADR-0049](../../docs/adr/0049-the-soc-data-plane-and-the-lab-checks-move-as-modules.md)
 decision 4) with Zeek, next to the [`suricata`](../suricata/README.md) provider: the IDS says *what
 matched*, this says *what happened* (connections, DNS, TLS, HTTP, SSH, files, certificates). A site

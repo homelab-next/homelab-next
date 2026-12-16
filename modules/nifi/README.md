@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `nifi`: the dataflow provider
 
+<sub>Apache, Apache NiFi and the Apache NiFi logo are trademarks of The Apache Software Foundation.</sub>
+
 A provider module ([module manifest](../../docs/modules.md)) that fills the `dataflow` slot with
 [Apache NiFi](https://nifi.apache.org) 2.x, a single node (no cluster, no ZooKeeper). It is the lab's
 batch, feed, file and API ETL into the lake, with provenance, a dead-letter path and completion

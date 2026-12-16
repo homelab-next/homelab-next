@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `technitium`: the dns provider
 
+<sub>The Technitium name belongs to Technitium.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft) that fills the `dns` slot with
 [Technitium DNS Server](https://technitium.com/dns/), a recursive resolver and authoritative
 primary. It is a **service, not a machine**: the guest it runs on is the site's guest file, and the

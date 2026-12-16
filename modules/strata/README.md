@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `strata`: the inference provider on the Strata engine
 
+<a href="https://github.com/Niko1221/Strata"><img src="logo/logo.svg" alt="Strata logo" height="48"></a>
+
+<sub>Strata and its logo belong to the Strata project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft) that fills the `inference` slot
 with [Strata](https://github.com/Niko1221/Strata) (MIT, C++/CUDA with a Python server), which serves
 **one mixture-of-experts GGUF model** (a split series and, optionally, a refusal-direction file) **on

@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `trino`: the lake-query provider
 
+<sub>The Trino name belongs to the Trino Software Foundation.</sub>
+
 A provider module ([module manifest](../../docs/modules.md)) that fills the `lake-query` slot with
 [Trino](https://trino.io), a single-node SQL engine (coordinator and worker in one JVM) with one
 Iceberg catalog named `iceberg`. It is the third of the three modules that carry the lake (`garage`,

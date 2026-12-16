@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The automation provider (StackStorm 3.9)
 
+<a href="https://stackstorm.com"><img src="logo/logo.svg" alt="StackStorm logo" height="48"></a>
+
+<sub>StackStorm is a registered trademark of LF Projects, LLC. Shown only to identify the project. No endorsement implied.</sub>
+
 Fills the provisional `automation` slot: **when a workflow pack runs**. An event from the bus or a
 timer is matched by a rule, which starts one run of a pinned [workflow pack](../../docs/workflows.md).
 Everything a run changes goes through the [broker](../../docs/broker.md); StackStorm holds no

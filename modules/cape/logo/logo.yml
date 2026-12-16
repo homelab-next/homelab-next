@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "CAPEv2"
+link: https://github.com/kevoreilly/CAPEv2
+status: credited
+licence: "none stated for the logo (code licence: GPL-3.0 (LICENSE: Cuckoo Sandbox copyrighted by the Cuckoo Foundation))"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "CAPE and its logo belong to the CAPEv2 project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.png
+    source: https://raw.githubusercontent.com/kevoreilly/CAPEv2/master/docs/book/src/_images/logo/cape.png
+    sha256: 3ddda0bcf37640b1f95a8695e699c4e587ef74320c5d611f01fc25e1a7b7c25b
+  - file: icon.png
+    source: https://raw.githubusercontent.com/kevoreilly/CAPEv2/master/web/static/img/cape.png
+    sha256: 26f0958980045518bccc8d2a976120894a81d3a39372f1be37351f6fe558eb0f

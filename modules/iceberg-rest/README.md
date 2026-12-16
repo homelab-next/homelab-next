@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `iceberg-rest`: the lake-catalog provider
 
+<a href="https://iceberg.apache.org"><img src="logo/logo.svg" alt="Apache Iceberg logo" height="48"></a>
+
+<sub>Apache, Apache Iceberg and the Apache Iceberg logo are trademarks of The Apache Software Foundation. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md)) that fills the `lake-catalog` slot with
 the [Apache Iceberg](https://iceberg.apache.org) REST catalog server, over one SQLite file. It is the
 second of the three modules that carry the lake (`garage`, `iceberg-rest`, `trino`). Nothing in this

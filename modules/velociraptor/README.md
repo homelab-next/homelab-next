@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `velociraptor`: the endpoint-forensics provider
 
+<a href="https://docs.velociraptor.app"><img src="logo/logo.svg" alt="Velociraptor logo" height="48"></a>
+
+<sub>Velociraptor and its logo belong to Rapid7 and the Velociraptor project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft; the SOC bundle of
 [ADR-0049](../../docs/adr/0049-the-soc-data-plane-and-the-lab-checks-move-as-modules.md), decision 4
 and plan step 12) that fills the new, provisional `endpoint-forensics` slot with

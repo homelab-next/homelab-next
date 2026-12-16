@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `llamacpp`: the inference provider on llama-server
 
+<a href="https://github.com/ggml-org/llama.cpp"><picture><source media="(prefers-color-scheme: dark)" srcset="logo/logo-dark.svg"><img src="logo/logo-light.svg" alt="llama.cpp logo" height="48"></picture></a>
+
+<sub>llama.cpp logo from github.com/ggml-org/llama-brand, owned by ggml-org. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `inference` slot with [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, which
 serves **one GGUF model** (a single file or a split series) **on one GPU**, or on several NVIDIA

@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `intelowl`: the enrichment provider
 
+<a href="https://github.com/intelowlproject/IntelOwl"><img src="logo/logo.png" alt="IntelOwl logo" height="48"></a>
+
+<sub>IntelOwl and its logo belong to the IntelOwl project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module (id `intelowl`, the product's, as `keycloak` and `ntfy` are: `enrichment` is the slot
 and the instance) that fills the `enrichment` slot with [IntelOwl](https://github.com/intelowlproject/IntelOwl),
 an observable-enrichment aggregator: one API in front of many analyzers (DNS, reputation lists,

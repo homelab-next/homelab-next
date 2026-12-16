@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Jellyfin"
+link: https://jellyfin.org
+status: cleared
+licence: "CC-BY-SA-4.0"
+terms: "https://jellyfin.org/docs/general/contributing/branding"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: CC BY-SA 4.0: credit 'Jellyfin contributors' with licence link, keep the header, ShareAlike applies to any modified version (so do not modify); do not use as your own logo or imply affiliation; the branding guide also bars use to promote piracy."
+credit: "Jellyfin logo by Jellyfin contributors, licensed CC BY-SA 4.0."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/branding/SVG/banner-logo-solid.svg
+    sha256: 17c0f24d4c21e7f2a77ce0ff0b46e7c410a3f4cd904c3c76cd27955865f894a0
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/branding/SVG/icon-transparent.svg
+    sha256: 817c25b47442b192250448fe48cd5f265fe9183bc75aa12030bbe335495255d1

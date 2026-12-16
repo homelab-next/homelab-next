@@ -81,6 +81,7 @@ precheck-run: agent-lint prompts-lint injection-check workflows scripts-check de
 precheck-run: ids-check conform-check spdx leak-scan changelog-check gateway-check bindings-check
 precheck-run: mcp-check contracts private-overlay-check licence-check helpers-lint dup-check tls-lint
 precheck-run: caddy-lint workstation-lint keyring-check run-output-lint invariants hygiene ratchets
+precheck-run: logos-check
 precheck-run: static-tests
 
 # once per clone or worktree: `make precheck` as the git pre-push hook (git push --no-verify skips it)
@@ -93,6 +94,13 @@ prepush-hook:
 check: hygiene
 hygiene:
 	$(PY) tools/hygiene.py
+
+# third-party product logos (modules/*/logo/): listed with source and sha256, unmodified, credited,
+# named in TRADEMARKS.md, and every README that shows one shows its credit
+.PHONY: logos-check
+check: logos-check
+logos-check:
+	$(PY) tools/check_logos.py
 
 # The ratchets that hold a change to its base (BASE=<rev>; tools/precheck.sh sets it from CI's
 # event or the merge base with origin/main): the product-name and copy-paste baselines and the
@@ -512,10 +520,10 @@ spdx:
 # to also check run-time terms that must never be published (the file itself is never committed;
 # see CONTRIBUTING.md "The leak scan").
 leak-scan:
-	$(PY) tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
+	$(PY) tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf --allow-skip 'modules/*/logo/*.png' .
 
 secret-scan:
-	$(PY) tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
+	$(PY) tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf --allow-skip 'modules/*/logo/*.png' .
 
 # the reverse guard of the public/private split (ADR-0021): nothing of a private overlay (its
 # marker, its layout paths, a .sops.yaml, SOPS ciphertext, a decryption key) is committed here.

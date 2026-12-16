@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Apache Caldera (incubating)"
+link: https://caldera.apache.org
+status: credited
+licence: "none stated for the logo (code licence: Apache-2.0)"
+terms: "https://www.apache.org/foundation/marks/ ; https://www.apache.org/foundation/marks/faq/"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Apache Caldera (incubating) and its logo belong to The Apache Software Foundation."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo-white.png
+    source: https://raw.githubusercontent.com/apache/caldera-website/main/img/caldera-logo.png
+    sha256: ae81c5fa9b342edf5b6cf2e17b583e2e243facea91115be59947ecb3dfdd2e0f
+note: "White artwork only: show it on a dark background. In the GitHub README table, which may render on white, use the name instead."

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Hermes Agent"
+link: https://github.com/NousResearch/hermes-agent
+status: credited
+licence: "none stated for the logo (code licence: MIT (Copyright (c) 2025 Nous Research))"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Hermes Agent and its logo belong to Nous Research."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/NousResearch/hermes-agent/main/assets/icon-master.svg
+    sha256: 6c4968c1a46f104559684826ed8061fad6052711ff0af9c6b36a6ce674536684

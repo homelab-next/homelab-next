@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Lakekeeper"
+link: https://docs.lakekeeper.io
+status: credited
+licence: "none stated for the logo (code licence: Apache-2.0)"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Lakekeeper and its logo belong to the Lakekeeper project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/lakekeeper/lakekeeper/main/site/docs/assets/logos/LAKEKEEPER_IMAGE_TEXT_SIDE.svg
+    sha256: 57e28658e9541a496dcf54107dc5b50d01e5a4ebafb992b3d9da75307ee74840
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/lakekeeper/lakekeeper/main/site/docs/assets/logos/LAKEKEEPER_IMAGE.svg
+    sha256: 29a92ab33135ff52a817e38ee61340a36c3c45c36d772075ca8beafc1ef4b388

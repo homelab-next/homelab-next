@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logos are the owners' originals, byte for byte (some terms forbid any change):
+# git never converts their line endings or applies a filter to them.
+modules/*/logo/* -text

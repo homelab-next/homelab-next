@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Prowler"
+link: https://github.com/prowler-cloud/prowler
+status: credited
+licence: "none stated for the logo (code licence: Apache-2.0)"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Prowler and its logo belong to Prowler."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.png
+    source: https://raw.githubusercontent.com/prowler-cloud/prowler/master/docs/img/prowler-logo-black.png
+    sha256: cf0b73a769d967491d5ba75cb56d3ab34e7e637ecf919201494760c50b5568b6

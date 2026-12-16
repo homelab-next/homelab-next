@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "IntelOwl"
+link: https://github.com/intelowlproject/IntelOwl
+status: credited
+licence: "none stated for the logo (code licence: AGPL-3.0)"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "IntelOwl and its logo belong to the IntelOwl project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.png
+    source: https://raw.githubusercontent.com/intelowlproject/IntelOwl/master/static/intel_owl_positive.png
+    sha256: df7a1cedb6cca77c2223d27993fd7ae07fd198818b6cca33c66f7d5e807c29ab

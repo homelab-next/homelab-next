@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `prometheus`: the metrics provider
 
+<a href="https://prometheus.io"><img src="logo/logo.svg" alt="Prometheus logo" height="48"></a>
+
+<sub>Prometheus is a trademark of The Linux Foundation. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `metrics` slot with [Prometheus](https://prometheus.io), a pull-based time-series store with
 alert rules. It is a **service, not a machine**: the guest it runs on is the site's guest file, and

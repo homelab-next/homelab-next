@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Coqui TTS"
+link: https://github.com/idiap/coqui-ai-TTS
+status: credited
+licence: "none stated for the logo (code licence: MPL-2.0 (explicitly excludes logos))"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Coqui TTS and its logo belong to the coqui-ai-TTS project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.png
+    source: https://raw.githubusercontent.com/idiap/coqui-ai-TTS/main/images/coqui-log-green-TTS.png
+    sha256: 19396284c1cf4bd73441283f79fd100b192a08da930b76d615a72003893e3b59
+  - file: icon.png
+    source: https://raw.githubusercontent.com/idiap/coqui-ai-TTS/dev/docs/source/_static/logo.png
+    sha256: 53b555d9d57f6555125edb66ecfb44a2d881673b69a0e5c2de3910239670ca68

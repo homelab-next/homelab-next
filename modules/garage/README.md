@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `garage`: the object-store provider
 
+<a href="https://garagehq.deuxfleurs.fr"><img src="logo/logo.svg" alt="Garage logo" height="48"></a>
+
+<sub>Garage and its logo belong to Deuxfleurs. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md)) that fills the `object-store` slot with
 [Garage](https://garagehq.deuxfleurs.fr), a single-node S3-compatible object store. It is the first
 of the three modules that carry the lake (`garage`, `iceberg-rest`, `trino`): each fills one slot

@@ -1,5 +1,9 @@
 # media-automation
 
+<a href="https://github.com/seerr-team/seerr"><img src="logo/logo.svg" alt="Seerr logo" height="48"></a>
+
+<sub>Seerr and its logo belong to the Seerr team; Sonarr, Radarr, Lidarr and Prowlarr to their projects. Shown only to identify the project. No endorsement implied.</sub>
+
 The media automation stack that ran beside the media server on the old media host, as **one module,
 one compose project** in the module's cgroup slice: the library managers (TV, films, music), the
 indexer manager with its challenge solver, the torrent and usenet clients, the request app, the
