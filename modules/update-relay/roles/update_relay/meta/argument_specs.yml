@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Run the Squid update relay as a compose_app and render its configuration from the clients.
+    options:
+      update_relay_bind:
+        type: str
+        description: The guest's own IPv4 address the relay listens on (never 0.0.0.0, never IPv6 or a name).
+        required: true
+      update_relay_port:
+        type: int
+        description: The port the relay listens on.
+        default: 3128
+      update_relay_clients:
+        type: list
+        elements: dict
+        description: The clients, each {name, address, domains}. address is one host (a bare IPv4 or a /32), domains is that client's own list of exact host names (no wildcard, no bare top-level domain, no IP address). An empty list refuses everybody.
+        default: []
+      update_relay_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the Squid image.
+        default: docker.io/ubuntu/squid:7.2-26.04_stable@sha256:0f742e6877a7f1dfd8cd0d1af4911fda2f917fe89f7efde733b30c2b8a7ee8dd
+      update_relay_dir:
+        type: path
+        description: The compose project directory.
+        default: /opt/compose/update-relay
+      update_relay_owner:
+        type: str
+        description: Owner of the compose project and the data root.
+        default: root
+      update_relay_group:
+        type: str
+        description: Group of the compose project and the data root.
+        default: root
+      update_relay_data_root:
+        type: path
+        description: The module's data root on the host; etc/ holds the rendered squid.conf.
+        default: /var/lib/hnx-modules/update-relay
+      update_relay_uid:
+        type: int
+        description: The container's user id (the image's own, never root).
+        default: 584792
+      update_relay_gid:
+        type: int
+        description: The container's group id.
+        default: 584792
+      update_relay_mem_limit:
+        type: str
+        description: Container memory limit, such as 512m.
+        default: 512m
+      update_relay_start:
+        type: bool
+        description: Run docker compose up after rendering.
+        default: true
+      update_relay_validate_with_docker:
+        type: bool
+        description: Run docker compose config on the rendered file.
+        default: true
+      update_relay_health_timeout:
+        type: int
+        description: Seconds the health hook's probe may take.
+        default: 15
+  health:
+    short_description: Read-only. The container is healthy, a name on nobody's list is refused with 403, the relay listens on the configured address only.
+    options:
+      update_relay_bind: {type: str, required: true, description: The address the relay listens on.}
+      update_relay_port: {type: int, default: 3128, description: The port.}
+      update_relay_clients: {type: list, elements: dict, default: [], description: The clients.}
+  readiness:
+    short_description: The container engine is ready and the inputs are valid.
+    options:
+      update_relay_bind: {type: str, required: true, description: The address the relay listens on.}
+      update_relay_port: {type: int, default: 3128, description: The port.}
+      update_relay_clients: {type: list, elements: dict, default: [], description: The clients.}
+  upgrade:
+    short_description: Validate and record a pinned image bump (tag and digest).
+    options:
+      update_relay_bind: {type: str, required: true, description: The address the relay listens on.}
+      update_relay_target_image:
+        type: str
+        required: true
+        description: repository:tag@sha256:<digest> to move to; the repository must be the current one.
+  backup:
+    short_description: Nothing to back up (stateless).
+    options: {}
+  export:
+    short_description: Nothing to export (stateless).
+    options: {}
+  restore:
+    short_description: Nothing to restore (stateless).
+    options: {}

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The relay's one dependency is the container engine (docker_engine, applied to the guest before this
+# module); it calls no other service and has no secret.
+- block:
+    - name: The container engine is ready (docker_engine readiness)
+      ansible.builtin.include_role:
+        name: docker_engine
+        tasks_from: readiness
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+  tags: [readiness]

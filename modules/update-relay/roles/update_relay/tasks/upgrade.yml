@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Refuse a target that is not pinned by tag and digest, or is another repository
+      ansible.builtin.assert:
+        that:
+          - update_relay_target_image is match('^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z')
+          - update_relay_target_image.split('@')[0].rsplit(':', 1)[0] == update_relay_repository
+          - update_relay_target_image.split('@')[0].rsplit(':', 1)[1] != 'latest'
+        fail_msg: "update_relay: the target must be {{ update_relay_repository }}:<tag>@sha256:<64 hex>"
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Validate and record the bump (compose_app upgrade)
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: upgrade
+      vars:
+        compose_app_name: update-relay
+        compose_app_dir: "{{ update_relay_app.compose_app_dir }}"
+        compose_app_owner: "{{ update_relay_app.compose_app_owner }}"
+        compose_app_group: "{{ update_relay_app.compose_app_group }}"
+        compose_app_spec: "{{ update_relay_app.compose_app_spec }}"
+        compose_app_upgrade_service: squid
+        compose_app_upgrade_tag: "{{ update_relay_target_image.split('@')[0].rsplit(':', 1)[1] }}"
+        compose_app_upgrade_digest: "{{ update_relay_target_image.split('@')[1] }}"
+  tags: [upgrade]
