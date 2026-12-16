@@ -516,7 +516,12 @@ def test_this_repositorys_videos_yml_is_well_formed():
     assert len({v.asset for v in vids}) == len(vids)
     modules = {p.parent.name for p in (ROOT / "modules").glob("*/README.md")}
     assert all(v.module in modules for v in vids if v.module)
-    assert [v.id for v in vids if v.module is None] == ["overview", "overview-sample"]
+    assert [v.id for v in vids if v.module is None] == [
+        "overview",
+        "overview-sample",
+        "loops",
+        "defense-in-depth",
+    ]
     assert all(v.credit == "" or "not affiliated with or endorsed by" in v.credit for v in vids)
 
 
