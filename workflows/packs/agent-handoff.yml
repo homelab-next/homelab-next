@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# H01: one agent asks another for work (a request for information, a task, an alert or a case to
+# analyse, a report with findings) and the asked agent is started at once instead of on its next
+# timer tick.  The request is a note in the records (ADR-0044: a `task` note, `kind: rfi` for a
+# request for information); the event names it and carries ids and numbers only, never its text.
+# The pack never runs an agent: it asks the broker to put one job of the asked agent on the
+# orchestration controller's queue, with the note's path as the task, the event id as idempotency
+# key and the request's own priority.  The asked agent reads every open request addressed to it,
+# so the site's rule coalesces by `to_agent`: a burst of requests is one run that drains them.
+# `depth` bounds a loop of agents asking each other: a request three hand-offs deep starts nothing
+# (it stays in the records for a person).  Producer: the hand-off watcher (`svc:handoff-watch`),
+# a deterministic reader of the records' task lane, until the broker's task lane emits the event
+# itself (ADR-0044 decision 7), which is then a change of this pin.
+pack: agent-handoff
+version: 1
+description: Queue one job of the asked agent for every hand-off request filed in the records.
+trigger:
+  event: homelabnext.agent.handoff.requested
+  where:
+    - {ref: $event.source, equals: "svc:handoff-watch"}  # the producer; the broker's task lane takes over when it emits the event
+    - {ref: $event.data.kind, in: [rfi, task, alert, case, findings]}
+    - {ref: $event.data.depth, in: [0, 1, 2]}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: $event.data.to_agent
+      idempotency_key: $event.id
+      priority: $event.data.priority
+      task_description: $event.data.note
+fixtures:
+  - name: rfi-starts-the-asked-agent
+    event:
+      specversion: "1.0"
+      id: evt-handoff-0001
+      source: svc:handoff-watch
+      type: homelabnext.agent.handoff.requested
+      time: "2026-01-01T00:00:00Z"
+      data: {handoff_id: 2026-01-01-triage-rfi-auth-burst, kind: rfi, from: "profile:triage", to_agent: intel-analyst, note: tasks/2026-01-01-triage-rfi-auth-burst.md, priority: 50, depth: 0}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: intel-analyst, idempotency_key: evt-handoff-0001, priority: 50, task_description: tasks/2026-01-01-triage-rfi-auth-burst.md}
+          result: executed
+  - name: too-deep-starts-nothing
+    event:
+      specversion: "1.0"
+      id: evt-handoff-0002
+      source: svc:handoff-watch
+      type: homelabnext.agent.handoff.requested
+      time: "2026-01-01T00:01:00Z"
+      data: {handoff_id: 2026-01-01-loop, kind: rfi, from: "profile:triage", to_agent: intel-analyst, note: tasks/2026-01-01-loop.md, priority: 50, depth: 3}
+    expect:
+      triggered: false
+      calls: []
+  - name: another-producer-ignored
+    event:
+      specversion: "1.0"
+      id: evt-handoff-0003
+      source: svc:status-hub
+      type: homelabnext.agent.handoff.requested
+      time: "2026-01-01T00:02:00Z"
+      data: {handoff_id: 2026-01-01-forged, kind: task, from: "profile:triage", to_agent: intel-analyst, note: tasks/2026-01-01-forged.md, priority: 50, depth: 0}
+    expect:
+      triggered: false
+      calls: []
+  - name: escalation-is-not-a-local-job
+    event:
+      specversion: "1.0"
+      id: evt-handoff-0004
+      source: svc:handoff-watch
+      type: homelabnext.agent.handoff.requested
+      time: "2026-01-01T00:03:00Z"
+      data: {handoff_id: 2026-01-01-esc, kind: escalation, from: "profile:triage", to_agent: escalation-desk, note: tasks/2026-01-01-esc.md, priority: 50, depth: 0, reason: no-local-capability}
+    expect:
+      triggered: false
+      calls: []

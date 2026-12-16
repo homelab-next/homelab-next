@@ -1,0 +1,17 @@
+{
+  "specversion": "1.0",
+  "id": "evt-0001",
+  "source": "svc:handoff-watch",
+  "type": "homelabnext.agent.handoff.requested",
+  "time": "2026-01-01T00:00:00Z",
+  "severity": "info",
+  "data": {
+    "handoff_id": "2026-01-01-triage-rfi-auth-burst",
+    "kind": "rfi",
+    "from": "profile:triage",
+    "to_agent": "intel-analyst",
+    "note": "tasks/2026-01-01-triage-rfi-auth-burst.md",
+    "priority": 50,
+    "depth": 0
+  }
+}

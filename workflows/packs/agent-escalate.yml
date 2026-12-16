@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# E01 (reference pack: its handler, escalation-file, is site code, so it is not pinned in
+# workflows/deploy.yml): a hand-off request of kind `escalation` becomes ONE escalation note in
+# the site's escalation lane.  An escalation asks for help the local agents cannot give (the asked
+# capability has no local agent, the validator contradicted a proposal, a finding was marked
+# `escalate`, a long-lived agent asked).  The pack files the note and nothing else: who answers it
+# (a person, or a site's stronger-model runner outside the lab) is the site's, and whatever the
+# answer proposes still goes through the broker's risk gate.  The escalation id is the request's
+# id, so a redelivered event files nothing new; the site's rule coalesces by it.
+pack: agent-escalate
+version: 1
+description: File one escalation note for every hand-off request of kind escalation.
+trigger:
+  event: homelabnext.agent.handoff.requested
+  where:
+    - {ref: $event.source, in: ["svc:broker", "svc:handoff-watch", "svc:verdict-watch"]}
+    - {ref: $event.data.kind, in: [escalation]}
+    - {ref: $event.data.reason, in: [validator-contradicted, finding-escalated, no-local-capability, agent-asked]}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: file
+    kind: action
+    action: escalation.file
+    target: svc:records
+    params:
+      escalation_id: $event.data.handoff_id
+      source: $event.data.from
+      reason: $event.data.reason
+      evidence: $event.data.note
+      budget_class: $event.data.budget_class
+fixtures:
+  - name: contradicted-proposal-escalated
+    event:
+      specversion: "1.0"
+      id: evt-esc-0001
+      source: svc:verdict-watch
+      type: homelabnext.agent.handoff.requested
+      time: "2026-01-01T00:00:00Z"
+      data: {handoff_id: esc-2026-01-01-tune-auth-rule, kind: escalation, from: "svc:verdict-watch", to_agent: escalation-desk, note: findings/2026-01-01-validator-tune-auth-rule.md, priority: 30, depth: 0, reason: validator-contradicted, budget_class: small}
+    expect:
+      calls:
+        - action: escalation.file
+          target: svc:records
+          params: {escalation_id: esc-2026-01-01-tune-auth-rule, source: "svc:verdict-watch", reason: validator-contradicted, evidence: findings/2026-01-01-validator-tune-auth-rule.md, budget_class: small}
+          result: executed
+  - name: unknown-reason-files-nothing
+    event:
+      specversion: "1.0"
+      id: evt-esc-0002
+      source: svc:handoff-watch
+      type: homelabnext.agent.handoff.requested
+      time: "2026-01-01T00:01:00Z"
+      data: {handoff_id: esc-2026-01-01-other, kind: escalation, from: "profile:triage", to_agent: escalation-desk, note: tasks/2026-01-01-other.md, priority: 30, depth: 0, reason: bored, budget_class: deep}
+    expect:
+      triggered: false
+      calls: []
