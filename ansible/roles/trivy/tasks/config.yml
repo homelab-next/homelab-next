@@ -14,6 +14,38 @@
     dest: "{{ trivy_script }}"
     mode: "0750"
 
+- name: Install the intake sender and its root-only configuration (when trivy_intake_url is set)
+  when: trivy_intake_url != ''
+  block:
+    - name: Ensure the configuration directory exists
+      ansible.builtin.file:
+        path: "{{ trivy_intake_config | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install the sender
+      ansible.builtin.copy:
+        src: trivy-intake-send.py
+        dest: "{{ trivy_intake_script }}"
+        mode: "0750"
+
+    - name: Write the sender's configuration (the receiver's address and its key)
+      ansible.builtin.copy:
+        content: |
+          # Managed by homelabnext (role trivy); local changes are overwritten.
+          url={{ trivy_intake_url }}
+          key={{ lookup('hnx_secret', trivy_intake_key_ref) }}
+        dest: "{{ trivy_intake_config }}"
+        mode: "0600"
+      no_log: true
+
+- name: Remove the intake sender and its configuration (when trivy_intake_url is empty)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: ["{{ trivy_intake_script }}", "{{ trivy_intake_config }}"]
+  when: trivy_intake_url == ''
+
 - name: Install the shared last-run writer and the record directory (role last_run)
   ansible.builtin.include_role:
     name: last_run

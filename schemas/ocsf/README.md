@@ -37,6 +37,9 @@ Conventions
   declaration; it is not OCSF's `osint.tlp`, which is the label an intelligence source gave one
   indicator. The column is optional in the schema (a row written before 1.1 has none and reads as
   `red`), and the lake refuses every new row without one.
+* `vulnerability_finding` 1.2 adds three optional columns beside OCSF's own: `image` (the container image
+  the finding is in; `rootfs` for the host's packages), `fixed_version` and `severity` (the scanner's word, beside
+  `severity_id`). They are filled by the `vulnerability-intake` module's receiver; 1.1 and 1.0 stay frozen.
 * Timestamps need an explicit offset. Detections are referenced by logical id (`det:...`), never an
   engine rule number.
 * Each schema has examples (`examples/`) that validate and negatives (`negative/`) that must not.

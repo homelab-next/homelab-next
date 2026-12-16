@@ -50,6 +50,18 @@ argument_specs:
         elements: path
         description: "Directories the root filesystem scan skips."
         default: [/proc, /sys, /dev, /run, /var/lib/docker, /var/lib/containers]
+      trivy_intake_url: &intake_url
+        type: str
+        description: "The vulnerability-intake receiver's ingest address (https, ending /api/v1/vulnerability/ingest). Set with trivy_intake_key_ref, the role installs the sender that posts each night's whole scan after the scan; empty (the default) = no sender."
+        default: ""
+      trivy_intake_key_ref: &intake_key
+        type: str
+        description: "secret: reference of the receiver's ingest key (written to the root-only configuration file, never to a unit or the journal); empty with an empty trivy_intake_url."
+        default: ""
+      trivy_intake_config: &intake_config
+        type: path
+        description: "The sender's root-only configuration file (url= and key=); the sender does nothing when it is absent."
+        default: /etc/homelabnext/trivy-intake.conf
       trivy_cli: &cli
         type: str
         description: "The trivy command."
@@ -91,6 +103,9 @@ argument_specs:
       trivy_skip_db_update: *skipdb
       trivy_db_repository: *dbrepo
       trivy_skip_dirs: *skip
+      trivy_intake_url: *intake_url
+      trivy_intake_key_ref: *intake_key
+      trivy_intake_config: *intake_config
       trivy_cli: *cli
       trivy_version: *version
       trivy_release_url: *release_url

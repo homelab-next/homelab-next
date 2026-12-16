@@ -15,4 +15,8 @@ Environment=TMPDIR=/var/tmp
 ExecStart=/usr/local/libexec/homelabnext/trivy-scan
 Nice=10
 IOSchedulingClass=idle
+{% if trivy_intake_url != '' %}
+# the scan's whole result to the vulnerability-intake receiver; the - prefix and the sender itself keep a sender problem from failing the scan
+ExecStartPost=-{{ trivy_intake_script }} --config {{ trivy_intake_config }} --state {{ trivy_state_dir }}
+{% endif %}
 ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ trivy_last_run_dir }} --group {{ trivy_last_run_group }} --job timer:trivy/scan --unit %n --calendar "{{ trivy_schedule }}" --delay 900

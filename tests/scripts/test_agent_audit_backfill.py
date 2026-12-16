@@ -16,10 +16,10 @@ import pytest
 
 from conformance.fakes.object_store import FakeObjectStore
 from homelabnext.lake import FakeLake
+from homelabnext.lake_staging import staged_line
 
 ROOT = Path(__file__).resolve().parents[2]
 LW_FILES = ROOT / "modules/lake-writer/roles/lake_writer/files"
-AA_SCRIPT = ROOT / "modules/audit-trail/roles/audit_trail/files/hnx_audit_trail.py"
 
 
 def _load(name: str, path: Path):
@@ -32,7 +32,6 @@ def _load(name: str, path: Path):
 
 bf = _load("agent_audit_backfill", ROOT / "tools/migrate/agent_audit_backfill.py")
 lw = _load("hnx_lake_writer", LW_FILES / "hnx_lake_writer.py")
-aa = _load("hnx_audit_trail", AA_SCRIPT)
 
 SCHEMA = (
     "CREATE TABLE audit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE NOT NULL,"
@@ -158,8 +157,8 @@ def test_a_line_equals_what_the_receiver_writes(db, tmp_path):
     ev = event(1, "2026-12-01T08:05:00+00:00")
     row = bf.row_from_event(ev, "amber")
     got = gzip.decompress((out / keys(out)[0]).read_bytes()).decode().splitlines()[0]
-    assert got == aa.staged_line(row, "amber")
-    assert bf.staged_line(row, "amber") == aa.staged_line(row, "amber")
+    assert got == staged_line(row, "amber")
+    assert bf.staged_line is staged_line  # one function, shared with the receivers
 
 
 def test_the_staging_key_is_the_lake_writers():
