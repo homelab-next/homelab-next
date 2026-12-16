@@ -321,15 +321,16 @@ def find_exports(root):
     """Image-relative paths of every export manifest, found by a walk that never follows a link."""
     found = set()
     for top in EXPORT_ROOTS:
+        # fd is closed on every path: one directory left open keeps the image mounted
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
-            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
             for part in top.split("/"):
                 nxt = _open_dir(part, fd)
                 os.close(fd)
                 fd = nxt
         except OSError:
-            continue
-        try:
+            pass  # the guest has no such directory
+        else:
             _scan(fd, top, 0, found)
         finally:
             os.close(fd)
@@ -509,7 +510,10 @@ def drill_guest(cfg, guest, store, secrets, at=None):
             ["losetup", "--detach", loop] if loop else None,
         ):
             if argv:
-                run(argv, check=False)
+                try:
+                    run(argv)
+                except Drill as exc:
+                    problems.append(f"teardown failed: {exc}")
         shutil.rmtree(work, ignore_errors=True)
         if os.path.exists(work):
             problems.append("teardown failed: scratch space is still there")
@@ -531,9 +535,18 @@ def drill_guest(cfg, guest, store, secrets, at=None):
 
 # ---------------------------------------------------------------- records, choice, alerts
 def due_order(cfg, records):
+    """Never verified first, then the oldest.  A guest that failed in the latest run goes last once, so
+    one that keeps failing is tried every second run and the others still get their turn."""
+    rows = records["guests"]
+    latest = max(
+        (row.get(k) or "" for row in rows.values() for k in ("last_verified", "last_failure")),
+        default="",
+    )
+
     def key(g):
-        row = records["guests"].get(g["id"], {})
-        return row.get("last_verified") or ""  # never drilled first, then the oldest
+        row = rows.get(g["id"], {})
+        just_failed = bool(latest) and row.get("last_failure") == latest
+        return just_failed, row.get("last_verified") or ""
 
     return sorted(cfg["guests"], key=lambda g: (key(g), g["id"]))
 
