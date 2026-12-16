@@ -75,7 +75,7 @@ def test_the_unit_runs_as_its_own_user_with_the_secrets_in_a_root_only_file():
 def test_the_script_runs_under_the_runtime_release_and_imports_only_the_platform_and_the_stdlib():
     text = (ROLE / "files" / "hnx_audit_trail.py").read_text()
     assert text.startswith("#!/opt/hnx/current/bin/python\n")
-    assert "from homelabnext.agent_audit import row_from_event" in text
+    assert "from homelabnext.agent_audit import from_adapter, row_from_event" in text
     assert "/api/v1/audit/ingest" in text and "X-API-Key" in text
 
 

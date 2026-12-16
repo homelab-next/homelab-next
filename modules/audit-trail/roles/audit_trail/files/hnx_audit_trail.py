@@ -53,7 +53,7 @@ from typing import Any
 
 from homelabnext import tlp as tlp_labels
 from homelabnext._http import send_json
-from homelabnext.agent_audit import row_from_event
+from homelabnext.agent_audit import from_adapter, row_from_event
 from homelabnext.agent_audit.staging import TABLE, staged_line, staging_key
 
 LOG = logging.getLogger("audit-trail")
@@ -102,7 +102,7 @@ class Spool:
     # ----------------------------------------------------------------- append
     def append(self, event: Mapping[str, Any]) -> str:
         """Make the event a row and put it on disk (fsynced); the row's uid."""
-        row = row_from_event(event, self.tlp, now=self.clock())
+        row = row_from_event(from_adapter(event), self.tlp, now=self.clock())
         data = (staged_line(row, self.tlp) + "\n").encode("utf-8")
         with self._lock:
             path = self.dir / CURRENT

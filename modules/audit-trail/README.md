@@ -18,8 +18,10 @@ commits. The tagging is for the lab's own self-audit of what its agents do.
 ## The endpoint
 
 `POST /api/v1/audit/ingest` on `audit_trail_listen_address:audit_trail_port`, header `X-API-Key`, body one
-canonical event (a JSON object, `schema_version` 1; at most 1 MiB). The path and header are agentmetry's, so a
-sender changes only its URL and key. `GET /healthz` answers `{"status":"ok"}` with no credential.
+event (a JSON object, at most 1 MiB): a canonical event (`schema_version` 1), or the flat payload an agentmetry
+adapter posts (`source_app`, `event_type`, `tool` ...), which is made canonical first. The path and header are
+agentmetry's too, so a sender changes only its URL and key. A flat payload has no id, so one sent twice is two rows.
+Not carried over: approvals inferred from the event stream, and agentmetry's own detections. `GET /healthz` answers `{"status":"ok"}` with no credential.
 
 | Answer | Meaning |
 |---|---|

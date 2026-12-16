@@ -442,3 +442,18 @@ def test_the_flusher_survives_a_failing_flush_and_stops_when_told(tmp_path):
     stop.set()
     t.join(timeout=5)
     assert calls and not t.is_alive()
+
+
+def test_a_hooks_flat_payload_is_a_full_row_and_a_repeat_is_another(server, tmp_path):
+    srv, _spool, _ = server
+    doc = {
+        "source_app": "claude",
+        "event_type": "tool_called",
+        "tool": {"qualified": "claude.Bash", "command": "ls"},
+    }
+    answers = [post(srv, doc) for _ in range(2)]
+    assert [a[0] for a in answers] == [202, 202]
+    rows = [json.loads(ln) for ln in (tmp_path / "spool" / aa.CURRENT).read_text().splitlines()]
+    assert len({r["uid"] for r in rows}) == 2
+    assert {r["source_app"] for r in rows} == {"claude"}
+    assert {r["tool_qualified"] for r in rows} == {"claude.Bash"}

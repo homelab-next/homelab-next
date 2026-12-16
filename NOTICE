@@ -21,7 +21,8 @@ Third-party material
 - homelabnext/agent_audit/attack.py: the MITRE ATT&CK mapping of agent tool calls is adapted from
   Agentmetry (apps/orchestrator/core/audit/mitre.py), Copyright 2026 blitzcrieg1, licensed under the
   Apache License, Version 2.0; rewritten and modified (the tool and content tables are kept, the code
-  and the tests are this project's).
+  and the tests are this project's). homelabnext/agent_audit/adapter.py is adapted from its
+  apps/orchestrator/core/audit/external.py under the same terms.
 
 Separately run software (ADR-0011 decision 4)
 ---------------------------------------------
