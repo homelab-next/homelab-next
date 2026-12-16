@@ -279,7 +279,7 @@ def test_the_json_decoder_exclusion_waits_for_the_replacement_on_a_first_install
     assert loaded < applied < main.index("retention.yml")
     block = main[applied : main.index("retention.yml")]
     assert "not ansible_check_mode" in block and f"not {P}json_exclude_effective" in block
-    assert "restart, manager" in block and "probe.yml" in block
+    assert "--force-recreate, --no-deps, manager" in block and "probe.yml" in block
     # the refusal comes before the exclusion is ever rendered
     assert main.index("Refuse to exclude the product") < applied
 
