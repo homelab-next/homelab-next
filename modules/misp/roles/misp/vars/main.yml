@@ -87,3 +87,7 @@ misp_counts_sql: >-
   {%- set parts = [] -%}
   {%- for k in misp_count_keys -%}{%- set _ = parts.append("SELECT '" ~ k ~ "', COUNT(*) FROM " ~ misp_count_tables[k]) -%}{%- endfor -%}
   {{ parts | join(' UNION ALL ') }}
+misp_audit_export_unit_dir: /etc/systemd/system
+misp_audit_export_bin_dir: /usr/local/libexec/homelabnext
+misp_audit_export_entry_pattern: '^[A-Za-z_]{1,20}:[A-Za-z0-9_]{1,80}(:[0-9]+(,[0-9]+)*)?\Z'
+misp_audit_export_group_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
