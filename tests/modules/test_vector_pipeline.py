@@ -1185,3 +1185,48 @@ def test_a_siem_event_that_is_not_a_monitor_dns_record_makes_no_dns_row(full_log
     event = _siem_dns_event(_MON_NX)
     event["full_log"] = full_log
     assert _dns_rows(event) == []
+
+
+# ---------------------------------------------------------------- one event, one row per table
+def _split_config() -> dict:
+    cfg = config()
+    cfg["routes"]["vector/siem-alerts"]["only"] = ["detection_finding"]
+    cfg["routes"]["vector/siem-archives"]["except"] = ["detection_finding"]
+    return sidecar.load_config({"schema": sidecar.CONFIG_SCHEMA, **cfg})
+
+
+def test_an_alert_seen_on_both_manager_streams_is_stored_once():
+    rt, st = tables()
+    rows = [
+        json.loads(line)["table"]
+        for route in ("vector/siem-alerts", "vector/siem-archives")
+        for line in sidecar.handle_line(
+            json.dumps({"route": route, "event": alert(MODEL)}), _split_config(), rt, st, NOW
+        )
+    ]
+    assert len(rows) == len(set(rows)), rows
+    assert {"raw_archive", "detection_finding"} <= set(rows)
+    # the split loses no table: the two routes together give what one unsplit route gave
+    assert set(rows) == {
+        r["table"] for r in run({"route": "vector/siem-alerts", "event": alert(MODEL)})
+    }
+
+
+def test_an_unreadable_alert_line_keeps_its_raw_row():
+    rt, st = tables()
+    lines = sidecar.handle_line(
+        json.dumps({"route": "vector/siem-alerts", "line": "{truncated json"}),
+        _split_config(), rt, st, NOW,
+    )  # fmt: skip
+    assert "raw_archive" in {json.loads(line)["table"] for line in lines}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"only": ["detection_finding"], "except": ["raw_archive"]}, {"only": ["no_such"]}, {"except": "raw_archive"}],
+)  # fmt: skip
+def test_a_bad_table_split_is_refused(extra):
+    cfg = config()
+    cfg["routes"]["vector/siem-alerts"].update(extra)
+    with pytest.raises(sidecar.ConfigError):
+        sidecar.load_config({"schema": sidecar.CONFIG_SCHEMA, **cfg})
