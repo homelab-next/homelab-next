@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Paths allowed to contain endpoint literals. Every entry needs a reason.
 allow:
+  - path: "modules/gitea/logo/icon.svg"
+    reason: the forge's official logo, kept byte for byte; numbers in its drawing data read as an address
+  - path: "modules/nifi/logo/icon.svg"
+    reason: the dataflow engine's official logo, kept byte for byte; numbers in its drawing data read as an address
   - path: "examples/**"
     reason: synthetic example lab and registry data (documentation address ranges only)
   - path: "tests/**/golden/**"

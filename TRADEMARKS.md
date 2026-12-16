@@ -10,7 +10,7 @@ homelab-next integrates with the products below. Their names and logos belong to
 | lakekeeper | Lakekeeper | Lakekeeper and its logo belong to the Lakekeeper project. | [modules/lakekeeper/logo/](modules/lakekeeper/logo/logo.yml) |
 | trino | Trino | The Trino name belongs to the Trino Software Foundation. | name only |
 | synapse-cortex | Synapse (The Vertex Project) | Synapse and The Vertex Project logo belong to The Vertex Project. | [modules/synapse-cortex/logo/](modules/synapse-cortex/logo/logo.yml) |
-| nifi | Apache NiFi | Apache, Apache NiFi and the Apache NiFi logo are trademarks of The Apache Software Foundation. | name only |
+| nifi | Apache NiFi | Apache, Apache NiFi and the Apache NiFi logo are trademarks of The Apache Software Foundation. | [modules/nifi/logo/](modules/nifi/logo/logo.yml) |
 | wazuh | Wazuh | Wazuh and the Wazuh logo are trademarks of Wazuh, Inc. | [modules/wazuh/logo/](modules/wazuh/logo/logo.yml) |
 | vector | Vector | The Vector name belongs to Datadog, Inc. | name only |
 | suricata | Suricata | The Suricata name belongs to the Open Information Security Foundation (OISF). | name only |
@@ -36,13 +36,13 @@ homelab-next integrates with the products below. Their names and logos belong to
 | openwebui | Open WebUI | Open WebUI and its logo belong to the Open WebUI project. | [modules/openwebui/logo/](modules/openwebui/logo/logo.yml) |
 | agent-runtime-hermes | Hermes Agent | Hermes Agent and its logo belong to Nous Research. | [modules/agent-runtime-hermes/logo/](modules/agent-runtime-hermes/logo/logo.yml) |
 | tts | Coqui TTS | Coqui TTS and its logo belong to the coqui-ai-TTS project. | [modules/tts/logo/](modules/tts/logo/logo.yml) |
-| caddy | Caddy | Caddy and its logo are trademarks of Stack Holdings GmbH. | name only |
+| caddy | Caddy | Caddy and its logo are trademarks of Stack Holdings GmbH. | [modules/caddy/logo/](modules/caddy/logo/logo.yml) |
 | keycloak | Keycloak | Keycloak is a trademark of The Linux Foundation. | [modules/keycloak/logo/](modules/keycloak/logo/logo.yml) |
 | technitium | Technitium DNS Server | The Technitium name belongs to Technitium. | name only |
 | tunnel | cloudflared | The Cloudflare and cloudflared names belong to Cloudflare, Inc. | name only |
 | prometheus | Prometheus | Prometheus is a trademark of The Linux Foundation. | [modules/prometheus/logo/](modules/prometheus/logo/logo.yml) |
 | ntfy | ntfy | The ntfy name belongs to ntfy LLC. | name only |
-| gitea | Gitea | Gitea and its logo belong to the Gitea project. | name only |
+| gitea | Gitea | Gitea and its logo belong to the Gitea project. | [modules/gitea/logo/](modules/gitea/logo/logo.yml) |
 | openproject | OpenProject | OpenProject and its logo belong to OpenProject GmbH. | [modules/openproject/logo/](modules/openproject/logo/logo.yml) |
 | documents | Paperless-ngx | Paperless-ngx and its logo belong to the Paperless-ngx project. | [modules/documents/logo/](modules/documents/logo/logo.yml) |
 | media | Jellyfin | Jellyfin logo by Jellyfin contributors, licensed CC BY-SA 4.0. | [modules/media/logo/](modules/media/logo/logo.yml) |

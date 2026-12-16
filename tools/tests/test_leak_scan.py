@@ -6,6 +6,7 @@ Planted values are assembled at run time so this file itself stays clean under t
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import sys
 import time
@@ -1353,3 +1354,50 @@ def test_assignment_of_plain_value_is_not_high_entropy(text: str) -> None:
 )
 def test_assignment_of_random_value_still_flags(text: str) -> None:
     assert _secret_hits(text), text
+
+
+# ---- the numbers in a third-party logo's drawing data ------------------------------------------------
+
+LOGO_WAIVERS = sorted(leak_scan.LOGO_LINE_WAIVERS)
+
+
+def logo_line(digest: str) -> tuple[str, str]:
+    """``(path, line)`` of the one line a waiver names."""
+    found = [
+        (f.relative_to(ROOT).as_posix(), ln)
+        for f in sorted(ROOT.glob("modules/*/logo/*.svg"))
+        for ln in f.read_text(encoding="utf-8-sig").splitlines()
+        if hashlib.sha256(ln.encode()).hexdigest() == digest
+    ]
+    assert len(found) == 1, "a stale waiver: its line is in no logo, or in more than one"
+    return found[0]
+
+
+def rules(text: str, path: str) -> set[str]:
+    return {h.pattern for h in leak_scan.scan_text(text, path)}
+
+
+def test_a_logo_waiver_is_never_for_a_secret_rule():
+    groups = {p.name: p.group for p in leak_scan.PATTERNS}
+    assert LOGO_WAIVERS and all(groups[rule] != "secret" for rule, _ in LOGO_WAIVERS)
+
+
+@pytest.mark.parametrize("entry", LOGO_WAIVERS, ids=lambda e: e[1][:8])
+def test_a_logo_waiver_covers_its_exact_line_in_a_logo_folder_only(entry):
+    rule, digest = entry
+    path, line = logo_line(digest)
+    assert rule not in rules(line, path)
+    assert rule not in rules(line, f"/some/checkout/{path}")
+    for other in ("docs/logo.svg", path.replace("/logo/", "/files/"), path[:-3] + "yml"):
+        assert rule in rules(line, other)
+    assert rule in rules(line + " ", path)  # any change to the line
+    notes: list[str] = []
+    leak_scan.scan_text(line, path, suppressed=notes)
+    assert any(f"waived 1 [{rule}]" in n for n in notes)
+
+
+@pytest.mark.parametrize("entry", LOGO_WAIVERS, ids=lambda e: e[1][:8])
+def test_a_logo_waiver_leaves_the_rest_of_the_file_to_the_scan(entry):
+    path, line = logo_line(entry[1])
+    address = ".".join(("7", "3", "9", "6"))
+    assert "public-ipv4" in rules(f"{line}\n<!-- {address} -->", path)

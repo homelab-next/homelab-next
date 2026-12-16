@@ -20,7 +20,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [lake-writer](lake-writer/README.md) | commits staged OCSF batches to the lake tables |
 | [lake-mcp](lake-mcp/README.md) | read-only MCP server over the lake query slot |
 | <a href="https://github.com/vertexproject/synapse"><img src="synapse-cortex/logo/icon.svg" alt="Synapse (The Vertex Project) logo" height="20"></a> [synapse-cortex](synapse-cortex/README.md) | graph store |
-| [nifi](nifi/README.md) | dataflow engine |
+| <a href="https://nifi.apache.org"><img src="nifi/logo/icon.svg" alt="Apache NiFi logo" height="20"></a> [nifi](nifi/README.md) | dataflow engine |
 | [context](context/README.md) | hybrid search index over the site's git sources, for agents |
 
 ## Detection, SIEM and sensors
@@ -82,7 +82,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 
 | Module | What it does |
 |---|---|
-| [caddy](caddy/README.md) | the edge: reverse proxy for one deployment |
+| <a href="https://caddyserver.com"><img src="caddy/logo/logo.svg" alt="Caddy logo" height="20"></a> [caddy](caddy/README.md) | the edge: reverse proxy for one deployment |
 | <a href="https://www.keycloak.org"><img src="keycloak/logo/icon.svg" alt="Keycloak logo" height="20"></a> [keycloak](keycloak/README.md) | identity provider |
 | [technitium](technitium/README.md) | DNS server |
 | [tunnel](tunnel/README.md) | remote tunnel connector |
@@ -90,7 +90,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [ntfy](ntfy/README.md) | notifications |
 | [lab-checks](lab-checks/README.md) | runs the invariants register hourly and pages on red |
 | [ci-runner](ci-runner/README.md) | CI job slots, each job in a fresh VM |
-| [gitea](gitea/README.md) | git forge with container registry |
+| <a href="https://about.gitea.com"><img src="gitea/logo/icon.svg" alt="Gitea logo" height="20"></a> [gitea](gitea/README.md) | git forge with container registry |
 | <a href="https://www.openproject.org"><img src="openproject/logo/logo.png" alt="OpenProject logo" height="20"></a> [openproject](openproject/README.md) | project management |
 | [publishing](publishing/README.md) | gate and publish module output to static hosting |
 
