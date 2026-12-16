@@ -333,6 +333,9 @@ def test_the_lock_leaves_a_listed_file_swapped_for_another_regular_file(mod, tmp
     run, files = export(tmp_path)
     trainer_written(run)
     real_stat, swapped = os.stat, []
+    # the swapped-out file stays open: freed, its inode number could go to a file another test process
+    # is writing, and the lock would then (rightly) answer that the listed file is still held
+    original = (run / "config.json").open("rb")
 
     def stat_then_swap(name, *a, **kw):
         st = real_stat(name, *a, **kw)
@@ -345,7 +348,8 @@ def test_the_lock_leaves_a_listed_file_swapped_for_another_regular_file(mod, tmp
         return st
 
     monkeypatch.setattr(mod.os, "stat", stat_then_swap)
-    strays, _ = mod.lock_entry(str(run), files, *OWNER)
+    with original:
+        strays, _ = mod.lock_entry(str(run), files, *OWNER)
     assert swapped
     assert strays == ["config.json (changed while it was read)"]
     after = (run / "config.json").lstat()
