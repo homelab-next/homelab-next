@@ -1,0 +1,47 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module risk-score): one run of the risk scorer.
+# A failed run sends nothing: it is read from the last-run record (the status hub), not paged.
+# Exit 1 is "the run is not ok" (intake failed or behind) and fails the unit on purpose; a second
+# start while one runs exits 0 and does nothing.
+[Unit]
+Description=Risk scorer: read the lake, prove coverage, score, remember
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ risk_score_user }}
+Group={{ risk_score_group }}
+EnvironmentFile={{ risk_score_env_file }}
+# the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ risk_score_last_run_dir }} --group {{ risk_score_last_run_group }} --job timer:risk_score/risk-score-run --unit %n --calendar "{{ risk_score_oncalendar }}" --delay 60
+ExecStart=/opt/hnx/bin/hnx risk run --config {{ risk_score_config_file }}
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ risk_score_last_run_dir }} --group {{ risk_score_last_run_group }} --job timer:risk_score/risk-score-run --unit %n --calendar "{{ risk_score_oncalendar }}" --delay 60
+TimeoutStartSec=540
+Nice=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths={{ risk_score_state_dir }}
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=64

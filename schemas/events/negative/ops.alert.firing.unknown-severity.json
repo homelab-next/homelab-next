@@ -1,0 +1,15 @@
+{
+  "specversion": "1.0",
+  "id": "evt-3f2a9c0d41b87e65a1c4d09b72e8f130",
+  "source": "svc:metrics",
+  "type": "homelabnext.ops.alert.firing",
+  "time": "2026-01-01T00:00:00Z",
+  "severity": "high",
+  "data": {
+    "alert_ref": "alert:DiskAlmostFull@host-a.example:9100",
+    "alertname": "DiskAlmostFull",
+    "severity": "page",
+    "instance": "host-a.example:9100",
+    "active_at": "2026-01-01T00:00:00Z"
+  }
+}

@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role misp); local changes are overwritten.
+# Rotation by rename: the exporter opens the file afresh on every run, and a tailing agent follows
+# the rename, so nothing is truncated under a reader (no copytruncate).
+{{ misp_audit_export_output }} {
+    weekly
+    maxsize {{ misp_audit_export_logrotate_max_size }}
+    rotate {{ misp_audit_export_logrotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 {{ misp_owner }} {{ misp_audit_export_group }}
+}

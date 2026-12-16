@@ -394,6 +394,24 @@
     },
     {
       "exit": {
+        "0": "the table was written",
+        "2": "usage error or a source that is not an enterprise-attack bundle"
+      },
+      "id": "build-attack-tactics",
+      "inputs": "a file the operator downloaded from github.com/mitre-attack/attack-stix-data (the path, the tag and the URL on the command line); no network here",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "homelabnext/risk/attack_tactics.json (or --out)",
+      "owner": "maintainers",
+      "path": "tools/build_attack_tactics.py",
+      "purpose": "Rebuild homelabnext/risk/attack_tactics.json, ATT&CK technique id to tactics, from a downloaded MITRE enterprise-attack STIX file.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the installed certificate is valid (renewed and installed, or not yet due); with --check, it is valid",
         "1": "with --check, the installed certificate is missing, invalid or due",
         "100": "could not measure (openssl cannot be run); nothing was checked or installed",
@@ -1850,6 +1868,7 @@
         "timer:media_automation/cleanup-downloads",
         "timer:media_automation/rename-cleanup",
         "timer:media_automation/stalled-repair",
+        "timer:misp/hnx-misp-audit-export",
         "timer:needrestart/check",
         "timer:needrestart/reboot",
         "timer:ntfy/deadman",
@@ -1859,6 +1878,7 @@
         "timer:prometheus/alerts",
         "timer:prowler/scan",
         "timer:restore_drill/drill",
+        "timer:risk_score/risk-score-run",
         "timer:rkhunter/scan",
         "timer:source_census/source-census-run",
         "timer:status_hub/hnx-hub-collect",
@@ -2138,6 +2158,27 @@
       "trigger": [
         "timer:media_automation/stalled-repair",
         "role:media_automation"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the run finished (rows may remain: the next run continues) or this was the first run, which only seeds the state",
+        "1": "the database could not be read or its answer was malformed, or the audit table was found reset (state restarted from the table's first row; the next run exports)",
+        "2": "usage error, unsafe path or an unreadable state file"
+      },
+      "id": "misp-audit-export",
+      "inputs": "--compose-file FILE --state FILE --out FILE [--bulk ACTION:MODEL[:UID,UID]]... [--batch-rows N] [--max-rows N] [--backfill] [--textfile FILE --textfile-owner USER]; runs docker compose exec in the database container, whose own environment holds the account (nothing secret is read or logged here)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-misp-audit-export",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "JSON lines appended to --out (fsynced before the state moves); the state file (atomic rename, 0600); optional textfile metrics; a few lines on stdout; a reason on stderr (never a credential)",
+      "owner": "platform",
+      "path": "modules/misp/roles/misp/files/hnx_misp_audit_export.py",
+      "purpose": "Append the threat-intel platform's new audit-log rows to a JSON-lines file a SIEM agent tails (who changed what), reading the database read-only and keeping bulk feed imports to one summary line per run.",
+      "status": "active",
+      "trigger": [
+        "timer:misp/hnx-misp-audit-export",
+        "role:misp"
       ]
     },
     {
@@ -2592,14 +2633,14 @@
       "exit": {
         "0": "checked (and alerted, if the firing set changed)",
         "1": "the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver)",
-        "2": "the alert, a route's alert or webhook call, or the heartbeat could not be sent; it stays owed to the next run"
+        "2": "the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run"
       },
       "id": "prometheus-alert-notify",
-      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; --test (post one channel-test message to the alert topic and to each route's topic); --self-test-storm (render a 60-alert storm, post nothing)",
+      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)",
       "installs_to": "/usr/local/libexec/homelabnext/prometheus-alert-notify",
       "kind": "job",
       "language": "python",
-      "outputs": "the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes)",
+      "outputs": "the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)",
       "owner": "platform",
       "path": "modules/prometheus/roles/prometheus/templates/alert-notify.py.j2",
       "purpose": "Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.",
@@ -2990,6 +3031,24 @@
     },
     {
       "exit": {
+        "0": "always (a sender problem never fails the scan; the reason is on stderr)"
+      },
+      "id": "trivy-intake-send",
+      "inputs": "the root-only configuration file (url= and key=), the scan's reports (rootfs.json, images/*.json) and its last-run status under the role's state directory",
+      "installs_to": "/usr/local/libexec/homelabnext/trivy-intake-send",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one HTTPS POST (gzip JSON, X-API-Key) to the receiver and one journal line; no file is written",
+      "owner": "platform",
+      "path": "ansible/roles/trivy/files/trivy-intake-send.py",
+      "purpose": "After the nightly Trivy scan, post the host's whole scan (the root filesystem and every container image) as one snapshot to the vulnerability-intake receiver; never fail the scan, and do nothing when no configuration file exists.",
+      "status": "active",
+      "trigger": [
+        "role:trivy"
+      ]
+    },
+    {
+      "exit": {
         "0": "the run finished (the scanner's own status is in last-run)"
       },
       "id": "trivy-scan",
@@ -3154,6 +3213,25 @@
       "trigger": [
         "timer:velociraptor_server/cycle",
         "role:velociraptor_server"
+      ]
+    },
+    {
+      "exit": {
+        "0": "stopped on SIGTERM (the spool was flushed when the store answered)",
+        "2": "refused to start (a setting is missing or malformed)"
+      },
+      "id": "vulnerability-intake",
+      "inputs": "scan snapshots (JSON objects, gzip allowed) posted to /api/v1/vulnerability/ingest with an X-API-Key header, the spool and scan-record directories, the object store endpoint HNX_ENDPOINT_OBJECT_STORE and the object store key pair in the root-only credentials file; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-vulnerability-intake",
+      "kind": "service",
+      "language": "python",
+      "outputs": "one fsynced spool write per accepted snapshot, one scan record file per host, one gzip NDJSON object per flush under <prefix>vulnerability_finding/dt=YYYY-MM-DD/hour=HH/ in the staging bucket, and journal lines",
+      "owner": "operator",
+      "path": "modules/vulnerability-intake/roles/vulnerability_intake/files/hnx_vulnerability_intake.py",
+      "purpose": "Receive each host's whole vulnerability scan (a snapshot) over an authenticated HTTP endpoint, make one row per host, image, CVE, package and version, keep the rows in a local spool and stage the spool as gzip NDJSON batches in the object store for the lake writer's vulnerability_finding table; record every scan, a clean one included.",
+      "status": "active",
+      "trigger": [
+        "role:vulnerability_intake"
       ]
     },
     {

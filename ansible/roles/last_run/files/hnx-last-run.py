@@ -29,6 +29,7 @@
 #     - timer:media_automation/cleanup-downloads
 #     - timer:media_automation/rename-cleanup
 #     - timer:media_automation/stalled-repair
+#     - timer:misp/hnx-misp-audit-export
 #     - timer:needrestart/check
 #     - timer:needrestart/reboot
 #     - timer:ntfy/deadman
@@ -38,6 +39,7 @@
 #     - timer:prometheus/alerts
 #     - timer:prowler/scan
 #     - timer:restore_drill/drill
+#     - timer:risk_score/risk-score-run
 #     - timer:rkhunter/scan
 #     - timer:source_census/source-census-run
 #     - timer:status_hub/hnx-hub-collect

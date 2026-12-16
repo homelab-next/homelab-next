@@ -34,7 +34,7 @@ re-enrolling anyone. Agents of this release (4.14.9) and older may connect; a ne
 **The agent verifies the manager.** The enrolment service presents a certificate the role issues once
 (create-only, under `certs/enrollment.pem`) from the stack's private CA, carrying the names in
 `wazuh_enrollment_cert_names` (the guest's address by default; add the manager's DNS name when agents
-enrol by name; a change reissues it and restarts the manager). The siem-agent control and `agent_rehome`
+enrol by name; a change reissues it and recreates the manager's container). The siem-agent control and `agent_rehome`
 enrol with `WAZUH_REGISTRATION_CA` / `agent-auth -v`, so the shared password is sent only to a manager
 whose certificate chains to the CA. The CA is **public** (`certs/root-ca.pem` of the data root); it
 reaches the agents as the secret `secret:siem/enrollment-ca` (the control's
@@ -194,7 +194,7 @@ decoder claims every line that starts with `{`, answers rule 1002, and no rule k
 holds the `json` and `json-msgraph` decoders other stock rules rely on, so the site ships identical replacements in its native
 decoders (the overlay's `zeek-zjson-*.xml`). The exclusion is rendered only once the manager holds a native decoder that
 defines `<decoder name="json">`: on a first install the stack starts without it, the site's decoders are installed once the
-manager answers, and the role then renders the exclusion and restarts the manager once (a second run changes nothing). A
+manager answers, and the role then renders the exclusion and recreates the manager once (a second run changes nothing). A
 site that asks for the exclusion and ships no such decoder is refused.
 
 `wazuh/rule-drift` compares the digest of what the manager has loaded

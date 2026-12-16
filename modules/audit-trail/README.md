@@ -18,8 +18,10 @@ commits. The tagging is for the lab's own self-audit of what its agents do.
 ## The endpoint
 
 `POST /api/v1/audit/ingest` on `audit_trail_listen_address:audit_trail_port`, header `X-API-Key`, body one
-canonical event (a JSON object, `schema_version` 1; at most 1 MiB). The path and header are agentmetry's, so a
-sender changes only its URL and key. `GET /healthz` answers `{"status":"ok"}` with no credential.
+event (a JSON object, at most 1 MiB): a canonical event (`schema_version` 1), or the flat payload an agentmetry
+adapter posts (`source_app`, `event_type`, `tool` ...), which is made canonical first. The path and header are
+agentmetry's too, so a sender changes only its URL and key. A flat payload has no id, so one sent twice is two rows.
+Not carried over: approvals inferred from the event stream, and agentmetry's own detections. `GET /healthz` answers `{"status":"ok"}` with no credential.
 
 | Answer | Meaning |
 |---|---|
@@ -36,10 +38,15 @@ technique, and upgrades on the command or arguments: a key or credentials file i
 `tool.mitre` the sender already set is kept. The mapping is adapted from agentmetry (Apache-2.0, see `NOTICE`).
 `rows.py` flattens one event to the table's columns: `time`, `uid` (the `event_id`, else the SHA-256 of the
 canonical JSON), `tlp`, session, source app, host, actor, action, tool, MCP server, model, the four ATT&CK
-columns, the policy rule, action and `policy_blocked`, and `raw_data` (the event as received, cut at 256 KiB;
-the sender has already redacted it).
+columns, the policy rule, action and `policy_blocked`, and `raw_data` (the event, cut at 256 KiB).
+Credentials found in any text of the event are replaced by `[REDACTED:<type>:<n>]` before the row touches the
+spool, whatever the sender masked: the platform screener's secret types, literals put in variables, what
+follows a half-masked header, long random runs and capability URLs; a value found once is replaced wherever
+the event repeats it. It is a pattern search: a bare value with nothing that marks it can pass.
 
 ## Staging
+
+The spool, the batch files and the upload are `homelabnext/lake_staging.py`, and the service plumbing (settings, key and size checks, flusher, start and stop) `homelabnext/lake_receiver.py`; the [`vulnerability-intake`](../vulnerability-intake/README.md) receiver uses the same two.
 
 Rows are appended to `spool/current.ndjson`. Every `audit_trail_flush_s` seconds (30), or when
 `audit_trail_flush_rows` (500) wait, the spool is closed into a batch file and uploaded, oldest first, as one gzip

@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role misp); local changes are overwritten.
+[Unit]
+Description=homelabnext threat-intel audit-log export (role misp)
+
+[Timer]
+OnCalendar={{ misp_audit_export_oncalendar }}
+RandomizedDelaySec=0
+Persistent=true
+
+[Install]
+WantedBy=timers.target

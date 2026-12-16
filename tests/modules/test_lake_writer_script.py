@@ -1389,3 +1389,16 @@ def test_a_partial_record_is_group_readable_like_the_final_one(lake, store, sche
     _stage_n(store, 2)
     make(lake, store, schemas, tmp_path, max_commit_rows=1, record_every=1).run()
     assert path.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize("sep", [chr(0x2028), chr(0x2029), chr(0x85)])
+def test_a_line_separator_inside_a_string_does_not_cut_the_event(schemas, sep):
+    """JSON allows these characters unescaped in a string; only a newline ends a staged line."""
+    text = f"before{sep}after"
+    lines = [event("raw_archive", 1, full_log=text), event("raw_archive", 2)]
+    data = "\r\n".join(json.dumps(e, ensure_ascii=False) for e in lines).encode() + b"\n"
+    assert sep.encode() in data
+    rows, rejects = lw.prepare(schemas["raw_archive"], data)
+    assert rejects == []
+    assert [r["uid"] for r in rows] == ["raw_archive-1", "raw_archive-2"]
+    assert rows[0]["full_log"] == text

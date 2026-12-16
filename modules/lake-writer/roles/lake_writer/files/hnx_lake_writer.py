@@ -218,7 +218,9 @@ def prepare(schema, data):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return [], [{"line": 0, "reason": "the object is not UTF-8 text", "text": ""}]
-    for n, line in enumerate(text.splitlines(), 1):
+    # "\n" alone ends a line: str.splitlines also cuts at U+2028, U+2029 and U+0085, which JSON
+    # allows inside a string
+    for n, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:

@@ -1,0 +1,4 @@
+---
+group: Added
+---
+A metrics alert can start a diagnosis agent through StackStorm. New event `homelabnext.ops.alert.firing` (names and start time only, a closed schema that never carries alert text). The metrics role's alert forwarder publishes it, one per firing episode, when a site sets `prometheus_event_intake_url` (off by default; also `prometheus_event_intake_auth_ref`, `prometheus_event_intake_allow_plain_http`, `prometheus_event_source`, `prometheus_event_ignore_alertnames` with `AgentJobFailed` and `EventBridge*` by default, `prometheus_event_max_per_run`); a failure to publish never delays its notify posts, routes or heartbeat (exit 2, owed to the next run). New pack `alert-diagnose`, rule D01 (shadow): one `alert-triage` job with no task of its own, one per ten minutes. Binding schema 1.4: `min_shadow_days` may be 0 (still needs a ruling).

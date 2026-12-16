@@ -38,6 +38,7 @@ EXPECTED = {
     "events/agent.job.failed.schema.json",
     "events/agent.job.finished.schema.json",
     "events/schedule.fired.schema.json",
+    "events/ops.alert.firing.schema.json",
     "records/note.schema.json",
     "registers/lesson.schema.json",
     "registers/runbook.schema.json",
@@ -154,6 +155,7 @@ def test_event_schemas_cover_reaction_seam_types():
             "agent.job.failed",
             "agent.job.finished",
             "schedule.fired",
+            "ops.alert.firing",
         )
     }
 

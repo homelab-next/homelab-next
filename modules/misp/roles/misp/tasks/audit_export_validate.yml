@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the audit-log export settings
+  ansible.builtin.assert:
+    that:
+      - misp_audit_export_enabled is boolean
+      - misp_audit_export_backfill is boolean
+      - misp_audit_export_oncalendar is match('^[A-Za-z0-9*:/,.\- ]{1,64}\Z')
+      - >-
+        [misp_audit_export_output, misp_audit_export_state, misp_dir]
+        | reject('match', misp_path_pattern) | list | length == 0
+      - misp_audit_export_output.split('/') | length >= 4
+      - misp_audit_export_state.split('/') | length >= 4
+      - misp_audit_export_output != misp_audit_export_state
+      - misp_audit_export_group is match(misp_audit_export_group_pattern)
+      - misp_audit_export_batch_rows | int >= 1 and misp_audit_export_batch_rows | int <= 20000
+      - misp_audit_export_max_rows | int >= 1 and misp_audit_export_max_rows | int <= 10000000
+      - misp_audit_export_bulk is sequence and misp_audit_export_bulk is not string and misp_audit_export_bulk is not mapping
+      - misp_audit_export_bulk | reject('string') | list | length == 0
+      - misp_audit_export_bulk | reject('match', misp_audit_export_entry_pattern) | list | length == 0
+      - misp_audit_export_logrotate_keep | int >= 1
+      - misp_audit_export_logrotate_max_size is match('^[1-9][0-9]{0,3}[MG]\Z')
+      - >-
+        [misp_audit_export_logrotate_dir, misp_audit_export_last_run_dir, misp_audit_export_last_run_writer]
+        | reject('match', misp_path_pattern) | list | length == 0
+      - misp_audit_export_textfile_dir == '' or misp_audit_export_textfile_dir is match(misp_path_pattern)
+      - misp_audit_export_textfile_owner is match(misp_audit_export_group_pattern)
+      - misp_audit_export_last_run_group is match(misp_audit_export_group_pattern)
+    fail_msg: >-
+      misp: the audit-log export takes a boolean switch, a systemd calendar, canonical absolute paths
+      for the output and the state (two different files), a plain group name, row limits (a batch up to
+      20000, a run up to 10000000), a bulk list of ACTION:MODEL or ACTION:MODEL:UID,UID entries (no
+      spaces) and a logrotate size like 1G

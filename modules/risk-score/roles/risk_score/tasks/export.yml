@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# The open-format exit copy: a consistent copy of the ledger (SQLite's online backup, made by the
+# command as the service user, so a run in the middle of a write cannot tear it) plus its sha256.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The export directory
+      ansible.builtin.file:
+        path: "{{ risk_score_export_dir }}"
+        state: directory
+        owner: "{{ risk_score_user }}"
+        group: "{{ risk_score_group }}"
+        mode: "0750"
+    - name: Is there a ledger yet
+      ansible.builtin.stat:
+        path: "{{ risk_score_state_dir }}/ledger.db"
+      register: risk_score_ledger_stat
+    - name: Write the copy (before the first run there is nothing to copy)
+      ansible.builtin.command:
+        argv: "{{ risk_score_as_service_user + [risk_score_hnx_bin, 'risk', 'export', '--config', risk_score_config_file, '--out', risk_score_export_dir ~ '/ledger.db'] }}"
+      register: risk_score_exported
+      changed_when: true
+      when: risk_score_ledger_stat.stat.exists
+    - name: Hash the copy
+      ansible.builtin.stat:
+        path: "{{ risk_score_export_dir }}/ledger.db"
+        checksum_algorithm: sha256
+      register: risk_score_copy_stat
+      when: risk_score_ledger_stat.stat.exists
+    - name: The copy is the one the command reported
+      ansible.builtin.assert:
+        that:
+          - risk_score_copy_stat.stat.isreg and not risk_score_copy_stat.stat.islnk
+          - (risk_score_exported.stdout | from_json).sha256 == risk_score_copy_stat.stat.checksum
+        fail_msg: "risk-score: the copy is not the file the export wrote (a link, or it changed); run the export again"
+      when: risk_score_ledger_stat.stat.exists
+    - name: Record its sha256
+      ansible.builtin.copy:
+        dest: "{{ risk_score_export_dir }}/ledger.sha256"
+        content: "{{ risk_score_copy_stat.stat.checksum }}  ledger.db\n"
+        owner: "{{ risk_score_user }}"
+        group: "{{ risk_score_group }}"
+        mode: "0640"
+      when: risk_score_ledger_stat.stat.exists
+  tags: [export]

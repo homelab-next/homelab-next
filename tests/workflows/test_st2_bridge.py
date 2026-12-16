@@ -706,7 +706,10 @@ def test_a_durable_that_dead_letters_before_the_bridge_would_is_warned_about(cap
     with caplog.at_level(logging.WARNING, logger=logger):
         bridge(standing(wire), lambda _ev: 202)
     warned = [r.getMessage() for r in caplog.records if "max_deliver 5" in r.getMessage()]
-    assert len(warned) == 3 and "--max-deliver 100" in warned[0], warned
+    assert (
+        len(warned) == len(sb.load_bridge(BRIDGE).subscriptions)
+        and "--max-deliver 100" in warned[0]
+    ), warned
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger=logger):
         bridge(standing(provisioned()), lambda _ev: 202)  # declared with 100: nothing to say
@@ -714,7 +717,7 @@ def test_a_durable_that_dead_letters_before_the_bridge_would_is_warned_about(cap
 
 
 def test_reopening_several_durables_waits_out_one_lease_not_one_each():
-    """A restarted bridge (a new bus) whose three durables each hold an unsettled delivery: their
+    """A restarted bridge (a new bus) whose durables each hold an unsettled delivery: their
     leases were all granted before the new bus existed, so it waits one lease in all."""
     wire, clock, slept = provisioned(), Clock(), []
     old = standing(wire)
@@ -734,7 +737,7 @@ def test_reopening_several_durables_waits_out_one_lease_not_one_each():
     )  # fmt: skip
     for s in cfg.subscriptions:
         new.consumer(s.durable, s.subject, max_deliver=5)
-    assert len(cfg.subscriptions) == 3 and len(slept) == 1
+    assert len(cfg.subscriptions) >= 3 and len(slept) == 1
     assert sb.ACK_WAIT_S < sum(slept) <= sb.ACK_WAIT_S + 1.0
 
 
@@ -790,7 +793,7 @@ def test_the_provisioner_creates_pull_durables_through_the_filtered_create_only(
         s.durable for s in sb.load_bridge(BRIDGE).subscriptions
     ]
     creates = [(s, json.loads(p)) for s, p, _h in wire.log[before:] if ".CONSUMER.CREATE." in s]
-    assert len(creates) == 3
+    assert len(creates) == len(sb.load_bridge(BRIDGE).subscriptions)
     for subject, body in creates:
         cfg = body["config"]
         assert (
@@ -856,7 +859,7 @@ def test_the_provisioner_names_a_durable_that_drifted_from_its_declaration():
     with pytest.raises(nj.NotProvisioned) as exc:
         nj.provision_consumers(wire, stream="HNX", durables=[*bridge_durables(), new])
     msg = str(exc.value)
-    assert msg.count("differs from its declaration") == 3 and msg.endswith(
+    assert msg.count("differs from its declaration") == len(sb.load_bridge(BRIDGE).subscriptions) and msg.endswith(
         "(created first: bridge-new)"), msg  # fmt: skip
     assert "bridge-new" in wire.streams["HNX"].consumers
     # fields a provisioned durable never sets, made some other way (the fake's config edited)

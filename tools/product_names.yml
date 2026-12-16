@@ -42,6 +42,10 @@ allow:
     reason: "the unit tests of that script, which drive its walk against a stand-in for the first product's attribute search"
   - path: "tests/modules/test_misp_files_script.py"
     reason: "the unit tests of the threat-sharing provider's own helper script (modules/misp/roles/misp/files), which load it by its file name; the provider module's tests are named for the provider"
+  - path: "tests/modules/test_misp_audit_export_script.py"
+    reason: "the unit tests of the threat-sharing provider's own audit-log export script (modules/misp/roles/misp/files), which load it by its file name; the provider module's tests are named for the provider"
+  - path: "tests/roles/test_misp_audit_export_role.py"
+    reason: "the role tests of the threat-sharing provider's audit-log export hook (modules/misp/roles/misp), which run it by the role's path; the provider module's tests are named for the provider"
   - path: "tests/modules/test_wazuh_rules_script.py"
     reason: "the unit tests of the SIEM provider's own rules-sync helper (modules/wazuh/roles/wazuh/files), which load it by its file name; the provider module's tests are named for the provider"
   - path: "modules/dfir-iris/roles/dfir_iris/vars/main.yml"
@@ -309,3 +313,12 @@ allow:
     reason: "the package's dependency lists and extras name the packages they install: a dependency is named by its package name, which may be a product's"
   - path: "constraints/ci.txt"
     reason: "the hash-locked lock file generated from pyproject.toml's dependency lists: it names every package it pins"
+
+# moved: a reviewed split whose new path may carry the counts its source had at the base commit
+moved:
+  - from: tests/workflows/test_workflows_st2.py
+    to: workflows/stackstorm/bridge.json
+    reason: "the rendered event bridge file names one durable per bound rule (st2-<type>): a new rule adds a durable here, and the same change took three mentions out of the tests that name the engine"
+  - from: tests/workflows/test_workflows_st2.py
+    to: workflows/stackstorm/homelabnext/rules/on_alert_diagnose.yaml
+    reason: "the rendered rule of the alert-diagnose pack: every rendered rule names the engine's webhook trigger type; the same change took three mentions out of the tests that name the engine"

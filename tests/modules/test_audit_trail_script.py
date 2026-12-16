@@ -9,6 +9,7 @@ import http.client
 import importlib.machinery
 import importlib.util
 import json
+import os
 import socket
 import threading
 from datetime import UTC, datetime
@@ -18,6 +19,8 @@ import pytest
 
 from conformance.fakes.object_store import FakeObjectStore
 from homelabnext.lake import FakeLake
+from homelabnext.lake_receiver import Refused, flusher
+from homelabnext.lake_staging import CURRENT, staging_key
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "modules/audit-trail/roles/audit_trail/files/hnx_audit_trail.py"
@@ -124,7 +127,7 @@ def test_an_event_is_accepted_with_its_uid_and_is_on_disk_before_the_answer(serv
     srv, _spool, _ = server
     status, doc = post(srv, event(1))
     assert (status, doc) == (202, {"status": "accepted", "uid": "ev-1"})
-    spooled = (tmp_path / "spool" / aa.CURRENT).read_text().splitlines()
+    spooled = (tmp_path / "spool" / CURRENT).read_text().splitlines()
     assert len(spooled) == 1 and json.loads(spooled[0])["uid"] == "ev-1"
 
 
@@ -139,11 +142,11 @@ def test_health_needs_no_credential(server):
 def test_a_missing_or_wrong_key_is_refused_and_nothing_is_kept(server, tmp_path, key):
     srv, _, _ = server
     assert post(srv, event(1), key=key)[0] == 401
-    assert not (tmp_path / "spool" / aa.CURRENT).exists()
+    assert not (tmp_path / "spool" / CURRENT).exists()
 
 
 def test_the_key_is_compared_in_constant_time():
-    text = SCRIPT.read_text()
+    text = (ROOT / "homelabnext/lake_receiver.py").read_text()  # the shared handler
     # bytes compared, no hash (CodeQL py/weak-sensitive-data-hashing)
     assert "hmac.compare_digest" in text and "hashlib" not in text
 
@@ -161,7 +164,7 @@ def test_a_body_over_the_cap_is_a_400_and_is_not_kept(server, tmp_path):
     big = json.dumps(event(1, note="x" * aa.MAX_BODY)).encode()
     assert len(big) > aa.MAX_BODY
     assert post(srv, None, raw=big)[0] == 400
-    assert not (tmp_path / "spool" / aa.CURRENT).exists()
+    assert not (tmp_path / "spool" / CURRENT).exists()
     ok = json.dumps(event(2, note="x" * (aa.MAX_BODY - 1000))).encode()
     assert len(ok) <= aa.MAX_BODY and post(srv, None, raw=ok)[0] == 202
 
@@ -190,12 +193,12 @@ def test_an_event_without_an_id_gets_the_content_uid(server):
 
 def test_a_spool_that_cannot_keep_an_event_is_a_503_not_a_lie(server, monkeypatch):
     srv, spool, _ = server
-    monkeypatch.setattr(aa.os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("disk full")))
     assert post(srv, event(1))[0] == 503
     monkeypatch.undo()
     assert post(srv, event(2))[0] == 202
     # the failed event left no half line in front of the next one
-    cur = (spool.dir / aa.CURRENT).read_text().splitlines()
+    cur = (spool.dir / CURRENT).read_text().splitlines()
     assert [json.loads(x)["uid"] for x in cur] == ["ev-2"]
 
 
@@ -288,7 +291,7 @@ def test_a_spool_a_crash_left_is_staged_by_the_next_start(tmp_path):
     spool.append(event(2))
     del spool  # the process died without a flush
     again, _ = make_spool(tmp_path, store=store)
-    assert again.pending() == 1 and not (tmp_path / "spool" / aa.CURRENT).exists()
+    assert again.pending() == 1 and not (tmp_path / "spool" / CURRENT).exists()
     assert again.flush() == (1, 0)
     assert [r["uid"] for r in lines_of(store, staged(store)[0])] == ["ev-1", "ev-2"]
 
@@ -324,7 +327,7 @@ def test_concurrent_senders_lose_nothing_and_never_interleave_a_line(tmp_path):
 def test_the_staging_key_is_the_lake_writers(tmp_path):
     for when in (T0, datetime(2027, 1, 2, 23, 59, 59, tzinfo=UTC)):
         for gz in (True, False):
-            assert aa.staging_key(PREFIX, "agent_audit", when, "abc", gz=gz) == lw.staging_key(
+            assert staging_key(PREFIX, "agent_audit", when, "abc", gz=gz) == lw.staging_key(
                 PREFIX, "agent_audit", when, "abc", gz=gz
             )
 
@@ -384,7 +387,7 @@ def test_a_complete_environment_builds_and_a_bad_one_is_refused_with_exit_2(tmp_
         ("HNX_AA_INGEST_KEY", ""),
         ("HNX_AA_SPOOL_DIR", ""),
     ]:
-        with pytest.raises(aa.Refused):
+        with pytest.raises(Refused):
             aa.Config(env(tmp_path, **{name: value}))
         assert aa.main(env(tmp_path, **{name: value})) == 2
 
@@ -430,7 +433,7 @@ def test_the_flusher_survives_a_failing_flush_and_stops_when_told(tmp_path):
 
     spool.flush = flush
     stop = threading.Event()
-    t = threading.Thread(target=aa.flusher, args=(spool, 3600, stop))
+    t = threading.Thread(target=flusher, args=(spool, 3600, stop))
     t.start()
     spool.wake.set()
     for _ in range(100):
@@ -442,3 +445,18 @@ def test_the_flusher_survives_a_failing_flush_and_stops_when_told(tmp_path):
     stop.set()
     t.join(timeout=5)
     assert calls and not t.is_alive()
+
+
+def test_a_hooks_flat_payload_is_a_full_row_and_a_repeat_is_another(server, tmp_path):
+    srv, _spool, _ = server
+    doc = {
+        "source_app": "claude",
+        "event_type": "tool_called",
+        "tool": {"qualified": "claude.Bash", "command": "ls"},
+    }
+    answers = [post(srv, doc) for _ in range(2)]
+    assert [a[0] for a in answers] == [202, 202]
+    rows = [json.loads(ln) for ln in (tmp_path / "spool" / CURRENT).read_text().splitlines()]
+    assert len({r["uid"] for r in rows}) == 2
+    assert {r["source_app"] for r in rows} == {"claude"}
+    assert {r["tool_qualified"] for r in rows} == {"claude.Bash"}

@@ -1,0 +1,92 @@
+{
+  "coalesce": {
+    "key": "$event.source",
+    "window_s": 600
+  },
+  "digest": "sha256:6a26844388673063c6f7752285cb6754f60ce0c8f5814aac0d901b9775b127cc",
+  "mode": "shadow",
+  "pack": {
+    "actor": "profile:workflow-agents",
+    "broker_manifest": "workflows/broker.manifest.json",
+    "description": "Queue one alert-triage job when a metrics alert starts firing.",
+    "fixtures": [
+      {
+        "event": {
+          "data": {
+            "active_at": "2026-01-01T00:00:00Z",
+            "alert_ref": "alert:DiskAlmostFull@host-a.example:9100",
+            "alertname": "DiskAlmostFull",
+            "instance": "host-a.example:9100",
+            "severity": "warning"
+          },
+          "id": "evt-alert-0001",
+          "source": "svc:metrics",
+          "specversion": "1.0",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.ops.alert.firing"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "agent.job.submit",
+              "params": {
+                "agent_key": "alert-triage",
+                "idempotency_key": "evt-alert-0001",
+                "priority": 70
+              },
+              "result": "executed",
+              "target": "svc:orchestrator"
+            }
+          ]
+        },
+        "name": "firing-alert-queues-a-triage-job"
+      },
+      {
+        "event": {
+          "data": {
+            "active_at": "2026-01-01T00:00:00Z",
+            "alert_ref": "alert:DiskAlmostFull@host-a.example:9100",
+            "alertname": "DiskAlmostFull"
+          },
+          "id": "evt-alert-0002",
+          "source": "svc:automation",
+          "specversion": "1.0",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.ops.alert.firing"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "wrong-source-not-triggered"
+      }
+    ],
+    "pack": "alert-diagnose",
+    "steps": [
+      {
+        "action": "agent.job.submit",
+        "id": "submit",
+        "kind": "action",
+        "params": {
+          "agent_key": "alert-triage",
+          "idempotency_key": "$event.id",
+          "priority": 70
+        },
+        "target": "svc:orchestrator"
+      }
+    ],
+    "trigger": {
+      "event": "homelabnext.ops.alert.firing",
+      "where": [
+        {
+          "equals": "svc:metrics",
+          "ref": "$event.source"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "risky": {
+    "submit": false
+  }
+}

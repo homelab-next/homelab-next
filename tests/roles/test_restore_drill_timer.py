@@ -252,6 +252,30 @@ def test_a_failed_guest_is_drilled_again_after_the_ones_that_passed(lab):
     )
 
 
+def test_a_guest_that_keeps_failing_does_not_stop_the_others_being_drilled(lab):
+    make_export(lab / "guestfs")
+    (lab / "snapshots.json").write_text(json.dumps({"primary": [snap(130)], "second": [snap(130)]}))
+    tried = []
+    for day in range(6):  # app-b has no snapshot: it fails every time, and was never verified
+        load().main(["--config", str(lab / "cfg.json"), "--at", str(NOW + day * 60), "rotate"])
+        rec = records(lab)["guests"]
+        tried.append(
+            max(
+                rec,
+                key=lambda g: max(rec[g].get("last_verified", ""), rec[g].get("last_failure", "")),
+            )
+        )
+    assert tried == ["guest:app-a", "guest:app-b"] * 3
+
+
+def test_an_unmount_that_fails_says_why(lab, monkeypatch, capsys):
+    fake(lab / "bin/umount", "import sys\nsys.exit('umount: target is busy.')\n")
+    mod = load()
+    monkeypatch.setattr(mod.os.path, "ismount", lambda p: str(p).endswith("/mnt"))
+    rc = mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-b", "app-b"])
+    assert rc == 1 and "target is busy" in json.loads(capsys.readouterr().out)["failure"]
+
+
 def test_the_notice_goes_out_once_per_change_of_state(lab, monkeypatch):
     sent = []
     mod = load()
@@ -510,6 +534,15 @@ def test_a_symlinked_directory_in_the_path_is_not_walked(tmp_path):
     (img / "var/backups/loop").symlink_to(img / "var/backups")
     found = mod.find_exports(str(img))
     assert found == ["var/backups/compose/db-app/export/db/manifest.json"]
+
+
+@pytest.mark.parametrize("present", ["", "var", "var/lib", "var/backups", "var/lib/hnx-modules"])
+def test_the_search_for_exports_leaves_no_directory_open(tmp_path, present):
+    """One open directory keeps the image busy: it can then be neither unmounted nor detached."""
+    (tmp_path / "img" / present).mkdir(parents=True)
+    before = os.listdir("/proc/self/fd")
+    assert load().find_exports(str(tmp_path / "img")) == []
+    assert len(os.listdir("/proc/self/fd")) == len(before)
 
 
 def test_an_oversized_manifest_is_refused(tmp_path):

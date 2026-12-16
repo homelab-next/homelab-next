@@ -6,13 +6,13 @@
 #   purpose: Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.
 #   owner: platform
 #   trigger: [timer:prometheus/alerts, role:prometheus]
-#   inputs: the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; --test (post one channel-test message to the alert topic and to each route's topic); --self-test-storm (render a 60-alert storm, post nothing)
-#   outputs: the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes)
+#   inputs: the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)
+#   outputs: the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)
 #   installs_to: /usr/local/libexec/homelabnext/prometheus-alert-notify
 #   exit:
 #     "0": checked (and alerted, if the firing set changed)
 #     "1": the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver)
-#     "2": the alert, a route's alert or webhook call, or the heartbeat could not be sent; it stays owed to the next run
+#     "2": the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run
 """Managed by homelabnext (role prometheus); local changes are overwritten.  The metrics service
 evaluates the alert rules; this posts what fires.  State-diffed, as every alerting control here:
 a message goes out only when the SET of firing alerts differs from the set last posted (new ones
@@ -29,8 +29,19 @@ its own, posts a STABLE title (LL-208: counts go in the body) to its own topic a
 when that set changes ("cleared", at priority 3, once when it empties), and, while the set is not
 empty, POSTs its webhook at most every `webhook_every` seconds with a FIXED body naming only the
 route. No alert text ever reaches the webhook: it starts an automated agent, and a label or a
-summary is text anyone who can write a metric chooses."""
+summary is text anyone who can write a metric chooses.
 
+Alert events (prometheus_event_intake_url, off by default) are the same rule taken further: a
+firing episode of an alert becomes one event for the events bus, so a workflow rule can start a
+diagnosis agent.  The event carries only the alert's name, its instance, its severity label and
+the start time, in a strict character set; an alert whose name or instance does not fit is
+skipped and logged once, never rewritten, and the ignore list keeps the alerts about the agents
+and the event bridge themselves from starting one.  The id derives from the alert's key and its
+start time, so a retry is a duplicate at the intake.  Which episodes were accepted is a state of
+its own; a post that failed stays owed to the next run, a 409 is recorded and not retried, and a
+failure here never stops or delays the posts above."""
+
+import hashlib
 import json
 import os
 import re
@@ -51,6 +62,12 @@ HEARTBEAT_EVERY = {{ (prometheus_heartbeat_every_minutes | int) * 60 }}
 UNREACHABLE_AFTER = {{ ((prometheus_unreachable_after_minutes | int * 60) // (prometheus_alert_interval_seconds | int)) | int }}
 BODY_MAX = {{ prometheus_alert_body_max_bytes | int }}  # the notify service answers HTTP 400 to a body over 4096 bytes (no attachments)
 ROUTE_AUTH_DIR = {{ prometheus_route_auth_dir | to_json }}
+# alert events: no intake URL, no events (the rest of the script is then as it was)
+EVENT_URL = {{ prometheus_event_intake_url | to_json }}
+EVENT_TOKEN_FILE = {{ prometheus_event_auth_file | to_json }}
+EVENT_SOURCE = {{ prometheus_event_source | to_json }}
+EVENT_IGNORE = {{ prometheus_event_ignore_alertnames | to_json }}  # exact names; one ending in * is a prefix
+EVENT_MAX = {{ prometheus_event_max_per_run | int }}  # events posted per run; the rest are owed to the next
 # the alert routes, normalised: an absent alertname_in or label_regex matches nothing by itself
 ROUTES = [
 {% for r in prometheus_alert_routes %}
@@ -68,9 +85,17 @@ ROUTES = [
 STATE = os.path.join(STATE_DIR, "alert-state.json")
 SEND_STATUS = os.path.join(STATE_DIR, "send-status.json")
 HEARTBEAT = os.path.join(STATE_DIR, "heartbeat.json")
+EVENTS = os.path.join(STATE_DIR, "events-state.json")
 WATCHDOG = "Watchdog"  # the always-firing rule: its presence proves the rules are loaded and evaluated
 SAFE = re.compile(r"[^A-Za-z0-9.+_:/ %~=,()-]")
 CRITICAL = 4  # the priority of a message that names a critical alert
+EVENT_TYPE = "homelabnext.ops.alert.firing"
+# the strict forms of schemas/events/ops.alert.firing.schema.json: no space, no quote, nothing a prompt could ride in
+EVENT_NAME = re.compile(r"[A-Za-z_:][A-Za-z0-9_:]{0,99}")
+EVENT_INSTANCE = re.compile(r"[A-Za-z0-9_.:/-]{1,100}")
+EVENT_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+EVENT_SEVERITIES = ("info", "warning", "critical")
+EVENT_TIMEOUT = 5  # seconds: a slow intake costs one wait per run, the run stops at its first failure
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -127,15 +152,16 @@ def record(error=None):
 
 
 def firing_alerts():
-    """({key: (severity, summary)}, watchdog_firing, {key: labels}) for the alerts in the firing
-    state (pending is not yet).  The Watchdog is the heartbeat's proof of life, never an alert to
-    post.  The labels are what the alert routes match on (as the metrics service gave them)."""
+    """({key: (severity, summary)}, watchdog_firing, {key: labels}, {key: activeAt}) for the alerts
+    in the firing state (pending is not yet).  The Watchdog is the heartbeat's proof of life, never
+    an alert to post.  The labels are what the alert routes match on (as the metrics service gave
+    them); activeAt is when the episode began, for the alert events."""
     req = urllib.request.Request(API + "/api/v1/alerts", headers={"Accept": "application/json"})
     with OPENER.open(req, timeout=10) as resp:
         doc = json.load(resp)
     if doc.get("status") != "success":
         raise ValueError("the metrics service answered a status other than success")
-    found, watchdog, labelled = {}, False, {}
+    found, watchdog, labelled, active = {}, False, {}, {}
     for alert in doc["data"]["alerts"]:
         if alert.get("state") != "firing":
             continue
@@ -147,7 +173,8 @@ def firing_alerts():
         summary = clean(alert.get("annotations", {}).get("summary") or key)
         found[key] = (clean(labels.get("severity", ""), 16), summary)
         labelled[key] = {str(k): str(v) for k, v in labels.items()}
-    return found, watchdog, labelled
+        active[key] = str(alert.get("activeAt", ""))
+    return found, watchdog, labelled, active
 
 
 def read_token(path):
@@ -426,6 +453,106 @@ def run_routes(firing, labelled):
     return max([run_route(route, firing, labelled, now) for route in ROUTES], default=0)
 
 
+def ignored(name):
+    """True for an alert on the ignore list: an exact name, or a prefix when the entry ends in *."""
+    return any(name.startswith(p[:-1]) if p.endswith("*") else name == p for p in EVENT_IGNORE)
+
+
+def event_id(key, active_at):
+    """The id of one firing episode, as homelabnext.events.envelope.derive_event_id makes it for
+    this type and source (a test holds the two equal): a pure function of the alert's key and its
+    start, so a retry, or a second host, sends the same id."""
+    material = json.dumps([EVENT_TYPE, EVENT_SOURCE, "", f"{key}|{active_at}"], separators=(",", ":"), ensure_ascii=True)
+    return "evt-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+def build_event(key, labels, active_at):
+    """(event id, event, "") for one episode, or (id, None, why) when its name, instance or start do
+    not fit the strict forms.  Nothing is rewritten, and nothing but those names is put in the event."""
+    name, instance = labels.get("alertname", ""), labels.get("instance", "")
+    eid = event_id(key, active_at)
+    if not EVENT_NAME.fullmatch(name):
+        return eid, None, "its name is not a plain alert name"
+    if instance and not EVENT_INSTANCE.fullmatch(instance):
+        return eid, None, "its instance label is not in the plain character set"
+    if not EVENT_TIME.fullmatch(active_at):
+        return eid, None, "its start time is not a timestamp"
+    data = {"alert_ref": f"alert:{name}@{instance}" if instance else f"alert:{name}", "alertname": name, "active_at": active_at}
+    if labels.get("severity") in EVENT_SEVERITIES:
+        data["severity"] = labels["severity"]
+    if instance:
+        data["instance"] = instance
+    # time is the start of the episode, not now: a retry's body is then the same as the first try's
+    return eid, {"specversion": "1.0", "id": eid, "source": EVENT_SOURCE, "type": EVENT_TYPE, "time": active_at, "data": data}, ""
+
+
+def post_event(event):
+    """POST one event to the intake: the bearer token, no redirect.  Returns the HTTP status that
+    counts (200, 202, 409); any other answer raises (an HTTPError names its status only)."""
+    token = read_token(EVENT_TOKEN_FILE)
+    headers = {"Content-Type": "application/cloudevents+json", "Idempotency-Key": event["id"], "Authorization": "Bearer " + token}
+    req = urllib.request.Request(EVENT_URL, data=json.dumps(event, separators=(",", ":")).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with OPENER.open(req, timeout=EVENT_TIMEOUT) as resp:
+            resp.read()
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        if exc.code != 409:
+            raise
+        return 409
+    if status not in (200, 202):
+        raise ValueError(f"the event intake answered HTTP {status}")
+    return status
+
+
+def run_events(firing, labelled, active):
+    """One event per firing episode (an alert's key and its start) that is not ignored and was not
+    accepted before; at most EVENT_MAX posts per run, oldest first.  Returns 0, or 2 when an event
+    is owed (a post failed: the next run tries it again).  The state keeps only episodes still
+    firing, each as accepted, conflict (a 409: recorded, never retried) or skipped (not in the
+    strict forms: logged once)."""
+    if not EVENT_URL:
+        return 0
+    try:
+        with open(EVENTS, encoding="utf-8") as fh:
+            held = json.load(fh).get("episodes", {})
+    except (OSError, ValueError, AttributeError):
+        held = {}
+    held = held if isinstance(held, dict) else {}
+    episodes = {}
+    for key in firing:
+        labels = labelled.get(key, {})
+        if ignored(labels.get("alertname", "")):
+            continue
+        eid, event, why = build_event(key, labels, active.get(key, ""))
+        episodes[eid] = (active.get(key, ""), key, event, why)
+    state = {eid: held[eid] for eid in episodes if held.get(eid) in ("accepted", "conflict", "skipped")}
+    rc, posted = 0, 0
+    for eid, (_at, key, event, why) in sorted(episodes.items(), key=lambda kv: (kv[1][0], kv[1][1])):
+        if eid in state:
+            continue
+        if event is None:
+            print(f"alert event skipped: {clean(key.split('|')[0], 64)} {why}", file=sys.stderr)
+            state[eid] = "skipped"
+            continue
+        if posted >= EVENT_MAX:
+            break  # the rest are for the next run: a bound, not a failure
+        posted += 1
+        try:
+            state[eid] = "conflict" if post_event(event) == 409 else "accepted"
+        except Exception as exc:  # owed: tried again on the next run
+            print(f"alert event not sent: {describe(exc, 'the event intake')}", file=sys.stderr)
+            rc = 2
+            if not isinstance(exc, urllib.error.HTTPError) or exc.code in (401, 403, 404, 421) or exc.code >= 500:
+                break  # the intake is down or the configuration is wrong: every other event would fail the same way
+    try:
+        write_private(EVENTS, {"episodes": state})
+    except OSError as exc:
+        print(f"alert event state not written: {type(exc).__name__}", file=sys.stderr)
+        rc = 2
+    return rc
+
+
 def main():
     if "--test" in sys.argv[1:]:
         return run_test()
@@ -434,7 +561,7 @@ def main():
     alerted, misses, unreachable_posted = load_state()
     rc = 0
     try:
-        firing, watchdog, labelled = firing_alerts()
+        firing, watchdog, labelled, active = firing_alerts()
     except Exception as exc:
         misses += 1
         print(f"the metrics service could not be asked: {describe(exc)}", file=sys.stderr)
@@ -462,7 +589,14 @@ def main():
     routes_rc = run_routes(firing, labelled)
     # a failing alert post (rc 2) skips the heartbeat on purpose: the notify path is broken, so the
     # heartbeat could not be delivered either, and the watch's silence is then the honest signal
-    return rc or heartbeat(watchdog) or routes_rc
+    heartbeat_rc = 0 if rc else heartbeat(watchdog)
+    # the alert events come last and cannot raise: a failure of theirs delays and stops nothing above
+    try:
+        events_rc = run_events(firing, labelled, active)
+    except Exception as exc:
+        print(f"alert events failed: {type(exc).__name__}", file=sys.stderr)
+        events_rc = 2
+    return rc or heartbeat_rc or routes_rc or events_rc
 
 
 if __name__ == "__main__":
