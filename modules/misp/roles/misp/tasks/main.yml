@@ -118,3 +118,6 @@
 - name: Set the administrator's and the consumers' API keys
   ansible.builtin.include_tasks: keys.yml
   when: misp_start | bool
+
+- name: The audit-log export (a timer that appends the audit table's new rows to a file; off by default)
+  ansible.builtin.include_tasks: audit_export.yml

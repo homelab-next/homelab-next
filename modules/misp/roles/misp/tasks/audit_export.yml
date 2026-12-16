@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+# The audit-log export (README, "Who changed what: the audit-log export"): a script, a oneshot service
+# and a timer, a state directory, the output file (0640, the agent's group) and its rotation. Off
+# unless misp_audit_export_enabled; turned off again, the timer is disabled and the files are kept.
+- name: Validate the audit-log export settings
+  ansible.builtin.include_tasks: audit_export_validate.yml
+
+- name: Find out whether the timer is installed
+  ansible.builtin.stat:
+    path: "{{ misp_audit_export_unit_dir }}/hnx-misp-audit-export.timer"
+  register: misp_audit_timer_file
+  when: not (misp_audit_export_enabled | bool)
+
+- name: Disable the timer of an export that was turned off
+  ansible.builtin.command:
+    argv: [systemctl, disable, --now, hnx-misp-audit-export.timer]
+  when: not (misp_audit_export_enabled | bool) and misp_audit_timer_file.stat.exists | default(false) and not ansible_check_mode
+  changed_when: true
+
+- name: Install the audit-log export
+  when: misp_audit_export_enabled | bool
+  block:
+    - name: The directories exist (the state is root's alone; the output is the agent group's to read)
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ misp_owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: "{{ misp_audit_export_bin_dir }}", group: "{{ misp_group }}", mode: "0755"}
+        - {path: "{{ misp_audit_export_state | dirname }}", group: "{{ misp_group }}", mode: "0700"}
+        - {path: "{{ misp_audit_export_output | dirname }}", group: "{{ misp_audit_export_group }}", mode: "0750"}
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: The output file exists with its owner, group and mode (its content is never touched)
+      ansible.builtin.file:
+        path: "{{ misp_audit_export_output }}"
+        state: touch
+        owner: "{{ misp_owner }}"
+        group: "{{ misp_audit_export_group }}"
+        mode: "0640"
+        modification_time: preserve
+        access_time: preserve
+
+    - name: Install the exporter
+      ansible.builtin.copy:
+        src: hnx_misp_audit_export.py
+        dest: "{{ misp_audit_export_bin_dir }}/hnx-misp-audit-export"
+        owner: "{{ misp_owner }}"
+        group: "{{ misp_group }}"
+        mode: "0755"
+
+    - name: Install the shared last-run writer and the record directory (role last_run)
+      ansible.builtin.include_role:
+        name: last_run
+      vars:
+        last_run_dir: "{{ misp_audit_export_last_run_dir }}"
+        last_run_group: "{{ misp_audit_export_last_run_group }}"
+        last_run_writer: "{{ misp_audit_export_last_run_writer }}"
+
+    - name: The textfile directory exists
+      ansible.builtin.file:
+        path: "{{ misp_audit_export_textfile_dir }}"
+        state: directory
+        owner: "{{ misp_owner }}"
+        group: "{{ misp_group }}"
+        mode: "0755"
+      when: misp_audit_export_textfile_dir | length > 0
+
+    - name: Install the rotation rule
+      ansible.builtin.template:
+        src: logrotate.j2
+        dest: "{{ misp_audit_export_logrotate_dir }}/hnx-misp-audit"
+        owner: "{{ misp_owner }}"
+        group: "{{ misp_group }}"
+        mode: "0644"
+
+    - name: Write the service and timer units
+      ansible.builtin.template:
+        src: "hnx-misp-audit-export.{{ item }}.j2"
+        dest: "{{ misp_audit_export_unit_dir }}/hnx-misp-audit-export.{{ item }}"
+        owner: "{{ misp_owner }}"
+        group: "{{ misp_group }}"
+        mode: "0644"
+      loop: [service, timer]
+      register: misp_audit_units
+
+    - name: Reload systemd (units changed)
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      when: misp_audit_units is changed and not ansible_check_mode
+      changed_when: true
+
+    - name: Enable and start the timer
+      ansible.builtin.command:
+        argv: [systemctl, enable, --now, hnx-misp-audit-export.timer]
+      when: misp_start | bool and not ansible_check_mode
+      changed_when: misp_audit_units is changed

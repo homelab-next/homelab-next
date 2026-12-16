@@ -29,6 +29,7 @@
 #     - timer:media_automation/cleanup-downloads
 #     - timer:media_automation/rename-cleanup
 #     - timer:media_automation/stalled-repair
+#     - timer:misp/hnx-misp-audit-export
 #     - timer:needrestart/check
 #     - timer:needrestart/reboot
 #     - timer:ntfy/deadman

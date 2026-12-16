@@ -128,6 +128,41 @@ instance, own-system telemetry rather than intelligence (decision D-12 of the de
 The dump excludes the table entirely (`--ignore-table`); on an import the freshly built, empty
 table stays. The manifest says so (`excluded_tables`).
 
+## Who changed what: the audit-log export
+
+Off by default (`misp_audit_export_enabled: true` turns it on). A systemd timer (every ten minutes,
+`misp_audit_export_oncalendar`) runs `hnx-misp-audit-export`, which reads the platform's `audit_logs`
+table **read-only** (a SELECT in a read-only, time-bounded session, as the database container's own
+account: nothing secret is on the host or a command line) and appends each new row as one JSON line to
+`misp_audit_export_output` (`/var/log/hnx-misp-audit/audit.json`, mode 0640, group
+`misp_audit_export_group`: set it to the SIEM agent's group, and point the agent's file collector at it).
+
+- **Lines** are flat: `hnx_source: misp-audit`, `misp_id`, `misp_created` (RFC 3339 UTC), `misp_user_id`,
+  `misp_org_id`, `misp_authkey_id`, `misp_ip`, `misp_request_type`, `misp_request_id`, `misp_action`,
+  `misp_model`, `misp_model_id`, `misp_model_title`, `misp_event_id`, `misp_change_present`. The `change`
+  column (it can hold an API key change) is **never selected**, only whether it is present.
+- **Bulk noise.** Over 99 % of the rows are feed imports. Pairs in `misp_audit_export_bulk`
+  (`ACTION:MODEL`, or `ACTION:MODEL:UID,UID` for those users only) are not written row by row: one
+  summary line per run, action, model and user carries `misp_summary: true`, `misp_count`, `misp_first_id`
+  and `misp_last_id`. The default list is the three imports (`add` of attributes, galaxy clusters and
+  their relations) and `soft_delete:Attribute:0`, the deletion by user 0, the platform's own system
+  user; a person's deletion has a real user id and is always written whole.
+- **First run** starts at the table's current end (`misp_audit_export_backfill: true` starts at its first
+  row). The state (the last id, root-only) is replaced atomically **after** the lines are fsynced, so a
+  crash can repeat lines, never lose them; a consumer keys on `misp_id`.
+- **Bounded.** `misp_audit_export_batch_rows` rows per query, `misp_audit_export_max_rows` per run; when
+  more remain the run says so and the next one continues. A row is carried as hex, one per line, because
+  the client's batch mode escapes JSON twice, `--raw` breaks on newlines in a field and `JSON_ARRAYAGG` is
+  cut at 1 MiB.
+- **A reset table** (its highest id is below the state, or a different row sits at the state's id, as
+  after an import, which leaves an empty one) fails the run once, loudly, and restarts from the first
+  row: lines may repeat, none are skipped. A table reset and refilled past the old id between two runs
+  looks like a continuation and is not caught.
+- **Rotation** is by rename (weekly, or at `misp_audit_export_logrotate_max_size`, eight kept); the
+  exporter reopens the file on every run, so a tailing agent follows the rename and never re-reads.
+- **Metrics** (`hnx_misp_audit_export_{last_success_timestamp_seconds,last_id,ids_remaining,rows_last_run}`)
+  go to `misp_audit_export_textfile_dir` (empty: none); the run is also in the shared last-run record.
+
 ## Importing the old instance
 
 The source is a zstd `mysqldump` of the `misp` database without `audit_logs` (the form `export`
