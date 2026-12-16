@@ -999,7 +999,9 @@ def _scan_line(
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     """git on ``cwd``'s own repository.  A hook run from a linked worktree inherits ``GIT_DIR``: git then
     takes ``cwd`` for the top of the work tree and no longer reads the ignore rules above it."""
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX")}
+    env = {
+        k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX")
+    }
     return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, check=False, env=env)
 
 
