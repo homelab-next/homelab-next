@@ -661,9 +661,9 @@ ctranslate2==4.9.1 \
     --hash=sha256:f9204ac4956ab909f7abbe5c58335c1d2f78cdd89430b178c4924f95276b4b10 \
     --hash=sha256:fca79a49cf9e3afe9fde85307643c74b5221e8854146803b7f9c9cd68af169e4
     # via faster-whisper
-cyclonedx-bom==7.5.0 \
-    --hash=sha256:396cc8c9cb7533d25a21f930b45d2699a1839e3ba2be9ba88f8bd61c566b51dc \
-    --hash=sha256:a3020e225107214a66cb9c79ae83e3a71640a06d4ff3a0e2f9cb0d238f7061fd
+cyclonedx-bom==9.0.2 \
+    --hash=sha256:0a5ef63f9e22fd68058fa775666cfd5c77b5764911e56f2094f6d0ffad81973d \
+    --hash=sha256:80db0bba11a2dcfdabd7383e374ad3b0aab9d359bb107ff12dd0e8da85bd2398
     # via -r constraints/ci-tools.in
 cyclonedx-python-lib==11.13.0 \
     --hash=sha256:e0aaeb8c9c2303af93764cefb4bc7b845ab77673540e7aaa6a650e43733ad7a7 \
