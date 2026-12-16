@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# D01: a metrics alert that starts firing starts one alert-triage job, instead of waiting for a
+# person to read the page.  The pack never runs an agent: it asks the broker to put one job on the
+# orchestration controller's queue, which admits it by priority against live load.  The event is
+# homelabnext.ops.alert.firing from the metrics service's alert forwarder (modules/prometheus); it
+# names the alert and nothing else, because alert text is chosen by whoever can write a metric.
+# The step therefore sends NO task_description.  A job's task_description replaces the profile's
+# default task, so a name there would strip the agent of its instructions; the agent's standing
+# task reads every firing alert from the metrics service itself and diagnoses the ones it has no
+# finding for.  That makes one job enough for a burst: the rule coalesces on the source, so every
+# alert inside the window folds into the job already queued (workflows/stackstorm.yml).  The event
+# stays per episode (alert_ref and active_at) for the dedupe, the logs and later rules.  The event
+# id is the idempotency key, so a redelivered event cannot queue a second job.  Priority 70 yields
+# to interactive work (the controller's default is 50, a lower number starts first) and to the
+# scheduled jobs of the CTI packs, and keeps ahead of A02's retries (90).
+pack: alert-diagnose
+version: 1
+description: Queue one alert-triage job when a metrics alert starts firing.
+trigger:
+  event: homelabnext.ops.alert.firing
+  where:
+    - {ref: $event.source, equals: "svc:metrics"}  # the producer: the metrics service's alert forwarder
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: alert-triage
+      idempotency_key: $event.id
+      priority: 70
+fixtures:
+  - name: firing-alert-queues-a-triage-job
+    event:
+      specversion: "1.0"
+      id: evt-alert-0001
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:DiskAlmostFull@host-a.example:9100
+        alertname: DiskAlmostFull
+        severity: warning
+        instance: host-a.example:9100
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params:
+            agent_key: alert-triage
+            idempotency_key: evt-alert-0001
+            priority: 70
+          result: executed
+  - name: wrong-source-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-alert-0002
+      source: svc:automation
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:DiskAlmostFull@host-a.example:9100
+        alertname: DiskAlmostFull
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      triggered: false
+      calls: []

@@ -25,6 +25,16 @@
       "subject": "homelabnext.decision.returned"
     },
     {
+      "durable": "st2-ops-alert-firing",
+      "rules": [
+        "homelabnext.on_alert_diagnose"
+      ],
+      "sources": [
+        "svc:metrics"
+      ],
+      "subject": "homelabnext.ops.alert.firing"
+    },
+    {
       "durable": "st2-proposal-created",
       "rules": [
         "homelabnext.on_proposal_validate"

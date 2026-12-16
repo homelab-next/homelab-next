@@ -937,8 +937,8 @@ def _check_rule(rule, pack, binding, tracked, bad) -> None:
             ).days
             live = "st2-live"
             want = pr.get("min_shadow_days", DEFAULT_MIN_SHADOW_DAYS)
-            if type(want) is not int or want < 1:
-                bad(live, f"{name}: min_shadow_days must be an integer >= 1, not {want!r}")
+            if type(want) is not int or want < 0:
+                bad(live, f"{name}: min_shadow_days must be an integer >= 0, not {want!r}")
             else:
                 if want < DEFAULT_MIN_SHADOW_DAYS and not pr.get("ruling"):
                     bad(

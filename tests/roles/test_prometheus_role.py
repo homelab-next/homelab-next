@@ -986,6 +986,111 @@ def test_the_webhook_token_is_written_owner_only_and_removed_with_its_webhook(tm
     assert not token.exists() and (auth / "token").exists()
 
 
+# ----------------------------------------------------------------------------- alert events
+
+EVENT_REF = "secret:prometheus/event-intake-token"
+EVENT_TOKEN = "ev_fakefakefakefakefakefakefake2"
+EVENT_URL = "https://intake.example.internal/v1/events"
+EVENT_SECRETS = {**SECRETS, secret_env_name(EVENT_REF): EVENT_TOKEN}
+
+
+def test_events_are_off_by_default_and_need_no_token(tmp_path):
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path), SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_well_formed_events_setup_is_accepted_and_its_token_must_exist(tmp_path):
+    kw = {
+        "prometheus_event_intake_url": EVENT_URL,
+        "prometheus_event_ignore_alertnames": ["AgentJobFailed", "EventBridge*", "Other"],
+        "prometheus_event_max_per_run": 100,
+    }
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, **kw), EVENT_SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, **kw), SECRETS)  # the token is not in the store
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "secret store has no value" in out and EVENT_REF in out
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"prometheus_event_intake_url": "ftp://intake.example.internal/v1/events"},
+        {"prometheus_event_intake_url": "https://user:pw@intake.example.internal/v1/events"},
+        {"prometheus_event_intake_url": "intake.example.internal/v1/events"},
+        {"prometheus_event_intake_auth_ref": "plain-token-value"},
+        {"prometheus_event_source": "metrics"},
+        {"prometheus_event_source": "svc:Metrics"},
+        {"prometheus_event_ignore_alertnames": "AgentJobFailed"},
+        {"prometheus_event_ignore_alertnames": ["Agent Job"]},
+        {"prometheus_event_ignore_alertnames": ["*Failed"]},
+        {"prometheus_event_max_per_run": 0},
+        {"prometheus_event_max_per_run": 101},
+    ],
+    ids=lambda b: json.dumps(b)[:70],
+)
+def test_a_malformed_events_setting_is_refused(tmp_path, bad):
+    r = run_steps(tmp_path, ["validate"], pvars(tmp_path, **bad), EVENT_SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "alert events settings" in out, out
+
+
+def test_the_event_token_over_plain_http_needs_the_explicit_opt_in(tmp_path):
+    plain = EVENT_URL.replace("https:", "http:")
+    registry = _placement(tmp_path, "lake-core")
+    refused = _alerts(tmp_path, registry, prometheus_event_intake_url=plain)
+    out = refused.stdout + refused.stderr
+    assert refused.returncode != 0 and "is plain http" in out
+    assert not (tmp_path / "state").exists()  # nothing was written before the refusal
+
+
+def test_the_event_token_is_written_owner_only_read_by_the_forwarder_and_removed_when_off(tmp_path):
+    import grp
+
+    from rolerun import fake
+
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({"notify.svc.example.internal": [ELSEWHERE]}))
+    auth = tmp_path / "auth"
+    (tmp_path / "units").mkdir()
+
+    def apply(url):
+        extra = pvars(
+            tmp_path,
+            prometheus_unit_dir=str(tmp_path / "units"),
+            prometheus_notify_allow_plain_http=True,
+            prometheus_notify_auth_file=str(auth / "token"),
+            prometheus_event_auth_file=str(auth / "event-token"),
+            prometheus_route_auth_dir=str(auth),
+            prometheus_notify_test_on_change=False,
+            prometheus_alert_script=str(tmp_path / "bin" / "prometheus-alert-notify"),
+            prometheus_last_run_writer=str(tmp_path / "bin" / "hnx-last-run"),
+            prometheus_last_run_dir=str(tmp_path / "last-run"),
+            prometheus_last_run_group=grp.getgrgid(os.getgid()).gr_name,
+            prometheus_systemctl_cli=fake(tmp_path / "systemctl", "print('enabled')"),
+            prometheus_getent_cli=fake(
+                tmp_path / "getent", GETENT.replace("NAMES", repr(str(names)))
+            ),
+            prometheus_event_intake_url=url,
+        )
+        extra["hnx_registry_file"] = str(_placement(tmp_path, "lake-core"))
+        return run_role(tmp_path, ROLE, "alerts", extra, env=EVENT_SECRETS)
+
+    r = apply(EVENT_URL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    token = auth / "event-token"
+    assert token.read_text() == EVENT_TOKEN + "\n"
+    assert oct(token.stat().st_mode & 0o777) == "0o600"
+    script = (tmp_path / "bin" / "prometheus-alert-notify").read_text()
+    assert f'EVENT_URL = "{EVENT_URL}"' in script and EVENT_TOKEN not in script
+    assert 'EVENT_IGNORE = ["AgentJobFailed", "EventBridge*"]' in script
+    compile(script, "prometheus-alert-notify", "exec")
+    r = apply("")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not token.exists() and (auth / "token").exists()
+    assert 'EVENT_URL = ""' in (tmp_path / "bin" / "prometheus-alert-notify").read_text()
+
+
 # ----------------------------------------------------------------------------- HTTP(S) probes
 
 BLACKBOX_IMAGE = yaml.safe_load(

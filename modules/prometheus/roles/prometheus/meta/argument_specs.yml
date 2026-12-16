@@ -530,6 +530,31 @@ argument_specs:
           webhook_every_minutes:
             type: int
             description: "Minutes between webhook calls while the set is not empty (default 30)."
+      prometheus_event_intake_url: &event_intake_url
+        type: str
+        description: "Alert events, off by default: the events intake's POST URL (hnx events intake, path /v1/events). Set, the forwarder publishes one homelabnext.ops.alert.firing event per firing episode (names and start time only, never alert text) so a StackStorm rule can start a diagnosis agent. Empty: no events, and the forwarder behaves as before."
+        default: ""
+      prometheus_event_intake_auth_ref: &event_intake_auth_ref
+        type: str
+        description: "secret:<name> of this forwarder's token at the events intake (its publishers entry must allow the event type and prometheus_event_source); read only when prometheus_event_intake_url is set, installed owner-only as /etc/homelabnext/prometheus-event-intake.auth."
+        default: "secret:prometheus/event-intake-token"
+      prometheus_event_intake_allow_plain_http: &event_intake_allow_plain_http
+        type: bool
+        description: "Explicit opt-in, LAN only: send the intake token to an intake URL with no TLS. Off: the role refuses a token over plain http."
+        default: false
+      prometheus_event_source: &event_source
+        type: str
+        description: "The logical id the events name as their source (svc:<id>); the StackStorm pack alert-diagnose pins svc:metrics, and the intake publisher entry must list it."
+        default: "svc:metrics"
+      prometheus_event_ignore_alertnames: &event_ignore_alertnames
+        type: list
+        elements: str
+        description: "Alert names that never become an event; an entry ending in * is a prefix. The default keeps the alerts about agent jobs and the event bridge from starting an agent, so a failed diagnosis cannot start another. Setting it replaces the default: keep those two."
+        default: ["AgentJobFailed", "EventBridge*"]
+      prometheus_event_max_per_run: &event_max_per_run
+        type: int
+        description: "Most events one run posts (1 to 100); the rest are posted by the next run."
+        default: 10
       prometheus_alert_schedule: &alert_schedule
         type: str
         description: "The forwarder timer's OnCalendar: \"*-*-* *:*:00 UTC\" (every minute) or \"*-*-* *:*:00,30 UTC\" (every 30 seconds)."
@@ -691,6 +716,12 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_event_intake_url: *event_intake_url
+      prometheus_event_intake_auth_ref: *event_intake_auth_ref
+      prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
+      prometheus_event_source: *event_source
+      prometheus_event_ignore_alertnames: *event_ignore_alertnames
+      prometheus_event_max_per_run: *event_max_per_run
       prometheus_heartbeat_allow_unresolved: *heartbeat_unresolved
       prometheus_alert_schedule: *alert_schedule
       prometheus_unreachable_after_minutes: *unreachable_after_minutes
@@ -821,6 +852,12 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_event_intake_url: *event_intake_url
+      prometheus_event_intake_auth_ref: *event_intake_auth_ref
+      prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
+      prometheus_event_source: *event_source
+      prometheus_event_ignore_alertnames: *event_ignore_alertnames
+      prometheus_event_max_per_run: *event_max_per_run
       prometheus_heartbeat_allow_unresolved: *heartbeat_unresolved
       prometheus_alert_schedule: *alert_schedule
       prometheus_unreachable_after_minutes: *unreachable_after_minutes
@@ -949,6 +986,12 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_event_intake_url: *event_intake_url
+      prometheus_event_intake_auth_ref: *event_intake_auth_ref
+      prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
+      prometheus_event_source: *event_source
+      prometheus_event_ignore_alertnames: *event_ignore_alertnames
+      prometheus_event_max_per_run: *event_max_per_run
       prometheus_heartbeat_allow_unresolved: *heartbeat_unresolved
       prometheus_alert_schedule: *alert_schedule
       prometheus_unreachable_after_minutes: *unreachable_after_minutes
@@ -1082,6 +1125,12 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_event_intake_url: *event_intake_url
+      prometheus_event_intake_auth_ref: *event_intake_auth_ref
+      prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
+      prometheus_event_source: *event_source
+      prometheus_event_ignore_alertnames: *event_ignore_alertnames
+      prometheus_event_max_per_run: *event_max_per_run
       prometheus_heartbeat_allow_unresolved: *heartbeat_unresolved
       prometheus_alert_schedule: *alert_schedule
       prometheus_unreachable_after_minutes: *unreachable_after_minutes

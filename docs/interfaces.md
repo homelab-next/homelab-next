@@ -530,6 +530,7 @@ change until its ADR is accepted):
 | `events/decision.returned` | 1.3 | `schemas/events/decision.returned.schema.json` | stable |
 | `events/deploy.changed` | 1.2 | `schemas/events/deploy.changed.schema.json` | stable |
 | `events/envelope` | 1.2 | `schemas/events/envelope.schema.json` | stable |
+| `events/ops.alert.firing` | 1.0 | `schemas/events/ops.alert.firing.schema.json` | stable |
 | `events/project.changed` | 1.2 | `schemas/events/project.changed.schema.json` | stable |
 | `events/proposal.created` | 1.2 | `schemas/events/proposal.created.schema.json` | stable |
 | `events/proposal.decided` | 1.2 | `schemas/events/proposal.decided.schema.json` | stable |
@@ -600,7 +601,7 @@ change until its ADR is accepted):
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
 | `workflows/pack` | 1.2 | `schemas/workflows/pack.schema.json` | stable |
-| `workflows/stackstorm` | 1.3 | `schemas/workflows/stackstorm.schema.json` | stable |
+| `workflows/stackstorm` | 1.4 | `schemas/workflows/stackstorm.schema.json` | stable |
 <!-- /hnx:gen -->
 
 ## 6. Version policy

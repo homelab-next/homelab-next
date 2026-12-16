@@ -307,3 +307,12 @@ allow:
     reason: "the package's dependency lists and extras name the packages they install: a dependency is named by its package name, which may be a product's"
   - path: "constraints/ci.txt"
     reason: "the hash-locked lock file generated from pyproject.toml's dependency lists: it names every package it pins"
+
+# moved: a reviewed split whose new path may carry the counts its source had at the base commit
+moved:
+  - from: tests/workflows/test_workflows_st2.py
+    to: workflows/stackstorm/bridge.json
+    reason: "the rendered event bridge file names one durable per bound rule (st2-<type>): a new rule adds a durable here, and the same change took three mentions out of the tests that name the engine"
+  - from: tests/workflows/test_workflows_st2.py
+    to: workflows/stackstorm/homelabnext/rules/on_alert_diagnose.yaml
+    reason: "the rendered rule of the alert-diagnose pack: every rendered rule names the engine's webhook trigger type; the same change took three mentions out of the tests that name the engine"

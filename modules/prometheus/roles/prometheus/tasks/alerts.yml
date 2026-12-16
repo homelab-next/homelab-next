@@ -93,6 +93,34 @@
         mode: "0600"
       no_log: true
 
+# The events intake's token (alert events): the same refusal of plain http without the opt-in, the same
+# owner-only file; removed again when the events are switched off
+- name: Refuse an event intake token over plain http
+  ansible.builtin.assert:
+    that:
+      - prometheus_event_intake_url is match('^https://') or prometheus_event_intake_allow_plain_http | bool
+    fail_msg: "prometheus: the event intake {{ prometheus_event_intake_url }} is plain http, so the token would go in clear (set prometheus_event_intake_allow_plain_http for a LAN endpoint with no TLS)"
+  when: prometheus_event_intake_url | length > 0
+
+- name: Warn that the intake token goes over plain http (the explicit opt-in)
+  ansible.builtin.debug:
+    msg: "prometheus: the event intake token goes in clear to {{ prometheus_event_intake_url }} (prometheus_event_intake_allow_plain_http); LAN only, prefer TLS"
+  when: prometheus_event_intake_url | length > 0 and prometheus_event_intake_url is not match('^https://')
+
+- name: Write the event intake token (owner-only)
+  ansible.builtin.copy:
+    dest: "{{ prometheus_event_auth_file }}"
+    content: "{{ lookup('hnx_secret', prometheus_event_intake_auth_ref) | trim }}\n"
+    mode: "0600"
+  no_log: true
+  when: prometheus_event_intake_url | length > 0
+
+- name: Remove the event intake token when the events are off
+  ansible.builtin.file:
+    path: "{{ prometheus_event_auth_file }}"
+    state: absent
+  when: prometheus_event_intake_url | length == 0
+
 # Each alert route with a webhook: its bearer token, owner-only, as the publish token above. A token
 # file of a route that no longer has a webhook (or no longer exists) is removed.
 - name: Write each alert route's webhook token (owner-only)
