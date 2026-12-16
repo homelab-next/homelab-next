@@ -17,12 +17,12 @@
 set -u
 STATE={{ trivy_state_dir | quote }}
 mkdir -p "$STATE"
-OPTS="--quiet --severity {{ trivy_severity_list | join(',') }}{{ ' --skip-db-update' if trivy_skip_db_update | bool else '' }}{{ (' --db-repository ' ~ (trivy_db_repository | quote)) if trivy_db_repository else '' }}"
+OPTS="--quiet --severity {{ trivy_severity_list | join(',') }}{{ ' --skip-db-update' if trivy_skip_db_update | bool else '' }}{{ (' --db-repository ' ~ (trivy_db_repository | quote)) if trivy_db_repository else '' }} --timeout {{ trivy_timeout | quote }}"
 rc=0
 rm -rf "$STATE/images" && mkdir -p "$STATE/images"
 # shellcheck disable=SC2086
 {{ trivy_cli | quote }} rootfs $OPTS --scanners vuln --format json --output "$STATE/rootfs.json" \
-  --skip-dirs {{ trivy_skip_dirs | join(',') | quote }} / || rc=$?
+  --skip-dirs {{ trivy_skip_dirs | join(',') | quote }} / || { rc=$?; echo rootfs >> "$STATE/images/failed"; }  # a scan that failed left the old rootfs.json: say so, the sender must not read it as today's
 {% if trivy_sbom | bool %}
 # shellcheck disable=SC2086
 {{ trivy_cli | quote }} rootfs $OPTS --format cyclonedx --output "$STATE/sbom.cdx.json" \

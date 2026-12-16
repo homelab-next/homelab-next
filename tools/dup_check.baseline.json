@@ -7,9 +7,9 @@
  },
  "summary": {
   "clones": 49,
-  "duplicated_lines": 779,
-  "total_lines": 202842,
-  "duplicated_percent": 0.38
+  "duplicated_lines": 763,
+  "total_lines": 270401,
+  "duplicated_percent": 0.28
  },
  "increases": [
   {
@@ -56,6 +56,21 @@
     "35ef92c2f9"
    ]
   },
+  "0e79d5e914944cc6": {
+   "tokens": 93,
+   "lines": 9,
+   "count": 1,
+   "files": [
+    "tools/migrate/jellyfin.py",
+    "tools/migrate/media_automation.py"
+   ],
+   "fingerprints": [
+    "04d0780e66",
+    "08b9d012f7",
+    "0d6cf883be",
+    "115e7649ef"
+   ]
+  },
   "0fc8b79846c64a7c": {
    "tokens": 55,
    "lines": 7,
@@ -80,21 +95,6 @@
     "01dc256d6c",
     "03953a717e",
     "03edda441e"
-   ]
-  },
-  "12054794cb82ce5c": {
-   "tokens": 107,
-   "lines": 13,
-   "count": 1,
-   "files": [
-    "tools/migrate/jellyfin.py",
-    "tools/migrate/media_automation.py"
-   ],
-   "fingerprints": [
-    "0191c018bc",
-    "03465dbb1c",
-    "048c09574f",
-    "0693c73579"
    ]
   },
   "17e59e32af4d5c92": {
@@ -425,22 +425,6 @@
     "3f5b683292"
    ]
   },
-  "c4da9e7fcad22e9d": {
-   "tokens": 116,
-   "lines": 12,
-   "count": 1,
-   "files": [
-    "tools/migrate/jellyfin.py",
-    "tools/migrate/media_automation.py"
-   ],
-   "fingerprints": [
-    "04d0780e66",
-    "056c130828",
-    "08b9d012f7",
-    "0d6cf883be",
-    "115e7649ef"
-   ]
-  },
   "cb1cba18b4d485fb": {
    "tokens": 60,
    "lines": 8,
@@ -531,6 +515,20 @@
    "fingerprints": [
     "03cfb065e1",
     "060af653af"
+   ]
+  },
+  "e917370cf2ecc0a0": {
+   "tokens": 82,
+   "lines": 8,
+   "count": 1,
+   "files": [
+    "tools/migrate/jellyfin.py",
+    "tools/migrate/media_automation.py"
+   ],
+   "fingerprints": [
+    "0191c018bc",
+    "048c09574f",
+    "0693c73579"
    ]
   },
   "f9006a1460db2aee": {
