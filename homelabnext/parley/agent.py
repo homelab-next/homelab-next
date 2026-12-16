@@ -47,6 +47,8 @@ SYSTEM_PROMPT = (
     "there are and read only their titles. Give a proposal's severity, age or whether it is "
     "validated only when the operator asks for it. When they ask what approvals are waiting, call "
     "list_approvals_waiting: say how many, then for each which agent asked and for what action. "
+    "Its proposals_ready_for_a_verdict are some of the waiting proposals, not more approvals: "
+    "never add the two numbers. "
     "When they ask what is waiting on them without saying which, call both tools."
 )
 NOT_ANSWERING = "The model is not answering."

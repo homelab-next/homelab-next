@@ -124,8 +124,15 @@ def _approval_lines(doc: Any) -> str | None:
         lines.append(" ".join(line.split()))
     n = len(lines)
     head = f"{n} approval{'' if n == 1 else 's'} waiting"
+    ready = doc.get("proposals_on_page")
+    if type(ready) is int and ready > 0:
+        tail = [
+            f"({ready} of the proposals {'is' if ready == 1 else 'are'} ready for your verdict)"
+        ]
+    else:
+        tail = []
     return "\n".join(
-        [head + (":" if lines else ""), *(f"{i}. {t}" for i, t in enumerate(lines, 1))]
+        [head + (":" if lines else ""), *(f"{i}. {t}" for i, t in enumerate(lines, 1)), *tail]
     )
 
 

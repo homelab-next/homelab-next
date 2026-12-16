@@ -34,6 +34,8 @@
     approvals:                      # optional: the tool list_approvals_waiting, the broker's read-only
       broker_socket: /run/broker.sock   # ``approvals-waiting`` (its caller entry needs approvals_view);
                                     # the server name ``approvals`` is then reserved
+      proposal_actions: [vault.gate]    # optional: actions that file a waiting proposal again for
+                                    # its verdict; counted as proposals, not listed as approvals
     tts:                            # speech: the lab's ``tts`` service installed for PARLEY alone,
       service: parley-tts           # named by its registry row (no address here); the voice is that
       voice: example                # service's own (reserved: the service has one voice)
@@ -179,9 +181,11 @@ class Notify:
 
 @dataclass(frozen=True)
 class Approvals:
-    """The broker socket ``list_approvals_waiting`` reads (``approvals-waiting``, manifest 1.12)."""
+    """The broker socket ``list_approvals_waiting`` reads (``approvals-waiting``, manifest 1.12), and
+    the actions whose requests are proposals already listed by ``list_proposals_waiting``."""
 
     broker_socket: str
+    proposal_actions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -335,6 +339,7 @@ def _servers(path: Any, doc: Any) -> tuple[ServerGrant, ...]:
     return tuple(out)
 
 
+_BROKER_ACTION = re.compile(r"[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+")
 _SOCKET = re.compile(r"/[A-Za-z0-9._~/-]{1,200}")
 _REVISION = re.compile(r"[0-9a-f]{40}")
 _KEY_CODE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,15}")
@@ -410,11 +415,16 @@ def _notify(path: Any, doc: Any) -> Notify:
 
 
 def _approvals(path: Any, doc: Any) -> Approvals:
-    d = _mapping(path, doc, "approvals", {"broker_socket"})
+    d = _mapping(path, doc, "approvals", {"broker_socket", "proposal_actions"})
     sock = d.get("broker_socket")
     if not (isinstance(sock, str) and _SOCKET.fullmatch(sock) and ".." not in sock):
         raise SettingsError(f"{path}: approvals.broker_socket is an absolute path")
-    return Approvals(sock)
+    actions = d.get("proposal_actions", [])
+    if not isinstance(actions, list) or not all(
+        isinstance(a, str) and _BROKER_ACTION.fullmatch(a) for a in actions
+    ):
+        raise SettingsError(f"{path}: approvals.proposal_actions is a list of broker action names")
+    return Approvals(sock, tuple(actions))
 
 
 def _limits(path: Any, doc: Any) -> Limits:

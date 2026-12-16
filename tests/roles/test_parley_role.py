@@ -435,6 +435,15 @@ def test_the_approvals_tool_has_its_own_socket_and_needs_no_notify(tmp_path):
         assert r.returncode != 0, bad
 
 
+def test_the_proposal_actions_reach_the_settings_and_a_bad_name_is_refused(tmp_path):
+    kw = {"parley_approvals_socket": "/run/broker/broker.sock"}
+    converge(tmp_path, **kw, parley_approvals_proposal_actions=["vault.gate"])
+    s = load_settings(tmp_path / "etc" / "parley.yml")
+    assert s.approvals is not None and s.approvals.proposal_actions == ("vault.gate",)
+    bad = role_vars(tmp_path, **kw, parley_approvals_proposal_actions=["Not An Action"])
+    assert run_role(tmp_path, ROLE, "validate", bad).returncode != 0
+
+
 def test_without_the_socket_the_settings_have_no_approvals(tmp_path):
     _v, results = converge(tmp_path)
     assert all(r.returncode == 0 for r in results), [r.stdout + r.stderr for r in results]

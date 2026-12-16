@@ -124,6 +124,11 @@ argument_specs:
         type: str
         description: 'The broker''s socket for the tool list_approvals_waiting, the read-only approvals-waiting (empty: no such tool; the manifest''s caller entry needs approvals_view).'
         default: ''
+      parley_approvals_proposal_actions:
+        type: list
+        elements: str
+        description: 'Broker actions that file a waiting proposal again for its verdict: counted with the proposals, not listed as approvals too.'
+        default: []
       parley_health_from:
         type: str
         description: 'The inventory host (the edge) the health check probes /health from; the admission table drops every other source (empty: the check confirms the listener only).'

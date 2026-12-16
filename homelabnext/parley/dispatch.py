@@ -222,8 +222,6 @@ class Dispatcher:
             return "the note vault"
         if grant is not None and "list_approvals_waiting" in grant.tools:
             return "the broker"
-        if grant is not None and "list_approvals_waiting" in grant.tools:
-            return "the broker"
         return "the case manager" if grant is not None and grant.case_text else "the orchestrator"
 
     def _case_names(self, turn: Turn) -> dict[int, str] | None:
