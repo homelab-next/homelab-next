@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# The compose_app inputs (shared by main and the hooks that delegate to compose_app). No secret and
+# no environment: the rendered squid.conf (a read-only mount) is the only input. The container runs
+# as the image's own non-root user, read-only, every capability dropped, no-new-privileges (the
+# compose_app defaults), with RAM-backed scratch space for the pid file and the logs.
+- name: Build the application spec
+  ansible.builtin.set_fact:
+    update_relay_app:
+      compose_app_name: update-relay
+      compose_app_dir: "{{ update_relay_dir }}"
+      compose_app_data_dir: "{{ update_relay_data_root }}"
+      compose_app_export_dir: "{{ update_relay_data_root }}/export"
+      compose_app_owner: "{{ update_relay_owner }}"
+      compose_app_group: "{{ update_relay_group }}"
+      compose_app_start: "{{ update_relay_start }}"
+      compose_app_validate_with_docker: "{{ update_relay_validate_with_docker }}"
+      compose_app_spec:
+        services:
+          squid:
+            image: "{{ update_relay_repository }}"
+            tag: "{{ update_relay_tag }}"
+            digest: "{{ update_relay_digest }}"
+            user: "{{ update_relay_uid | int }}:{{ update_relay_gid | int }}"
+            # the image's own entrypoint script (it follows the logs to the container output and then runs
+            # squid); pebble, the image's default, needs a writable state directory the read-only root lacks
+            entrypoint: [/usr/local/bin/entrypoint.sh, -f, /etc/squid/squid.conf, -NYC]
+            read_only: true
+            ports: ["{{ update_relay_bind }}:{{ update_relay_port | int }}:{{ update_relay_container_port }}"]
+            volumes: ["{{ update_relay_data_root }}/etc:/etc/squid:ro"]
+            tmpfs:
+              - {target: /run, size_bytes: 1048576, mode: "0755", uid: "{{ update_relay_uid | int }}", gid: "{{ update_relay_gid | int }}"}
+              - {target: /var/log/squid, size_bytes: 33554432, mode: "0755", uid: "{{ update_relay_uid | int }}", gid: "{{ update_relay_gid | int }}"}
+              - {target: /var/spool/squid, size_bytes: 8388608, mode: "0755", uid: "{{ update_relay_uid | int }}", gid: "{{ update_relay_gid | int }}"}
+            mem_limit: "{{ update_relay_mem_limit }}"
+            healthcheck:
+              test: [CMD, /usr/sbin/squid-gnutls, -k, check, -f, /etc/squid/squid.conf]
+              interval: 30s
+              timeout: 5s
+              retries: 3
+              start_period: 15s
+  tags: [health, backup, restore, export, upgrade]

@@ -95,6 +95,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [gitea](gitea/README.md) | git forge with container registry |
 | [openproject](openproject/README.md) | project management |
 | [publishing](publishing/README.md) | gate and publish module output to static hosting |
+| [update-relay](update-relay/README.md) | allowlisting proxy for update downloads |
 
 ## Home services
 

@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+# The update relay (docs/modules.md; README.md beside this file): an allowlisting forward proxy
+# (Squid) through which guests in a network zone with no internet access may fetch updates, and
+# nothing else. It is the second, independent layer: the network opening itself (a time-limited
+# firewall row) is the site's, not this module's. One compose_app container from a pinned image; no
+# disk cache, no secrets, no state. Every real value (the guest, its address, the clients and their
+# domains) is the site's: the overlay's lab/modules.yml, group variables and the guest's firewall file.
+manifest_version: "1.0"
+id: update-relay
+kind: feature
+title: Update relay, an allowlisting forward proxy
+description: A Squid forward proxy that lets named guests in a zone with no internet access fetch
+  updates from named domains and nothing else. Each client (one host address) has its own list of
+  domains and is allowed only when client and destination both match; everything else is refused,
+  last. Private, loopback, link-local and carrier-grade-NAT destinations are refused even when the
+  name is allowed. CONNECT only to port 443, plain http only to port 80; nothing is cached. It opens
+  no network path itself.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  hosts:
+    - role: server
+      kind: vm
+      exposure: internal
+      footprint: {cpu: 1, memory_mb: 1024, disk_gb: 5}
+      guest:
+        baselines: [base]
+      roles: [role:update_relay]
+      purpose: runs the Squid container (docker_engine applied first, compose_app renders it); the rendered configuration is the only state, so the guest can be rebuilt from the site's files
+egress:
+  - host: server
+    to: [internet]
+    purpose: the relayed requests themselves, only to the domains the site lists for its clients; the site opens the firewall for this guest only for a maintenance window
+    optional: true
+contributes:
+  roles:
+    - file: roles/update_relay
+  preflight:
+    - {role: role:update_relay, hook: readiness}
+  docs:
+    - file: README.md
+config:
+  update_relay_bind:
+    type: string
+    description: the one IPv4 address of the guest the relay listens on (never all interfaces)
+    overlay: required
+  update_relay_port:
+    type: integer
+    description: the port the relay listens on
+    default: 3128
+    overlay: optional
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): validated and recorded, then converged; the relay keeps no data, so nothing is exported first"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the relay keeps no data (its configuration is rendered from the site's variables and it holds no secret)
+    audit: [inventory, playbooks, live-refs, monitoring, dns, contributions]
