@@ -149,7 +149,16 @@ def test_main_renders_the_project_and_everything_the_sidecar_runs(first):
         "observe": "recorded",
         "trusted": [ROUTER_ADDR],
     }
-    assert enrich["routes"]["vector/siem-alerts"] == {"kind": "siem", "observe": "agent"}
+    assert enrich["routes"]["vector/siem-alerts"] == {
+        "kind": "siem",
+        "observe": "agent",
+        "only": ["detection_finding"],
+    }
+    assert enrich["routes"]["vector/siem-archives"] == {
+        "kind": "siem",
+        "observe": "agent",
+        "except": ["detection_finding"],
+    }
     assert enrich["detection_ids"] == {"5712": "det:ssh-auth-failure-burst"}
     # ownership: the containers' user owns what it writes, root's files are group readable only
     assert oct((data / "state").stat().st_mode & 0o777) == "0o700"

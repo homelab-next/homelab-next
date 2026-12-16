@@ -98,10 +98,15 @@ One event gives its labelled raw row and one row per class it maps to (a Wazuh a
 gives `raw_archive`, `detection_finding` and `authentication`). Row ids (`uid`) are the SHA-256 of the
 table, the route and the event: the same event always has the same id, which is the lake's replay key.
 
+The manager writes every alert to both of its streams, so the two routes split the tables: the alert
+stream writes `detection_finding` only, the archive stream (a superset of the alerts) writes everything
+else. An event below the manager's alert level therefore has a raw row and its activity rows, and no
+finding. A line that is not JSON keeps its raw row on either route.
+
 | Table | class_uid | Fed by |
 |---|---|---|
 | `detection_finding` | 2004 | manager alerts; sensor alerts |
-| `authentication` | 3002 | manager alerts and archives (sshd, pam and the authentication groups); a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog |
+| `authentication` | 3002 | manager archives (sshd, pam and the authentication groups); a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog |
 | `vulnerability_finding` | 2002 | the manager's vulnerability detector |
 | `compliance_finding` | 2003 | the manager's configuration assessment |
 | `file_activity` | 1001 | file integrity events |

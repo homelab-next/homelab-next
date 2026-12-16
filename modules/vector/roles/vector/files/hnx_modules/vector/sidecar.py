@@ -71,6 +71,7 @@ from . import ocsf
 CONFIG_SCHEMA = "hnx-vector.enrich/v1"
 OBSERVE = ("peer", "agent", "recorded")
 KINDS = tuple(ocsf.MAPPERS)
+KNOWN_TABLES = {ocsf.RAW_TABLE, *ocsf.CLASSES}
 MAX_LINE = 1 << 20  # a line over 1 MiB is archived truncated, never buffered whole
 
 
@@ -87,8 +88,16 @@ def load_config(doc: Any) -> dict[str, Any]:
     for route, pol in routes.items():
         if tl._route(route) is None:
             raise ConfigError(f"{route!r} is not <module>/<dataset>")
-        if not isinstance(pol, Mapping) or set(pol) - {"kind", "observe", "trusted"}:
-            raise ConfigError(f"{route}: a policy holds kind, observe and trusted only")
+        if not isinstance(pol, Mapping) or set(pol) - {
+            "kind",
+            "observe",
+            "trusted",
+            "only",
+            "except",
+        }:
+            raise ConfigError(
+                f"{route}: a policy holds kind, observe, trusted, only and except only"
+            )
         if pol.get("kind") not in KINDS or pol.get("observe") not in OBSERVE:
             raise ConfigError(f"{route}: kind is one of {KINDS}, observe one of {OBSERVE}")
         if pol.get("kind") != "siem" and pol["observe"] == "agent":
@@ -96,6 +105,12 @@ def load_config(doc: Any) -> dict[str, Any]:
         trusted = pol.get("trusted", [])
         if not isinstance(trusted, list) or any(not isinstance(t, str) for t in trusted):
             raise ConfigError(f"{route}: trusted is a list of addresses")
+        if "only" in pol and "except" in pol:
+            raise ConfigError(f"{route}: only and except are alternatives")
+        for key in ("only", "except"):
+            names = pol.get(key, [])
+            if not isinstance(names, list) or set(map(str, names)) - KNOWN_TABLES:
+                raise ConfigError(f"{route}: {key} is a list of the pipeline's tables")
     ids = doc.get("detection_ids", {})
     if not isinstance(ids, Mapping) or any(
         not isinstance(k, str) or not isinstance(v, str) for k, v in ids.items()
@@ -188,6 +203,14 @@ def _parse(
     return {"full_log": line.rstrip("\r\n"), "decoder": {"name": "unparsed"}}, False
 
 
+def keep_table(policy: Mapping[str, Any], table: str) -> bool:
+    """Whether a route writes ``table``.  The manager writes each alert to its alert stream AND to its
+    archive stream: the two routes split the tables between them, so an event is stored once."""
+    if "only" in policy:
+        return table in policy["only"]
+    return table not in policy.get("except", ())
+
+
 class Counters(dict):
     def bump(self, route: str, name: str, n: int = 1) -> None:
         r = self.setdefault(route, {})
@@ -220,6 +243,10 @@ def process_envelope(
         counters.bump(route, "unlabelled")
     try:
         rows = ocsf.map_event(labelled, policy["kind"], route, now, cfg["detection_ids"])
+        if (
+            parsed
+        ):  # a line that is not JSON keeps its raw row on every route: nothing else shows it
+            rows = [(t, r) for t, r in rows if keep_table(policy, t)]
     except Exception:
         counters.bump(route, "unmapped")
         rows = ocsf.map_event(
