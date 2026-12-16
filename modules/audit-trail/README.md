@@ -46,6 +46,8 @@ the event repeats it. It is a pattern search: a bare value with nothing that mar
 
 ## Staging
 
+The spool, the batch files and the upload are `homelabnext/lake_staging.py`, and the service plumbing (settings, key and size checks, flusher, start and stop) `homelabnext/lake_receiver.py`; the [`vulnerability-intake`](../vulnerability-intake/README.md) receiver uses the same two.
+
 Rows are appended to `spool/current.ndjson`. Every `audit_trail_flush_s` seconds (30), or when
 `audit_trail_flush_rows` (500) wait, the spool is closed into a batch file and uploaded, oldest first, as one gzip
 NDJSON object at `<bucket>/<prefix>agent_audit/dt=YYYY-MM-DD/hour=HH/<id>.ndjson.gz` (the lake writer's

@@ -30,6 +30,9 @@ old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and st
 | `raw_archive` | none (the platform's own, class uid 0): every event the SIEM manager archived, before the remap | this module |
 | `agent_audit` | none (the platform's own, class uid 0): one AI-agent tool call per row, tagged with its ATT&CK tactic and technique; staged by the [`audit-trail`](../audit-trail/README.md) module's receiver | this module |
 
+`vulnerability_finding` (schema 1.2) is also fed by the [`vulnerability-intake`](../vulnerability-intake/README.md)
+module's receiver, which stages the Trivy scans of the guests (one row per host, image, CVE, package and version).
+
 `raw_archive` is the table the source census reads (`location` and `decoder_name` are its source
 key, `time` the manager's event time). Every table has the `uid` content key, a `tlp` column and
 `day(time)` partitioning, and a `platform/lake_table` record in `lake/` (owner `lake-writer`, retention,

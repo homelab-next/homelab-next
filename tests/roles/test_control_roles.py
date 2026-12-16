@@ -2887,14 +2887,14 @@ def test_trivy_scans_the_root_filesystem_and_writes_an_sbom(first, vulns, ok):
     run_scan(tmp_path)
     runs = (tmp_path / "trivy.log").read_text().splitlines()
     assert runs[0].startswith(
-        "rootfs --quiet --severity HIGH,CRITICAL --skip-db-update --scanners vuln --format json"
+        "rootfs --quiet --severity HIGH,CRITICAL --skip-db-update --timeout 30m --scanners vuln --format json"
     )
     assert runs[0].endswith(
         " --skip-dirs /proc,/sys,/dev,/run,/var/lib/docker,/var/lib/containers /"
     )
     # the SBOM run carries the same database options as the scan (offline guests, mirrors)
     assert runs[1] == (
-        "rootfs --quiet --severity HIGH,CRITICAL --skip-db-update --format cyclonedx --output "
+        "rootfs --quiet --severity HIGH,CRITICAL --skip-db-update --timeout 30m --format cyclonedx --output "
         f"{tmp_path / 'state' / 'sbom.cdx.json'} "
         "--skip-dirs /proc,/sys,/dev,/run,/var/lib/docker,/var/lib/containers /"
     )

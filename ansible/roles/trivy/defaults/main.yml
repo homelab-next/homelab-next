@@ -21,6 +21,9 @@ trivy_max_findings: 0
 trivy_sbom: true
 trivy_scan_containers: false
 trivy_skip_db_update: false
+# The limit of each trivy call (a Go duration: 30m, 1h, 1h30m). Trivy's own default is 5m, which a very large image
+# (a vulnerability scanner's, say) exceeds: "semaphore acquire: context deadline exceeded".
+trivy_timeout: 30m
 trivy_db_repository: ""
 trivy_skip_dirs: [/proc, /sys, /dev, /run, /var/lib/docker, /var/lib/containers]
 trivy_cli: trivy
@@ -29,6 +32,15 @@ trivy_max_age_hours: 48
 trivy_systemctl_cli: systemctl
 trivy_unit_dir: /etc/systemd/system
 trivy_state_dir: /var/lib/homelabnext/trivy
+# Send each night's whole scan to the vulnerability-intake receiver (modules/vulnerability-intake) after the scan.
+# Off by default: both empty = no sender, no file, no unit line. trivy_intake_url is the receiver's ingest address
+# (https, ending /api/v1/vulnerability/ingest); trivy_intake_key_ref is the secret reference of its ingest key.
+# The sender never fails the scan, and a missing trivy_intake_config file turns it off.
+trivy_intake_url: ""
+trivy_intake_key_ref: ""
+trivy_intake_config: /etc/homelabnext/trivy-intake.conf
+# The host name the snapshot carries; empty = the short host name (the soc tables carry the short name).
+trivy_intake_host: ""
 # Each run's last-run record (role last_run, docs/role-interface.md section 8): the shared
 # per-host directory the status hub's job-last-run mapping reads, and the group that may read it.
 trivy_last_run_dir: /var/lib/homelabnext/last-run
