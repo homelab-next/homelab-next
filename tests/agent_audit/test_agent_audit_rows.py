@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -147,3 +148,92 @@ def test_the_event_must_be_an_object():
 def test_non_ascii_survives_in_the_raw_event():
     row = row_from_event(event(note="café"), "amber", now=NOW)
     assert "café" in row["raw_data"]
+
+
+# ---------------------------------------------------------------- credentials never reach the row
+
+# made up at run time, so no line of this file looks like a credential
+MIXED = "".join(
+    f"{a}{b}{n}" for a, b, n in zip("QwErTyUiOpAs", "zXcVbNmLkJhG", "739152846037", strict=True)
+)
+HEX64 = hashlib.sha256(b"a synthetic value").hexdigest()
+HEX32 = HEX64[:32]
+
+
+def _cmd(text: str, **more) -> dict:
+    return {
+        "event_id": "ev-1",
+        "session_id": "0f3c2d1e-session",
+        "tool": {"name": "Bash", "arguments": {"command": text}},
+        **more,
+    }
+
+
+@pytest.mark.parametrize(
+    "text, value",
+    [
+        (f'KEY="{MIXED}"; curl -H "X-API-Key: $KEY" host', MIXED),
+        (f"API={HEX32} ./run", HEX32),
+        (f"TOK='{HEX32}'", HEX32),
+        (f'read -s -p "" KEY <<< "{HEX32}"', HEX32),
+        (f"curl -H 'Authorization: <redacted> {HEX32}' host", HEX32),
+        (f"grep -l {MIXED} *.env", MIXED),
+        (f"curl -s https://cal.example.com/calendar/{HEX64}", HEX64),
+        (f"curl -s https://cal.example.com/{HEX64}.ics", HEX64),
+        (f"mysql --password {MIXED}", MIXED),
+        (f"https://user:{MIXED}@git.example.com/x", MIXED),
+    ],
+)
+def test_a_credential_in_a_command_line_is_not_in_the_row(text, value):
+    row = row_from_event(_cmd(text), "amber")
+    assert value not in json.dumps(row)
+    assert "[REDACTED:" in row["raw_data"]
+    json.loads(row["raw_data"])
+
+
+def test_a_value_found_once_is_replaced_everywhere_in_the_event():
+    event = _cmd(f"KEY='{HEX32}'", error=f"login with {HEX32} failed", tags=[f"x {HEX32} y"])
+    assert HEX32 not in json.dumps(row_from_event(event, "amber"))
+
+
+def test_a_field_named_like_a_credential_is_replaced_whole():
+    row = row_from_event(_cmd("ls", config={"password": "two words"}), "amber")
+    assert "two words" not in row["raw_data"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "git show " + HEX32 + HEX32[:8],
+        "sha256=" + HEX64,
+        "COMMIT=" + HEX32 + HEX32[:8],
+        "docker pull example@sha256:" + HEX64,
+        "export TOKEN=$(cat /run/token)",
+        "ansible-playbook -i inventory/lab.yml site.yml --limit web-01",
+        "max_tokens=4096 token_count=12",
+        "ssh admin@web-01.example.com 'systemctl status example'",
+    ],
+)
+def test_hashes_commands_and_addresses_stay_readable(text):
+    raw = json.loads(row_from_event(_cmd(text), "amber")["raw_data"])
+    assert raw["tool"]["arguments"]["command"] == text
+
+
+def test_the_ids_and_the_uid_are_those_of_the_event_as_received():
+    event = _cmd(f"KEY={HEX32}", correlation_id="c-1")
+    row = row_from_event(event, "amber")
+    assert (row["uid"], row["session_id"], row["correlation_id"]) == (
+        "ev-1",
+        "0f3c2d1e-session",
+        "c-1",
+    )
+    assert json.loads(row["raw_data"])["session_id"] == "0f3c2d1e-session"
+    del event["event_id"]
+    assert row_from_event(event, "amber")["uid"] == row_from_event(event, "amber")["uid"]
+
+
+def test_a_long_hostile_text_is_screened_in_linear_time():
+    started = time.perf_counter()
+    for piece in ("K=", "a=b/", "<redacted> ", "https://", "Aa1", "/"):
+        row_from_event(_cmd(piece * (200_000 // len(piece))), "amber")
+    assert time.perf_counter() - started < 30

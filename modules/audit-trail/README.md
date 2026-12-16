@@ -36,8 +36,11 @@ technique, and upgrades on the command or arguments: a key or credentials file i
 `tool.mitre` the sender already set is kept. The mapping is adapted from agentmetry (Apache-2.0, see `NOTICE`).
 `rows.py` flattens one event to the table's columns: `time`, `uid` (the `event_id`, else the SHA-256 of the
 canonical JSON), `tlp`, session, source app, host, actor, action, tool, MCP server, model, the four ATT&CK
-columns, the policy rule, action and `policy_blocked`, and `raw_data` (the event as received, cut at 256 KiB;
-the sender has already redacted it).
+columns, the policy rule, action and `policy_blocked`, and `raw_data` (the event, cut at 256 KiB).
+Credentials found in any text of the event are replaced by `[REDACTED:<type>:<n>]` before the row touches the
+spool, whatever the sender masked: the platform screener's secret types, literals put in variables, what
+follows a half-masked header, long random runs and capability URLs; a value found once is replaced wherever
+the event repeats it. It is a pattern search: a bare value with nothing that marks it can pass.
 
 ## Staging
 
