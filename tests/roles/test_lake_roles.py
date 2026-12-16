@@ -960,6 +960,7 @@ class _Engine(http.server.ThreadingHTTPServer):
         self.stuck = stuck  # a cancel and kill_query do not stop the hung query
         self.killed: set[str] = set()
         self.users: list[str] = []
+        self.polls = 0  # GETs of a hung query's nextUri: the client knows the query by then
 
 
 class _EngineHandler(http.server.BaseHTTPRequestHandler):
@@ -975,6 +976,7 @@ class _EngineHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):  # polling a hung query: never done
+        self.server.polls += 1
         self._json(
             {"id": "q_hung_1", "nextUri": f"http://localhost:{self.server.server_port}{self.path}"}
         )
@@ -1215,7 +1217,7 @@ def test_maintenance_cancels_the_running_query_and_alerts_on_sigterm(maintenance
     proc = maintenance.start(engine, notify)
     try:
         for _ in range(100):
-            if any("expire_snapshots" in s for s in engine.statements):
+            if engine.polls and any("expire_snapshots" in s for s in engine.statements):
                 break
             time.sleep(0.1)
         else:
@@ -1608,7 +1610,7 @@ def test_sigterm_while_listing_the_tables_writes_state_and_alerts(maintenance):
     proc = maintenance.start(engine, notify, cfg=FAST_CANCEL)
     try:
         for _ in range(100):
-            if any("information_schema.tables" in x for x in engine.statements):
+            if engine.polls and any("information_schema.tables" in x for x in engine.statements):
                 break
             time.sleep(0.1)
         else:
