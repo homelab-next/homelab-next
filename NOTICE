@@ -23,6 +23,13 @@ Third-party material
   Apache License, Version 2.0; rewritten and modified (the tool and content tables are kept, the code
   and the tests are this project's).
 
+Third-party logos
+-----------------
+- The product logos under modules/*/logo/ belong to their owners and are shown only to identify
+  each product. They are not covered by this repository's Apache-2.0 licence: each folder's
+  logo.yml gives the source, the terms and the credit, and TRADEMARKS.md lists every third-party
+  name and logo.
+
 Separately run software (ADR-0011 decision 4)
 ---------------------------------------------
 Nothing below is distributed with this product; each runs as its own process or service.

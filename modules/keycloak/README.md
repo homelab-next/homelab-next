@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `keycloak`: the idp provider
 
+<a href="https://www.keycloak.org"><img src="logo/logo.svg" alt="Keycloak logo" height="48"></a>
+
+<sub>Keycloak is a trademark of The Linux Foundation. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `idp` slot with [Keycloak](https://www.keycloak.org) and its own PostgreSQL. It is a
 **service, not a machine**: the guest it runs on is the site's guest file, and the site's

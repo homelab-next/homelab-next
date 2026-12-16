@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `research`: web research
 
+<sub>The Local Deep Research name belongs to its project.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft) that fills the `research` slot
 with [Local Deep Research](https://github.com/LearningCircuit/local-deep-research) (LDR): a research
 question is searched, the pages are read and summarised in rounds, and a cited report comes back; the

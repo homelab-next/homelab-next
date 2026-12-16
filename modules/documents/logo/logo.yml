@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Paperless-ngx"
+link: https://docs.paperless-ngx.com
+status: credited
+licence: "none stated for the logo (code licence: GPL-3.0 (repo-wide)"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Paperless-ngx and its logo belong to the Paperless-ngx project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/assets/logo_full_black.svg
+    sha256: a2967f6ac13631886021ae5eae04b0bb06762242d06a6c9d9cb5ca67cd0437dd
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/assets/logo_leaf.svg
+    sha256: 27a6a4519fa481a1181a3b9b52513763740dce9d0eb073bc874a1a4ae3d7d759

@@ -540,6 +540,28 @@
     },
     {
       "exit": {
+        "0": "every logo is listed, unmodified, credited and named in TRADEMARKS.md",
+        "1": "some logo folder, README or TRADEMARKS.md row is wrong",
+        "2": "the tree cannot be read"
+      },
+      "id": "check-logos",
+      "inputs": [
+        "TRADEMARKS.md",
+        "modules/README.md"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per problem, or a line saying how many logo folders are clean",
+      "owner": "maintainers",
+      "path": "tools/check_logos.py",
+      "purpose": "Fail when a third-party product logo under modules/*/logo/ is unlisted, altered, uncredited or missing from TRADEMARKS.md.",
+      "status": "active",
+      "trigger": [
+        "make:logos-check"
+      ]
+    },
+    {
+      "exit": {
         "0": "every file carries the header",
         "1": "some file does not"
       },

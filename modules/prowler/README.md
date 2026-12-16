@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # prowler: scheduled read-only cloud-posture scan
 
+<a href="https://github.com/prowler-cloud/prowler"><img src="logo/logo.png" alt="Prowler logo" height="48"></a>
+
+<sub>Prowler and its logo belong to Prowler. Shown only to identify the project. No endorsement implied.</sub>
+
 A feature module ([module manifest](../../docs/modules.md)) for security audit and assessment: a weekly,
 read-only cloud-posture audit that writes what it finds as JSON lines to a file.
 

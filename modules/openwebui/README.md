@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `openwebui`: the chat provider
 
+<a href="https://openwebui.com"><img src="logo/logo.png" alt="Open WebUI logo" height="48"></a>
+
+<sub>Open WebUI and its logo belong to the Open WebUI project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `chat` slot with [Open WebUI](https://openwebui.com), the lab's chat front end. It is a
 **service, not a machine**: the guest is the site's guest file, and the site's selection places the

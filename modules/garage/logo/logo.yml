@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Garage"
+link: https://garagehq.deuxfleurs.fr
+status: credited
+licence: "none stated for the logo (code licence: AGPL-3.0)"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Garage and its logo belong to Deuxfleurs."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/deuxfleurs-org/garage/main-v2/doc/logo/garage.svg
+    sha256: f439631e23d5b4a10ad56d0b26083a106d3a92c92af67fd9be1b679ba2d21da3
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/deuxfleurs-org/garage/main-v2/doc/logo/garage-notext.svg
+    sha256: 633b2e6eba25f3a55d53675a4eb40326b832a7de994461acae2244839078236f

@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # wazuh: the SIEM provider
 
+<a href="https://wazuh.com"><img src="logo/logo.png" alt="Wazuh logo" height="48"></a>
+
+<sub>Wazuh and the Wazuh logo are trademarks of Wazuh, Inc. Shown only to identify the project. No endorsement implied.</sub>
+
 Fills the `siem-source` and `hot-index` slots (both provisional: neither has a contract yet) with
 the Wazuh manager, its indexer and its dashboard, as three `compose_app` containers in the module's
 slice on one guest (ADR-0049 decision 2, ADR-0027). The manager receives the agents' events and

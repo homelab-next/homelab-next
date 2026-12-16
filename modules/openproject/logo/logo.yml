@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "OpenProject"
+link: https://www.openproject.org
+status: cleared
+licence: "trademark policy (see terms)"
+terms: "https://www.openproject.org/press/"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: Use only to refer to OpenProject (not to represent your own product); link to openproject.org (appreciated). Prefer the press-page files."
+credit: "OpenProject and its logo belong to OpenProject GmbH."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.png
+    source: https://raw.githubusercontent.com/opf/openproject/dev/app/assets/images/logo_openproject.png
+    sha256: c6b22ab106ab4abafddf39f887a7aa0b25d7beb68f0cfdb600f36c64c0587d3d

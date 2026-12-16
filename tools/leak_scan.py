@@ -888,6 +888,33 @@ def stale_exemptions(
     return out
 
 
+# ---- numbers in the drawing data of a third-party logo ----------------------------------------------
+#
+# A product's official logo is kept byte for byte (``tools/check_logos.py``), so a number in its path
+# data that reads as an address or a rule number cannot carry a ``scrub-allow`` marker. Each entry
+# waives ONE rule on ONE exact line, by the sha256 of the whole line, and only in an SVG of a
+# module's logo folder. Every other rule still reads that line, and a line that changes in any way is
+# judged again. Never a rule of the ``secret`` group. Approved by the maintainer, 2026-12-16.
+LOGO_LINE_WAIVERS = frozenset(
+    {
+        (
+            "detection-rule-number",
+            "4aa8c35138ddb16f985bfe8b0a7da672eaffd68b0685c7790991cb549655f76c",
+        ),
+        ("public-ipv4", "ab8b24d9c8863b8961221e3a64e349d7bc8d7a1f2d10ea5b96049ad1740efdba"),
+        ("public-ipv4", "c49a57b89581e07ee503048b696f5f3e0021dbae0dfd3aece96b1ce45f8dff0a"),
+    }
+)
+LOGO_PATH_RE = re.compile(r"(?:^|/)modules/[a-z0-9-]+/logo/[a-z0-9-]+\.svg$")
+
+
+def _logo_line_waived(path: str, rule: str, line: str) -> bool:
+    if not LOGO_PATH_RE.search(_norm_path(path)):
+        return False
+    digest = hashlib.sha256(line.encode("utf-8", "surrogateescape")).hexdigest()
+    return (rule, digest) in LOGO_LINE_WAIVERS
+
+
 def load_denylist(path: str | None) -> list[tuple[int, re.Pattern[str]]]:
     """Return ``[(line_number, regex)]``; raises ConfigError when unusable."""
     if not path:
@@ -977,6 +1004,10 @@ def _scan_line(
                             f"({exemptions[waiver].approved_by}, {exemptions[waiver].date})"
                         )
                     continue
+            if pat.group != "secret" and _logo_line_waived(path, pat.name, line):
+                if suppressed is not None:
+                    suppressed.append(f"{label}:{lineno}: waived 1 [{pat.name}]: logo drawing data")
+                continue
             hit = Hit(label, lineno, pat.name, _display(pat, m.group(0)))
             # a reviewed line may waive what lies before its marker, never a credential
             if sup and pat.group != "secret" and m.end() <= cut:

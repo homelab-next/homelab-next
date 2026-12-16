@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `misp`: the threat-intel provider
 
+<a href="https://www.misp-project.org"><img src="logo/logo.svg" alt="MISP logo" height="48"></a>
+
+<sub>MISP logo by the MISP Project, licensed CC BY 4.0. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `threat-intel` slot with [MISP](https://www.misp-project.org), a threat-intelligence platform:
 events, attributes, objects, galaxies and feeds, read back by programs through its REST API. It is

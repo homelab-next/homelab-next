@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "StackStorm"
+link: https://stackstorm.com
+status: cleared
+licence: "trademark policy (see terms)"
+terms: "https://lfprojects.org/policies/trademark-policy/ (stackstorm.com footer: '(c) StackStorm a Series of LF Projects, LLC' and 'For web site terms of use, trademark policy and other project policies please see https://lfprojects.org')"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: Logo must link to the StackStorm home page (stackstorm.com); official unmodified artwork; no implied endorsement; not used to promote the docs repo's own product; trademark notice/acknowledgement of LF Projects (TM after first use of an unregistered mark; STACKSTORM word mark is registered, owner LF Projects, LLC)."
+credit: "StackStorm is a registered trademark of LF Projects, LLC."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/StackStorm/st2docs/master/docs/source/_static/images/logo.svg
+    sha256: 9a86018cca50c391345027f4a5410b4cf1a0f58b3597eec670637782553075c6

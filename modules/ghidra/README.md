@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `ghidra`: static analysis for the lab's self-audit, on a contained guest
 
+<a href="https://github.com/NationalSecurityAgency/ghidra"><img src="logo/logo.png" alt="Ghidra logo" height="48"></a>
+
+<sub>Ghidra and its logo belong to the Ghidra project (U.S. National Security Agency). Shown only to identify the project. No endorsement implied.</sub>
+
 A feature module ([module manifest](../../docs/modules.md)) that runs
 [Ghidra](https://github.com/NationalSecurityAgency/ghidra) (Apache-2.0) in headless mode on a
 **contained** guest, to statically analyse lab-owned files for the lab's self-audit and

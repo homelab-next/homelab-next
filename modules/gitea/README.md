@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `gitea`: the forge provider
 
+<a href="https://about.gitea.com"><img src="logo/icon.svg" alt="Gitea logo" height="48"></a>
+
+<sub>Gitea and its logo belong to the Gitea project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `forge` slot with [Gitea](https://about.gitea.com): git hosting over HTTPS and SSH, and the
 lab's own container (OCI) and package registry. It is a **service, not a machine**: the guest it

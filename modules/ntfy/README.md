@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `ntfy`: the notify provider
 
+<sub>The ntfy name belongs to ntfy LLC.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `notify` slot with [ntfy](https://ntfy.sh), a self-hosted publish and subscribe server. It is a
 **service, not a machine**: the guest it runs on is the site's guest file, and the site's selection

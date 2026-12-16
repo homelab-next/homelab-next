@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # suricata: the network sensor
 
+<sub>The Suricata name belongs to the Open Information Security Foundation (OISF).</sub>
+
 Fills the `network-sensor` slot (provisional: no contract yet, [ADR-0049](../../docs/adr/0049-the-soc-data-plane-and-the-lab-checks-move-as-modules.md)
 decision 4) with Suricata from the OS package on a **capture host**: a physical sensor box or a
 guest. It is not a container: a capture needs the host's NICs and raw sockets, which the

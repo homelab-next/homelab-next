@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Gitea"
+link: https://about.gitea.com
+status: credited
+licence: "none stated for the logo (code licence: MIT (go-gitea/gitea))"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Gitea and its logo belong to the Gitea project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/go-gitea/gitea/main/public/assets/img/logo.svg
+    sha256: ab8b24d9c8863b8961221e3a64e349d7bc8d7a1f2d10ea5b96049ad1740efdba

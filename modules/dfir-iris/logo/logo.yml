@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "DFIR-IRIS"
+link: https://docs.dfir-iris.org
+status: credited
+licence: "none stated for the logo (code licence: LGPL-3.0 (iris-web and iris-doc-src))"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "DFIR-IRIS and its logo belong to the DFIR-IRIS project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.png
+    source: https://raw.githubusercontent.com/dfir-iris/iris-doc-src/master/docs/_static/logo_blue.png
+    sha256: 227e80da43f2c1c8c918879f6156c76595655a21e555dbe8e0541c27b7044a56
+  - file: icon.png
+    source: https://raw.githubusercontent.com/dfir-iris/iris-doc-src/master/docs/_static/logo-1.png
+    sha256: f2e335e4b7ff312ac8d8518b5cbe2c924c690f7fa1eac0a2642057cfadec8aa2

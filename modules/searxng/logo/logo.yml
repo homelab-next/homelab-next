@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "SearXNG"
+link: https://docs.searxng.org
+status: credited
+licence: "none stated for the logo (code licence: AGPL-3.0-or-later (README: \"This project is licensed under the GNU Affero Genera)"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "SearXNG and its logo belong to the SearXNG project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/searxng/searxng/master/client/simple/src/brand/searxng-wordmark.svg
+    sha256: 4f0c0f50d2fe2114632d8ed799de3ae85e3be2f82592fa495186be7c1c03cc52
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/searxng/searxng/master/client/simple/src/brand/searxng.svg
+    sha256: 74aa8b2d87ef6dda8dee1f544718fb0b2a5735c235b1d78c6a66128b450b5365

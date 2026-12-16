@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `cape`: contained sample analysis for the lab's self-audit
 
+<a href="https://github.com/kevoreilly/CAPEv2"><img src="logo/logo.png" alt="CAPEv2 logo" height="48"></a>
+
+<sub>CAPE and its logo belong to the CAPEv2 project. Shown only to identify the project. No endorsement implied.</sub>
+
 A feature module ([module manifest](../../docs/modules.md)) that packages
 [CAPEv2](https://github.com/kevoreilly/CAPEv2), the sample-analysis sandbox, on a **contained guest**
 as the **dynamic-analysis backend of the lab's AssemblyLine self-audit pipeline**: AssemblyLine's CAPE

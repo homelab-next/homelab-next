@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # agent-runtime-hermes
 
+<a href="https://github.com/NousResearch/hermes-agent"><img src="logo/icon.svg" alt="Hermes Agent logo" height="48"></a>
+
+<sub>Hermes Agent and its logo belong to Nous Research. Shown only to identify the project. No endorsement implied.</sub>
+
 Fills the `agent-runtime` slot with [Hermes Agent](https://github.com/NousResearch/hermes-agent)
 behind the agent-runner contract
 ([ADR-0051](../../docs/adr/0051-agent-sessions-run-behind-a-public-runner-contract.md), decisions

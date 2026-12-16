@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `freshrss`: the feed reader
 
+<a href="https://freshrss.org"><img src="logo/logo.svg" alt="FreshRSS logo" height="48"></a>
+
+<sub>FreshRSS and its logo belong to the FreshRSS project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `feed-reader` slot with [FreshRSS](https://freshrss.org), a self-hosted RSS and Atom aggregator.
 Feeds are subscribed per account, refreshed on a schedule, read in the web UI, and read back by

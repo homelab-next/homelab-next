@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Open WebUI"
+link: https://openwebui.com
+status: cleared
+licence: "trademark policy (see terms)"
+terms: "https://docs.openwebui.com/brand"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: Use the provided files unmodified (no recolour/crop/stretch/effects); write the name as 'Open WebUI'; no implied endorsement; do not merge it into your own branding."
+credit: "Open WebUI and its logo belong to the Open WebUI project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.png
+    source: https://raw.githubusercontent.com/open-webui/docs/main/static/images/open-webui-wordmark.png
+    sha256: ec67e9788c5396fe153c0ea56833f72e3fffdb1daeb9a08e8b20998969bf2741
+  - file: icon.png
+    source: https://raw.githubusercontent.com/open-webui/docs/main/static/images/open-webui-icon.png
+    sha256: 5698a3e39513e7b6304ec96c309373ab3af0f70fe794293461de395a94deaa65

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Strata"
+link: https://github.com/Niko1221/Strata
+status: credited
+licence: "none stated for the logo (code licence: MIT (covers 'this software and associated documentation files')"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Strata and its logo belong to the Strata project."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/Niko1221/Strata/main/app/host/public/brand/strata-lockup-light.svg
+    sha256: 3bbe96359e7631876c0b6689ff17d8dc4382ecf294eb4936d9fdec4fd728857a
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/Niko1221/Strata/main/app/host/public/brand/strata-mark-light.svg
+    sha256: 5e8be1beff8b552b17fcb0364481d077c8628339be5caffd1375228afb47dfe7

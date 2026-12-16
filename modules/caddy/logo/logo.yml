@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Caddy"
+link: https://caddyserver.com
+status: credited
+licence: "none stated for the logo (code licence: Apache-2.0 (caddyserver/caddy))"
+terms: "none published (checked 2026-12-15)"
+basis: "The project publishes no terms for its logo. Used only to identify the project next to its name, unmodified, linked to the project, with the credit line, as nominative use. Remove on the owner's request."
+credit: "Caddy and its logo are trademarks of Stack Holdings GmbH."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/caddyserver/website/master/src/resources/images/logo-light.svg
+    sha256: 7cb6f7b34b040f11c04974cc67ab89abc6860ab4bf556903ce21c1e65b66cd21

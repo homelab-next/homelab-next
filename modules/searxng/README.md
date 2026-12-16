@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `searxng`: web search
 
+<a href="https://docs.searxng.org"><img src="logo/logo.svg" alt="SearXNG logo" height="48"></a>
+
+<sub>SearXNG and its logo belong to the SearXNG project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft) that fills the `web-search` slot
 with [SearXNG](https://docs.searxng.org), a metasearch engine: one query goes to many public search
 engines and comes back as one result list, as a web page or as JSON. The lab's programs (research and

@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `assemblyline`: file triage for the lab's self-audit on a contained guest
 
+<a href="https://github.com/CybercentreCanada/assemblyline"><img src="logo/logo.svg" alt="Assemblyline logo" height="48"></a>
+
+<sub>Assemblyline and its logo belong to the Canadian Centre for Cyber Security. Shown only to identify the project. No endorsement implied.</sub>
+
 A feature module ([module manifest](../../docs/modules.md)) that runs
 [AssemblyLine 4](https://github.com/CybercentreCanada/assemblyline) (CCCS, MIT licence) as the **file
 triage** front of the lab's self-audit platform: it ingests files the lab's own defences collected,

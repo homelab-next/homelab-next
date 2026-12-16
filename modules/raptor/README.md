@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `raptor`: self-assessment of the lab's own code and systems, on an isolated guest
 
+<sub>The RAPTOR name belongs to its project.</sub>
+
 A feature module ([module manifest](../../docs/modules.md)) that packages
 [RAPTOR](https://github.com/gadievron/raptor) (MIT, Gadi Evron and co-authors; a Claude-Code-native
 security self-assessment framework: static analysis with Semgrep, LLM-assisted review of findings,

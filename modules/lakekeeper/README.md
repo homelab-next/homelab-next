@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `lakekeeper`: the lake-catalog provider
 
+<a href="https://docs.lakekeeper.io"><img src="logo/logo.svg" alt="Lakekeeper logo" height="48"></a>
+
+<sub>Lakekeeper and its logo belong to the Lakekeeper project. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md)) that fills the `lake-catalog` slot with
 [Lakekeeper](https://docs.lakekeeper.io), the Iceberg REST catalog the architecture names
 ([architecture](../../docs/architecture.md): "Lakekeeper over Postgres"), instead of the single-file

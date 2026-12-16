@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `media`: the media provider
 
+<a href="https://jellyfin.org"><img src="logo/logo.svg" alt="Jellyfin logo" height="48"></a>
+
+<sub>Jellyfin logo by Jellyfin contributors, licensed CC BY-SA 4.0. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `media` slot with [Jellyfin](https://jellyfin.org), a self-hosted media server. It is a
 **service, not a machine**: the guest is the site's guest file and the site's selection places the

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Third-party logo. Not covered by this repository's Apache-2.0 licence.
+project: "Keycloak"
+link: https://www.keycloak.org
+status: cleared
+licence: "trademark policy (see terms)"
+terms: "https://www.linuxfoundation.org/legal/trademark-usage"
+basis: "The project's published terms or a licence on the file allow this use. Conditions: Use the official file unmodified (no recolouring, no overlays, keep proportions); link the logo to the project's home page; do not state or imply LF/CNCF/project endorsement; add a trademark notice/acknowledgement (e.g. '<Name> is a trademark of The Linux Foundation') at first or most prominent use; not on marketing materials promoting your own products without LF written permission."
+credit: "Keycloak is a trademark of The Linux Foundation."
+disclaimer: "Shown only to identify the project. No endorsement implied."
+files:
+  - file: logo.svg
+    source: https://raw.githubusercontent.com/cncf/artwork/main/projects/keycloak/horizontal/color/keycloak-horizontal-color.svg
+    sha256: 495d6a2e3ef8e90f0b2d36d3ca9f74d88f2421c1b0d8637b51c4f55bb044da35
+  - file: icon.svg
+    source: https://raw.githubusercontent.com/cncf/artwork/main/projects/keycloak/icon/color/keycloak-icon-color.svg
+    sha256: 488472bcd75c7cfe6442c8f2248cf0d7cb57d3faed00be9b59e1744a8cbd2ad2

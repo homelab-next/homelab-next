@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `openproject`: the projects provider
 
+<a href="https://www.openproject.org"><img src="logo/logo.png" alt="OpenProject logo" height="48"></a>
+
+<sub>OpenProject and its logo belong to OpenProject GmbH. Shown only to identify the project. No endorsement implied.</sub>
+
 A provider module (id `openproject`, the product's, as `keycloak` and `ntfy` are: `projects` is the slot and the instance; a module id may not be a registry row's name) ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08) that fills
 the `projects` slot ([projects](../../docs/projects.md)) with
 [OpenProject](https://www.openproject.org) and its own PostgreSQL. It is a **service, not a

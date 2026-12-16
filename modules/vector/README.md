@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `vector`: the log-pipeline provider
 
+<sub>The Vector name belongs to Datadog, Inc.</sub>
+
 A provider module ([module manifest](../../docs/modules.md), draft, ADR-0027 accepted 2026-12-08; the SOC
 bundle of [ADR-0049](../../docs/adr/0049-the-soc-data-plane-and-the-lab-checks-move-as-modules.md) step 7) that fills the
 `log-pipeline` slot with a [Vector](https://vector.dev) aggregator and a small enrichment sidecar.
