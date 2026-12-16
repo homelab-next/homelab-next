@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+update_relay_container_port: 3128
+update_relay_repository: "{{ update_relay_image.split('@')[0].rsplit(':', 1)[0] }}"
+update_relay_tag: "{{ update_relay_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
+update_relay_digest: "{{ update_relay_image.split('@')[1] | default('') }}"
+update_relay_ipv4_pattern: '^(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z'
+# one host: a bare IPv4 or the same with /32 (any other prefix is a network and is refused)
+update_relay_client_address_pattern: '^(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}(?:/32)?\Z'
+update_relay_name_pattern: '^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z'
+# an exact host name: two or more lower-case labels, the last one letters only (so no dotted or
+# hex or octal IP address passes as a name); no wildcard, no leading or trailing dot, no port
+update_relay_domain_pattern: '^(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]{1,59})\Z'
+update_relay_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z'
+# destinations refused before any allow line, whatever the name says (DNS rebinding): "this" network,
+# private, carrier-grade NAT, loopback, link-local, IETF protocol and benchmarking ranges, multicast
+# and reserved, then the IPv6 equivalents. IPv4 networks are written as four octets and a prefix
+# length and joined by the template (never as address text in the role). Two spellings are left out
+# on purpose, because Squid reads them as the whole address space: 0.0.0.0/8 (so "this" network is
+# the range of the whole first block) and the IPv4-mapped ::ffff:0:0/96 (a mapped address is
+# read as its IPv4 address, which the entries below cover).
+update_relay_denied_ranges:
+  - [[0, 0, 0, 0], [0, 255, 255, 255]]
+  - [[10, 0, 0, 0], 8]
+  - [[100, 64, 0, 0], 10]
+  - [[127, 0, 0, 0], 8]
+  - [[169, 254, 0, 0], 16]
+  - [[172, 16, 0, 0], 12]
+  - [[192, 0, 0, 0], 24]
+  - [[192, 168, 0, 0], 16]
+  - [[198, 18, 0, 0], 15]
+  - [[224, 0, 0, 0], 4]
+  - [[240, 0, 0, 0], 4]
+update_relay_denied_ranges_ipv6: ["::1/128", "fc00::/7", "fe80::/10", "ff00::/8"]

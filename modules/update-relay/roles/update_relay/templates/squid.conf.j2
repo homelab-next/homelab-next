@@ -1,0 +1,76 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module update-relay); local changes are overwritten.
+# An allowlisting forward proxy: a request is allowed only when its client address AND its
+# destination host both match the same client's lines below; everything else is refused, last.
+
+http_port {{ update_relay_container_port }}
+visible_hostname update-relay
+pid_filename /run/squid.pid
+coredump_dir /var/spool/squid
+httpd_suppress_version_string on
+shutdown_lifetime 2 seconds
+pinger_enable off
+max_filedescriptors 1024
+
+# forward only: nothing is cached, nothing is kept on disk
+cache deny all
+cache_mem 8 MB
+memory_pools off
+
+# the client's address and the proxy are not revealed upstream
+forwarded_for delete
+via off
+
+# Squid's own cache manager is refused (and has no password to guess)
+cachemgr_passwd disable all
+
+# logs: the access log is one line per request in a format a SIEM can read; the image copies the
+# files to the container's output
+logfile_rotate 0
+cache_store_log none
+cache_log /var/log/squid/cache.log
+{% raw %}logformat relay time=%{%Y-%m-%dT%H:%M:%S%z}tg client=%>a method=%rm host=%>rd port=%>rP status=%>Hs result=%Ss bytes=%<st{% endraw %}
+
+access_log stdio:/var/log/squid/access.log relay
+
+# ports and methods
+acl update_relay_port_80 port 80
+acl update_relay_port_443 port 443
+acl update_relay_connect method CONNECT
+acl update_relay_methods method GET HEAD CONNECT
+acl update_relay_plain_http proto HTTP
+# a destination written as an IP address is refused at once (no reverse lookup, -n)
+acl update_relay_ip_literal dstdom_regex -n ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ :
+
+# destinations that are never reachable through the relay, whatever name points at them
+{% for r in update_relay_denied_ranges %}
+{%   if r[1] is iterable and r[1] is not string %}
+acl update_relay_private_dst dst {{ r[0] | join('.') }}-{{ r[1] | join('.') }}
+{%   else %}
+acl update_relay_private_dst dst {{ r[0] | join('.') }}/{{ r[1] }}
+{%   endif %}
+{% endfor %}
+{% for n in update_relay_denied_ranges_ipv6 %}
+acl update_relay_private_dst dst {{ n }}
+{% endfor %}
+
+# one source and one destination ACL per client
+{% for c in update_relay_clients | sort(attribute='name') %}
+acl client-{{ c.name }}-src src {{ c.address.split('/')[0] }}/32
+{% for d in c.domains | sort %}
+acl client-{{ c.name }}-dst dstdomain {{ d }}
+{% endfor %}
+{% endfor %}
+
+# the rules, in this order; the first match wins
+http_access deny manager
+http_access deny !update_relay_methods
+http_access deny update_relay_connect !update_relay_port_443
+http_access deny !update_relay_connect !update_relay_port_80
+http_access deny !update_relay_connect !update_relay_plain_http
+http_access deny update_relay_ip_literal
+http_access deny update_relay_private_dst
+{% for c in update_relay_clients | sort(attribute='name') %}
+http_access allow client-{{ c.name }}-src client-{{ c.name }}-dst
+{% endfor %}
+http_access deny all

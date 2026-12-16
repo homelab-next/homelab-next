@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Validate the inputs and render squid.conf alone (what main does first, without a container).
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+- name: Render the configuration
+  ansible.builtin.include_tasks: config.yml

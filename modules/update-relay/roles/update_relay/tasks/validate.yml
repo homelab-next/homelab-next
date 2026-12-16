@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - update_relay_image is match('^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z')
+      - update_relay_tag != 'latest'
+      # one IPv4 address of the guest: a name, IPv6 and all interfaces are refused
+      - update_relay_bind is string
+      - update_relay_bind is match(update_relay_ipv4_pattern)
+      - update_relay_bind != '0.0.0.0'
+      - update_relay_port is integer and update_relay_port is not boolean
+      - update_relay_port | int >= 1 and update_relay_port | int <= 65535
+      - update_relay_uid | int >= 1 and update_relay_gid | int >= 1
+      - >-
+        [update_relay_dir, update_relay_data_root] | reject('match', update_relay_path_pattern) | list | length == 0
+      - update_relay_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
+      - update_relay_health_timeout | int >= 1 and update_relay_health_timeout | int <= 300
+      - update_relay_clients is sequence and update_relay_clients is not string and update_relay_clients is not mapping
+    fail_msg: >-
+      update-relay: an image pinned by tag and digest, ONE IPv4 address to listen on (update_relay_bind:
+      never 0.0.0.0, IPv6 or a name), a port, a container uid and gid of 1 or more (never root), absolute
+      canonical directories, a memory limit like 512m, and update_relay_clients as a list
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate each client's shape and name
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item | list | sort == ['address', 'domains', 'name']
+      - item.name is string and item.name is match(update_relay_name_pattern) and item.name | length <= 32
+      - item.address is string
+      - item.domains is sequence and item.domains is not string and item.domains is not mapping
+    fail_msg: >-
+      update-relay: each client is exactly {name, address, domains}; name is lower-case letters, digits
+      and single dashes (at most 32, starting with a letter), address a string, domains a list
+  loop: "{{ update_relay_clients }}"
+  loop_control:
+    label: "{{ item.name | default(item) if item is mapping else item }}"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate each client's address (one host only)
+  ansible.builtin.assert:
+    that:
+      - item.address is match(update_relay_client_address_pattern)
+      - item.address.split('/')[0] != '0.0.0.0'
+    fail_msg: >-
+      update-relay: client {{ item.name }} address {{ item.address | to_json }} is not one host: give a bare
+      IPv4 address or a /32; a wider network (or a name, or IPv6) is refused, because every address in
+      it would be allowed that client's domains
+  loop: "{{ update_relay_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate each client's domains (exact host names, never a wildcard, a bare top-level domain or an IP address)
+  ansible.builtin.assert:
+    that:
+      - item.domains | length > 0
+      - item.domains | reject('string') | list | length == 0
+      - item.domains | reject('match', update_relay_domain_pattern) | list | length == 0
+      - item.domains | unique | list | length == item.domains | length
+    fail_msg: >-
+      update-relay: client {{ item.name }} needs a non-empty list of distinct exact host names (of the form
+      host.domain.tld), each lower-case, with at least two labels and a last label of letters; refused:
+      an empty list, a wildcard (*), a leading or trailing dot, a bare top-level domain, an IP address
+      in any form, a port or path, a duplicate. Refused here: {{ item.domains | reject('string') | list | to_json }}
+      {{ item.domains | select('string') | reject('match', update_relay_domain_pattern) | list | to_json }}
+  loop: "{{ update_relay_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate the clients together (no two with one name or one address)
+  ansible.builtin.assert:
+    that:
+      - update_relay_clients | map(attribute='name') | unique | list | length == update_relay_clients | length
+      - >-
+        update_relay_clients | map(attribute='address') | map('regex_replace', '/32\Z', '')
+        | unique | list | length == update_relay_clients | length
+    fail_msg: "update-relay: two clients share a name or an address (a /32 and the bare address are the same host)"
+  tags: [health, backup, restore, export, upgrade, readiness]

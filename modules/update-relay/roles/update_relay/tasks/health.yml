@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the container runs and is healthy; a request for a name that is on nobody's list is
+# REFUSED with 403 (the deny is proved, not assumed); and the only address the port is listening on
+# is the configured one. Read-only: the probe is itself refused, so it reaches nothing.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    - name: Every container of the spec is running and healthy
+      ansible.builtin.include_role:
+        name: compose_app
+        tasks_from: health
+      vars:
+        compose_app_name: update-relay
+        compose_app_dir: "{{ update_relay_app.compose_app_dir }}"
+        compose_app_spec: "{{ update_relay_app.compose_app_spec }}"
+    # the name is under .invalid (never resolvable, on nobody's list); a client of the list would be
+    # refused as well, because no list holds it
+    - name: A request for a name on nobody's list is refused with 403
+      ansible.builtin.uri:
+        url: "http://update-relay-probe.example.invalid/"
+        status_code: 403
+        timeout: "{{ update_relay_health_timeout | int }}"
+        follow_redirects: none
+      environment:
+        http_proxy: "http://{{ update_relay_bind }}:{{ update_relay_port | int }}"
+        HTTP_PROXY: "http://{{ update_relay_bind }}:{{ update_relay_port | int }}"
+        no_proxy: ""
+        NO_PROXY: ""
+      changed_when: false
+      check_mode: false
+    - name: List what listens on the relay's port
+      ansible.builtin.command:
+        argv: [ss, -H, -l, -t, -n, "sport = :{{ update_relay_port | int }}"]
+      register: update_relay_listeners
+      changed_when: false
+      check_mode: false
+    - name: The port is open on the configured address and on no other
+      ansible.builtin.assert:
+        that:
+          - update_relay_listeners.stdout_lines | length > 0
+          - >-
+            update_relay_listeners.stdout_lines | map('split') | map(attribute=3) | unique | list
+            == [update_relay_bind ~ ':' ~ (update_relay_port | int)]
+        fail_msg: >-
+          update-relay: the listeners on port {{ update_relay_port }} are
+          {{ update_relay_listeners.stdout_lines | map('split') | map(attribute=3) | list | to_json }},
+          expected only {{ update_relay_bind }}:{{ update_relay_port }}
+  tags: [health]
