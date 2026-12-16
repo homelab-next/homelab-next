@@ -391,10 +391,29 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 3 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 4 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
+
+
+def test_d01_starts_one_taskless_triage_job_per_window_from_the_metrics_source():
+    pack = all_packs()["alert-diagnose"]
+    (step,) = pack["steps"]
+    # no task: a task_description replaces the profile's standing task, which reads the alerts itself
+    assert step["params"] == {
+        "agent_key": "alert-triage",
+        "idempotency_key": "$event.id",
+        "priority": 70,
+    }
+    assert pack["trigger"]["where"] == [{"ref": "$event.source", "equals": "svc:metrics"}]
+    (d01,) = [r for r in binding()["rules"] if r["pack"] == "alert-diagnose"]
+    assert d01["id"] == "D01" and d01["mode"] == "shadow"
+    assert d01["coalesce"] == {"key": "$event.source", "window_s": 600}  # one job for a burst
+    rule = rules_of()["homelabnext/rules/on_alert_diagnose.yaml"]
+    assert rule["criteria"]["trigger.body.type"]["pattern"] == "homelabnext.ops.alert.firing"
+    # it is lower priority than the interactive default (50): a larger number yields
+    assert step["params"]["priority"] > 50
 
 
 def _promo(live_from, **more):
@@ -414,6 +433,7 @@ def _schema_refused(b):
     return any(c.endswith("-binding") for c, _ in _problems(b))
 
 
+A02_LIVE = ("st2-live", "agent-job-retry")
 RULING = {"by": "operator", "on": "2026-12-14", "why": "one day is enough for this rule"}
 
 
@@ -439,15 +459,30 @@ def test_one_day_window_with_a_ruling_passes_and_without_one_fails():
     assert _refused(b)
 
 
-def test_a_zero_or_non_integer_window_is_refused_even_with_a_ruling():
-    for bad in (0, -1, 1.5, "1", True):
+def test_a_zero_day_window_needs_a_ruling_and_never_a_backwards_one():
+    b = binding()
+    _a02(b)["mode"] = "live"
+    _a02(b)["promotion"] = _promo("2026-01-01", min_shadow_days=0)
+    assert _refused(b)  # below 7 and no ruling
+    assert not _schema_refused(b)
+    _a02(b)["promotion"] = _promo("2026-01-01", min_shadow_days=0, ruling=RULING)
+    assert go(b).problems == []  # live the day shadow began: the rule's own minimum is 0
+    _a02(b)["promotion"] = {**_promo("2025-12-31", min_shadow_days=0, ruling=RULING)}
+    assert _refused(b)  # live_from before shadow_from stays refused
+    _a02(b)["promotion"] = _promo("2026-01-01", min_shadow_days=0, ruling=RULING)
+    del _a02(b)["promotion"]["evidence"]
+    assert _schema_refused(b)  # evidence stays required
+
+
+def test_a_negative_or_non_integer_window_is_refused_even_with_a_ruling():
+    for bad in (-1, 1.5, "1", True):
         b = binding()
         _a02(b)["mode"] = "live"
         _a02(b)["promotion"] = _promo("2026-02-01", min_shadow_days=bad, ruling=RULING)
         assert _refused(b) or _schema_refused(b), bad  # the schema first, the check second
 
 
-def test_the_binding_schema_refuses_a_zero_window_and_a_ruling_with_a_gap():
+def test_the_binding_schema_takes_a_zero_window_and_refuses_a_ruling_with_a_gap():
     def errs(**more):
         b = binding()
         _a02(b)["mode"] = "live"
@@ -455,22 +490,23 @@ def test_the_binding_schema_refuses_a_zero_window_and_a_ruling_with_a_gap():
         return _schema_refused(b)
 
     assert not errs(min_shadow_days=1, ruling=RULING)
-    assert errs(min_shadow_days=0, ruling=RULING)
+    assert not errs(min_shadow_days=0, ruling=RULING)
+    assert errs(min_shadow_days=-1, ruling=RULING)
     assert errs(min_shadow_days=1, ruling={"by": "operator"})
 
 
 def test_live_needs_a_week_of_shadow_and_tracked_evidence():
     b = binding()
     _a02(b)["mode"] = "live"
-    assert ("st2-live", "agent-job-retry") in _problems(b)
+    assert A02_LIVE in _problems(b)
     _a02(b)["promotion"] = {
         "shadow_from": "2026-01-01",
         "live_from": "2026-01-05",
         "evidence": "docs/parity/a02.md",
     }
-    assert ("st2-live", "agent-job-retry") in _problems(b)
+    assert A02_LIVE in _problems(b)
     _a02(b)["promotion"]["live_from"] = "2026-01-08"
-    assert ("st2-live", "agent-job-retry") in _problems(b, tracked=lambda _p: False)
+    assert A02_LIVE in _problems(b, tracked=lambda _p: False)
     assert go(b).problems == []
     assert json.loads(go(b).files["homelabnext/pinned/agent_job_retry.json"])["mode"] == "live"
 
@@ -1190,8 +1226,7 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
         handlers=lambda m, h: st2.handler_problem(root, m, h),
     )
     assert {(p.rule, p.detail.split(":")[0]) for p in res.problems} == {
-        ("st2-handler", "agent-job-retry"),
-        ("st2-handler", "proposal-validate"),
+        ("st2-handler", name) for name in ("agent-job-retry", "alert-diagnose", "proposal-validate")
     }
 
 

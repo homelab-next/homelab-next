@@ -176,6 +176,38 @@ prometheus_alert_routes:
   `/etc/homelabnext/prometheus-route-<name>.auth` (0600) from the store, and removed when the route
   loses its webhook. The deploy's `--test` never calls a webhook.
 
+## Alert events
+
+Off by default. With **`prometheus_event_intake_url`** set (the events intake's POST URL, path
+`/v1/events`, [events](../../docs/events.md)) the forwarder publishes one
+`homelabnext.ops.alert.firing` event per **firing episode** of an alert, so that a StackStorm rule
+can start a diagnosis agent ([docs/stackstorm.md](../../docs/stackstorm.md), D01). With it unset
+the forwarder behaves exactly as before.
+
+- **Names only.** The event carries `alert_ref` (`alert:<AlertName>@<instance>`, or
+  `alert:<AlertName>`), the name, the instance and severity labels, and the time the episode began.
+  Never a summary, a description or another label: that text is chosen by whoever can write a
+  metric, and this event starts an agent. An alert whose name or instance is not in the strict
+  character set (letters, digits and `_ . : - /`, no spaces) is skipped and logged once, never
+  rewritten.
+- **One event per episode.** The id derives from the alert's key and its start (`activeAt`), so a
+  retry is a duplicate at the intake. The forwarder keeps its own state
+  (`<state dir>/events-state.json`, the episodes accepted, only while they fire). A post that failed
+  stays owed and is retried on the next run (exit 2); `200` and `202` are accepted, a `409` is
+  recorded and not retried, any other `4xx` stays owed and is logged without the token. At most
+  `prometheus_event_max_per_run` (10) events go out per run, oldest first. Events are posted last:
+  a failure here never stops or delays the notify posts, the routes or the heartbeat.
+- **Ignored alerts.** `prometheus_event_ignore_alertnames` (default `[AgentJobFailed,
+  "EventBridge*"]`, an entry ending in `*` is a prefix) keeps the alerts about agent jobs and the
+  event bridge from starting an agent, so a failed diagnosis cannot start another. A site that sets
+  the list replaces the default, so it keeps both.
+- **Credentials.** `prometheus_event_intake_auth_ref` (`secret:prometheus/event-intake-token`) is
+  read only when the URL is set, and written owner-only to
+  `/etc/homelabnext/prometheus-event-intake.auth`. The intake needs a publisher entry for it that
+  allows the type and `prometheus_event_source` (default `svc:metrics`, which the pack pins). Plain
+  http needs `prometheus_event_intake_allow_plain_http: true`, as the notify endpoint does.
+  The deploy's `--test` posts no event.
+
 ## Hardware alerts
 
 A rule group `hnx-hardware`, always rendered (a host without a family never fires its rules), on the
@@ -586,6 +618,7 @@ check refuses a row that gains a public route on its own.
 | `secret:prometheus/notify-token` | a publish token for the notify service (write-only is enough) | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-notify.auth` |
 | the secrets a registry row's `metrics.auth.secret` names | scrape credentials | the role at deploy; written under `<data root>/scrape-credentials/` |
 | each alert route's `webhook_auth_ref` (optional) | the route's webhook bearer token | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-route-<name>.auth` |
+| `prometheus_event_intake_auth_ref` (only with `prometheus_event_intake_url`) | the forwarder's token at the events intake | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-event-intake.auth` |
 
 A missing entry is refused **by name before anything is written** (readiness, and `main` again): the
 message names every `secret:` reference the store has no value for. The notify token may be the
@@ -622,7 +655,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    <instance>`, `prometheus_registry: <absolute path of lab/services.yml on the controller>`,
    `prometheus_node_exporter_port: 9100`, `prometheus_network_subnet: <a CIDR of the site's own>` (and the guest's rule for it, above), and the `hnx` command (`prometheus_hnx_cli`, default
    `[hnx]`), optionally `prometheus_node_exporter_exclude`, `prometheus_retention_time`,
-   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), and `prometheus_notify_allow_plain_http: true`
+   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), `prometheus_event_intake_url` (alert events, above) and `prometheus_notify_allow_plain_http: true`
    while the notify service has no TLS (LAN only; the role says so in the run).
    **The dead-man's other half is in the notify module's variables** (`group_vars/mod_ntfy_server.yml`):
    `ntfy_deadman_beats: [{name: metrics, topic: <the same as prometheus_heartbeat_topic>,

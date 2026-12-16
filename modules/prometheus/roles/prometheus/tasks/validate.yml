@@ -153,6 +153,27 @@
       an interval and a shorter whole-seconds timeout, plain deployment ids to exclude and durations like 5m
   tags: [health, backup, restore, export, upgrade, readiness]
 
+# Alert events (README, "Alert events"): off with no URL; with one, a token reference, a source, an ignore
+# list and a bound. The URL is http(s) with no credentials in it; plain http is judged in alerts.yml.
+- name: Validate the alert events settings
+  ansible.builtin.assert:
+    that:
+      - prometheus_event_intake_url is string
+      - prometheus_event_intake_url == '' or prometheus_event_intake_url is match('^https?://[^\s/?#@]+(/[^\s?#]*)?\Z')
+      - prometheus_event_intake_allow_plain_http | bool is boolean
+      - prometheus_event_intake_auth_ref is match(prometheus_ref_pattern)
+      - prometheus_event_source is match(prometheus_event_source_pattern)
+      - prometheus_event_ignore_alertnames is sequence and prometheus_event_ignore_alertnames is not string
+      - prometheus_event_ignore_alertnames | reject('string') | list | length == 0
+      - prometheus_event_ignore_alertnames | reject('match', prometheus_event_ignore_pattern) | list | length == 0
+      - prometheus_event_max_per_run | string is match('^[1-9][0-9]?\Z|^100\Z')
+    fail_msg: >-
+      prometheus: the alert events settings are an empty prometheus_event_intake_url (no events) or an http(s) URL
+      with no credentials in it, a secret:<name> prometheus_event_intake_auth_ref, a prometheus_event_source of the form
+      svc:<id>, prometheus_event_ignore_alertnames as a list of alert names (an entry may end in *), and a
+      prometheus_event_max_per_run of 1-100
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 # Alert routes (README, "Alert routes"): the list's shape, then each route's. A route's name becomes
 # a file name and the webhook's event, so it is a plain slug; a webhook is http(s) and always carries
 # a token reference (an unauthenticated trigger of an automated agent is refused).

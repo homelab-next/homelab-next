@@ -1,8 +1,12 @@
 {
-  "binding": "sha256:ab9565377324af28aaf3455f5810c612e56bd6aaee3fbec390f55e37b4012ea8",
+  "binding": "sha256:1e842ec46e747e2061e3c6071a3a1df2aab5be246120e62f967ae1c5c99dd163",
   "packs": {
     "agent-job-retry": {
       "digest": "sha256:b130f7166f49b906a63cfd21b854baec564bf3eb4576d8c07b39d0e8115b3d3a",
+      "mode": "shadow"
+    },
+    "alert-diagnose": {
+      "digest": "sha256:6a26844388673063c6f7752285cb6754f60ce0c8f5814aac0d901b9775b127cc",
       "mode": "shadow"
     },
     "approved-run": {

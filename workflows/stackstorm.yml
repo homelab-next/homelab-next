@@ -24,6 +24,13 @@ rules:
     id: A02
     mode: shadow
     coalesce: {key: $event.data.agent_key, window_s: 600}
+  # D01: a metrics alert that starts firing queues one alert-triage job (the agent reads the alerts
+  # itself, so the pack sends no task); one job per ten minutes however many alerts fire at once.
+  # The event comes from the metrics service's alert forwarder (docs/stackstorm.md)
+  - pack: alert-diagnose
+    id: D01
+    mode: shadow
+    coalesce: {key: $event.source, window_s: 600}
 # A03: runs a request a live step above submitted and the broker held, once a person approved it
 # (homelabnext.decision.returned from the broker).  Only requests StackStorm recorded at submit,
 # for a bound live pack, still pending and approved; the broker re-decides and runs it once.

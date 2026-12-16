@@ -1,0 +1,12 @@
+{
+  "specversion": "1.0",
+  "id": "evt-9b1e7d2c5a04f6838c1e2d47a0b95c61",
+  "source": "svc:metrics",
+  "type": "homelabnext.ops.alert.firing",
+  "time": "2026-01-01T00:05:00.123456789Z",
+  "data": {
+    "alert_ref": "alert:NoTargets",
+    "alertname": "NoTargets",
+    "active_at": "2026-01-01T00:05:00.123456789Z"
+  }
+}

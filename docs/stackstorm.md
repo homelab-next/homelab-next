@@ -1,6 +1,6 @@
 ---
 summary: 'StackStorm decides when workflow packs run: ownership, pack mapping, lookup tables, automations, approved requests, CTI schedules and watches, shadow, secrets.'
-summary_of: outline:sha256:bc62a7e3bcee7907
+summary_of: outline:sha256:b42c6e16807b28db
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # StackStorm: when workflow packs run
@@ -172,6 +172,7 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | A01 | `proposal-validate` | `homelabnext.proposal.created`, which the broker emits when a note is filed through the records-inbox lane (`proposal.file`) | `agent.job.submit` of one `proposal-validator` job whose `task_description` is the note's path in the records inbox, the event id as idempotency key | the proposal-validator dispatch timer |
 | A02 | `agent-job-retry` | `homelabnext.agent.job.failed` from `svc:orchestrator` or, for the overlap, `svc:llm-orchestrator`, with `reason` (the failure class) in capacity, stall, timeout, backend-down, `resubmits` = 0, and neither `auto_retry_scheduled` (the scheduler retried it itself) nor `retried_by_run_id` | `agent.job.submit` again, at priority 90, with `retry_of_run_id`, `reason` and the failed run's id as idempotency key, and no payload: the controller replays the parent's | ad-hoc reruns of failed jobs |
 | A03 | `approved-run` (built in) | `homelabnext.decision.returned` from the broker: a person approved a request | `run` of that request, only one a live step here submitted ([below](#running-an-approved-request-a03)) | running held requests by hand as the StackStorm user |
+| D01 | `alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:metrics`: a metrics alert started firing (the forwarder of `modules/prometheus`, off until a site sets its intake URL) | `agent.job.submit` of one `alert-triage` job at priority 70, the event id as idempotency key, **no task** (the profile's standing task reads the firing alerts itself); one job per ten minutes, however many alerts start | a person reading the alert page and opening an agent session |
 
 `homelabnext.agent.job.failed` (`schemas/events/agent.job.failed.schema.json`) is what the
 controller emits: `state`, `reason` (its failure class, also as `failure_class`),
@@ -212,6 +213,53 @@ fixture, the `outputs` key gives it). `notify.page` takes the optional params `a
   and `retried_by_run_id` to be absent, and carries `retry_of_run_id: $event.data.run_id` and the
   same run id as `idempotency_key`; no dispatch step sends `input` or `resubmits`, a
   resubmit sends no `task_description`, and `reason` goes only with `retry_of_run_id`.
+
+## Diagnosing a firing alert (D01)
+
+D01 (`alert-diagnose`) starts a diagnosis agent when a metrics alert starts firing. The metrics
+service's alert forwarder (`modules/prometheus`, "Alert events") publishes one
+`homelabnext.ops.alert.firing` event per firing episode, and the rule queues one `alert-triage` job
+through the broker's `agent.job.submit`. The forwarder only does so when a site sets
+`prometheus_event_intake_url`; until then no such event exists and D01 never fires.
+
+**The job gets no task.** A job's `task_description` replaces the profile's default task
+(`orchestrator/internal/queue/execute.go`), so a step that sent the alert's name would strip the
+agent of its instructions. D01 sends only `agent_key`, `idempotency_key` and `priority`; the
+`alert-triage` profile's standing task reads every firing alert from the metrics service itself and
+diagnoses the ones it has no finding for. One job therefore covers a burst, and the rule coalesces
+on `$event.source` (the same for every alert) with a window of 600 s: the first event starts a job,
+the others inside the window fold into it. The event still names its episode (`alert_ref`,
+`active_at`) for the dedupe, the logs and later rules. An alert that starts after the job has read
+the metrics service waits for the next event past the window, not for the next day; the
+forwarder's retry of an owed event keeps the same id, so it is a duplicate, not a second job.
+
+**The event is names only.** `data` is closed: `alert_ref`, `alertname`, `severity`, `instance`,
+`active_at`. It carries no summary, description or other label, because alert text is chosen by
+anyone who can write a metric and this event starts an agent (`schemas/events/ops.alert.firing.schema.json`).
+The forwarder skips an alert whose name or instance is outside the schema's character set, and
+never sends the alerts about agent jobs or the event bridge (`AgentJobFailed`, `EventBridge*`), so
+a failed diagnosis cannot start another. The pack pins `$event.source` to `svc:metrics`, the
+forwarder's default `prometheus_event_source`.
+
+**What a site declares.** The bridge file is generated (`bridge.json`: durable
+`st2-ops-alert-firing`, subject `homelabnext.ops.alert.firing`, source `svc:metrics`, rule
+`homelabnext.on_alert_diagnose`). The site adds:
+
+- **Intake**: a publisher entry for the forwarder, `{name: <slug>, token: secret:<name>, types:
+  [homelabnext.ops.alert.firing], sources: [svc:metrics]}` ([events](events.md#the-intake-the-forwarder-that-publishes-hnx-events-intake)),
+  and the same token as the role's `prometheus_event_intake_auth_ref`.
+- **Stream**: its subjects must cover `<prefix>.homelabnext.ops.alert.firing`.
+- **Durable**: one pull durable for `hnx-st2-bridge` in `events_bus_durables`, name
+  `st2-ops-alert-firing`, filter `<prefix>.homelabnext.ops.alert.firing`, `max_deliver: 100`,
+  `ack_wait: 30`, `replay_s: 86400`, explicit acks, no `deliver_subject`.
+- **ACL**: the bridge's `CONSUMER.INFO` and `CONSUMER.MSG.NEXT` on `<stream>.st2-ops-alert-firing` and
+  its two `$JS.ACK` forms (v1 and v2, as above) for that durable, no `CONSUMER.CREATE`. Publish on
+  `<prefix>.homelabnext.ops.>` goes to the intake's bus user only and is denied to every other
+  user, the bridge's included: otherwise anyone on the bus can start the agent.
+- **Agent**: the `alert-triage` profile and its standing task are the site's.
+
+It ships in shadow (`mode: shadow`, rule D01 in `workflows/stackstorm.yml`): it records the request
+it would make and submits nothing, until a reviewed promotion.
 
 ## Running an approved request (A03)
 
@@ -534,8 +582,8 @@ promotion: {shadow_from: "2026-01-01", live_from: "2026-01-08", evidence: docs/p
 
 `st2-live` requires a shadow window of at least the rule's own minimum and evidence that git
 tracks: the parity comparison that justified the change. The minimum is 7 days unless the
-promotion says otherwise with `min_shadow_days` (an integer of at least 1; longer than 7 needs
-nothing). A minimum below 7 needs a `ruling` (`by`, `on`, `why`: who decided it, when and why), and
+promotion says otherwise with `min_shadow_days` (an integer of at least 0; longer than 7 needs
+nothing). A minimum below 7, 0 included, needs a `ruling` (`by`, `on`, `why`: who decided it, when and why), and
 the check refuses one without it:
 
 ```yaml
@@ -832,6 +880,10 @@ excerpt drifts from it):
                          "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-decision-returned",
                          "$JS.ACK.HNXLAB_BROKER.st2-decision-returned.*.*.*.*.*",
                          "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-decision-returned.*.*.*.*.>",
+                         "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-ops-alert-firing",
+                         "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-ops-alert-firing",
+                         "$JS.ACK.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.*",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.>",
                          "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-proposal-created",
                          "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-proposal-created",
                          "$JS.ACK.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.*",
