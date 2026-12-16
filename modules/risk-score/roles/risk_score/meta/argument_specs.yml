@@ -110,7 +110,7 @@ argument_specs:
         default: ''
       risk_score_as_service_user:
         type: list
-        description: The command prefix that runs the export and restore as the service user.
+        description: The command prefix that runs the check, the export and the restore as the service user.
         default:
         - runuser
         - -u

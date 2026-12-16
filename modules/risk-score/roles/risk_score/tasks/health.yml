@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Healthy: the settings, the expected list and the credential file are in place with the right modes,
-# and the command itself accepts the settings and the list (`hnx risk check`: no lake, no ledger). It
-# does not run the scorer (a lake that is behind is not an unhealthy role; `hnx risk coverage` says
-# what can be seen). Reads only.
+# and the command itself, run as the service user, accepts the settings and the list (`hnx risk check`:
+# no lake, no ledger). It does not run the scorer (a lake that is behind is not an unhealthy role;
+# `hnx risk coverage` says what can be seen). Reads only.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -25,8 +25,8 @@
       ansible.builtin.assert:
         that: risk_score_stats.results[2].stat.mode == '0600'
         fail_msg: "risk-score: {{ risk_score_cred_dir }}/reader-password is not 0600"
-    - name: The command accepts the settings and the expected list
+    - name: The command accepts the settings and the expected list, as the service user (root reads what it cannot)
       ansible.builtin.command:
-        argv: ["{{ risk_score_hnx_bin }}", risk, check, --config, "{{ risk_score_config_file }}"]
+        argv: "{{ risk_score_as_service_user + [risk_score_hnx_bin, 'risk', 'check', '--config', risk_score_config_file] }}"
       changed_when: false
   tags: [health]

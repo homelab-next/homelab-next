@@ -12,6 +12,14 @@
     shell: /usr/sbin/nologin
     create_home: false
 
+# Shared by every module on the host. A role that created it with its own private directory may have
+# left it 0700, and then the service user cannot reach its settings. What lies below keeps its mode.
+- name: The modules' settings parent can be passed through
+  ansible.builtin.file:
+    path: "{{ risk_score_config_dir | dirname }}"
+    state: directory
+    mode: "0755"
+
 - name: The directories (the state and the credential are the service user's alone)
   ansible.builtin.file:
     path: "{{ item.path }}"

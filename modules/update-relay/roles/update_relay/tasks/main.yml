@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Build the application spec
+  ansible.builtin.include_tasks: app.yml
+
+- name: Create the data directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Is the container already created (a first run needs no restart)
+  ansible.builtin.stat:
+    path: "{{ update_relay_dir }}/docker-compose.yml"
+  register: update_relay_compose_before
+  check_mode: false
+
+- name: Render the configuration
+  ansible.builtin.include_tasks: config.yml
+
+- name: Render and start the relay
+  ansible.builtin.include_role:
+    name: compose_app
+  vars:
+    compose_app_name: "{{ update_relay_app.compose_app_name }}"
+    compose_app_dir: "{{ update_relay_app.compose_app_dir }}"
+    compose_app_data_dir: "{{ update_relay_app.compose_app_data_dir }}"
+    compose_app_export_dir: "{{ update_relay_app.compose_app_export_dir }}"
+    compose_app_owner: "{{ update_relay_app.compose_app_owner }}"
+    compose_app_group: "{{ update_relay_app.compose_app_group }}"
+    compose_app_start: "{{ update_relay_app.compose_app_start }}"
+    compose_app_validate_with_docker: "{{ update_relay_app.compose_app_validate_with_docker }}"
+    compose_app_spec: "{{ update_relay_app.compose_app_spec }}"
+
+# Squid reads its configuration at start: a container that was already running keeps the old one
+# until it is restarted.
+- name: Restart a running container whose configuration changed
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ update_relay_dir }}/docker-compose.yml", restart]
+  changed_when: true
+  when:
+    - update_relay_start | bool
+    - update_relay_conf is changed
+    - update_relay_compose_before.stat.exists
+
+- name: Wait for the container to be healthy
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ update_relay_dir }}/docker-compose.yml", ps, --format, "{{ '{{' }}.Health{{ '}}' }}", squid]
+  register: update_relay_up
+  until: update_relay_up.stdout | trim == 'healthy'
+  retries: 12
+  delay: 5
+  changed_when: false
+  when: update_relay_start | bool

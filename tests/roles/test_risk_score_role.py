@@ -223,7 +223,10 @@ def test_main_runs_validate_then_dirs_then_credentials_then_settings_then_the_un
 def test_the_state_is_the_service_users_alone_and_the_credentials_are_private():
     dirs_text = (Path(ROLE) / "tasks" / "dirs.yml").read_text()
     assert "shell: /usr/sbin/nologin" in dirs_text and "system: true" in dirs_text
-    modes = {i["path"]: i["mode"] for i in yaml.safe_load(dirs_text)[2]["loop"]}
+    tasks = yaml.safe_load(dirs_text)
+    parent = next(t for t in tasks if "settings parent" in t["name"])["ansible.builtin.file"]
+    assert parent["path"] == "{{ risk_score_config_dir | dirname }}" and parent["mode"] == "0755"
+    modes = {i["path"]: i["mode"] for i in next(t for t in tasks if "loop" in t)["loop"]}
     assert modes["{{ risk_score_state_dir }}"] == "0700"
     assert modes["{{ risk_score_cred_dir }}"] == "0700"
 
@@ -239,6 +242,19 @@ def test_health_needs_the_credential_at_0600_and_settings_the_command_accepts(tm
     (tmp_path / "etc" / "risk.yml").write_text("surprise: 1\n")
     worse = run_role(tmp_path, ROLE, "health", role_vars(tmp_path))
     assert worse.returncode != 0 and "unknown key" in worse.stdout + worse.stderr
+
+
+def test_health_runs_the_check_as_the_service_user(tmp_path):
+    """Root reads a settings file the service user cannot: the first install was healthy and could not run."""
+    assert converge(tmp_path).returncode == 0
+    log = tmp_path / "as-user.log"
+    prefix = tmp_path / "bin" / "as-user"
+    prefix.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexit 13\n')
+    prefix.chmod(0o755)
+    variables = role_vars(tmp_path, risk_score_as_service_user=[str(prefix)])
+    r = run_role(tmp_path, ROLE, "health", variables)
+    assert r.returncode != 0
+    assert "risk check --config" in log.read_text()
 
 
 def _seed_ledger(tmp_path):
