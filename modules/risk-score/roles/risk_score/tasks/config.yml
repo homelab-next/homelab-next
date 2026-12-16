@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# The expected list and the settings of the run (no secret in either). The settings are checked by
+# the command itself (`hnx risk check`) before they replace the live file, so an unknown or bad
+# setting stops the deploy and the old file stays.
+- name: The expected list (JSON, which is YAML)
+  ansible.builtin.copy:
+    dest: "{{ risk_score_expected_file }}"
+    content: "{{ risk_score_expected | to_nice_json }}\n"
+    owner: "{{ risk_score_root_owner }}"
+    group: "{{ risk_score_group }}"
+    mode: "0644"
+
+- name: The scorer settings
+  ansible.builtin.template:
+    src: risk.yml.j2
+    dest: "{{ risk_score_config_file }}"
+    owner: "{{ risk_score_root_owner }}"
+    group: "{{ risk_score_group }}"
+    mode: "0644"
+    validate: "{{ risk_score_hnx_bin }} risk check --config %s"

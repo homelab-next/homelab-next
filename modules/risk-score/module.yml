@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# The risk scorer (docs/risk.md; README.md beside this file): every ten minutes it reads the lake's
+# findings into a small local ledger as hourly buckets, proves which expected hosts it can see, and
+# scores each host it can see over 24 hours and 7 days. A host it cannot see has no score, never a
+# zero, and is listed first. It is code in the runtime release (`hnx risk`); this module places the
+# settings, the credential, the expected list and one timer. It reads the lake only: it sends
+# nothing, publishes no event and pages nobody. Every real value (the guest, the lake domain, the
+# expected hosts, per-rule weights, the secrets) is the site's: the overlay's lab/modules.yml and
+# secret store; the expected hosts are the role variable risk_score_expected.
+manifest_version: "1.0"
+id: risk-score
+kind: feature
+title: Risk scorer
+description: Reads the lake's detection findings into a local ledger, proves which expected hosts can be seen, and scores every visible host over 24 hours and 7 days from how many different kinds of suspicious thing it showed (a repeat never adds); a host that cannot be seen has no score and is listed first; hnx risk top, explain and coverage read the ledger alone.
+owner: platform-team
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+bundle: {id: soc, group: detect-respond}
+requires:
+  capabilities:
+    - cap: cap:lake-query
+      version: "1.0"
+      purpose: the scorer groups the detection-finding table by host, rule and hour, and the raw-archive table by agent name (counts, names, times and finding titles; no event body)
+    - cap: cap:lake-catalog
+      version: "1.0"
+      purpose: its endpoint is resolved by the shared lake client the scorer reads through; nothing is sent to it
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the reader's engine password is read by name at deploy time
+  hosts:
+    - role: scorer
+      kind: any
+      footprint: {cpu: 0.5, memory_mb: 256, disk_gb: 2}
+      roles: [role:risk_score]
+      purpose: runs the scorer every ten minutes as its own unprivileged user and holds the ledger (the runtime release, role hnx_runtime, is applied first)
+egress: none
+contributes:
+  roles:
+    - file: roles/risk_score
+  scheduler_jobs:
+    - timer: timer:risk_score/risk-score-run
+  preflight:
+    - {role: role:risk_score, hook: readiness}
+  docs:
+    - file: README.md
+data:
+  - id: ledger
+    kind: state
+    description: "The ledger (ledger.db, SQLite): the hourly finding buckets of the last 35 days, each run's coverage and the score snapshots of the last 90 days. Losing it loses the baseline the snapshots are, not the findings, which the lake still holds (hnx risk backfill reads them again)."
+    export: {formats: [object-tree], via: role:risk_score}
+    import: {formats: [object-tree], via: role:risk_score}
+    retention: {days: 90}
+config:
+  lake_domain:
+    type: string
+    description: the registry domain the lake-query endpoint resolves under
+    overlay: required
+  lake_warehouse:
+    type: string
+    description: the lake catalog's warehouse name (needed to build the shared lake client)
+    overlay: required
+  lake_catalog:
+    type: string
+    description: the query engine's catalog name the soc namespace lives in
+    overlay: required
+  reader_password:
+    type: secret
+    description: the lake-query login's password of the reader risk-score (SELECT on the soc detection-finding and raw-archive tables only)
+    default: secret:risk-score/reader-password
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the scorer is code in the runtime release (hnx risk): the role's upgrade hook proves the installed release answers it and records the release; the settings converge on the next install"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: true
+    audit: [inventory, playbooks, live-refs, secret-names, contributions]

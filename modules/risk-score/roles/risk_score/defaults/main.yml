@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+risk_score_user: hnx-risk-score
+risk_score_group: hnx-risk-score
+risk_score_hnx_bin: /opt/hnx/bin/hnx
+# the lake-query reader (the domain, the warehouse and the engine's catalog name are the site's: no
+# defaults): its engine password is a secret read by name, written to an owner-only file
+risk_score_lake_namespace: soc
+risk_score_lake_user: risk-score
+risk_score_lake_ca_file: ""
+risk_score_reader_cred: secret:risk-score/reader-password
+# the hosts the scorer must be able to see: [{name, sensor: true|false, reason}], never empty (the
+# overlay generates it); a host declared without a sensor needs its reason
+risk_score_expected: []
+# reading the lake (homelabnext.risk.intake.IntakeConfig)
+risk_score_min_severity: 2
+risk_score_history_hours: 168
+risk_score_overlap_hours: 3
+risk_score_span_hours: 6
+risk_score_max_spans: 12
+risk_score_max_rows: 20000
+# rule keys ("<product>:<finding id>") that describe somebody else's traffic: counted, never scored
+risk_score_unattributed_rules: []
+# proving which hosts can be seen (homelabnext.risk.coverage.judge)
+risk_score_silence_hours: 6
+risk_score_stale_minutes: 60
+risk_score_max_unlisted: 50
+# the score's own numbers (homelabnext.risk.settings): confidence, rule_confidence, rule_weight, weights,
+# half_life_hours, technique_cap, tactic_cap, ...; left out, the defaults of homelabnext.risk.score.Settings
+risk_score_score: {}
+risk_score_export_dir: /var/lib/hnx-modules/risk-score/export
+risk_score_restore_source: ""
+# the timer: every ten minutes, on the calendar (never an interval: LL-041), with a 60 second random delay
+risk_score_oncalendar: "*-*-* *:00/10:00 UTC"
+risk_score_lake_query_id: lake-query
+risk_score_lake_catalog_id: lake-catalog
+risk_score_unit_dir: /etc/systemd/system
+risk_score_systemctl_cli: systemctl
+# the unit reports its runs to the shared last-run record (role last_run)
+risk_score_last_run_dir: /var/lib/homelabnext/last-run
+risk_score_last_run_group: root
+risk_score_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# how the export and restore hooks run the command AS the service user (the ledger is a SQLite file in
+# WAL mode: opened by root, it would leave files the service user can no longer open); a role test
+# runs unprivileged and sets this to an empty list
+risk_score_as_service_user: [runuser, -u, "{{ risk_score_user }}", --]

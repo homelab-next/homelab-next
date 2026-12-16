@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the host can run the scorer, before anything is written.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The runtime release's hnx command
+      ansible.builtin.stat:
+        path: "{{ risk_score_hnx_bin }}"
+      register: risk_score_hnx_stat
+    - name: It is installed
+      ansible.builtin.assert:
+        that: risk_score_hnx_stat.stat.exists and risk_score_hnx_stat.stat.executable | default(false)
+        fail_msg: >-
+          risk-score: {{ risk_score_hnx_bin }} is missing. The scorer is `hnx risk`, from the homelab-next
+          runtime release: apply the hnx_runtime role (ansible/roles/hnx_runtime) to this guest first; no
+          module installs it
+    - name: The runtime has the risk command
+      ansible.builtin.command:
+        argv: ["{{ risk_score_hnx_bin }}", risk, --help]
+      register: risk_score_hnx_help
+      changed_when: false
+      check_mode: false
+      failed_when: false
+    - name: It answers
+      ansible.builtin.assert:
+        that: risk_score_hnx_help.rc == 0
+        fail_msg: >-
+          risk-score: `{{ risk_score_hnx_bin }} risk --help` failed (exit {{ risk_score_hnx_help.rc }}): the
+          installed runtime release does not carry the scorer; bump the hnx_runtime pin to a release that does
+    - name: Start the credential verdicts empty (this file runs again from every hook)
+      ansible.builtin.set_fact:
+        risk_score_cred_state: {}
+    - name: Is each credential set (only the verdict is kept, never a value)
+      ansible.builtin.set_fact:
+        risk_score_cred_state: >-
+          {{ risk_score_cred_state | combine({item.ref: ((lookup('hnx_secret', item.ref, errors='ignore') or '') | string | length > 0)}) }}
+      loop: "{{ risk_score_credentials }}"
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+    - name: Every credential is set
+      ansible.builtin.assert:
+        that: risk_score_cred_state.values() | select | list | length == risk_score_cred_state | length
+        fail_msg: >-
+          risk-score: not set in the secret store: {{ risk_score_cred_state | dict2items | rejectattr('value') | map(attribute='key') | sort | join(', ') }}
+  tags: [readiness]
