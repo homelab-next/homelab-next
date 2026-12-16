@@ -1353,3 +1353,15 @@ def test_assignment_of_plain_value_is_not_high_entropy(text: str) -> None:
 )
 def test_assignment_of_random_value_still_flags(text: str) -> None:
     assert _secret_hits(text), text
+
+
+def test_ignored_files_stay_ignored_inside_a_git_hook(tmp_path, monkeypatch):
+    """A hook of a linked worktree sets GIT_DIR; the ignore rules above the scanned folder still hold."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("*.cache\n")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "kept.txt").write_text("plain\n")
+    (sub / "left.cache").write_text("ignored\n")
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
+    assert leak_scan._git_files(sub) == [sub / "kept.txt"]
