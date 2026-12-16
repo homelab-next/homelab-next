@@ -1,0 +1,895 @@
+# SPDX-License-Identifier: Apache-2.0
+# The videos the docs site plays (tools/docs_site.py; its checks are in that tool).
+# No video is in git: the files are assets of the GitHub release named by `release`, and the Pages
+# workflow downloads them and refuses any whose size or sha256 differs from the entry here.
+# `youtube:` is filled by the maintainer after uploading; when set, the page shows a
+# "Watch on YouTube" link under the player.
+# sha256, bytes and seconds were measured on the files to be uploaded (59 videos).
+release: media-2026-12
+videos:
+  - id: overview
+    asset: overview.mp4
+    module: null
+    title: "homelab-next explained: contracts, slots and swappable modules"
+    description: "A five-minute walk through homelab-next: a homelab built from capability slots, where any product can be replaced with an adapter instead of a rewrite, and conformance suites prove each replacement."
+    seconds: 296.0
+    bytes: 8250148
+    sha256: f6c2fe88b1d7662fc6f95dc6ff29e945306cfd800bd9bed227a696a5a91bc3d0
+    chapters:
+      - {at: "0:00", title: "The big picture"}
+      - {at: "0:16", title: "A lab that grows by adding products gets stuck"}
+      - {at: "0:32", title: "One person, a whole CTI company"}
+      - {at: "0:50", title: "Eight families of capability"}
+      - {at: "1:10", title: "Replace any component without a rewrite"}
+      - {at: "1:39", title: "Replaceability is measured, not claimed"}
+      - {at: "2:00", title: "One fixed procedure, then shadow before live"}
+      - {at: "2:29", title: "Agents do the work through one door"}
+      - {at: "3:10", title: "A few simple mechanisms"}
+      - {at: "3:37", title: "Public code, private lab"}
+      - {at: "4:07", title: "A laptop-sized reference lab"}
+      - {at: "4:26", title: "Where it stands, and how to start"}
+    youtube: ""
+  - id: overview-sample
+    asset: overview-sample.mp4
+    module: null
+    title: "homelab-next in one minute"
+    description: "A one-minute overview of the homelab-next repositories and how they fit together."
+    seconds: 65.5
+    bytes: 2086245
+    sha256: e022b767877888736680be64ed0f5c5431138b60da2289d7b2da21e135951e3d
+    chapters: []
+    youtube: ""
+  - id: garage
+    asset: garage.mp4
+    module: garage
+    title: "homelab-next module: garage (Garage)"
+    description: "Garage is an open-source object storage server that speaks the Amazon S3 API."
+    credit: "Garage and its logo belong to Deuxfleurs. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 74.9
+    bytes: 1843278
+    sha256: b2ff918744dc0482260751f00e444abbd69e190e261c21918f2ef640e4f6a6cf
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:54", title: "How it plugs in"}
+    youtube: ""
+  - id: iceberg-rest
+    asset: iceberg-rest.mp4
+    module: iceberg-rest
+    title: "homelab-next module: iceberg-rest (Apache Iceberg (REST catalog))"
+    description: "Apache Iceberg is an open table format for very large analytic datasets."
+    credit: "Apache, Apache Iceberg and the Apache Iceberg logo are trademarks of The Apache Software Foundation. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 80.8
+    bytes: 2088241
+    sha256: e54809f40add3ef75bbf18328c826867b244af9c13ea0ed4471b40008781a082
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: lakekeeper
+    asset: lakekeeper.mp4
+    module: lakekeeper
+    title: "homelab-next module: lakekeeper (Lakekeeper)"
+    description: "Lakekeeper is an open-source catalog for Apache Iceberg tables, written in Rust."
+    credit: "Lakekeeper and its logo belong to the Lakekeeper project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 81.0
+    bytes: 2094372
+    sha256: 0bd5fd6fc7e10c31c58d680f36e7a1b484a6c447c19f8b003d71fa60f8832530
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:28", title: "Why we use it"}
+      - {at: "0:42", title: "How to use it with the lab"}
+      - {at: "0:59", title: "How it plugs in"}
+    youtube: ""
+  - id: trino
+    asset: trino.mp4
+    module: trino
+    title: "homelab-next module: trino (Trino)"
+    description: "Trino is an open-source, distributed SQL query engine for analytics."
+    credit: "The Trino name belongs to the Trino Software Foundation. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 77.0
+    bytes: 1858673
+    sha256: d103f15d0d432d793175be6866eed3c20b2fe43ec306803cc60d0bb18eac1784
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: lake-writer
+    asset: lake-writer.mp4
+    module: lake-writer
+    title: "homelab-next module: lake-writer"
+    description: "This module is the project's own lake writer."
+    seconds: 75.7
+    bytes: 2017506
+    sha256: c8db2a66c94eba5595f629359cdeca3ba56adb6fdedbce777b8290eeba95d9b2
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:55", title: "How it plugs in"}
+    youtube: ""
+  - id: lake-mcp
+    asset: lake-mcp.mp4
+    module: lake-mcp
+    title: "homelab-next module: lake-mcp"
+    description: "This module runs a read-only MCP server that lets an AI agent list, describe and query the lab's data lake tables, allowing only single SELECT queries with row and time limits."
+    seconds: 72.5
+    bytes: 1789427
+    sha256: 5e3f72be3c4e1708f474b080226825debdeb960a0653344b01260d84296ad3af
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:14", title: "What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: synapse-cortex
+    asset: synapse-cortex.mp4
+    module: synapse-cortex
+    title: "homelab-next module: synapse-cortex"
+    description: "Synapse Cortex is the data store of Synapse, The Vertex Project's open-source intelligence analysis platform."
+    credit: "Synapse and The Vertex Project logo belong to The Vertex Project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 77.9
+    bytes: 1954339
+    sha256: b64f1682867f8a80564ed668b05b4d800343b62954c7a03b1acbd00fe476d504
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:41", title: "How to use it with the lab"}
+      - {at: "1:00", title: "How it plugs in"}
+    youtube: ""
+  - id: nifi
+    asset: nifi.mp4
+    module: nifi
+    title: "homelab-next module: nifi (Apache NiFi)"
+    description: "Apache NiFi is an open-source system for moving data between systems."
+    credit: "Apache, Apache NiFi and the Apache NiFi logo are trademarks of The Apache Software Foundation. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 78.7
+    bytes: 1969701
+    sha256: 16f9d5dd66acef782a5ca687b01935480dab7cca7ff3bc50ee1aae2f7b6a12ec
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:56", title: "How it plugs in"}
+    youtube: ""
+  - id: context
+    asset: context.mp4
+    module: context
+    title: "homelab-next module: context"
+    description: "This module runs a search service that finds answers in the lab's own runbooks, registers and decision records by meaning, not just keywords, showing each reader only what their sharing label allows."
+    seconds: 75.6
+    bytes: 1859368
+    sha256: 43316f53d866ee4b512a3ff2bad9fa00a7d65dc20ba41178b0f2120702776ea3
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:14", title: "What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:38", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: wazuh
+    asset: wazuh.mp4
+    module: wazuh
+    title: "homelab-next module: wazuh (Wazuh)"
+    description: "Wazuh is an open-source security platform that combines SIEM and XDR features."
+    credit: "Wazuh and the Wazuh logo are trademarks of Wazuh, Inc. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 77.4
+    bytes: 1942718
+    sha256: fe180fdc436199e11ee34906725ee72913442162fa2a2d5100d42dbdf9282dcd
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:59", title: "How it plugs in"}
+    youtube: ""
+  - id: vector
+    asset: vector.mp4
+    module: vector
+    title: "homelab-next module: vector (Vector)"
+    description: "Vector is an open-source tool for building observability pipelines."
+    credit: "The Vector name belongs to Datadog, Inc. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 76.9
+    bytes: 1909171
+    sha256: 0c7ba99d5a37851ea71c43a67faf83d6236bbd927657d76bdc2cba0cf25ccac3
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:36", title: "How to use it with the lab"}
+      - {at: "0:55", title: "How it plugs in"}
+    youtube: ""
+  - id: suricata
+    asset: suricata.mp4
+    module: suricata
+    title: "homelab-next module: suricata (Suricata)"
+    description: "Suricata is an open-source network threat detection engine developed by the non-profit OISF."
+    credit: "The Suricata name belongs to the Open Information Security Foundation (OISF). Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 72.6
+    bytes: 1791003
+    sha256: 0447c01806d6602280373d3c7a56f059fd47585159ec506b8dc8447aede2a110
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:41", title: "How to use it with the lab"}
+      - {at: "0:58", title: "How it plugs in"}
+    youtube: ""
+  - id: zeek
+    asset: zeek.mp4
+    module: zeek
+    title: "homelab-next module: zeek (Zeek)"
+    description: "Zeek is an open-source network monitor."
+    credit: "The Zeek name belongs to the Zeek Project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 73.2
+    bytes: 1783316
+    sha256: 6805740d23c51adc9c369aab9769ed965c4c88e960c07d6572aa351a530cd3f6
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:29", title: "Why we use it"}
+      - {at: "0:42", title: "How to use it with the lab"}
+      - {at: "0:59", title: "How it plugs in"}
+    youtube: ""
+  - id: alert-intake
+    asset: alert-intake.mp4
+    module: alert-intake
+    title: "homelab-next module: alert-intake"
+    description: "This module is the project's own alert intake service."
+    seconds: 75.2
+    bytes: 1922675
+    sha256: 3706b0a335c7884a4dbab8f34c46484052dfd08d21e7fa48b9e49f5a9fdfe676
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:36", title: "How to use it with the lab"}
+      - {at: "0:55", title: "How it plugs in"}
+    youtube: ""
+  - id: source-census
+    asset: source-census.mp4
+    module: source-census
+    title: "homelab-next module: source-census"
+    description: "This module runs a daily check that every log source is still sending data, judging each source against its own usual rhythm, and warns when the data lake goes quiet."
+    seconds: 72.6
+    bytes: 1875827
+    sha256: 89c418680e23567fb197eab2af84645536e9ce8d3f7050bdfab6b7f7d9e446bf
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:11", title: "What it does"}
+      - {at: "0:22", title: "Why we use it"}
+      - {at: "0:35", title: "How to use it with the lab"}
+      - {at: "0:52", title: "How it plugs in"}
+    youtube: ""
+  - id: honeypot
+    asset: honeypot.mp4
+    module: honeypot
+    title: "homelab-next module: honeypot"
+    description: "This module receives the events a remote honeypot pushes to the lab, stores them in the data lake each day, and produces a daily intelligence report on the attackers it saw."
+    seconds: 71.4
+    bytes: 1834957
+    sha256: 3086c6c7ac24d46e15767ecbd68b35afd56e9616131b96b82ac155700bdceb9b
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:12", title: "What it does"}
+      - {at: "0:23", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:54", title: "How it plugs in"}
+    youtube: ""
+  - id: velociraptor
+    asset: velociraptor.mp4
+    module: velociraptor
+    title: "homelab-next module: velociraptor (Velociraptor)"
+    description: "Velociraptor is an open-source platform for endpoint monitoring, digital forensics and incident response."
+    credit: "Velociraptor and its logo belong to Rapid7 and the Velociraptor project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 75.7
+    bytes: 1916226
+    sha256: ddf6abd02d486c8038a879063852f556b9591f6c9515a8a6cc3930a25cdc2ae2
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: dfir-iris
+    asset: dfir-iris.mp4
+    module: dfir-iris
+    title: "homelab-next module: dfir-iris (DFIR-IRIS)"
+    description: "DFIR-IRIS is an open-source, web-based collaboration platform for incident response."
+    credit: "DFIR-IRIS and its logo belong to the DFIR-IRIS project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 78.1
+    bytes: 1950658
+    sha256: bac10deceae9e1decbc3cfeb1b720f725cb444edab6b95cee8ffde3fcbe02612
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:28", title: "Why we use it"}
+      - {at: "0:41", title: "How to use it with the lab"}
+      - {at: "1:00", title: "How it plugs in"}
+    youtube: ""
+  - id: stackstorm
+    asset: stackstorm.mp4
+    module: stackstorm
+    title: "homelab-next module: stackstorm (StackStorm)"
+    description: "StackStorm is an open-source, event-driven automation platform."
+    credit: "StackStorm is a registered trademark of LF Projects, LLC. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 76.7
+    bytes: 1951398
+    sha256: 90514f86ae93b8b8d500764b77962551e98ed01e45f372b850c69b8b26ec47bd
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: misp
+    asset: misp.mp4
+    module: misp
+    title: "homelab-next module: misp (MISP)"
+    description: "MISP is an open-source threat intelligence platform."
+    credit: "MISP logo by the MISP Project, licensed CC BY 4.0. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 73.7
+    bytes: 1799112
+    sha256: 0fab9800897a511f05f88aa8c12924624f131297326799242e01dc65ce5b1b62
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:56", title: "How it plugs in"}
+    youtube: ""
+  - id: intelowl
+    asset: intelowl.mp4
+    module: intelowl
+    title: "homelab-next module: intelowl (IntelOwl)"
+    description: "IntelOwl is an open-source threat intelligence platform."
+    credit: "IntelOwl and its logo belong to the IntelOwl project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 80.0
+    bytes: 2026216
+    sha256: 26eb5b9ae1c1ebb09ce2f1eb4530f0bea6785969ca016f09d1b07d3bc9965954
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:42", title: "How to use it with the lab"}
+      - {at: "1:02", title: "How it plugs in"}
+    youtube: ""
+  - id: intel-ingest
+    asset: intel-ingest.mp4
+    module: intel-ingest
+    title: "homelab-next module: intel-ingest"
+    description: "This module runs a daily job that copies the threat-intel platform's actionable indicators into the graph store, resuming where it left off if a run is cut short."
+    seconds: 71.9
+    bytes: 1879278
+    sha256: a8ad36a6de8dc034c698a0dc24fd4967a0b9664ec0055db64f7d781d73e1bb9d
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:11", title: "What it does"}
+      - {at: "0:22", title: "Why we use it"}
+      - {at: "0:35", title: "How to use it with the lab"}
+      - {at: "0:52", title: "How it plugs in"}
+    youtube: ""
+  - id: cti-pipeline
+    asset: cti-pipeline.mp4
+    module: cti-pipeline
+    title: "homelab-next module: cti-pipeline"
+    description: "This module runs the site's own threat-intelligence app as a set of jobs, covering ingest, extraction, analysis and publishing steps, each in its own sandboxed unit."
+    seconds: 75.5
+    bytes: 1945094
+    sha256: 27d7c3e9acbcace6758ee76f3acc9665498d3be238fb00eaca10e12399c7d5a9
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:12", title: "What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:55", title: "How it plugs in"}
+    youtube: ""
+  - id: assemblyline
+    asset: assemblyline.mp4
+    module: assemblyline
+    title: "homelab-next module: assemblyline (Assemblyline)"
+    description: "Assemblyline is an open-source malware analysis and file triage framework from the Canadian Centre for Cyber Security."
+    credit: "Assemblyline and its logo belong to the Canadian Centre for Cyber Security. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 82.4
+    bytes: 2085553
+    sha256: 5321dc3911f525ed77957d4b189a0dfcfbe718e54805f18d01a16bdc07b12b4f
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:43", title: "How to use it with the lab"}
+      - {at: "1:03", title: "How it plugs in"}
+    youtube: ""
+  - id: cape
+    asset: cape.mp4
+    module: cape
+    title: "homelab-next module: cape (CAPEv2)"
+    description: "CAPEv2 is an open-source malware sandbox."
+    credit: "CAPE and its logo belong to the CAPEv2 project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 80.4
+    bytes: 2128127
+    sha256: 9cef0729374ebea7fbf5331aaa5fb4d1977688a39326ea25cbb5b978e126ad9d
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "1:01", title: "How it plugs in"}
+    youtube: ""
+  - id: ghidra
+    asset: ghidra.mp4
+    module: ghidra
+    title: "homelab-next module: ghidra (Ghidra)"
+    description: "Ghidra is a free, open-source software reverse engineering framework made by the US National Security Agency."
+    credit: "Ghidra and its logo belong to the Ghidra project (U.S. National Security Agency). Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 74.3
+    bytes: 1894552
+    sha256: daeeda61971aac42304b73cfa1edeca3f4a0cca64ac8a473d9f43ed40e2eb9e9
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:38", title: "How to use it with the lab"}
+      - {at: "0:56", title: "How it plugs in"}
+    youtube: ""
+  - id: freshrss
+    asset: freshrss.mp4
+    module: freshrss
+    title: "homelab-next module: freshrss (FreshRSS)"
+    description: "FreshRSS is a free, self-hosted reader for RSS and Atom feeds."
+    credit: "FreshRSS and its logo belong to the FreshRSS project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 77.9
+    bytes: 1974468
+    sha256: a1179a6c17b9576259e414d0db533f2c237f1107636cbef817d0040549ce45fe
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:41", title: "How to use it with the lab"}
+      - {at: "0:59", title: "How it plugs in"}
+    youtube: ""
+  - id: research
+    asset: research.mp4
+    module: research
+    title: "homelab-next module: research (Local Deep Research)"
+    description: "Local Deep Research is an open-source AI research assistant."
+    credit: "The Local Deep Research name belongs to its project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 76.2
+    bytes: 1902312
+    sha256: 0351c7ad5e12f8804e0d3c6d291e308555dcee2e94e812535e6328cd7395432e
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:56", title: "How it plugs in"}
+    youtube: ""
+  - id: searxng
+    asset: searxng.mp4
+    module: searxng
+    title: "homelab-next module: searxng (SearXNG)"
+    description: "SearXNG is a free, self-hostable metasearch engine."
+    credit: "SearXNG and its logo belong to the SearXNG project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 67.8
+    bytes: 1704420
+    sha256: e90410e44b2edd28033ba6b29c1f2ac9b04d4cdeb5034b5b425a07a39ee140ae
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:36", title: "How to use it with the lab"}
+      - {at: "0:53", title: "How it plugs in"}
+    youtube: ""
+  - id: caldera
+    asset: caldera.mp4
+    module: caldera
+    title: "homelab-next module: caldera (Caldera)"
+    description: "Caldera is an open-source adversary emulation platform, originally built at MITRE and now an Apache incubating project."
+    credit: "Apache Caldera (incubating) and its logo belong to The Apache Software Foundation. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 79.4
+    bytes: 2027546
+    sha256: 6992c858fb05dd58378251730e639a75476967d1d2244529070e5460674d7a75
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:28", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "1:00", title: "How it plugs in"}
+    youtube: ""
+  - id: stratus
+    asset: stratus.mp4
+    module: stratus
+    title: "homelab-next module: stratus (Stratus Red Team)"
+    description: "Stratus Red Team is an open-source tool from Datadog that emulates individual attack techniques in cloud environments."
+    credit: "The Stratus Red Team name belongs to Datadog, Inc. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 75.7
+    bytes: 1905613
+    sha256: 481a72ce2fbd90afc4cf49e595941c2d2d5b3230465e601bfdcefa64a44a88f2
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:56", title: "How it plugs in"}
+    youtube: ""
+  - id: raptor
+    asset: raptor.mp4
+    module: raptor
+    title: "homelab-next module: raptor (RAPTOR)"
+    description: "RAPTOR is an open-source security framework built on Claude Code."
+    credit: "The RAPTOR name belongs to its project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 74.5
+    bytes: 1842855
+    sha256: 347a46c5b851ac4c310219ce1e04faad737ee4e39c6532a8e84c86b49c8d385b
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:54", title: "How it plugs in"}
+    youtube: ""
+  - id: prowler
+    asset: prowler.mp4
+    module: prowler
+    title: "homelab-next module: prowler (Prowler)"
+    description: "Prowler is an open-source cloud security tool that runs automated security and compliance checks against AWS, Azure, Google Cloud, Kubernetes and other platforms, mapping findings to standards such as CIS."
+    credit: "Prowler and its logo belong to Prowler. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 76.7
+    bytes: 1903666
+    sha256: 4ba5acc13ea4290e1a092226da1113f9bec0ad438ab9d024ada390210c3c60a2
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:16", title: "What it does"}
+      - {at: "0:26", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:59", title: "How it plugs in"}
+    youtube: ""
+  - id: vulnerability-scanner
+    asset: vulnerability-scanner.mp4
+    module: vulnerability-scanner
+    title: "homelab-next module: vulnerability-scanner (Greenbone Community Edition (OpenVAS))"
+    description: "Greenbone Community Edition is the open-source release of the Greenbone vulnerability management stack, also known as OpenVAS."
+    credit: "Greenbone, OpenVAS and the Greenbone logo belong to Greenbone AG. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 78.3
+    bytes: 2035995
+    sha256: cd437fb88a3a1d46740269f3869351abec78ac4efa9a058b69316dd725e10215
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:10", title: "What it does"}
+      - {at: "0:28", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:59", title: "How it plugs in"}
+    youtube: ""
+  - id: gateway
+    asset: gateway.mp4
+    module: gateway
+    title: "homelab-next module: gateway"
+    description: "This module is the project's own LLM gateway."
+    seconds: 78.7
+    bytes: 1947304
+    sha256: 0b0c7991d472db7dc6f3b05ce4c26430f21461e3496e49619c14b93276a908f1
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: llamacpp
+    asset: llamacpp.mp4
+    module: llamacpp
+    title: "homelab-next module: llamacpp (llama.cpp)"
+    description: "llama.cpp is an open-source C and C++ project for running large language models locally on many kinds of hardware."
+    credit: "llama.cpp logo from github.com/ggml-org/llama-brand, owned by ggml-org. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 80.3
+    bytes: 1970390
+    sha256: 278dcee8e45969d92dce0bc8ef7c537c14c09353bb0e3eed35393de1bf72559e
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:10", title: "What it does"}
+      - {at: "0:29", title: "Why we use it"}
+      - {at: "0:44", title: "How to use it with the lab"}
+      - {at: "1:03", title: "How it plugs in"}
+    youtube: ""
+  - id: strata
+    asset: strata.mp4
+    module: strata
+    title: "homelab-next module: strata (Strata)"
+    description: "Strata is an open-source program for running large AI models on local, consumer hardware."
+    credit: "Strata and its logo belong to the Strata project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 74.5
+    bytes: 1834583
+    sha256: 1e8045e99d0e88943fc1b0ecf61ca402d96fa175bf3ba4888377a435d93ba9d2
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:42", title: "How to use it with the lab"}
+      - {at: "0:58", title: "How it plugs in"}
+    youtube: ""
+  - id: openwebui
+    asset: openwebui.mp4
+    module: openwebui
+    title: "homelab-next module: openwebui (Open WebUI)"
+    description: "Open WebUI is a self-hosted web interface for chatting with AI models."
+    credit: "Open WebUI and its logo belong to the Open WebUI project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 72.6
+    bytes: 1791548
+    sha256: 5760216636b79735b15f041863ec5cd2c4bab9ec36f66d16f9445ec68e70772e
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:52", title: "How it plugs in"}
+    youtube: ""
+  - id: orchestration
+    asset: orchestration.mp4
+    module: orchestration
+    title: "homelab-next module: orchestration"
+    description: "This module runs the project's own controller for AI agent sessions."
+    seconds: 80.8
+    bytes: 2034797
+    sha256: 80e284d8cf83d244627d0430b9205d81a93979a064cfdbaa58db742273163554
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:58", title: "How it plugs in"}
+    youtube: ""
+  - id: orchestration-mcp
+    asset: orchestration-mcp.mp4
+    module: orchestration-mcp
+    title: "homelab-next module: orchestration-mcp"
+    description: "This module is the project's own read-only MCP server."
+    seconds: 70.2
+    bytes: 1855079
+    sha256: 5f3529da92be7d7f26fc207c22dbbd00641c3d952e5852960f3d8171d823a957
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:38", title: "How to use it with the lab"}
+      - {at: "0:55", title: "How it plugs in"}
+    youtube: ""
+  - id: agent-runtime-hermes
+    asset: agent-runtime-hermes.mp4
+    module: agent-runtime-hermes
+    title: "homelab-next module: agent-runtime-hermes (Hermes Agent)"
+    description: "Hermes Agent is an open-source AI agent from Nous Research."
+    credit: "Hermes Agent and its logo belong to Nous Research. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 73.9
+    bytes: 1896813
+    sha256: f8baf8beb98dc120bd957e9b1517a00ce8479b7e1feb4b7b65ecae9629e9fd1b
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:55", title: "How it plugs in"}
+    youtube: ""
+  - id: parley
+    asset: parley.mp4
+    module: parley
+    title: "homelab-next module: parley"
+    description: "This module runs PARLEY, the project's own push-to-talk voice assistant."
+    seconds: 71.1
+    bytes: 1777969
+    sha256: 2beb7f15a6e286e154d2338f4e9b2c6870caaac63b21abf838e5d2bcb4e3454f
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:54", title: "How it plugs in"}
+    youtube: ""
+  - id: tts
+    asset: tts.mp4
+    module: tts
+    title: "homelab-next module: tts (Coqui TTS (coqui-tts) with the XTTS-v2 model)"
+    description: "Coqui TTS is an open-source text-to-speech library with pretrained models in many languages and tools for training new ones."
+    credit: "Coqui TTS and its logo belong to the coqui-ai-TTS project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 76.0
+    bytes: 1823763
+    sha256: f5fa17e093632fb0ee4ee0b5a51c90ad7a5b2a5a1466f911fbfe894b1127d3b5
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:10", title: "What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: caddy
+    asset: caddy.mp4
+    module: caddy
+    title: "homelab-next module: caddy (Caddy)"
+    description: "Caddy is an open-source web server written in Go that sets up HTTPS automatically."
+    credit: "Caddy and its logo are trademarks of Stack Holdings GmbH. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 77.2
+    bytes: 1928808
+    sha256: bf01c89f0dc5a302da00f790ba95e2f16ea0a2e5f6c6f32d1ab25af572d8c075
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:56", title: "How it plugs in"}
+    youtube: ""
+  - id: keycloak
+    asset: keycloak.mp4
+    module: keycloak
+    title: "homelab-next module: keycloak (Keycloak)"
+    description: "Keycloak is an open-source identity and access management server."
+    credit: "Keycloak is a trademark of The Linux Foundation. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 82.2
+    bytes: 2082214
+    sha256: cfe123be5d765167fccc81c23ab15f067c716d36d8940c0054cbc3c4e55ff4a4
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:28", title: "Why we use it"}
+      - {at: "0:43", title: "How to use it with the lab"}
+      - {at: "1:00", title: "How it plugs in"}
+    youtube: ""
+  - id: technitium
+    asset: technitium.mp4
+    module: technitium
+    title: "homelab-next module: technitium (Technitium DNS Server)"
+    description: "Technitium DNS Server is an open-source DNS server that can act as both a recursive resolver and an authoritative server."
+    credit: "The Technitium name belongs to Technitium. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 79.2
+    bytes: 1929027
+    sha256: 2e12cf89679550273030d446848bfa79aa955aae414bd119f7772d1df044b402
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:10", title: "What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:38", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: tunnel
+    asset: tunnel.mp4
+    module: tunnel
+    title: "homelab-next module: tunnel (cloudflared)"
+    description: "cloudflared is Cloudflare's open-source tunnel client."
+    credit: "The Cloudflare and cloudflared names belong to Cloudflare, Inc. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 68.7
+    bytes: 1689415
+    sha256: f04f2fc9eb3e6e1f6b5c1d2fc5f001b92d3535507a236bd315777b3a4b87f01e
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:36", title: "How to use it with the lab"}
+      - {at: "0:54", title: "How it plugs in"}
+    youtube: ""
+  - id: prometheus
+    asset: prometheus.mp4
+    module: prometheus
+    title: "homelab-next module: prometheus (Prometheus)"
+    description: "Prometheus is an open-source monitoring system and time-series database."
+    credit: "Prometheus is a trademark of The Linux Foundation. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 72.7
+    bytes: 1880340
+    sha256: 3006adbc15c9dbb0dba6b5c4c124c754da5a336ee3de2cf1c289d9f718878e94
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: ntfy
+    asset: ntfy.mp4
+    module: ntfy
+    title: "homelab-next module: ntfy (ntfy)"
+    description: "ntfy is an open-source publish and subscribe notification service."
+    credit: "The ntfy name belongs to ntfy LLC. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 75.5
+    bytes: 1788937
+    sha256: 52be34f8827a3f03f3246d136ba2514fc716b5ae90f1bc2710a0ea2714318f1f
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:25", title: "Why we use it"}
+      - {at: "0:39", title: "How to use it with the lab"}
+      - {at: "0:55", title: "How it plugs in"}
+    youtube: ""
+  - id: lab-checks
+    asset: lab-checks.mp4
+    module: lab-checks
+    title: "homelab-next module: lab-checks"
+    description: "This module is the project's own continuous checker."
+    seconds: 71.3
+    bytes: 1827900
+    sha256: e9921977e2ed0dcf2c3e0e0afcacc86014ae2bbdaa55c45f0f9e868d9a3dadaa
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:23", title: "Why we use it"}
+      - {at: "0:36", title: "How to use it with the lab"}
+      - {at: "0:53", title: "How it plugs in"}
+    youtube: ""
+  - id: ci-runner
+    asset: ci-runner.mp4
+    module: ci-runner
+    title: "homelab-next module: ci-runner"
+    description: "This module keeps a small pool of continuous integration job slots, where every job runs in a brand-new virtual machine that is destroyed as soon as the job finishes."
+    seconds: 68.5
+    bytes: 1686993
+    sha256: 259dcc6ce06079c06f8f4e49931b27d51834955f923afd1a0d1effcdec5c88c1
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:12", title: "What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:37", title: "How to use it with the lab"}
+      - {at: "0:56", title: "How it plugs in"}
+    youtube: ""
+  - id: gitea
+    asset: gitea.mp4
+    module: gitea
+    title: "homelab-next module: gitea (Gitea)"
+    description: "Gitea is an open-source, self-hosted platform for hosting Git repositories."
+    credit: "Gitea and its logo belong to the Gitea project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 75.5
+    bytes: 1847827
+    sha256: fd992bc8c2f8582f612a17be3f47cbae85764f5fc5ff083a2d352af07c75f88c
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:41", title: "How to use it with the lab"}
+      - {at: "0:58", title: "How it plugs in"}
+    youtube: ""
+  - id: openproject
+    asset: openproject.mp4
+    module: openproject
+    title: "homelab-next module: openproject (OpenProject)"
+    description: "OpenProject is open-source project management software."
+    credit: "OpenProject and its logo belong to OpenProject GmbH. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 75.4
+    bytes: 1928313
+    sha256: 3f56e44aa2eb35f98d03b02d718423c66ff1373a46930c16fa7cdcd742014336
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:38", title: "How to use it with the lab"}
+      - {at: "0:55", title: "How it plugs in"}
+    youtube: ""
+  - id: publishing
+    asset: publishing.mp4
+    module: publishing
+    title: "homelab-next module: publishing"
+    description: "This module is the lab's single gate for sending published content, such as a static website or podcast episodes, off the lab, after checking every file's sharing label."
+    seconds: 76.5
+    bytes: 1925729
+    sha256: 76b61e79a15caaa9988d4f62dc3cac67c91043bdd6f9baa61b5c48117f229380
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:12", title: "What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:38", title: "How to use it with the lab"}
+      - {at: "0:57", title: "How it plugs in"}
+    youtube: ""
+  - id: documents
+    asset: documents.mp4
+    module: documents
+    title: "homelab-next module: documents (Paperless-ngx)"
+    description: "Paperless-ngx is an open-source document management system."
+    credit: "Paperless-ngx and its logo belong to the Paperless-ngx project. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 76.7
+    bytes: 1920243
+    sha256: 6e5c33178f908a701c777149dac90e1369633940fbf0b62b23c7887910adfd44
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:40", title: "How to use it with the lab"}
+      - {at: "0:58", title: "How it plugs in"}
+    youtube: ""
+  - id: media
+    asset: media.mp4
+    module: media
+    title: "homelab-next module: media (Jellyfin)"
+    description: "Jellyfin is a free, volunteer-built media server."
+    credit: "Jellyfin logo by Jellyfin contributors, licensed CC BY-SA 4.0. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 69.6
+    bytes: 1673622
+    sha256: 117fe6b2281b65ae8dc8274663fd87a93ca6581fd4e3b5161cfc4894a158851c
+    chapters:
+      - {at: "0:00", title: "What it is / What it does"}
+      - {at: "0:24", title: "Why we use it"}
+      - {at: "0:35", title: "How to use it with the lab"}
+      - {at: "0:52", title: "How it plugs in"}
+    youtube: ""
+  - id: media-automation
+    asset: media-automation.mp4
+    module: media-automation
+    title: "homelab-next module: media-automation"
+    description: "Sonarr, Radarr and Lidarr are self-hosted managers that watch for new TV episodes, films and music and send them to download clients."
+    credit: "Seerr and its logo belong to the Seerr team; Sonarr, Radarr, Lidarr and Prowlarr to their projects. Shown only to identify the project. homelab-next is not affiliated with or endorsed by it."
+    seconds: 78.2
+    bytes: 1991876
+    sha256: 1472cf96bbb0493c2d4990684a6fbe225509d217bd298b3a3ea0e4951558b314
+    chapters:
+      - {at: "0:00", title: "What it is"}
+      - {at: "0:11", title: "What it does"}
+      - {at: "0:27", title: "Why we use it"}
+      - {at: "0:41", title: "How to use it with the lab"}
+      - {at: "0:58", title: "How it plugs in"}
+    youtube: ""

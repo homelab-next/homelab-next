@@ -1,0 +1,33 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} - {{ site_title }}</title>
+{% if description %}<meta name="description" content="{{ description }}">
+{% endif %}<link rel="stylesheet" href="{{ root }}assets/style.css">
+<link rel="stylesheet" href="{{ root }}assets/pygments.css">
+</head>
+<body data-root="{{ root }}">
+<header class="top">
+<a class="brand-name" href="{{ home_href }}">{{ site_title }}</a>
+<input id="search" type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off">
+<a class="repo" href="{{ repo_url }}" rel="noopener">GitHub</a>
+</header>
+<div class="layout">
+<nav class="side" aria-label="Site">{{ nav }}</nav>
+<main>
+<ul id="results" hidden></ul>
+<article>
+{{ content }}
+<p class="source"><a href="{{ source_url }}" rel="noopener">View this page's source on GitHub</a></p>
+</article>
+</main>
+</div>
+<footer>
+<p>Built from the repository's Markdown.{% if credits_href %} Product names and logos belong to their owners; see <a href="{{ credits_href }}">credits and trademarks</a>.{% endif %}</p>
+</footer>
+<script src="{{ root }}assets/site.js" defer></script>
+</body>
+</html>

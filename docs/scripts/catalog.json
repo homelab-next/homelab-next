@@ -917,6 +917,26 @@
     },
     {
       "exit": {
+        "0": "the site was built",
+        "1": "a broken link, a missing module README, a bad videos.yml entry, a media mismatch or a bad logo.yml",
+        "2": "bad usage"
+      },
+      "id": "docs-site",
+      "inputs": "OVERVIEW.md, docs/, modules/*/README.md, optional TRADEMARKS.md and modules/*/logo/, docs/site/videos.yml, optionally a folder of the release's MP4 files",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the site folder (build/docs-site by default); one line per problem on stderr",
+      "owner": "maintainers",
+      "path": "tools/docs_site.py",
+      "purpose": "Build the public docs site (static HTML) from the repository's Markdown, with each module's video inline, and check the media files against docs/site/videos.yml.",
+      "status": "active",
+      "trigger": [
+        "make:docs-site",
+        "ci:pages/build"
+      ]
+    },
+    {
+      "exit": {
         "0": "done (for restore, the target equals the manifest by counts and by every file's checksum)",
         "1": "a count or a checksum differs, or the dump is not intact",
         "2": "usage error, a refused target or a command on an endpoint failed"
