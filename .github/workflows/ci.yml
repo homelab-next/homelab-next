@@ -138,6 +138,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/docker-hub-mirror
       - uses: ./.github/actions/python-deps
         with:
           python-version: ${{ matrix.python.version }}
@@ -239,6 +240,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/docker-hub-mirror
       - uses: ./.github/actions/python-deps
         with:
           python-version: "3.13"
@@ -284,6 +286,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/docker-hub-mirror
       - uses: ./.github/actions/python-deps
         with:
           python-version: "3.13"
@@ -666,6 +669,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/docker-hub-mirror
       - uses: ./.github/actions/python-deps
         with:
           python-version: "3.13"
@@ -1115,6 +1119,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/docker-hub-mirror
       # the runner context is not there for a job's env, so the two paths are set by a step
       - name: where the bundle and the guest's prefix go
         run: |
@@ -1291,6 +1296,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/docker-hub-mirror
       # the project with its core extra, so that hnx conform can read the target file (the
       # gateway adapter itself is standard library only)
       - uses: ./.github/actions/python-deps

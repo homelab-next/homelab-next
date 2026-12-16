@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Makes a hosted runner's Docker ask Google's public cache of Docker Hub (mirror.gcr.io) first, and
+# Docker Hub itself when the cache has no such image or does not answer. Hosted runners share their
+# addresses, and Docker Hub refuses anonymous pulls from a busy one ("429 Too Many Requests",
+# "incorrect username or password"): on 2026-12-16 that failed five pull requests at once.
+#
+# The images CI runs are pinned by sha256, and Docker checks what it gets against the pin, so the
+# cache cannot substitute another image. The step changes the runner's own daemon only, and only on
+# a hosted runner, which is thrown away after the job: a self-hosted one keeps its configuration.
+name: docker-hub-mirror
+description: Pull Docker Hub images through mirror.gcr.io first, on a hosted runner
+runs:
+  using: composite
+  steps:
+    - name: ask the Docker Hub cache first
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        set -euo pipefail
+        conf=/etc/docker/daemon.json
+        new="$RUNNER_TEMP/daemon.json"
+        if sudo test -s "$conf"; then old=$(sudo cat "$conf"); else old='{}'; fi
+        jq '."registry-mirrors" = ["https://mirror.gcr.io"]' <<<"$old" > "$new"
+        sudo install -D -m 0644 "$new" "$conf"
+        sudo systemctl restart docker
+        docker info --format '{{json .RegistryConfig.Mirrors}}'
