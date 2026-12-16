@@ -9,6 +9,10 @@ trivy_severities: [UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL]
 trivy_severity_list: "{{ trivy_severities[trivy_severities.index(trivy_severity):] }}"
 # Fixed, not a setting: where the scan script is installed (the service's ExecStart names it).
 trivy_script: /usr/local/libexec/homelabnext/trivy-scan
+# Derived: the host name the sender's configuration carries.
+trivy_intake_effective_host: "{{ trivy_intake_host if trivy_intake_host != '' else ansible_facts.get('hostname', inventory_hostname_short) }}"
+# Fixed, not a setting: where the sender is installed (the service's ExecStartPost= names it, only when trivy_intake_url is set).
+trivy_intake_script: /usr/local/libexec/homelabnext/trivy-intake-send
 # Fixed, not a setting: where the shared last-run writer (role last_run) is installed (the
 # service's ExecStartPre= and ExecStopPost= name it).
 trivy_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

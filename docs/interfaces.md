@@ -546,7 +546,7 @@ change until its ADR is accepted):
 | `ocsf/dns_activity` | 1.2 | `schemas/ocsf/dns_activity.v1.json` | stable |
 | `ocsf/network_activity` | 1.1 | `schemas/ocsf/network_activity.v1.json` | stable |
 | `ocsf/novelty_finding` | 1.0 | `schemas/ocsf/novelty_finding.v1.json` | draft |
-| `ocsf/vulnerability_finding` | 1.1 | `schemas/ocsf/vulnerability_finding.v1.json` | stable |
+| `ocsf/vulnerability_finding` | 1.2 | `schemas/ocsf/vulnerability_finding.v1.json` | stable |
 | `platform/agent_profile` | 1.2 | `schemas/platform/agent_profile.schema.json` | stable |
 | `platform/baseline_set` | 1.2 | `schemas/platform/baseline_set.schema.json` | stable |
 | `platform/broker_action` | 1.0 | `schemas/platform/broker_action.schema.json` | stable |
