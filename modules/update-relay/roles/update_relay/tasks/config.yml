@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Render squid.conf from the validated clients (update_relay_conf_path: a test renders it elsewhere).
+- name: Render squid.conf
+  ansible.builtin.template:
+    src: squid.conf.j2
+    dest: "{{ update_relay_conf_path | default(update_relay_data_root ~ '/etc/squid.conf') }}"
+    owner: "{{ update_relay_owner }}"
+    group: "{{ update_relay_group }}"
+    mode: "0644"
+  register: update_relay_conf

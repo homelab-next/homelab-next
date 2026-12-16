@@ -25,6 +25,7 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - "/"
+      - "/.github/actions/docker-hub-mirror"
       - "/.github/actions/python-deps"
       - "/examples/private-overlay/.github/workflows"
     schedule:
