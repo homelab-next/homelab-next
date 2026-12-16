@@ -267,8 +267,12 @@ def score(
 
     rule_points: dict[str, float] = {}
     rule_tactics: dict[str, dict[str, float]] = {}
-    for (tactic, _group, rule), pts in kept.items():
+    rule_parts: dict[str, list[tuple[str, str, float]]] = {}
+    for (tactic, group, rule), pts in sorted(kept.items()):
         rule_points[rule] = rule_points.get(rule, 0.0) + pts
+        rule_parts.setdefault(rule, []).append(
+            (tactic, "" if group.startswith("rule:") else group, pts)
+        )
         rule_tactics.setdefault(rule, {})
         rule_tactics[rule][tactic] = rule_tactics[rule].get(tactic, 0.0) + pts
 
@@ -289,6 +293,7 @@ def score(
             count=meta[rule].count,
             last=meta[rule].last,
             title=meta[rule].title,
+            parts=tuple(rule_parts[rule]),
         )
         for rule, pts in sorted(rule_points.items(), key=lambda kv: (-kv[1], kv[0]))
     )

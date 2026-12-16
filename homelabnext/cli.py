@@ -323,6 +323,14 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "blue-planner (one case per new threat lead: coverage, a 30-day hunt, a proposal note)",
         lambda a: importlib.import_module("homelabnext.lake.cli").main(a),
     ),
+    "risk": (
+        "the risk scorer (docs/risk.md): run (read the lake, prove which hosts can be seen, score, remember) | "
+        "backfill (history, a snapshot for every hour with a full window) | top (blind hosts first, then hosts by "
+        "score) | explain (the tree behind one score) | coverage (exit 1 when a host is blind) | check (the settings "
+        "and the expected list) | export (a consistent copy of the ledger) | restore (into an empty ledger); top, "
+        "explain and coverage read the ledger only",
+        lambda a: importlib.import_module("homelabnext.risk.cli").main(a),
+    ),
     "metrics": (
         "mcp (the read-only metrics MCP server over streamable HTTP: query, query_range, "
         "list_metrics; the store's address is the settings', never a tool argument; --check asks "

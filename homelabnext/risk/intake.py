@@ -31,7 +31,14 @@ from ..lake.sqlparams import quote_table
 from .ledger import Ledger
 from .model import Observation, hour_of, utc
 
-__all__ = ["IntakeConfig", "IntakeError", "IntakeResult", "read_span_sql", "run_intake"]
+__all__ = [
+    "IntakeConfig",
+    "IntakeError",
+    "IntakeResult",
+    "read_range",
+    "read_span_sql",
+    "run_intake",
+]
 
 HOUR = timedelta(hours=1)
 
@@ -255,6 +262,32 @@ def plan_spans(
     return spans
 
 
+def _read_spans(
+    run: Callable[[str, Mapping[str, Any]], list[dict[str, Any]]],
+    lake: Any,
+    cfg: IntakeConfig,
+    ledger: Ledger,
+    spans: list[tuple[datetime, datetime]],
+    now: datetime,
+    res: IntakeResult,
+) -> None:
+    for start, end in spans:
+        try:
+            observations = _read_one_span(run, lake, cfg, start, end, res)
+        except (LakeError, IntakeError, ValueError, KeyError, TypeError) as exc:
+            res.error = f"{type(exc).__name__}: {exc}"[:500]
+            ledger.record_failure(cfg.source, res.error)
+            break
+        position = hour_of(end)
+        if res.cursor is not None:
+            position = max(position, res.cursor)
+        res.observations += ledger.store_span(
+            cfg.source, start, end, observations, position, at=now
+        )
+        res.cursor = position
+        res.spans_read += 1
+
+
 def run_intake(
     run: Callable[[str, Mapping[str, Any]], list[dict[str, Any]]],
     lake: Any,
@@ -272,22 +305,38 @@ def run_intake(
     res.spans_planned = len(spans)
     res.cursor = before
     todo = spans[: cfg.max_spans]
-    for start, end in todo:
-        try:
-            observations = _read_one_span(run, lake, cfg, start, end, res)
-        except (LakeError, IntakeError, ValueError, KeyError, TypeError) as exc:
-            res.error = f"{type(exc).__name__}: {exc}"[:500]
-            ledger.record_failure(cfg.source, res.error)
-            break
-        position = hour_of(end)
-        if res.cursor is not None:
-            position = max(position, res.cursor)
-        res.observations += ledger.store_span(
-            cfg.source, start, end, observations, position, at=now
-        )
-        res.cursor = position
-        res.spans_read += 1
+    _read_spans(run, lake, cfg, ledger, todo, now, res)
     res.more_to_read = res.ok and len(spans) > len(todo)
+    if res.cursor is not None:
+        res.behind_hours = max(0.0, (hour_of(now) - res.cursor) / HOUR)
+    return res
+
+
+def read_range(
+    run: Callable[[str, Mapping[str, Any]], list[dict[str, Any]]],
+    lake: Any,
+    cfg: IntakeConfig,
+    ledger: Ledger,
+    *,
+    start: datetime,
+    now: datetime,
+) -> IntakeResult:
+    """Read every hour from ``start`` (rounded down to the hour) to ``now``, span by span, whatever
+    the cursor says and with no per-run span limit (a backfill).  Spans already in the ledger are
+    replaced, so reading a range twice leaves the same rows.  The cursor never moves backwards.  A
+    failing span stops the loop and is recorded; the spans before it stay."""
+    now = utc(now)
+    first = hour_of(start)
+    res = IntakeResult()
+    res.cursor = ledger.cursor(cfg.source).position
+    spans = []
+    step = timedelta(hours=cfg.span_hours)
+    at = first
+    while at < now:
+        spans.append((at, min(at + step, now)))
+        at = spans[-1][1]
+    res.spans_planned = len(spans)
+    _read_spans(run, lake, cfg, ledger, spans, now, res)
     if res.cursor is not None:
         res.behind_hours = max(0.0, (hour_of(now) - res.cursor) / HOUR)
     return res

@@ -58,7 +58,7 @@ def test_every_state_from_one_fixture():
         [
             sight("host-a", ago(minutes=3)),
             sight("host-b", ago(hours=9)),
-            sight("198.51.100.7", FRESH),
+            sight("stray-host-7", FRESH),
         ],
         FRESH,
         NOW,
@@ -69,7 +69,7 @@ def test_every_state_from_one_fixture():
     assert c["host-c"].sight is Sight.NEVER_SEEN
     assert c["host-d"].sight is Sight.NO_SENSOR
     assert c["host-d"].reason == "runs no agent on purpose"
-    assert c["198.51.100.7"].sight is Sight.UNLISTED
+    assert c["stray-host-7"].sight is Sight.UNLISTED
     assert r.counts["expected"] == 4
     assert (r.seen, r.dark, r.never_seen, r.no_sensor, r.unknown) == (1, 1, 1, 1, 0)
     assert r.blind == ("host-b", "host-c")

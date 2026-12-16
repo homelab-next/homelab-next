@@ -22,17 +22,18 @@ Names are compared exactly except for letter case.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from homelabnext.lake.ceiling import RedGrant, raw_query
 from homelabnext.lake.dialect import dialect_of
 from homelabnext.lake.errors import LakeError
 from homelabnext.lake.sqlparams import quote_table
 from homelabnext.risk.model import Coverage, Sight, utc
+from homelabnext.risk.text import plain
 
 __all__ = [
     "CoverageError",
@@ -45,11 +46,14 @@ __all__ = [
     "read_sightings",
     "read_source_newest",
     "render",
+    "render_rows",
 ]
 
 CLOCK_SKEW = timedelta(minutes=10)
 SOURCE_WINDOW = timedelta(hours=2)
 MAX_NAMES = 5000  # distinct names one read may return; reaching it is an error
+# the raw-archive read is counts, agent names and times: no row content
+_GRANT = RedGrant("risk-score", "agent names, counts and newest times only; no row content is read")
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\Z")
 _KEYS = {"name", "sensor", "reason", "kind"}
 _KINDS = ("host",)
@@ -86,12 +90,12 @@ def load_expected(path: str | Path) -> tuple[Expected, ...]:
     """The expected list from a YAML or JSON file: a list of ``{name, sensor, reason?, kind?}``.
     Unknown keys, duplicate names (letter case aside), an empty list and a missing reason on a
     host without a sensor are refused."""
-    import yaml
+    from homelabnext._yaml import load_unique
 
     p = Path(path)
     try:
-        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        doc = load_unique(p, CoverageError)
+    except UnicodeDecodeError as exc:
         raise CoverageError(f"cannot read the expected list {p.name}: {exc}") from None
     if not isinstance(doc, list):
         raise CoverageError(f"{p.name}: the expected list is a list of hosts")
@@ -176,7 +180,7 @@ def read_sightings(
     dialect_of(lake)
     sql = sightings_sql(catalog, max_names)
     try:
-        rows = lake.query(sql, {"since": now - timedelta(hours=hours)})
+        rows = raw_query(lake, _GRANT, sql, {"since": now - timedelta(hours=hours)})
     except LakeError as exc:
         raise CoverageError(f"cannot read the raw archive: {exc}") from None
     if len(rows) > max_names:
@@ -203,7 +207,7 @@ def read_source_newest(lake: Any, catalog: str, now: datetime) -> datetime | Non
         f'WHERE "time" >= :since'
     )
     try:
-        rows = lake.query(sql, {"since": now - SOURCE_WINDOW})
+        rows = raw_query(lake, _GRANT, sql, {"since": now - SOURCE_WINDOW})
     except LakeError as exc:
         raise CoverageError(f"cannot read the detection findings: {exc}") from None
     return _time(rows[0].get("newest")) if rows else None
@@ -351,35 +355,40 @@ def judge(
 
 
 # ----------------------------------------------------------------------------- the table
-def _plain(text: object) -> str:
-    """``text`` with every control, format and other invisible-class character removed."""
-    return "".join(ch for ch in str(text) if not unicodedata.category(ch).startswith("C"))
-
-
 def render(result: CoverageResult, now: datetime | None = None) -> str:
     """A short plain text table for a person at a terminal, blind hosts first.  Names and reasons
     come from data and files: control characters are removed."""
+    return render_rows(
+        [*result.hosts, *result.unlisted],
+        result.counts,
+        stale=result.source_stale,
+        alarm=result.unlisted_alarm,
+    )
+
+
+def render_rows(
+    rows: Sequence[Coverage], counts: Mapping[str, int], *, stale: bool = False, alarm: bool = False
+) -> str:
+    """The table of :func:`render` from stored rows and the counts of the run that wrote them."""
     bad = {Sight.DARK, Sight.NEVER_SEEN, Sight.UNKNOWN}
-    rows = [*result.hosts, *result.unlisted]
-    rows.sort(key=lambda c: 0 if c.sight in bad else 1)  # stable: the list's order within a group
-    c = result.counts
+    rows = sorted(rows, key=lambda c: 0 if c.sight in bad else 1)  # stable
+    c = counts
     lines = [
         "coverage: "
         + ", ".join(
-            f"{k} {v}"
-            for k, v in c.items()
-            if k in ("expected", "seen", "dark", "never-seen", "no-sensor", "unknown")
+            f"{k} {c.get(k, 0)}"
+            for k in ("expected", "seen", "dark", "never-seen", "no-sensor", "unknown")
         ),
-        f"unlisted {c['unlisted']} kept, {c['unlisted-dropped']} dropped"
-        + ("  ALARM: too many unlisted names" if result.unlisted_alarm else "")
-        + f"; events with no agent name: {c['unnamed-events']}",
+        f"unlisted {c.get('unlisted', 0)} kept, {c.get('unlisted-dropped', 0)} dropped"
+        + ("  ALARM: too many unlisted names" if alarm else "")
+        + f"; events with no agent name: {c.get('unnamed-events', 0)}",
     ]
-    if result.source_stale:
+    if stale:
         lines.append("SOURCE STALE: nothing can be said about any host")
     table = [("HOST", "STATE", "NEWEST", "REASON")]
     for r in rows:
         newest = r.newest.strftime("%Y-%m-%d %H:%M") if r.newest else "-"
-        table.append((_plain(r.entity), r.sight.value, newest, _plain(r.reason)))
+        table.append((plain(r.entity), r.sight.value, newest, plain(r.reason)))
     widths = [max(len(t[i]) for t in table) for i in range(3)]
     for t in table:
         lines.append("  ".join(t[i].ljust(widths[i]) for i in range(3)) + "  " + t[3])

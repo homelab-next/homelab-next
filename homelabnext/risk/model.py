@@ -59,6 +59,9 @@ class Contribution:
     count: int  # findings behind it, shown and never scored
     last: datetime
     title: str = ""
+    # where the points went: (tactic, technique or "" for a rule with none, points after caps);
+    # the points of the parts add up to ``points``
+    parts: tuple[tuple[str, str, float], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -16,6 +16,7 @@ import fcntl
 import json
 import math
 import os
+import tempfile
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .._sqlite import transaction
+from .._sqlite import DatabaseError, backup_database, transaction
 from .model import Coverage, Observation, Score, Sight, utc
 
 __all__ = [
@@ -309,6 +310,16 @@ class Ledger:
             )
         return len(rows)
 
+    def snapshots(self, entity: str, window_hours: int) -> list[Snapshot]:
+        """Every snapshot of one entity and window, oldest first."""
+        with transaction(self.path) as db:
+            rows = db.execute(
+                "SELECT entity, window_hours, at, value, breadth FROM score_snapshot "
+                "WHERE entity = ? AND window_hours = ? ORDER BY at",
+                (entity, window_hours),
+            ).fetchall()
+        return [Snapshot(r[0], r[1], _dt(r[2]), r[3], r[4]) for r in rows]  # type: ignore[arg-type]
+
     def latest_snapshots(self, window_hours: int | None = None) -> list[Snapshot]:
         """The newest snapshot of every entity (of one window when given), highest value first."""
         sql = (
@@ -351,6 +362,65 @@ class Ledger:
                 "(SELECT max(run_id) FROM coverage) ORDER BY entity"
             ).fetchall()
         return [Coverage(r[0], Sight(r[1]), _dt(r[2]), r[3]) for r in rows]
+
+    def latest_coverage_run(self) -> tuple[int, datetime, datetime, dict[str, Any]] | None:
+        """The newest run that wrote coverage rows, with its summary; None when there is none."""
+        with transaction(self.path) as db:
+            r = db.execute(
+                "SELECT id, started, finished, summary FROM run WHERE id = "
+                "(SELECT max(run_id) FROM coverage)"
+            ).fetchone()
+        if r is None:
+            return None
+        return (r[0], _dt(r[1]), _dt(r[2]), json.loads(r[3]))  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------ export and restore
+    def backup_to(self, dest: str | Path) -> int:
+        """A consistent copy of the whole ledger at ``dest`` (SQLite's online backup, so a run in
+        the middle of a write cannot tear it), mode 0600, written under a temporary name and moved
+        into place.  Returns the number of runs it holds."""
+        out = Path(dest)
+        part = out.with_name(out.name + ".part")
+        part.unlink(missing_ok=True)
+        os.close(os.open(part, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
+        backup_database(self.path, part)
+        with transaction(part) as db:
+            runs = int(db.execute("SELECT count(*) FROM run").fetchone()[0])
+        os.replace(part, out)
+        return runs
+
+    def restore_from(self, source: str | Path) -> int:
+        """Replace an EMPTY ledger (no run recorded) by the backup at ``source``, after checking it
+        is a ledger of this schema version and passes SQLite's integrity check.  A ledger that
+        already holds runs is never overwritten.  Returns the number of runs restored."""
+        src = Path(source)
+        if not src.is_file():
+            raise LedgerError(f"{src}: not a file")
+        try:
+            # a read-only open of a WAL file would create files; a private copy is read instead
+            with tempfile.TemporaryDirectory(dir=self.path.parent) as tmp:
+                copy = Path(tmp) / "check.db"
+                backup_database(src, copy, read_only=True)
+                with transaction(copy) as db:
+                    if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise LedgerError(f"{src}: the integrity check failed")
+                    version = db.execute("SELECT max(version) FROM schema_version").fetchone()[0]
+                    runs = int(db.execute("SELECT count(*) FROM run").fetchone()[0])
+                if version != SCHEMA_VERSION:
+                    raise LedgerError(
+                        f"{src}: ledger schema version {version}, this code reads {SCHEMA_VERSION}"
+                    )
+                with self.lock() as got:
+                    if not got:
+                        raise LedgerError("a run holds the ledger: nothing was restored")
+                    if self.runs(1):
+                        raise LedgerError(
+                            "the ledger already holds runs; restoring over it would lose them"
+                        )
+                    backup_database(copy, self.path)
+        except DatabaseError as exc:
+            raise LedgerError(f"{src}: not a usable ledger: {exc}") from None
+        return runs
 
     # ------------------------------------------------------------------ pruning
     def prune(self, now: datetime) -> dict[str, int]:
