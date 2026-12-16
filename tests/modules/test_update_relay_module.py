@@ -27,6 +27,7 @@ import yaml
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
 from tests.roles.rolerun import run_role
+from tests.suite_policy import require_tool
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -336,19 +337,11 @@ def test_the_compose_file_is_hardened_and_published_on_the_bind_address_only(tmp
 # ----------------------------------------------------------------------------- squid itself
 
 
-def _docker_image() -> str | None:
-    if not shutil.which("docker"):
-        return None
-    image = DEFAULTS["update_relay_image"]
-    r = subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True)
-    return image if r.returncode == 0 else None
-
-
+@pytest.mark.live  # runs the pinned image
 @pytest.mark.requires_tool("ansible-playbook")
 def test_squid_itself_parses_the_rendered_file_without_a_warning_of_substance(tmp_path):
-    image = _docker_image()
-    if image is None:
-        pytest.skip("docker or the pinned image is not here")
+    require_tool("docker")
+    image = DEFAULTS["update_relay_image"]
     assert _render(tmp_path, CLIENTS).returncode == 0
     etc = tmp_path / "etc"
     etc.mkdir(mode=0o755)

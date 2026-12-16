@@ -9,7 +9,7 @@
     group: "{{ update_relay_group }}"
     mode: "{{ item.mode }}"
   loop:
-    - {path: "{{ update_relay_data_root }}", mode: "0755"}
+    - {path: "{{ update_relay_data_root }}", mode: "0750"}   # as compose_app sets it; docker (root) resolves the mount
     - {path: "{{ update_relay_data_root }}/etc", mode: "0755"}
   loop_control:
     label: "{{ item.path }}"
