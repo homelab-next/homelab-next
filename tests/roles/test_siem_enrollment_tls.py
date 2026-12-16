@@ -44,6 +44,31 @@ def test_the_names_are_a_validated_nonempty_list_and_a_change_restarts_the_manag
     assert defaults[f"{P}enrollment_cert_names"] == [f"{{{{ {P}bind }}}}"]
 
 
+def test_a_changed_configuration_recreates_the_container():
+    """The image copies the mounted files on a container's first start only: on a `restart` its init
+    stops before that copy and the old configuration stays in use."""
+    main = (ROLE / "tasks" / "main.yml").read_text()
+    argvs = [
+        line
+        for line in main.replace(",\n           ", ", ").splitlines()
+        if "argv: [docker, compose" in line
+    ]
+    assert not [a for a in argvs if ", restart" in a]
+    recreate = [a for a in argvs if "--force-recreate" in a]
+    assert len(recreate) == 2 and all("--no-deps" in a for a in recreate)
+
+
+def test_health_compares_what_the_manager_uses_with_what_the_role_wrote():
+    health = (ROLE / "tasks" / "health.yml").read_text()
+    for pair in (
+        "certs/enrollment.pem",
+        "manager/etc/sslmanager.cert",
+        "config/authd.pass",
+        "manager/etc/authd.pass",
+    ):
+        assert pair in health
+
+
 def _agent_role_main() -> str:
     hits = [
         p
