@@ -292,7 +292,9 @@ def _int(text: str, name: str, low: int, high: int) -> int:
 def open_store(cfg: Config) -> Any:
     from homelabnext.conform.adapters.s3 import make_object_store
 
+    # the endpoint is HNX_ENDPOINT_OBJECT_STORE, always set by the role; the resolver only wants a domain
     return make_object_store(
+        domain="unused",
         bucket_prefix="",
         access_key_env=cfg.s3_access_env,
         secret_key_env=cfg.s3_secret_env,

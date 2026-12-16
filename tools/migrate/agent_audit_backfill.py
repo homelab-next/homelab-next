@@ -336,7 +336,11 @@ def open_store(env: Mapping[str, str] | None = None) -> Any:
     from homelabnext.conform.adapters.s3 import make_object_store
 
     env = os.environ if env is None else env
+    # the endpoint is HNX_ENDPOINT_OBJECT_STORE; without it the resolver's own name is refused below
+    if not env.get("HNX_ENDPOINT_OBJECT_STORE"):
+        raise BackfillError("HNX_ENDPOINT_OBJECT_STORE is not set (the object store's URL)")
     return make_object_store(
+        domain="unused",
         bucket_prefix="",
         access_key_env=env.get("HNX_AA_S3_ACCESS_VAR", "HNX_AA_S3_ACCESS_KEY"),
         secret_key_env=env.get("HNX_AA_S3_SECRET_VAR", "HNX_AA_S3_SECRET_KEY"),

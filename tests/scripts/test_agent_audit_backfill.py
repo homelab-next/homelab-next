@@ -316,8 +316,30 @@ def test_upload_reads_credentials_by_name_from_the_environment(monkeypatch):
     import homelabnext.conform.adapters.s3 as s3
 
     monkeypatch.setattr(s3, "make_object_store", fake)
-    bf.open_store({"HNX_AA_S3_ACCESS_VAR": "MY_ACCESS"})
+    bf.open_store({"HNX_AA_S3_ACCESS_VAR": "MY_ACCESS", "HNX_ENDPOINT_OBJECT_STORE": "set"})
     assert (
         seen["access_key_env"] == "MY_ACCESS" and seen["secret_key_env"] == "HNX_AA_S3_SECRET_KEY"
     )
     assert seen["region_env"] == "HNX_AA_S3_REGION" and seen["bucket_prefix"] == ""
+
+
+def test_upload_opens_the_real_store_from_the_environment_alone(db, tmp_path, monkeypatch, capsys):
+    s3 = _load("fake_s3", ROOT / "tests/conform/fake_s3.py")
+    access = "GKfade0000000000000000face"
+    secret = "fake-secret-" + "fade" * 13
+    out = str(tmp_path / "o")
+    upload = ["upload", "--out", out, "--bucket", BUCKET, "--prefix", PREFIX]
+    assert bf.main(["stage", "--db", str(db), "--out", out]) == 0
+    monkeypatch.delenv("HNX_ENDPOINT_OBJECT_STORE", raising=False)
+    assert bf.main(upload) == 2
+    assert "HNX_ENDPOINT_OBJECT_STORE is not set" in capsys.readouterr().err
+    with s3.FakeS3(access, secret, "region-1") as server:
+        monkeypatch.setenv("HNX_ENDPOINT_OBJECT_STORE", server.url)
+        monkeypatch.setenv("HNX_AA_S3_REGION", "region-1")
+        monkeypatch.setenv("HNX_AA_S3_ACCESS_KEY", access)
+        monkeypatch.setenv("HNX_AA_S3_SECRET_KEY", secret)
+        bf.open_store().create_bucket(BUCKET)
+        assert bf.main(upload) == 0
+        assert len(server.buckets[BUCKET]) == 3
+        assert bf.main(upload) == 0  # every key is there already
+        assert len(server.buckets[BUCKET]) == 3
