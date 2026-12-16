@@ -78,7 +78,7 @@ def test_on_it_installs_the_exporter_the_output_the_rotation_and_the_units(tmp_p
     svc = (tmp_path / "units" / "hnx-misp-audit-export.service").read_text()
     exec_line = next(x for x in svc.splitlines() if x.startswith("ExecStart="))
     assert exec_line.startswith(
-        f"ExecStart={exporter} --compose-file {tmp_path}/compose/docker-compose.yml "
+        f"ExecStart=/usr/local/libexec/homelabnext/hnx-misp-audit-export --compose-file {tmp_path}/compose/docker-compose.yml "
     )
     assert (
         f"--state {tmp_path}/var/hnx/state.json --out {out} --batch-rows 2000 --max-rows 100000"

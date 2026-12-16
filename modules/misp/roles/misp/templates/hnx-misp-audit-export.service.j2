@@ -10,10 +10,10 @@ Wants=docker.service
 [Service]
 Type=oneshot
 # the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
-ExecStartPre=-+{{ misp_audit_export_last_run_writer }} start --dir {{ misp_audit_export_last_run_dir }} --group {{ misp_audit_export_last_run_group }} --job timer:misp/hnx-misp-audit-export --unit %n --calendar "{{ misp_audit_export_oncalendar }}" --delay 0
-ExecStart={{ misp_audit_export_bin_dir }}/hnx-misp-audit-export --compose-file {{ misp_dir }}/docker-compose.yml --state {{ misp_audit_export_state }} --out {{ misp_audit_export_output }} --batch-rows {{ misp_audit_export_batch_rows }} --max-rows {{ misp_audit_export_max_rows }}{% if misp_audit_export_backfill | bool %} --backfill{% endif %}{% for e in misp_audit_export_bulk %} "--bulk={{ e }}"{% endfor %}{% if misp_audit_export_textfile_dir | length > 0 %} --textfile {{ misp_audit_export_textfile_dir }}/hnx_misp_audit_export.prom --textfile-owner {{ misp_audit_export_textfile_owner }}{% endif %}
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ misp_audit_export_last_run_dir }} --group {{ misp_audit_export_last_run_group }} --job timer:misp/hnx-misp-audit-export --unit %n --calendar "{{ misp_audit_export_oncalendar }}" --delay 0
+ExecStart=/usr/local/libexec/homelabnext/hnx-misp-audit-export --compose-file {{ misp_dir }}/docker-compose.yml --state {{ misp_audit_export_state }} --out {{ misp_audit_export_output }} --batch-rows {{ misp_audit_export_batch_rows }} --max-rows {{ misp_audit_export_max_rows }}{% if misp_audit_export_backfill | bool %} --backfill{% endif %}{% for e in misp_audit_export_bulk %} "--bulk={{ e }}"{% endfor %}{% if misp_audit_export_textfile_dir | length > 0 %} --textfile {{ misp_audit_export_textfile_dir }}/hnx_misp_audit_export.prom --textfile-owner {{ misp_audit_export_textfile_owner }}{% endif %}
 
-ExecStopPost=-+{{ misp_audit_export_last_run_writer }} finish --dir {{ misp_audit_export_last_run_dir }} --group {{ misp_audit_export_last_run_group }} --job timer:misp/hnx-misp-audit-export --unit %n --calendar "{{ misp_audit_export_oncalendar }}" --delay 0
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ misp_audit_export_last_run_dir }} --group {{ misp_audit_export_last_run_group }} --job timer:misp/hnx-misp-audit-export --unit %n --calendar "{{ misp_audit_export_oncalendar }}" --delay 0
 TimeoutStartSec=15min
 Nice=10
 NoNewPrivileges=yes

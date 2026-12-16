@@ -10,9 +10,9 @@
 #   inputs: "--compose-file FILE --state FILE --out FILE [--bulk ACTION:MODEL[:UID,UID]]... [--batch-rows N] [--max-rows N] [--backfill] [--textfile FILE --textfile-owner USER]; runs docker compose exec in the database container, whose own environment holds the account (nothing secret is read or logged here)"
 #   outputs: "JSON lines appended to --out (fsynced before the state moves); the state file (atomic rename, 0600); optional textfile metrics; a few lines on stdout; a reason on stderr (never a credential)"
 #   exit:
-#     "0": the run finished (rows may remain: the next run continues) or this was the first run, which only seeds the state
-#     "1": the database could not be read or its answer was malformed, or the audit table was found reset (state restarted from the table's first row; the next run exports)
-#     "2": usage error, unsafe path or an unreadable state file
+#     "0": 'the run finished (rows may remain: the next run continues) or this was the first run, which only seeds the state'
+#     "1": 'the database could not be read or its answer was malformed, or the audit table was found reset (state restarted from the table''s first row; the next run exports)'
+#     "2": 'usage error, unsafe path or an unreadable state file'
 """Export the audit-log table of the threat-intel platform to a file a SIEM agent tails.
 
 Design, in the order the pitfalls of an earlier exporter taught it:
