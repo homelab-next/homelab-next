@@ -39,6 +39,10 @@ uncalled:
     catalog's file and the two catalogs' APIs (modules/lakekeeper/README.md, "Taking over a lake
     that already has tables"); no timer or make target runs it, because it moves one catalog's
     pointers to another once
+  build-attack-tactics: >-
+    the maintainer runs it by hand when a new MITRE ATT&CK release is adopted, on a file downloaded
+    from the public attack-stix-data repository (docs/risk.md); it rewrites the packaged
+    technique to tactic table of the risk scorer once; no unit, workflow or make target runs it
   decommission-check: >-
     the operator runs it by hand at step 8 of a service swap (docs/swap.md), with the retired
     service's names as arguments; the swap runner calls the same scanner as a library

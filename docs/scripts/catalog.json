@@ -394,6 +394,24 @@
     },
     {
       "exit": {
+        "0": "the table was written",
+        "2": "usage error or a source that is not an enterprise-attack bundle"
+      },
+      "id": "build-attack-tactics",
+      "inputs": "a file the operator downloaded from github.com/mitre-attack/attack-stix-data (the path, the tag and the URL on the command line); no network here",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "homelabnext/risk/attack_tactics.json (or --out)",
+      "owner": "maintainers",
+      "path": "tools/build_attack_tactics.py",
+      "purpose": "Rebuild homelabnext/risk/attack_tactics.json, ATT&CK technique id to tactics, from a downloaded MITRE enterprise-attack STIX file.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the installed certificate is valid (renewed and installed, or not yet due); with --check, it is valid",
         "1": "with --check, the installed certificate is missing, invalid or due",
         "100": "could not measure (openssl cannot be run); nothing was checked or installed",
@@ -1840,6 +1858,7 @@
         "timer:prometheus/alerts",
         "timer:prowler/scan",
         "timer:restore_drill/drill",
+        "timer:risk_score/risk-score-run",
         "timer:rkhunter/scan",
         "timer:source_census/source-census-run",
         "timer:status_hub/hnx-hub-collect",

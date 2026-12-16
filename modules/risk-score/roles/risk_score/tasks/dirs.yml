@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The service group
+  ansible.builtin.group:
+    name: "{{ risk_score_group }}"
+    system: true
+
+- name: The service user (no login, no home)
+  ansible.builtin.user:
+    name: "{{ risk_score_user }}"
+    group: "{{ risk_score_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: The directories (the state and the credential are the service user's alone)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ risk_score_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ risk_score_root }}", owner: "{{ risk_score_root_owner }}", mode: "0755"}
+    - {path: "{{ risk_score_state_dir }}", owner: "{{ risk_score_user }}", mode: "0700"}
+    - {path: "{{ risk_score_config_dir }}", owner: "{{ risk_score_root_owner }}", mode: "0755"}
+    - {path: "{{ risk_score_cred_dir }}", owner: "{{ risk_score_user }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"

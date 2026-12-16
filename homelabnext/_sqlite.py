@@ -29,6 +29,25 @@ def is_wal(path: str | Path) -> bool:
     return len(head) == 20 and head.startswith(_HEADER) and 2 in (head[18], head[19])
 
 
+DatabaseError = sqlite3.DatabaseError
+
+
+def backup_database(source: str | Path, dest: str | Path, *, read_only: bool = False) -> None:
+    """SQLite's online backup of the database at ``source`` into the database file ``dest`` (made
+    when missing; an existing one is overwritten whole).  A writer in the middle of a transaction
+    cannot tear the copy.  ``read_only`` opens ``source`` with ``mode=ro`` (no file is created)."""
+    if read_only:
+        src = sqlite3.connect(f"{Path(source).resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+    else:
+        src = sqlite3.connect(source, timeout=10)
+    dst = sqlite3.connect(dest, timeout=10)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+
 @contextmanager
 def transaction(
     path: str | Path,

@@ -14,6 +14,9 @@ Third-party material
 - Detection tags and the ATT&CK coverage map reference MITRE ATT&CK(R) technique identifiers.
   MITRE ATT&CK is a registered trademark of The MITRE Corporation; the identifiers are used under
   the ATT&CK terms of use, https://attack.mitre.org/resources/terms-of-use/.
+  homelabnext/risk/attack_tactics.json is derived from the MITRE ATT&CK Enterprise STIX data
+  (mitre-attack/attack-stix-data, the tag and sha256 are recorded in the file): technique
+  identifiers and tactic names only. (C) The MITRE Corporation; used under the ATT&CK terms of use.
 - hooks/claude_code_activity.py contains portions derived from Agentmetry (the hook stdin
   decoding and the tool-failure test), Copyright 2026 blitzcrieg1, licensed under the Apache
   License, Version 2.0; modified. Agentmetry itself remains an optional external application

@@ -39,6 +39,7 @@
 #     - timer:prometheus/alerts
 #     - timer:prowler/scan
 #     - timer:restore_drill/drill
+#     - timer:risk_score/risk-score-run
 #     - timer:rkhunter/scan
 #     - timer:source_census/source-census-run
 #     - timer:status_hub/hnx-hub-collect
