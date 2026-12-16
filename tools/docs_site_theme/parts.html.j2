@@ -1,7 +1,7 @@
 {# SPDX-License-Identifier: Apache-2.0 -#}
-{% macro brand(project, link, src, credit, disclaimer) -%}
+{% macro brand(project, link, src, dark, credit, disclaimer) -%}
 <aside class="brand">
-{% if src %}<a class="brand-logo" href="{{ link }}" rel="noopener"><img src="{{ src }}" alt="{{ project }} logo"></a>
+{% if src %}<a class="brand-logo" href="{{ link }}" rel="noopener">{% if dark %}<picture><source media="(prefers-color-scheme: dark)" srcset="{{ dark }}"><img src="{{ src }}" alt="{{ project }} logo"></picture>{% else %}<img src="{{ src }}" alt="{{ project }} logo">{% endif %}</a>
 {% endif %}<p class="credit">{{ credit }}{% if disclaimer %} {{ disclaimer }}{% endif %}</p>
 </aside>
 {%- endmacro %}

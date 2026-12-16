@@ -533,3 +533,160 @@ def test_this_repository_builds_with_no_broken_link_and_no_raw_wiki_link(tmp_pat
     ]
     assert raw == []
     assert not list(out.rglob("*.mp4"))  # no video, and none is ever in git
+
+
+# --- the logo branch's READMEs: raw HTML, themed and white-only artwork ----------------------------
+
+CREDIT_LINE = "Widget and its logo belong to Example Org."
+DISCLAIMER = "Shown only to identify the project. No endorsement implied."
+
+
+def logo_files(repo: Path, mid: str, names: list[str], **over) -> None:
+    files = []
+    for n in names:
+        data = LOGO_SVG + n.encode()  # distinct bytes per file
+        write(repo, f"modules/{mid}/logo/{n}", data)
+        files.append({"file": n, "sha256": hashlib.sha256(data).hexdigest()})
+    meta = {
+        "project": "Widget",
+        "link": "https://widget.example.com",
+        "credit": CREDIT_LINE,
+        "disclaimer": DISCLAIMER,
+        "files": files,
+    }
+    meta.update(over)
+    write(repo, f"modules/{mid}/logo/logo.yml", yaml.safe_dump(meta))
+
+
+HTML_README = (
+    "# widget: the provider\n\n"
+    '<a href="https://widget.example.com"><img src="logo/logo.png" alt="Widget logo" height="48"></a>\n\n'
+    f"<sub>{CREDIT_LINE} {DISCLAIMER}</sub>\n\n"
+    "The widget module body.\n"
+)
+
+
+def test_a_readme_that_opens_with_raw_logo_html_shows_the_logo_and_credit_once(repo, tmp_path):
+    logo_files(repo, "widget", ["logo.png"])
+    write(repo, "modules/widget/README.md", HTML_README)
+    out, errors = build(repo, tmp_path)
+    assert errors == []
+    html = page(out, "modules/widget/index.html")
+    assert "&lt;" not in html  # no escaped tag is visible
+    assert (
+        '<a href="https://widget.example.com" rel="noopener"><img src="logo/logo.png" alt="Widget logo" height="48"></a>'
+        in html
+    )
+    assert html.count("logo/logo.png") == 1 and html.count(DISCLAIMER) == 1
+    assert html.count(f"{CREDIT_LINE} {DISCLAIMER}") == 1  # the video entry's own credit differs
+    assert (out / "modules/widget/logo/logo.png").is_file()
+    assert (
+        html.index("logo/logo.png")
+        < html.index('class="video"')
+        < html.index("The widget module body")
+    )
+
+
+def test_a_picture_with_a_dark_source_is_kept(repo, tmp_path):
+    logo_files(repo, "widget", ["logo-light.svg", "logo-dark.svg"])
+    write(
+        repo,
+        "modules/widget/README.md",
+        "# widget\n\n"
+        '<a href="https://widget.example.com"><picture><source media="(prefers-color-scheme: dark)" srcset="logo/logo-dark.svg"><img src="logo/logo-light.svg" alt="Widget logo" height="48"></picture></a>\n\n'
+        f"<sub>{CREDIT_LINE} {DISCLAIMER}</sub>\n\nBody.\n",
+    )
+    out, errors = build(repo, tmp_path)
+    assert errors == []
+    html = page(out, "modules/widget/index.html")
+    assert '<source media="(prefers-color-scheme: dark)" srcset="logo/logo-dark.svg">' in html
+    assert html.count("<img") == 1 and "&lt;" not in html
+    assert (out / "modules/widget/logo/logo-dark.svg").is_file()
+
+
+def test_themed_logo_files_get_a_light_image_and_a_dark_twin_on_the_site_block(repo, tmp_path):
+    logo_files(
+        repo, "widget", ["logo-light.svg", "logo-dark.svg", "icon-light.svg", "icon-dark.svg"]
+    )
+    out, errors = build(repo, tmp_path)
+    assert errors == []
+    html = page(out, "modules/widget/index.html")
+    assert 'srcset="logo/logo-dark.svg"' in html and 'src="logo/logo-light.svg"' in html
+    assert "icon-" not in html
+    assert (out / "modules/widget/logo/logo-light.svg").read_bytes() == (
+        repo / "modules/widget/logo/logo-light.svg"
+    ).read_bytes()
+
+
+def test_themed_logo_with_only_a_light_file_shows_it_without_a_picture(repo, tmp_path):
+    logo_files(repo, "widget", ["icon-light.svg"])
+    out, errors = build(repo, tmp_path)
+    assert errors == []
+    html = page(out, "modules/widget/index.html")
+    assert 'src="logo/icon-light.svg"' in html and "<picture>" not in html
+
+
+def test_white_only_artwork_shows_no_image_but_keeps_credit_and_disclaimer(repo, tmp_path):
+    logo_files(repo, "widget", ["logo-white.png"], note="White artwork only.")
+    out, errors = build(repo, tmp_path)
+    assert errors == []
+    html = page(out, "modules/widget/index.html")
+    assert "<img" not in html and "brand-logo" not in html
+    assert f"{CREDIT_LINE} {DISCLAIMER}" in html
+    assert not (out / "modules/widget/logo/logo-white.png").exists()
+
+
+def test_the_modules_index_keeps_the_small_logos_in_its_table(repo, tmp_path):
+    logo_files(repo, "widget", ["icon.svg"])
+    write(
+        repo,
+        "modules/README.md",
+        "# Modules\n\n## Data\n\n| Module | What |\n|---|---|\n"
+        '| <a href="https://widget.example.com"><img src="widget/logo/icon.svg" alt="Widget logo" height="20"></a> [widget](widget/README.md) | x |\n'
+        "| [gadget](gadget/README.md) | y |\n",
+    )
+    out, errors = build(repo, tmp_path)
+    assert errors == []
+    html = page(out, "modules/index.html")
+    assert (
+        '<img src="widget/logo/icon.svg" alt="Widget logo" height="20">' in html
+        and "&lt;" not in html
+    )
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "<script>alert(1)</script>",
+        '<img src="logo/logo.png" alt="x" onerror="alert(1)">',
+        '<a href="javascript:alert(1)"><img src="logo/logo.png" alt="x"></a>',
+        '<a href="https://widget.example.com" onclick="alert(1)">x</a>',
+        '<img src="https://evil.example/x.png" alt="x">',
+        '<img src="../../docs/a.md" alt="x">',
+        '<img src="/etc/passwd" alt="x">',
+        '<img src="logo/logo.png" alt="x" style="position:fixed">',
+        '<source media="print" srcset="logo/logo.png">',
+    ],
+)
+def test_raw_html_beyond_the_logo_markup_stays_inert(repo, tmp_path, raw):
+    logo_files(repo, "widget", ["logo.png"])
+    write(repo, "modules/widget/README.md", f"# widget\n\n{raw}\n\nBody. {raw}\n")
+    out, _ = build(repo, tmp_path)
+    html = page(out, "modules/widget/index.html")
+    body = html[html.index("<article>") : html.index("</article>")]
+    assert "<script" not in body and "onerror" not in re.sub(r"&lt;.*?&gt;", "", body)
+    assert "onclick" not in re.sub(r"&lt;.*?&gt;", "", body)
+    assert "javascript:" not in re.sub(r"&lt;.*?&gt;", "", body)
+    assert not re.search(r"<(img|source)\b[^>]*(evil|passwd|style=|print)", body)
+    assert not re.search(r"<a [^>]*javascript", body)
+
+
+def test_a_logo_image_that_is_not_in_the_logo_folder_is_missing_is_an_error(repo, tmp_path):
+    logo_files(repo, "widget", ["logo.png"])
+    write(
+        repo,
+        "modules/widget/README.md",
+        '# widget\n\n<img src="logo/absent.png" alt="x" height="20">\n',
+    )
+    _, errors = build(repo, tmp_path)
+    assert any("absent.png" in e for e in errors)

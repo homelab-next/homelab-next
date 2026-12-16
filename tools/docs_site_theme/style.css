@@ -43,3 +43,5 @@ footer { padding:1rem; border-top:1px solid var(--line); text-align:center; }
   .layout { display:block; } nav.side { position:static; width:auto; max-height:none; border-right:0; border-bottom:1px solid var(--line); }
   main { padding:1rem; } .chapters ol { columns:1; }
 }
+article a > img { background:#fff; border-radius:4px; padding:2px; }
+aside.brand picture img { background:none; padding:0; }

@@ -276,18 +276,31 @@ def load_logo(root: Path, mid: str, errors: list[str]) -> dict | None:
             errors.append(f"{where}/{name}: sha256 differs from logo.yml")
             return None
         files[path.stem] = name
-    pick = files.get("logo") or files.get("icon")
-    if not pick:
-        errors.append(f"{where}/logo.yml: no logo.* or icon.* image among its files")
-        return None
+    pick, dark = pick_logo(files)
     return {
         "project": str(data["project"]),
         "link": str(data["link"]),
         "credit": str(data["credit"]),
         "disclaimer": str(data["disclaimer"]),
-        "files": sorted(set(files.values())),
+        "files": sorted({x for x in (pick, dark) if x}),
         "show": pick,
+        "dark": dark,
     }
+
+
+def pick_logo(files: dict[str, str]) -> tuple[str | None, str | None]:
+    """The image to show and its dark-scheme twin, from the stems of a logo folder.
+
+    ``logo`` / ``icon`` is shown as is; else ``logo-light`` (with ``logo-dark`` for a dark scheme),
+    then the same for ``icon``.  White-only artwork (``-white``) or a dark-only file is never
+    shown: nothing says what it would sit on, so the page keeps the credit and drops the image.
+    """
+    for base in ("logo", "icon"):
+        if base in files:
+            return files[base], None
+        if f"{base}-light" in files:
+            return files[f"{base}-light"], files.get(f"{base}-dark")
+    return None, None
 
 
 # --- Markdown -------------------------------------------------------------------------------------
@@ -310,11 +323,72 @@ def make_markdown() -> MarkdownIt:
     return md
 
 
-def sanitize_html(raw: str) -> str:
-    """Raw HTML in a page: comments dropped, a few harmless tags kept, the rest shown as text."""
+TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)((?:\s+[a-z-]+=\"[^\"<>]*\")*)\s*/?>")
+ATTR = re.compile(r'([a-z-]+)="([^"<>]*)"')
+LOGO_PATH = re.compile(r"modules/[^/]+/logo/[^/]+")
+SCHEME_MEDIA = {"(prefers-color-scheme: dark)", "(prefers-color-scheme: light)"}
+
+
+def sanitize_html(raw: str, logo_url=None) -> str:
+    """Raw HTML in a page: comments dropped; a few harmless tags and the logo markup (a link to
+    an https page around an image of a module's own ``logo/`` folder, as a README writes it) kept;
+    everything else, with every other attribute, shown as text.
+
+    ``logo_url(path)`` returns the site URL for a relative image path that is under a module's
+    ``logo/`` folder, or ``None`` for any other path (the tag is then shown as text).
+    """
     raw = HTML_COMMENT.sub("", raw)
-    parts = re.split(r"(<[^<>]*>)", raw)
-    return "".join(p if SAFE_TAG.fullmatch(p) else html.escape(p, quote=False) for p in parts)
+    out = []
+    for part in re.split(r"(<[^<>]*>)", raw):
+        if not part.startswith("<"):
+            out.append(html.escape(part, quote=False))
+        elif SAFE_TAG.fullmatch(part):
+            out.append(part)
+        else:
+            out.append(_logo_tag(part, logo_url) or html.escape(part, quote=False))
+    return "".join(out)
+
+
+def _logo_tag(tag: str, logo_url) -> str | None:
+    m = TAG.fullmatch(tag)
+    if not m:
+        return None
+    closing, name, attr_text = m[1], m[2].lower(), m[3]
+    if name not in ("a", "img", "picture", "source"):
+        return None
+    if closing:
+        return f"</{name}>" if name in ("a", "picture") and not attr_text.strip() else None
+    attrs = dict(ATTR.findall(attr_text))
+    if len(attrs) != len(re.findall(r"\s[a-z-]+=", attr_text)):
+        return None  # a repeated attribute
+    esc = html.escape
+    if name == "picture":
+        return "<picture>" if not attrs else None
+    if name == "a":
+        href = html.unescape(attrs.get("href", ""))
+        if set(attrs) != {"href"} or not re.fullmatch(r"https://[^\s\"'<>]+", href):
+            return None
+        return f'<a href="{esc(href)}" rel="noopener">'
+    if logo_url is None:
+        return None
+    if name == "source":
+        if set(attrs) != {"media", "srcset"} or attrs["media"] not in SCHEME_MEDIA:
+            return None
+        url = logo_url(attrs["srcset"])
+        return f'<source media="{attrs["media"]}" srcset="{esc(url)}">' if url else None
+    if not set(attrs) <= {"src", "alt", "height", "width"} or "src" not in attrs:
+        return None
+    if any(
+        not attrs[k].isdigit() or not 0 < int(attrs[k]) <= 400
+        for k in ("height", "width")
+        if k in attrs
+    ):
+        return None
+    url = logo_url(attrs["src"])
+    if not url:
+        return None
+    extra = "".join(f' {k}="{attrs[k]}"' for k in ("height", "width") if k in attrs)
+    return f'<img src="{esc(url)}" alt="{esc(html.unescape(attrs.get("alt", "")))}"{extra}>'
 
 
 def plain(inline) -> str:
@@ -535,7 +609,10 @@ class Site:
                 elif t.tag in ("h2", "h3"):
                     page.headings.append(title)
             elif t.type == "html_block":
-                t.content = sanitize_html(t.content)
+                try:
+                    t.content = sanitize_html(t.content, self._logo_url(src, page))
+                except BuildError as exc:
+                    self.errors.append(f"{src}: {exc}")
             elif t.type == "inline":
                 text.append(plain(t))
                 for c in t.children or []:
@@ -551,9 +628,29 @@ class Site:
             elif c.type == "image":
                 c.attrSet("src", self.resolve(src, c.attrGet("src") or "", page, image=True))
             elif c.type == "html_inline":
-                c.content = sanitize_html(c.content)
+                c.content = sanitize_html(c.content, self._logo_url(src, page))
         except BuildError as exc:
             self.errors.append(f"{src}: {exc}")
+
+    def _logo_url(self, src: str, page: Page):
+        """The URL resolver the sanitizer gets: a relative path to a file of a module's logo/
+        folder, copied into the site; a missing file is a build error, any other path is None."""
+
+        def url(path: str) -> str | None:
+            if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|/|#", path):
+                return None
+            target = _norm(str(PurePosixPath(src).parent / path))
+            if (
+                not LOGO_PATH.fullmatch(target)
+                or PurePosixPath(target).suffix.lower() not in IMAGE_SUFFIXES
+            ):
+                return None
+            if not (self.root / target).is_file():
+                raise BuildError(f"image {path} is not there (no {target})")
+            self.copied[target] = target
+            return rel_href(page.out, target)
+
+        return url
 
     def check_anchors(self) -> None:
         by_out = {p.out: p for p in self.pages.values()}
@@ -631,7 +728,11 @@ def split_head(tokens: list, markers: list[str]) -> tuple[list, list]:
             end += 1
         elif t.type == "paragraph_open":
             inline = tokens[end + 1]
-            has_image = any(c.type == "image" for c in inline.children or [])
+            has_image = any(
+                c.type == "image"
+                or (c.type == "html_inline" and ("<img" in c.content or "<picture" in c.content))
+                for c in inline.children or []
+            )
             if has_image or any(m and m in inline.content for m in markers):
                 end += 3
             else:
@@ -671,16 +772,21 @@ class Builder:
 
     def brand_html(self, page: Page, logo: dict | None, credit: str) -> Markup:
         if logo:
-            src = rel_href(page.out, f"modules/{page.module}/logo/{logo['show']}")
+            base = f"modules/{page.module}/logo/"
+            src = rel_href(page.out, base + logo["show"]) if logo["show"] else ""
+            dark = rel_href(page.out, base + logo["dark"]) if logo["dark"] else ""
             return self.parts.brand(
                 project=logo["project"],
                 link=logo["link"],
                 src=src,
+                dark=dark,
                 credit=logo["credit"],
                 disclaimer=logo["disclaimer"],
             )
         if credit:
-            return self.parts.brand(project="", link="", src="", credit=credit, disclaimer="")
+            return self.parts.brand(
+                project="", link="", src="", dark="", credit=credit, disclaimer=""
+            )
         return Markup("")
 
     def content(self, page: Page) -> str:
@@ -692,9 +798,9 @@ class Builder:
             logo = self.logos.get(mid)
             credit = video.credit if video else ""
             first = credit.split(" Shown only", 1)[0] if credit else ""
-            carried = bool(re.search(r"\(\s*<?(?:\./)?logo/", page.source_text)) or any(
-                m and m in page.source_text for m in ((logo or {}).get("credit"), first)
-            )
+            carried = bool(
+                re.search(r"(?:\(\s*<?|src=\"|srcset=\")(?:\./)?logo/", page.source_text)
+            ) or any(m and m in page.source_text for m in ((logo or {}).get("credit"), first))
             markers = [(logo or {}).get("credit", ""), first]
             head, rest = split_head(page.tokens, markers)
             parts = [render(head)]
