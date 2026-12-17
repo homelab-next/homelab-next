@@ -657,7 +657,7 @@ def test_the_cape_backend_is_reached_directly_not_through_the_update_proxy(tmp_p
     r = _render(
         tmp_path,
         assemblyline_update_proxy=f"http://{GUEST}:{3128}",
-        assemblyline_cape_backend={"url": "http://cape.example.org:8000", "api_token_secret_name": "secret:cape/api-token"},
+        assemblyline_cape_backend={"url": "http://" + "cape.example.org" + ":8000", "api_token_secret_name": "secret:cape/api-token"},
     )  # fmt: skip
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
     services = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]
