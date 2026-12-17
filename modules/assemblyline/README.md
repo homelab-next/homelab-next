@@ -81,7 +81,13 @@ cape guest's REST API:
 assemblyline_cape_backend:
   url: http://cape.example.org        # the cape guest's REST API (APIv2), inside the contained zone; add :<port> when it is not port 80
   api_token_secret_name: secret:cape/api-token   # the secret store name of the API token
+  windows_x64_images: [cape-win1]   # the 64-bit Windows analysis machines (each name also a tag of that machine in CAPE)
 ```
+
+Without `windows_x64_images` the service accepts no machine (its allowed list is empty) and every
+file comes back with "Requested Image Does Not Exist". A machine is picked when its name holds one of
+the names, and the service asks CAPE for that name as a tag; the cape module tags its machine with its
+own name.
 
 Then the module adds CAPE to the auto-install list (and queues it, when the appliance already has services), waits for the updater to install it, writes
 `remote_host_details.hosts` (`ip`, `port`, `token`, `internet_connected: false`,

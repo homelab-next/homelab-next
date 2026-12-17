@@ -665,3 +665,48 @@ def test_the_cape_backend_is_reached_directly_not_through_the_update_proxy(tmp_p
         assert {"cape.example.org"} <= set(services[name]["environment"]["no_proxy"].split(",")), (
             name
         )
+
+
+@pytest.mark.parametrize(("images", "allowed"), [(["cape-win1"], ["cape-win1"]), ([], None)])
+def test_the_backend_names_the_machines_the_service_may_pick(monkeypatch, capsys, images, allowed):
+    """2026-12-17: with an empty allowed list every file came back "Requested Image Does Not Exist"."""
+    import runpy
+    import sys
+    import types
+
+    saved = {}
+
+    class Delta(dict):
+        pass
+
+    def save(name, obj):
+        saved[name] = obj
+
+    ns = types.SimpleNamespace
+    store = ns(
+        service_delta=ns(
+            get_if_exists=lambda name, as_obj=False: {
+                "name": "CAPE",
+                "enabled": False,
+                "config": {},
+            },
+            save=save,
+            model_class=Delta,
+        )
+    )
+    mod = types.ModuleType("assemblyline.common")
+    mod.forge = ns(get_datastore=lambda: store)
+    monkeypatch.setitem(sys.modules, "assemblyline", types.ModuleType("assemblyline"))
+    monkeypatch.setitem(sys.modules, "assemblyline.common", mod)
+    monkeypatch.setenv("HNX_MODE", "cape")
+    monkeypatch.setenv("HNX_CAPE_TOKEN", "capetokenexample05")
+    monkeypatch.setenv(
+        "HNX_CAPE_BACKEND", json.dumps({"host": "cape.example.org", "port": 8000, "images": images})
+    )
+    runpy.run_path(str(ROLE / "files" / "hnx-al-configure.py"))
+    assert capsys.readouterr().out.strip() == "HNX-CAPE enabled"
+    config = saved["CAPE"]["config"]
+    assert config.get("allowed_images") == allowed
+    if allowed:
+        assert config["auto_architecture"]["win"]["x64"] == allowed
+    assert config["remote_host_details"]["hosts"][0]["port"] == 8000

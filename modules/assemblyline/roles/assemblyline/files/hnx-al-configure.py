@@ -90,6 +90,14 @@ elif mode == "cape":
                 }
             ]
         }
+        images = list(be.get("images") or [])
+        if images:
+            # the service sends a file to a machine whose name holds one of these and asks CAPE for that tag
+            config["allowed_images"] = images
+            config["auto_architecture"] = {
+                "win": {"x64": images, "x86": []},
+                "ub": {"x64": [], "x86": []},
+            }
         want = True
     else:
         want = False

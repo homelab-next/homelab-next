@@ -247,6 +247,8 @@ def test_the_api_client_token_comes_from_the_secret_store_and_is_never_printed()
     assert DEFAULTS["cape_api_client_login_ref"] == "secret:cape/api-token"
     assert MANIFEST["config"]["cape_api_client_login_ref"]["type"] == "secret"
     assert "token_auth_enabled = yes" in _text("templates/api.conf.j2")
+    # AssemblyLine asks CAPE for the machine by a tag: its own name
+    assert "tags = {{ cape_analysis_domain }}" in _text("templates/kvm.conf.j2")
     # what AssemblyLine's CAPE service calls (upstream ships them off): on, behind the token
     import configparser
 

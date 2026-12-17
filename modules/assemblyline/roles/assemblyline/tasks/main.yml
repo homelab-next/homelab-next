@@ -83,7 +83,8 @@
   vars:
     assemblyline_cape_env: >-
       {{ {'HNX_MODE': 'cape'} | combine(
-           {'HNX_CAPE_BACKEND': {'host': assemblyline_cape_host, 'port': assemblyline_cape_port | int} | to_json} if assemblyline_cape_backend | length > 0 else {}) }}
+           {'HNX_CAPE_BACKEND': {'host': assemblyline_cape_host, 'port': assemblyline_cape_port | int,
+                                  'images': assemblyline_cape_backend.windows_x64_images | default([])} | to_json} if assemblyline_cape_backend | length > 0 else {}) }}
   register: assemblyline_cape_cfg
   until: "assemblyline_cape_cfg.rc == 0 and 'HNX-CAPE ' in assemblyline_cape_cfg.stdout"
   retries: "{{ ((assemblyline_ready_timeout | int) / 20) | int }}"

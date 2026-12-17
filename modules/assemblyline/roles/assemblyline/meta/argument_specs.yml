@@ -160,8 +160,9 @@ argument_specs:
           repository: cccs/assemblyline-service-badlist
       assemblyline_cape_backend: &id033
         type: dict
-        description: 'The dynamic-analysis backend: empty (CAPE service not installed, any copy disabled) or exactly {url:
-          http://host[:port], api_token_secret_name}; https is refused because the upstream CAPE service speaks plain http.'
+        description: 'The dynamic-analysis backend: empty (CAPE service not installed, any copy disabled) or {url:
+          http://host[:port], api_token_secret_name, windows_x64_images (optional: the names of the 64-bit Windows analysis
+          machines, each also a tag of its machine in CAPE)}; https is refused because the upstream CAPE service speaks plain http.'
         default: {}
       assemblyline_ghidra_handoff: &id034
         type: dict
