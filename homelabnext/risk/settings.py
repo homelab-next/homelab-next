@@ -31,6 +31,15 @@ a file, named here, that only its owner may read.
       silence_hours: 6
       stale_minutes: 60
       max_unlisted: 50
+    expected_change:           # optional section; absent, nothing here is read or changed
+      applies_file: /var/lib/hnx-modules/risk-score/applies.jsonl   # absolute; required in it
+      lag_hours: 13            # how late the integrity scan may report a change
+      margin_minutes: 5        # an apply counts from this long before it started
+      min_hosts: 2             # hosts with the same change (2 or more)
+      max_rows: 20000          # per statement; more is an error and nothing is expected
+      live_paths: [/etc/cron.d]   # absolute prefixes the sensor reports at once (default: none)
+      live_lag_minutes: 15     # condition 1's lag for a live path
+      never_paths: [/etc/ssh]  # never expected (default: the account, sudo, ssh and pam files)
     score:                     # all optional
       confidence: 0.5
       rule_confidence: {"product:rule": 0.2}
@@ -55,13 +64,24 @@ from typing import Any
 
 from homelabnext._cliargs import load_doc
 
+from .expected import ExpectedChangeConfig
 from .intake import IntakeConfig, IntakeError
 from .score import DEFAULT_HALF_LIFE_HOURS, DEFAULT_WEIGHTS, Settings
 
 __all__ = ["RiskSettings", "SettingsError", "load_settings", "settings_from"]
 
 WINDOWS = (24, 168)
-_TOP = {"lake", "state_dir", "expected", "intake", "coverage", "score"}
+_TOP = {"lake", "state_dir", "expected", "intake", "coverage", "score", "expected_change"}
+_EXPECTED_CHANGE = {
+    "applies_file",
+    "lag_hours",
+    "margin_minutes",
+    "min_hosts",
+    "max_rows",
+    "live_paths",
+    "live_lag_minutes",
+    "never_paths",
+}
 _LAKE = {"domain", "warehouse", "catalog", "namespace", "user", "credential_file", "ca_file"}
 _LAKE_REQUIRED = ("domain", "warehouse", "catalog", "credential_file")
 _INTAKE = {
@@ -104,6 +124,7 @@ class RiskSettings:
     stale_minutes: float
     max_unlisted: int
     score: Settings
+    expected_change: ExpectedChangeConfig | None = None  # None: the feature is off
 
     @property
     def catalog(self) -> str:
@@ -123,6 +144,8 @@ class RiskSettings:
         doc["half_life_hours"] = dict(sorted(s.half_life_hours.items()))
         doc["rule_confidence"] = dict(sorted(s.rule_confidence.items()))
         doc["rule_weight"] = dict(sorted(s.rule_weight.items()))
+        if self.expected_change is not None:  # a ledger without the section keeps its digest
+            doc["expected_change"] = self.expected_change.digest_doc()
         return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -197,6 +220,32 @@ def _score(doc: Mapping[str, Any]) -> Settings:
         raise SettingsError(f"settings: score: {exc}") from None
 
 
+def _expected_change(doc: Mapping[str, Any]) -> ExpectedChangeConfig | None:
+    if "expected_change" not in doc:
+        return None
+    raw = _section(doc, "expected_change", _EXPECTED_CHANGE)
+    if "applies_file" not in raw:
+        raise SettingsError("settings: expected_change.applies_file is required")
+    kw: dict[str, Any] = {
+        "applies_file": Path(_text("expected_change.applies_file", raw["applies_file"]))
+    }
+    for k in ("lag_hours", "margin_minutes", "live_lag_minutes"):
+        if k in raw:
+            kw[k] = _number(f"expected_change.{k}", raw[k])
+    for k in ("min_hosts", "max_rows"):
+        if k in raw:
+            kw[k] = _number(f"expected_change.{k}", raw[k], integer=True)
+    for k in ("live_paths", "never_paths"):
+        if k in raw:
+            if not isinstance(raw[k], list):
+                raise SettingsError(f"settings: expected_change.{k} is a list of absolute paths")
+            kw[k] = tuple(_text(f"expected_change.{k} entry", p) for p in raw[k])
+    try:
+        return ExpectedChangeConfig(**kw)
+    except ValueError as exc:
+        raise SettingsError(f"settings: expected_change: {exc}") from None
+
+
 def settings_from(doc: Any) -> RiskSettings:
     """:class:`RiskSettings` from a parsed document; anything unknown or malformed is refused."""
     if not isinstance(doc, Mapping):
@@ -240,6 +289,7 @@ def settings_from(doc: Any) -> RiskSettings:
         stale_minutes=stale,
         max_unlisted=max_unlisted,
         score=_score(doc),
+        expected_change=_expected_change(doc),
     )
 
 
