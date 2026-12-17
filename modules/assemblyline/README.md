@@ -164,7 +164,7 @@ site's network rules for the contained zone, not on the module's egress declarat
 
 A guest with no internet can take its images, the YARA rules and the services' version names through a forward proxy
 (module `update-relay`) while the site holds an update window open. The engine's own proxy is the engine's setting; for the
-updater and the services' update containers set `assemblyline_update_proxy: http://192.0.2.10:3128`. The names they need beyond the
+updater and the services' update containers set `assemblyline_update_proxy` to the proxy's `http://<address>:<port>`. The names they need beyond the
 image registries are `hub.docker.com` (version names) and `github.com` (YARA rules). Without the rules the YARA service reports an
 error on every submission. The Badlist service also asks several public feeds; a proxy that refuses them costs only those lists. One
 service tries to send telemetry to its vendor: leave that name refused.

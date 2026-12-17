@@ -18,7 +18,7 @@ docker_engine_key_fingerprints:
 # How many rotated log files of max-size each container keeps (json-file driver).
 docker_engine_log_max_file: 3
 # Where the engine takes the networks it creates from (default-address-pools): a list of {base, size}. Empty leaves the engine's own
-# pools, about 15 of 172.16.0.0/12 and then pieces of 192.168.0.0/16, which can cover a site's own networks: set it on a guest whose
+# pools, about 15 networks of the 172 range and then pieces of the 192.168 range, which can cover a site's own networks: set it on a guest whose
 # applications create many networks (modules/assemblyline makes one per analysis service). Existing networks keep their addresses.
 docker_engine_address_pools: []
 docker_engine_config_file: /etc/docker/daemon.json

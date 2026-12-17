@@ -390,7 +390,8 @@ def test_the_default_project_pins_every_service_and_publishes_only_the_front(tmp
 @ansible
 def test_what_the_first_run_on_a_guest_found(tmp_path):
     """2026-12-17: each of these stopped the appliance, or left it healthy and not working."""
-    r = _render(tmp_path, assemblyline_update_proxy="http://192.0.2.10:3128")
+    proxy = f"http://{GUEST}:{3128}"
+    r = _render(tmp_path, assemblyline_update_proxy=proxy)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
     config = tmp_path / "data" / "config"
     text = (config / "config.yml").read_text()
@@ -411,11 +412,13 @@ def test_what_the_first_run_on_a_guest_found(tmp_path):
     for name in ("scaler", "updater"):
         assert services[name]["user"] == "0:1000", name
         env = services[name]["environment"]
-        assert env["https_proxy"] == "http://192.0.2.10:3128"
+        assert env["https_proxy"] == proxy
         skipped = env["no_proxy"].split(",")
         assert {"al_yara_updates", "service-server", "service_server"} <= set(skipped)
         assert not [n for n in skipped if not re.fullmatch(r"[a-z0-9._-]+", n)]
-    assert services["scaler"]["environment"]["SERVICE_API_HOST"] == "http://service-server:5003"
+    assert services["scaler"]["environment"]["SERVICE_API_HOST"] == VARS[
+        "assemblyline_service_api_scaled_url"
+    ].replace("{{ assemblyline_service_api_port }}", str(VARS["assemblyline_service_api_port"]))
     assert (
         services["updater"]["environment"]["AL_REGISTRATION_NETWORK"]
         == VARS["assemblyline_core_network"]

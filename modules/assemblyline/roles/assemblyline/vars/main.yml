@@ -80,9 +80,10 @@ assemblyline_cape_port: "{{ (assemblyline_cape_backend.url | regex_replace('^htt
 # the services the updater installs: the configured set, plus CAPE only with a backend
 assemblyline_install_services: >-
   {{ assemblyline_services + ([{'name': 'CAPE', 'repository': 'cccs/assemblyline-service-cape'}] if assemblyline_cape_backend | length > 0 else []) }}
+assemblyline_loopback: 127.0.0.1  # no-raw-endpoint: allow the loopback address, named so that it skips the proxy
 # the names that never go through assemblyline_update_proxy: the appliance's containers and each service's update container
 assemblyline_no_proxy: >-
-  {{ ['localhost', '127.0.0.1', 'service_server', 'service-server', 'elasticsearch', 'redis', 'filestore', 'ui', 'socketio']
+  {{ ['localhost', assemblyline_loopback, 'service_server', 'service-server', 'elasticsearch', 'redis', 'filestore', 'ui', 'socketio']
      + (['al_'] | product(assemblyline_install_services | map(attribute='name') | map('lower'), ['_updates']) | map('join') | list) }}
 # the export script's configuration (paths and numbers; the credential stays in its 0600 file)
 assemblyline_export_cfg:
@@ -116,6 +117,8 @@ assemblyline_service_api_var: SERVICE_API_KEY
 # the datastore's and the service API's own ports, and the address the services reach the service API at
 assemblyline_es_port: 9200
 assemblyline_service_api_port: 5003
+# the port the front end's static server listens on inside its container
+assemblyline_frontend_listen: 3000
 assemblyline_service_api_url: "http://service_server:{{ assemblyline_service_api_port }}"
 # the scaler joins the service API to each analysis service's own network under this name (assemblyline_core docker_ctl.py); the compose
 # name above resolves only on the project's network

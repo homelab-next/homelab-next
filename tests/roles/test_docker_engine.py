@@ -10,6 +10,7 @@ readiness hooks run end to end on localhost against fake ``dockerd``/``docker``/
 (``test_product_roles.py`` KEY_CASES).  Every refusal is shown failing on a bad input and passing
 on a good one."""
 
+import ipaddress
 import json
 import re
 
@@ -185,8 +186,12 @@ def test_daemon_json_is_validated_installed_restarted_once_and_a_rerun_changes_n
     assert len(calls(tmp)) == 2  # neither validated nor restarted again
 
 
+# a network of the benchmark range (RFC 2544)
+POOLS = [{"base": str(ipaddress.ip_network((0xC6120000, 15))), "size": 24}]
+
+
 def _first(tmp):
-    v = config_vars(tmp, docker_engine_address_pools=[{"base": "198.18.0.0/15", "size": 24}])
+    v = config_vars(tmp, docker_engine_address_pools=POOLS)
     return {"role": ROLE, "tasks_from": "config", "extra_vars": v}
 
 
@@ -195,7 +200,7 @@ def test_address_pools_reach_the_daemon_configuration(first):
     r, tmp = first
     assert r.returncode == 0, r.stdout + r.stderr
     live = json.loads((tmp / "etc" / "docker" / "daemon.json").read_text())
-    assert live["default-address-pools"] == [{"base": "198.18.0.0/15", "size": 24}]
+    assert live["default-address-pools"] == POOLS
 
 
 def _first(tmp):

@@ -24,7 +24,7 @@
       - "{{ assemblyline_data_root }}/config/classification.yml:/etc/assemblyline/classification.yml:ro"
     assemblyline_core_hc: [CMD-SHELL, "python3 -c \"import os,sys; sys.exit(0 if os.path.exists('/etc/assemblyline/config.yml') else 1)\""]
     # the image has no python: each rust component serves its state on 8080 (TLS with a certificate of its own), so the port is the probe
-    assemblyline_rust_hc: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+    assemblyline_rust_hc: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/localhost/8080'"]
   tags: [health, backup, export]
 
 - name: Build the application spec
@@ -139,7 +139,7 @@
             mem_limit: 256m
             healthcheck:
               # the front end's static server listens on 3000 (the TLS front dials it there); its image has no bash
-              test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/"]
+              test: [CMD, wget, -q, -O, /dev/null, "http://localhost:{{ assemblyline_frontend_listen }}/"]
               interval: 30s
               timeout: 10s
               retries: 5
