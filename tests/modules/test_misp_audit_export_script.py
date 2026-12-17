@@ -44,7 +44,7 @@ for r in [r for r in rows if r["id"] > after][:limit]:
          "misp_request_id": r.get("request_id"), "misp_action": r["action"], "misp_model": r["model"],
          "misp_model_id": r["model_id"], "misp_model_title": r.get("model_title"), "misp_event_id": r.get("event_id"),
          "misp_change_present": 1 if r.get("change") else 0}
-    print(json.dumps(o).encode().hex())
+    print(json.dumps(o).encode().hex().upper())  # as the database: HEX() answers in uppercase
 """
 
 
