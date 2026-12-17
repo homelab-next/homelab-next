@@ -10,8 +10,21 @@
   ansible.builtin.set_fact:
     assemblyline_common_env:
       REGISTRY: "{{ assemblyline_registry_prefix }}"
-    assemblyline_cfg_mount: "{{ assemblyline_data_root }}/config/config.yml:/etc/assemblyline/config.yml:ro"
+      # not read by the product: a changed configuration changes the container's definition, so the start below recreates
+      # it, also when an earlier run stopped between writing the file and starting (a restart on "changed" was lost then)
+      HNX_CONFIG_SHA256: "{{ (lookup('ansible.builtin.template', 'config.yml.j2') ~ lookup('ansible.builtin.template', 'classification.yml.j2')) | hash('sha256') }}"
+    # handed on by the scaler and updater to the containers they start (INHERITED_VARIABLES in assemblyline_core); the appliance's own
+    # names never go through it
+    assemblyline_proxy_env: >-
+      {{ {} if assemblyline_update_proxy == '' else
+         {'HTTP_PROXY': assemblyline_update_proxy, 'HTTPS_PROXY': assemblyline_update_proxy, 'NO_PROXY': assemblyline_no_proxy | join(','),
+          'http_proxy': assemblyline_update_proxy, 'https_proxy': assemblyline_update_proxy, 'no_proxy': assemblyline_no_proxy | join(',')} }}
+    assemblyline_cfg_mounts:
+      - "{{ assemblyline_data_root }}/config/config.yml:/etc/assemblyline/config.yml:ro"
+      - "{{ assemblyline_data_root }}/config/classification.yml:/etc/assemblyline/classification.yml:ro"
     assemblyline_core_hc: [CMD-SHELL, "python3 -c \"import os,sys; sys.exit(0 if os.path.exists('/etc/assemblyline/config.yml') else 1)\""]
+    # the image has no python: each rust component serves its state on 8080 (TLS with a certificate of its own), so the port is the probe
+    assemblyline_rust_hc: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
   tags: [health, backup, export]
 
 - name: Build the application spec
@@ -33,6 +46,7 @@
             digest: "{{ assemblyline_elasticsearch_digest }}"
             user: "{{ assemblyline_es_uid | int }}:{{ assemblyline_es_uid | int }}"
             environment:
+              HNX_CONFIG_SHA256: "{{ lookup('ansible.builtin.template', 'elasticsearch.yml.j2') | hash('sha256') }}"
               ES_JAVA_OPTS: "-Xms{{ assemblyline_elastic_heap_mb | int }}m -Xmx{{ assemblyline_elastic_heap_mb | int }}m -Dlog4j2.formatMsgNoLookups=true"
             volumes:
               - "{{ assemblyline_data_root }}/es:/usr/share/elasticsearch/data"
@@ -81,7 +95,7 @@
             digest: "{{ assemblyline_rust_digest }}"
             command: [assemblyline-server, service-api, --allow-http-mode]
             environment: "{{ assemblyline_common_env | combine({'BIND_ADDRESS': '0.0.0.0:' ~ assemblyline_service_api_port}) }}"
-            volumes: ["{{ assemblyline_cfg_mount }}"]
+            volumes: "{{ assemblyline_cfg_mounts }}"
             depends_on: [elasticsearch, redis]
             mem_limit: "{{ assemblyline_core_mem_limit }}"
             healthcheck:
@@ -95,9 +109,9 @@
             tag: "{{ assemblyline_ui_tag }}"
             digest: "{{ assemblyline_ui_digest }}"
             environment: "{{ assemblyline_common_env }}"
-            volumes: ["{{ assemblyline_cfg_mount }}"]
+            volumes: "{{ assemblyline_cfg_mounts }}"
             depends_on: [elasticsearch, redis]
-            mem_limit: "{{ assemblyline_core_mem_limit }}"
+            mem_limit: "{{ assemblyline_ui_mem_limit }}"
             healthcheck:
               test: [CMD-SHELL, "python3 -c \"import socket; socket.create_connection(('localhost', 5000), 4).close()\""]
               interval: 30s
@@ -109,7 +123,7 @@
             tag: "{{ assemblyline_socketio_tag }}"
             digest: "{{ assemblyline_socketio_digest }}"
             environment: "{{ assemblyline_common_env }}"
-            volumes: ["{{ assemblyline_cfg_mount }}"]
+            volumes: "{{ assemblyline_cfg_mounts }}"
             depends_on: [elasticsearch, redis]
             mem_limit: "{{ assemblyline_core_mem_limit }}"
             healthcheck:
@@ -124,7 +138,8 @@
             digest: "{{ assemblyline_frontend_digest }}"
             mem_limit: 256m
             healthcheck:
-              test: [CMD-SHELL, "bash -c 'exec 3<>/dev/tcp/localhost/80'"]
+              # the front end's static server listens on 3000 (the TLS front dials it there); its image has no bash
+              test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/"]
               interval: 30s
               timeout: 10s
               retries: 5
@@ -158,19 +173,19 @@
             image: "{{ assemblyline_core_repository }}"
             tag: "{{ assemblyline_core_tag }}"
             digest: "{{ assemblyline_core_digest }}"
-            user: "0:0"
+            # root for the docker socket; the image's group, because without capabilities root cannot enter its 0750 home, where the code is
+            user: "0:{{ assemblyline_core_gid | int }}"
             command: [python, -m, assemblyline_core.scaler.run_scaler]
             environment: >-
-              {{ assemblyline_common_env | combine({
+              {{ assemblyline_common_env | combine(assemblyline_proxy_env) | combine({
                    'PYTHONUSERBASE': '/var/lib/assemblyline/.local',
                    'DOCKER_CONFIGURATION_PATH': assemblyline_container_service_config,
                    'DOCKER_CONFIGURATION_VOLUME': assemblyline_service_config_volume,
                    'AL_CORE_NETWORK': assemblyline_core_network,
-                   'SERVICE_API_HOST': assemblyline_service_api_url}) }}
-            volumes:
-              - "{{ assemblyline_data_root }}/service_config:{{ assemblyline_container_service_config }}:rw"
-              - "{{ assemblyline_cfg_mount }}"
-              - /var/run/docker.sock:/var/run/docker.sock
+                   'SERVICE_API_HOST': assemblyline_service_api_scaled_url}) }}
+            volumes: >-
+              {{ [assemblyline_data_root ~ '/service_config:' ~ assemblyline_container_service_config ~ ':rw']
+                 + assemblyline_cfg_mounts + ['/var/run/docker.sock:/var/run/docker.sock'] }}
             depends_on: [elasticsearch, redis, service_server]
             mem_limit: "{{ assemblyline_core_mem_limit }}"
             healthcheck:
@@ -183,17 +198,17 @@
             image: "{{ assemblyline_core_repository }}"
             tag: "{{ assemblyline_core_tag }}"
             digest: "{{ assemblyline_core_digest }}"
-            user: "0:0"
+            # root for the docker socket; the image's group, because without capabilities root cannot enter its 0750 home, where the code is
+            user: "0:{{ assemblyline_core_gid | int }}"
             command: [python3, -m, assemblyline_core.updater.run_updater]
             environment: >-
-              {{ assemblyline_common_env | combine({
+              {{ assemblyline_common_env | combine(assemblyline_proxy_env) | combine({
                    'PYTHONUSERBASE': '/var/lib/assemblyline/.local',
                    'AL_CORE_NETWORK': assemblyline_core_network,
+                   'AL_REGISTRATION_NETWORK': assemblyline_core_network,
                    'CONFIGURATION_HOST_PATH': assemblyline_service_config_volume,
                    'SERVICE_API_HOST': assemblyline_service_api_url}) }}
-            volumes:
-              - "{{ assemblyline_cfg_mount }}"
-              - /var/run/docker.sock:/var/run/docker.sock
+            volumes: "{{ assemblyline_cfg_mounts + ['/var/run/docker.sock:/var/run/docker.sock'] }}"
             depends_on: [elasticsearch, redis, service_server]
             mem_limit: "{{ assemblyline_core_mem_limit }}"
             healthcheck:
@@ -216,7 +231,7 @@
       {%- for n, c in assemblyline_core_components.items() -%}
       {%-   set _ = out.update({n: {
               'image': assemblyline_core_repository, 'tag': assemblyline_core_tag, 'digest': assemblyline_core_digest,
-              'command': c.split(' '), 'environment': assemblyline_common_env, 'volumes': [assemblyline_cfg_mount],
+              'command': c.split(' '), 'environment': assemblyline_common_env, 'volumes': assemblyline_cfg_mounts,
               'depends_on': ['elasticsearch', 'redis'], 'mem_limit': assemblyline_core_mem_limit,
               'healthcheck': {'test': assemblyline_heartbeat_test if n in ['expiry', 'workflow'] else assemblyline_core_hc,
                               'interval': '30s', 'timeout': '10s', 'retries': 5, 'start_period': '60s'}}}) -%}
@@ -227,9 +242,9 @@
       {%- for n, c in assemblyline_rust_components.items() -%}
       {%-   set _ = out.update({n: {
               'image': assemblyline_rust_repository, 'tag': assemblyline_rust_tag, 'digest': assemblyline_rust_digest,
-              'command': c.split(' '), 'environment': assemblyline_common_env, 'volumes': [assemblyline_cfg_mount],
+              'command': c.split(' '), 'environment': assemblyline_common_env, 'volumes': assemblyline_cfg_mounts,
               'depends_on': ['elasticsearch', 'redis'], 'mem_limit': assemblyline_core_mem_limit,
-              'healthcheck': {'test': assemblyline_core_hc, 'interval': '30s', 'timeout': '10s', 'retries': 5, 'start_period': '60s'}}}) -%}
+              'healthcheck': {'test': assemblyline_rust_hc, 'interval': '30s', 'timeout': '10s', 'retries': 5, 'start_period': '60s'}}}) -%}
       {%- endfor -%}
       {{ out }}
   tags: [health, backup, export]

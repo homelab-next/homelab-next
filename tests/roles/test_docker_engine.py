@@ -186,6 +186,19 @@ def test_daemon_json_is_validated_installed_restarted_once_and_a_rerun_changes_n
 
 
 def _first(tmp):
+    v = config_vars(tmp, docker_engine_address_pools=[{"base": "198.18.0.0/15", "size": 24}])
+    return {"role": ROLE, "tasks_from": "config", "extra_vars": v}
+
+
+@first_run(_first)
+def test_address_pools_reach_the_daemon_configuration(first):
+    r, tmp = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    live = json.loads((tmp / "etc" / "docker" / "daemon.json").read_text())
+    assert live["default-address-pools"] == [{"base": "198.18.0.0/15", "size": 24}]
+
+
+def _first(tmp):
     v = config_vars(tmp)
     live = tmp / "etc" / "docker" / "daemon.json"
     live.parent.mkdir(parents=True)

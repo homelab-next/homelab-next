@@ -74,7 +74,7 @@ Names change over time. Image registry support is nothing more than more names i
 | Update source | Names usually needed |
 |---|---|
 | Debian packages | `deb.debian.org`, `security.debian.org` (or the mirror the site's sources name) |
-| Docker Hub images | `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` |
+| Docker Hub images | `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` (read the redirect: the name changes) |
 | GitHub releases | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` |
 | GitHub container registry | `ghcr.io`, `pkg-containers.githubusercontent.com` |
 

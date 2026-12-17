@@ -47,7 +47,9 @@ baseline control binds it. It implements role interface v1
    watches them (see below for the engine). The install may change the held packages, so a bump is:
    set the new pin and re-run `main`. The holds are set again right after.
 5. **Writes `daemon.json`** (`tasks/config.yml`): the json-file log driver, bounded to
-   `docker_engine_log_max_size` x `docker_engine_log_max_file` per container. A new file is staged
+   `docker_engine_log_max_size` x `docker_engine_log_max_file` per container, and, when
+   `docker_engine_address_pools` is set (a list of `{base, size}`), the ranges the engine makes its
+   networks from; empty keeps its own, which reach into 192.168.0.0/16 after about 15. A new file is staged
    beside the live one and checked with `dockerd --validate`, and only then replaces it. A file
    dockerd refuses never goes live, because the daemon would not start. Replacing the live file
    leaves a restart owed (`<docker_engine_state_dir>/restart-pending`), and only a successful

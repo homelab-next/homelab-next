@@ -19,7 +19,7 @@ the analysis services it installs carry their own licences, which are the site's
 |---|---|
 | Kind | feature, no slot, no registry row, no public route, no SSO, no reverse proxy |
 | Product release | 4.8.0.stable4 (`assemblyline_release`); every image pinned by tag and digest |
-| Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 4 vCPU, 12 GB, 100 GB |
+| Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 4 vCPU, 16 GB, 100 GB |
 | Role | `assemblyline` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (every credential, read by name at deploy time) |
 | Egress | install and upgrade only, optional (see Egress) |
@@ -38,7 +38,7 @@ profile `minimal`), not its Kubernetes route, as one compose_app project of 18 c
 | Service control | `scaler` (starts the analysis services' containers), `updater` (installs and updates services) |
 
 Upstream's minimum for the appliance is **4 CPUs and 8 GB of RAM**; the manifest asks for 4 vCPU,
-12 GB and 100 GB (the extra memory is headroom for the analysis service containers the scaler starts,
+16 GB and 100 GB (the extra memory is headroom for the analysis service containers the scaler starts,
 which run beside the compose project, and the disk is this module's own choice: upstream states none).
 
 * **Bind.** The UI and API are one TLS front on `assemblyline_bind` (the guest's own address, never all
@@ -52,8 +52,8 @@ which run beside the compose project, and the disk is this module's own choice: 
   health sign-in), the datastore superuser, the filestore root and the service-API key. They are
   written only to per-container env files (0600), never into the compose file or the configuration.
 * **Services.** `assemblyline_services` is a list of `{name, image}`; the default is a small static
-  set that needs no external account (Extract, Characterize, PE, ELF, Oletools, PDFId, Frankenstrings,
-  Yara, Safelist, Badlist). The updater installs them on its first start from upstream's `stable`
+  set that needs no external account (Extract, Characterize, PE, ELF, Oletools, PDFId, FrankenStrings,
+  YARA, Safelist, Badlist). The updater installs them on its first start from upstream's `stable`
   channel.
 * **Results.** `hnx-al-export results` (a timer, every 15 minutes, reporting its runs through the shared last-run writer) writes one JSON per completed
   submission to `<data root>/results/<sid>.json`: `sid`, `sha256` (and `files`), `max_score`, `verdict`,
@@ -160,6 +160,18 @@ modules check` warns that internet egress for this role "is NOT enforced", docs/
 containment of this guest, including the analysis services' containers the scaler starts, rests on the
 site's network rules for the contained zone, not on the module's egress declaration.
 
+### Updates through a proxy
+
+A guest with no internet can take its images, the YARA rules and the services' version names through a forward proxy
+(module `update-relay`) while the site holds an update window open. The engine's own proxy is the engine's setting; for the
+updater and the services' update containers set `assemblyline_update_proxy: http://192.0.2.10:3128`. The names they need beyond the
+image registries are `hub.docker.com` (version names) and `github.com` (YARA rules). Without the rules the YARA service reports an
+error on every submission. The Badlist service also asks several public feeds; a proxy that refuses them costs only those lists. One
+service tries to send telemetry to its vendor: leave that name refused.
+
+Docker makes one network per analysis service. Set `docker_engine_address_pools` (role `docker_engine`) so they never take a range
+the site uses.
+
 ## Deviations from upstream's compose, on purpose
 
 * One project network instead of an `internal` core network plus an external one (compose_app declares one).
@@ -176,15 +188,10 @@ site's network rules for the contained zone, not on the module's egress declarat
 
 ## What is deferred
 
-This is a first draft, **not yet converged on a guest**; nothing here was deployed or run against a live
-appliance. Specifically:
+First run on a contained guest: 2026-12-17 (18 containers healthy under `cap_drop: ALL`, the ten default services
+installed, a harmless test PDF scored by PDFId with the guest closed again). Still open:
 
-* Every container's behaviour under compose_app's `cap_drop: ALL`, the user choices and the healthchecks is
-  unproven. The healthchecks other than the datastore, broker, and the heartbeat ones are liveness probes
-  of a port or a file, and the rust and front images' shells are assumed. The first converge decides.
-* The configuration script (`files/hnx-al-configure.py`) writes the CAPE service's settings through the
-  datastore's `service_delta` the way upstream's bootstrap writes its first user; its API use is read from
-  upstream's models, not exercised.
+* The CAPE half of the configuration script (`files/hnx-al-configure.py`) and the ghidra handoff are not exercised.
 * Individual **service images float** on upstream's `stable` channel (the updater installs by channel); only
   the core and store images are pinned by digest. Pinning each service is deferred.
 * **Backup of the datastore.** Only the results summaries are exported and restorable; a consistent

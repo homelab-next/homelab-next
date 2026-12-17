@@ -48,6 +48,10 @@ argument_specs:
         type: str
         description: 'The REGISTRY prefix the service images are templated with (an offline mirror): empty, or ending in /.'
         default: ''
+      assemblyline_update_proxy: &id012proxy
+        type: str
+        description: "A forward proxy (http://address:port) for the updater and the analysis services' update containers; empty for none. It opens nothing by itself."
+        default: ''
       assemblyline_domain: &id013
         type: str
         description: 'The name the front''s certificate and the UI carry (default: the inventory''s name for the guest).'
@@ -91,7 +95,11 @@ argument_specs:
       assemblyline_core_mem_limit: &id023
         type: str
         description: Memory limit of each core component.
-        default: 1g
+        default: 2g
+      assemblyline_ui_mem_limit: &id023ui
+        type: str
+        description: Memory limit of the UI and API container.
+        default: 4g
       assemblyline_filestore_mem_limit: &id024
         type: str
         description: The filestore container's memory limit.
@@ -142,9 +150,9 @@ argument_specs:
           repository: cccs/assemblyline-service-oletools
         - name: PDFId
           repository: cccs/assemblyline-service-pdfid
-        - name: Frankenstrings
+        - name: FrankenStrings
           repository: cccs/assemblyline-service-frankenstrings
-        - name: Yara
+        - name: YARA
           repository: cccs/assemblyline-service-yara
         - name: Safelist
           repository: cccs/assemblyline-service-safelist
@@ -267,6 +275,7 @@ argument_specs:
       assemblyline_redis_image: *id010
       assemblyline_nginx_image: *id011
       assemblyline_registry_prefix: *id012
+      assemblyline_update_proxy: *id012proxy
       assemblyline_domain: *id013
       assemblyline_bind: *id014
       assemblyline_port: *id015
@@ -278,6 +287,7 @@ argument_specs:
       assemblyline_elastic_heap_mb: *id021
       assemblyline_elastic_mem_limit: *id022
       assemblyline_core_mem_limit: *id023
+      assemblyline_ui_mem_limit: *id023ui
       assemblyline_filestore_mem_limit: *id024
       assemblyline_broker_mem_limit: *id025
       assemblyline_service_min_instances: *id026
@@ -325,6 +335,7 @@ argument_specs:
       assemblyline_redis_image: *id010
       assemblyline_nginx_image: *id011
       assemblyline_registry_prefix: *id012
+      assemblyline_update_proxy: *id012proxy
       assemblyline_domain: *id013
       assemblyline_bind: *id014
       assemblyline_port: *id015
@@ -336,6 +347,7 @@ argument_specs:
       assemblyline_elastic_heap_mb: *id021
       assemblyline_elastic_mem_limit: *id022
       assemblyline_core_mem_limit: *id023
+      assemblyline_ui_mem_limit: *id023ui
       assemblyline_filestore_mem_limit: *id024
       assemblyline_broker_mem_limit: *id025
       assemblyline_service_min_instances: *id026

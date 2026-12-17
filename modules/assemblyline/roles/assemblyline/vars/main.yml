@@ -24,6 +24,8 @@ assemblyline_service_config_volume: assemblyline_service_config
 assemblyline_container_service_config: /mount/service_config
 assemblyline_sysctl_file: /etc/sysctl.d/90-hnx-assemblyline.conf
 assemblyline_data_dirs: [es, filestore, redis, config, service_config, results, export, handoff]
+# the core image's own group (assemblyline)
+assemblyline_core_gid: 1000
 # components of the core image that are named in the compose project
 assemblyline_core_components:
   alerter: python -m assemblyline_core.alerter.run_alerter
@@ -78,6 +80,10 @@ assemblyline_cape_port: "{{ (assemblyline_cape_backend.url | regex_replace('^htt
 # the services the updater installs: the configured set, plus CAPE only with a backend
 assemblyline_install_services: >-
   {{ assemblyline_services + ([{'name': 'CAPE', 'repository': 'cccs/assemblyline-service-cape'}] if assemblyline_cape_backend | length > 0 else []) }}
+# the names that never go through assemblyline_update_proxy: the appliance's containers and each service's update container
+assemblyline_no_proxy: >-
+  {{ ['localhost', '127.0.0.1', 'service_server', 'service-server', 'elasticsearch', 'redis', 'filestore', 'ui', 'socketio']
+     + (['al_'] | product(assemblyline_install_services | map(attribute='name') | map('lower'), ['_updates']) | map('join') | list) }}
 # the export script's configuration (paths and numbers; the credential stays in its 0600 file)
 assemblyline_export_cfg:
   compose: "{{ assemblyline_dir }}/docker-compose.yml"
@@ -111,6 +117,9 @@ assemblyline_service_api_var: SERVICE_API_KEY
 assemblyline_es_port: 9200
 assemblyline_service_api_port: 5003
 assemblyline_service_api_url: "http://service_server:{{ assemblyline_service_api_port }}"
+# the scaler joins the service API to each analysis service's own network under this name (assemblyline_core docker_ctl.py); the compose
+# name above resolves only on the project's network
+assemblyline_service_api_scaled_url: "http://service-server:{{ assemblyline_service_api_port }}"
 # the export script, installed beside the other homelabnext scripts, and the shared last-run writer the
 # two timers report through (role last_run, docs/role-interface.md section 8)
 assemblyline_scripts_dir: /usr/local/libexec/homelabnext

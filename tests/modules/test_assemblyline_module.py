@@ -68,7 +68,7 @@ def test_the_manifest_is_a_feature_on_one_isolated_role_with_bounded_install_egr
     assert [h["role"] for h in hosts] == ["server"]
     assert hosts[0]["exposure"] == "isolated" and hosts[0]["roles"] == ["role:assemblyline"]
     assert hosts[0]["kind"] == "vm"
-    assert hosts[0]["footprint"] == {"cpu": 4, "memory_mb": 12288, "disk_gb": 100}
+    assert hosts[0]["footprint"] == {"cpu": 4, "memory_mb": 16384, "disk_gb": 100}
     egress = m["egress"]
     assert len(egress) == 1 and egress[0]["host"] == "server"
     assert egress[0]["to"] == ["internet"] and egress[0]["optional"] is True
@@ -388,6 +388,54 @@ def test_the_default_project_pins_every_service_and_publishes_only_the_front(tmp
 
 
 @ansible
+def test_what_the_first_run_on_a_guest_found(tmp_path):
+    """2026-12-17: each of these stopped the appliance, or left it healthy and not working."""
+    r = _render(tmp_path, assemblyline_update_proxy="http://192.0.2.10:3128")
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    config = tmp_path / "data" / "config"
+    text = (config / "config.yml").read_text()
+    # the rust components substitute variables in comments too, and stop on an unknown one
+    assert set(re.findall(r"\$\{([A-Z_]+)\}", text)) == {
+        "REGISTRY",
+        "ELASTIC_PASSWORD",
+        "FILESTORE_PASSWORD",
+    }
+    assert "unrestricted" in yaml.safe_load((config / "classification.yml").read_text())
+    services = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]
+    stores = {"elasticsearch", "filestore", "redis", "frontend", "nginx"}
+    for name in COMPONENTS - stores:
+        assert any("classification.yml" in v for v in services[name]["volumes"]), name
+        assert len(services[name]["environment"]["HNX_CONFIG_SHA256"]) == 64, name
+    for name in ("dispatcher", "ingester", "plumber"):
+        assert "python" not in " ".join(services[name]["healthcheck"]["test"]), name
+    for name in ("scaler", "updater"):
+        assert services[name]["user"] == "0:1000", name
+        env = services[name]["environment"]
+        assert env["https_proxy"] == "http://192.0.2.10:3128"
+        skipped = env["no_proxy"].split(",")
+        assert {"al_yara_updates", "service-server", "service_server"} <= set(skipped)
+        assert not [n for n in skipped if not re.fullmatch(r"[a-z0-9._-]+", n)]
+    assert services["scaler"]["environment"]["SERVICE_API_HOST"] == "http://service-server:5003"
+    assert (
+        services["updater"]["environment"]["AL_REGISTRATION_NETWORK"]
+        == VARS["assemblyline_core_network"]
+    )
+
+
+@ansible
+def test_a_changed_configuration_changes_every_reader(tmp_path):
+    seen = []
+    for n in (0, 1):
+        d = tmp_path / str(n)
+        d.mkdir()
+        assert _render(d, assemblyline_service_min_instances=n).returncode == 0
+        services = yaml.safe_load((d / "app" / "docker-compose.yml").read_text())["services"]
+        seen.append(services["ui"]["environment"])
+    assert seen[0]["HNX_CONFIG_SHA256"] != seen[1]["HNX_CONFIG_SHA256"]
+    assert "https_proxy" not in seen[0]
+
+
+@ansible
 def test_cape_is_off_unless_a_backend_is_set_and_no_credential_is_in_a_rendered_file(tmp_path):
     off = tmp_path / "off"
     off.mkdir()
@@ -447,6 +495,9 @@ REFUSALS = {
             "inbox_path": "/srv/inbox",
             "ssh_key_secret_name": "secret:assemblyline/handoff-key",
         }
+    },
+    "a proxy with credentials in it": {
+        "assemblyline_update_proxy": "http://user:pass@proxy.example.org:3128"
     },
     "two credentials the same": {
         "assemblyline_elastic_login_ref": "secret:assemblyline/admin-password"
