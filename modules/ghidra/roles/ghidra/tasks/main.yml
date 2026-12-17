@@ -14,5 +14,8 @@
 - name: Install the scripts and the units
   ansible.builtin.include_tasks: units.yml
 
+- name: Check the JDK and the post-script against the installed release
+  ansible.builtin.include_tasks: launcher.yml
+
 - name: Create the delivery account for the reference hand-over (when one is named)
   ansible.builtin.include_tasks: delivery.yml

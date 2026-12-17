@@ -144,6 +144,15 @@ def test_a_recent_file_waits_for_the_next_run(lab):
     assert (d["inbox"] / sha).exists() and list(d["results"].iterdir()) == []
 
 
+def test_the_run_its_delivery_started_waits_for_the_file_to_settle(lab):
+    tmp, d = lab
+    sha = deliver(d["inbox"])
+    a = args(tmp, d)
+    a[a.index("--settle-s") + 1] = "1"
+    assert drv.main(a) == 0
+    assert summary(d["results"], sha)["outcome"] == "ok" and list(d["inbox"].iterdir()) == []
+
+
 def test_a_hung_analysis_is_killed_and_recorded_as_a_timeout(lab):
     tmp, d = lab
     (tmp / "ghidra" / "support" / "mode").write_text("hang")

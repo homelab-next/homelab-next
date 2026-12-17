@@ -22,7 +22,7 @@ writes only on the guest:
 * ``results``  one JSON summary per completed submission, ``<sid>.json``: sid, sha256, max score,
   verdict, services run, start and end in UTC. A summary that already exists is never rewritten.
 * ``handoff``  pushes the files a submission's score and file type select to the static-analysis
-  guest's inbox: ``<sha256>`` and then ``<sha256>.json`` (sid, sha256, submitted_utc, source), by
+  guest's inbox: ``<sha256>.json`` (sid, sha256, submitted_utc, source) and then ``<sha256>``, by
   rsync over ssh with the dedicated key. A file already sent is recorded and not sent again.
 * ``restore``  checks a snapshot against its listing and writes the summaries not already present.
 * ``copy-out`` copies the results directory into a fresh ``<export>/<stamp>/`` with a
@@ -194,7 +194,7 @@ def rsync(cfg: dict, src: Path, dest_name: str) -> None:
         f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={cfg['known_hosts']}"
     )
     target = f"{cfg['user']}@{cfg['host']}:{cfg['inbox'].rstrip('/')}/{dest_name}"
-    subprocess.run(["rsync", "--quiet", "--chmod=F600", "-e", ssh, str(src), target], check=True)
+    subprocess.run(["rsync", "--quiet", "--chmod=F640", "-e", ssh, str(src), target], check=True)
 
 
 def cmd_handoff(cfg: dict) -> int:
@@ -233,9 +233,10 @@ def cmd_handoff(cfg: dict) -> int:
                 )
                 + "\n"
             )
-            # the file first, the sidecar second: the sidecar's arrival says the file is complete
-            rsync(cfg, body, sha)
+            # the sidecar first: the file's arrival starts its analysis, which reads the sidecar
+            # (rsync writes under a temporary name and renames, so a file there is complete)
             rsync(cfg, sidecar, f"{sha}.json")
+            rsync(cfg, body, sha)
             body.unlink()
             sidecar.unlink()
             sent.append(sha)

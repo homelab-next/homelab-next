@@ -9,7 +9,7 @@ ghidra_url_pattern: '^https://[a-z0-9.-]+(/[A-Za-z0-9_.-]+)+\Z'
 ghidra_jdk_pattern: '^openjdk-[0-9]+-jdk-headless\Z'
 ghidra_size_pattern: '^[1-9][0-9]{0,3}[MG]\Z'
 ghidra_calendar_pattern: '^[A-Za-z0-9*:/,. -]{1,64}\Z'
-ghidra_pubkey_pattern: '^ssh-ed25519 [A-Za-z0-9+/]{43}=? ?[A-Za-z0-9@._-]{0,64}\Z'
+ghidra_pubkey_pattern: '^ssh-ed25519 [A-Za-z0-9+/]{68} ?[A-Za-z0-9@._-]{0,64}\Z'
 ghidra_zip_name: "ghidra_{{ ghidra_version }}_PUBLIC_{{ ghidra_release_date }}.zip"
 ghidra_zip_url: "{{ ghidra_release_repository }}/Ghidra_{{ ghidra_version }}_build/{{ ghidra_zip_name }}"
 # the directory the zip unpacks to, under versions/

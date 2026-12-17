@@ -5,10 +5,18 @@
 # inbox and nothing else. It cannot read the results. The sender writes `<sha256>.json` (the
 # sidecar) first and then `<sha256>`, each as `.name.part` renamed when complete (rsync's own
 # temporary-file behaviour does this).
+- name: The group sshd admits (AllowGroups)
+  ansible.builtin.group:
+    name: "{{ ghidra_delivery_ssh_group }}"
+    system: true
+  when: ghidra_delivery_user != ''
+
 - name: Create the delivery account (home under the data root, a shell only for the forced command)
   ansible.builtin.user:
     name: "{{ ghidra_delivery_user }}"
     group: "{{ ghidra_group }}"
+    groups: ["{{ ghidra_delivery_ssh_group }}"]
+    append: true
     system: true
     create_home: false
     home: "{{ ghidra_delivery_home }}"

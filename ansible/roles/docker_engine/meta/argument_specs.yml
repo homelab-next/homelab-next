@@ -36,6 +36,11 @@ argument_specs:
         type: int
         description: How many log files of max-size each container keeps (1 to 100).
         default: 3
+      docker_engine_address_pools:
+        type: list
+        elements: dict
+        description: "The engine's default-address-pools, a list of {base: an IPv4 network, size: the prefix length of each network made from it}; empty leaves the engine's own pools."
+        default: []
       docker_engine_config_file:
         type: path
         description: The daemon configuration file.

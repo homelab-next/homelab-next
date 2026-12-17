@@ -7,7 +7,7 @@ network, no sample file (the "file" is a few bytes of text).
 
 * results: one JSON per sid with sid, sha256, max score, verdict, services run and UTC start and
   end; a summary that exists is not rewritten; a sid that is not alphanumeric is skipped.
-* handoff: the file then its sidecar, named by sha256, sidecar {sid, sha256, submitted_utc,
+* handoff: the sidecar then its file, named by sha256, sidecar {sid, sha256, submitted_utc,
   source}, over ssh with the pinned host key and the dedicated key; sent once; a file whose bytes do
   not hash to its name is not sent.
 * copy-out and restore: a listing of key, size and sha256; a restore checks it and never overwrites.
@@ -158,22 +158,23 @@ def _handoff_row(body=BODY, sha=SHA):
             "b64": base64.b64encode(body).decode()}  # fmt: skip
 
 
-def test_handoff_sends_the_file_then_its_sidecar_once_over_ssh_with_the_pinned_key(box):
+def test_handoff_sends_the_sidecar_then_its_file_once_over_ssh_with_the_pinned_key(box):
     tmp, cfg, run = box
     r = run("handoff", [_handoff_row()])
     assert r.returncode == 0, r.stderr
     log = (tmp / "rsync.log").read_text().splitlines()
     calls = [json.loads(ln.replace("'", '"')) for ln in log if ln.startswith("[")]
     assert [c[-1] for c in calls] == [
-        f"inbox@ghidra.example.org:/srv/ghidra/inbox/{SHA}",
         f"inbox@ghidra.example.org:/srv/ghidra/inbox/{SHA}.json",
-    ]  # the file first, the sidecar second
+        f"inbox@ghidra.example.org:/srv/ghidra/inbox/{SHA}",
+    ]  # the sidecar first (module ghidra's inbox contract), and its group can read both
+    assert all("--chmod=F640" in c for c in calls)
     ssh = calls[0][calls[0].index("-e") + 1]
     assert f"-i {cfg['key_file']}" in ssh and "StrictHostKeyChecking=yes" in ssh
     assert f"UserKnownHostsFile={cfg['known_hosts']}" in ssh and "BatchMode=yes" in ssh
     bodies = [ln for ln in log if ln.startswith("BODY ")]
-    assert bodies[0] == "BODY " + BODY.decode()
-    assert json.loads(bodies[1][5:]) == {
+    assert bodies[1] == "BODY " + BODY.decode()
+    assert json.loads(bodies[0][5:]) == {
         "sid": "1abcDEF", "sha256": SHA, "source": "assemblyline",
         "submitted_utc": "2026-12-12T10:00:00.000000Z",
     }  # fmt: skip
