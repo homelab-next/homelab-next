@@ -2,6 +2,17 @@
 - name: Install the results script and create the results directory
   ansible.builtin.include_tasks: results.yml
 
+# upstream's installer leaves a fresh web database empty (its migration runs only when it converts an older install)
+- name: Create or update the web database's tables
+  ansible.builtin.command:
+    argv: [/usr/local/bin/uv, run, --no-sync, python, manage.py, migrate, --noinput]
+    chdir: "{{ cape_root }}/web"
+  become: true
+  become_user: "{{ cape_user }}"
+  register: cape_web_migrate
+  changed_when: "'Applying ' in cape_web_migrate.stdout"
+  when: not ansible_check_mode
+
 - name: Set the web administrator at every converge (the password comes from the secret store)
   ansible.builtin.command:
     argv: [/usr/local/bin/uv, run, --no-sync, python, manage.py, shell]

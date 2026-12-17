@@ -20,7 +20,7 @@
 - name: Start (or restart on a changed configuration) the sandbox's services
   ansible.builtin.systemd:
     name: "{{ item }}"
-    state: "{{ 'restarted' if (cape_dropins is changed or cape_web_env is changed) else 'started' }}"
+    state: "{{ 'restarted' if (cape_dropins is changed or cape_web_env is changed or cape_community_new | default({}) is changed) else 'started' }}"
   loop: "{{ cape_services }}"
   when: cape_start | bool and not ansible_check_mode
 

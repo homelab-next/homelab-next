@@ -5,7 +5,8 @@
 # nothing: the stamp records the commit installed. A different commit is the upgrade path.
 - name: Install what the checkout needs
   ansible.builtin.apt:
-    name: [git, curl, ca-certificates, python3, lsb-release, sudo, nftables]
+    # acl: the tasks that run as the sandbox's own user hand their files over with setfacl
+    name: [acl, git, curl, ca-certificates, python3, lsb-release, sudo, nftables]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -20,17 +21,29 @@
   ansible.builtin.set_fact:
     cape_stamp: "{{ (cape_stamp_raw.content | b64decode | from_json) if cape_stamp_raw.content is defined else {} }}"
 
+# upstream's installer gives the tree to the sandbox's user, and git refuses another user's tree, root included
+- name: Read whose tree it is
+  ansible.builtin.stat:
+    path: "{{ cape_root }}"
+  register: cape_tree
+
 - name: Check out the pinned commit (the whole history is fetched, a commit being no branch tip)
   ansible.builtin.git:
     repo: "{{ cape_source_repository }}"
     dest: "{{ cape_root }}"
     version: "{{ cape_source_ref }}"
     force: true
+  become: true
+  become_user: "{{ cape_tree.stat.pw_name | default('root') }}"
   register: cape_clone
+  # an installed tree is at its commit already (checked below); asking again would need the network on a sealed guest
+  when: cape_stamp.commit | default('') != cape_source_ref
 
 - name: Read the commit that was checked out
   ansible.builtin.command:
     argv: [git, -C, "{{ cape_root }}", rev-parse, HEAD]
+  become: true
+  become_user: "{{ cape_tree.stat.pw_name | default('root') }}"
   register: cape_head
   changed_when: false
   check_mode: false
@@ -43,6 +56,16 @@
 - name: Run the upstream installers (first install only)
   when: cape_stamp.commit is not defined and not ansible_check_mode
   block:
+    - name: Put the source archives the installer builds from in place, at their recorded checksums
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "/tmp/{{ item.url | basename }}"
+        checksum: "sha256:{{ item.sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ cape_source_archives }}"
+
     - name: Run upstream's KVM and libvirt installer
       ansible.builtin.command:
         argv: [bash, "{{ cape_root }}/installer/kvm-qemu.sh", "{{ item }}"]

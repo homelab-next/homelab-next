@@ -161,7 +161,9 @@ def test_the_rendered_guest_uses_the_sites_image_in_place_on_the_analysis_networ
     assert xml.count("<interface") == 1 and "<source network='n'/>" in xml
     assert "listen='localhost'" in xml  # the console is on the loopback of the guest only
     text = "\n".join(p.read_text() for p in ROLE.rglob("*.yml"))
-    assert not re.search(r"(get_url|\bcurl\b.*\.(qcow2|iso|vhd))", text)  # never downloads an OS
+    # never downloads an OS: its one download is the installer's source archives, at their checksums
+    assert not re.search(r"https?://\S*\.(qcow2|iso|vhd|img)\b|\bcurl\b.*\.(qcow2|iso|vhd)", text)
+    assert text.count("ansible.builtin.get_url:") == 1 == text.count('checksum: "sha256:')
 
 
 # ----------------------------------------------------------------------------- nested virtualization
@@ -383,3 +385,32 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_what_the_installer_builds_is_checked_before_it_runs():
+    install = _text("tasks/install.yml")
+    assert install.index("cape_source_archives") < install.index('installer/kvm-qemu.sh"')
+    assert 'checksum: "sha256:{{ item.sha256 }}"' in install
+    for a in DEFAULTS["cape_source_archives"]:
+        assert re.fullmatch("[0-9a-f]{64}", a["sha256"]) and a["url"].startswith("https://")
+        # the installer uses an archive that is already in /tmp only under its own name for it
+        assert re.fullmatch(r"(qemu|libvirt)-\d+\.\d+\.\d+\.tar\.xz", a["url"].rsplit("/", 1)[1])
+    assert (
+        SPEC["main"]["options"]["cape_source_archives"]["default"]
+        == DEFAULTS["cape_source_archives"]
+    )
+
+
+def test_the_signature_set_is_one_commit_and_an_empty_one_is_refused():
+    assert re.fullmatch("[0-9a-f]{40}", DEFAULTS["cape_community_ref"])
+    assert DEFAULTS["cape_update_proxy"] == ""
+    tasks = yaml.safe_load(_text("tasks/community.yml"))
+    block = tasks[1]["block"]
+    names = [t["name"] for t in block]
+    assert names.index("Refuse an empty signature set") < names.index(
+        "Record the signature set that is installed"
+    )
+    argv = block[0]["ansible.builtin.command"]["argv"]
+    assert "cape_community_ref" in argv and "--proxy" in argv
+    main = _text("tasks/main.yml")
+    assert main.index("install.yml") < main.index("community.yml") < main.index("services.yml")

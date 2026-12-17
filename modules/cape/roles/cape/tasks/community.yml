@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# The sandbox's public signature set and capa's rules. Upstream's installer fetches them too, but it ignores the proxy settings,
+# takes whatever the default branch holds and reports success when nothing arrived; here they come at one commit, through the
+# proxy when there is one, and an empty result is a failure. Once per commit: a converge on a sealed guest changes nothing.
+- name: Read which signature set is installed
+  ansible.builtin.slurp:
+    src: "{{ cape_community_stamp }}"
+  register: cape_community_raw
+  failed_when: false
+
+- name: Install the signature set
+  when: >-
+    not ansible_check_mode and
+    ((cape_community_raw.content | b64decode | from_json).commit if cape_community_raw.content is defined else '') != cape_community_ref
+  block:
+    - name: Fetch the signature set and capa's rules
+      ansible.builtin.command:
+        argv: >-
+          {{ ['/usr/local/bin/uv', '--directory', cape_root, 'run', '--no-sync', 'python', 'utils/community.py', '-waf', '-cr',
+              '--url', 'https://github.com/kevoreilly/community/archive/' ~ cape_community_ref ~ '.tar.gz']
+             + (['--proxy', cape_update_proxy] if cape_update_proxy != '' else []) }}
+      become: true
+      become_user: "{{ cape_user }}"
+      environment:
+        UV_PYTHON_INSTALL_DIR: /usr/local/share/uv/python
+      register: cape_community_run
+      changed_when: true
+
+    - name: Count what arrived
+      ansible.builtin.find:
+        paths: "{{ item }}"
+        recurse: true
+        file_type: file
+      loop:
+        - "{{ cape_root }}/modules/signatures"
+        - "{{ cape_root }}/data/capa-rules"
+      loop_control:
+        label: "{{ item }}"
+      register: cape_community_found
+
+    - name: Refuse an empty signature set
+      ansible.builtin.assert:
+        that: cape_community_found.results | map(attribute='matched') | min >= 100
+        fail_msg: >-
+          cape: the signature set did not arrive ({{ cape_community_found.results | map(attribute='matched') | list }} files).
+          Open the egress (or set cape_update_proxy) and run this again.
+          {{ cape_community_run.stdout_lines | default([]) | select('search', 'ERROR|error|permission') | list | first | default('') }}
+
+    - name: Record the signature set that is installed
+      ansible.builtin.copy:
+        dest: "{{ cape_community_stamp }}"
+        content: "{{ {'commit': cape_community_ref} | to_nice_json }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+      register: cape_community_new

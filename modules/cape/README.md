@@ -87,6 +87,10 @@ on a guest that has it). It changes nothing. Two role settings (`cape_kvm_device
   letters and digits; the second goes into an installer's script, so nothing needing quotes) and
   `cape/api-token` (40 lowercase hex characters: the REST API client's token).
 - The install-time egress grant (below).
+- **Firewall rows, when the guest's own filter or the hypervisor's drops what is not listed.** The analysis machine
+  is inside this guest, yet its traffic passes the guest's own filter: out to `cape_analysis_guest_ip` on
+  `cape_analysis_agent_port` (the agent), in from it on 2042 (the results). Without them the converge waits for
+  an agent that is running and cannot be reached. A client such as AssemblyLine needs `cape_web_port` in.
 
 ## Settings
 
@@ -98,7 +102,8 @@ The ones a site sets: `cape_logical_id`, `cape_analysis_gateway`, `cape_analysis
 `cape_analysis_vcpus`, `cape_analysis_memory_mb`, `cape_analysis_arch`, `cape_kvm_commands`
 (default `[all, libvirt]`, upstream's `kvm-qemu.sh` commands; note that its `all` also changes GRUB,
 sysrq and TCP settings of the guest, and a site that dislikes that narrows the list),
-`cape_analysis_create_snapshot` (default true), `cape_admin_login_ref` and `cape_db_login_ref`.
+`cape_source_archives` (what `kvm-qemu.sh` builds from, with checksums), `cape_community_ref` (the signature set's commit),
+`cape_update_proxy`, `cape_analysis_create_snapshot` (default true), `cape_admin_login_ref` and `cape_db_login_ref`.
 
 **The analysis network's egress policy** is `cape_analysis_egress`:
 
@@ -158,10 +163,16 @@ writes the files and does not push them anywhere.
   distribution packages, and everything upstream's installers fetch (QEMU and libvirt sources, the
   Python packages, MongoDB, Suricata and more: read the pinned tree's `installer/` before the first
   run). The manifest declares this optional and install-time only.
+- **What is checked on the way in.** The QEMU and libvirt archives are fetched by the role first and refused at
+  another checksum than `cape_source_archives` records: upstream's own signature check runs without the developers'
+  keys and stops nothing. The public signature set comes at one commit (`cape_community_ref`), and a set that did
+  not arrive is a failure; upstream's installer reports success either way. The Python packages are locked upstream.
+- **Through a proxy** (module `update-relay`): apt, git, curl and uv take the run's `http_proxy`/`https_proxy`, which
+  `sudo` must be told to keep (`Defaults env_keep`), since the installers call it. The signature set's script reads
+  neither: set `cape_update_proxy`. `libvirt.org` redirects to `download.libvirt.org`.
 - **Runtime:** none. The analysis network has no route out by default, and the sandbox is not
-  configured to fetch anything. Upstream can update its signature and community content
-  (`utils/community.py`) and Suricata rules from the internet: that is **off here and a site choice**,
-  made by opening egress for a window, running the update by hand and closing it again.
+  configured to fetch anything. A newer signature set is a new `cape_community_ref`, converged while the site
+  holds a window open; Suricata's rules are updated by hand in the same way.
 
 ## Lifecycle
 
@@ -183,12 +194,8 @@ writes the files and does not push them anywhere.
 
 Said plainly, because this is a first draft of a large tool:
 
-- **No live converge yet.** The installers' own steps (hours of source builds), the exact behaviour of
-  `cape2.sh base` with a pre-existing checkout and of `kvm-qemu.sh all` on the target distribution, and
-  the first snapshot have not run. Expect a first run to need fixes, recorded as lessons.
-- **The sandbox's configuration drop-ins** (`conf/<name>.conf.d/*.conf`) follow what the pinned tree's
-  config loader reads; the keys written are the few the module needs. They are unverified against a
-  running sandbox.
+- **One live converge so far** (2026-12, Ubuntu 24.04, 16 vCPU: about half an hour), with a
+  Windows 11 image under legacy BIOS (the analysis guest has no UEFI).
 - **Upgrade covers the dependency sync and Django's migrations only.** Upstream's alembic migrations
   of the task database (`utils/db_migration`) are not run; read the commit range first.
 - **One analysis guest, one platform** (Windows). More guests, a Linux guest, a golden-image build and a
