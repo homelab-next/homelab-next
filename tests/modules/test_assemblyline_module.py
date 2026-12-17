@@ -697,7 +697,29 @@ def test_the_backend_names_the_machines_the_service_may_pick(monkeypatch, capsys
     mod = types.ModuleType("assemblyline.common")
     mod.forge = ns(get_datastore=lambda: store)
     monkeypatch.setitem(sys.modules, "assemblyline", types.ModuleType("assemblyline"))
+    mod.forge.get_config = lambda: ns(core=ns(redis=ns(nonpersistent=ns(host="redis", port=6379))))
     monkeypatch.setitem(sys.modules, "assemblyline.common", mod)
+    sent = []
+
+    class Sender:
+        def __init__(self, channel, host, port):
+            assert (channel, host, port) == ("changes.services", "redis", 6379)
+
+        def send(self, name, data):
+            sent.append((name, data["operation"], data["name"]))
+
+    for name, attrs in {
+        "assemblyline.odm": {},
+        "assemblyline.odm.messages": {},
+        "assemblyline.odm.messages.changes": {"Operation": ns(Modified="modified")},
+        "assemblyline.remote": {},
+        "assemblyline.remote.datatypes": {},
+        "assemblyline.remote.datatypes.events": {"EventSender": Sender},
+    }.items():
+        m = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(m, k, v)
+        monkeypatch.setitem(sys.modules, name, m)
     monkeypatch.setenv("HNX_MODE", "cape")
     monkeypatch.setenv("HNX_CAPE_TOKEN", "capetokenexample05")
     monkeypatch.setenv(
@@ -710,3 +732,4 @@ def test_the_backend_names_the_machines_the_service_may_pick(monkeypatch, capsys
     if allowed:
         assert config["auto_architecture"]["win"]["x64"] == allowed
     assert config["remote_host_details"]["hosts"][0]["port"] == 8000
+    assert sent == [("CAPE", "modified", "CAPE")]  # the running service is told, so it restarts

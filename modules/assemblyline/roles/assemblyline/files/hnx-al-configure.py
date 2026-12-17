@@ -107,6 +107,14 @@ elif mode == "cape":
         delta["config"] = config
         delta["enabled"] = want
         ds.service_delta.save("CAPE", ds.service_delta.model_class(delta))
+        # what the UI sends after a change: the scaler restarts the service, which reads its settings only at start
+        from assemblyline.odm.messages.changes import Operation
+        from assemblyline.remote.datatypes.events import EventSender
+
+        redis = forge.get_config().core.redis.nonpersistent
+        EventSender("changes.services", host=redis.host, port=redis.port).send(
+            "CAPE", {"operation": Operation.Modified, "name": "CAPE"}
+        )
         print("HNX-CAPE %s" % ("enabled" if want else "disabled"))
 
 elif mode == "report":
