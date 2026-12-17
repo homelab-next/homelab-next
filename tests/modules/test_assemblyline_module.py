@@ -600,3 +600,136 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    ("installed", "line", "queued"),
+    [
+        (["Extract"], "HNX-WANTED queued CAPE", ["CAPE"]),
+        (["CAPE", "Extract"], "HNX-WANTED nothing to queue", []),
+        ([], "HNX-WANTED nothing to queue", []),  # an empty appliance: the updater's own start
+    ],
+)
+def test_a_service_added_later_is_queued_for_the_updater(
+    monkeypatch, capsys, installed, line, queued
+):
+    import runpy
+    import sys
+    import types
+
+    seen = []
+
+    def module(name, **attrs):
+        m = types.ModuleType(name)
+        for key, value in attrs.items():
+            setattr(m, key, value)
+        monkeypatch.setitem(sys.modules, name, m)
+
+    ns = types.SimpleNamespace
+    wanted = [ns(name=n, image=f"registry.example.org/{n.lower()}") for n in ("Extract", "CAPE")]
+    persistent = ns(host="redis", port=6379)
+    config = ns(core=ns(updater=ns(auto_install=wanted), redis=ns(persistent=persistent)))
+    store = ns(service_delta=ns(keys=lambda: iter(installed)))
+    forge = ns(get_config=lambda: config, get_datastore=lambda: store)
+
+    class Queue:
+        def __init__(self, name, client):
+            assert name == "container-install" and client == ("redis", 6379, False)
+
+        def add(self, name, value):
+            seen.append(name)
+            assert value == {"image": f"registry.example.org/{name.lower()}"}
+
+    module("assemblyline")
+    module("assemblyline.common", forge=forge)
+    module("assemblyline.remote")
+    module("assemblyline.remote.datatypes", get_client=lambda *a: a)
+    module("assemblyline.remote.datatypes.hash", Hash=Queue)
+    monkeypatch.setenv("HNX_MODE", "wanted")
+    runpy.run_path(str(ROLE / "files" / "hnx-al-configure.py"))
+    assert capsys.readouterr().out.strip() == line
+    assert seen == queued
+
+
+@ansible
+def test_the_cape_backend_is_reached_directly_not_through_the_update_proxy(tmp_path):
+    """2026-12-17: the CAPE service took the update proxy, which answers only in a window: every analysis failed."""
+    r = _render(
+        tmp_path,
+        assemblyline_update_proxy=f"http://{GUEST}:{3128}",
+        assemblyline_cape_backend={"url": "http://" + "cape.example.org" + ":8000", "api_token_secret_name": "secret:cape/api-token"},
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    services = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]
+    for name in ("scaler", "updater"):
+        assert {"cape.example.org"} <= set(services[name]["environment"]["no_proxy"].split(",")), (
+            name
+        )
+
+
+@pytest.mark.parametrize(("images", "allowed"), [(["cape-win1"], ["cape-win1"]), ([], None)])
+def test_the_backend_names_the_machines_the_service_may_pick(monkeypatch, capsys, images, allowed):
+    """2026-12-17: with an empty allowed list every file came back "Requested Image Does Not Exist"."""
+    import runpy
+    import sys
+    import types
+
+    saved = {}
+
+    class Delta(dict):
+        pass
+
+    def save(name, obj):
+        saved[name] = obj
+
+    ns = types.SimpleNamespace
+    store = ns(
+        service_delta=ns(
+            get_if_exists=lambda name, as_obj=False: {
+                "name": "CAPE",
+                "enabled": False,
+                "config": {},
+            },
+            save=save,
+            model_class=Delta,
+        )
+    )
+    mod = types.ModuleType("assemblyline.common")
+    mod.forge = ns(get_datastore=lambda: store)
+    monkeypatch.setitem(sys.modules, "assemblyline", types.ModuleType("assemblyline"))
+    mod.forge.get_config = lambda: ns(core=ns(redis=ns(nonpersistent=ns(host="redis", port=6379))))
+    monkeypatch.setitem(sys.modules, "assemblyline.common", mod)
+    sent = []
+
+    class Sender:
+        def __init__(self, channel, host, port):
+            assert (channel, host, port) == ("changes.services", "redis", 6379)
+
+        def send(self, name, data):
+            sent.append((name, data["operation"], data["name"]))
+
+    for name, attrs in {
+        "assemblyline.odm": {},
+        "assemblyline.odm.messages": {},
+        "assemblyline.odm.messages.changes": {"Operation": ns(Modified="modified")},
+        "assemblyline.remote": {},
+        "assemblyline.remote.datatypes": {},
+        "assemblyline.remote.datatypes.events": {"EventSender": Sender},
+    }.items():
+        m = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(m, k, v)
+        monkeypatch.setitem(sys.modules, name, m)
+    monkeypatch.setenv("HNX_MODE", "cape")
+    monkeypatch.setenv("HNX_CAPE_TOKEN", "capetokenexample05")
+    monkeypatch.setenv(
+        "HNX_CAPE_BACKEND", json.dumps({"host": "cape.example.org", "port": 8000, "images": images})
+    )
+    runpy.run_path(str(ROLE / "files" / "hnx-al-configure.py"))
+    assert capsys.readouterr().out.strip() == "HNX-CAPE enabled"
+    config = saved["CAPE"]["config"]
+    assert config.get("allowed_images") == allowed
+    if allowed:
+        assert config["auto_architecture"]["win"]["x64"] == allowed
+    assert config["remote_host_details"]["hosts"][0]["port"] == 8000
+    assert sent == [("CAPE", "modified", "CAPE")]  # the running service is told, so it restarts

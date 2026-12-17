@@ -4,3 +4,18 @@
 url = http://{{ cape_bind }}:{{ cape_web_port }}
 token_auth_enabled = yes
 default_user_ratelimit = {{ cape_api_ratelimit }}
+
+# What AssemblyLine's CAPE service calls besides submit/view/report (upstream ships these off): the
+# machine list it picks a machine from, the host status, and delete, which it runs after fetching a
+# report so finished analyses do not fill the disk. All behind the token.
+[machinelist]
+enabled = yes
+auth_only = yes
+
+[cuckoostatus]
+enabled = yes
+auth_only = yes
+
+[taskdelete]
+enabled = yes
+auth_only = yes
