@@ -3,13 +3,22 @@
 # first install only, after the tree is checked out at the pinned commit (cape2.sh clones the default
 # branch itself when the directory is absent; it is absent no longer). A re-converge changes
 # nothing: the stamp records the commit installed. A different commit is the upgrade path.
+# The package list is refreshed only when something is missing: on a sealed guest a refresh fails,
+# and a rerun needs none (as in modules/ghidra).
+- name: Read the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
 - name: Install what the checkout needs
   ansible.builtin.apt:
-    # acl: the tasks that run as the sandbox's own user hand their files over with setfacl
-    name: [acl, git, curl, ca-certificates, python3, lsb-release, sudo, nftables]
+    name: "{{ cape_base_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600
+  vars:
+    # acl: the tasks that run as the sandbox's own user hand their files over with setfacl
+    cape_base_packages: [acl, git, curl, ca-certificates, python3, lsb-release, sudo, nftables]
+  when: cape_base_packages | difference(ansible_facts.packages.keys() | list) | length > 0
 
 - name: Read the install stamp
   ansible.builtin.slurp:

@@ -662,4 +662,6 @@ def test_the_cape_backend_is_reached_directly_not_through_the_update_proxy(tmp_p
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
     services = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]
     for name in ("scaler", "updater"):
-        assert "cape.example.org" in services[name]["environment"]["no_proxy"].split(","), name
+        assert {"cape.example.org"} <= set(services[name]["environment"]["no_proxy"].split(",")), (
+            name
+        )

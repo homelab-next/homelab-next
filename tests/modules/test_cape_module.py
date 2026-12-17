@@ -247,6 +247,15 @@ def test_the_api_client_token_comes_from_the_secret_store_and_is_never_printed()
     assert DEFAULTS["cape_api_client_login_ref"] == "secret:cape/api-token"
     assert MANIFEST["config"]["cape_api_client_login_ref"]["type"] == "secret"
     assert "token_auth_enabled = yes" in _text("templates/api.conf.j2")
+    # what AssemblyLine's CAPE service calls (upstream ships them off): on, behind the token
+    import configparser
+
+    api = configparser.ConfigParser()
+    api.read_string(
+        _text("templates/api.conf.j2").split("\n", 2)[2].replace("{{", "").replace("}}", "")
+    )
+    for section in ("machinelist", "cuckoostatus", "taskdelete"):
+        assert api[section]["enabled"] == "yes" and api[section]["auth_only"] == "yes", section
     web = _text("tasks/web.yml")
     block = web[web.index("REST API client's token") : web.index("API access filter")]
     assert "hnx_secret" in block and "no_log: true" in block
