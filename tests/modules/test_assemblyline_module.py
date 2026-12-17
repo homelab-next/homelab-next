@@ -649,3 +649,17 @@ def test_a_service_added_later_is_queued_for_the_updater(
     runpy.run_path(str(ROLE / "files" / "hnx-al-configure.py"))
     assert capsys.readouterr().out.strip() == line
     assert seen == queued
+
+
+@ansible
+def test_the_cape_backend_is_reached_directly_not_through_the_update_proxy(tmp_path):
+    """2026-12-17: the CAPE service took the update proxy, which answers only in a window: every analysis failed."""
+    r = _render(
+        tmp_path,
+        assemblyline_update_proxy=f"http://{GUEST}:{3128}",
+        assemblyline_cape_backend={"url": "http://cape.example.org:8000", "api_token_secret_name": "secret:cape/api-token"},
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    services = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]
+    for name in ("scaler", "updater"):
+        assert "cape.example.org" in services[name]["environment"]["no_proxy"].split(","), name
