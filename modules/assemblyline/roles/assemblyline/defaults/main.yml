@@ -19,6 +19,9 @@ assemblyline_redis_image: "docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed27
 assemblyline_nginx_image: "docker.io/cccs/nginx-ssl-frontend:pinned-20261212@sha256:59ca2acd02619dcdbd7bc9559c728b06be91d1a83cb5bc426eed1bfd3fb47a51"
 # the REGISTRY value upstream's service images are templated with (an offline mirror prefix): empty, or ending in "/"; the core images' own mirror is set in the image pins
 assemblyline_registry_prefix: ""
+# a forward proxy for the updater and the analysis services' own update containers (signature rules, version names), e.g. the update
+# relay's http://address:port. Empty: none. It opens nothing: the site's network rules decide when the proxy answers (an update window).
+assemblyline_update_proxy: ""
 # the name the TLS front's certificate and the UI carry (the inventory's name for the guest; a site sets its own)
 assemblyline_domain: "{{ inventory_hostname }}"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces
@@ -39,7 +42,9 @@ assemblyline_es_uid: 1000
 assemblyline_redis_uid: 999
 assemblyline_elastic_heap_mb: 2048
 assemblyline_elastic_mem_limit: 4g
-assemblyline_core_mem_limit: 1g
+assemblyline_core_mem_limit: 2g
+# the UI and API run one worker per core and more; at 1g the kernel killed them in turn and the front answered 502
+assemblyline_ui_mem_limit: 4g
 assemblyline_filestore_mem_limit: 1g
 assemblyline_broker_mem_limit: 1g
 # a CA bundle (or the self-signed certificate itself) the health check trusts for the front
@@ -62,8 +67,8 @@ assemblyline_services:
   - {name: ELF, repository: cccs/assemblyline-service-elf}
   - {name: Oletools, repository: cccs/assemblyline-service-oletools}
   - {name: PDFId, repository: cccs/assemblyline-service-pdfid}
-  - {name: Frankenstrings, repository: cccs/assemblyline-service-frankenstrings}
-  - {name: Yara, repository: cccs/assemblyline-service-yara}
+  - {name: FrankenStrings, repository: cccs/assemblyline-service-frankenstrings}
+  - {name: YARA, repository: cccs/assemblyline-service-yara}
   - {name: Safelist, repository: cccs/assemblyline-service-safelist}
   - {name: Badlist, repository: cccs/assemblyline-service-badlist}
 # The dynamic-analysis backend (module `cape`). Empty: the CAPE service is not installed and any
@@ -84,6 +89,10 @@ assemblyline_ghidra_handoff_file_types:
   - executable/windows/dll64
   - executable/linux/elf32
   - executable/linux/elf64
+  - executable/linux/pie32
+  - executable/linux/pie64
+  - executable/linux/so32
+  - executable/linux/so64
 assemblyline_ghidra_handoff_min_score: 500
 assemblyline_ghidra_handoff_max_file_mb: 64
 # the results export: one JSON per completed submission in results/, written by a timer

@@ -83,8 +83,8 @@ elif mode == "cape":
         print("HNX-CAPE %s" % ("enabled" if want else "disabled"))
 
 elif mode == "report":
+    # the merged view: a service's delta holds only what was changed, so often neither its name nor its state
     rows = {
-        d["name"]: bool(d.get("enabled"))
-        for d in ds.service_delta.stream_search("*", fl="*", as_obj=False)
+        d["name"]: bool(d.get("enabled")) for d in ds.list_all_services(as_obj=False, full=False)
     }
     print("HNX-SERVICES " + json.dumps(rows, sort_keys=True))

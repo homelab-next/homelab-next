@@ -39,14 +39,6 @@
     compose_app_allow_root: true
   no_log: true
 
-# The components read their configuration and credentials once, at start: a changed file or env file
-# reaches them by a restart (compose's up -d does not see a changed mount).
-- name: Restart the components that read a changed configuration
-  ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ assemblyline_dir }}/docker-compose.yml", restart]
-  changed_when: true
-  when: assemblyline_start | bool and (assemblyline_config is changed or assemblyline_es_config is changed)
-
 - name: Wait for the front to answer (a refusal of an anonymous call is an answer)
   ansible.builtin.uri:
     url: "https://{{ assemblyline_bind }}:{{ assemblyline_port | int }}/api/v4/auth/login/"

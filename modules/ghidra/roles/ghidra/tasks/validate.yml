@@ -10,7 +10,7 @@
       - ghidra_release_repository is match(ghidra_url_pattern)
       - ghidra_jdk_package is match(ghidra_jdk_pattern)
       - ghidra_jdk_package is search('-' ~ ghidra_jdk_major | string ~ '-')
-      - ghidra_jdk_major | int >= 21
+      - ghidra_jdk_major | int >= 25
       - "[ghidra_install_root, ghidra_data_root] | reject('match', ghidra_path_pattern) | list | length == 0"
       - ghidra_install_root != ghidra_data_root
       - ghidra_user is match(ghidra_account_pattern)
@@ -33,13 +33,14 @@
       - ghidra_last_run_dir is match(ghidra_path_pattern)
       - ghidra_last_run_group is match(ghidra_account_pattern)
       - ghidra_delivery_user == '' or (ghidra_delivery_user is match(ghidra_account_pattern) and ghidra_delivery_user not in [ghidra_user, ghidra_owner])
+      - ghidra_delivery_ssh_group is match(ghidra_account_pattern)
       - ghidra_delivery_public_keys is sequence and ghidra_delivery_public_keys is not string
       - ghidra_delivery_public_keys | reject('string') | list | length == 0
       - ghidra_delivery_public_keys | reject('match', ghidra_pubkey_pattern) | list | length == 0
       - ghidra_delivery_user == '' or ghidra_delivery_public_keys | length > 0
     fail_msg: >-
       ghidra: a release x.y[.z] with its date (YYYYMMDD) and the 64-hex sha256 of its zip, an https
-      release repository, an openjdk-N-jdk-headless package of the pinned major (21 or later),
+      release repository, an openjdk-N-jdk-headless package of the pinned major (25 or later),
       absolute canonical directories that differ, two account names, timeouts (the per-file limit
       below the overall one), bounds for the post-script, a heap and a memory ceiling like 16G, a
       calendar expression, booleans and, when a delivery account is named, at least one ssh-ed25519

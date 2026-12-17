@@ -11,6 +11,8 @@
       - "[assemblyline_core_tag, assemblyline_rust_tag, assemblyline_ui_tag, assemblyline_socketio_tag, assemblyline_frontend_tag]
           | reject('eq', assemblyline_release) | list | length == 0"
       - assemblyline_registry_prefix == '' or assemblyline_registry_prefix is match('^[a-z0-9.:/-]+/\Z')
+      # plain http to the proxy by its own address or name, no credentials in it
+      - assemblyline_update_proxy == '' or assemblyline_update_proxy is match('^http://[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}\Z')
       - assemblyline_domain is match(assemblyline_domain_pattern)
       # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
       - assemblyline_bind is match(assemblyline_ipv4_pattern)
@@ -20,7 +22,7 @@
       - assemblyline_dir != assemblyline_data_root
       - assemblyline_tls_self_signed is boolean
       - assemblyline_elastic_heap_mb | int >= 1024
-      - "[assemblyline_elastic_mem_limit, assemblyline_core_mem_limit, assemblyline_filestore_mem_limit, assemblyline_broker_mem_limit]
+      - "[assemblyline_elastic_mem_limit, assemblyline_core_mem_limit, assemblyline_ui_mem_limit, assemblyline_filestore_mem_limit, assemblyline_broker_mem_limit]
           | reject('match', '^[1-9][0-9]{0,5}[kmg]\\Z') | list | length == 0"
       - assemblyline_service_min_instances | int >= 0
       - assemblyline_admin_user is match(assemblyline_account_pattern)

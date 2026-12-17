@@ -7,7 +7,16 @@
     owner: "{{ assemblyline_owner }}"
     group: "{{ assemblyline_group }}"
     mode: "0644"
-  register: assemblyline_config
+  tags: [backup, export]
+
+# the dispatcher, ingester, plumber and service API stop at start without it (assemblyline-rust has no built-in default when the file is absent)
+- name: Write the classification levels
+  ansible.builtin.template:
+    src: classification.yml.j2
+    dest: "{{ assemblyline_data_root }}/config/classification.yml"
+    owner: "{{ assemblyline_owner }}"
+    group: "{{ assemblyline_group }}"
+    mode: "0644"
   tags: [backup, export]
 
 - name: Write the datastore's settings
@@ -17,5 +26,4 @@
     owner: "{{ assemblyline_owner }}"
     group: "{{ assemblyline_group }}"
     mode: "0644"
-  register: assemblyline_es_config
   tags: [backup, export]
