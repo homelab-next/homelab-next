@@ -5,7 +5,7 @@
 #   docker build -f modules/tts/image/Dockerfile --build-arg BACKEND=cpu -t localhost/hnx-tts:<version>-<commit12> .
 # BACKEND is cpu or cuda (torch's CUDA 12.8 build). Build context: the repository root (the
 # Dockerfile.dockerignore beside this file sends only what is copied below).
-# The base is pinned by digest (python 3.11.17, Debian 13 slim). Every wheel is hash-checked
+# The base is pinned by digest (python 3.11.18, Debian 13 slim). Every wheel is hash-checked
 # (--require-hashes) and nothing is fetched at run time: the model is the model store's files, mounted
 # read-only, and the container is started offline.
 FROM python:3.11.18-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
