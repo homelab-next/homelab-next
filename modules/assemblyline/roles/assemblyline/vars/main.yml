@@ -14,7 +14,7 @@ assemblyline_filetype_pattern: '^[a-z0-9]+(/[a-z0-9._+-]+)+\Z'
 # a password safe in an env_file and in a URL userinfo (config.yml carries two of them in URLs)
 assemblyline_cred_form_pattern: '^[A-Za-z0-9._~-]{16,128}\Z'
 assemblyline_cape_url_pattern: '^http://(?P<host>[a-z0-9]([a-z0-9.-]*[a-z0-9])?)(:(?P<port>[0-9]{1,5}))?/?\Z'
-assemblyline_handoff_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+/?\Z'
+assemblyline_handoff_path_pattern: '^(/|(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+/?)\Z'
 assemblyline_hostkey_pattern: '^[a-z0-9.-]+(:[0-9]+)? (ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+\Z'
 # the compose project and the network its name makes: the scaler starts the analysis services' containers
 # on <project>_default, and reads their configuration from the docker volume named below

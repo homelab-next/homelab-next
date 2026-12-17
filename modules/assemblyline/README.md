@@ -111,7 +111,7 @@ guest's inbox:
 assemblyline_ghidra_handoff:
   host: ghidra.example.org
   user: inbox
-  inbox_path: /srv/ghidra/inbox
+  inbox_path: /            # relative to the key's forced directory (module ghidra's delivery account: rrsync -wo <inbox>)
   ssh_key_secret_name: secret:assemblyline/ghidra-handoff-key   # a dedicated key
   host_key: "ghidra.example.org ssh-ed25519 AAAA..."            # the guest's pinned host key
 ```
@@ -121,11 +121,11 @@ Contract (the ghidra side is built to match it):
 * **Files** are named by their sha256 (`<sha256>`), and each has a sidecar `<sha256>.json`:
   `{"sid": ..., "sha256": ..., "submitted_utc": ..., "source": "assemblyline"}`.
 * **Transport** is `rsync` over `ssh` with the dedicated key read by name from the secret store (written
-  0600 on this guest, never printed) to `user@host:inbox_path`. The file is pushed first and its sidecar
-  second, so the sidecar's arrival says the file is complete. The host key is pinned (no trust on first
+  0600 on this guest, never printed) to `user@host:inbox_path`. The sidecar is pushed first and the file
+  second (the file's arrival starts its analysis), both group-readable. The host key is pinned (no trust on first
   use). A file already sent is recorded (`handoff/sent.json`) and not sent again.
 * **Which files go** is `assemblyline_ghidra_handoff_file_types` (AssemblyLine file types; default the
-  Windows PE/DLL and Linux ELF types) and `assemblyline_ghidra_handoff_min_score` (default 500, so only
+  Windows PE/DLL and Linux program and library types) and `assemblyline_ghidra_handoff_min_score` (default 500, so only
   files of a highly suspicious or worse submission; a conservative default), at most
   `assemblyline_ghidra_handoff_max_file_mb` (64) each. A timer runs it every 15 minutes.
 * **Results come back** through the ghidra guest's own results directory. **Reading them back into
@@ -194,7 +194,7 @@ the site uses.
 First run on a contained guest: 2026-12-17 (18 containers healthy under `cap_drop: ALL`, the ten default services
 installed, a harmless test PDF scored by PDFId with the guest closed again). Still open:
 
-* The CAPE half of the configuration script (`files/hnx-al-configure.py`) and the ghidra handoff are not exercised.
+* The CAPE half of the configuration script (`files/hnx-al-configure.py`) is not exercised.
 * Individual **service images float** on upstream's `stable` channel (the updater installs by channel); only
   the core and store images are pinned by digest. Pinning each service is deferred.
 * **Backup of the datastore.** Only the results summaries are exported and restorable; a consistent

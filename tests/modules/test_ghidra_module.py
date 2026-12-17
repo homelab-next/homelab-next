@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import base64
 import re
 import shutil
 import subprocess
@@ -299,7 +300,9 @@ def test_the_reference_delivery_is_a_forced_write_only_rrsync_into_the_inbox():
     assert VARS["ghidra_rrsync"] == "/usr/bin/rrsync"
     # the keys file belongs to the owner, not to the delivery account
     assert 'owner: "{{ ghidra_owner }}"' in text.split("authorized keys")[1]
-    ok = "ssh-ed25519 " + "A" * 43 + "= sender@example"
+    # the real form: the key type and 32 bytes, each with a length, in base64
+    blob = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(32)).decode()
+    ok = f"ssh-ed25519 {blob} sender@example"
     pattern = VARS["ghidra_pubkey_pattern"].replace(r"\Z", "$")
     assert re.match(pattern, ok)
     for bad in ("ssh-rsa " + "A" * 43, "ssh-ed25519 short", ok + '" ; evil', 'command="x" ' + ok):

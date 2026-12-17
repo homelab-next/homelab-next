@@ -179,6 +179,10 @@ argument_specs:
         - executable/windows/dll64
         - executable/linux/elf32
         - executable/linux/elf64
+        - executable/linux/pie32
+        - executable/linux/pie64
+        - executable/linux/so32
+        - executable/linux/so64
       assemblyline_ghidra_handoff_min_score: &id036
         type: int
         description: The lowest submission max score whose files are handed off.

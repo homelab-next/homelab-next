@@ -89,6 +89,10 @@ assemblyline_ghidra_handoff_file_types:
   - executable/windows/dll64
   - executable/linux/elf32
   - executable/linux/elf64
+  - executable/linux/pie32
+  - executable/linux/pie64
+  - executable/linux/so32
+  - executable/linux/so64
 assemblyline_ghidra_handoff_min_score: 500
 assemblyline_ghidra_handoff_max_file_mb: 64
 # the results export: one JSON per completed submission in results/, written by a timer

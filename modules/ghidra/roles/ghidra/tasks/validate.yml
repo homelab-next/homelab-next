@@ -33,6 +33,7 @@
       - ghidra_last_run_dir is match(ghidra_path_pattern)
       - ghidra_last_run_group is match(ghidra_account_pattern)
       - ghidra_delivery_user == '' or (ghidra_delivery_user is match(ghidra_account_pattern) and ghidra_delivery_user not in [ghidra_user, ghidra_owner])
+      - ghidra_delivery_ssh_group is match(ghidra_account_pattern)
       - ghidra_delivery_public_keys is sequence and ghidra_delivery_public_keys is not string
       - ghidra_delivery_public_keys | reject('string') | list | length == 0
       - ghidra_delivery_public_keys | reject('match', ghidra_pubkey_pattern) | list | length == 0
