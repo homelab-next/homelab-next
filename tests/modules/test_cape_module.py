@@ -249,6 +249,13 @@ def test_the_api_client_token_comes_from_the_secret_store_and_is_never_printed()
     assert "token_auth_enabled = yes" in _text("templates/api.conf.j2")
     # AssemblyLine asks CAPE for the machine by a tag: its own name
     assert "tags = {{ cape_analysis_domain }}" in _text("templates/kvm.conf.j2")
+    # the throttle a token meets is its user's own profile value, set from the same variable
+    web = _text("tasks/web.yml")
+    assert 'profile.subscription = os.environ["CAPE_API_RATELIMIT"]' in web
+    assert 'CAPE_API_RATELIMIT: "{{ cape_api_ratelimit }}"' in web
+    # the subscription limit is the one a token meets: both are raised
+    for limit in ("default_user_ratelimit", "default_subscription_ratelimit"):
+        assert f"{limit} = {{{{ cape_api_ratelimit }}}}" in _text("templates/api.conf.j2")
     # what AssemblyLine's CAPE service calls (upstream ships them off): on, behind the token
     import configparser
 

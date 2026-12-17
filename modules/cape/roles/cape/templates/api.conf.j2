@@ -3,7 +3,10 @@
 [api]
 url = http://{{ cape_bind }}:{{ cape_web_port }}
 token_auth_enabled = yes
+# both limits: the throttle that applies to a token's user is the subscription one (upstream's 5/m
+# refused AssemblyLine's polling with 429 within a minute)
 default_user_ratelimit = {{ cape_api_ratelimit }}
+default_subscription_ratelimit = {{ cape_api_ratelimit }}
 
 # What AssemblyLine's CAPE service calls besides submit/view/report (upstream ships these off): the
 # machine list it picks a machine from, the host status, and delete, which it runs after fetching a

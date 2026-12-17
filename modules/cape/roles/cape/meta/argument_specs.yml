@@ -78,8 +78,8 @@ argument_specs:
         default: secret:cape/api-token
       cape_api_ratelimit: &id014
         type: str
-        description: Per-user REST API rate limit (<n>/<s|m|h|d>); upstream's default of 5/m is too low for a pipeline client.
-        default: 60/m
+        description: The REST API rate limit, per user and per subscription (<n>/<s|m|h|d>); upstream's default of 5/m is too low for a pipeline client.
+        default: 600/m
       cape_analysis_network_name: &id015
         type: str
         description: Name of the libvirt network the analysis guest sits on.

@@ -130,7 +130,7 @@ the `assemblyline` module, not here). The interface, from CAPE's own API documen
   (default `secret:cape/api-token`, 40 hex): the role installs it for the account `cape_api_user`
   (default `assemblyline`) at every converge, replacing any other token of that account, and **the
   client reads the same secret by name**. It is never printed or written to a file by the module.
-  The rate limit is raised to `cape_api_ratelimit` (default 60/m; upstream's 5/m is too low).
+  The API user's own limit (its profile's subscription, the throttle a token meets) and both limits in api.conf are set to `cape_api_ratelimit` (default 600/m; upstream's 5/m refuses the service's polling with 429 within a minute).
 - **Calls the client uses:** `POST /apiv2/tasks/create/file/` (submit a file, returns the task id),
   `GET /apiv2/tasks/status/<id>/` and `GET /apiv2/tasks/view/<id>/` (progress), `GET
   /apiv2/tasks/get/report/<id>/` (the JSON report; `<id>/<format>/` selects another), `GET
