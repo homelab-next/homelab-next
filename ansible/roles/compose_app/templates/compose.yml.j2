@@ -23,6 +23,9 @@ services:
 {% if svc.user is defined %}
     user: {{ q(svc.user) }}
 {% endif %}
+{% if svc.hostname is defined %}
+    hostname: {{ q(svc.hostname) }}
+{% endif %}
 {% if svc.network_mode is defined %}
     network_mode: {{ q(svc.network_mode) }}
 {% endif %}

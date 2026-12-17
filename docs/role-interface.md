@@ -267,6 +267,8 @@ first on a `compose_app` module's host.
   host (docker's bridge) or its broadcast address, on a service with no `network_mode`, and no other
   service's. A caller on the guest whose address filter is applied after docker's DNAT of a published port
   (a systemd unit's `IPAddressAllow=`) can then be allowed that one address.
+* A service may have a fixed host name (`hostname`, one lower-case label) instead of its container id, for
+  a program that names its records after its host; not beside `network_mode`.
 * A service may share another service's network namespace (`network_mode: service:<name>`, the only
   accepted form, naming a service of the same spec that has no `network_mode` of its own): the sharer must
   list that service in `depends_on` (it starts only once the owner is healthy) and publishes no `ports`
