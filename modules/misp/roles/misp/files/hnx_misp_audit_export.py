@@ -45,7 +45,7 @@ from pathlib import Path
 
 SOURCE = "misp-audit"
 STATE_VERSION = 1
-HEXLINE = re.compile(r"^(?:[0-9a-f]{2})+\Z")
+HEXLINE = re.compile(r"^(?:[0-9A-Fa-f]{2})+\Z")
 BULK_ENTRY = re.compile(r"^([A-Za-z_]{1,20}):([A-Za-z0-9_]{1,80})(?::([0-9]+(?:,[0-9]+)*))?\Z")
 CREATED = re.compile(r"^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.\d+)?\Z")
 # the account is the database container's own (MYSQL_USER, MYSQL_PASSWORD, MYSQL_DATABASE in its
