@@ -32,9 +32,9 @@ against a Suricata 3):
 
 The pinned lake classes (``schemas/ocsf``: authentication, detection_finding, dns_activity,
 network_activity, vulnerability_finding) are written in exactly the columns of their schemas.
-compliance_finding, file_activity, http_activity and process_activity have no pinned schema yet:
-their rows follow the same flat conventions (docs/modules vector README, "OCSF classes") and are
-staged under their own table names for the lake writer to take once a schema is pinned.
+compliance_finding, file_activity, http_activity and process_activity are pinned by the lake writer
+(its schemas directory): their rows follow the same flat conventions (docs/modules vector README,
+"OCSF classes") and are staged under their own table names for the lake writer to take.
 """
 
 from __future__ import annotations

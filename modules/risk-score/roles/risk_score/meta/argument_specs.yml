@@ -95,6 +95,52 @@ argument_specs:
         type: int
         description: The most unlisted names kept (the rest are counted and alarmed).
         default: 50
+      risk_score_expected_change_applies_file:
+        type: str
+        description: 'An absolute path of the applies file (JSON lines, one apply per line: host, started, finished, id), which
+          something else places. File changes that the same rollout explains on at least two applied hosts get no points; they
+          stay visible in explain. Empty means off: nothing is read and every score is as without the feature.'
+        default: ''
+      risk_score_expected_change_lag_hours:
+        type: float
+        description: How late the periodic integrity scan may report a change, in hours (more than 0, at most 72).
+        default: 13
+      risk_score_expected_change_margin_minutes:
+        type: float
+        description: An apply counts from this many minutes before it started (0 to 120).
+        default: 5
+      risk_score_expected_change_min_hosts:
+        type: int
+        description: The hosts that must show the same change, the changed host included (at least 2).
+        default: 2
+      risk_score_expected_change_max_rows:
+        type: int
+        description: The most rows one statement of this feature may return; more means nothing is expected, never a short answer.
+        default: 20000
+      risk_score_expected_change_live_paths:
+        type: list
+        description: 'Absolute path prefixes, matched on whole path components, that the sensor reports at once. For a change
+          under one, the apply must cover it within live_lag_minutes instead of lag_hours. Empty by default: a site knows its sensor.'
+        default: []
+        elements: str
+      risk_score_expected_change_live_lag_minutes:
+        type: float
+        description: The lag, in minutes, that condition 1 uses for a live path (more than 0, at most lag_hours).
+        default: 15
+      risk_score_expected_change_never_paths:
+        type: list
+        description: 'Absolute path prefixes (whole components) whose changes are never expected. authorized_keys and
+          authorized_keys2 files are never expected whatever this says.'
+        default:
+        - /etc/passwd
+        - /etc/shadow
+        - /etc/group
+        - /etc/gshadow
+        - /etc/sudoers
+        - /etc/sudoers.d
+        - /etc/ssh
+        - /etc/pam.d
+        elements: str
       risk_score_score:
         type: dict
         description: 'The score''s own numbers: confidence, rule_confidence, rule_weight, weights, half_life_hours, technique_cap,

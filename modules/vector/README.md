@@ -119,9 +119,9 @@ finding. A line that is not JSON keeps its raw row on either route.
 The first five (authentication, detection_finding, dns_activity, network_activity,
 vulnerability_finding) are written in exactly the columns of the pinned lake schemas
 (`schemas/ocsf/*.v1.json`; a test validates the golden rows against them). `compliance_finding`,
-`file_activity`, `http_activity` and `process_activity` have **no pinned schema yet**: their rows
-follow the same flat conventions and are staged under their own table names for the lake writer to take
-once a schema is pinned (an undecided item in the PR). `raw_archive` is the source census's table; its
+`file_activity`, `http_activity` and `process_activity` are pinned by the lake writer
+(`modules/lake-writer/roles/lake_writer/files/schemas/*.v1.json`, one table each); their rows follow the same flat
+conventions and are staged under their own table names for the lake writer to take. `raw_archive` is the source census's table; its
 columns are the module's contract.
 
 **Severity** is OCSF's `severity_id` (1 informational, 2 low, 3 medium, 4 high, 5 critical), derived from

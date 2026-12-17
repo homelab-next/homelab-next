@@ -34,6 +34,30 @@ full window behind it.
   `risk_score_score` (per-rule `rule_confidence` and `rule_weight`, `weights`, `half_life_hours`, caps),
   `risk_score_silence_hours`, `risk_score_stale_minutes`, `risk_score_lake_ca_file`.
 
+## Expected changes (optional, off by default)
+
+Set `risk_score_expected_change_applies_file` to an absolute path and a file change that your own
+rollout explains scores nothing. A change counts as expected only when the host has an apply record
+that covers the time it was seen, and the same file, with the same hash, was seen on at least
+`risk_score_expected_change_min_hosts` (2) hosts that were applied too; a host's finding is expected
+only when every finding in that hour is. A rule that is not clear, or any read that fails, leaves the
+score exactly as it would be without this. The expected lines are stored and stay visible under
+"expected change (no points)" in `hnx risk explain`, and the run summary counts them.
+
+* The applies file is JSON lines, `{"host", "started", "finished", "id"}` with RFC 3339 times with an
+  offset. Something else writes and ships it; this module does not. A bad line, an apply longer than
+  six hours, or one that ends in the future or before it starts is ignored and counted.
+* The reader needs `SELECT` on `soc.file_activity` as well. Without it the query fails, the run
+  still succeeds and says so in its summary, and nothing is treated as expected.
+* `risk_score_expected_change_live_paths` (absolute prefixes, whole path components: `/etc/cron.d` matches
+  `/etc/cron.d/x`, not `/etc/cron.daily/x`) names files your sensor reports at once; for them an apply
+  must cover the change within `..._live_lag_minutes` (15) instead of the 13 hours. Empty by default.
+  `..._never_paths` (default: the account, sudo, ssh and pam files) are never expected, and so is any
+  `authorized_keys` or `authorized_keys2` file.
+* Limit: any identical change on two or more hosts that were both rolled out to shortly before looks
+  like the rollout, whether or not it went through the deploy path, so it is treated as expected. That
+  is why the lines stay visible in `explain`.
+
 ## Hooks
 
 `health` (settings, expected list and 0600 credential present; `hnx risk check` accepts them),

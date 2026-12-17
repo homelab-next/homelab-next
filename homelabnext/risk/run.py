@@ -27,6 +27,11 @@ into the run record.  The observations are kept 35 days, the snapshots 90.  If t
 or a late read replaced an hour, the recomputed value can differ from the stored one; ``explain``
 prints both and says so.
 
+With the settings' ``expected_change`` section, an observation whose every finding is a file change
+that the site's own rollout explains (:mod:`homelabnext.risk.expected`) is stored marked, shown by
+``explain`` and given no points: the marked ones are taken out before the score is computed.  Any
+failure of that decision leaves the observation unmarked, so a score is never lower for it.
+
 Nothing here notifies anyone, publishes an event or calls a webhook.  Time is an argument.
 """
 
@@ -51,7 +56,8 @@ from .coverage import (
     read_source_newest,
 )
 from .entities import group_by_entity
-from .intake import IntakeResult, read_range, run_intake
+from .expected import ExpectedChange, split_expected
+from .intake import IntakeResult, plan_spans, read_range, run_intake
 from .ledger import OBSERVATION_DAYS, Ledger
 from .model import Observation, Score, hour_of, utc
 from .score import score as score_entity
@@ -131,6 +137,53 @@ def _judge(
     return result, ""
 
 
+def _marker(
+    cfg: RiskSettings, lake: Any, now: datetime
+) -> ExpectedChange | None:  # fmt: skip
+    if cfg.expected_change is None:
+        return None
+    return ExpectedChange(cfg.expected_change, cfg.intake, _reader(lake), lake, now)
+
+
+def _reach(cfg: RiskSettings) -> timedelta:
+    """How far before ``now`` a run looks again at stored observations when it decides which are
+    expected: a partner that is seen up to ``lag`` later still explains the first sighting."""
+    lag = cfg.expected_change.lag if cfg.expected_change is not None else timedelta(0)
+    return lag + cfg.intake.overlap_hours * HOUR
+
+
+def _first_read(cfg: RiskSettings, ledger: Ledger, now: datetime) -> datetime:
+    """The first hour this run's intake will read again (``now`` when it will read nothing)."""
+    spans = plan_spans(cfg.intake, ledger.cursor(cfg.intake.source).position, now)
+    return spans[0][0] if spans else now
+
+
+def _mark(
+    marker: ExpectedChange | None, cfg: RiskSettings, ledger: Ledger, since: datetime, now: datetime
+) -> None:
+    """The pass over the stored observations from ``since`` (never before the ledger's memory) to
+    now; the hours the intake just read are in it, and were stored as not expected."""
+    if marker is not None:
+        oldest = now - timedelta(days=OBSERVATION_DAYS)
+        marker.mark_range(ledger, max(since, oldest), hour_of(now) + HOUR)
+
+
+def _expected_summary(
+    marker: ExpectedChange | None,
+    ledger: Ledger,
+    canon: Mapping[str, str],
+    since: datetime,
+    until: datetime,
+) -> dict[str, Any] | None:
+    """The run's account of the feature (None when it is off): expected observations of the scored
+    entities in the window, what this run marked, the applies file and what went wrong."""
+    if marker is None:
+        return None
+    grouped = group_by_entity(ledger.observations(since=since, until=until), canon)
+    n = sum(1 for obs in grouped.values() for o in obs if o.expected)
+    return marker.summary(n)
+
+
 def _score_now(
     cfg: RiskSettings, ledger: Ledger, coverage: CoverageResult, expected: Sequence[Expected],
     now: datetime,
@@ -140,7 +193,7 @@ def _score_now(
         ledger.observations(since=hour_of(now - max(WINDOWS) * HOUR), until=now + HOUR), canon
     )
     return [
-        score_entity(name, grouped.get(name, ()), w, now, cfg.score)
+        score_entity(name, split_expected(grouped.get(name, ()))[0], w, now, cfg.score)
         for name in canon.values()
         for w in WINDOWS
     ]
@@ -154,6 +207,7 @@ def _summary(
     problems: list[str],
     scores: Sequence[Score],
     stored: int,
+    expected_change: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     highest: dict[str, Any] = {}
     for w in WINDOWS:
@@ -163,7 +217,7 @@ def _summary(
     quiet = sorted(
         {s.entity for s in scores if s.window_hours == WINDOWS[0] and not s.contributions}
     )
-    return {
+    out = {
         "ok": not problems,
         "problems": problems,
         "now": now.isoformat(),
@@ -179,6 +233,9 @@ def _summary(
         "attack_version": attack_source().get("attack_version"),
         "settings_digest": cfg.score_digest,
     }
+    if expected_change is not None:  # a run without the section says nothing about it
+        out["expected_change"] = expected_change
+    return out
 
 
 def _problems(cfg: RiskSettings, intake: IntakeResult, coverage_error: str) -> list[str]:
@@ -225,7 +282,10 @@ def run_once(
         if not got:
             return RunResult(False, True, {"status": "already running: nothing was done"})
         started = utc(clock())
+        marker = _marker(cfg, lake, now)
+        first_read = _first_read(cfg, ledger, now)
         intake = run_intake(_reader(lake), lake, cfg.intake, ledger, now=now)
+        _mark(marker, cfg, ledger, min(first_read, now - _reach(cfg)), now)
         coverage, coverage_error = _judge(cfg, ledger, lake, expected, now)
         problems = _problems(cfg, intake, coverage_error)
         scores: list[Score] = []
@@ -234,8 +294,15 @@ def run_once(
         stored = 0
         if not problems and scores:
             stored = ledger.add_snapshots(scores)
+        extra = _expected_summary(
+            marker,
+            ledger,
+            {} if coverage is None else _canonical(expected, coverage),
+            hour_of(now - max(WINDOWS) * HOUR),
+            now + HOUR,
+        )
         summary = _summary(
-            cfg, now, intake, coverage, problems, scores if not problems else [], stored
+            cfg, now, intake, coverage, problems, scores if not problems else [], stored, extra
         )
         _remember(ledger, started, clock, now, summary, coverage)
         return RunResult(True, not problems, summary)
@@ -265,7 +332,9 @@ def backfill(
             return RunResult(False, True, {"status": "already running: nothing was done"})
         started = utc(clock())
         first = hour_of(now) - timedelta(hours=hours)
+        marker = _marker(cfg, lake, now)
         intake = read_range(_reader(lake), lake, cfg.intake, ledger, start=first, now=now)
+        _mark(marker, cfg, ledger, first, now)
         coverage, coverage_error = _judge(cfg, ledger, lake, expected, now)
         problems = _problems(cfg, intake, coverage_error)
         per_window = dict.fromkeys(WINDOWS, 0)
@@ -278,7 +347,7 @@ def backfill(
             batch: list[Score] = []
             hour = hour_of(now)
             for name in canon.values():
-                obs = sorted(grouped.get(name, ()), key=lambda o: o.hour)
+                obs = sorted(split_expected(grouped.get(name, ()))[0], key=lambda o: o.hour)
                 hours_of = [o.hour for o in obs]
                 t = first
                 while t <= hour:
@@ -291,7 +360,14 @@ def backfill(
                         per_window[w] += 1
                     t += HOUR
             stored = ledger.add_snapshots(batch)
-        summary = _summary(cfg, now, intake, coverage, problems, [], stored)
+        extra = _expected_summary(
+            marker,
+            ledger,
+            {} if coverage is None else _canonical(expected, coverage),
+            first,
+            hour_of(now) + HOUR,
+        )
+        summary = _summary(cfg, now, intake, coverage, problems, [], stored, extra)
         summary.update(
             kind="backfill",
             hours=hours,

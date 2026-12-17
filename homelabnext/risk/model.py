@@ -34,6 +34,9 @@ class Observation:
     last: datetime
     techniques: tuple[str, ...] = ()  # ATT&CK ids, sorted, no duplicates
     title: str = ""  # text from a log: shown to a person, never sent anywhere
+    # every finding in it is a file change the site's own rollout explains: stored and shown, never
+    # scored (decided by :mod:`homelabnext.risk.expected`, before the score's arithmetic)
+    expected: bool = False
 
     def __post_init__(self) -> None:
         if not self.entity or not self.rule:
