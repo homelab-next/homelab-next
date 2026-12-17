@@ -62,6 +62,14 @@
       HNX_ADMIN_PASSWORD: "{{ lookup('hnx_secret', assemblyline_admin_login_ref) }}"
   when: assemblyline_start | bool
 
+- name: Queue the wanted services that are not installed
+  ansible.builtin.include_tasks: exec.yml
+  vars:
+    assemblyline_exec_label: WANTED
+    assemblyline_exec_env: {HNX_MODE: wanted}
+    assemblyline_exec_hide: false
+  when: assemblyline_start | bool
+
 # The CAPE service is installed by the updater only with a backend. With one, wait for the install
 # (the updater pulls the image), then point it at the backend and enable it; without one, make sure
 # an installed copy is disabled. Exit 3 from the script means "not installed yet".

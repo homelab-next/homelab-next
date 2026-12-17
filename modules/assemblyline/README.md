@@ -83,7 +83,7 @@ assemblyline_cape_backend:
   api_token_secret_name: secret:cape/api-token   # the secret store name of the API token
 ```
 
-Then the module adds CAPE to the auto-install list, waits for the updater to install it, writes
+Then the module adds CAPE to the auto-install list (and queues it, when the appliance already has services), waits for the updater to install it, writes
 `remote_host_details.hosts` (`ip`, `port`, `token`, `internet_connected: false`,
 `inetsim_connected: false`) into the service's configuration in the datastore, and enables it. The
 token is read by name and reaches the `ui` container only as an env file value (the configuration

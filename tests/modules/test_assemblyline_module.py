@@ -600,3 +600,52 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    ("installed", "line", "queued"),
+    [
+        (["Extract"], "HNX-WANTED queued CAPE", ["CAPE"]),
+        (["CAPE", "Extract"], "HNX-WANTED nothing to queue", []),
+        ([], "HNX-WANTED nothing to queue", []),  # an empty appliance: the updater's own start
+    ],
+)
+def test_a_service_added_later_is_queued_for_the_updater(
+    monkeypatch, capsys, installed, line, queued
+):
+    import runpy
+    import sys
+    import types
+
+    seen = []
+
+    def module(name, **attrs):
+        m = types.ModuleType(name)
+        for key, value in attrs.items():
+            setattr(m, key, value)
+        monkeypatch.setitem(sys.modules, name, m)
+
+    ns = types.SimpleNamespace
+    wanted = [ns(name=n, image=f"registry.example.org/{n.lower()}") for n in ("Extract", "CAPE")]
+    persistent = ns(host="redis", port=6379)
+    config = ns(core=ns(updater=ns(auto_install=wanted), redis=ns(persistent=persistent)))
+    store = ns(service_delta=ns(keys=lambda: iter(installed)))
+    forge = ns(get_config=lambda: config, get_datastore=lambda: store)
+
+    class Queue:
+        def __init__(self, name, client):
+            assert name == "container-install" and client == ("redis", 6379, False)
+
+        def add(self, name, value):
+            seen.append(name)
+            assert value == {"image": f"registry.example.org/{name.lower()}"}
+
+    module("assemblyline")
+    module("assemblyline.common", forge=forge)
+    module("assemblyline.remote")
+    module("assemblyline.remote.datatypes", get_client=lambda *a: a)
+    module("assemblyline.remote.datatypes.hash", Hash=Queue)
+    monkeypatch.setenv("HNX_MODE", "wanted")
+    runpy.run_path(str(ROLE / "files" / "hnx-al-configure.py"))
+    assert capsys.readouterr().out.strip() == line
+    assert seen == queued
