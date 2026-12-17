@@ -27,11 +27,11 @@ argument_specs:
       ghidra_jdk_package: &a5
         type: str
         description: "The distribution JDK package (openjdk-N-jdk-headless)."
-        default: "openjdk-21-jdk-headless"
+        default: "openjdk-25-jdk-headless"
       ghidra_jdk_major: &a6
         type: int
-        description: "The JDK major version the package must provide (21 or later)."
-        default: 21
+        description: "The JDK major version the package must provide (25 or later)."
+        default: 25
       ghidra_install_root: &a7
         type: str
         description: "Where releases, the scripts and the current link live (the owner's, read-only to the user)."

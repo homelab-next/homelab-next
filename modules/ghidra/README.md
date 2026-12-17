@@ -19,7 +19,7 @@ explicit permission.
 |---|---|
 | Kind | feature, no slot, no registry row, no public route, no SSO, no reverse proxy |
 | Product release | Ghidra 12.2 (`ghidra_version`), asset date and zip sha256 pinned with it |
-| JDK | the distribution's `openjdk-21-jdk-headless`, held to major version 21 |
+| JDK | the distribution's `openjdk-25-jdk-headless`, held to major version 25 (Ghidra 12.2 refuses an older one) |
 | Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 8 vCPU, 32 GB, 200 GB |
 | Role | `ghidra` (role interface v1) |
 | Egress | install and upgrade only, optional (see Egress); none at run time |
@@ -40,7 +40,7 @@ places the guest. The generated network policy gives an isolated role no egress 
   (read-only to the analysing user), `MAXMEM` is set in `support/launch.properties`, an install marker
   holding the verified sha256 is written last, `current` points at the tree and the zip is removed. A
   tree whose marker already holds the pinned sha256 is not fetched again.
-- **JDK.** `openjdk-21-jdk-headless` from the guest's packages (it has `javac`, which Ghidra needs to
+- **JDK.** `openjdk-25-jdk-headless` from the guest's packages (it has `javac`, which Ghidra needs to
   compile the post-script); the role reads the JDK's `release` file and refuses to go on unless its
   major version is the pinned one.
 - **Account and directories.** A system user and group (`hnx-ghidra`, no shell, home under the data
@@ -53,8 +53,8 @@ places the guest. The generated network policy gives an isolated role no egress 
   1. an entry that is not a regular file, is not named by 64 lowercase hex digits, is larger than
      `ghidra_max_file_bytes` or does not hash to its own name is **moved to `rejected/`** and never
      opened by Ghidra; a name starting `.` or ending `.part` is skipped (a sender writes under such a
-     name and renames when done) and a file modified less than `ghidra_settle_s` ago waits for the next
-     run;
+     name and renames when done) and a file modified less than `ghidra_settle_s` ago is waited for (up to 60 s at a time, else the next
+     run);
   2. a file whose sha256 already has an `ok` summary is deleted (the same bytes were analysed);
   3. `analyzeHeadless` imports it into its own project (named by the sha256) with
      `-analysisTimeoutPerFile` and the post-script `HnxExport.java`, in its own process group with no
