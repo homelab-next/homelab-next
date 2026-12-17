@@ -88,7 +88,7 @@
   until: "assemblyline_cape_cfg.rc == 0 and 'HNX-CAPE ' in assemblyline_cape_cfg.stdout"
   retries: "{{ ((assemblyline_ready_timeout | int) / 20) | int }}"
   delay: 20
-  changed_when: "'enabled' in assemblyline_cape_cfg.stdout or ('disabled' in assemblyline_cape_cfg.stdout and 'unchanged' not in assemblyline_cape_cfg.stdout)"
+  changed_when: "assemblyline_cape_cfg.stdout is search('HNX-CAPE (enabled|disabled)')"
   when: assemblyline_start | bool
 
 - name: Install the export script and its configuration
