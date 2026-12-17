@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Ghidra's own launcher is asked whether it accepts the JDK (it refuses one older than the release's
+# application.java.min). Without this a wrong JDK shows only as a failed analysis. Read-only.
+- name: Ghidra's launcher accepts the JDK
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/java
+      - -cp
+      - "{{ ghidra_current }}/support/LaunchSupport.jar"
+      - LaunchSupport
+      - "{{ ghidra_current }}"
+      - -jdk_home
+  environment:
+    JAVA_HOME: ""
+  changed_when: false
+
+# the post-script is compiled by Ghidra at the first analysis; compile it here (without writing
+# anything), so that a release whose API changed fails the install and not every analysis
+- name: Find Ghidra's libraries
+  ansible.builtin.find:
+    paths: ["{{ ghidra_tree }}/Ghidra"]
+    patterns: [lib]
+    file_type: directory
+    recurse: true
+  register: ghidra_libs
+
+- name: The post-script compiles against this release
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/javac
+      - -proc:none
+      - -XDshould-stop.ifNoError=FLOW
+      - -cp
+      - "{{ ghidra_libs.files | map(attribute='path') | sort | map('regex_replace', '$', '/*') | join(':') }}"
+      - "{{ ghidra_scripts_dir }}/HnxExport.java"
+  changed_when: false

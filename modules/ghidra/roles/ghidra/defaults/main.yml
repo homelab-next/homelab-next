@@ -13,8 +13,8 @@ ghidra_sha256: "2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
 ghidra_release_repository: https://github.com/NationalSecurityAgency/ghidra/releases/download
 # the JDK, from the distribution's packages; the role refuses to go on unless its release file
 # says the pinned major version
-ghidra_jdk_package: openjdk-21-jdk-headless
-ghidra_jdk_major: 21
+ghidra_jdk_package: openjdk-25-jdk-headless
+ghidra_jdk_major: 25
 ghidra_install_root: /opt/hnx-ghidra
 # the module's data root on its host (docs/modules/data.md): inbox/, projects/, results/,
 # rejected/, analysed/, home/ and export/

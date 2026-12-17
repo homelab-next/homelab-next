@@ -21,7 +21,7 @@ import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.FunctionIterator;
 import ghidra.program.model.symbol.ExternalLocation;
 import ghidra.program.model.symbol.ExternalLocationIterator;
-import ghidra.program.util.DefinedDataIterator;
+import ghidra.program.util.DefinedStringIterator;
 
 public class HnxExport extends GhidraScript {
     private static final int MAX_NAME = 300;
@@ -120,7 +120,7 @@ public class HnxExport extends GhidraScript {
         }
 
         try (BufferedWriter sw = open(out, "strings.jsonl")) {
-            for (Data d : DefinedDataIterator.definedStrings(currentProgram)) {
+            for (Data d : DefinedStringIterator.forProgram(currentProgram)) {
                 if (strings >= maxStrings) {
                     stringsCut = true;
                     break;

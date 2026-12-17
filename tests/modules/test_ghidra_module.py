@@ -76,7 +76,7 @@ def test_the_config_keys_match_the_role_defaults():
         assert cfg[key]["default"] == DEFAULTS[key], key
     assert DEFAULTS["ghidra_sha256"] == UPSTREAM_SHA256
     assert re.fullmatch(r"[0-9a-f]{64}", DEFAULTS["ghidra_sha256"])
-    assert DEFAULTS["ghidra_jdk_major"] == 21 and "21" in DEFAULTS["ghidra_jdk_package"]
+    assert DEFAULTS["ghidra_jdk_major"] == 25 and "25" in DEFAULTS["ghidra_jdk_package"]
     assert DEFAULTS["ghidra_version"] == "12.2" and DEFAULTS["ghidra_release_date"] == "20261016"
 
 
@@ -128,6 +128,13 @@ def test_the_download_is_refused_unless_its_sha256_is_the_pin():
 def test_the_jdk_major_version_is_checked_and_the_release_is_https_only():
     java = task_text("java.yml")
     assert "ghidra_jdk_major" in java and "JAVA_VERSION" in java
+    # Ghidra's own launcher decides whether it accepts the JDK, at install and in health
+    assert "LaunchSupport" in task_text("launcher.yml") and "failed_when" not in task_text(
+        "launcher.yml"
+    )
+    assert "HnxExport.java" in task_text("launcher.yml")  # compiled against the release's libraries
+    for hook in ("main.yml", "health.yml"):
+        assert "launcher.yml" in task_text(hook), hook
     assert VARS["ghidra_url_pattern"].startswith("^https://")
     assert DEFAULTS["ghidra_release_repository"].startswith(
         "https://github.com/NationalSecurityAgency/"
