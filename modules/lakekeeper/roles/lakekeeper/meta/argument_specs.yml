@@ -11,7 +11,7 @@ argument_specs:
       lakekeeper_image: &id009
         type: str
         description: repository:tag@sha256:<digest> of the catalog image.
-        default: quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec
+        default: quay.io/lakekeeper/catalog:v0.15.3@sha256:44c71546537d905e6b0a4c4e0b754998e0f8c65b6eab0b7b3c40849082dfb628
       lakekeeper_postgres_image: &id010
         type: str
         description: repository:tag@sha256:<digest> of the database image.
