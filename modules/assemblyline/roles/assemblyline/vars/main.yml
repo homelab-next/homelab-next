@@ -80,10 +80,9 @@ assemblyline_cape_port: "{{ (assemblyline_cape_backend.url | regex_replace('^htt
 # the services the updater installs: the configured set, plus CAPE only with a backend
 assemblyline_install_services: >-
   {{ assemblyline_services + ([{'name': 'CAPE', 'repository': 'cccs/assemblyline-service-cape'}] if assemblyline_cape_backend | length > 0 else []) }}
-assemblyline_loopback: 127.0.0.1  # no-raw-endpoint: allow the loopback address, named so that it skips the proxy
 # the names that never go through assemblyline_update_proxy: the appliance's containers and each service's update container
 assemblyline_no_proxy: >-
-  {{ ['localhost', assemblyline_loopback, 'service_server', 'service-server', 'elasticsearch', 'redis', 'filestore', 'ui', 'socketio']
+  {{ ['localhost', 'service_server', 'service-server', 'elasticsearch', 'redis', 'filestore', 'ui', 'socketio']
      + (['al_'] | product(assemblyline_install_services | map(attribute='name') | map('lower'), ['_updates']) | map('join') | list) }}
 # the export script's configuration (paths and numbers; the credential stays in its 0600 file)
 assemblyline_export_cfg:

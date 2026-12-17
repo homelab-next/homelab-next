@@ -169,6 +169,9 @@ image registries are `hub.docker.com` (version names) and `github.com` (YARA rul
 error on every submission. The Badlist service also asks several public feeds; a proxy that refuses them costs only those lists. One
 service tries to send telemetry to its vendor: leave that name refused.
 
+While the window is closed a restart is slow: the scaler asks the registry for every service image it already has, and each try
+waits for its timeout. Submissions queue and complete once the services are up (about 10 minutes with the ten default services).
+
 Docker makes one network per analysis service. Set `docker_engine_address_pools` (role `docker_engine`) so they never take a range
 the site uses.
 
