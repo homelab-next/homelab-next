@@ -11,13 +11,14 @@ before it reaches a terminal.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from .coverage import render_rows
 from .entities import group_by_entity
+from .expected import HEADING, split_expected
 from .ledger import Ledger
 from .model import Coverage, Observation, Score, Sight, hour_of, utc
 from .score import Settings
@@ -25,6 +26,7 @@ from .score import score as score_entity
 from .text import plain
 
 __all__ = [
+    "ExpectedLine",
     "Explanation",
     "NotScored",
     "blind_rows",
@@ -107,6 +109,16 @@ def render_coverage(view: Mapping[str, Any]) -> str:
 
 # ----------------------------------------------------------------------------- explain
 @dataclass(frozen=True)
+class ExpectedLine:
+    """One rule's expected observations in the window: shown, never scored."""
+
+    rule: str
+    count: int
+    last: datetime
+    title: str
+
+
+@dataclass(frozen=True)
 class Explanation:
     entity: str
     window_hours: int
@@ -114,6 +126,7 @@ class Explanation:
     score: Score
     stored: float | None  # the snapshot of exactly this time, if one exists
     state: Coverage | None  # the newest coverage row of the entity
+    expected: tuple[ExpectedLine, ...] = ()  # file changes the rollout explains: no points
 
     @property
     def differs(self) -> bool:
@@ -126,6 +139,28 @@ class Explanation:
 
 class NotScored(Exception):
     """The entity has no score to explain (unknown name, or blind): the message says which."""
+
+
+def _expected_lines(
+    observations: Sequence[Observation], at: datetime, window_hours: int
+) -> tuple[ExpectedLine, ...]:
+    """The expected observations the score would have counted (the same window test), by rule."""
+    by_rule: dict[str, ExpectedLine] = {}
+    for o in observations:
+        if o.last > at or (at - o.last).total_seconds() / 3600 > window_hours:
+            continue
+        cur = by_rule.get(o.rule)
+        if cur is None:
+            by_rule[o.rule] = ExpectedLine(o.rule, o.count, o.last, o.title)
+        else:
+            newer = o.last > cur.last
+            by_rule[o.rule] = ExpectedLine(
+                o.rule,
+                cur.count + o.count,
+                max(cur.last, o.last),
+                o.title if newer else cur.title,
+            )
+    return tuple(sorted(by_rule.values(), key=lambda x: (-x.count, x.rule)))
 
 
 def explain(
@@ -162,9 +197,12 @@ def explain(
         since=hour_of(when - window_hours * HOUR),
         until=when + HOUR,
     )
-    sc = score_entity(name, obs.get(name, ()), window_hours, when, settings)
+    scored, expected = split_expected(obs.get(name, ()))
+    sc = score_entity(name, scored, window_hours, when, settings)
     stored = next((s.value for s in history if s.at == when), None)
-    return Explanation(name, window_hours, when, sc, stored, state)
+    return Explanation(
+        name, window_hours, when, sc, stored, state, _expected_lines(expected, when, window_hours)
+    )
 
 
 def render_explain(x: Explanation) -> str:
@@ -191,7 +229,11 @@ def render_explain(x: Explanation) -> str:
     else:
         lines.append("no snapshot was stored for exactly this time; shown from the observations")
     if not sc.contributions:
-        lines.append("no finding in the window: seen and quiet, so the score is 0")
+        if x.expected:
+            lines.append("no finding in the window that scores: the score is 0")
+            lines.extend(_render_expected(x))
+        else:
+            lines.append("no finding in the window: seen and quiet, so the score is 0")
         return "\n".join(lines) + "\n"
     tree: dict[str, dict[str, list[tuple[Any, float]]]] = defaultdict(lambda: defaultdict(list))
     for c in sc.contributions:
@@ -211,7 +253,18 @@ def render_explain(x: Explanation) -> str:
                     f"      {plain(c.rule)}  {pts:.2f} pts  x{c.count} findings  "
                     f"last {_stamp(c.last)}Z{title}"
                 )
+    lines.extend(_render_expected(x))
     return "\n".join(lines) + "\n"
+
+
+def _render_expected(x: Explanation) -> list[str]:
+    if not x.expected:
+        return []
+    lines = [f"  {HEADING}"]
+    for e in x.expected:
+        title = f'  "{plain(e.title)}"' if e.title else ""
+        lines.append(f"      {plain(e.rule)}  x{e.count} findings  last {_stamp(e.last)}Z{title}")
+    return lines
 
 
 # ----------------------------------------------------------------------------- top
@@ -232,7 +285,9 @@ def top(ledger: Ledger, settings: Settings, *, window_hours: int = 24) -> dict[s
         )
     scores = []
     for s in snaps:
-        sc = score_entity(s.entity, obs.get(s.entity, ()), window_hours, s.at, settings)
+        sc = score_entity(
+            s.entity, split_expected(obs.get(s.entity, ()))[0], window_hours, s.at, settings
+        )
         scores.append(
             {
                 "entity": s.entity,

@@ -24,6 +24,28 @@ risk_score_unattributed_rules: []
 risk_score_silence_hours: 6
 risk_score_stale_minutes: 60
 risk_score_max_unlisted: 50
+# file changes the site's own rollout explains get no points (homelabnext.risk.expected); off while the
+# applies file is empty. The file is JSON lines, one apply per line, and is placed by something else.
+risk_score_expected_change_applies_file: ""
+risk_score_expected_change_lag_hours: 13
+risk_score_expected_change_margin_minutes: 5
+risk_score_expected_change_min_hosts: 2
+risk_score_expected_change_max_rows: 20000
+# absolute path prefixes (whole components) the sensor reports at once: condition 1 uses live_lag_minutes
+# for them; a site knows its own sensor, so none by default
+risk_score_expected_change_live_paths: []
+risk_score_expected_change_live_lag_minutes: 15
+# a change under these is never expected (homelabnext.risk.expected.DEFAULT_NEVER_PATHS); authorized_keys
+# files are never expected whatever this says
+risk_score_expected_change_never_paths:
+  - /etc/passwd
+  - /etc/shadow
+  - /etc/group
+  - /etc/gshadow
+  - /etc/sudoers
+  - /etc/sudoers.d
+  - /etc/ssh
+  - /etc/pam.d
 # the score's own numbers (homelabnext.risk.settings): confidence, rule_confidence, rule_weight, weights,
 # half_life_hours, technique_cap, tactic_cap, ...; left out, the defaults of homelabnext.risk.score.Settings
 risk_score_score: {}

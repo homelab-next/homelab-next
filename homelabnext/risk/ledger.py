@@ -35,7 +35,9 @@ __all__ = [
     "Snapshot",
 ]
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# version 1 had no ``expected`` column on an observation; it is added when an old ledger is opened
+_OLDEST = 1
 OBSERVATION_DAYS = 35
 HISTORY_DAYS = 90
 _ERROR_CHARS = 500
@@ -53,6 +55,7 @@ CREATE TABLE IF NOT EXISTS observation (
     last TEXT NOT NULL,
     techniques TEXT NOT NULL,
     title TEXT NOT NULL,
+    expected INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (entity, rule, hour)
 );
 CREATE INDEX IF NOT EXISTS observation_hour ON observation (source, hour);
@@ -124,6 +127,16 @@ def _dt(text: str | None) -> datetime | None:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
 
 
+def _migrate(db: Any, version: int) -> None:
+    """Bring a ledger of an older schema up to this one, in the caller's transaction.  Version 1 to
+    2 adds the observation's ``expected`` column: every old row is 0 (not expected), which is what
+    those rows were scored as, so no stored value changes."""
+    if version < 2:
+        db.execute("ALTER TABLE observation ADD COLUMN expected INTEGER NOT NULL DEFAULT 0")
+    if version < SCHEMA_VERSION:
+        db.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
+
+
 class Ledger:
     """The ledger at ``path``; every method is one short transaction on its own connection."""
 
@@ -142,11 +155,12 @@ class Ledger:
                 db.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
             else:
                 row = db.execute("SELECT max(version) FROM schema_version").fetchone()
-                if row[0] != SCHEMA_VERSION:
+                if row[0] is None or not _OLDEST <= row[0] <= SCHEMA_VERSION:
                     raise LedgerError(
                         f"{self.path}: ledger schema version {row[0]}, this code reads "
-                        f"{SCHEMA_VERSION}"
+                        f"{_OLDEST} to {SCHEMA_VERSION}"
                     )
+                _migrate(db, row[0])
 
     # ------------------------------------------------------------------ the lock
     @contextmanager
@@ -196,7 +210,8 @@ class Ledger:
                 if not s <= o.hour < e:
                     raise ValueError(f"an observation at {o.hour.isoformat()} is outside the span")
                 db.execute(
-                    "INSERT INTO observation VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO observation (entity, rule, hour, source, count, severity, first, "
+                    "last, techniques, title, expected) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         o.entity,
                         o.rule,
@@ -208,6 +223,7 @@ class Ledger:
                         _t(o.last),
                         json.dumps(list(o.techniques)),
                         o.title,
+                        1 if o.expected else 0,
                     ),
                 )
                 n += 1
@@ -224,8 +240,8 @@ class Ledger:
     ) -> list[Observation]:
         """Observations whose hour is in [``since``, ``until``), oldest first."""
         sql = (
-            "SELECT entity, rule, hour, count, severity, first, last, techniques, title "
-            "FROM observation WHERE hour >= ? AND hour < ?"
+            "SELECT entity, rule, hour, count, severity, first, last, techniques, title, "
+            "expected FROM observation WHERE hour >= ? AND hour < ?"
         )
         args: list[Any] = [_t(since), _t(until)]
         if entity is not None:
@@ -245,9 +261,31 @@ class Ledger:
                 last=_dt(r[6]),  # type: ignore[arg-type]
                 techniques=tuple(json.loads(r[7])),
                 title=r[8],
+                expected=bool(r[9]),
             )
             for r in rows
         ]
+
+    def set_expected(
+        self,
+        marks: Iterable[tuple[str, str, datetime, bool]],
+        *,
+        current: dict[tuple[str, str, datetime], bool] | None = None,
+    ) -> int:
+        """Set the ``expected`` mark of observations, (entity, rule, hour, expected), in one
+        transaction; a row whose ``current`` value is already the same is not written.  Returns the
+        number of rows changed."""
+        todo = [
+            (1 if flag else 0, entity, rule, _t(hour))
+            for entity, rule, hour, flag in marks
+            if current is None or current.get((entity, rule, hour)) != flag
+        ]
+        with transaction(self.path) as db:
+            db.executemany(
+                "UPDATE observation SET expected = ? WHERE entity = ? AND rule = ? AND hour = ?",
+                todo,
+            )
+        return len(todo)
 
     def entities(self, *, since: datetime, until: datetime) -> list[str]:
         with transaction(self.path) as db:
@@ -406,9 +444,10 @@ class Ledger:
                         raise LedgerError(f"{src}: the integrity check failed")
                     version = db.execute("SELECT max(version) FROM schema_version").fetchone()[0]
                     runs = int(db.execute("SELECT count(*) FROM run").fetchone()[0])
-                if version != SCHEMA_VERSION:
+                if version is None or not _OLDEST <= version <= SCHEMA_VERSION:
                     raise LedgerError(
-                        f"{src}: ledger schema version {version}, this code reads {SCHEMA_VERSION}"
+                        f"{src}: ledger schema version {version}, this code reads "
+                        f"{_OLDEST} to {SCHEMA_VERSION}"
                     )
                 with self.lock() as got:
                     if not got:
@@ -418,6 +457,8 @@ class Ledger:
                             "the ledger already holds runs; restoring over it would lose them"
                         )
                     backup_database(copy, self.path)
+                    with transaction(self.path) as db:  # a copy of an older ledger is brought up
+                        _migrate(db, int(version))
         except DatabaseError as exc:
             raise LedgerError(f"{src}: not a usable ledger: {exc}") from None
         return runs

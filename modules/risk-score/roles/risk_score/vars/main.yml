@@ -41,3 +41,13 @@ risk_score_settings:
     stale_minutes: "{{ risk_score_stale_minutes | float }}"
     max_unlisted: "{{ risk_score_max_unlisted | int }}"
   score: "{{ risk_score_score }}"
+# added to the settings only when the applies file is named (the section is absent otherwise)
+risk_score_expected_change_settings:
+  applies_file: "{{ risk_score_expected_change_applies_file }}"
+  lag_hours: "{{ risk_score_expected_change_lag_hours | float }}"
+  margin_minutes: "{{ risk_score_expected_change_margin_minutes | float }}"
+  min_hosts: "{{ risk_score_expected_change_min_hosts | int }}"
+  max_rows: "{{ risk_score_expected_change_max_rows | int }}"
+  live_paths: "{{ risk_score_expected_change_live_paths }}"
+  live_lag_minutes: "{{ risk_score_expected_change_live_lag_minutes | float }}"
+  never_paths: "{{ risk_score_expected_change_never_paths }}"
