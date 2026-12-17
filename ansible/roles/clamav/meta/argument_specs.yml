@@ -13,6 +13,24 @@ argument_specs:
         elements: str
         description: "Directory regular expressions clamscan skips (--exclude-dir)."
         default: []
+      clamav_known_files: &known
+        type: list
+        elements: dict
+        description: "Files known and kept on purpose, by exact content: an identical copy is not reported, a changed one is."
+        default: []
+        options:
+          sha256:
+            type: str
+            description: "The file's SHA-256, 64 lower-case hexadecimal digits."
+            required: true
+          size:
+            type: int
+            description: "The file's size in bytes."
+            required: true
+          reason:
+            type: str
+            description: "Why it is known, one line (for the reader of the settings; not written to the host)."
+            required: true
       clamav_private_mirror: &mirror
         type: str
         description: "A lab signature mirror (host name) freshclam uses instead of the public one; empty = public."
@@ -66,6 +84,8 @@ argument_specs:
     options:
       clamav_paths: *paths
       clamav_exclude_dirs: *exclude
+      clamav_known_files: *known
+      clamav_database_dir: *db
       clamav_private_mirror: *mirror
       clamav_freshclam_config: *freshclam
       clamav_cli: *cli

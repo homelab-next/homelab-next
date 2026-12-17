@@ -7,7 +7,11 @@
       - clamav_max_age_hours | int > 0
       - clamav_paths | select('match', '^/[^\n\r]*\Z') | list | length == clamav_paths | length
       - clamav_exclude_dirs | select('match', '^[^\n\r]+\Z') | list | length == clamav_exclude_dirs | length
+      - clamav_known_files | map(attribute='sha256') | select('match', '^[0-9a-f]{64}\Z') | list | length == clamav_known_files | length
+      - clamav_known_files | map(attribute='size') | map('int') | select('gt', 0) | list | length == clamav_known_files | length
+      - clamav_known_files | map(attribute='reason') | select('match', '^[^\n\r]*[^\s][^\n\r]*\Z') | list | length == clamav_known_files | length
       - clamav_private_mirror == '' or clamav_private_mirror is match('^[A-Za-z0-9][A-Za-z0-9.:-]*\Z')
       - clamav_max_signature_age_days | int > 0
     fail_msg: >-
-      clamav: an OnCalendar schedule ending in UTC, absolute paths, one-line exclusions, and a mirror host name or nothing
+      clamav: an OnCalendar schedule ending in UTC, absolute paths, one-line exclusions, known files
+      as {sha256 (64 lower-case hexadecimal digits), size in bytes, reason (one line)}, and a mirror host name or nothing

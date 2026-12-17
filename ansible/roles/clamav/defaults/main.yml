@@ -4,6 +4,9 @@
 # current, from clamav_private_mirror when one is set; a weekly timer runs clamscan over
 # clamav_paths (exit 0 clean, 1 found, 2 error). On-access scanning is not set up.
 clamav_exclude_dirs: []
+# Files known and kept on purpose (a research sample): {sha256, size, reason}. An exact copy is not
+# reported; a file that differs by one byte is.
+clamav_known_files: []
 clamav_private_mirror: ""
 clamav_max_signature_age_days: 3
 clamav_freshclam_config: /etc/clamav/freshclam.conf
