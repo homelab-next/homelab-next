@@ -39,6 +39,7 @@ class Fake:
         self.abilities: dict[str, dict] = {}
         self.adversaries: dict[str, dict] = {}
         self.ops: dict[str, dict] = {}
+        self.next_op = 1  # operation ids are fixed and in order
         self.fail: set[tuple[str, str]] = set()  # (method, path prefix) answered with a 500
         self.on_operation_created = None  # callback(fake) to change the server's state
 
@@ -110,7 +111,8 @@ class Fake:
                 return (200, {}) if self.adversaries.pop(parts[1], None) else (404, {})
         if head == "operations":
             if method == "POST":
-                oid = str(uuid.uuid4())
+                oid = str(uuid.UUID(int=self.next_op))
+                self.next_op += 1
                 adv = self.adversaries[body["adversary"]["adversary_id"]]
                 op = {
                     "id": oid,
