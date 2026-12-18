@@ -4,6 +4,8 @@ package backends
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,6 +78,22 @@ func TestExclusive_AnUnrefreshedDrainLapses(t *testing.T) {
 	}
 }
 
+func TestExclusive_RefreshKeepsQueuedDrainAliveWhileAdmissionIsFull(t *testing.T) {
+	ctx := context.Background()
+	p, clk := newPool(nil, Backend{Name: "big", MaxContext: 1 << 20, MaxConcurrent: 8})
+	if _, ok := p.Reserve(ctx, Affinity{}, "normal", ""); !ok {
+		t.Fatal("reserve")
+	}
+	p.ReserveExclusive(ctx, exclusiveBig, "run-big")
+	clk.add(drainTTL - time.Second)
+	p.RefreshExclusiveDrain("run-big")
+	clk.add(2 * time.Second)
+	p.Release("big", "normal")
+	if _, ok := p.Reserve(ctx, Affinity{}, "normal-2", ""); ok {
+		t.Fatal("a queued exclusive drain lapsed while refreshed")
+	}
+}
+
 func TestExclusive_GivesUpAfterMaxWaitCoolsOffThenDrainsAgain(t *testing.T) {
 	ctx := context.Background()
 	p, clk := newPool(nil, Backend{Name: "big", MaxContext: 1 << 20, MaxConcurrent: 8})
@@ -100,6 +118,43 @@ func TestExclusive_GivesUpAfterMaxWaitCoolsOffThenDrainsAgain(t *testing.T) {
 	p.ReserveExclusive(ctx, exclusiveBig, "run-big")
 	if !p.exclusivelyBlocked("big", "") {
 		t.Fatal("did not drain again after the cool-off")
+	}
+}
+
+// A drain that keeps giving up never fails the run: it cools off and drains again, and every
+// third give-up warns.
+func TestExclusive_KeepsCyclingAndWarnsAfterRepeatedGiveUps(t *testing.T) {
+	ctx := context.Background()
+	p, clk := newPool(nil, Backend{Name: "big", MaxContext: 1 << 20, MaxConcurrent: 8})
+	var logs []string
+	p.Log = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	p.DrainMaxWait, p.DrainCooloff = 3*time.Minute, time.Minute
+	if _, ok := p.Reserve(ctx, Affinity{}, "normal", ""); !ok {
+		t.Fatal("setup")
+	}
+	for cycle := 1; cycle <= 2*exclusiveDrainWarnGiveups; cycle++ {
+		p.ReserveExclusive(ctx, exclusiveBig, "run-big")
+		for range 4 {
+			clk.add(time.Minute)
+			p.RefreshExclusiveDrain("run-big")
+		}
+		clk.add(p.DrainCooloff + time.Second)
+	}
+	warns := 0
+	for _, l := range logs {
+		if strings.Contains(l, "WARNING exclusive run=run-big") {
+			warns++
+		}
+	}
+	if warns != 2 {
+		t.Fatalf("warnings = %d, want 2 (every %d give-ups): %v", warns, exclusiveDrainWarnGiveups, logs)
+	}
+	p.ReserveExclusive(ctx, exclusiveBig, "run-big")
+	p.exMu.Lock()
+	_, draining := p.exclusive["big"]
+	p.exMu.Unlock()
+	if !draining {
+		t.Fatal("the run stopped draining after repeated give-ups")
 	}
 }
 
