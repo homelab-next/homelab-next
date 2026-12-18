@@ -75,6 +75,7 @@ SHIPPED = [
     "greenbone_target",
     "hardware_metrics",
     "hnx_runtime",
+    "host_backup",
     "kernel_module_options",
     "last_run",
     "lynis",

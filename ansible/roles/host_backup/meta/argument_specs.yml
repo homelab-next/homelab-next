@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the backup client, write the credentials, the backup script and its timer, and enable the timer.
+    options:
+      host_backup_paths: &paths
+        type: list
+        elements: dict
+        description: "{name, path[, optional]} for each path to copy: the name is the archive's (name.pxar), the path absolute; a path that is missing on the host fails the run unless optional."
+        required: true
+      host_backup_pbs_authid: &authid
+        type: str
+        description: "The backup server's API token id (user@realm!token), role DatastoreBackup on the namespace only."
+        required: true
+      host_backup_pbs_host: &pbs_host
+        type: str
+        description: "The backup server's address as the host reaches it (from the registry or the site, never a literal in the role)."
+        required: true
+      host_backup_datastore: &datastore
+        type: str
+        description: "The datastore the snapshots go to."
+        required: true
+      host_backup_namespace: &namespace
+        type: str
+        description: "The namespace the host's class owns (for example the sensors' one)."
+        required: true
+      host_backup_pbs_port: &port
+        type: int
+        description: "The backup server's port."
+        default: 8007
+      host_backup_backup_id: &bid
+        type: str
+        description: "The backup id inside the namespace; empty = the host's short name."
+        default: ""
+      host_backup_excludes: &excl
+        type: list
+        elements: str
+        description: "Glob patterns dropped from every archive (rotating captures, large logs inside a chosen path)."
+        default: []
+      host_backup_install_client: &inst
+        type: bool
+        description: "Install the backup client from the vendor's Debian repository (needs the three repository inputs)."
+        default: true
+      host_backup_client_cli: &cli
+        type: str
+        description: "The client command (the backup server's own client)."
+        required: true
+      host_backup_client_package: &pkg
+        type: str
+        description: "The client's package name; empty = the client command's name."
+        default: ""
+      host_backup_client_repo_url: &repo
+        type: str
+        description: "The client-only repository's URL; required while host_backup_install_client is true."
+        default: ""
+      host_backup_client_keyring_url: &kurl
+        type: str
+        description: "The repository's signing key; required while host_backup_install_client is true."
+        default: ""
+      host_backup_client_keyring_sha256: &ksum
+        type: str
+        description: "The signing key's sha256; required while host_backup_install_client is true."
+        default: ""
+      host_backup_client_keyring_file: &kfile
+        type: path
+        description: "Where the signing key is stored."
+        default: /usr/share/keyrings/hnx-backup-client-archive-keyring.gpg
+      host_backup_client_sources_file: &sfile
+        type: path
+        description: "The repository's deb822 file."
+        default: /etc/apt/sources.list.d/hnx-backup-client.sources
+      host_backup_secret_env: &senv
+        type: dict
+        description: "Credentials from the secrets capability at run time (PBS_PASSWORD, PBS_FINGERPRINT); no literal default. Empty keeps the file already on the host."
+        default: {}
+      host_backup_env_file: &env
+        type: path
+        description: "Where the credentials are written (mode 0600)."
+        default: /etc/hnx/host-backup.env
+      host_backup_schedule: &sched
+        type: str
+        description: "When the scheduled run starts (systemd OnCalendar, ending in UTC)."
+        default: "*-*-* 09:00:00 UTC"
+      host_backup_max_age_hours: &age
+        type: int
+        description: "The health hook fails when the last run is older than this."
+        default: 36
+      host_backup_systemctl_cli: &sctl
+        type: str
+        description: "The systemctl command."
+        default: systemctl
+      host_backup_unit_dir: &units
+        type: path
+        description: "Where the service and timer units are written."
+        default: /etc/systemd/system
+      host_backup_state_dir: &state
+        type: path
+        description: "Where each run writes its exit status (last-run)."
+        default: /var/lib/homelabnext/host-backup
+      host_backup_last_run_dir: &lrd
+        type: path
+        description: "Where each run writes its last-run record (role last_run; the status hub's job-last-run mapping reads it)."
+        default: /var/lib/homelabnext/last-run
+      host_backup_last_run_group: &lrg
+        type: str
+        description: "The group that may read the last-run records."
+        default: root
+  config:
+    short_description: Write the credentials, the backup script and its timer, and enable the timer.
+    options:
+      host_backup_paths: *paths
+      host_backup_pbs_authid: *authid
+      host_backup_pbs_host: *pbs_host
+      host_backup_pbs_port: *port
+      host_backup_datastore: *datastore
+      host_backup_namespace: *namespace
+      host_backup_backup_id: *bid
+      host_backup_excludes: *excl
+      host_backup_client_cli: *cli
+      host_backup_secret_env: *senv
+      host_backup_env_file: *env
+      host_backup_schedule: *sched
+      host_backup_systemctl_cli: *sctl
+      host_backup_unit_dir: *units
+      host_backup_state_dir: *state
+      host_backup_last_run_dir: *lrd
+      host_backup_last_run_group: *lrg
+  health:
+    short_description: Fail unless a recent host backup ran and exited 0.
+    options:
+      host_backup_max_age_hours: *age
+      host_backup_state_dir: *state
+  readiness:
+    short_description: No dependency; succeeds.
+    options: {}
+  backup:
+    short_description: Nothing to back up of its own; the host's paths are the backup.
+    options: {}
+  restore:
+    short_description: Restore with the client into a scratch directory; the role does not.
+    options: {}
+  upgrade:
+    short_description: Nothing pinned; the vendor's package follows the patching control.
+    options: {}
+  export:
+    short_description: Nothing to export; the snapshots are the backup server's.
+    options: {}
