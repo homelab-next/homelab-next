@@ -2069,7 +2069,11 @@ def test_the_suricata_rules_alert_on_drop_ratio_reassembly_failures_and_a_blind_
     assert r.returncode == 0, r.stdout + r.stderr
     rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
     by = {x["alert"]: x for g in rules["groups"] if g["name"] == "hnx-suricata" for x in g["rules"]}
-    assert sorted(by) == ["SuricataKernelDropsHigh", "SuricataMetricsBlind", "SuricataStreamInsertFailures"]
+    assert sorted(by) == [
+        "SuricataKernelDropsHigh",
+        "SuricataMetricsBlind",
+        "SuricataStreamInsertFailures",
+    ]
     drops = by["SuricataKernelDropsHigh"]["expr"]
     assert "increase(hnx_suricata_capture_kernel_drops[15m])" in drops and "0.05 *" in drops
     assert "hnx_suricata_tcp_insert_data_normal_fail" in by["SuricataStreamInsertFailures"]["expr"]
