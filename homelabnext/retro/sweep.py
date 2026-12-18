@@ -38,6 +38,7 @@ __all__ = [
     "SweepResult",
     "check_days",
     "plan_spans",
+    "read_time",
     "sweep",
     "sweep_sql",
     "window_sql",
@@ -148,7 +149,7 @@ def _params(hunt: Hunt, chunk: Sequence[Indicator], since: datetime, until: date
     return {**out, "since": since, "until": until}
 
 
-def _time(value: Any) -> datetime:
+def read_time(value: Any) -> datetime:
     if isinstance(value, str):
         value = datetime.fromisoformat(value)
     if not isinstance(value, datetime):
@@ -212,10 +213,10 @@ def sweep(
             row = rows[0] if rows else {}
             n += int(row.get("n") or 0)
             if row.get("oldest") is not None:
-                t = _time(row["oldest"])
+                t = read_time(row["oldest"])
                 oldest = t if oldest is None else min(oldest, t)
             if row.get("newest") is not None:
-                t = _time(row["newest"])
+                t = read_time(row["newest"])
                 newest = t if newest is None else max(newest, t)
         res.tables[table] = {"n": n, "oldest": oldest, "newest": newest}
     for hunt in hunts:
@@ -240,7 +241,7 @@ def sweep(
                         continue
                     ent = str(r.get("entity") or "") or "(unknown)"
                     key = (by_value[value].indicator_id, hunt.table, ".".join(hunt.match), ent)
-                    first, last = _time(r["first_event"]), _time(r["last_event"])
+                    first, last = read_time(r["first_event"]), read_time(r["last_event"])
                     cur = merged.get(key)
                     if cur is None:
                         merged[key] = {

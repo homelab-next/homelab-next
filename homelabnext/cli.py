@@ -413,8 +413,9 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
     "retro": (
-        "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
-        "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing)",
+        "re-check old events for indicators that arrived later (docs/retro.md): sweep (a person's own "
+        "read-only search of a list; stores nothing), run (queue and sweep within the caps, storing "
+        "sightings), list, show, status, rule (a person's ruling), ignore",
         lambda a: importlib.import_module("homelabnext.retro.cli").main(a),
     ),
     "exercise": (

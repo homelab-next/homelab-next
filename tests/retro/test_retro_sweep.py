@@ -349,7 +349,8 @@ def test_no_statement_writes_and_no_writer_is_named():
     for sql, _ in lake.statements:
         assert re.match(r"SELECT\b", sql)
         assert not re.search(r"\b(INSERT|UPDATE|DELETE|MERGE|CREATE|DROP|ALTER|TRUNCATE)\b", sql)
-    text = "\n".join(p.read_text() for p in PACKAGE.glob("*.py"))
+    # the one writer is store.py (slice R2), to the retro schema only; see test_retro_store.py
+    text = "\n".join(p.read_text() for p in PACKAGE.glob("*.py") if p.name != "store.py")
     assert not re.search(r"detection_finding|raw_archive|\bINSERT\b|\bCREATE TABLE\b", text)
     # only soc event tables are read
     assert {h.table for h in HUNTS} <= {

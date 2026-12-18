@@ -178,6 +178,7 @@ class _Engine:
         *,
         credential_ref: str = CREDENTIAL_REF,
         default_user: str = "analyzer:source-census",
+        deadline: float | None = None,
     ) -> None:
         from homelabnext.conform.adapters._env import AdapterConfigError
         from homelabnext.conform.adapters.lake import make_clients
@@ -195,23 +196,35 @@ class _Engine:
         except (AdapterConfigError, LakeError, LookupError, ValueError) as exc:
             raise _Usage(f"lake endpoints: {exc}") from None
         engine.catalog, engine.schema = live["catalog"], live.get("namespace", "soc")
-        self._engine = engine
+        self._engine, self._deadline = engine, deadline
 
     def query(self, sql: str, params: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         from .sqlparams import check_params, to_qmark
 
         text, args = to_qmark(sql, check_params(sql, params))
-        return self._engine.execute(text, args).rows
+        bound = {} if self._deadline is None else {"deadline": self._deadline}
+        return self._engine.execute(text, args, **bound).rows
 
 
-def open_engine(live: Mapping[str, Any], *, credential_ref: str, default_user: str) -> _Engine:
+def open_engine(
+    live: Mapping[str, Any],
+    *,
+    credential_ref: str,
+    default_user: str,
+    deadline: float | None = None,
+) -> _Engine:
     """The read-only engine client for another reader of the lake (the risk scorer): ``live`` is
     the settings' ``lake`` section; its ``credential_file`` is read here (owner-only, 0600) and the
     password is kept in the process environment under ``credential_ref``, never in an argument.
+    ``deadline`` (seconds, as the blue planner's ``deadline_s``) bounds every statement: the engine
+    cancels the query and raises ``LakeError`` once it has passed; ``None`` leaves it unbounded.
     A bad file or an unreachable registry raises ``LakeError``."""
     try:
         password = _secret_from_file(live["credential_file"], "lake.credential_file")
-        return _Engine(live, password, credential_ref=credential_ref, default_user=default_user)
+        return _Engine(
+            live, password, credential_ref=credential_ref, default_user=default_user,
+            deadline=deadline,
+        )  # fmt: skip
     except _Usage as exc:
         raise LakeError(str(exc)) from None
 
