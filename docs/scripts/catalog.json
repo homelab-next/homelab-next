@@ -585,7 +585,7 @@
         "2": "usage error"
       },
       "id": "ci-runner-feeder",
-      "inputs": "--repo, --host, --ssh-key, --labels; the forge token from HNX_CI_FORGE_TOKEN, or the forge CLI's own stored login (--token-command)",
+      "inputs": "--repo, --host and --tag (or --pool TAG=USER@ADDRESS, repeatable), --ssh-key, --labels; the forge token from HNX_CI_FORGE_TOKEN, or the forge CLI's own stored login (--token-command)",
       "kind": "service",
       "language": "python",
       "outputs": "registrations pushed over SSH to the host's forced command; deleted orphan registrations; the runner-selection variable",

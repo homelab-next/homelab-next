@@ -88,6 +88,20 @@ hnx-ci-feeder --repo <owner>/<name> --host <slots account>@<runner host> --ssh-k
   --known-hosts <file> --labels self-hosted,linux,x64,<pool label> --selection-var <SWITCH VARIABLE>
 ```
 
+One feeder can serve several runner hosts: give `--pool <tag>=<account>@<host>` once per host
+instead of `--host`/`--tag` (the two forms are exclusive; the key and known-hosts file are shared,
+tags are letters and digits and unique). Each host is fed from its own status and `--buffer`, its
+registrations are named `hnx-ci-<tag>-...`, and orphans and idle runners are judged only within
+that prefix, so one host's spooled registrations are never another host's orphans. A second
+repository (`--also`) is served on every host, with names `hnx-ci-<tag>-<also tag>-...`. The
+selection variable stays `on` while any host answers and goes `off` only when none has for
+`--down-after`; a host that fails does not stop the others' round (the round still reports it).
+
+```sh
+hnx-ci-feeder --repo <owner>/<name> --ssh-key <key> --known-hosts <file> \
+  --pool pma=<account>@<host a> --pool pmb=<account>@<host b> --selection-var <SWITCH VARIABLE>
+```
+
 The token comes from `HNX_CI_FORGE_TOKEN` or, by default, the forge CLI's stored login
 (`--token-command`); it needs administration of the repository's runners, never leaves the
 feeder's process and is never printed. Health on the host fails when no slot holds a registration
