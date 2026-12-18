@@ -786,6 +786,8 @@ What is enforced:
   `network.extra_addresses`,
   or its events from them go unlabelled. On a site whose `log-pipeline` is pass-through nothing
   sets it and they stay silent.
+  `det:tailscale-derp-from-unenrolled-host` alerts on a DERP relay DNS lookup whose observed
+  client receives `labels.hnx_enrolled: false` from the log pipeline's registry lookup.
 - **Agent sessions as modules.** A module role (an agent runtime included) already gets its own
   default-deny chain from `homelabnext.modules.egress`.
 

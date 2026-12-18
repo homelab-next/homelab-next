@@ -1,0 +1,17 @@
+{
+  "schema": "homelabnext.detections.fixture/v1",
+  "spdx": "Apache-2.0",
+  "name": "enrolled-client-derp-query",
+  "description": "an enrolled observed client resolves a DERP relay",
+  "event": {
+    "labels": {
+      "hnx_runtime": "none",
+      "hnx_enrolled": "true"
+    },
+    "dns": {
+      "question": {
+        "name": "derp7.tailscale.com"
+      }
+    }
+  }
+}

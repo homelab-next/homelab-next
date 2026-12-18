@@ -160,6 +160,10 @@ def test_enrich_sets_the_table_value_only(event, observed, want):
     assert FLAT_KEY not in out
     labels = out.get("labels")
     assert (labels.get(LABEL) if isinstance(labels, dict) else None) == want
+    if canonical_address(observed) is None:
+        assert not isinstance(labels, dict) or "hnx_enrolled" not in labels
+    else:
+        assert labels["hnx_enrolled"] == ("true" if want is not None else "false")
 
 
 def test_enrich_changes_nothing_else_and_copies():
@@ -167,14 +171,18 @@ def test_enrich_changes_nothing_else_and_copies():
     before = copy.deepcopy(event)
     out = enrich(event, "198.51.100.130", _table())
     assert event == before
-    assert out == {"labels": {"site": "lab-a", LABEL: "model"}, "dns": {"question": {"name": "a"}}}
+    assert out == {
+        "labels": {"site": "lab-a", LABEL: "model", "hnx_enrolled": "true"},
+        "dns": {"question": {"name": "a"}},
+    }
     out["dns"]["question"]["name"] = "b"
     assert event == before, "the result shares structure with the input"
 
 
 def test_enrich_keeps_a_malformed_labels_value_when_there_is_nothing_to_set():
-    assert enrich({"labels": "x"}, "203.0.113.9", _table()) == {"labels": "x"}
-    assert enrich({"labels": ["x"]}, "203.0.113.9", _table()) == {"labels": ["x"]}
+    assert enrich({"labels": "x"}, None, _table()) == {"labels": "x"}
+    assert enrich({"labels": ["x"]}, None, _table()) == {"labels": ["x"]}
+    assert enrich({"labels": "x"}, "203.0.113.9", _table()) == {"labels": {"hnx_enrolled": "false"}}
 
 
 def test_enrich_drops_every_spelling_that_folds_to_the_label():
@@ -188,10 +196,20 @@ def test_enrich_drops_every_spelling_that_folds_to_the_label():
     }
     out = enrich(event, "198.51.100.130", _table())
     assert out == {
-        "labels": {"site": "lab-a", LABEL: "model"},
+        "labels": {"site": "lab-a", LABEL: "model", "hnx_enrolled": "true"},
         "LABELS": {"zone": "compute"},
         "labelsx": {"hnx_runtime": "kept: not a labels key"},
         "message": "hnx_runtime none",
+    }
+
+
+def test_enrich_replaces_every_spelling_of_enrollment_marker():
+    event = {
+        "Labels.HNX_ENROLLED": "true",
+        "labels": {"HNX_Enrolled": "true", "site": "lab-a"},
+    }
+    assert enrich(event, "203.0.113.9", _table()) == {
+        "labels": {"site": "lab-a", "hnx_enrolled": "false"}
     }
 
 

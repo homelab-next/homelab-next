@@ -37,6 +37,12 @@ written by another service about a client (a resolver's query log, a proxy's acc
 client address that service recorded. The collector supplies it beside the event. The table is
 keyed by address only: a host name in a log line is the sender's own claim.
 
+For every valid observed IP, the same lookup also sets `labels.hnx_enrolled` to the string `true`
+when the address belongs to a guest and `false` when it does not. The pipeline removes any version
+of that label carried by the event first. `det:tailscale-derp-from-unenrolled-host` matches the
+positive value `false` for DNS queries to DERP relays, which compiles to both supported back ends.
+Missing or malformed observed addresses receive neither enrollment marker nor runtime label.
+
 The rule for one event is `homelabnext.logpipeline.enrich(event, observed, table)`. A record that
 is not an object (an array, a string, null) has nowhere to carry the label and nothing the rule
 reads, so it passes through unchanged rather than failing the batch it came in.

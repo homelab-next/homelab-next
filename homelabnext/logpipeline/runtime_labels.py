@@ -39,6 +39,9 @@ from typing import Any
 #: the label key under ``labels``; ``FLAT_KEY`` is the same field as one dotted key
 LABEL = "hnx_runtime"
 FLAT_KEY = f"labels.{LABEL}"
+#: pipeline-owned enrollment marker used by detections that must match unknown guests positively
+ENROLLED_LABEL = "hnx_enrolled"
+ENROLLED_FLAT_KEY = f"labels.{ENROLLED_LABEL}"
 SCHEMA = "homelabnext.logpipeline.runtime_labels/v1"
 #: ``model``: serves models or runs model-written code; ``none``: a known guest that does neither
 VALUES = ("model", "none")
@@ -176,7 +179,13 @@ def enrich(event: Any, observed: Any, table: RuntimeTable) -> Any:
         return copy.deepcopy(event)
     out = copy.deepcopy(dict(event))
     drop_label(out, FLAT_KEY, LABEL)
-    value = table.lookup(observed)
+    drop_label(out, ENROLLED_FLAT_KEY, ENROLLED_LABEL)
+    address = canonical_address(observed)
+    value = table.lookup(address) if address is not None else None
+    if address is not None:
+        if not isinstance(out.get("labels"), dict):
+            out["labels"] = {}
+        out["labels"][ENROLLED_LABEL] = "true" if value is not None else "false"
     if value is not None:
         if not isinstance(out.get("labels"), dict):
             out["labels"] = {}

@@ -13,5 +13,6 @@ entries:
   det:new-service-creation: 900003
   det:ssh-authorized-key-added: 900004
   det:suspicious-encoded-powershell: 900005
+  det:tailscale-derp-from-unenrolled-host: 900012
   det:web-shell-write: 900006
 retired: []
