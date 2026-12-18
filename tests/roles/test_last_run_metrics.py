@@ -288,7 +288,10 @@ def test_the_job_rules_query_the_label_the_metrics_service_gives_the_job_id():
         rules[name] = block
     assert "expr: last_over_time(hw_job_last_run_ok[10m]) == 0\n" in rules["JobLastRunFailed"]
     assert re.search(r"for: \{\{ \w+_alert_job_failed_for \}\}", rules["JobLastRunFailed"])
-    assert "time() - hw_job_next_run_due_timestamp_seconds > 0" in rules["JobNotRunRecently"]
+    assert (
+        "max by (instance) (hw_collector_last_run_timestamp_seconds) - on (instance) group_right"
+        " hw_job_next_run_due_timestamp_seconds > 0" in rules["JobNotRunRecently"]
+    )
     assert "hw_collector_last_run_timestamp_seconds < 300" in rules["JobNotRunRecently"]
     assert re.search(r"for: \{\{ \w+_alert_job_overdue_for \}\}", rules["JobNotRunRecently"])
     assert "honor_labels" not in SCRAPE_CONFIG.read_text()

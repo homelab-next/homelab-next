@@ -1311,7 +1311,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, exported_job: "timer:m/j", unit: j.service}
             exp_annotations: {summary: "a job timer:m/j failed on its last run (systemctl status j.service; journalctl -u j.service)"}
-  - name: a job past its due time for an hour warns; not one due later, nor one in a metrics file that stopped
+  - name: a job past its due time for an hour warns; not one due later, nor one in a metrics file that stopped, nor one that runs every minute
     interval: 1m
     input_series:
       - {series: 'hw_job_next_run_due_timestamp_seconds{instance="a", exported_job="timer:m/j", unit="j.service"}', values: '600x100'}
@@ -1320,6 +1320,9 @@ tests:
       - {series: 'hw_collector_last_run_timestamp_seconds{instance="b"}', values: '0+60x100'}
       - {series: 'hw_job_next_run_due_timestamp_seconds{instance="c", exported_job="timer:m/j", unit="j.service"}', values: '600x100'}
       - {series: 'hw_collector_last_run_timestamp_seconds{instance="c"}', values: '0x100'}
+      # every minute: the collector looked 50 s ago and the job was next due 20 s after that, so 30 s ago as of now
+      - {series: 'hw_job_next_run_due_timestamp_seconds{instance="d", exported_job="timer:m/j", unit="j.service"}', values: '-30+60x100'}
+      - {series: 'hw_collector_last_run_timestamp_seconds{instance="d"}', values: '-50+60x100'}
     alert_rule_test:
       - eval_time: 60m
         alertname: JobNotRunRecently
