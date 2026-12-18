@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The published-media path prefixes the content checks skip (no_raw_endpoints, leak_scan including
+# --history, private_leak_check, product_name_lint, hygiene). Read through homelabnext/published_media.py.
+# Exactly two folders; a test holds this shape. A third prefix is a reviewed change to that test.
+published_media:
+  - prefix: docs/explorer/
+    reason: self-contained HTML explorers, published as-is, carrying inlined data and scripts that are not source and are not read by the content checks
+  - prefix: docs/video/
+    reason: narrated videos, published as-is; binary and large, not text the content checks can read

@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [make:gates]
 #   invariant: [X-01]
-#   inputs: the tree; tools/no_raw_endpoints.allow.yml
+#   inputs: the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.yml
 #   outputs: one line per violation (or a census)
 #   exit:
 #     "0": clean
@@ -48,6 +48,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import yaml  # noqa: E402
 
+from homelabnext import published_media  # noqa: E402
 from homelabnext.endpoints_scan import (  # noqa: E402,F401  (re-exported for callers and tests)
     DEFAULT_ALLOWLIST,
     FOUR_PART_TYPES,
@@ -89,6 +90,11 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
     except (AllowlistError, yaml.YAMLError) as exc:
         print(f"no_raw_endpoints: bad allowlist: {exc}", file=err)
         return 2
+    try:
+        media = published_media.prefixes(root)
+    except published_media.PublishedMediaError as exc:
+        print(f"no_raw_endpoints: {exc}", file=err)
+        return 2
     findings, scanned = scan_tree(root, allow)
     if args.census:
         by_rule = Counter(f.rule for f in findings)
@@ -121,6 +127,8 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
                 file=err,
             )
         print(f"no_raw_endpoints: {len(findings)} violation(s), {scanned} files scanned", file=out)
+        if media:
+            print(published_media.note("no_raw_endpoints", media), file=out)
     return 1 if findings else 0
 
 

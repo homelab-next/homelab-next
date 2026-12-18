@@ -6,7 +6,7 @@
 #   purpose: Fail when a tracked file is a symlink, larger than 512 KB, holds a merge-conflict marker or a private key block, or is YAML or JSON that does not parse.
 #   owner: maintainers
 #   trigger: [make:hygiene]
-#   inputs: the tracked tree (git ls-files), from the repository root or ROOT
+#   inputs: the tracked tree (git ls-files), from the repository root or ROOT; tools/published_media.yml
 #   outputs: "one line per problem, or hygiene: clean"
 #   exit:
 #     "0": every tracked file is clean
@@ -32,6 +32,12 @@ from pathlib import Path
 
 import yaml
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from homelabnext import published_media  # noqa: E402
+
 #: fixtures that are malformed on purpose (a role-lint parse-error case)
 INVALID_ON_PURPOSE = ("tests/roles/fixtures/RL000/",)
 LIMIT = 512 * 1024
@@ -51,9 +57,10 @@ def problems(root: Path) -> list[str]:
     files = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True
     )
+    media = published_media.prefixes(root)
     out = []
     for name in files.stdout.decode().split("\0"):
-        if not name:
+        if not name or published_media.is_published(name, media):
             continue
         path = root / name
         if os.path.islink(path):
@@ -84,8 +91,15 @@ def problems(root: Path) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     root = Path(args[0]) if args else Path(__file__).resolve().parent.parent
-    found = problems(root)
+    try:
+        found = problems(root)
+        media = published_media.prefixes(root)
+    except published_media.PublishedMediaError as exc:
+        print(f"hygiene: {exc}")
+        return 1
     print("\n".join(found) or "hygiene: clean")
+    if media:
+        print(published_media.note("hygiene", media))
     return 1 if found else 0
 
 

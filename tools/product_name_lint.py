@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [make:gates, make:product-names-baseline, make:ratchets]
 #   invariant: [X-11]
-#   inputs: the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base)
+#   inputs: the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.yml
 #   outputs: one line per violation; --update rewrites the baseline when no product's total rises
 #   exit:
 #     "0": clean
@@ -95,6 +95,7 @@ if str(REPO_ROOT) not in sys.path:
 try:
     import yaml
 
+    from homelabnext import published_media
     from homelabnext.state.store import atomic_write_text
 except ImportError as _exc:  # the lint cannot run: "could not measure", never a pass or a fail
     print(f"product_name_lint: cannot import {_exc.name}", file=sys.stderr)
@@ -585,7 +586,16 @@ def _git(root: Path, *args: str, text: bool = True) -> subprocess.CompletedProce
 
 def tree_files(root: Path) -> list[str]:
     """The tracked and untracked-but-not-ignored entries under ROOT (relative to it), or every
-    file outside a git work tree.  A submodule is listed by its path, for its name."""
+    file outside a git work tree, less published media (tools/published_media.yml).  A submodule
+    is listed by its path, for its name."""
+    try:
+        media = published_media.prefixes(root)
+    except published_media.PublishedMediaError as exc:
+        raise LintError(str(exc)) from None
+    return [f for f in _tree_files(root) if not published_media.is_published(f, media)]
+
+
+def _tree_files(root: Path) -> list[str]:
     inside = _git(root, "rev-parse", "--is-inside-work-tree")
     if inside is not None and inside.returncode == 0 and inside.stdout.strip() == "true":
         r = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", text=False)
@@ -917,6 +927,7 @@ def _main(argv: list[str] | None) -> int:
     vocab = vocabulary(root, args.overlay, args.roles or root / ROLES)
     globs = [*ALWAYS_ALLOWED, *(g for g, _ in allowlist(root))]
     hits = scan(root, vocab, globs, product_allowlist(root))
+    media = published_media.prefixes(root)  # tree_files has read it; a bad list raised there
     if args.init:
         if baseline.exists() or baseline.is_symlink():
             raise LintError(f"{baseline} exists; --init is for the first adoption")
@@ -974,6 +985,8 @@ def _main(argv: list[str] | None) -> int:
             f"product_name_lint: {len(new)} new, {len(stale)} stale, {len(grew)} grown; "
             f"{len(vocab.by_key)} name(s), {total} baselined occurrence(s) in {len(hits)} path(s)"
         )
+        if media:
+            print(published_media.note("product_name_lint", media))
     return 1 if new or stale or grew else 0
 
 

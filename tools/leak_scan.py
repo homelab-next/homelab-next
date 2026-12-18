@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [ci:ci/leak-scan, ci:ci/packaging, ci:release/build, make:leak-scan, make:leak-scan-history, make:secret-scan, pre-commit:leak-scan, pre-commit:secret-scan, script:allowlist-ratchet, script:coverage-floor, script:private-leak-check]
 #   invariant: [F-05, F-18, Q-06]
-#   inputs: paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE
+#   inputs: paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.yml
 #   outputs: one line per hit
 #   exit:
 #     "0": clean
@@ -87,7 +87,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 # Shapes shared with the prompt screener (homelabnext.agent.screen); stdlib only.
-from homelabnext import shapes  # noqa: E402
+from homelabnext import published_media, shapes  # noqa: E402
 
 EXIT_CLEAN = 0
 EXIT_HIT = 1
@@ -1020,21 +1020,48 @@ def _git_files(directory: Path) -> list[Path] | None:
     return [directory / n for n in names]
 
 
+def published_prefixes(root: Path) -> tuple[str, ...]:
+    """The published-media prefixes of the checkout at ``root`` (tools/published_media.yml)."""
+    try:
+        return published_media.prefixes(root)
+    except published_media.PublishedMediaError as exc:
+        raise ConfigError(str(exc)) from None
+
+
+def _is_published(f: Path, root: Path, prefixes: tuple[str, ...]) -> bool:
+    if not prefixes:
+        return False
+    try:
+        rel = f.resolve().relative_to(root.resolve()) if f.is_absolute() else f
+    except ValueError:
+        return False
+    return published_media.is_published(rel.as_posix(), prefixes)
+
+
 def iter_files(paths: Iterable[str], walk: bool = False) -> Iterator[Path | Skipped]:
     """Files to scan under ``paths``, and each directory that could not be listed.
 
-    ``walk`` ignores git (and so its ignore rules) and prunes nothing but ``.git``.
+    ``walk`` ignores git (and so its ignore rules) and prunes nothing but ``.git``.  Published
+    media (tools/published_media.yml of the directory, or of the working directory for a file
+    named on its own) is left out.
     """
+    cwd_media: tuple[str, ...] | None = None
     for raw in paths:
         p = Path(raw)
         if not p.exists() and not p.is_symlink():
             raise ConfigError(f"path does not exist: {raw}")
         if not p.is_dir() or p.is_symlink():
-            yield p
+            if cwd_media is None:
+                cwd_media = published_prefixes(Path.cwd())
+            if not _is_published(p, Path.cwd(), cwd_media):
+                yield p
             continue
+        media = published_prefixes(p)
         tracked = None if walk else _git_files(p)
         if tracked is not None:
             for f in tracked:
+                if _is_published(f.relative_to(p) if media else f, p, media):
+                    continue
                 if f.exists() or f.is_symlink():  # deleted-but-tracked files are skipped
                     yield f
             continue
@@ -1059,6 +1086,8 @@ def iter_files(paths: Iterable[str], walk: bool = False) -> Iterator[Path | Skip
             )
             for name in sorted(files):
                 if name == ".git":  # worktree pointer file
+                    continue
+                if media and _is_published(Path(root, name).relative_to(p), p, media):
                     continue
                 yield Path(root) / name
         yield from unlisted
@@ -1169,6 +1198,7 @@ def scan_history(
         raise ConfigError(f"git log {rev_range!r} failed: {out.stderr.decode(errors='replace')}")
     pats = list(patterns)
     hits: list[Hit] = []
+    media = published_prefixes(cwd or Path.cwd())
     sha, path, lineno = "?", "?", 0
     for raw in out.stdout.decode("utf-8", "replace").splitlines():
         if raw.startswith("commit ") and len(raw) == 47:
@@ -1179,6 +1209,9 @@ def scan_history(
             m = HUNK_RE.match(raw)
             lineno = int(m.group(1)) if m else 0
         elif raw.startswith("+"):
+            if published_media.is_published(path, media):
+                lineno += 1
+                continue
             for h in scan_text(raw[1:], f"{sha}:{path}", pats, denylist, path=path):
                 hits.append(Hit(h.path, lineno, h.pattern, h.shown))
             lineno += 1
@@ -1200,6 +1233,21 @@ def check_authors(rev_range: str, cwd: Path | None = None) -> list[str]:
         ):
             bad.append(f"{sha}: identity is not a noreply address ({email.split('@')[-1]})")
     return sorted(set(bad))
+
+
+def _say_published(args: argparse.Namespace) -> None:
+    """Say that published media was not scanned (path and --history scans), never silently."""
+    if args.stdin or args.check_authors:
+        return
+    roots = (
+        [Path.cwd()] if args.history else [Path(p) for p in args.paths or ["."] if Path(p).is_dir()]
+    )
+    seen: list[str] = []
+    for r in roots:
+        seen += [p for p in published_prefixes(r) if p not in seen]
+    line = published_media.note("leak_scan", seen)
+    if line:
+        print(line)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1310,8 +1358,10 @@ def main(argv: list[str] | None = None) -> int:
             f"{len(problems)} other problem(s)",
             file=sys.stderr,
         )
+        _say_published(args)
         return EXIT_HIT
     print("leak_scan: clean")
+    _say_published(args)
     return EXIT_CLEAN
 
 
