@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/platform/ai_answer/1.0",
+  "x-draft": "ADR-0061 (proposed): built by homelabnext.provenance from a cascade decision (Decision.to_dict); not frozen until ADR-0061 is accepted",
+  "title": "AI answer record",
+  "description": "Which kind of producer gave an answer and why a cheaper path was not enough (ADR-0061; docs/decide.md). Names and numbers only: no text from an item, a prompt, an answer or a rationale is ever carried. A code or human answer carries no model fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "producer",
+    "why"
+  ],
+  "properties": {
+    "source": {
+      "enum": [
+        "code",
+        "model",
+        "human"
+      ]
+    },
+    "producer": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9._-]{0,63}$",
+      "description": "the tier, module or agent profile that answered; human when a person has to"
+    },
+    "model_role": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/mdl_id",
+      "description": "the role asked (model answers only)"
+    },
+    "model": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$",
+      "description": "the pinned backend model id, when the caller can know it"
+    },
+    "model_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$",
+      "description": "the gateway's X-Request-Id, to join the usage record"
+    },
+    "provider": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$",
+      "description": "for a call outside the gateway (the CLI guard): provider and model name"
+    },
+    "why": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "each cheaper path tried, in order, and why it was not enough",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tier",
+          "outcome"
+        ],
+        "properties": {
+          "tier": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+          },
+          "outcome": {
+            "enum": [
+              "abstained",
+              "below-threshold",
+              "error",
+              "timeout",
+              "invalid",
+              "uncorroborated",
+              "budget",
+              "overflow",
+              "not-applicable"
+            ]
+          }
+        }
+      }
+    },
+    "grounding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "grounded",
+            "review",
+            "no-claims",
+            "error"
+          ]
+        },
+        "cited": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "grounded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kinds_not_found": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          }
+        }
+      }
+    },
+    "prompt_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict"
+      ],
+      "properties": {
+        "verdict": {
+          "enum": [
+            "allowed",
+            "refused",
+            "observed"
+          ]
+        },
+        "release_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "model"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "model_role"
+            ]
+          },
+          {
+            "required": [
+              "provider"
+            ]
+          }
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "model_role"
+              ]
+            },
+            {
+              "required": [
+                "model"
+              ]
+            },
+            {
+              "required": [
+                "model_digest"
+              ]
+            },
+            {
+              "required": [
+                "request_id"
+              ]
+            },
+            {
+              "required": [
+                "provider"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

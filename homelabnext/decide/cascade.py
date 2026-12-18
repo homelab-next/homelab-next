@@ -33,6 +33,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from homelabnext.provenance import from_decision
+
 from .impact_scan import ImpactScanner
 from .spec import IMPACTS, DecisionSpec, TierSpec, impact_rank, max_impact
 from .tiers import Item, Tier, TierAnswer, TierError, TierInvalidOutput, TierTimeout
@@ -80,6 +82,9 @@ class Decision:
     audit: bool
     trace: tuple[Step, ...] = field(default_factory=tuple)
     corroboration: str | None = None  # noise gates: the reference a de-escalation stands on
+    #: ``(tier, model role)`` for each model tier of the spec, so the ``ai_answer`` record can name
+    #: the role asked; names only
+    tier_roles: tuple[tuple[str, str], ...] = ()
 
     @property
     def automatic(self) -> bool:
@@ -99,6 +104,7 @@ class Decision:
             "audit": self.audit,
             "trace": [s.to_dict() for s in self.trace],
             **({"corroboration": self.corroboration} if self.corroboration else {}),
+            "ai_answer": from_decision(self, dict(self.tier_roles)),
         }
 
 
@@ -284,4 +290,5 @@ class Cascade:
             audit=(not escalated) and audit_selected(spec.id, item.id, spec.sample_audit_pct),
             trace=tuple(steps),
             corroboration=corroboration,
+            tier_roles=tuple((t.name, t.model_role) for t in spec.tiers if t.model_role),
         )
