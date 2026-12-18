@@ -100,6 +100,8 @@ homelabnext = [
   "golden/examples/codemode/*.yml",
   "agent/*.yml",
   "risk/*.json",
+  "exercise/*.yml",
+  "exercise/chains/*.yml",
   "agent/terms.md",
   "agent/prompts/templates/*.yml",
   "agent/prompts/injection/*.yml",

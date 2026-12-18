@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# The allow list of the attack-the-lab loop (ADR-0064, proposed): the only Caldera abilities a
+# chain may name by id.  Each entry was read, with its Linux command, at the stockpile commit
+# below (the plugin the pinned Caldera release points at; modules/caldera/roles/caldera/defaults)
+# and is copied here verbatim.  A chain's technique, tactic and platform must agree with its
+# entry.  Adding an entry is a reviewed change: read the ability's Linux command in the pinned
+# source first, and keep it local to the guest.
+schema_version: "1.0"
+caldera_version: "5.3.0"
+caldera_commit: b24f6e7a99cab19cbf417009bda9b9c6c81abc31
+stockpile_commit: 08f37d8c1c5325910176d9fbaf9a83efccafd96c
+abilities:
+  - id: bd527b63-9f9e-46e0-9816-b8434d2b8989
+    name: Current User
+    tactic: discovery
+    technique: T1033
+    platform: linux
+    executor: sh
+    command: whoami
+  - id: 5a39d7ed-45c9-4a79-b581-e5fb99e24f65
+    name: System processes
+    tactic: discovery
+    technique: T1057
+    platform: linux
+    executor: sh
+    command: ps aux
+  - id: c1cd6388-3ced-48c7-a511-0434c6ba8f48
+    name: Find local users
+    tactic: discovery
+    technique: T1087.001
+    platform: linux
+    executor: sh
+    command: "cut -d: -f1 /etc/passwd | grep -v '_' | grep -v '#'"
+  - id: 422526ec-27e9-429a-995b-c686a29561a4
+    name: Dump history
+    tactic: credential-access
+    technique: T1552.003
+    platform: linux
+    executor: sh
+    command: cat ~/.bash_history
+  - id: de632c2d-a729-4b77-b781-6a6b09c148ba
+    name: Find private keys
+    tactic: credential-access
+    technique: T1552.004
+    platform: linux
+    executor: sh
+    command: 'for i in .key .pgp .gpg .ppk .p12 .pem .pfx .cer .p7b .asc .crt;do find /etc -maxdepth 3 -name "*${i}" 2>/dev/null;done;'
+  - id: 43b3754c-def4-4699-a673-1d85648fda6a
+    name: Avoid logs
+    tactic: defense-evasion
+    technique: T1070.003
+    platform: linux
+    executor: sh
+    command: '> $HOME/.bash_history && unset HISTFILE'

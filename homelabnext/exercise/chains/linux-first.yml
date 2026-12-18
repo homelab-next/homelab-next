@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# The first chain (detection-loop design, decision 8): six Linux steps from the pinned Caldera
+# release's ability library, then one the repository writes itself.  Every step runs on the
+# target guest only.  The authorized-key step is the known-answer step: the shipped Sigma rule
+# ssh-authorized-key-added should catch it, so a "missed" there means the loop or the telemetry
+# is at fault, not the coverage.
+schema_version: "1.0"
+id: linux-first
+name: First Linux chain
+description: Six library steps (discovery, credential access, defense evasion) and one repository-written persistence step with a known detection.
+caldera_version: "5.3.0"
+platform: linux
+abilities:
+  - id: 0b3070c8-1013-46e9-8328-7ce3a7de030e
+    name: Add an SSH authorized key, then remove it
+    description: Appends one fixed comment line, not a key (sshd ignores it, so no login becomes possible), to the current user's authorized_keys; the cleanup removes the line again. The write is what a detection sees.
+    tactic: persistence
+    technique: T1098.004
+    platform: linux
+    executor: sh
+    command: mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '# hnx-exercise-key (an exercise marker, not a key)' >> ~/.ssh/authorized_keys
+    cleanup: sed -i '/^# hnx-exercise-key (/d' ~/.ssh/authorized_keys
+steps:
+  - {ability: bd527b63-9f9e-46e0-9816-b8434d2b8989, technique: T1033, tactic: discovery, platform: linux, local_only: true}
+  - {ability: 5a39d7ed-45c9-4a79-b581-e5fb99e24f65, technique: T1057, tactic: discovery, platform: linux, local_only: true}
+  - {ability: c1cd6388-3ced-48c7-a511-0434c6ba8f48, technique: T1087.001, tactic: discovery, platform: linux, local_only: true}
+  - {ability: 422526ec-27e9-429a-995b-c686a29561a4, technique: T1552.003, tactic: credential-access, platform: linux, local_only: true}
+  - {ability: de632c2d-a729-4b77-b781-6a6b09c148ba, technique: T1552.004, tactic: credential-access, platform: linux, local_only: true}
+  - {ability: 43b3754c-def4-4699-a673-1d85648fda6a, technique: T1070.003, tactic: defense-evasion, platform: linux, local_only: true}
+  - {ability: 0b3070c8-1013-46e9-8328-7ce3a7de030e, technique: T1098.004, tactic: persistence, platform: linux, local_only: true}

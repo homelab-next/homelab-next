@@ -36,6 +36,7 @@ hardware that is not part of the first drop: document the interface and ship a f
 | `conformance/{protocols,suites}/codemode_executor.py conformance/fakes/{code_executor,code_executor_child}.py conformance/codemode-executor/` | codemode | ADR-0031 decision 10; docs/codemode.md CM-4 |
 | `homelabnext/codemode/{runner,journal,mcp_tools}.py conformance/{protocols,suites}/codemode_runner.py conformance/fakes/codemode_runner.py conformance/codemode-runner/ examples/mcp/hnx-codemode.yml` | codemode | ADR-0031 decisions 3, 7 and 10; docs/codemode.md CM-5b |
 | `homelabnext/projects/ conformance/{protocols,suites}/projects.py conformance/fakes/{project_store,openproject_api}.py docs/projects.md tests/projects/ examples/projects/` | projects | `hnx projects`; ADR-0020 |
+| `homelabnext/exercise/ schemas/platform/exercise_chain.schema.json tests/exercise/` | exercise | `hnx exercise`; ADR-0064 (proposed) |
 | `homelabnext/novelty/ schemas/platform/novelty_spec.schema.json schemas/ocsf/novelty_finding.v1.json docs/novelty.md tests/novelty/ examples/novelty/` | novelty | `hnx novelty`; ADR-0036 |
 | `homelabnext/{lake/census.py,lake/cli.py,logbursts.py} modules/source-census/ tests/{lake/test_source_census*.py,logbursts/} tests/modules/test_source_census_module.py tests/roles/test_source_census_role.py` | source-census | `hnx lake`, `hnx logbursts`; ADR-0049 decisions 8 and 9 |
 | `homelabnext/risk/ modules/risk-score/ docs/risk.md tests/risk/ tests/modules/test_risk_score_module.py tests/roles/test_risk_score_role.py` | risk-score | `hnx risk`; ADR-0060 |
@@ -553,6 +554,7 @@ change until its ADR is accepted):
 | `platform/broker_action` | 1.0 | `schemas/platform/broker_action.schema.json` | stable |
 | `platform/capability` | 1.0 | `schemas/platform/capability.schema.json` | stable |
 | `platform/customization` | 1.2 | `schemas/platform/customization.schema.json` | stable |
+| `platform/exercise_chain` | 1.0 | `schemas/platform/exercise_chain.schema.json` | draft |
 | `platform/export_manifest` | 1.0 | `schemas/platform/export_manifest.schema.json` | draft |
 | `platform/gateway_config` | 1.0 | `schemas/platform/gateway_config.schema.json` | draft |
 | `platform/guest` | 1.10 | `schemas/platform/guest.schema.json` | stable |

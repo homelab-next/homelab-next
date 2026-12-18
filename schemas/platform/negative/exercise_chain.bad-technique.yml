@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# A small chain: two library steps and one ability the chain defines (fixed command, cleanup).
+schema_version: "1.0"
+id: example-chain
+name: Example chain
+caldera_version: "5.3.0"
+platform: linux
+abilities:
+  - id: 7d9a1c52-3b1e-4f60-8a52-0c1b8f6e2a10
+    name: Touch a marker file, then remove it
+    tactic: persistence
+    technique: T1098.004
+    platform: linux
+    executor: sh
+    command: touch ~/.example-marker
+    cleanup: rm -f ~/.example-marker
+steps:
+  - {ability: bd527b63-9f9e-46e0-9816-b8434d2b8989, technique: 1033, tactic: discovery, platform: linux, local_only: true}
+  - {ability: 7d9a1c52-3b1e-4f60-8a52-0c1b8f6e2a10, technique: T1098.004, tactic: persistence, platform: linux, local_only: true}
