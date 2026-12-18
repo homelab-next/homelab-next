@@ -16,6 +16,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/inference"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner/runnertest"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/scrape"
 )
 
 var noAffinity = Affinity{}
@@ -802,5 +803,55 @@ func TestCall_FalloverSkipsABackendLeasedMeanwhile(t *testing.T) {
 		if s.Target.Backend == "b" {
 			t.Fatal("the fallover attempted a backend leased to another run since the chain began")
 		}
+	}
+}
+
+func TestCall_FalloverRespectsProbeCapacity(t *testing.T) {
+	r := runnertest.New(
+		runnertest.Fail(runner.BackendFault, "offline"),
+		runnertest.Answer("cloud answer"),
+	)
+	p, _ := newPool(r,
+		Backend{Name: "first", MaxConcurrent: 1},
+		Backend{Name: "busy", MaxConcurrent: 1, LoadProbeURLs: []string{"https://host-a.example.test/metrics"}},
+	)
+	p.LoadMetrics = testLoadMetrics
+	p.probes = map[string]*probeEntry{
+		"https://host-a.example.test/metrics": {
+			at: p.clock(), samples: []scrape.Sample{{Name: "engine:requests_running", Value: 1}},
+		},
+	}
+	p.PrimaryFirst = true
+	res, err := p.Call(context.Background(), session("run-fallover"), CloudFallback, noAffinity, "")
+	if err != nil || !res.UsedCloud {
+		t.Fatalf("Call = %+v, %v", res, err)
+	}
+	for _, got := range targets(r) {
+		if got == "busy" {
+			t.Fatal("fallover attempted a backend at its probe-reported capacity")
+		}
+	}
+}
+
+func TestCall_ReleasesReservationBeforeCloudFallback(t *testing.T) {
+	var p *Policy
+	r := runnertest.New(
+		runnertest.Fail(runner.BackendFault, "offline"),
+		func(context.Context, runner.Session) (*runner.Result, error) {
+			if got := p.InFlight("a"); got != 0 {
+				return nil, fmt.Errorf("reserved slot still held during cloud call: %d", got)
+			}
+			if p.exclusivelyBlocked("a", "run-cloud") {
+				return nil, errors.New("exclusive lease still held during cloud call")
+			}
+			return &runner.Result{Response: "cloud"}, nil
+		},
+	)
+	p, _ = newPool(r, Backend{Name: "a", MaxContext: 1 << 20, MaxConcurrent: 1})
+	if _, ok := p.ReserveExclusive(context.Background(), exclusiveBig, "run-cloud"); !ok {
+		t.Fatal("exclusive reservation failed")
+	}
+	if _, err := p.Call(context.Background(), session("run-cloud"), CloudFallback, exclusiveBig, "a"); err != nil {
+		t.Fatalf("Call = %v", err)
 	}
 }

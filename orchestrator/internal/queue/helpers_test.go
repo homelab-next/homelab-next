@@ -224,11 +224,12 @@ func setRetryBackoff(t *testing.T, d time.Duration) {
 // ReserveExclusive that succeeds must be paired with exactly one Release.
 type countingPool struct {
 	backends.Pool
-	mu       sync.Mutex
-	claims   map[string]int
-	releases map[string]int
-	reserves int
-	calls    []string // the reserved argument of each Call
+	mu        sync.Mutex
+	claims    map[string]int
+	releases  map[string]int
+	reserves  int
+	calls     []string // the reserved argument of each Call
+	refreshes int
 }
 
 func (c *countingPool) Reserve(ctx context.Context, a backends.Affinity, runID, agentKey string) (string, bool) {
@@ -270,6 +271,15 @@ func (c *countingPool) Call(ctx context.Context, s runner.Session, l backends.Lo
 	c.calls = append(c.calls, reserved)
 	c.mu.Unlock()
 	return c.Pool.Call(ctx, s, l, a, reserved)
+}
+
+func (c *countingPool) RefreshExclusiveDrain(runID string) {
+	c.mu.Lock()
+	c.refreshes++
+	c.mu.Unlock()
+	if p, ok := c.Pool.(interface{ RefreshExclusiveDrain(string) }); ok {
+		p.RefreshExclusiveDrain(runID)
+	}
 }
 
 // balanced fails the test unless every claim was released exactly once and nothing else was.
