@@ -411,6 +411,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "scan: check a prompt on stdin before it leaves for a cloud model; JSON record out; "
         "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs)",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
+    ),
     "retro": (
         "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
         "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing)",

@@ -408,7 +408,7 @@ def test_the_command_is_registered_and_prints_hits_skips_and_short_tables(tmp_pa
         capsys, ["sweep", "--config", settings(tmp_path), "--indicators-file", str(lst)], lake
     )
     assert code == 0, err
-    assert "bad.example.com" in out and "src_ip=192.0.2.10" in out
+    assert re.search(r"(?m)(^|\s)bad\.example\.com(\s|$)", out) and "src_ip=192.0.2.10" in out
     assert f"skipped: {addr(10, 0, 0, 1)}" in out and "private" in out
     assert "nothing stored" in out and "short:" in out
 
