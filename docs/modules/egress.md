@@ -1,6 +1,6 @@
 ---
-summary: 'Module egress reference: declared egress as network policy, the publishing gate, ADR-0033 egress points and follow-ups for labelled requests.'
-summary_of: outline:sha256:49ac3dda76b6b1ef
+summary: 'Module egress reference: declared egress as network policy, the publishing gate, ADR-0033 egress points and the prompt check before a cloud call.'
+summary_of: outline:sha256:d03b3a3866e41707
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: egress and publishing
