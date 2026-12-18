@@ -412,6 +412,10 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs)",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
+    "exercise": (
+        "the attack-the-lab loop: check-targets (who would pass the target guard)",
+        lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
+    ),
 }
 
 
