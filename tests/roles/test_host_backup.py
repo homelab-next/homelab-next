@@ -49,7 +49,11 @@ def render(name: str, **over) -> str:
     return env.get_template(name).render(**ctx)
 
 
-def run_script(tmp_path: Path, paths, *, secret="s3cret", client_rc=0):
+#: a stand-in value for the token secret, never a real one
+FAKE_PASSWORD = "-".join(("fixture", "only"))
+
+
+def run_script(tmp_path: Path, paths, *, password=FAKE_PASSWORD, client_rc=0):
     log = tmp_path / "client.log"
     client = tmp_path / "client"
     client.write_text(f'#!/bin/sh\necho "$PBS_REPOSITORY|$@" >> {log}\nexit {client_rc}\n')
@@ -66,8 +70,8 @@ def run_script(tmp_path: Path, paths, *, secret="s3cret", client_rc=0):
     )
     script.chmod(stat.S_IRWXU)
     env = {"PATH": os.environ["PATH"]}
-    if secret:
-        env["PBS_PASSWORD"] = secret
+    if password:
+        env["PBS_PASSWORD"] = password
     r = subprocess.run(["sh", str(script)], capture_output=True, text=True, env=env)
     return r, log, state / "last-run"
 
@@ -121,7 +125,7 @@ def test_a_missing_optional_path_is_fine_and_no_paths_is_not(tmp_path):
 def test_no_credentials_stops_before_the_client_runs(tmp_path):
     a = tmp_path / "a"
     a.mkdir()
-    r, log, last = run_script(tmp_path, [{"name": "a", "path": str(a)}], secret="")
+    r, log, last = run_script(tmp_path, [{"name": "a", "path": str(a)}], password="")
     assert r.returncode == 2 and not log.exists() and last.read_text().strip() == "2"
 
 
