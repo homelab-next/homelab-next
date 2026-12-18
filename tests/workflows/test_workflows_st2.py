@@ -1039,7 +1039,7 @@ def test_a_risky_action_is_held_and_the_broker_emits_decision_requested(tmp_path
 
 
 # ---------------------------------------------------------------- the shims
-def _load_shim(name: str, monkeypatch):
+def _load_shim(name: str, monkeypatch, cls: str | None = None):
     base = types.ModuleType("st2common.runners.base_action")
 
     class Action:
@@ -1054,7 +1054,7 @@ def _load_shim(name: str, monkeypatch):
     spec = importlib.util.spec_from_file_location(f"st2shim_{name}", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return getattr(mod, name.title())
+    return getattr(mod, cls or name.title())
 
 
 def test_the_rendered_shims_delegate_to_the_runtime(monkeypatch, tmp_path):
@@ -2139,3 +2139,31 @@ def test_an_unreadable_table_fails_the_run_and_never_reads_as_no_row(tmp_path):
     pin.write_text(json.dumps(doc))
     with pytest.raises(ValueError, match="does not declare"):
         _watch_step(pdir, "watch-honeypot-lake", "check", ev)
+
+
+# ---------------------------------------------------------------- the container crash triage action
+def test_the_triage_action_is_read_only_and_returns_the_classifier_result(monkeypatch):
+    action = _load_shim("container_crash_triage", monkeypatch, cls="ContainerCrashTriage")()
+    inspect_data = {
+        "RestartCount": 6,
+        "State": {"ExitCode": 1, "OOMKilled": False},
+        "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}},
+    }
+    result = action.run(
+        inspect_json=json.dumps(inspect_data),
+        log_tail="java.lang.OutOfMemoryError: Metaspace",
+    )
+    assert result["class"] == "jvm_oom_metaspace"
+    assert result["confidence"] == "high"
+    assert "metaspace" in result["suggested_change"].lower()
+    assert result["evidence"] == ["java.lang.OutOfMemoryError: Metaspace"]
+
+
+def test_the_triage_action_takes_only_observations():
+    meta = yaml.safe_load(
+        (OUT / "homelabnext" / "actions" / "container_crash_triage.yaml").read_text()
+    )
+    assert meta["runner_type"] == "python-script"
+    assert meta["enabled"] is True
+    assert set(meta["parameters"]) == {"inspect_json", "log_tail"}
+    assert all(item["required"] for item in meta["parameters"].values())

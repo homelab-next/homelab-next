@@ -630,7 +630,7 @@
    "stackstorm": 28
   },
   "homelabnext/workflows/st2.py": {
-   "stackstorm": 78
+   "stackstorm": 77
   },
   "homelabnext/workflows/st2_bridge.py": {
    "stackstorm": 18
@@ -1847,6 +1847,9 @@
   },
   "workflows/stackstorm/homelabnext/actions/admit.py": {
    "stackstorm": 4
+  },
+  "workflows/stackstorm/homelabnext/actions/container_crash_triage.py": {
+   "stackstorm": 1
   },
   "workflows/stackstorm/homelabnext/actions/step.py": {
    "stackstorm": 4
