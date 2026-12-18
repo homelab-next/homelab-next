@@ -98,7 +98,7 @@ Sign off every commit (`git commit -s`), keep examples synthetic (`example.inter
 [CONTRIBUTING.md](CONTRIBUTING.md); also [SECURITY.md](SECURITY.md),
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [CHANGELOG.md](CHANGELOG.md).
 
-60 architecture decision records live in [docs/adr/](docs/adr/README.md).
+62 architecture decision records live in [docs/adr/](docs/adr/README.md).
 
 ## Licence
 
