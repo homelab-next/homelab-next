@@ -199,7 +199,7 @@ def test_a_file_miss_gives_a_file_rule(outbox):
     )
     events = StepEvents(
         window=(fil(),),
-        before=(fil("/home/u/notes.txt", at=-9, uid="b1", action=3),),
+        before=(fil("/srv/work/notes.txt", at=-9, uid="b1", action=3),),
     )
     [p] = go(outbox, rec, events)
     assert p.kind == "draft" and p.lane == "passed"
