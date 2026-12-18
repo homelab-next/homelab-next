@@ -52,6 +52,18 @@ suricata_siem_agent_unit: ""
 suricata_max_drop_ratio: 0.05
 suricata_eve_max_age_seconds: 300
 suricata_health_timeout: 20
+# Capture-counter metrics for the metrics service (alerts on the drop ratio and on stream reassembly
+# insert failures). The node exporter's textfile directory; empty turns the timer off.
+suricata_textfile_dir: /var/lib/homelabnext-textfile
+suricata_metrics_oncalendar: "*-*-* *:0/5:00 UTC"
+suricata_systemd_dir: /etc/systemd/system
+suricata_last_run_dir: /var/lib/homelabnext/last-run
+suricata_last_run_group: root
+suricata_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# Health also reads tcp.insert_data_normal_fail (reassembly could not insert a segment: a memcap hit or
+# lost sequence state, the 2026-12-06 storm's signature). Cumulative since start: -1 only reports it,
+# 0 or more fails health above that count.
+suricata_max_insert_data_fail: -1
 suricata_reload: true
 # global thresholds (threshold.config, rendered by the role; the package ships only comments). Each
 # entry is {sig_id, gen_id: 1, type: limit, track: by_src, count: 1, seconds: 60}, those defaults

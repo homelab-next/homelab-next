@@ -18,6 +18,9 @@
       - suricata_stats_interval | int >= 10 and suricata_stats_interval | int <= 3600
       - suricata_max_drop_ratio | float > 0 and suricata_max_drop_ratio | float <= 1
       - suricata_eve_max_age_seconds | int > suricata_stats_interval | int
+      - suricata_max_insert_data_fail | int >= -1
+      - (suricata_textfile_dir == '') or (suricata_textfile_dir is match(suricata_path_pattern))
+      - suricata_metrics_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
       - suricata_af_packet_buffer_bytes | int >= 1048576
       - suricata_capture_bpf_filter is string
       - suricata_capture_bpf_filter | length <= 2048
