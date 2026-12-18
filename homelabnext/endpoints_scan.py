@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import published_media
 from .allowlist import entries
 
 __all__ = [
@@ -149,11 +150,16 @@ def scan_text(rel: str, text: str) -> list[Finding]:
     return found
 
 
-def iter_files(root: Path):
+def iter_files(root: Path, published: tuple[str, ...] | None = None):
+    """Files under ``root`` to scan; published media (``tools/published_media.json``, or the
+    prefixes given) is left out."""
+    if published is None:
+        published = published_media.prefixes(root)
     for p in sorted(root.rglob("*")):
-        if any(
-            part in SKIP_DIRS or part.endswith(".egg-info") for part in p.relative_to(root).parts
-        ):
+        rel = p.relative_to(root)
+        if any(part in SKIP_DIRS or part.endswith(".egg-info") for part in rel.parts):
+            continue
+        if published_media.is_published(rel.as_posix(), published):
             continue
         if p.is_file() and not p.is_symlink():
             yield p

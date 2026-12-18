@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [make:private-overlay-check]
 #   invariant: [F-21]
-#   inputs: "mode: private (the private overlay's CI) or public (this repository); a checkout root"
+#   inputs: "mode: private (the private overlay's CI) or public (this repository); a checkout root; tools/published_media.json"
 #   outputs: one line per finding
 #   exit:
 #     "0": clean
@@ -177,7 +177,7 @@ if str(TOOLS) not in sys.path:
 
 import leak_scan  # noqa: E402  (also puts the checkout on sys.path for homelabnext)
 
-from homelabnext import sops  # noqa: E402
+from homelabnext import published_media, sops  # noqa: E402
 from homelabnext.modules.scope import (  # noqa: E402
     EMBEDDED_V4,
     WAN_NOT_PUBLIC,
@@ -1822,6 +1822,12 @@ def check_public(root: Path) -> list[Finding]:
     return out
 
 
+def _say_published(root: Path) -> None:
+    line = published_media.note("private_leak_check", leak_scan.published_prefixes(root))
+    if line:
+        print(line)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("private", "public"))
@@ -1840,8 +1846,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f)
     if found:
         print(f"private_leak_check: {len(found)} finding(s) ({args.mode})", file=sys.stderr)
+        _say_published(root)
         return EXIT_HIT
     print(f"private_leak_check: clean ({args.mode})")
+    _say_published(root)
     return EXIT_CLEAN
 
 
