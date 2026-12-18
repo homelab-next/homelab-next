@@ -156,10 +156,27 @@ def test_a_client_with_no_allowed_shape_is_refused(tmp_path, monkeypatch, capfd)
     assert code == pe.EXIT_REFUSED and not (tmp_path / "marker").exists()
 
 
-def test_a_shape_refusal_holds_in_observe_mode_too(client, tmp_path, monkeypatch, capfd):
+def test_observe_records_an_unknown_shape_and_runs_the_client(client, tmp_path, monkeypatch, capfd):
+    # observe is the first days on real calls: a shape the table does not know is found there
     path, out = client
     settings = tmp_path / "s.json"
     settings.write_text(json.dumps({"mode": "observe"}))
+    rec = tmp_path / "rec.jsonl"
+    code, _ = _run(
+        monkeypatch,
+        capfd,
+        CLEAN,
+        ["--settings", str(settings), "--record-file", str(rec), "--", str(path), "--odd"],
+    )
+    assert code == 7 and (out / "marker").exists()
+    (line,) = _lines(rec)
+    assert line["verdict"] == "observed" and "call-shape" in line["classes"]
+
+
+def test_enforce_refuses_an_unknown_shape(client, tmp_path, monkeypatch, capfd):
+    path, out = client
+    settings = tmp_path / "s.json"
+    settings.write_text(json.dumps({"mode": "enforce"}))
     code, _ = _run(
         monkeypatch, capfd, CLEAN, ["--settings", str(settings), "--", str(path), "go on"]
     )

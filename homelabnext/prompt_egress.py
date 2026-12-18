@@ -443,9 +443,11 @@ def guard(
 ) -> GuardResult:
     """Check ``prompt``, write one record, and only then start ``client`` with the same bytes.
 
-    ``settings`` of ``None`` (a settings file that could not be read) refuses. A shape outside
-    :data:`CLIENT_SHAPES` refuses in either mode: the check cannot see a prompt given as an
-    argument. In ``observe`` mode a content refusal is recorded as ``observed`` and the client runs.
+    ``settings`` of ``None`` (a settings file that could not be read) refuses in either mode. A
+    shape outside :data:`CLIENT_SHAPES` refuses in ``enforce`` mode (the check cannot see a prompt
+    given as an argument). In ``observe`` mode a shape or content refusal is recorded as
+    ``observed`` and the client runs: observe is the first days on real calls, and a call shape
+    the table does not know yet must be found there, not stop the job.
     """
     model = ""
     shape_ok = True
@@ -457,7 +459,10 @@ def guard(
         verdict = failed("error")
     elif not shape_ok:
         sha = hashlib.sha256(prompt).hexdigest()
-        verdict = Verdict(REFUSED, _summarise({"call-shape": [0]}), sha, len(prompt), settings.mode)
+        shape_verdict = OBSERVED if settings.mode == "observe" else REFUSED
+        verdict = Verdict(
+            shape_verdict, _summarise({"call-shape": [0]}), sha, len(prompt), settings.mode
+        )
     else:
         verdict = check(prompt, settings)
     record = verdict.record(
