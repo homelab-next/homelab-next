@@ -3,3 +3,11 @@
 [jsondump]
 enabled = yes
 store_compressed = no
+
+# The lite report (reports/lite.json): what AssemblyLine's CAPE service downloads (tasks/get/report/<id>/lite/zip/).
+# Upstream ships it off, and the service then reports "The CAPE JSON Report Is Missing!".
+[litereport]
+enabled = yes
+# what the service reads (its cape_result.py): upstream's lists without behavior.processes stop it with KeyError
+keys_to_copy = CAPE procdump info signatures dropped static target network shot malscore ttps curtain sysmon debug hollowshunter
+behavior_keys_to_copy = processes processtree summary

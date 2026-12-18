@@ -26,7 +26,7 @@ cape_db_login_ref: secret:cape/db-password
 cape_api_allowed_sources: []
 cape_api_user: assemblyline
 cape_api_client_login_ref: secret:cape/api-token
-cape_api_ratelimit: 60/m
+cape_api_ratelimit: 600/m
 cape_analysis_network_name: cape-analysis
 cape_analysis_bridge: virbr1
 cape_analysis_prefix: 24
