@@ -407,6 +407,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "docs/decide.md)",
         lambda a: importlib.import_module("homelabnext.grounding").main(a),
     ),
+    "prompt-check": (
+        "scan: check a prompt on stdin before it leaves for a cloud model; JSON record out; "
+        "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs)",
+        lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
+    ),
 }
 
 
