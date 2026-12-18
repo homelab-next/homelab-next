@@ -8,7 +8,15 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from homelabnext import tlp
-from homelabnext.logpipeline import FLAT_KEY, LABEL, RuntimeTable, SourceTable, enrich, enrich_tlp
+from homelabnext.logpipeline import (
+    FLAT_KEY,
+    KNOWN_LABEL,
+    LABEL,
+    RuntimeTable,
+    SourceTable,
+    enrich,
+    enrich_tlp,
+)
 from homelabnext.logpipeline import tlp_labels as tl
 
 
@@ -65,6 +73,16 @@ class KeepsUnknownLabelPipeline(FakeLogPipeline):
         if r.observed is not None and self.table.lookup(r.observed) is None:
             return copy.deepcopy(dict(r.event))
         return enrich(r.event, r.observed, self.table)
+
+
+class KeepsKnownLabelPipeline(FakeLogPipeline):
+    """Defect: an event-supplied ``hnx_known`` claim survives enrichment."""
+
+    def _label(self, r):
+        e = enrich(r.event, r.observed, self.table)
+        if isinstance(r.event.get("labels"), dict) and KNOWN_LABEL in r.event["labels"]:
+            e["labels"][KNOWN_LABEL] = copy.deepcopy(r.event["labels"][KNOWN_LABEL])
+        return e
 
 
 class JoinsOnEventSourcePipeline(FakeLogPipeline):

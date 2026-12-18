@@ -1,12 +1,11 @@
 {
   "schema": "homelabnext.detections.fixture/v1",
   "spdx": "Apache-2.0",
-  "name": "enrolled-client-derp-query",
-  "description": "an enrolled observed client resolves a DERP relay",
+  "name": "derp-relay-query",
+  "description": "a host outside the known lab guests resolves a DERP relay",
   "event": {
     "labels": {
-      "hnx_runtime": "none",
-      "hnx_enrolled": "true"
+      "hnx_known": "false"
     },
     "dns": {
       "question": {

@@ -22,6 +22,14 @@
     <description>A guest firewall refused a connection to a cloud instance metadata service</description>
     <mitre><id>T1552.005</id></mitre>
   </rule>
+  <!-- det:derp-relay-from-unknown-lab-guest -->
+  <rule id="900012" level="12">
+    <if_group>hnx_generic</if_group>
+    <field name="dns.question.name" type="pcre2">(?i)^derp.*\.tailscale\.com\.?$</field>
+    <field name="labels.hnx_known" type="pcre2">(?i:^false$)</field>
+    <description>A host that is not a known lab guest queries Tailscale DERP relay names</description>
+    <mitre><id>T1090</id></mitre>
+  </rule>
   <!-- det:mass-file-rename-ransom-extension -->
   <rule id="900002" level="12">
     <if_group>hnx_generic</if_group>
@@ -80,14 +88,6 @@
     <field name="process.parent.executable" type="pcre2" negate="yes">(?i:\\ccmexec\.exe$)</field>
     <description>Suspicious encoded PowerShell command line</description>
     <mitre><id>T1059.001</id></mitre>
-  </rule>
-  <!-- det:tailscale-derp-from-unenrolled-host -->
-  <rule id="900012" level="12">
-    <if_group>hnx_generic</if_group>
-    <field name="dns.question.name" type="pcre2">(?i)^derp.*\.tailscale\.com\.?$</field>
-    <field name="labels.hnx_enrolled" type="pcre2">(?i:^false$)</field>
-    <description>An unenrolled host resolved a Tailscale DERP relay</description>
-    <mitre><id>T1090</id></mitre>
   </rule>
   <!-- det:web-shell-write -->
   <rule id="900006" level="12">

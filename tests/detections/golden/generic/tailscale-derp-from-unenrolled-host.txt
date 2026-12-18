@@ -1,5 +1,0 @@
--- det:tailscale-derp-from-unenrolled-host
--- title: An unenrolled host resolved a Tailscale DERP relay
--- level: high
--- tags: attack.command_and_control, attack.t1090
-WHERE ((dns.question.name ~re "(?i)^derp.*\\.tailscale\\.com\\.?$") AND (labels.hnx_enrolled = "false"))

@@ -26,7 +26,7 @@
     },
     "T1090": {
       "rules": [
-        "det:tailscale-derp-from-unenrolled-host"
+        "det:derp-relay-from-unknown-lab-guest"
       ],
       "tactics": [
         "command-and-control"

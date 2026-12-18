@@ -1,8 +1,0 @@
-<!-- det:tailscale-derp-from-unenrolled-host -->
-<rule id="900012" level="12">
-  <if_group>hnx_generic</if_group>
-  <field name="dns.question.name" type="pcre2">(?i)^derp.*\.tailscale\.com\.?$</field>
-  <field name="labels.hnx_enrolled" type="pcre2">(?i:^false$)</field>
-  <description>An unenrolled host resolved a Tailscale DERP relay</description>
-  <mitre><id>T1090</id></mitre>
-</rule>

@@ -1,11 +1,12 @@
 {
   "schema": "homelabnext.detections.fixture/v1",
   "spdx": "Apache-2.0",
-  "name": "derp-relay-query",
-  "description": "an unlabelled observed client resolves a DERP relay",
+  "name": "known-guest-derp-query",
+  "description": "a known lab guest resolves a DERP relay",
   "event": {
     "labels": {
-      "hnx_enrolled": "false"
+      "hnx_runtime": "none",
+      "hnx_known": "true"
     },
     "dns": {
       "question": {
