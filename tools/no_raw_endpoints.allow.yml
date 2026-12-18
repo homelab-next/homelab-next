@@ -163,3 +163,5 @@ allow:
     reason: test configurations for the backend pool whose backends name reserved example.internal hosts as probe-only endpoints; parsed and compared, never dialled
   - path: "orchestrator/deploy/systemd/llm-gateway.service"
     reason: the example gateway unit's loopback listen address (ADR-0038 decision 3), a bind and never a dial; a unit line cannot carry an inline marker
+  - path: "tests/exercise/test_guard.py"
+    reason: invented guest records and Caldera agents on documentation addresses (RFC 5737) that the target guard compares by value against the guest records and an exclusion network; parsed and never dialled
