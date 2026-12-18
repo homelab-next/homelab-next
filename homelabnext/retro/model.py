@@ -46,7 +46,10 @@ def digest(*parts: str) -> str:
 class Indicator:
     kind: str
     value: str  # normalised
-    source: str = ""  # a person's own note: the MISP type, or "" when the kind was guessed
+    source: str = ""  # a person's own note: the intel type, or "" when the kind was guessed
+    # where it came from in the threat-intel platform (empty for a person's own list)
+    intel_attribute_id: str = field(default="", compare=False)
+    intel_event_id: str = field(default="", compare=False)
 
     @property
     def indicator_id(self) -> str:

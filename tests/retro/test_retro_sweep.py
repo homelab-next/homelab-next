@@ -329,8 +329,13 @@ def test_the_package_imports_no_notify_event_or_webhook_function():
     banned = re.compile(
         r"notify|events|webhook|alert|smtp|urllib\.request|http\.client|requests|socket", re.I
     )
+    # intel.py (slice R3) is the one module that dials out: it reads the threat-intel service
+    # over verified TLS; every other module, and the notify-like names in it, stay banned
+    dials = re.compile(r"urllib\.request|urllib\.error|ssl")
     for path in PACKAGE.glob("*.py"):
         for name in _imports(path):
+            if path.name == "intel.py" and dials.fullmatch(name):
+                continue
             assert not banned.search(name), f"{path.name} imports {name}"
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Call):

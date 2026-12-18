@@ -62,7 +62,9 @@ def enqueue(
         rows.append(
             {
                 "indicator_id": i.indicator_id, "kind": i.kind, "value": i.value,
-                "intel_type": i.source, "learned_at": now, "batch_id": batch_id,
+                "intel_type": i.source,
+                "intel_attribute_id": i.intel_attribute_id, "intel_event_id": i.intel_event_id,
+                "learned_at": now, "batch_id": batch_id,
                 "state": "queued", "recorded_at": now, "run_id": run_id,
             }
         )  # fmt: skip

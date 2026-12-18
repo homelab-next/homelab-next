@@ -169,3 +169,5 @@ allow:
     reason: the retro sweep's fixtures; documentation-range addresses (RFC 5737) and two well-known public resolver addresses as indicator values the sweep searches for, matched against an in-memory lake and never dialled
   - path: "tests/retro/test_retro_store.py"
     reason: the retro store's fixtures; a documentation-range address (RFC 5737) as the source entity of a planted event in an in-memory lake, never dialled
+  - path: "tests/retro/test_retro_intel.py"
+    reason: the fake threat-intel server binds the loopback address and the test names it (a throwaway certificate and an invented host; documentation range for the rest)
