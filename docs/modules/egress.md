@@ -1,6 +1,6 @@
 ---
-summary: 'Module egress reference: declared egress as network policy, the publishing gate, ADR-0033 egress points and follow-ups for labelled requests.'
-summary_of: outline:sha256:49ac3dda76b6b1ef
+summary: 'Module egress reference: declared egress as network policy, the publishing gate, ADR-0033 egress points and the prompt check before a cloud call.'
+summary_of: outline:sha256:d03b3a3866e41707
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: egress and publishing
@@ -161,6 +161,30 @@ came from (`tlp`, `broker/request` 1.1, bound by the request digest; see
 the strictest of what the reader may hold, the pack's label and any marker in the output. So a
 handler that sends a request's params out of the lab has the label `egress_check` needs; no handler
 applies it yet. The handoff itself refuses an actor whose receive ceiling is below that label.
+
+### Prompt check (model requests)
+
+`hnx prompt-check scan` (`homelabnext.prompt_egress`) looks at the *text* of a whole prompt before
+it leaves the lab for a cloud model; the TLP admission above judges only its label. It reads the
+prompt on stdin and prints one JSON record (time, caller, destination, SHA-256, size, verdict,
+classes with counts and line numbers, rule version, release id), never the prompt, a matched value
+or a deny-list term. Exit 0 means allowed, 3 refused.
+
+| Class | Refused when |
+|---|---|
+| `private-key`, `jwt`, `token`, `secret` | `homelabnext.agent.screen.Screener.find()` reports one |
+| `denylist` | a term of the site's deny-list appears |
+| `private-address` | an RFC 1918, CGNAT, link-local, loopback or ULA address appears (public and documentation addresses pass) |
+| `raw-log` | log-shaped lines pass a line count or a share of the prompt (both are settings) |
+| `unscannable` | not valid UTF-8, or larger than `max_bytes` |
+| `error` | a fault inside the check, or a settings file that cannot be read: it fails closed |
+
+Settings are a JSON file: `mode` (`enforce`, the default, or `observe`, which records what it would
+refuse and lets the call through), `max_bytes`, `raw_log_max_lines`, `raw_log_max_share`,
+`raw_log_share_min_lines`, `denylist` and `denylist_file`, and `allow` (exact values known to be
+public, a reviewed change). The check bounds, it does not prove: a secret with no recognisable
+shape passes. Nothing calls it yet; hold, release and the guard around the real client come in
+later slices of the AI answer safety design.
 
 ### Developer follow-ups
 
