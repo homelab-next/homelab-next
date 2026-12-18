@@ -165,3 +165,5 @@ allow:
     reason: the example gateway unit's loopback listen address (ADR-0038 decision 3), a bind and never a dial; a unit line cannot carry an inline marker
   - path: "tests/exercise/test_guard.py"
     reason: invented guest records and Caldera agents on documentation addresses (RFC 5737) that the target guard compares by value against the guest records and an exclusion network; parsed and never dialled
+  - path: "tests/exercise/test_runner.py"
+    reason: invented guest records and Caldera agents on documentation addresses (RFC 5737) the target guard compares by value, and a fake server on the loopback address that the client's loopback rule is tested against; the fake is the only thing dialled
