@@ -153,12 +153,8 @@ class StopResult:
 # -- agents as the guard sees them ---------------------------------------------------------------
 
 
-def _short(host: str) -> str:
-    return host.strip().lower().split(".", 1)[0]
-
-
 def _name_match(host: str, g: Any) -> bool:
-    return _short(host) == g.name.lower() or host.strip().lower() == g.name.lower()
+    return guard.same_host(host, g)
 
 
 def _ips(raw: dict[str, Any]) -> list[str]:

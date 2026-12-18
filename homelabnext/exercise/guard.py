@@ -53,6 +53,7 @@ __all__ = [
     "load_inventory",
     "protected_tags",
     "read_exclusions",
+    "same_host",
 ]
 
 #: the tag a guest must carry to be a target
@@ -203,13 +204,14 @@ def _guest_reasons(guest: Guest, inv: Inventory, protected: frozenset[str]) -> l
     return out
 
 
-def _same_host(agent_host: str, guest: Guest) -> bool:
+def same_host(agent_host: str, guest: Guest) -> bool:
+    """Whether an agent's reported host name names ``guest`` (full or short name, case folded)."""
     h = agent_host.strip().lower()
     return h == guest.name.lower() or h.split(".", 1)[0] == guest.name.lower()
 
 
 def _on_guest(agent: Agent, guest: Guest) -> bool:
-    return _same_host(agent.host, guest) and agent.address in guest.addresses
+    return same_host(agent.host, guest) and agent.address in guest.addresses
 
 
 def _agent_reasons(
@@ -219,7 +221,7 @@ def _agent_reasons(
     guarded = [g for g in inv.guests if {t.lower() for t in g.tags} & protected]
     for a in agents:
         for g in guarded:
-            if _same_host(a.host, g) or a.address in g.addresses:
+            if same_host(a.host, g) or a.address in g.addresses:
                 out.append(Reason(8, a.host, f"an agent is enrolled on protected guest {g.id}"))
         hits = [g for g in targets if _on_guest(a, g)]
         if len(hits) != 1:
