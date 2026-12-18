@@ -247,6 +247,7 @@ RUNNABLE = (
     "proposal-validate",
     "agent-job-retry",
     "alert-diagnose",
+    "crash-loop-triage",
     *(_cti.pack_name(t[0]) for t in _cti.TIMERS),
     "watch-cti-freshness",
     "watch-honeypot-lake",

@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# D02: when the metrics service says a container is crash-looping, read that host's crash-looping
+# containers and classify them, in shadow (PRJ-067 step 3).  The deterministic classifier
+# (homelabnext.container_triage) turns docker inspect plus a bounded log tail into one verdict per
+# container: its class (JVM metaspace or heap, OOM kill, dependency refused, port in use, ...), the
+# evidence lines and a suggested check.  The step only reads: the broker action container.triage is
+# tier read, and its handler runs docker ps, inspect and logs and nothing else.  Nothing acts on
+# the verdict; it is evidence for a person and, later, for the watch-keeper agent (step 4).
+# The event names the alert and the instance only (alert text is chosen by whoever can write a
+# metric), so the handler takes no container name from it: the host decides which containers loop.
+# Both container crash-loop alerts of modules/prometheus start it; the rule coalesces per instance
+# so a burst on one host is one triage.
+pack: crash-loop-triage
+version: 1
+description: Classify the crash-looping containers of the host a container crash-loop alert names, read-only.
+trigger:
+  event: homelabnext.ops.alert.firing
+  where:
+    - {ref: $event.source, equals: "svc:metrics"}  # the producer: the metrics service's alert forwarder
+    - {ref: $event.data.alertname, in: [ContainerCrashLooping, ContainerRestartingRepeatedly]}
+    - {ref: $event.data.instance, exists: true}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: triage
+    kind: action
+    action: container.triage
+    params:
+      alert_ref: $event.data.alert_ref
+      instance: $event.data.instance
+fixtures:
+  - name: crash-loop-alert-triages-the-host
+    event:
+      specversion: "1.0"
+      id: evt-crash-0001
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:ContainerCrashLooping@host-a.example:9100
+        alertname: ContainerCrashLooping
+        severity: critical
+        instance: host-a.example:9100
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      calls:
+        - action: container.triage
+          params:
+            alert_ref: alert:ContainerCrashLooping@host-a.example:9100
+            instance: host-a.example:9100
+          result: executed
+  - name: other-alert-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-crash-0002
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:DiskAlmostFull@host-a.example:9100
+        alertname: DiskAlmostFull
+        instance: host-a.example:9100
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      triggered: false
+      calls: []
+  - name: wrong-source-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-crash-0003
+      source: svc:automation
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:ContainerCrashLooping@host-a.example:9100
+        alertname: ContainerCrashLooping
+        instance: host-a.example:9100
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      triggered: false
+      calls: []
+  - name: alert-without-instance-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-crash-0004
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:ContainerCrashLooping
+        alertname: ContainerCrashLooping
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      triggered: false
+      calls: []
