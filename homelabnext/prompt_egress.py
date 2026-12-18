@@ -10,7 +10,8 @@ Classes: ``private-key``, ``jwt``, ``token``, ``secret`` and ``denylist`` (from
 :meth:`homelabnext.agent.screen.Screener.find`, reused as it is), ``private-address`` (RFC 1918,
 CGNAT, link-local, loopback and ULA addresses; public and documentation addresses pass),
 ``raw-log`` (plain counting of log-shaped lines), ``unscannable`` (not UTF-8, or larger than the
-bound) and ``error`` (a fault inside the check, a settings file that cannot be read).
+bound), ``call-shape`` (the guarded client was called with an argument shape the guard does not
+allow, see :func:`parse_client_call`) and ``error`` (a fault inside the check, a settings file that cannot be read).
 
 It fails closed: any error is a refusal. ``mode: observe`` reports what would be refused and
 lets the call through (verdict ``observed``); it exists for the first days on real prompts.
@@ -20,8 +21,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
-from collections.abc import Callable, Mapping
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +47,7 @@ CLASSES = (
     "private-address",
     "raw-log",
     "unscannable",
+    "call-shape",
     "error",
 )
 #: the classes the screener names itself
@@ -311,3 +316,161 @@ def failed(reason_class: str = "error") -> Verdict:
     if reason_class not in CLASSES:
         reason_class = "error"
     return Verdict(REFUSED, _summarise({reason_class: [0]}), "", 0, "enforce")
+
+
+# ------------------------------------------------------------------ the CLI guard (door A)
+#: exit code of a refused call: the client was not started
+EXIT_REFUSED = 3
+#: exit code when the client could not be started after an allowed check
+EXIT_NO_CLIENT = 127
+
+_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$")
+
+
+@dataclass(frozen=True)
+class ClientShape:
+    """The one argument shape a guarded client may be called with: the prompt is on stdin.
+
+    ``bare`` flags take no value, ``valued`` flags take one short plain token, and ``required``
+    names flags of which at least one must be present. Anything else (a positional word, an unknown
+    flag, a value that is not a short plain token, a repeated flag) is outside the shape, because
+    a prompt given as an argument would never be seen by the check.
+    """
+
+    bare: tuple[str, ...]
+    valued: tuple[str, ...]
+    required: tuple[str, ...]
+    model_flag: str = "--model"
+
+
+#: by the client's file name
+CLIENT_SHAPES: dict[str, ClientShape] = {
+    "claude": ClientShape(
+        bare=("-p", "--print"),
+        valued=("--model", "--output-format", "--max-turns"),
+        required=("-p", "--print"),
+    ),
+}
+
+
+class ShapeError(ValueError):
+    """The client call is outside the allowed shape (the message never holds an argument)."""
+
+
+def parse_client_call(client: str, args: Sequence[str]) -> str:
+    """Check ``args`` against the client's shape; return the model name (``""`` when not given)."""
+    shape = CLIENT_SHAPES.get(os.path.basename(client))
+    if shape is None:
+        raise ShapeError("no allowed argument shape for this client")
+    seen: set[str] = set()
+    model = ""
+    items = list(args)
+    i = 0
+    while i < len(items):
+        tok = items[i]
+        i += 1
+        name, eq, inline = tok.partition("=")
+        if name in shape.bare and not eq:
+            flag, value = name, None
+        elif name in shape.valued:
+            flag = name
+            if eq:
+                value = inline
+            elif i < len(items):
+                value = items[i]
+                i += 1
+            else:
+                raise ShapeError("a flag has no value")
+        else:
+            raise ShapeError("an argument is outside the allowed shape")
+        if flag in seen:
+            raise ShapeError("a flag is repeated")
+        seen.add(flag)
+        if value is not None:
+            if not _VALUE_RE.match(value):
+                raise ShapeError("a flag value is not a short plain token")
+            if flag == shape.model_flag:
+                model = value
+    if not seen.intersection(shape.required):
+        raise ShapeError("the prompt must be read from stdin (print mode)")
+    return model
+
+
+@dataclass(frozen=True)
+class GuardResult:
+    """What one guarded call did: the verdict, its record, and the exit code to return."""
+
+    verdict: Verdict
+    record: dict[str, Any]
+    exit_code: int
+    started: bool
+
+
+def _stderr_line(line: str) -> None:
+    try:
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+    except OSError:  # a sink that is gone must not change the verdict
+        pass
+
+
+def append_record(path: str, line: str) -> bool:
+    """Append one record line (``O_APPEND``, so lines from two calls never interleave)."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+    return True
+
+
+def guard(
+    client: str,
+    args: Sequence[str],
+    prompt: bytes,
+    settings: Settings | None,
+    *,
+    caller: str = "",
+    provider: str = "",
+    record_file: str | None = None,
+    release_id: str | None = None,
+    now: datetime | None = None,
+    run: Callable[..., Any] = subprocess.run,
+    emit: Callable[[str], None] = _stderr_line,
+) -> GuardResult:
+    """Check ``prompt``, write one record, and only then start ``client`` with the same bytes.
+
+    ``settings`` of ``None`` (a settings file that could not be read) refuses. A shape outside
+    :data:`CLIENT_SHAPES` refuses in either mode: the check cannot see a prompt given as an
+    argument. In ``observe`` mode a content refusal is recorded as ``observed`` and the client runs.
+    """
+    model = ""
+    shape_ok = True
+    try:
+        model = parse_client_call(client, args)
+    except ShapeError:
+        shape_ok = False
+    if settings is None:
+        verdict = failed("error")
+    elif not shape_ok:
+        sha = hashlib.sha256(prompt).hexdigest()
+        verdict = Verdict(REFUSED, _summarise({"call-shape": [0]}), sha, len(prompt), settings.mode)
+    else:
+        verdict = check(prompt, settings)
+    record = verdict.record(
+        caller=caller, provider=provider, model=model, release_id=release_id, now=now
+    )
+    line = json.dumps(record, sort_keys=True)
+    if not (record_file and append_record(record_file, line)):
+        emit(line)
+    if verdict.refused:
+        return GuardResult(verdict, record, EXIT_REFUSED, False)
+    try:
+        done = run([client, *args], input=prompt, check=False)
+    except OSError:
+        return GuardResult(verdict, record, EXIT_NO_CLIENT, False)
+    code = done.returncode
+    return GuardResult(verdict, record, code if code >= 0 else 128 - code, True)

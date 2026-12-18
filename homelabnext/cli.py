@@ -410,7 +410,9 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "prompt-check": (
         "scan: check a prompt on stdin before it leaves for a cloud model; JSON record out; "
-        "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs)",
+        "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs); "
+        "exec -- <client> <args>: the guard in front of a cloud client (checks stdin, then "
+        "starts the client with the same bytes)",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
     "exercise": (

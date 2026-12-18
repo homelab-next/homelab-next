@@ -43,6 +43,8 @@ def _env(native: bool):
     env.filters["combine"] = lambda a, *b: {k: v for d in (a, *b) for k, v in d.items()}
     env.filters["to_nice_json"] = lambda v: json.dumps(v, indent=4, sort_keys=True)
     env.filters["int"] = lambda v: int(v)
+    env.filters["bool"] = lambda v: v is True or str(v).lower() in ("true", "yes", "1")
+    env.filters["basename"] = lambda v: str(v).rsplit("/", 1)[-1]
     return env
 
 
@@ -84,7 +86,9 @@ def role_vars(site: dict) -> dict:
             out = env.from_string(v).render(**ctx)
         except Exception:  # an expression of ansible's own filters, not needed here
             return v
-        return ast.literal_eval(out) if isinstance(out, str) and out[:1] in "[{" else out
+        if isinstance(out, str) and out[:1] in "[{" and not out.startswith("{{"):
+            return ast.literal_eval(out)
+        return out
 
     for _ in range(8):
         ctx = {k: resolve(v) for k, v in ctx.items()}
@@ -269,3 +273,70 @@ def test_synapse_ca_placeholder_is_only_named_when_the_ref_is_set(site):
 def test_the_wrapper_accepts_the_synapse_ca_placeholder():
     text = (ROLE / "files" / "hnx-cti-run").read_text()
     assert '"lake_ca", "synapse_ca")' in text
+
+
+# ------------------------------------------------------------------------- the prompt guard
+
+GUARD_SITE = {**LANES_SITE, "cti_pipeline_claude_cli": "/usr/local/bin/claude"}
+
+
+@pytest.fixture(scope="module")
+def guarded():
+    ctx = role_vars(GUARD_SITE)
+    return ctx, {i["instance"]: i for i in ctx["cti_pipeline_instances"]}
+
+
+def test_the_guard_is_on_for_a_declared_cli_and_names_its_directory_in_each_spec(guarded):
+    ctx, inst = guarded
+    assert ctx["cti_pipeline_guard_active"] in (True, "True")
+    for name in ("fresh-real", "fresh-shadow", "cve-real"):
+        spec = json.loads(render("job-spec.json.j2", ctx, inst[name]))
+        assert spec["guard_bin"] == "/opt/hnx/intel/guard"
+    assert ctx["cti_pipeline_guard_wrapper"] == "/opt/hnx/intel/guard/claude"
+
+
+def test_no_declared_cli_means_no_guard_directory_in_the_spec(site):
+    ctx, inst = site
+    assert ctx["cti_pipeline_guard_active"] in (False, "False")
+    assert "guard_bin" not in json.loads(render("job-spec.json.j2", ctx, inst["fresh-real"]))
+
+
+def test_the_wrapper_runs_the_guard_in_front_of_the_real_cli_and_holds_no_secret(guarded):
+    ctx, _ = guarded
+    text = render("guard-wrapper.sh.j2", ctx)
+    assert text.splitlines()[0] == "#!/bin/sh"
+    assert text.count("exec /opt/hnx/bin/hnx prompt-check exec") == 1
+    assert "--settings /etc/hnx/intel/prompt-check.json" in text
+    assert "--provider claude-cli" in text
+    assert "/var/lib/hnx-modules/intel/${HNX_LANE:-unknown}/hnx-prompt-check/records.jsonl" in text
+    assert text.rstrip().endswith('-- /usr/local/bin/claude "$@"')
+
+
+def test_the_lane_gets_a_record_directory_the_state_tools_do_not_export(guarded):
+    ctx, _ = guarded
+    assert "hnx-prompt-check" in ctx["cti_pipeline_lane_dirs"]
+    assert "hnx-prompt-check" not in ctx["cti_pipeline_state_dirs"]
+
+
+def _validate_assertions() -> list[str]:
+    tasks = ld.load_yaml(ROLE / "tasks" / "validate.yml")
+    flat = [t for x in tasks for t in (x.get("block") or [x])]
+    task = next(t for t in flat if t.get("name") == "Validate the handoff and the host tools")
+    return task["ansible.builtin.assert"]["that"]
+
+
+def test_a_declared_cli_with_the_guard_off_fails_validation_which_readiness_runs():
+    that = _validate_assertions()
+    assert "cti_pipeline_claude_cli == '' or cti_pipeline_prompt_guard" in that
+    assert "cti_pipeline_prompt_guard_mode in ['enforce', 'observe']" in that
+    assert "'mode' not in cti_pipeline_prompt_guard_settings" in that
+    readiness = (ROLE / "tasks" / "readiness.yml").read_text()
+    assert "include_tasks: validate.yml" in readiness
+    assert "prompt-check, exec, --help" in readiness
+
+
+def test_the_modes_default_is_enforce_and_the_guard_defaults_on():
+    defaults = ld.load_yaml(ROLE / "defaults" / "main.yml")
+    assert defaults["cti_pipeline_prompt_guard"] is True
+    assert defaults["cti_pipeline_prompt_guard_mode"] == "enforce"
+    assert defaults["cti_pipeline_prompt_guard_settings"] == {}

@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+#!/bin/sh
+# {{ cti_pipeline_marker }}, service {{ cti_pipeline_logical_id }}); local changes are overwritten.
+# Stands in for {{ cti_pipeline_claude_cli }} on the jobs' PATH: the prompt on stdin is checked first,
+# and only an allowed one reaches the real client (README, "The prompt guard"). One record line per
+# call goes to the lane's record file, never the prompt.
+exec {{ cti_pipeline_prompt_guard_hnx }} prompt-check exec \
+  --settings {{ cti_pipeline_guard_settings_file }} \
+  --caller "{{ cti_pipeline_logical_id }}:${HNX_JOB:-unknown}" \
+  --provider claude-cli \
+  --record-file "{{ cti_pipeline_data_root }}/${HNX_LANE:-unknown}/{{ cti_pipeline_guard_records_subdir }}/{{ cti_pipeline_guard_records_file }}" \
+  -- {{ cti_pipeline_claude_cli }} "$@"
