@@ -31,7 +31,7 @@ import concurrent.futures
 import hashlib
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from homelabnext.provenance import from_decision
 
@@ -56,6 +56,8 @@ class Step:
     label: str | None = None
     confidence: float | None = None
     detail: str = ""
+    #: the grounding summary of this tier's answer, when it was wrapped in a ``GroundedTier``
+    grounding: dict | None = None
 
     def to_dict(self) -> dict:
         d = {"tier": self.tier, "outcome": self.outcome}
@@ -65,6 +67,8 @@ class Step:
             d["confidence"] = round(self.confidence, 4)
         if self.detail:
             d["detail"] = self.detail
+        if self.grounding is not None:
+            d["grounding"] = self.grounding
         return d
 
 
@@ -189,6 +193,7 @@ class Cascade:
         base, scan_detail = self._base_impact(item)
         impact = base
         steps: list[Step] = []
+        grounds: dict[str, dict] = {}
         if scan_detail:
             steps.append(Step("impact-scan", "answered", detail=scan_detail))
         for ts in spec.automatic_tiers:
@@ -209,6 +214,8 @@ class Cascade:
             except Exception as exc:  # any tier fault escalates
                 steps.append(Step(ts.name, "error", detail=f"{type(exc).__name__}: {exc}"))
                 continue
+            if ans.grounding:
+                grounds[ts.name] = ans.grounding
             if ans.label is None:
                 steps.append(Step(ts.name, "abstained", detail=ans.rationale))
                 continue
@@ -248,7 +255,7 @@ class Cascade:
                         steps.append(Step(ts.name, "uncorroborated", ans.label, conf, why))
                         continue
                 steps.append(Step(ts.name, "answered", ans.label, conf, note))
-                return self._finish(item, ans.label, ts, conf, impact, base, steps, ref)
+                return self._finish(item, ans.label, ts, conf, impact, base, steps, ref, grounds)
             detail = f"below threshold {ts.min_confidence}"
             if raise_applied:
                 detail += "; raise applied anyway (safe direction)"
@@ -261,7 +268,7 @@ class Cascade:
                     "; ".join([detail, note]) if note else detail,
                 )
             )
-        return self._finish(item, "human", None, 0.0, impact, base, steps)
+        return self._finish(item, "human", None, 0.0, impact, base, steps, None, grounds)
 
     def _finish(
         self,
@@ -273,7 +280,12 @@ class Cascade:
         base: str,
         steps: list[Step],
         corroboration: str | None = None,
+        grounds: dict[str, dict] | None = None,
     ) -> Decision:
+        if grounds:
+            steps = [
+                replace(s, grounding=grounds[s.tier]) if s.tier in grounds else s for s in steps
+            ]
         escalated = ts is None
         spec = self.spec
         acted = bool(ts and ts.acts and not spec.safety)

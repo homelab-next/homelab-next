@@ -51,9 +51,18 @@ def from_decision(decision: Any, roles: Mapping[str, str] | None = None) -> dict
     """
     roles = dict(roles if roles is not None else getattr(decision, "tier_roles", ()))
     why = why_entries(decision.trace)
+    # the last grounding check on the way: the answering tier's, or the one that sent it on
+    grounding = next((s.grounding for s in reversed(decision.trace) if s.grounding), None)
+    extra = {"grounding": dict(grounding)} if grounding else {}
     if decision.escalated:
-        return {"source": "human", "producer": "human", "why": why}
+        return {"source": "human", "producer": "human", "why": why, **extra}
     role = roles.get(decision.tier)
     if role:
-        return {"source": "model", "producer": decision.tier, "model_role": role, "why": why}
-    return {"source": "code", "producer": decision.tier, "why": why}
+        return {
+            "source": "model",
+            "producer": decision.tier,
+            "model_role": role,
+            "why": why,
+            **extra,
+        }
+    return {"source": "code", "producer": decision.tier, "why": why, **extra}

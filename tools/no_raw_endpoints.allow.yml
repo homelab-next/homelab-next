@@ -57,6 +57,8 @@ allow:
     reason: PARLEY's gate tests plant documentation-range addresses to prove they never reach the model or the speech and arrive defanged in the notification
   - path: "tests/grounding/test_grounding.py"
     reason: grounding tests plant documentation-range addresses (RFC 5737, RFC 3849) as the indicators an answer cites; read as text, never dialled
+  - path: "tests/decide/test_decide_grounded_tier.py"
+    reason: grounded-tier tests plant documentation-range addresses (RFC 5737) as the indicators an answer cites; read as text, never dialled
   - path: "tests/prompt_egress/test_prompt_egress.py"
     reason: prompt-check tests plant documentation-range and public resolver addresses to prove they pass while private ones are refused; read as text, never dialled
   - path: "ansible/roles/example_service/tasks/health.yml"
