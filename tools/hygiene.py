@@ -6,7 +6,7 @@
 #   purpose: Fail when a tracked file is a symlink, larger than 512 KB, holds a merge-conflict marker or a private key block, or is YAML or JSON that does not parse.
 #   owner: maintainers
 #   trigger: [make:hygiene]
-#   inputs: the tracked tree (git ls-files), from the repository root or ROOT; tools/published_media.yml
+#   inputs: the tracked tree (git ls-files), from the repository root or ROOT; tools/published_media.json
 #   outputs: "one line per problem, or hygiene: clean"
 #   exit:
 #     "0": every tracked file is clean

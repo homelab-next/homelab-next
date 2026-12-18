@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [make:gates, make:product-names-baseline, make:ratchets]
 #   invariant: [X-11]
-#   inputs: the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.yml
+#   inputs: the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json
 #   outputs: one line per violation; --update rewrites the baseline when no product's total rises
 #   exit:
 #     "0": clean
@@ -586,7 +586,7 @@ def _git(root: Path, *args: str, text: bool = True) -> subprocess.CompletedProce
 
 def tree_files(root: Path) -> list[str]:
     """The tracked and untracked-but-not-ignored entries under ROOT (relative to it), or every
-    file outside a git work tree, less published media (tools/published_media.yml).  A submodule
+    file outside a git work tree, less published media (tools/published_media.json).  A submodule
     is listed by its path, for its name."""
     try:
         media = published_media.prefixes(root)

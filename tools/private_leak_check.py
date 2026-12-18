@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [make:private-overlay-check]
 #   invariant: [F-21]
-#   inputs: "mode: private (the private overlay's CI) or public (this repository); a checkout root; tools/published_media.yml"
+#   inputs: "mode: private (the private overlay's CI) or public (this repository); a checkout root; tools/published_media.json"
 #   outputs: one line per finding
 #   exit:
 #     "0": clean

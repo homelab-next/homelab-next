@@ -1385,7 +1385,7 @@
         "1": "some file is not"
       },
       "id": "hygiene",
-      "inputs": "the tracked tree (git ls-files), from the repository root or ROOT; tools/published_media.yml",
+      "inputs": "the tracked tree (git ls-files), from the repository root or ROOT; tools/published_media.json",
       "kind": "check",
       "language": "python",
       "outputs": "one line per problem, or hygiene: clean",
@@ -1882,7 +1882,7 @@
         "2": "misconfiguration"
       },
       "id": "leak-scan",
-      "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.yml",
+      "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json",
       "invariant": [
         "F-05",
         "F-18",
@@ -2287,7 +2287,7 @@
         "2": "usage error or bad allowlist"
       },
       "id": "no-raw-endpoints",
-      "inputs": "the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.yml",
+      "inputs": "the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.json",
       "invariant": [
         "X-01"
       ],
@@ -2550,7 +2550,7 @@
         "2": "misconfiguration (not an overlay, unreadable .sops.yaml or marker)"
       },
       "id": "private-leak-check",
-      "inputs": "mode: private (the private overlay's CI) or public (this repository); a checkout root; tools/published_media.yml",
+      "inputs": "mode: private (the private overlay's CI) or public (this repository); a checkout root; tools/published_media.json",
       "invariant": [
         "F-21"
       ],
@@ -2573,7 +2573,7 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
-      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.yml",
+      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
       ],

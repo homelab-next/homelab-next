@@ -151,7 +151,7 @@ def scan_text(rel: str, text: str) -> list[Finding]:
 
 
 def iter_files(root: Path, published: tuple[str, ...] | None = None):
-    """Files under ``root`` to scan; published media (``tools/published_media.yml``, or the
+    """Files under ``root`` to scan; published media (``tools/published_media.json``, or the
     prefixes given) is left out."""
     if published is None:
         published = published_media.prefixes(root)

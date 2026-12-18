@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [ci:ci/leak-scan, ci:ci/packaging, ci:release/build, make:leak-scan, make:leak-scan-history, make:secret-scan, pre-commit:leak-scan, pre-commit:secret-scan, script:allowlist-ratchet, script:coverage-floor, script:private-leak-check]
 #   invariant: [F-05, F-18, Q-06]
-#   inputs: paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.yml
+#   inputs: paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json
 #   outputs: one line per hit
 #   exit:
 #     "0": clean
@@ -1021,7 +1021,7 @@ def _git_files(directory: Path) -> list[Path] | None:
 
 
 def published_prefixes(root: Path) -> tuple[str, ...]:
-    """The published-media prefixes of the checkout at ``root`` (tools/published_media.yml)."""
+    """The published-media prefixes of the checkout at ``root`` (tools/published_media.json)."""
     try:
         return published_media.prefixes(root)
     except published_media.PublishedMediaError as exc:
@@ -1042,7 +1042,7 @@ def iter_files(paths: Iterable[str], walk: bool = False) -> Iterator[Path | Skip
     """Files to scan under ``paths``, and each directory that could not be listed.
 
     ``walk`` ignores git (and so its ignore rules) and prunes nothing but ``.git``.  Published
-    media (tools/published_media.yml of the directory, or of the working directory for a file
+    media (tools/published_media.json of the directory, or of the working directory for a file
     named on its own) is left out.
     """
     cwd_media: tuple[str, ...] | None = None

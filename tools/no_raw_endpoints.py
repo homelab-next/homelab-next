@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [make:gates]
 #   invariant: [X-01]
-#   inputs: the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.yml
+#   inputs: the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.json
 #   outputs: one line per violation (or a census)
 #   exit:
 #     "0": clean

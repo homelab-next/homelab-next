@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The published-media path prefixes the content checks skip (``tools/published_media.yml``).
+"""The published-media path prefixes the content checks skip (``tools/published_media.json``).
 
 Self-contained HTML explorers (``docs/explorer/``) and narrated videos (``docs/video/``) are
 published as-is: they carry inlined data, scripts and binary, which the content checks (raw
 endpoints, leak scan, private-overlay check, product-name lint, hygiene) are not meant to read.
 This is the one reader of the one list; each of those tools asks it, and none hard-codes a path.
 
-The file is ``published_media:``, a list of mappings with a ``prefix`` (a relative path ending in
+The file is JSON (stdlib only: leak_scan runs without third-party packages) with one list,
+``published_media``, of objects with a ``prefix`` (a relative path ending in
 ``/``, no glob characters) and a ``reason``.  An absent file is an empty list; a malformed one
 raises :class:`PublishedMediaError`, never a silent "skip nothing" or "skip everything".  A tool
 that skips says so, with :func:`note`.
@@ -14,15 +15,14 @@ that skips says so, with :func:`note`.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
-
-from ._yaml import safe_load
 
 __all__ = ["FILE", "PublishedMediaError", "is_published", "note", "prefixes"]
 
 #: where the list lives, relative to a checkout root
-FILE = "tools/published_media.yml"
+FILE = "tools/published_media.json"
 _GLOB = set("*?[]{}")
 
 
@@ -52,13 +52,15 @@ def prefixes(root: Path | str) -> tuple[str, ...]:
     if not path.is_file():
         return ()
     try:
-        doc = safe_load(path.read_text(encoding="utf-8"))
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise PublishedMediaError(f"{FILE}: cannot be parsed ({exc.msg})") from exc
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         raise PublishedMediaError(f"{FILE}: cannot be read ({exc})") from exc
-    except Exception as exc:  # a YAML error
-        raise PublishedMediaError(f"{FILE}: cannot be parsed ({exc.__class__.__name__})") from exc
-    if not isinstance(doc, dict) or set(doc) != {"published_media"}:
-        raise PublishedMediaError(f"{FILE}: must hold exactly one key, 'published_media'")
+    if not isinstance(doc, dict) or set(doc) - {"_comment"} != {"published_media"}:
+        raise PublishedMediaError(
+            f"{FILE}: must hold exactly one key, 'published_media' (and '_comment')"
+        )
     items = doc["published_media"]
     if not isinstance(items, list):
         raise PublishedMediaError(f"{FILE}: 'published_media' must be a list")

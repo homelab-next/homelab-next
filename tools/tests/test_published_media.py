@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The published-media list (tools/published_media.yml): its exact shape, and that every content
+"""The published-media list (tools/published_media.json): its exact shape, and that every content
 check skips a file under it, says so, and still flags the same content anywhere else."""
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def write(root: Path, files: dict[str, str]) -> Path:
 
 
 def listed(root: Path) -> None:
-    write(root, {pm.FILE: yaml.safe_dump(LIST)})
+    write(root, {pm.FILE: json.dumps(LIST)})
 
 
 def git(root: Path, *args: str) -> None:
@@ -63,8 +63,8 @@ def git(root: Path, *args: str) -> None:
 
 
 def test_the_list_has_exactly_the_documented_shape():
-    doc = yaml.safe_load((ROOT / pm.FILE).read_text(encoding="utf-8"))
-    assert set(doc) == {"published_media"}
+    doc = json.loads((ROOT / pm.FILE).read_text(encoding="utf-8"))
+    assert set(doc) == {"_comment", "published_media"}
     items = doc["published_media"]
     assert [e["prefix"] for e in items] == ["docs/explorer/", "docs/video/"]
     for e in items:
@@ -76,18 +76,18 @@ def test_the_list_has_exactly_the_documented_shape():
     "doc",
     [
         "[]",
-        "published_media: x",
-        "published_media: []\nextra: 1",
-        "published_media: [{prefix: docs/x/}]",
-        "published_media: [{prefix: docs/x/, reason: ' '}]",
-        "published_media: [{prefix: docs/x, reason: r}]",
-        "published_media: [{prefix: /docs/x/, reason: r}]",
-        "published_media: [{prefix: 'docs/*/', reason: r}]",
-        "published_media: [{prefix: docs/../x/, reason: r}]",
-        "published_media: [{prefix: docs/, reason: r}]",
-        "published_media: [{prefix: x/, reason: r}]",
-        "published_media: [{prefix: docs/x/, reason: r, more: 1}]",
-        "published_media: [",
+        '{"published_media": "x"}',
+        '{"published_media": [], "extra": 1}',
+        '{"published_media": [{"prefix": "docs/x/"}]}',
+        '{"published_media": [{"prefix": "docs/x/", "reason": " "}]}',
+        '{"published_media": [{"prefix": "docs/x", "reason": "r"}]}',
+        '{"published_media": [{"prefix": "/docs/x/", "reason": "r"}]}',
+        '{"published_media": [{"prefix": "docs/*/", "reason": "r"}]}',
+        '{"published_media": [{"prefix": "docs/../x/", "reason": "r"}]}',
+        '{"published_media": [{"prefix": "docs/", "reason": "r"}]}',
+        '{"published_media": [{"prefix": "x/", "reason": "r"}]}',
+        '{"published_media": [{"prefix": "docs/x/", "reason": "r", "more": 1}]}',
+        '{"published_media": [',
     ],
 )
 def test_a_malformed_list_is_refused(tmp_path, doc):
@@ -273,3 +273,15 @@ def test_hygiene_flags_the_same_file_without_the_list(tmp_path):
     git(tmp_path, "init")
     git(tmp_path, "add", "-A")
     assert hygiene.problems(tmp_path) == [f"{INSIDE}: larger than 512 KB"]
+
+
+def test_leak_scan_reads_the_list_with_the_standard_library_only():
+    """CI's leak-scan and packaging jobs run leak_scan.py with no third-party packages."""
+    code = (
+        "import runpy, sys; sys.modules['yaml'] = None; "
+        "sys.argv = ['leak_scan', 'README.md']; "
+        "runpy.run_path('tools/leak_scan.py', run_name='__main__')"
+    )
+    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "No module named" not in r.stderr

@@ -229,7 +229,7 @@ and an entry that no longer excuses anything fails the lint.
   CODEOWNERS rule), and, as a follow-up, the other inline markers (`run-output: allow`,
   `# hermetic: allow`, `gitleaks:allow` and the edge-config, workstation-ref and tls-verify
   lints' own); a `tools/*.baseline.json` in neither table fails its tests.
-- `tools/published_media.yml`: the one list of published-media path prefixes (`docs/explorer/`, the
+- `tools/published_media.json`: the one list of published-media path prefixes (`docs/explorer/`, the
   self-contained HTML explorers, and `docs/video/`, the narrated videos), each with a `reason`.
   Published as-is, those files are not read by the content checks: `no_raw_endpoints`, `leak_scan`
   (path scans and the added lines of `--history`), `private_leak_check`, `product_name_lint` (X-11)
