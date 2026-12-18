@@ -71,6 +71,7 @@ EXPECTED = {
     "platform/module_inventory.schema.json",
     "platform/model_serving.schema.json",
     "platform/novelty_spec.schema.json",
+    "platform/ai_answer.schema.json",
     "platform/gateway_config.schema.json",
     "platform/orchestrator_profile.schema.json",
     "ocsf/authentication.v1.json",

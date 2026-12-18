@@ -1,6 +1,6 @@
 ---
-summary: The decision cascade (floor, small, large, llm, human), its model roles and the grounding check of an answer against its evidence, with each rule's guarantee.
-summary_of: outline:sha256:917cbbfd1fcc8c57
+summary: The decision cascade (floor to a human), its model roles, the ai_answer record of who answered and the grounding check of an answer.
+summary_of: outline:sha256:2419c0728f1abfcd
 ---
 # Decisions and models
 
@@ -73,3 +73,13 @@ and never grounded, even when the evidence repeats it. File names and version st
 like host names and addresses; they are reported like any other indicator and a person decides.
 The check never edits or deletes an answer, and the text it prints has its control characters
 removed.
+
+## Which kind of producer answered
+
+`Decision.to_dict()` carries an `ai_answer` record (`homelabnext/provenance.py`, draft schema
+`schemas/platform/ai_answer.schema.json`, ADR-0061). A floor answer is `source: code`; a model
+tier's answer is `source: model` with the role it asked (`model_role`); an escalation is
+`source: human`. `why` lists, in order, each cheaper tier that did not answer and its outcome
+(`abstained`, `below-threshold`, `error`, `timeout`, `invalid`, `uncorroborated`, `budget`). It
+holds names only: no text from an item, a rationale or a trace detail. The pinned model id, its
+digest and the gateway request id are not known to the cascade, so they are not in this record.

@@ -22,7 +22,7 @@ hardware that is not part of the first drop: document the interface and ship a f
 | `homelabnext/registry/ homelabnext/generators/ generators/ examples/services.yml tools/no_raw_endpoints.py` | W4 | `registry/models.py` is W7 |
 | `homelabnext/{notify,state,records}/ tests/{notify,state,records}/` | W5 | |
 | `conformance/ homelabnext/conform/ homelabnext/cli.py` | W6 | `hnx conform` |
-| `homelabnext/{decide,golden}/ homelabnext/registry/models.py tests/{decide,golden}/ conformance/fakes/openai_server.py` | W7 | |
+| `homelabnext/{decide,golden}/ homelabnext/provenance.py schemas/platform/ai_answer.schema.json homelabnext/registry/models.py tests/{decide,golden}/ conformance/fakes/openai_server.py` | W7 | |
 | `docs/role-interface.md ansible/ homelabnext/generators/fleet_units.py tools/role_lint.py homelabnext/scaffold/` | W8 | |
 | `detections/ homelabnext/detections/ tests/detections/` | W9 | |
 | `homelabnext/{registers,invariants}/ tools/register_ids.py docs/checklist.md examples/registers/` | W10 | |
@@ -274,6 +274,7 @@ handle_decide(cascades, doc)                                 # the /v1/systemone
 Cascade(spec, tiers, scanner, corroborators={name: fn})      # noise_gate specs: de-escalate only with a reference (K-08)
 ModelTier(...).decide(item)                                  # schema-validated reply, retried once, then invalid -> escalate (A-04)
 annotate(records, cascade) -> [records + decide_* columns]   # batch/ingest: records in == records out (K-13)
+provenance.from_decision(decision) -> dict                  # the ai_answer record (ADR-0061): source, producer, model_role, why; names only
 safety.check() -> [SpecResult]                               # hnx decide safety: REQUIRED safety specs pass their cases (K-15)
 
 # homelabnext.golden
@@ -549,6 +550,7 @@ change until its ADR is accepted):
 | `ocsf/novelty_finding` | 1.0 | `schemas/ocsf/novelty_finding.v1.json` | draft |
 | `ocsf/vulnerability_finding` | 1.2 | `schemas/ocsf/vulnerability_finding.v1.json` | stable |
 | `platform/agent_profile` | 1.2 | `schemas/platform/agent_profile.schema.json` | stable |
+| `platform/ai_answer` | 1.0 | `schemas/platform/ai_answer.schema.json` | draft |
 | `platform/baseline_set` | 1.2 | `schemas/platform/baseline_set.schema.json` | stable |
 | `platform/broker_action` | 1.0 | `schemas/platform/broker_action.schema.json` | stable |
 | `platform/capability` | 1.0 | `schemas/platform/capability.schema.json` | stable |
