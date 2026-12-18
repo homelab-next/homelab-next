@@ -170,6 +170,25 @@ def test_a_good_drill_verifies_records_and_leaves_no_scratch_behind(lab, capsys)
     assert "PBS_PASSWORD" not in json.dumps(rec)
 
 
+def test_a_guest_with_its_own_namespace_is_read_from_it_and_the_others_from_the_default(
+    lab, capsys
+):
+    """A guest backed up from another node (pm204) keeps its snapshots in its own namespace."""
+    cfg = json.loads((lab / "cfg.json").read_text())
+    cfg["guests"][1]["namespace"] = "pm204"
+    (lab / "cfg.json").write_text(json.dumps(cfg))
+    make_export(lab / "guestfs")
+    assert drill(lab, "guest:app-b", "app-b")[0] == 0
+    assert drill(lab, "guest:app-a", "app-a")[0] == 0
+    calls = (lab / "client.log").read_text().splitlines()
+    ns_by_vm = {
+        ("131" if "131" in c else "130"): c.split("--ns ")[1].split()[0]
+        for c in calls
+        if "--ns " in c
+    }
+    assert ns_by_vm == {"131": "pm204", "130": "pm205"}
+
+
 def test_an_export_in_a_module_s_data_root_is_found_and_verified(lab, capsys):
     """The modules keep their export under <data root>/export/db, not under var/backups/compose."""
     make_export(lab / "guestfs", module_root=True)
@@ -392,6 +411,7 @@ def role_vars(tmp_path, **kw):
         "restore_drill_stores": ["primary", "second"],
         "restore_drill_namespace": "pm205",
         "restore_drill_vmids": {"guest:app-a": 130, "guest:app-b": 131},
+        "restore_drill_namespaces": {"guest:app-b": "pm204"},
         "restore_drill_expect_export": ["guest:app-a"],
         "restore_drill_secret_env": {"PBS_PASSWORD": "pw", "PBS_FINGERPRINT": "AA:BB"},
         "restore_drill_cli": str(tmp_path / "sbin" / "hnx-restore-drill"),
@@ -421,8 +441,14 @@ def test_the_timer_task_installs_command_config_credentials_and_arms_the_timer(f
     assert result.returncode == 0, result.stdout + result.stderr
     cfg = json.loads((tmp / "etc" / "restore-drill.json").read_text())
     assert cfg["guests"] == [
-        {"id": "guest:app-a", "name": "app-a", "vmid": 130, "expect_export": True},
-        {"id": "guest:app-b", "name": "app-b", "vmid": 131, "expect_export": False},
+        {"id": "guest:app-a", "name": "app-a", "vmid": 130, "expect_export": True, "namespace": ""},
+        {
+            "id": "guest:app-b",
+            "name": "app-b",
+            "vmid": 131,
+            "expect_export": False,
+            "namespace": "pm204",
+        },
     ]
     assert (
         cfg["stores"] == ["primary", "second"]
