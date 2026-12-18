@@ -1,6 +1,6 @@
 ---
-summary: The decision cascade (floor, small, large, llm, then a human) and the model roles it calls, with the guarantees each rule keeps.
-summary_of: outline:sha256:0e1211da0b293aa8
+summary: The decision cascade (floor, small, large, llm, human), its model roles and the grounding check of an answer against its evidence, with each rule's guarantee.
+summary_of: outline:sha256:917cbbfd1fcc8c57
 ---
 # Decisions and models
 
@@ -45,3 +45,31 @@ Consumers name a role (`mdl:fast-classifier`); the role table maps it to binding
 Changing a model: edit the pin, run `make models-report` (deterministic fake, committed as
 `examples/model_roles.eval.json`) and `make models-eval REGISTRY=...` (live, kept with the change),
 then commit. CI re-runs the fake evaluation and fails if the stored report does not reproduce.
+
+## Grounding an answer
+
+`hnx grounding check --answer FILE --evidence FILE... [--known FILE] [--floor N]` (library:
+`homelabnext.grounding.check`) finds the indicators an answer cites and looks for each in the
+evidence it was given. It reads indicators with `homelabnext.parley.indicators` (look-alike
+letters folded, invisible characters removed, split tokens joined), reads defanged forms back
+(`[.]`, `hxxp`), folds case and writes addresses canonically. Kinds: IPv4, IPv6, MD5, SHA-1,
+SHA-256, URL, host name or domain, mail address, `DOMAIN\user`, CVE id, ATT&CK id, and any name
+in `--known` (a bare `web-01` has no shape, so the caller lists such names, one per line).
+It prints the result as JSON (each indicator and its status, the ones not found by kind, the
+score grounded / cited) and exits by outcome.
+
+| Outcome | Exit | Meaning | May anything act on it? |
+|---|---|---|---|
+| `grounded` | 0 | every cited indicator is in the evidence | yes, as far as this check goes |
+| `review` | 10 | an indicator is not in the evidence, or the score is under `--floor` | no |
+| `no-claims` | 11 | the answer cites nothing checkable; it is not a pass | no stronger than before |
+| `error` | 12 | no evidence, an unreadable file or a fault in the check | no; it behaves as `review` |
+
+Matching is exact per kind, with two rules: a sub-technique in the evidence grounds its parent
+(not the reverse), and a name under a domain in the evidence grounds the domain (not the reverse).
+The host of a URL or mail address in the evidence counts as a host in the evidence. An ATT&CK id
+that is not in the pinned table (`homelabnext/risk/attack_tactics.json`) is `unknown-technique`
+and never grounded, even when the evidence repeats it. File names and version strings can look
+like host names and addresses; they are reported like any other indicator and a person decides.
+The check never edits or deletes an answer, and the text it prints has its control characters
+removed.

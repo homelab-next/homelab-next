@@ -401,6 +401,12 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "for --as-of, write advisory findings)|corroborate (entities flagged by >= 2 sources)",
         lambda a: importlib.import_module("homelabnext.novelty.cli").main(a),
     ),
+    "grounding": (
+        "grounding check of an AI answer against its evidence: check (every indicator the answer "
+        "cites is in the evidence; exit 0 grounded, 10 review, 11 no-claims, 12 error; "
+        "docs/decide.md)",
+        lambda a: importlib.import_module("homelabnext.grounding").main(a),
+    ),
 }
 
 

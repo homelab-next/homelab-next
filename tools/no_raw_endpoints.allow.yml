@@ -55,6 +55,8 @@ allow:
     reason: the optional second publish of the gateway's port on loopback (gateway_bind_loopback), for a caller on the same guest that sends its key to loopback only (PARLEY); the loopback address is the bind itself, not a service endpoint
   - path: "tests/parley/test_parley_gate_delivery.py"
     reason: PARLEY's gate tests plant documentation-range addresses to prove they never reach the model or the speech and arrive defanged in the notification
+  - path: "tests/grounding/test_grounding.py"
+    reason: grounding tests plant documentation-range addresses (RFC 5737, RFC 3849) as the indicators an answer cites; read as text, never dialled
   - path: "ansible/roles/example_service/tasks/health.yml"
     reason: loopback health probe of the service the role just started (not a cross-service endpoint)
   - path: "schemas/ocsf/negative/*.tlp-not-a-label.json"
