@@ -664,8 +664,9 @@ def test_the_budgets_absorb_runner_noise_and_still_catch_a_runaway_suite():
     budgets = sp.parse_budgets(ini["suite_budgets"])
     seen = {  # the largest total seen over recent hosted runs, seconds (2026-11-23; tests/modules and tests/mcp
         # 2026-12-12: #910 summed 920.2 s and 203.5 s under the 1.75 xdist scale, i.e. 525.8 s and 116.3 s;
-        # tests/roles 2026-12-15: main e169f46a summed 29526.5 s, every test green, i.e. 16872.3 s)
-        "tests/roles": 16872.3, "tests/modules": 525.8, "tests/conform_sweeps": 190.7,
+        # tests/roles 2026-12-15: main e169f46a summed 29526.5 s, every test green, i.e. 16872.3 s;
+        # tests/modules 2026-12-18: main b1ebac69 summed 1381.4 s, every test green, i.e. 789.4 s)
+        "tests/roles": 16872.3, "tests/modules": 789.4, "tests/conform_sweeps": 190.7,
         "tests/conform": 135.6, "tests/graph": 138.7, "tests/schemas": 108.3, "tests/agent": 60.8,
         "tools/tests": 301.9, "tests/mcp": 116.3, "tests/gates": 66.9, "tests/compute": 62.6,
     }  # fmt: skip

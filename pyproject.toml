@@ -241,7 +241,10 @@ suite_budgets = [
   # 740 since the section-H module PRs (2026-12-12: ghidra #910 measured 920.2 s summed over the shards under the
   # 1.75 xdist scale, i.e. 525.8 s against 525; main 853.2 s and 862.5 s, so 0.94x of the scaled budget with no test
   # added): 740 is 1.4x 525.8 s, the 2026-11-23 rule
-  "tests/modules = 740",
+  # 1110 since runner noise alone tripped 740 (GATE EDIT, operator-approved 2026-12-18): 1023.5 s, 1144.9 s, 1187.5 s and
+  # then 1381.4 s scaled on main (b1ebac69, whose only test change was 12 lines of text checks), i.e. 789.4 s; 1110 is
+  # 1.4x that, the 2026-11-23 rule
+  "tests/modules = 1110",
   "tests/packaging = 120",  # builds and installs the wheel and the sdist
   # each test builds the whole repository graph (about 2s a build), so the suite grows with the docs;
   # 100 since CI measured 91s with 30 ADRs; 130 since CI measured 100.8s with 32 ADRs and the
