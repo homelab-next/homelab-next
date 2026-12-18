@@ -88,7 +88,7 @@ uncalled:
   workflow-broker-container-triage: >-
     the workflow broker's handler for container.triage: the broker runs it through
     workflows/broker.manifest.json (pinned by workflows/handlers/container-triage.handler.json) when
-    a StackStorm rule in live mode triages a container crash-loop alert (D02); a manifest is data,
+    a workflow rule in live mode triages a container crash-loop alert (D02); a manifest is data,
     not a caller the scanner reads
   workflow-broker-notify-page: >-
     the workflow broker's handler for notify.page: the broker runs it through

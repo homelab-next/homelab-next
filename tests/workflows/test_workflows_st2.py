@@ -267,7 +267,7 @@ def test_drift_is_reported_file_by_file(tmp_path):
 
 
 @pytest.mark.static
-def test_rendered_documents_have_the_fields_stackstorm_requires():
+def test_rendered_documents_have_the_fields_the_engine_requires():
     res = go(binding())
     kinds = {}
     for path, text in res.files.items():
