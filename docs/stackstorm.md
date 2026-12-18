@@ -47,7 +47,8 @@ risk), never a burst of agent processes.
 | File | From | What it is |
 |---|---|---|
 | `homelabnext/pack.yaml`, `config.schema.yaml`, `requirements.txt` | the binding | the StackStorm pack (`st2_pack`, `version`) |
-| `homelabnext/actions/admit.{yaml,py}`, `step.{yaml,py}` | fixed | the only two Python actions: shims over `st2_runtime.admit` and `st2_runtime.step` |
+| `homelabnext/actions/admit.{yaml,py}`, `step.{yaml,py}` | fixed | Python shims over `st2_runtime.admit` and `st2_runtime.step` |
+| `homelabnext/actions/container_crash_triage.{yaml,py}` | fixed | read-only classifier action: accepts Docker inspect JSON and a bounded log tail, returns the structured deterministic diagnosis |
 | `homelabnext/actions/<pack>.yaml` | each bound pack | an `orquesta` action with one string input: `event` (the encoded webhook body) or `fired_at` |
 | `homelabnext/actions/workflows/<pack>.yaml` | each bound pack | task `admit`, then one task per pack step, in order. A task names its pack and step id; it never carries a step document, a mode or event data in clear. |
 | `homelabnext/pinned/<pack>.json` | each bound rule | what the actions run: the pack document and its digest, the rule's `mode`, each step's risk, the coalesce window and the schedule |
