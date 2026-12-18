@@ -12,10 +12,10 @@ ROLES := $(wildcard ansible/roles/*)
 PLAYBOOKS := $(wildcard ansible/playbooks/*.yml)
 REGISTERS_OUT := build/registers
 
-.PHONY: help check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-eval models-canary agent-lint prompts-lint memory-replay injection-check injection-report injection-eval workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check changelog-compile constraints brand clean lab-up lab-down lab-smoke lab-broker
+.PHONY: help check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-eval models-canary agent-lint prompts-lint memory-replay injection-check injection-report injection-eval workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check changelog-compile constraints docs-site brand clean lab-up lab-down lab-smoke lab-broker
 
 help:
-	@echo "targets: check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-canary agent-lint prompts-lint memory-replay injection-check injection-report workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check licence-check clean"
+	@echo "targets: check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-canary agent-lint prompts-lint memory-replay injection-check injection-report workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check licence-check docs-site clean"
 	@echo "experimental and frozen components (tools/experimental.yml; never in check): experimental"
 	@echo "Code Mode golden suites (CM-6; frozen, run by experimental): codemode-golden-report"
 	@echo "hygiene: helpers-lint dup-check tls-lint (and the F-23 edge lint) workstation-lint run-output-lint keyring-check keyring"
@@ -29,7 +29,7 @@ help:
 	@echo "provider (needs a network for the pinned fetch, and Python 3.14): agent-runtime-hermes-conformance"
 	@echo "override RUFF=/path/to/ruff if ruff is not importable as a module"
 
-check: lint component-tests hermetic-lint test schemas gates decide-lint decide-safety models-check agent-lint prompts-lint injection-check workflows scripts-check detections registers ids-check conform-check spdx leak-scan changelog-check
+check: lint component-tests hermetic-lint test schemas gates decide-lint decide-safety models-check agent-lint prompts-lint injection-check workflows scripts-check detections registers ids-check conform-check spdx leak-scan changelog-check docs-site
 	@echo "make check: OK"
 
 lint:
@@ -78,7 +78,7 @@ precheck:
 	PY="$(PY)" tools/precheck.sh
 precheck-run: lint component-tests hermetic-lint schemas gates decide-lint decide-safety models-check
 precheck-run: agent-lint prompts-lint injection-check workflows scripts-check detections registers
-precheck-run: ids-check conform-check spdx leak-scan changelog-check gateway-check bindings-check
+precheck-run: ids-check conform-check spdx leak-scan changelog-check docs-site gateway-check bindings-check
 precheck-run: mcp-check contracts private-overlay-check licence-check helpers-lint dup-check tls-lint
 precheck-run: caddy-lint workstation-lint keyring-check run-output-lint invariants hygiene ratchets
 precheck-run: static-tests
@@ -608,6 +608,13 @@ check: fix-check
 fix-check:
 	$(PY) tools/fix_has_test.py --range $(or $(RANGE),origin/main..HEAD) --allow-missing-base $(if $(PROVE),--prove)
 
+# The public docs site (tools/docs_site.py): OVERVIEW.md, docs/ and every module README as HTML in
+# build/docs-site, links checked, each module's video shown as a note unless MEDIA=<folder of the
+# release's MP4 files> is given (they are verified against docs/site/videos.yml and copied).  The
+# Pages workflow (.github/workflows/pages.yml) builds it with the real files.
+docs-site:
+	$(PY) tools/docs_site.py build --out build/docs-site $(if $(MEDIA),--media "$(MEDIA)")
+
 # Regenerate the hashed CI constraints (needs uv and GNU date).  Versions published in the last 14
 # days are skipped unless a direct pin needs one.  CONSTRAINTS_FRESH lists the exemptions as
 # pkg=YYYY-MM-DD: that package may use releases up to that date, so an exemption is dated and
@@ -619,7 +626,7 @@ CONSTRAINTS_FRESH ?=
 constraints:
 	$(if $(CONSTRAINTS_CUTOFF),,$(error CONSTRAINTS_CUTOFF is empty: GNU date -d is required (macOS: use gdate), or pass CONSTRAINTS_CUTOFF=YYYY-MM-DD))
 	uv pip compile pyproject.toml constraints/ci-tools.in --extra dev --extra test --extra lake \
-	  --extra core --extra nats --extra mcp --extra speech --extra ansible --universal --python-version 3.11 --generate-hashes --no-header \
+	  --extra core --extra docs --extra nats --extra mcp --extra speech --extra ansible --universal --python-version 3.11 --generate-hashes --no-header \
 	  --exclude-newer $(CONSTRAINTS_CUTOFF) \
 	  $(foreach e,$(CONSTRAINTS_FRESH),--exclude-newer-package $(e)) \
 	  -o constraints/ci.txt

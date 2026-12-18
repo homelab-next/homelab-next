@@ -34,6 +34,8 @@ products:
   - {name: vllm, why: an inference server product}
   - {name: agentmetry, why: the agent telemetry product}
 allow:
+  - path: "docs/site/videos.yml"
+    reason: "the docs site's video list: each entry's title, description and credit are the published video's own text, which names the product the video is about (the video titles and the credit lines owners are owed), as the Markdown prose they sit beside does"
   - path: "modules/intel-ingest/roles/intel_ingest/files/hnx_intel_ingest.py"
     reason: "the ingest's script is the bridge between two products' HTTP APIs (an attribute search on one, a query-language write on the other): their API field names, attribute types and query syntax are the script's content; every other file of the module, the role, its variables and its environment names the two services by slot"
   - path: "tests/modules/test_intel_ingest_script.py"
