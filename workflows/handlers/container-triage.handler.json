@@ -1,0 +1,32 @@
+{
+  "action": "container.triage",
+  "audit": true,
+  "description": "Read this host's crash-looping containers (docker ps, inspect, logs --tail) and return the deterministic classifier's verdict for each: class, confidence, evidence lines, suggested check. Read-only; changes nothing.",
+  "handler": "handlers/container-triage.sh",
+  "handler_digest": "sha256:10f673ed326d6d1b870e0a630083efb76b69f6568185fd2f3aa7812d59812c1d",
+  "idempotent": true,
+  "max_output_bytes": 65536,
+  "params_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "instance": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.:/-]{1,100}$",
+        "description": "the alert's instance label; only a label on the records, never a container name"
+      },
+      "alert_ref": {
+        "type": "string",
+        "pattern": "^alert:[A-Za-z0-9_.:/-]{1,100}(@[A-Za-z0-9_.:/-]{1,100})?$",
+        "description": "the alert episode this triage answers"
+      }
+    },
+    "required": [
+      "alert_ref"
+    ]
+  },
+  "requires_approval": false,
+  "secrets": [],
+  "tier": "read",
+  "timeout_s": 120
+}

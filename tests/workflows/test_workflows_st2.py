@@ -1231,6 +1231,7 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
         for name in (
             "agent-job-retry",
             "alert-diagnose",
+            "crash-loop-triage",
             "proposal-validate",
             "proposal-validate-vault",
         )
