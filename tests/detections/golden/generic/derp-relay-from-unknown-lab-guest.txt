@@ -1,0 +1,5 @@
+-- det:derp-relay-from-unknown-lab-guest
+-- title: A host that is not a known lab guest queries Tailscale DERP relay names
+-- level: high
+-- tags: attack.command_and_control, attack.t1090
+WHERE ((dns.question.name ~re "(?i)^derp.*\\.tailscale\\.com\\.?$") AND (labels.hnx_known = "false"))

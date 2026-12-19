@@ -3,6 +3,7 @@
 
 from .runtime_labels import (
     FLAT_KEY,
+    KNOWN_LABEL,
     LABEL,
     SCHEMA,
     VALUES,
@@ -20,6 +21,7 @@ from .tlp_labels import (
 
 __all__ = [
     "FLAT_KEY",
+    "KNOWN_LABEL",
     "LABEL",
     "SCHEMA",
     "VALUES",

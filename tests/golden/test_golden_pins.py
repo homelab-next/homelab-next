@@ -215,3 +215,54 @@ def test_live_runs_take_a_client_timeout_and_refuse_a_nonpositive_one(capsys, mo
         with pytest.raises(SystemExit):
             golden_main([*base, "--registry", "services.yml", "--timeout", bad])
     capsys.readouterr()
+
+
+def _own_role_table():
+    doc = table_doc()
+    doc["roles"]["example-gateway"] = copy.deepcopy(doc["roles"]["fast-classifier"])
+    return doc
+
+
+def _own_role_suite(tmp_path):
+    suite = tmp_path / "own_role.yml"
+    suite.write_text(
+        "# SPDX-License-Identifier: Apache-2.0\n"
+        "suite: example-gateway-smoke\n"
+        "role: example-gateway\n"
+        "tasks:\n"
+        "  - id: greeting-short\n"
+        '    prompt: "Say hello in one word."\n'
+        "    expect: {scorer: max_length, max_chars: 20}\n",
+        encoding="utf-8",
+    )
+    return suite
+
+
+def test_a_declared_suite_evaluates_a_role_of_its_own(tmp_path):
+    doc = _own_role_table()
+    t = RoleTable.from_dict(doc)
+    own = _own_role_suite(tmp_path)
+    from homelabnext.golden.tasks import load_suite
+
+    assert pins.coverage_problems(t, [load_suite(p) for p in SUITES]) == [
+        "mdl:example-gateway is pinned but nothing evaluates it"
+    ]
+    assert pins.coverage_problems(t, [load_suite(p) for p in [*SUITES, own]]) == []
+
+
+def test_pins_check_add_suite_covers_a_new_role_and_a_plain_run_does_not(tmp_path, capsys):
+    roles = tmp_path / "roles.json"
+    roles.write_text(json.dumps(_own_role_table()), encoding="utf-8")
+    suite = _own_role_suite(tmp_path)
+    report = tmp_path / "report.json"
+    args = ["--roles", str(roles), "--report", str(report)]
+    assert golden_main(["pins", "report", *args, "--add-suite", str(suite)]) == 0
+    capsys.readouterr()
+    # the all-fake guard of a table that is not the shipped one is the only problem left
+    golden_main(["pins", "check", *args, "--add-suite", str(suite)])
+    declared = capsys.readouterr().out
+    assert "nothing evaluates it" not in declared
+    assert "1 problem(s)" in declared and "ran against the fake" in declared
+    # without the declaration the role is uncovered
+    assert golden_main(["pins", "check", *args]) == 1
+    assert "mdl:example-gateway is pinned but nothing evaluates it" in capsys.readouterr().out

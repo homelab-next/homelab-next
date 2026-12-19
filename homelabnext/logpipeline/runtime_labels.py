@@ -12,9 +12,9 @@ supplied beside the event and never read out of it.
 :func:`enrich` is the rule, and every ``log-pipeline`` provider applies it (the contract,
 ``conformance/protocols/log_pipeline.py``):
 
-* the observed address is in the table: the label is the table's value (``model`` or ``none``),
-  whatever the event said;
-* it is not, or there is none, or it does not parse: the event leaves without the label;
+* the observed address is in the table: ``hnx_runtime`` is the table's value (``model`` or
+  ``none``), and ``hnx_known`` is ``true``, whatever the event said;
+* it is not, or there is none, or it does not parse: the event leaves without ``hnx_runtime``;
 * every spelling the detection engine would read as the label is replaced, the nested
   ``labels.hnx_runtime`` and the flat ``"labels.hnx_runtime"`` key alike, and so is any spelling
   of either that differs only in case or surrounding white space (a back end that folds field
@@ -39,6 +39,9 @@ from typing import Any
 #: the label key under ``labels``; ``FLAT_KEY`` is the same field as one dotted key
 LABEL = "hnx_runtime"
 FLAT_KEY = f"labels.{LABEL}"
+#: pipeline-owned marker for whether an observed address belongs to a known lab guest
+KNOWN_LABEL = "hnx_known"
+KNOWN_FLAT_KEY = f"labels.{KNOWN_LABEL}"
 SCHEMA = "homelabnext.logpipeline.runtime_labels/v1"
 #: ``model``: serves models or runs model-written code; ``none``: a known guest that does neither
 VALUES = ("model", "none")
@@ -165,8 +168,9 @@ def enrich(event: Any, observed: Any, table: RuntimeTable) -> Any:
     flat dotted key, and every spelling of either that differs only in case or surrounding white
     space (``Labels.HNX_RUNTIME``, ``"hnx_runtime "``), since a back end that folds field names
     would read those as the label.  An unknown or unparseable ``observed`` leaves the event
-    without one.  ``labels`` that is not an object is replaced only when there is a label to set
-    (it cannot carry one as it is).
+    without one; ``hnx_known`` is always set to ``true`` for an address in the table and ``false``
+    for every other observed value.  ``labels`` that is not an object is replaced to carry the
+    known marker.
 
     A record that is not an object (a JSON array, string or null) has no field to carry a label
     and none the engine reads, so it is returned unchanged (as a copy) rather than refused: one
@@ -176,7 +180,12 @@ def enrich(event: Any, observed: Any, table: RuntimeTable) -> Any:
         return copy.deepcopy(event)
     out = copy.deepcopy(dict(event))
     drop_label(out, FLAT_KEY, LABEL)
-    value = table.lookup(observed)
+    drop_label(out, KNOWN_FLAT_KEY, KNOWN_LABEL)
+    address = canonical_address(observed)
+    value = table.lookup(address) if address is not None else None
+    if not isinstance(out.get("labels"), dict):
+        out["labels"] = {}
+    out["labels"][KNOWN_LABEL] = "true" if value is not None else "false"
     if value is not None:
         if not isinstance(out.get("labels"), dict):
             out["labels"] = {}

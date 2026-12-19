@@ -1242,7 +1242,7 @@ jobs:
           docker compose --env-file compose/lab-in-a-box/.env.example \
             -f compose/lab-in-a-box/docker-compose.yml config --quiet
       - name: smoke test (up, health, checks, conformance where present, down)
-        run: compose/lab-in-a-box/smoke.sh --report-dir build/lab-smoke
+        run: compose/lab-in-a-box/smoke.sh --require-conformance --report-dir build/lab-smoke
       - name: conformance suites against the built-in fakes, after the smoke
         if: always()
         run: |

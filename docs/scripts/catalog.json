@@ -1521,7 +1521,8 @@
       "exit": {
         "0": "safe to start",
         "3": "the compose configuration could not be resolved (nothing was run)",
-        "4": "refused"
+        "4": "refused",
+        "5": "a published port is already bound on this host (only with --ports, and in smoke.sh)"
       },
       "id": "lab-bind-guard",
       "inputs": "LAB_BIND and the credentials (environment, .env, .env.example), then the configuration docker compose resolves from them",
@@ -1711,7 +1712,8 @@
         "1": "a service or check failed",
         "2": "usage",
         "3": "docker or compose missing, or the compose configuration could not be resolved",
-        "4": "refused a non-loopback LAB_BIND or published port"
+        "4": "refused a non-loopback LAB_BIND or published port",
+        "5": "a published port is already bound on this host"
       },
       "id": "lab-smoke",
       "inputs": "compose/lab-in-a-box settings (.env.example, .env, environment)",
@@ -1924,6 +1926,7 @@
         "ci:release/build",
         "make:leak-scan",
         "make:leak-scan-history",
+        "make:ratchets",
         "make:secret-scan",
         "pre-commit:leak-scan",
         "pre-commit:secret-scan",

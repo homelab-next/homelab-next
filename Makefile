@@ -96,13 +96,14 @@ hygiene:
 
 # The ratchets that hold a change to its base (BASE=<rev>; tools/precheck.sh sets it from CI's
 # event or the merge base with origin/main): the product-name and copy-paste baselines and the
-# allowlist counts never grow, tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each
-# changed module path's review tier and code owner, and a role-table change's swap record.  With
+# allowlist counts never grow, the leak scan reads every line BASE..HEAD added (LL-686),
+# tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each changed module path's review tier and code owner, and a role-table change's swap record.  With
 # no BASE every line is empty and the target does nothing.
 ratchets:
 	$(if $(BASE),$(PY) tools/product_name_lint.py --base $(BASE) .)
 	$(if $(BASE),$(PY) tools/allowlist_ratchet.py --base $(BASE) .)
 	$(if $(BASE),$(PY) tools/dup_check.py --base $(BASE) .)
+	$(if $(BASE),$(PY) tools/leak_scan.py --history $(BASE)..HEAD)
 	$(if $(BASE),$(PY) tools/experimental.py ratchet --base $(BASE) .)
 	$(if $(BASE),$(PY) -m homelabnext.cli modules review-tier --base $(BASE))
 	$(if $(BASE),$(PY) -m homelabnext.cli modules swap-gate --base $(BASE))
@@ -639,7 +640,7 @@ LAB_COMPOSE := docker compose $(LAB_ENV) -f $(LAB_DIR)/docker-compose.yml
 # it) unless LAB_I_UNDERSTAND_UNAUTHENTICATED=1 and every credential differs from its .env.example
 # placeholder (lab-smoke runs it through smoke.sh)
 lab-up:
-	bash $(LAB_DIR)/bind_guard.sh
+	bash $(LAB_DIR)/bind_guard.sh --ports
 	$(LAB_COMPOSE) up -d --build --wait --wait-timeout 420
 
 lab-down:
