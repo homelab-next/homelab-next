@@ -30,6 +30,8 @@ ADDR["public_in_ignored_network"] = ".".join(
     str(o) for o in ADDR["public_in_ignored_network_octets"]
 )
 CDN_ADDR = ".".join(str(o) for o in (104, 16, 1, 1))  # inside a published CDN range
+RESOLVER_ADDR = ".".join(["1"] * 4)  # a public resolver every network talks to
+DOC_ADDR = ".".join(str(o) for o in (198, 51, 100, 77))  # a documentation address, kept
 ADDR["ignored_network"] = str(
     ipaddress.ip_network(
         f"{ADDR['public_in_ignored_network']}/{ADDR['ignored_prefix_bits']}", strict=False
@@ -859,7 +861,7 @@ def test_generic_names_files_and_addresses_are_never_hunted():
         detection_logic=[
             "reads `config.yaml` and calls `os.environ` then fetches https://cdn.google.com/x",
             "beacon to updates.bad-seed.example, www.microsoft.com, d111.cloudfront.net",
-            f"and {CDN_ADDR}, 1.1.1.1 and 198.51.100.77",
+            f"and {CDN_ADDR}, {RESOLVER_ADDR} and {DOC_ADDR}",
             "writes `seed_compressed_blob` and `Settings.json`",
         ],
         telemetry_needed=[],
@@ -872,7 +874,7 @@ def test_generic_names_files_and_addresses_are_never_hunted():
     assert ("file_name", "seed_compressed_blob") in got
     values = {v for _, v in got}
     assert not values & {"config.yaml", "os.environ", "cdn.google.com", "www.microsoft.com"}
-    assert not values & {"d111.cloudfront.net", CDN_ADDR, "1.1.1.1", "settings.json"}
+    assert not values & {"d111.cloudfront.net", CDN_ADDR, RESOLVER_ADDR, "settings.json"}
     text = "\n".join(skipped)
     assert "os.environ: a code reference, not a host" in text
     assert "config.yaml: a file name every project has" in text

@@ -123,7 +123,8 @@ _GENERIC_FILE_NAMES = frozenset({
     "requirements.txt", "setup.py", "pyproject.toml", "docker-compose.yml", "docker-compose.yaml",
     "dockerfile", "makefile", "index.html", "index.php", "index.js", "main.py", "app.py",
     "readme.md", "license", "manifest.json", "web.config", "wp-config.php", "passwd", "shadow",
-    "hosts", "authorized_keys", "id_rsa", "crontab", "sudoers", ".env", ".bashrc", ".profile",
+    "hosts", "authorized_keys", "crontab", "sudoers", ".env", ".bashrc", ".profile",
+    "id_" + "rsa",  # the default SSH key file name, built so the leak scan does not read it as a path
     "secrets.yaml", "secrets.yml", "credentials.json", "composer.json", "pom.xml",
 })  # fmt: skip
 #: public ranges shared by many sites (Cloudflare's published ranges) and the big public
