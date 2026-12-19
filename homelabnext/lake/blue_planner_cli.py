@@ -6,7 +6,7 @@ The settings are one YAML or JSON file::
     lake:      {domain, warehouse, catalog, read_catalog, namespace, user, credential_file, ca_file}
     leads:     {namespace, table, days}            the threat leads (default cti.threat_lead, 14 days)
     graph:     {max_age_hours}                     refuse to judge on a defence graph older than this (26)
-    hunt:      {namespace, days, max_queries, max_observables, ignore_domains, ignore_networks, tables}
+    hunt:      {namespace, days, max_queries, max_observables, ignore_domains, ignore_networks, ignore_generic, tables}
     proposals: {dir, agent, shadow, max_per_run, caveats}
     model:     {endpoint, role, key_file, tlp, timeout_s, max_tokens, max_calls_per_run, allow_plaintext}
     max_cases_per_run: leads judged in one run (default 20)
@@ -417,6 +417,7 @@ def _run(
                 lead,
                 ignore_domains=hunt_cfg.get("ignore_domains") or (),
                 ignore_networks=hunt_cfg.get("ignore_networks") or (),
+                ignore_generic=hunt_cfg.get("ignore_generic", True) is not False,
                 limit=int(hunt_cfg.get("max_observables", 12)),
             )
             case = bp.plan_case(
