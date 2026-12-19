@@ -3,6 +3,18 @@ argument_specs:
   main:
     short_description: Run Technitium DNS Server as a compose_app, published on the guest address, with the zone tooling installed.
     options:
+      technitium_query_log_enabled:
+        type: bool
+        description: Install and configure the Query Logs (Sqlite) app and require it in health checks.
+        default: false
+      technitium_query_log_max_days:
+        type: int
+        description: Maximum number of days to retain query logs (1 to 365).
+        default: 14
+      technitium_query_log_url:
+        type: str
+        description: HTTPS URL of the official Query Logs (Sqlite) app package.
+        default: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
       technitium_image:
         type: str
         description: repository:tag@sha256:<digest> of the Technitium DNS Server image.
@@ -118,6 +130,18 @@ argument_specs:
   health:
     short_description: Fail unless the container is healthy, the admin signs in, the expected zones hold their record counts and the server answers over DNS.
     options:
+      technitium_query_log_enabled:
+        type: bool
+        description: Install and configure the Query Logs (Sqlite) app and require it in health checks.
+        default: false
+      technitium_query_log_max_days:
+        type: int
+        description: Maximum number of days to retain query logs (1 to 365).
+        default: 14
+      technitium_query_log_url:
+        type: str
+        description: HTTPS URL of the official Query Logs (Sqlite) app package.
+        default: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
       technitium_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. dns).
@@ -221,6 +245,18 @@ argument_specs:
   readiness:
     short_description: Fail unless the container engine is ready and the admin password resolves in its expected form.
     options:
+      technitium_query_log_enabled:
+        type: bool
+        description: Install and configure the Query Logs (Sqlite) app and require it in health checks.
+        default: false
+      technitium_query_log_max_days:
+        type: int
+        description: Maximum number of days to retain query logs (1 to 365).
+        default: 14
+      technitium_query_log_url:
+        type: str
+        description: HTTPS URL of the official Query Logs (Sqlite) app package.
+        default: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
       technitium_admin_login_ref:
         type: str
         description: secret:<name> of the admin password (given to the first start; health signs in with it).
@@ -228,6 +264,18 @@ argument_specs:
   backup:
     short_description: Export every zone, then name the data root for the backup.
     options:
+      technitium_query_log_enabled:
+        type: bool
+        description: Install and configure the Query Logs (Sqlite) app and require it in health checks.
+        default: false
+      technitium_query_log_max_days:
+        type: int
+        description: Maximum number of days to retain query logs (1 to 365).
+        default: 14
+      technitium_query_log_url:
+        type: str
+        description: HTTPS URL of the official Query Logs (Sqlite) app package.
+        default: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
       technitium_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. dns).
@@ -331,6 +379,18 @@ argument_specs:
   export:
     short_description: Write the open-format exit copy (zone files, settings, listing) to <data root>/export.
     options:
+      technitium_query_log_enabled:
+        type: bool
+        description: Install and configure the Query Logs (Sqlite) app and require it in health checks.
+        default: false
+      technitium_query_log_max_days:
+        type: int
+        description: Maximum number of days to retain query logs (1 to 365).
+        default: 14
+      technitium_query_log_url:
+        type: str
+        description: HTTPS URL of the official Query Logs (Sqlite) app package.
+        default: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
       technitium_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. dns).
@@ -434,6 +494,18 @@ argument_specs:
   restore:
     short_description: Check an export (listing, sizes, sha256) and import every zone from it, then check each record count.
     options:
+      technitium_query_log_enabled:
+        type: bool
+        description: Install and configure the Query Logs (Sqlite) app and require it in health checks.
+        default: false
+      technitium_query_log_max_days:
+        type: int
+        description: Maximum number of days to retain query logs (1 to 365).
+        default: 14
+      technitium_query_log_url:
+        type: str
+        description: HTTPS URL of the official Query Logs (Sqlite) app package.
+        default: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
       technitium_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. dns).
@@ -541,6 +613,18 @@ argument_specs:
   restore_archive:
     short_description: Seed the config folder from an archived config tar (allowlisted files only), with the server stopped, then check the zone record counts.
     options:
+      technitium_query_log_enabled:
+        type: bool
+        description: Install and configure the Query Logs (Sqlite) app and require it in health checks.
+        default: false
+      technitium_query_log_max_days:
+        type: int
+        description: Maximum number of days to retain query logs (1 to 365).
+        default: 14
+      technitium_query_log_url:
+        type: str
+        description: HTTPS URL of the official Query Logs (Sqlite) app package.
+        default: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
       technitium_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. dns).
@@ -652,6 +736,18 @@ argument_specs:
   upgrade:
     short_description: Validate an image bump (tag and digest) and record it as pending.
     options:
+      technitium_query_log_enabled:
+        type: bool
+        description: Install and configure the Query Logs (Sqlite) app and require it in health checks.
+        default: false
+      technitium_query_log_max_days:
+        type: int
+        description: Maximum number of days to retain query logs (1 to 365).
+        default: 14
+      technitium_query_log_url:
+        type: str
+        description: HTTPS URL of the official Query Logs (Sqlite) app package.
+        default: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
       technitium_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. dns).
