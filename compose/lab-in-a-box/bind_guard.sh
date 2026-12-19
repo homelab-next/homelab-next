@@ -419,7 +419,7 @@ PY
 lab_port_preflight() {
   local line key port bind pairs=()
   bind=$(_lab_effective LAB_BIND)
-  [ -n "$bind" ] || bind=127.0.0.1
+  # an empty LAB_BIND means loopback; python3 below names it from INADDR_LOOPBACK (no literal here)
   while IFS= read -r line || [ -n "$line" ]; do
     key=${line%%=*}
     case "$key" in LAB_PORT_*) ;; *) continue ;; esac
@@ -429,12 +429,13 @@ lab_port_preflight() {
   command -v python3 >/dev/null 2>&1 || return 0  # the resolved pass needs python3 anyway
   local busy
   busy=$(python3 -I -c '
-import socket, sys
-bind = sys.argv[1]
+import socket, struct, sys
+loopback = socket.inet_ntoa(struct.pack("!I", socket.INADDR_LOOPBACK))
+bind = sys.argv[1] or loopback
 busy = []
 for pair in sys.argv[2:]:
     key, _, port = pair.partition("=")
-    for host in dict.fromkeys([bind, "127.0.0.1"]):
+    for host in dict.fromkeys([bind, loopback]):
         s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
         try:
             s.bind((host, int(port)))
