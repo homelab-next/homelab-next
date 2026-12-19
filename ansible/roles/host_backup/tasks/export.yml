@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Nothing to export; the snapshots are the backup server's.
+- name: Nothing to do for export
+  ansible.builtin.debug:
+    msg: host_backup has no export step
+  tags: [export]

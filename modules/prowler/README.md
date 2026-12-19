@@ -108,6 +108,10 @@ turns into a forgotten one. A blanket `'.*'` resource is only accepted on a defe
 module ships an empty mutelist; the overlay carries its own (the old lab's two deferred root-MFA entries
 and its decoy's five port entries are site facts, not module facts).
 
+Set `prowler_held_reason` to a short printable reason to stop and disable the scan timer, remove its shared
+last-run record and skip scan-age health checks while the hold is active. Clear it to lift the hold; the
+next converge enables and starts the timer again.
+
 ## Running it one-off
 
 ```

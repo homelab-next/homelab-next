@@ -233,7 +233,7 @@ def newest_snapshot(cfg, guest, store, env, at):
         raise Drill(
             f"newest snapshot of vm/{guest['vmid']} in {store} is not verified (state {state!r})"
         )
-    return f"vm/{guest['vmid']}/{now(snap['backup-time'])}"
+    return f"vm/{guest['vmid']}/{now(snap['backup-time'])}", float(snap["backup-time"])
 
 
 # ---------------------------------------------------------------- the checks inside the image
@@ -434,7 +434,9 @@ def drill_guest(cfg, guest, store, secrets, at=None):
     at = time.time() if at is None else at
     env = client_env(cfg, secrets)
     started = time.monotonic()
-    snapshot = newest_snapshot(cfg, guest, store, env, at)
+    # an export's age counts to the backup that holds it, not to now: the snapshot's own age has
+    # its limit above, and a daily export in a day-old snapshot is not a dump that stopped running
+    snapshot, backup_at = newest_snapshot(cfg, guest, store, env, at)
     os.makedirs(cfg["scratch_dir"], exist_ok=True)
     if (
         cfg["min_free_gb"]
@@ -443,6 +445,10 @@ def drill_guest(cfg, guest, store, secrets, at=None):
         raise Drill(f"scratch space has less than {cfg['min_free_gb']} GiB free")
     work = tempfile.mkdtemp(prefix="drill-", dir=cfg["scratch_dir"])
     loop = mnt = None
+    # true from a successful mount until a successful umount: teardown goes by this record, not only
+    # by asking the kernel afterwards (os.path.ismount answered "not a mount point" for a live mount
+    # on guest:hnx-staging, so its umount was skipped and the loop and scratch were left behind)
+    mount_live = False
     problems = []
     services = {}
     try:
@@ -481,10 +487,12 @@ def drill_guest(cfg, guest, store, secrets, at=None):
                 ).returncode
                 == 0
             ):
+                mount_live = True
                 if os.path.exists(os.path.join(mnt, "etc/os-release")):
                     mounted = True
                     break
-                run(["umount", mnt], check=False)
+                if run(["umount", mnt], check=False).returncode == 0:
+                    mount_live = False
         if not mounted:
             why = "no partition of the restored image is a root filesystem (etc/os-release)"
             if not parts:
@@ -497,7 +505,7 @@ def drill_guest(cfg, guest, store, secrets, at=None):
             )
         for mf in exports:
             try:
-                rec = check_export(mf, cfg, work, at, mnt)
+                rec = check_export(mf, cfg, work, backup_at, mnt)
                 services[rec["app"]] = {
                     "kind": "export",
                     "source": "export",
@@ -513,7 +521,7 @@ def drill_guest(cfg, guest, store, secrets, at=None):
         problems.append(str(exc))
     finally:
         for argv in (
-            ["umount", mnt] if mnt and os.path.ismount(mnt) else None,
+            ["umount", mnt] if mnt and (mount_live or os.path.ismount(mnt)) else None,
             ["losetup", "--detach", loop] if loop else None,
         ):
             if argv:

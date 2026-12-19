@@ -241,6 +241,23 @@ def test_a_missing_old_or_unverified_backup_fails(lab, capsys, rows, msg):
     assert rc == 1 and msg in json.loads(capsys.readouterr().out)["failure"]
 
 
+@pytest.mark.parametrize(("export_before_backup_h", "rc"), [(20, 0), (40, 1)])
+def test_an_exports_age_counts_to_its_backup_not_to_the_drill(
+    lab, capsys, export_before_backup_h, rc
+):
+    # a 30 h old snapshot holding a daily export made 20 h before it is 50 h old at the drill, and
+    # passes: the dump ran; one made 40 h before the backup did not run on time, and fails
+    backup_age_h = 30
+    created = NOW - (backup_age_h + export_before_backup_h) * 3600
+    make_export(lab / "guestfs", created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(created)))
+    (lab / "snapshots.json").write_text(json.dumps({"primary": [snap(130, age_h=backup_age_h)]}))
+    got, _ = drill(lab, "guest:app-a", "app-a")
+    out = capsys.readouterr().out
+    assert got == rc, out
+    if rc:
+        assert "40 h old (limit 36)" in json.loads(out)["failure"]
+
+
 def test_a_filesystem_that_is_not_a_guest_fails(lab, capsys):
     (lab / "guestfs/etc/os-release").unlink()
     rc, _ = drill(lab, "guest:app-b", "app-b")
@@ -293,6 +310,22 @@ def test_an_unmount_that_fails_says_why(lab, monkeypatch, capsys):
     monkeypatch.setattr(mod.os.path, "ismount", lambda p: str(p).endswith("/mnt"))
     rc = mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-b", "app-b"])
     assert rc == 1 and "target is busy" in json.loads(capsys.readouterr().out)["failure"]
+
+
+def test_a_mount_the_kernel_query_does_not_report_is_still_unmounted(lab, monkeypatch, capsys):
+    """guest:hnx-staging 2026-12-09..16: os.path.ismount answered False for a live mount, the umount
+    was skipped, the loop stayed attached (the mount held it) and the scratch directory (a mount
+    point) could not be removed.  Teardown goes by what the drill itself mounted."""
+    fake(
+        lab / "bin/umount",
+        f"import sys\nopen({str(lab / 'umount.log')!r}, 'a').write(sys.argv[-1] + '\\n')\n",
+    )
+    mod = load()
+    monkeypatch.setattr(mod.os.path, "ismount", lambda p: False)
+    rc = mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-b", "app-b"])
+    assert rc == 0, capsys.readouterr().out
+    assert (lab / "umount.log").read_text().split()[-1].endswith("/mnt")
+    assert not (lab / "attached").exists()
 
 
 def test_the_notice_goes_out_once_per_change_of_state(lab, monkeypatch):

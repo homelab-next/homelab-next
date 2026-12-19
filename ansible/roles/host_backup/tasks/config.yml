@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Ask whether the credentials file is there
+  ansible.builtin.stat:
+    path: "{{ host_backup_env_file }}"
+  register: host_backup_env_now
+
+- name: Refuse a host with no credentials at all
+  ansible.builtin.assert:
+    that: host_backup_secret_env.PBS_PASSWORD | default('') | length > 0 or host_backup_env_now.stat.exists
+    fail_msg: "host_backup: no credentials: pass host_backup_secret_env (PBS_PASSWORD, PBS_FINGERPRINT) on the first run"
+  no_log: true
+
+- name: Ensure the directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ host_backup_env_file | dirname }}", mode: "0700"}
+    - {path: "{{ host_backup_state_dir }}", mode: "0700"}
+    - {path: "{{ host_backup_script | dirname }}", mode: "0755"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Write the credentials the backup reads (owner-only; kept as it is when none are passed)
+  ansible.builtin.copy:
+    content: "{% for k, v in host_backup_secret_env | dictsort %}{{ k }}='{{ v }}'\n{% endfor %}"
+    dest: "{{ host_backup_env_file }}"
+    mode: "0600"
+  when: host_backup_secret_env.PBS_PASSWORD | default('') | length > 0
+  no_log: true
+
+- name: Write the backup script
+  ansible.builtin.template:
+    src: backup.sh.j2
+    dest: "{{ host_backup_script }}"
+    mode: "0750"
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ host_backup_last_run_dir }}"
+    last_run_group: "{{ host_backup_last_run_group }}"
+    last_run_writer: "{{ host_backup_last_run_writer }}"
+
+- name: Write the service and timer units
+  ansible.builtin.template:
+    src: "backup.{{ item }}.j2"
+    dest: "{{ host_backup_unit_dir }}/hnx-host-backup.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: host_backup_units
+
+- name: Ask whether the host-backup timer is enabled
+  ansible.builtin.command:
+    argv: ["{{ host_backup_systemctl_cli }}", is-enabled, hnx-host-backup.timer]
+  register: host_backup_timer_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Ask whether the host-backup timer is started
+  ansible.builtin.command:
+    argv: ["{{ host_backup_systemctl_cli }}", is-active, hnx-host-backup.timer]
+  register: host_backup_timer_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Reload systemd (units changed) and enable and start the timer (changed, or not both)
+  ansible.builtin.command:
+    argv: "{{ [host_backup_systemctl_cli] + item }}"
+  vars:
+    host_backup_timer_owed: >-
+      {{ host_backup_units is changed
+         or host_backup_timer_enabled.stdout | default('') | trim != 'enabled'
+         or host_backup_timer_active.stdout | default('') | trim != 'active' }}
+  loop: >-
+    {{ ([['daemon-reload']] if host_backup_units is changed else [])
+       + ([['enable', '--now', 'hnx-host-backup.timer']] if host_backup_timer_owed | bool else []) }}
+  loop_control:
+    label: "{{ item | join(' ') }}"
+  changed_when: true

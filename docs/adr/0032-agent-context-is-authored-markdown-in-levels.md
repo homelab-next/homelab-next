@@ -4,7 +4,7 @@ summary_of: outline:sha256:dcae13acf96324c2
 ---
 # ADR-0032: Agent context is authored Markdown served in levels; no context database
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-25
 - **Related:** ADR-0019 (record uids), ADR-0024 (MCP catalog), ADR-0028 (Veritas),
   [MCP server](../mcp.md), [`context` capability](../capabilities/context.md),

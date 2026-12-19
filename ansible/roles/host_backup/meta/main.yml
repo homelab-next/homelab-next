@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "File-level backup of a host the hypervisor's vzdump does not cover: the backup server's own client to a backup server's namespace, on a UTC timer."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

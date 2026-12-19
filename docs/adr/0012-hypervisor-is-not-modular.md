@@ -4,7 +4,7 @@ summary_of: outline:sha256:094d6d265d082d7d
 ---
 # ADR-0012: The hypervisor layer is deliberately not a swappable seam
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-15
 - **Related:** ADR-0002, ADR-0004, ADR-0005, ADR-0027; `docs/compute-model.md`
 - **Amended (2026-11-01):** decision 4 said no hypervisor-specific code lives in `homelabnext/`,

@@ -4,7 +4,7 @@ summary_of: outline:sha256:266b7306573182dd
 ---
 # ADR-0018: Generate the lab's maps from its models
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-21
 - **Related:** ADR-0013 (status hub), ADR-0016 (guest baselines), `docs/status.md` ("Generated
   maps"), `homelabnext/status/maps/`, `schemas/status/views.schema.json` (1.5),

@@ -449,6 +449,8 @@ of their group in `## [Unreleased]` and deletes the fragments; `--check` only va
 
 ## Pull requests
 
+A new or changed component gets a [threat model](docs/threat-models/README.md) (15 minutes, from the template), and a security-sensitive pull request runs `/security-review` on its branch.
+
 Small, one concern, green `make precheck` before every push (CI's first job), green `make check`
 before review. Describe what a reviewer can run. The maintainers read each
 new top-level directory once for identifiers before it ships in a release.

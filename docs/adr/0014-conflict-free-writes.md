@@ -4,7 +4,7 @@ summary_of: outline:sha256:b4515abf6dbe6242
 ---
 # ADR-0014: Conflict-free writes: append-only events, derived state, intents and a decider
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-20
 - **Amended:** 2026-10-21 by ADR-0019 (see the amendment at the end of Decision)
 - **Amended-by:** ADR-0019

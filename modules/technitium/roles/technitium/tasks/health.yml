@@ -45,6 +45,22 @@
       register: technitium_verify
       changed_when: false
       no_log: true
+    - name: The query log app is installed when enabled
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -I
+          - "{{ technitium_ctl_path }}"
+          - apps-check
+          - --api
+          - "{{ technitium_api_url }}"
+          - --user
+          - "{{ technitium_admin_user }}"
+      environment:
+        HNX_TECHNITIUM_PASSWORD: "{{ lookup('hnx_secret', technitium_admin_login_ref) }}"
+      when: technitium_query_log_enabled | bool
+      changed_when: false
+      no_log: true
     - name: The server answers the SOA of every expected zone over DNS
       ansible.builtin.command:
         argv:

@@ -398,9 +398,19 @@ def repo_root(start: pathlib.Path) -> pathlib.Path:
     """The checkout ``start`` is in (nearest ``.git``), else the working directory: repository
     paths in ``retired_by`` / ``incorporated_into`` resolve against it."""
     for d in (start.resolve(), *start.resolve().parents):
-        if (d / ".git").exists():
+        if _is_git(d / ".git"):
             return d
     return pathlib.Path.cwd()
+
+
+def _is_git(dot_git: pathlib.Path) -> bool:
+    """A real repository marker: a ``.git`` directory with ``HEAD``, or a worktree's ``.git`` file.
+
+    An empty ``.git`` directory (left in a shared temporary directory) is not one: it made every
+    build under that directory resolve repository paths against the wrong root."""
+    if dot_git.is_dir():
+        return (dot_git / "HEAD").is_file()
+    return dot_git.is_file() and dot_git.read_text(errors="replace").startswith("gitdir:")
 
 
 def load_sources(src_dir, policy_path=None, results_path=None) -> dict:
