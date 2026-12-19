@@ -24,6 +24,8 @@ SCHEMAS = [
 DRAFTS = {
     "broker/risk_policy.schema.json",  # ADR-0054: the broker does not serve it yet
     "registers/cutover_row.schema.json",
+    "registers/cutover_revocation.schema.json",
+    "registers/agent_roster.schema.json",
     "platform/module.schema.json",
     "platform/lake_table.schema.json",
     "platform/module_selection.schema.json",

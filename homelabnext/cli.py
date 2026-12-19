@@ -228,7 +228,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.decommission.cli").main(a),
     ),
     "cutover": (
-        "the cutover ledger (ADR-0043): check|render|gate LEDGER_DIR",
+        "the cutover ledger (ADR-0043): check|render|gate LEDGER_DIR, revocations check, roster check",
         lambda a: importlib.import_module("homelabnext.cutover.cli").main(a),
     ),
     "docs": (
