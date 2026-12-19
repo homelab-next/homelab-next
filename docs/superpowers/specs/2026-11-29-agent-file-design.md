@@ -204,8 +204,8 @@ override any of them.
 ## Migrating old agents' text
 
 When an old-lab agent returns as an agent file, its prose comes from the originals OpenViking indexed, not from
-OpenViking: the charter Markdown in homelab-infra `ansible/roles/hermes_agents/files/agents/*.md` becomes the agent's
-persona part, and skills (homelab-infra `scripts/openviking/j1_skills/*.md`, `.claude/skills/`) become skill parts, each
+OpenViking: the charter Markdown in the old lab's agent role (`agents/*.md`) becomes the agent's
+persona part, and skills (the old lab's OpenViking skill files, `.claude/skills/`) become skill parts, each
 copied into the overlay's parts library (`lab/agents/parts/`) and reviewed there; from then on the overlay copy is the
 source. Nothing reads OpenViking at build or run time.
 
