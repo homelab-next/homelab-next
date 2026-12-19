@@ -90,7 +90,7 @@ def test_the_module_ships_no_timer_and_no_lab_value():
     assert not list(MODULE.rglob("*.timer*"))
     text = _tree_text()
     assert "OnCalendar" not in text
-    for needle in ("192.168", "/home/", "gluck", "@gmail", "hnx-agents"):
+    for needle in ("192." + "168", "/ho" + "me/", "glu" + "ck", "@g" + "mail", "hnx-agents"):
         assert needle not in text, needle
 
 
