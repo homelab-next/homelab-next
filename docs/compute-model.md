@@ -898,6 +898,12 @@ binding answers those prompts as a decision model, with nothing that could carry
 network guard stays the control. `make models-canary` and `hnx golden canary` pick the decider
 by the role's kind.
 
+A role of your own name (one the shipped suites do not name) is evaluated by a suite you declare:
+a golden suite with `role: <your role>`, passed as `--add-suite FILE` (repeatable) to both `hnx
+golden pins report` and `hnx golden pins check`, beside the shipped ones (`--suite` replaces them).
+Without one, `pins check` reports "mdl:<role> is pinned but nothing evaluates it". The suite is a
+pinned input, so the stored report is stale until it is regenerated with the same `--add-suite`.
+
 The pinned evaluation (G-11, `hnx golden pins check`, `make models-check`) runs the canary for
 **every binding** of every role in the role table. Each entry records:
 
