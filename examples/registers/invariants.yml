@@ -317,6 +317,24 @@ criteria:
     Caddy 2.11.2 or later. Otherwise a client sends its own username or groups, on a path that
     skips the auth route or when the identity provider's answer omits them, and the service
     trusts the forgery.
+- id: F-25
+  statement: Every guest and host has a backup policy, said out loud.
+  evidence: auto
+  observable: >-
+    python3 -c 'import yaml, jsonschema' 2>/dev/null || exit 100;
+    python3 -m homelabnext.cli guests validate examples/lab-topology/guests
+    --site examples/lab-topology/site.yml --registry examples/lab-topology/services.yml
+  expected: >-
+    exit 0: every guest that is not retired has a `backup` block naming a defined policy, or
+    `policy: none` with a `reason`; a planned guest is held to it too; a hypervisor's `none` is
+    accepted only while no stateful registry row is placed on it; exit 1 names the guest that
+    breaks it
+  expect_regex: '^ok: '
+  remediation: >-
+    Give the guest `backup: {policy: <defined policy>}`, or `backup: {policy: none, reason: ...}`
+    saying why nothing is kept (a host rebuilt from its configuration, a guest with no data);
+    a guest nobody wrote a policy for is the one that cannot be restored on the day it is needed
+    (ADR-0042 decision 1).
 - id: F-17
   statement: Nothing at runtime points at the workstation.
   evidence: auto

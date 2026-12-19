@@ -13,7 +13,7 @@ network: {zone: data, ip: 192.0.2.80, vlan_tag_mode: per_vlan_bridge}
 capability: cap:events
 capability_groups: [cap_orchestration]
 tags: [prod, legacy-net]
-backup: {policy: none}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}
 lifecycle: {on_boot: false, ignore_changes: [clone, operating_system]}
 owners: {primary: platform-team}
 baseline: {names: [server]}
