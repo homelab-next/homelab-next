@@ -4,7 +4,7 @@ summary_of: outline:sha256:b9cd98bfba3b2350
 ---
 # ADR-0029: Holds are released by liveness; a TTL is only a backstop
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-23
 - **Related:** ADR-0001, ADR-0005, ADR-0022, `conformance/protocols/orchestration.py`,
   [the orchestrator as `orchestration`](../orchestration-controller.md)

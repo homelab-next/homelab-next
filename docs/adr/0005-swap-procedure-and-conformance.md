@@ -4,7 +4,7 @@ summary_of: outline:sha256:816dedca4a8d0f2c
 ---
 # ADR-0005: Every product swap follows one procedure and every capability has a passing swap test
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-15
 - **Related:** ADR-0001, ADR-0002, ADR-0003, `homelabnext/swap`, `homelabnext/conform`
 - **Amended:** 2026-11-07 by ADR-0040 (decision 5): a swap is one protocol for every capability,
