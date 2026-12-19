@@ -293,6 +293,22 @@ def test_an_unmount_that_fails_says_why(lab, monkeypatch, capsys):
     assert rc == 1 and "target is busy" in json.loads(capsys.readouterr().out)["failure"]
 
 
+def test_a_mount_the_kernel_query_does_not_report_is_still_unmounted(lab, monkeypatch, capsys):
+    """guest:hnx-staging 2026-12-09..16: os.path.ismount answered False for a live mount, the umount
+    was skipped, the loop stayed attached (the mount held it) and the scratch directory (a mount
+    point) could not be removed.  Teardown goes by what the drill itself mounted."""
+    fake(
+        lab / "bin/umount",
+        f"import sys\nopen({str(lab / 'umount.log')!r}, 'a').write(sys.argv[-1] + '\\n')\n",
+    )
+    mod = load()
+    monkeypatch.setattr(mod.os.path, "ismount", lambda p: False)
+    rc = mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-b", "app-b"])
+    assert rc == 0, capsys.readouterr().out
+    assert (lab / "umount.log").read_text().split()[-1].endswith("/mnt")
+    assert not (lab / "attached").exists()
+
+
 def test_the_notice_goes_out_once_per_change_of_state(lab, monkeypatch):
     sent = []
     mod = load()
