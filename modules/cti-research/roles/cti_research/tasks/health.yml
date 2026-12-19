@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the driver and the data files are installed and are what the role renders, and for
+# every job and every placed lane the last run record exists, ended ok with no failed alert, and is
+# younger than the job's max_age_s. Read-only: it never signs in to the research service (every
+# sign-in counts toward the service's login limit) and calls no service. Each lane is judged as that
+# lane's own user, so the lane's root is never read as root.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for the driver and the installed configuration
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        checksum_algorithm: sha256
+      register: cti_research_files
+      loop: >-
+        {{ [cti_research_script, cti_research_config_dir ~ '/jobs.json', cti_research_config_dir ~ '/settings.json']
+           + (cti_research_list_ids | map('regex_replace', '^(.*)$', cti_research_config_dir ~ '/sources/\1.json') | list)
+           + (cti_research_prompt_names | map('regex_replace', '^(.*)$', cti_research_config_dir ~ '/prompts/\1.md') | list) }}
+    - name: They are all there, and the driver is the role's
+      ansible.builtin.assert:
+        that:
+          - cti_research_files.results | rejectattr('stat.exists') | list | length == 0
+          - cti_research_files.results[0].stat.checksum == (lookup('ansible.builtin.file', 'hnx_cti_research.py') | hash('sha256'))
+        fail_msg: "cti-research: a file is missing or the installed driver differs from the role's (run the install): {{ cti_research_files.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
+    - name: Judge each placed lane's jobs (the last run's record, its status and its age)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', '-I', cti_research_script, 'status', '--config-dir', cti_research_config_dir,
+              '--data-root', cti_research_data_root, '--lane', item, '--check']
+             + (['--allow-no-run'] if cti_research_health_allow_no_run | bool else []) }}
+      become_user: "{{ cti_research_lane_user[item] }}"
+      register: cti_research_judged
+      changed_when: false
+      failed_when: false
+      loop: "{{ cti_research_lanes }}"
+    - name: Every job's last run ended ok within its max age, with no failed alert
+      ansible.builtin.assert:
+        that: item.rc == 0
+        fail_msg: >-
+          cti-research: lane {{ item.item }} has a stale, failed or missing job record:
+          {{ (item.stdout | default('') | from_json).jobs | default([]) | rejectattr('ok') | map(attribute='job') | list
+             if item.stdout | default('') is search('^\{') else item.stderr | default('') | truncate(400) }}
+      loop: "{{ cti_research_judged.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+  tags: [health]

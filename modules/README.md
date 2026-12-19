@@ -47,6 +47,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 |---|---|
 | [misp](misp/README.md) | threat-intelligence platform |
 | [intelowl](intelowl/README.md) | observable enrichment |
+| [cti-research](cti-research/README.md) | Moriarty: scheduled CTI briefs through the research service, run as orchestration job units |
 | [intel-ingest](intel-ingest/README.md) | daily job writing threat-intel indicators as graph nodes |
 | [cti-pipeline](cti-pipeline/README.md) | site-built threat-intelligence app run as orchestrated jobs |
 | [assemblyline](assemblyline/README.md) | file analysis pipeline for self-audit |

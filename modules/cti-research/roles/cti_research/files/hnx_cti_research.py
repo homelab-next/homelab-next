@@ -806,9 +806,9 @@ def judge_last(
         return False, "the last-run summary has no valid finish time"
     if age > max_age_s:
         return False, f"the last success is {int(age)} s old, over {max_age_s} s"
-    rec = last.get("record")
     try:
-        with open(rec, "rb") as f:
+        fd = os.open(last.get("record"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
             ok = hashlib.sha256(f.read()).hexdigest() == last.get("record_sha256")
     except (OSError, TypeError):
         return False, "the record is missing"
