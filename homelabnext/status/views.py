@@ -130,10 +130,18 @@ WITHHELD_PANELS = (
     | GENERATED_PANELS
     | REGISTER_PANELS
 )
+#: the eight sections of the HUD's top row, in display order (``hud.sections`` keys)
+HUD_SECTIONS = (
+    "alarms", "decisions", "cases", "findings", "agents", "data", "hardware", "safety"
+)  # fmt: skip
+#: the HUD's own pages (the worded lists behind the home page): withheld, ``red``.  The home page
+#: itself is ``/``, served by the viewer's grant (:mod:`homelabnext.status.hud`)
+HUD_ROUTES = ("/hud",)
 #: the routes of the withheld pages, and the maps' shared script: a route that is one of them
 #: or below one (``/orchestration/job``) is served only through the trusted front door
 WITHHELD_ROUTES = (
     *sorted(PAGE_PANELS[p] for p in WITHHELD_PANELS),
+    *HUD_ROUTES,
     "/static/maps.js",
     # the maps an agent reads as data (homelabnext.status.maps.pages.JSON_ROUTES)
     "/topology.json",
@@ -250,10 +258,68 @@ def views_problems(
             out += _unregistered(f"view {v['id']}: external", v["external"], registry)
     if doc["shell"].get("act_via"):
         out += _unregistered("shell.act_via", doc["shell"]["act_via"], registry)
+    out += hud_problems(doc, specs)
     problems = ceiling_problems(doc, releases)
     if specs is not None:
         problems += source_label_problems(doc, specs, releases)
     return out + problems
+
+
+def hud_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> list[str]:
+    """The cross-checks of the optional ``hud`` block: ``opens``, ``page`` and ``cards`` name menu
+    entries of the right kind, every source and module a ``select`` or ``units`` names is
+    registered, and line ids are unique."""
+    hud = doc.get("hud")
+    if not hud:
+        return []
+    out: list[str] = []
+    by_id = {v["id"]: v for v in doc["menu"]}
+    sources = {s.id for s in specs} if specs is not None else None
+    modules = {s.module for s in specs} if specs is not None else None
+
+    def select(where: str, sel: Mapping[str, Any] | None) -> None:
+        if sources is None or not sel:
+            return
+        out.extend(
+            f"hud {where}: unknown status source {s!r}"
+            for s in sel.get("sources", ())
+            if s not in sources
+        )
+        out.extend(
+            f"hud {where}: no source reports module {m!r}"
+            for m in sel.get("modules", ())
+            if m not in (modules or set())
+        )
+
+    def group(where: str, g: Mapping[str, Any]) -> None:
+        select(where, g.get("select"))
+        view, page = g.get("opens"), g.get("page")
+        if view is not None and not (
+            view in by_id and by_id[view].get("panel") in ("exceptions", "grid", "sources")
+        ):
+            out.append(f"hud {where}: opens {view!r} is not a panel view in the menu")
+        if page is not None and not (page in by_id and by_id[page].get("panel") in PAGE_PANELS):
+            out.append(f"hud {where}: page {page!r} is not a page entry in the menu")
+
+    for key, g in (hud.get("sections") or {}).items():
+        if key not in HUD_SECTIONS:  # the schema already refuses it; kept for a direct caller
+            out.append(f"hud sections: {key!r} is not one of {', '.join(HUD_SECTIONS)}")
+        group(f"section {key}", g)
+    for cid, c in (hud.get("cards") or {}).items():
+        if not (cid in by_id and by_id[cid].get("panel") in PAGE_PANELS):
+            out.append(f"hud cards: {cid!r} is not a page entry in the menu")
+        select(f"card {cid}", c.get("select"))
+    for source in hud.get("units") or {}:
+        if sources is not None and source not in sources:
+            out.append(f"hud units: unknown status source {source!r}")
+    ids = [ln["id"] for ln in hud.get("lines") or []]
+    out += [
+        f"hud lines: duplicate line id {i!r}" for i in sorted({i for i in ids if ids.count(i) > 1})
+    ]
+    for ln in hud.get("lines") or []:
+        for n, st in enumerate(ln["stations"]):
+            group(f"line {ln['id']} station {n}", st)
+    return out
 
 
 def source_label_problems(

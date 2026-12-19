@@ -1,0 +1,732 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The HUD: the signed-in home page of the status hub (``GET /``) and its worded lists (``/hud``).
+
+**The tier rule.**  ``GET /`` answers by the viewer's grant (ADR-0013 decision 1, ADR-0033
+decision 6).  A request that passes the trusted front door and holds a viewer group is granted
+``red`` and receives this page; every other request receives the public page, byte for byte as
+before, not refused and not redirected.  ``/index.html`` and ``/status.json`` stay the public view
+for every viewer.  The tier is decided in :mod:`homelabnext.status.serve`, with the front-door
+call that already ran on that line; this module only draws.  Its own lists live under ``/hud``, a
+withheld route (``red``, front door required, access-logged).
+
+**What it reads.**  The built status document only (the hub's state file, through the same
+memoised build every page uses) and the lab's optional ``hud:`` block of ``views.yml``: which
+sources feed which of the eight top sections, which menu views become Control plane cards, which
+stations make up the lines of "What is running now", and the unit of any value the hub cannot know.
+The block never goes into the status document, so the public release cannot be touched by it.
+A request never calls a source.
+
+**How it writes.**  Every figure goes through :mod:`homelabnext.status.hud_words`: a name, the value
+with its unit, a state word with a shape, and what the value means against its limit.  A thing no
+source feeds says ``no source yet`` and reads UNKNOWN, never a number and never OK.  Every link
+goes to a page that exists (a hub page, a menu view's worded list, or the list filtered to the
+station's own sources); a class name never comes from data.
+
+**What it leaves out (this release).**  Pinned readings and trend lines, normal ranges, the log,
+every button, form and script (the page is read-only; its reload is a meta refresh), proposal cards,
+the trains of running jobs (running work is a text list), and "why it matters" lines.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import urllib.parse
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import hud_words as W
+from .hud_words import NO_SOURCE, Limit, Reading, esc, state_html
+from .model import SEVERITY, SourceSpec, parse_iso
+from .render import shell_html
+from .views import HUD_SECTIONS, PAGE_PANELS, _selected
+
+HOME = "/"
+LIST = "/hud/list"
+ROUTES = (LIST,)
+NOW_CAP = 30
+INCOMING_CAP = 30
+GROUP_AT = 5
+REFRESH_S = 60
+MAX_LINES = 8
+MAX_STATIONS = 10
+#: the most reading rows one list page draws (the rest are counted, never silently dropped)
+LIST_CAP = 300
+HTML = "text/html; charset=utf-8"
+DAY_S = 86400
+
+#: the eight sections: title and the fixed "Watches:" words (no product names)
+SECTION_WORDS: dict[str, tuple[str, str]] = {
+    "alarms": ("Alarms", "alerts firing in monitoring"),
+    "decisions": ("Decisions waiting", "proposals that need your approval"),
+    "cases": ("Cases", "alerts and cases in the case manager"),
+    "findings": ("Findings", "results of scans and audits"),
+    "agents": ("Agents and LLM", "AI agents and the model gateway"),
+    "data": ("Data flowing", "how fresh the security and lake data are"),
+    "hardware": ("Hardware", "heat, power, disks and guests"),
+    "safety": ("Safety net", "backups, restore tests and lab checks"),
+}
+#: what would feed a section no source feeds (shown on its list page)
+FEED_WORDS = {
+    "alarms": "a registered source that reads the monitoring system's firing alerts",
+    "decisions": "a registered source that counts the proposals waiting for a decision",
+    "cases": "a registered source that reads the open cases of the case manager",
+    "findings": "a registered source that records what scans and audits found, not only that they ran",
+    "agents": "registered sources that read the agent queue and the model gateway",
+    "data": "registered sources that read how fresh the security and lake data are",
+    "hardware": "registered sources that read heat, power, disks and guests",
+    "safety": "registered sources that read backups, restore drills and the lab's own checks",
+}
+_NOUN = "readings"
+_ID = re.compile(r"[a-z][a-z0-9-]{0,40}")
+_STATION = re.compile(r"[0-9]")
+#: lane of each non-ok state: what failed or went blind needs the person now; the rest is incoming
+LANE = {"fail": "now", "stale": "now", "warn": "incoming", "unknown": "incoming"}
+_KIND_WORD = {"status": "Reading", "source": "Source", "group": "Readings"}
+
+Response = tuple[int, str, bytes, dict[str, str]]
+
+
+# ---------------------------------------------------------------- data
+@dataclass(frozen=True)
+class Group:
+    """A section, a card or a station."""
+
+    id: str
+    title: str
+    mapped: bool  # False: "no source yet"
+    state: str  # "unknown" when not mapped
+    sentence: str  # W6
+    short: str  # W9
+    href: str  # never empty
+    readings: tuple[Reading, ...] = ()
+    feed: str = ""  # what would feed it, said on its list page when it is not mapped
+    silent: tuple[tuple[str, str], ...] = ()  # (source id, last read) of each unreadable source
+
+
+@dataclass(frozen=True)
+class Item:
+    """One thing in a lane."""
+
+    id: str  # 16 hex: sha256(f"{kind}\n{key}")[:16]
+    kind: str  # "status" | "source" | "group"
+    key: str
+    state: str
+    lane: str  # "now" | "incoming"
+    title: str
+    sentence: str
+    since: str
+    observed_at: str
+    what: str
+    folded: int = 0  # a silent source stands for this many readings
+
+
+def item_id(kind: str, key: str) -> str:
+    return hashlib.sha256(f"{kind}\n{key}".encode()).hexdigest()[:16]
+
+
+@dataclass
+class Ctx:
+    """Everything a build reads, made once per request."""
+
+    obs: list[dict[str, Any]]
+    sources: list[dict[str, Any]]
+    specs: Mapping[str, SourceSpec]
+    units: Mapping[str, str]
+    now: float
+    readings: dict[str, Reading] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        by_src = {s["id"]: s for s in self.sources}
+        limits: dict[str, Limit] = {}
+        for row in self.obs:
+            sid = row.get("source", "")
+            if sid not in limits:
+                limits[sid] = W.limit_of(self.specs.get(sid), self.units)
+            r = W.reading(row, self.specs.get(sid), limits[sid], by_src.get(sid), now=self.now)
+            self.readings[r.key] = r
+
+    def of(self, row: Mapping[str, Any]) -> Reading:
+        return self.readings[f"{row.get('source')}/{row.get('module')}/{row.get('item')}"]
+
+
+def pick(
+    select: Mapping[str, Any],
+    observations: Sequence[Mapping[str, Any]],
+    sources: Sequence[Mapping[str, Any]],
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """``(readings, silent sources, selected sources)`` for a select: the menu's own rule
+    (:func:`homelabnext.status.views._selected`) plus ``item_prefix`` (``str.startswith`` on the
+    item).  A silent source is a selected one the hub cannot read (stale, failing or never read);
+    the readings of a silent source are left out, since the source stands for them."""
+    view = {"select": {k: v for k, v in select.items() if k in ("sources", "modules")}}
+    prefixes = tuple(select.get("item_prefix") or ())
+    srcs = [s for s in sources if _selected(view, s, source_key="id")]
+    silent = [s for s in srcs if s["state"] in ("stale", "fail", "unknown")]
+    dead = {s["id"] for s in silent}
+    rows = [
+        r
+        for r in observations
+        if _selected(view, r, source_key="source")
+        and r.get("source") not in dead
+        and (not prefixes or str(r.get("item", "")).startswith(prefixes))
+    ]
+    return rows, silent, srcs
+
+
+def make_group(
+    ctx: Ctx,
+    gid: str,
+    title: str,
+    select: Mapping[str, Any] | None,
+    href: str,
+    *,
+    noun: str = _NOUN,
+    missing: Sequence[str] = (),
+    feed: str = "",
+) -> Group:
+    """W6: one sentence for a section, a card or a station."""
+    if select is None:
+        sentence, short = W.unmapped_words()
+        return Group(gid, title, False, "unknown", sentence, short, href, feed=feed)
+    rows, silent, srcs = pick(select, ctx.obs, ctx.sources)
+    readings = tuple(ctx.of(r) for r in rows)
+    quiet = tuple((s["id"], str(s.get("last_ok") or "")) for s in silent)
+    sentence, short = W.group_words(
+        readings, quiet, n_sources=len(srcs), noun=noun, missing=missing, now=ctx.now
+    )
+    state = W.worst_state([r.state for r in readings] + [s["state"] for s in silent])
+    return Group(gid, title, True, state, sentence, short, href, readings, feed, quiet)
+
+
+def items(ctx: Ctx) -> list[Item]:
+    """The things that need a person's eye: a source the hub cannot read is ONE item and stands
+    for its readings (the hub's no-flood rule); every other reading that is not ok is an item.
+    Failing and blind go to ``now``, warnings and never-read to ``incoming``.  Worst first, then the
+    oldest, then by key; more than :data:`GROUP_AT` of one source and state in a lane become one
+    card."""
+    out: list[Item] = []
+    silent = {s["id"]: s for s in ctx.sources if s["state"] in ("stale", "fail", "unknown")}
+    folded = dict.fromkeys(silent, 0)
+    for row in ctx.obs:
+        if row.get("source") in silent:
+            folded[row["source"]] += 1
+    for sid, s in silent.items():
+        state = W.clean_state(s["state"])
+        last = str(s.get("last_ok") or "")
+        why = str(s.get("error") or "").strip()
+        head = f"The hub cannot read source {sid}"
+        if last:
+            head += f"; it was last read {W.ago(ctx.now, last)} ago"
+        else:
+            head += "; it has never been read"
+        n = folded[sid]
+        tail = (
+            f" {n} reading{'' if n == 1 else 's'} from it {'is' if n == 1 else 'are'} folded into this card."
+            if n
+            else ""
+        )
+        out.append(
+            Item(
+                id=item_id("source", f"{sid}/_source"),
+                kind="source",
+                key=f"{sid}/_source",
+                state=state,
+                lane=LANE.get(state, "incoming"),
+                title=f"Source {sid}",
+                sentence=head + (f": {why}." if why else ".") + tail,
+                since=last,
+                observed_at=str(s.get("last_attempt") or ""),
+                what=str(s.get("what") or ""),
+                folded=n,
+            )
+        )
+    for row in ctx.obs:
+        r = ctx.of(row)
+        if r.state == "ok" or r.source in silent:
+            continue
+        out.append(
+            Item(
+                id=item_id("status", r.key),
+                kind="status",
+                key=r.key,
+                state=r.state,
+                lane=LANE.get(r.state, "incoming"),
+                title=r.name,
+                sentence=r.sentence,
+                since=r.since,
+                observed_at=r.observed_at,
+                what=r.what,
+            )
+        )
+    return _sorted(_grouped(out))
+
+
+def _order(i: Item) -> tuple[Any, ...]:
+    return (-SEVERITY[i.state], i.since, i.key)
+
+
+def _sorted(rows: list[Item]) -> list[Item]:
+    return sorted(rows, key=_order)
+
+
+def _grouped(rows: list[Item]) -> list[Item]:
+    """More than :data:`GROUP_AT` reading items of one source and state in one lane: one card."""
+    buckets: dict[tuple[str, str, str], list[Item]] = {}
+    for i in rows:
+        if i.kind == "status":
+            buckets.setdefault((i.lane, i.key.split("/", 1)[0], i.state), []).append(i)
+    out = [i for i in rows if i.kind != "status"]
+    for (lane, source, state), group in sorted(buckets.items()):
+        group = _sorted(group)
+        if len(group) <= GROUP_AT:
+            out.extend(group)
+            continue
+        names = "; ".join(i.title for i in group[:GROUP_AT])
+        out.append(
+            Item(
+                id=item_id("group", f"{source}/{state}/{lane}"),
+                kind="group",
+                key=f"{source}/_group/{state}",
+                state=state,
+                lane=lane,
+                title=f"{len(group)} readings of source {source} are {W.WORD[state]}",
+                sentence=f"The first {GROUP_AT}: {names}; and {len(group) - GROUP_AT} more.",
+                since=min(i.since for i in group),
+                observed_at=min(i.observed_at for i in group),
+                what=group[0].what,
+                folded=len(group),
+            )
+        )
+    return out
+
+
+def running(obs: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Live work: readings that carry ``work`` and a non-zero value, as the Overview lists them.
+    A blind reading is left out: its last claim is not news."""
+    live = [r for r in obs if r.get("work") and r.get("value") and r.get("state") not in ("stale",)]
+    return sorted(live, key=lambda r: (str(r.get("module")), str(r.get("item"))))
+
+
+def changed(
+    obs: Sequence[Mapping[str, Any]], now: float, since_s: float = DAY_S
+) -> list[Mapping[str, Any]]:
+    """Readings whose history shows a change of state in the last ``since_s`` seconds (the first
+    entry is the reading's first sight, not a change)."""
+    out = []
+    for r in obs:
+        for entry in (r.get("history") or [])[1:]:
+            try:
+                if now - parse_iso(entry[0]) <= since_s:
+                    out.append(r)
+                    break
+            except (ValueError, IndexError, TypeError):
+                continue
+    return out
+
+
+# ---------------------------------------------------------------- the site
+def _q(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
+def _params(query: str) -> dict[str, str]:
+    try:
+        raw = urllib.parse.parse_qs(query, max_num_fields=20, keep_blank_values=False)
+    except ValueError:
+        return {}
+    return {k: v[0] for k, v in raw.items() if len(v) == 1}
+
+
+class HudSite:
+    """The HUD home page and its lists, drawn from the built status document."""
+
+    def __init__(self, views: Mapping[str, Any], specs: Sequence[SourceSpec], *, clock: Any):
+        self.views = views
+        self.cfg: Mapping[str, Any] = views.get("hud") or {}
+        self.specs = {s.id: s for s in specs}
+        self.clock = clock
+
+    # -- links ------------------------------------------------------------
+    def _menu(self, doc: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+        return {m["id"]: m for m in doc["menu"]}
+
+    def _page_href(self, menu: Mapping[str, Mapping[str, Any]], mid: str | None) -> str | None:
+        m = menu.get(mid or "")
+        if m and m.get("kind") == "page" and m.get("available") and m.get("panel") in PAGE_PANELS:
+            return PAGE_PANELS[m["panel"]]
+        return None
+
+    def _view_href(self, menu: Mapping[str, Mapping[str, Any]], mid: str | None) -> str | None:
+        m = menu.get(mid or "")
+        if m and m.get("kind") == "panel":
+            return f"{LIST}?view={_q(m['id'])}"
+        return None
+
+    def _href(self, menu, cfg: Mapping[str, Any], default: str) -> str:
+        """The link rule: a named page, else a named view's list, else the default list."""
+        return (
+            self._page_href(menu, cfg.get("page"))
+            or self._view_href(menu, cfg.get("opens"))
+            or default
+        )
+
+    # -- the groups -------------------------------------------------------
+    def sections(self, ctx: Ctx, menu) -> list[Group]:
+        """Always eight, in display order; one nobody feeds is ``no source yet``."""
+        out = []
+        confs = self.cfg.get("sections") or {}
+        for sid in HUD_SECTIONS:
+            title, _ = SECTION_WORDS[sid]
+            cfg = confs.get(sid) or {}
+            href = self._href(menu, cfg, f"{LIST}?section={sid}")
+            out.append(
+                make_group(
+                    ctx,
+                    sid,
+                    title,
+                    cfg.get("select"),
+                    href,
+                    noun=cfg.get("noun") or _NOUN,
+                    missing=cfg.get("missing") or (),
+                    feed=FEED_WORDS[sid],
+                )
+            )
+        return out
+
+    def cards(self, ctx: Ctx, doc: Mapping[str, Any], menu) -> list[Group]:
+        """Every menu grid view with a ``select``, and every page named in ``hud.cards`` that is
+        served, in menu order."""
+        named = self.cfg.get("cards") or {}
+        out = []
+        for m in doc["menu"]:
+            if m.get("kind") == "panel" and m.get("panel") == "grid":
+                sel = self._view_select(m["id"])
+                if sel:
+                    href = self._view_href(menu, m["id"]) or HOME
+                    out.append(make_group(ctx, m["id"], m["title"], sel, href, feed=""))
+            elif m["id"] in named and (href := self._page_href(menu, m["id"])):
+                out.append(
+                    make_group(
+                        ctx,
+                        m["id"],
+                        m["title"],
+                        (named[m["id"]] or {}).get("select"),
+                        href,
+                        feed="a registered source this page's card would read",
+                    )
+                )
+        return out
+
+    def _view_select(self, view_id: str) -> Mapping[str, Any] | None:
+        for v in self.views["menu"]:
+            if v["id"] == view_id:
+                return v.get("select")
+        return None
+
+    def lines(self, ctx: Ctx, menu) -> list[tuple[str, str, list[Group]]]:
+        out = []
+        for line in (self.cfg.get("lines") or [])[:MAX_LINES]:
+            stations = []
+            for n, st in enumerate(line["stations"][:MAX_STATIONS]):
+                default = f"{LIST}?line={_q(line['id'])}&station={n}"
+                stations.append(
+                    make_group(
+                        ctx,
+                        f"{line['id']}.{n}",
+                        st["title"],
+                        st.get("select"),
+                        self._href(menu, st, default),
+                        noun=st.get("noun") or _NOUN,
+                        missing=st.get("missing") or (),
+                        feed="a registered source this station would read",
+                    )
+                )
+            out.append((line["title"], line.get("note") or "", stations))
+        return out
+
+    def _context(self, doc: Mapping[str, Any]) -> Ctx:
+        return Ctx(
+            [dict(o) for o in doc.get("observations", [])],
+            [dict(s) for s in doc.get("sources", [])],
+            self.specs,
+            self.cfg.get("units") or {},
+            self.clock(),
+        )
+
+    # -- the home page ----------------------------------------------------
+    def root(self, query: str, doc: Mapping[str, Any], user: str) -> Response:
+        """``GET /`` for a signed-in viewer (the tier is decided by the caller)."""
+        try:
+            main, nav = self._home(doc)
+        except Exception as exc:  # the home page must never become a 500
+            return self._banner(doc, exc)
+        html = shell_html(
+            doc,
+            str(doc.get("title", "Status")),
+            main,
+            nav=nav,
+            refresh_s=REFRESH_S,
+            body_class="hudp",
+        )
+        return 200, HTML, html.encode("utf-8"), {}
+
+    def _banner(self, doc: Mapping[str, Any], exc: Exception) -> Response:
+        main = (
+            '<p class="calm"><span class="s fail">■ ACT</span> This page could not be built '
+            f"({esc(type(exc).__name__)}). The public page is at "
+            '<a href="/index.html">/index.html</a>.</p>'
+        )
+        html = shell_html({}, "Status", main, nav="<nav><h1>Status</h1></nav>", body_class="hudp")
+        return 200, HTML, html.encode("utf-8"), {}
+
+    def _nav(self, doc: Mapping[str, Any], menu, card_ids: set[str], *, home: bool) -> str:
+        links = ['<a href="/">Home</a>'] if home else []
+        for m in doc["menu"]:
+            if m["id"] in card_ids or not m.get("available"):
+                continue
+            if m["kind"] == "panel":
+                links.append(f'<a href="/index.html#view-{esc(m["id"])}">{esc(m["title"])}</a>')
+            elif m["kind"] == "page":
+                links.append(f'<a href="{esc(PAGE_PANELS[m["panel"]])}">{esc(m["title"])}</a>')
+            elif m.get("href"):
+                links.append(
+                    f'<a class="ext" href="{esc(m["href"])}" rel="noopener noreferrer">{esc(m["title"])}</a>'
+                )
+        reload = f"reloads every {REFRESH_S} s" if not home else "a worded list"
+        return (
+            f"<nav><h1>{esc(doc['title'])}</h1><p>snapshot of {esc(doc['generated_at'])}"
+            f" &middot; {reload}</p>{''.join(links)}</nav>"
+        )
+
+    def _home(self, doc: Mapping[str, Any]) -> tuple[str, str]:
+        ctx = self._context(doc)
+        menu = self._menu(doc)
+        sections = self.sections(ctx, menu)
+        cards = self.cards(ctx, doc, menu)
+        lines = self.lines(ctx, menu)
+        its = items(ctx)
+        now_items = [i for i in its if i.lane == "now"]
+        inc_items = [i for i in its if i.lane == "incoming"]
+        rail = "".join(self._chip(g) for g in sections)
+        control = "".join(self._cpc(g) for g in cards) or (
+            '<p class="calm">No page of this hub is a card yet.</p>'
+        )
+        centre = (
+            f"<h3>Needs you now ({len(now_items)})</h3>"
+            + self._lane(now_items, NOW_CAP, "now", "Nothing needs you right now.")
+            + "<h3>What is running now</h3>"
+            + self._running(ctx, lines)
+        )
+        right = f"<h3>Incoming ({len(inc_items)})</h3>" + self._lane(
+            inc_items, INCOMING_CAP, "incoming", "Nothing new."
+        )
+        left = f'<h3>Control plane</h3>{control}<h3>Pinned</h3><p class="calm">Nothing is pinned yet.</p>'
+        main = (
+            f'<div class="hrail">{rail}</div>'
+            f'<div class="hcols"><div>{left}</div><div>{centre}</div><div>{right}</div></div>'
+        )
+        return main, self._nav(doc, menu, {g.id for g in cards}, home=False)
+
+    def _chip(self, g: Group) -> str:
+        watches = SECTION_WORDS[g.id][1]
+        return (
+            f'<a class="hchip {W.clean_state(g.state)}" href="{esc(g.href)}" '
+            f'title="Open the list behind this reading"><h4><span>{esc(g.title)}</span>'
+            f'{state_html(g.state)}</h4><div class="v">{esc(g.sentence)}</div>'
+            f'<div class="l">Watches: {esc(watches)}.</div></a>'
+        )
+
+    def _cpc(self, g: Group) -> str:
+        return (
+            f'<a class="cpc {W.clean_state(g.state)}" href="{esc(g.href)}" title="{esc(g.sentence)}">'
+            f'<div class="h"><i>{esc(g.title)}</i>{state_html(g.state)}</div><p>{esc(g.sentence)}</p></a>'
+        )
+
+    def _lane(self, rows: Sequence[Item], cap: int, lane: str, calm: str) -> str:
+        if not rows:
+            return f'<p class="calm">{esc(calm)}</p>'
+        out = "".join(self._card(i, self.clock()) for i in rows[:cap])
+        if len(rows) > cap:
+            out += f'<p class="hmore"><a href="{LIST}?lane={lane}">+{len(rows) - cap} more</a></p>'
+        return out
+
+    def _card(self, i: Item, now: float) -> str:
+        when = W.since_text(now, i.since) if i.since else "never read"
+        read = f" &middot; last read {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
+        about = f"{esc(i.what)} &middot; " if i.what else ""
+        return (
+            f'<div class="hcard {W.clean_state(i.state)}"><div class="k">{_KIND_WORD.get(i.kind, "Reading")} '
+            f'{state_html(i.state)}</div><b class="t">{esc(i.title)}</b><p>{esc(i.sentence)}</p>'
+            f'<div class="meta">{esc(when)}{read}</div>'
+            f"<details><summary>about this reading</summary>{about}id <code>{esc(i.id)}</code></details></div>"
+        )
+
+    def _running(self, ctx: Ctx, lines: Sequence[tuple[str, str, list[Group]]]) -> str:
+        rows = running(ctx.obs)
+        if not lines and not rows:
+            return '<p class="calm">Nothing is running right now.</p>'
+        parts = []
+        if lines:
+            body = "".join(
+                f'<div class="lrow"><div class="lname">{esc(title)}<small>{esc(note)}</small></div>'
+                f'<div class="track">{"".join(self._station(g) for g in stations)}</div></div>'
+                for title, note, stations in lines
+            )
+            parts.append(f'<div class="hcard">{body}</div>')
+        if rows:
+            lis = "".join(
+                f"<li>{esc(r['module'])} / {esc(r['item'])}: {esc(r['summary'])}</li>"
+                for r in rows[:20]
+            )
+            parts.append(f'<ul class="live">{lis}</ul>')
+        return "".join(parts)
+
+    def _station(self, g: Group) -> str:
+        s = W.clean_state(g.state)
+        mark = "!" if s == "fail" else ("?" if s in ("unknown", "stale") else "")
+        return (
+            f'<a class="stn" href="{esc(g.href)}" title="{esc(g.sentence)}">'
+            f'<span class="dot {s}">{mark}</span><b>{esc(g.title)}</b><span>{esc(g.short)}</span></a>'
+        )
+
+    # -- the lists --------------------------------------------------------
+    def handle(
+        self, route: str, query: str, doc: Mapping[str, Any], *, user: str = ""
+    ) -> Response | None:
+        if route != LIST:
+            return None
+        try:
+            main = self._list(query, doc)
+            nav = self._nav(doc, self._menu(doc), set(), home=True)
+        except Exception as exc:
+            return self._banner(doc, exc)
+        html = shell_html(doc, "Status list", main, nav=nav, body_class="hudp")
+        return 200, HTML, html.encode("utf-8"), {}
+
+    def _resolve(
+        self, q: Mapping[str, str], ctx: Ctx, doc: Mapping[str, Any], menu
+    ) -> tuple[str, Group | None, list[Item] | None, str]:
+        """``(title, group, items, tile-view link)`` for the query; anything unknown falls back to
+        everything not ok."""
+        view = q.get("view", "")
+        if _ID.fullmatch(view) and view in menu and menu[view].get("kind") == "panel":
+            g = make_group(
+                ctx,
+                view,
+                menu[view]["title"],
+                self._view_select(view) or {},
+                f"{LIST}?view={_q(view)}",
+            )
+            return menu[view]["title"], g, None, f"/index.html#view-{view}"
+        section = q.get("section", "")
+        if section in HUD_SECTIONS:
+            g = self.sections(ctx, menu)[HUD_SECTIONS.index(section)]
+            return SECTION_WORDS[section][0], g, None, ""
+        line, station = q.get("line", ""), q.get("station", "")
+        if _ID.fullmatch(line) and _STATION.fullmatch(station):
+            for ln in self.cfg.get("lines") or []:
+                if ln["id"] == line and int(station) < min(len(ln["stations"]), MAX_STATIONS):
+                    st = ln["stations"][int(station)]
+                    g = make_group(
+                        ctx,
+                        f"{line}.{station}",
+                        st["title"],
+                        st.get("select"),
+                        LIST,
+                        noun=st.get("noun") or _NOUN,
+                        missing=st.get("missing") or (),
+                        feed="a registered source this station would read",
+                    )
+                    return f"{ln['title']}: {st['title']}", g, None, ""
+        source = q.get("source", "")
+        if source in self.specs:
+            return (
+                f"Source {source}",
+                make_group(ctx, source, source, {"sources": [source]}, LIST),
+                None,
+                "",
+            )
+        lane = q.get("lane", "")
+        if lane in ("now", "incoming"):
+            return (
+                ("Needs you now" if lane == "now" else "Incoming"),
+                None,
+                [i for i in items(ctx) if i.lane == lane],
+                "",
+            )
+        return "Everything not OK", make_group(ctx, "all", "Everything", {}, LIST), None, ""
+
+    def _list(self, query: str, doc: Mapping[str, Any]) -> str:
+        ctx = self._context(doc)
+        menu = self._menu(doc)
+        title, g, its, tile = self._resolve(_params(query), ctx, doc, menu)
+        head = f'<div class="hlist"><h2>{esc(title)}</h2>'
+        if its is not None:
+            body = (
+                "".join(self._card(i, ctx.now) for i in its[:LIST_CAP])
+                or '<p class="calm">Nothing here.</p>'
+            )
+            more = (
+                f'<p class="muted">{len(its) - LIST_CAP} more are not drawn.</p>'
+                if len(its) > LIST_CAP
+                else ""
+            )
+            return f"{head}{body}{more}</div>"
+        assert g is not None
+        out = [head, f'<p class="lead">{state_html(g.state)} {esc(g.sentence)}</p>']
+        if tile:
+            out.append(f'<p><a href="{esc(tile)}">tile view</a></p>')
+        if not g.mapped:
+            out.append(
+                f"<p>{esc(NO_SOURCE)}: nothing in this lab's views file feeds it yet"
+                + (f"; it would be fed by {esc(g.feed)}" if g.feed else "")
+                + ".</p></div>"
+            )
+            return "".join(out)
+        moved = [ctx.of(r) for r in changed(ctx.obs, ctx.now) if ctx.of(r) in g.readings]
+        if moved:
+            names = "; ".join(esc(r.name) for r in moved[:10]) + (
+                f"; and {len(moved) - 10} more" if len(moved) > 10 else ""
+            )
+            out.append(
+                f"<p>Changed in the last 24 h: {len(moved)} reading{'' if len(moved) == 1 else 's'}: {names}.</p>"
+            )
+        else:
+            out.append("<p>Nothing changed state in the last 24 h.</p>")
+        bad = sorted(
+            (r for r in g.readings if r.state != "ok"), key=lambda r: (-SEVERITY[r.state], r.name)
+        )
+        good = sorted((r for r in g.readings if r.state == "ok"), key=lambda r: r.name)
+        shown = 0
+        for r in bad[:LIST_CAP]:
+            out.append(self._row(r, ctx.now))
+            shown += 1
+        if good:
+            rows = "".join(self._row(r, ctx.now) for r in good[: max(0, LIST_CAP - shown)])
+            out.append(
+                f"<details><summary>{len(good)} reading{'' if len(good) == 1 else 's'} OK</summary>{rows}</details>"
+            )
+        if len(bad) + len(good) > LIST_CAP:
+            out.append(
+                f'<p class="muted">{len(bad) + len(good) - LIST_CAP} more are not drawn.</p>'
+            )
+        for sid, last in g.silent:
+            out.append(
+                f'<p class="calm">Source <code>{esc(sid)}</code>: the hub cannot read it'
+                f"{'; last read ' + esc(W.ago(ctx.now, last)) + ' ago' if last else '; never read'}.</p>"
+            )
+        out.append("</div>")
+        return "".join(out)
+
+    def _row(self, r: Reading, now: float) -> str:
+        return (
+            f'<details class="row"><summary><span class="rt">{esc(r.name)}</span> {state_html(r.state)} '
+            f'<span class="rs">{esc(r.sentence)}</span></summary><div class="body">'
+            f"<div>Limit: {esc(r.limit_text)}</div>"
+            f"<div>{esc(W.since_text(now, r.since))}</div>"
+            f"<div>Last read {esc(W.ago(now, r.observed_at))} ago</div>"
+            + (f"<div>About this reading: {esc(r.what)}</div>" if r.what else "")
+            + f"<div>Source <code>{esc(r.source)}</code></div></div></details>"
+        )
