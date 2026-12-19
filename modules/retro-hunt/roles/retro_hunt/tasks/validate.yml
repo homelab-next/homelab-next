@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - retro_hunt_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+      - retro_hunt_lake_domain is match('^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z')
+      - retro_hunt_lake_warehouse is match(retro_hunt_ident_pattern)
+      - retro_hunt_lake_catalog is match(retro_hunt_ident_pattern)
+      - retro_hunt_lake_read_catalog == '' or retro_hunt_lake_read_catalog is match(retro_hunt_ident_pattern)
+      - retro_hunt_lake_user is match('^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z')
+      # the platform is inside the lab and is verified: an https URL, never plain http
+      - retro_hunt_intel_url is match(retro_hunt_url_pattern)
+      - retro_hunt_intel_types is sequence and retro_hunt_intel_types is not string
+      - retro_hunt_intel_types | length > 0
+      - retro_hunt_intel_types | unique | list | length == retro_hunt_intel_types | length
+      - retro_hunt_intel_types | difference(retro_hunt_known_types) | length == 0
+      # every bound is a whole number from 1 up to its ceiling in the command (nothing is clamped)
+      - retro_hunt_bounds | dict2items | selectattr('value', 'lt', 1) | list | length == 0
+      - retro_hunt_lookback_days | int <= retro_hunt_ceilings.lookback_days
+      - retro_hunt_span_days | int <= retro_hunt_ceilings.span_days
+      - retro_hunt_statement_deadline_s | int <= retro_hunt_ceilings.statement_deadline_s
+      - retro_hunt_batch_size | int <= retro_hunt_ceilings.batch_size
+      - retro_hunt_chunk_size | int <= retro_hunt_ceilings.chunk_size
+      - retro_hunt_max_statements_per_run | int <= retro_hunt_ceilings.max_statements_per_run
+      - retro_hunt_max_runtime_s | int <= retro_hunt_ceilings.max_runtime_s
+      - retro_hunt_max_indicators_per_day | int <= retro_hunt_ceilings.max_indicators_per_day
+      - retro_hunt_max_pages_per_run | int <= retro_hunt_ceilings.max_pages_per_run
+      - retro_hunt_max_entities | int <= retro_hunt_ceilings.max_entities
+      - retro_hunt_ignore_domains is sequence and retro_hunt_ignore_domains is not string
+      - retro_hunt_ignore_domains | map('string') | reject('match', retro_hunt_ignore_pattern) | list | length == 0
+      - retro_hunt_ignore_networks is sequence and retro_hunt_ignore_networks is not string
+      - retro_hunt_ignore_networks | map('string') | reject('match', retro_hunt_ignore_pattern) | list | length == 0
+      - retro_hunt_secret_refs | map(attribute='ref') | reject('match', retro_hunt_ref_pattern) | list | length == 0
+      - retro_hunt_secret_refs | map(attribute='ref') | unique | list | length == 3
+      - retro_hunt_user is match(retro_hunt_name_pattern)
+      - retro_hunt_group is match(retro_hunt_name_pattern)
+      - retro_hunt_oncalendar is match('^[A-Za-z0-9*:/,. -]{3,80} UTC\Z')
+      - >-
+        [retro_hunt_root, retro_hunt_config_dir, retro_hunt_hnx_bin, retro_hunt_export_dir]
+        | reject('match', retro_hunt_path_pattern) | list | length == 0
+      - retro_hunt_lake_ca_file == '' or retro_hunt_lake_ca_file is match(retro_hunt_path_pattern)
+    fail_msg: >-
+      retro-hunt: a registry-style id, a lake domain, warehouse and catalog, an https platform URL,
+      only the six platform types, every bound a whole number from 1 up to its ceiling, secret
+      references (never a value), a calendar ending in UTC and absolute canonical paths are required
+  tags: [health, backup, restore, export, upgrade, readiness]

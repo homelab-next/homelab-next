@@ -1,6 +1,6 @@
 ---
-summary: "The retro job: what a retro sighting is and is not, its three tables, its bounds, the self-test, the run summary and the four commands."
-summary_of: outline:sha256:75f83f70974250b7
+summary: "The retro job: what a retro sighting is, its tables, bounds, self-test, run summary and commands, and the retro-hunt module that runs it daily."
+summary_of: outline:sha256:cb3dbd1c035025ec
 ---
 # The retro job
 
@@ -120,3 +120,20 @@ the columns the sweep names, or that events are arriving.
 Exit: 0 the command ran (hits or not, work waiting or not); 2 settings or a refusal (including a
 lost state); 3 the self-test did not find its plant; 100 the lake or the platform could not be read.
 `run` has no option to skip the self-test.
+
+## The module
+
+The module `retro-hunt` ([README](../modules/retro-hunt/README.md)) puts the job on a host: the
+settings, the lake login's password and a platform key of its own (two owner-only files), the
+platform's CA, one service and one daily timer (03:40 UTC by default, a random delay of up to five
+minutes). The settings are checked by `hnx retro check` before they replace the live file, so a bad
+or unknown setting stops the deploy and the old file stays. The unit runs exactly
+`hnx retro run --config <file>`, so the self-test cannot be skipped, and reports each run to the
+shared last-run record. Exit 2, 3 and 100 fail the unit on purpose; nothing is paged.
+
+The state (`state.json`) holds the watermarks and the waiting queue. The module exports and restores
+it with a sha256, and never restores over a state that holds a queue.
+
+The lake grants are the site's, not this repository's: the login `retro-hunt` may `SELECT` on the
+four event tables and may create, read, insert and delete in the namespace `retro`, and nothing
+else; the risk scorer's login has no grant on `retro`.
