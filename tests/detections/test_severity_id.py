@@ -31,7 +31,7 @@ def test_every_rule_has_a_legal_severity_id():
 
 @pytest.mark.parametrize(
     ("level", "sid"),
-    [(0, 0), (1, 1), (3, 1), (4, 2), (6, 2), (7, 3), (9, 3), (10, 4), (12, 4), (13, 5), (15, 5)],
+    [(0, 1), (4, 1), (5, 2), (7, 2), (8, 3), (11, 3), (12, 4), (14, 4), (15, 5)],
 )
 def test_engine_level_bands(level, sid):
     assert severity.from_engine_level(level) == sid
@@ -71,3 +71,14 @@ def test_alert_intake_table_matches_the_module():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.SEVERITY_ID == severity.EVENT_SEVERITY
+
+
+def test_siem_integration_sets_the_same_ids_for_every_level():
+    (path,) = ROOT.glob("modules/*/roles/*/files/custom-hnx-alert.py")
+    spec = importlib.util.spec_from_file_location("hnx_siem_alert_sev", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.SEVERITY_ID == severity.EVENT_SEVERITY
+    for level in range(16):
+        ev = mod.build({"id": "a1", "rule": {"id": "1", "level": level}}, {"source": "svc:siem"})
+        assert ev["data"]["severity_id"] == severity.from_engine_level(level)

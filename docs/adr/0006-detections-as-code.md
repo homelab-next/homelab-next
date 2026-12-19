@@ -29,7 +29,9 @@ decision specs. Changing the rule engine would then mean rewriting prose as well
 3. Alert severity at the automation seam is the OCSF `severity_id`, not an engine-specific level.
    (Built: `homelabnext/detections/severity.py` holds the one table, from Sigma's `level`, the
    alert event's `severity` and the engine rule level (0 to 15) to `severity_id` 0 to 6 and 99;
-   `Rule.severity_id` carries it, and the alert intake returns it with each alert and in the page.)
+   `Rule.severity_id` carries it, and the `alert.created` event (schema 1.3) carries an optional
+   `data.severity_id`, set by the SIEM integration and read by the alert intake, which returns it
+   with each alert and in the page.)
 4. A rule without fixtures fails the gate. Rules that cannot be expressed in Sigma stay native
    with a stated reason. (Built: native rules and their lint live in `homelabnext/detections/native.py`.
    `compile` still names each rule a backend cannot express, leaves it out of the bundle and

@@ -9,7 +9,7 @@ Native scale                   ``severity_id``
 =============================  =======================================================
 Sigma ``level``                informational 1, low 2, medium 3, high 4, critical 5
 Alert event ``severity``       info 1, low 2, medium 3, high 4, critical 5
-Engine rule level (0 to 15)    0 -> 0; 1-3 -> 1; 4-6 -> 2; 7-9 -> 3; 10-12 -> 4; 13-15 -> 5
+Engine rule level (0 to 15)    0-4 -> 1; 5-7 -> 2; 8-11 -> 3; 12-14 -> 4; 15 -> 5
 =============================  =======================================================
 
 Nothing here produces 6 (Fatal): no native scale reaches it. A value outside its scale, or of the
@@ -27,8 +27,9 @@ OCSF_SEVERITY_IDS = (0, 1, 2, 3, 4, 5, 6, 99)
 SIGMA_LEVEL = {"informational": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
 EVENT_SEVERITY = {"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
 
-#: engine rule level bands (inclusive upper bounds), checked in order
-_ENGINE_BANDS = ((0, 0), (3, 1), (6, 2), (9, 3), (12, 4), (15, 5))
+#: engine rule level bands (inclusive upper bounds), checked in order; the same cut-offs as the
+#: SIEM integration's severity names (5, 8, 12, 15)
+_ENGINE_BANDS = ((4, 1), (7, 2), (11, 3), (14, 4), (15, 5))
 
 
 def from_sigma_level(level: object) -> int:

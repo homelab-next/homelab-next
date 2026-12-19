@@ -527,7 +527,7 @@ change until its ADR is accepted):
 | `events/agent.activity` | 1.2 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.job.failed` | 1.4 | `schemas/events/agent.job.failed.schema.json` | stable |
 | `events/agent.job.finished` | 1.2 | `schemas/events/agent.job.finished.schema.json` | stable |
-| `events/alert.created` | 1.2 | `schemas/events/alert.created.schema.json` | stable |
+| `events/alert.created` | 1.3 | `schemas/events/alert.created.schema.json` | stable |
 | `events/case.opened` | 1.2 | `schemas/events/case.opened.schema.json` | stable |
 | `events/decision.requested` | 1.2 | `schemas/events/decision.requested.schema.json` | stable |
 | `events/decision.returned` | 1.3 | `schemas/events/decision.returned.schema.json` | stable |

@@ -10,6 +10,7 @@
     "detection": "det:auth-failure-burst",
     "title": "Burst of failed logins",
     "severity": "high",
+    "severity_id": 4,
     "observed_at": "2026-01-01T00:00:00Z",
     "entities": [
       {
