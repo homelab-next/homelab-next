@@ -62,7 +62,7 @@ def test_only_a_warning_bound_and_only_a_fail_bound_are_worded():
 
 
 def test_a_below_direction_threshold_mirrors_the_words():
-    s = spec("space", kind="poll-prometheus", mapping={"query": "q", "thresholds": {
+    s = spec("space", kind="poll-http-json", mapping={"query": "q", "thresholds": {
         "warn": 20, "fail": 10, "direction": "below"}})  # fmt: skip
     limit = W.limit_of(s, {"space": "percent"})
     assert limit.below and (limit.warn, limit.fail) == (20, 10)
@@ -75,7 +75,7 @@ def test_a_below_direction_threshold_mirrors_the_words():
 
 
 def test_a_value_with_no_declared_unit_shows_no_figure():
-    s = spec("space", kind="poll-prometheus", mapping={"query": "q", "thresholds": {"warn": 20}})
+    s = spec("space", kind="poll-http-json", mapping={"query": "q", "thresholds": {"warn": 20}})
     limit = W.limit_of(s, {})
     assert limit.unit is None
     row = _row("warn", 31415, summary="space=31415", source="space")
@@ -99,13 +99,13 @@ def test_a_value_with_no_declared_unit_shows_no_figure():
 )
 def test_a_declared_unit_formats_the_value(unit, value, text):
     assert W.value_text(value, unit) == text
-    s = spec("g", kind="poll-prometheus", mapping={"query": "q", "thresholds": {"warn": value * 2}})
+    s = spec("g", kind="poll-http-json", mapping={"query": "q", "thresholds": {"warn": value * 2}})
     assert W.limit_of(s, {"g": unit}).unit == unit
     assert W.value_text(value, None) == "" and W.value_text(None, unit) == ""
     assert W.value_text(float("nan"), unit) == "" and W.value_text(True, unit) == ""
 
 
-@pytest.mark.parametrize("mapper", ["invariants-results", "prometheus-alerts", "job-last-run"])
+@pytest.mark.parametrize("mapper", ["invariants-results", "job-last-run"])
 def test_a_mapper_with_no_limit_says_nothing_about_limits(mapper):
     s = spec("rule", mapping={"builtin": mapper})
     limit = W.limit_of(s, {})

@@ -30,7 +30,7 @@ hud:
   sections:
     alarms: {select: {sources: [metrics-alerts]}, opens: fleet}
     decisions: {select: {sources: [approvals]}, noun: queues, page: approvals}
-    agents: {select: {sources: [orchestrator-queues, agentmetry-audit]}, noun: queues}
+    agents: {select: {sources: [orchestrator-queues, orchestrator-runs]}, noun: queues}
     data: {select: {sources: [dataflow-status]}, noun: flows}
     safety: {select: {sources: [invariants, job-runs]}, noun: checks, missing: [restore drill]}
     # cases, findings and hardware have no source here: they read "no source yet"

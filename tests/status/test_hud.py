@@ -274,7 +274,7 @@ def test_a_declared_missing_part_is_named_in_the_sentence(lab):
 
 def test_a_section_with_a_failing_source_reads_in_words(lab):
     lab.rec("orchestrator-queues", d("queued", "warn", "1 job", value=1, work=True))
-    lab.rec("agentmetry-audit", d("trail", "ok", "fine"))
+    lab.rec("orchestrator-runs", d("runs", "ok", "fine"))
     chip = section(lab.root(), "Agents and LLM")
     assert "1 of 2 queues need attention" in chip and "WATCH" in chip
 
@@ -758,7 +758,7 @@ def test_a_refusal_or_decision_line_is_never_throttled(tmp_path):
 
 
 def test_no_sentence_carries_machine_filler(lab):
-    for sid in ("invariants", "metrics-alerts", "job-runs", "agentmetry-audit", "proposals"):
+    for sid in ("invariants", "metrics-alerts", "job-runs", "orchestrator-runs", "proposals"):
         lab.rec(sid, d("a", "ok", "fine"))
     lab.rec("approvals", d("pending-approvals", "warn", "2 requests", value=2, work=True))
     pages = [lab.root(), lab.list(""), lab.list("section=safety"), lab.list("section=alarms")]
