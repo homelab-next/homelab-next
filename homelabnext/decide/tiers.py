@@ -40,6 +40,8 @@ class TierAnswer:
     confidence: float = 0.0
     impact: str | None = None  # impact this tier proposes (can only raise the running impact)
     rationale: str = ""
+    #: the grounding summary a ``GroundedTier`` attaches (names and counts only), else ``None``
+    grounding: dict | None = None
 
 
 class Tier(Protocol):

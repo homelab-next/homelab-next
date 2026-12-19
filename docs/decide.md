@@ -1,6 +1,6 @@
 ---
-summary: The decision cascade (floor to a human), its model roles, the ai_answer record of who answered and the grounding check of an answer.
-summary_of: outline:sha256:2419c0728f1abfcd
+summary: The decision cascade (floor to a human), its model roles, the ai_answer record of who answered, the grounding check of an answer and the grounded tier.
+summary_of: outline:sha256:73d03b794a67b825
 ---
 # Decisions and models
 
@@ -74,6 +74,22 @@ like host names and addresses; they are reported like any other indicator and a 
 The check never edits or deletes an answer, and the text it prints has its control characters
 removed.
 
+### A grounded tier in the cascade
+
+`GroundedTier(tier, evidence=..., known=..., safe_labels=...)` (`homelabnext/decide/grounded.py`)
+wraps a tier so its answer is checked before the cascade sees it. The text checked is the tier's
+rationale; the evidence is the item's text unless `evidence` supplies more (a tool's results, for
+example). `grounded` passes the answer unchanged. `review` (one cited indicator not in the
+evidence) and `error` (the check failed, or there was no evidence) turn the answer into an
+abstention with the reason; the cascade records `abstained`, goes on to the next tier and ends at
+`human` with `acted` false. An answer that cites nothing (`no-claims`) passes and is recorded as
+such: it is not a pass of the check. There is no score floor here: for anything that could act,
+one missing indicator holds the answer; a floor (`hnx grounding check --floor`) only marks
+reports. A safety spec's `raise` and `hold` are never held back (pass `safe_labels=SAFETY_LABELS`):
+they cannot approve, and a held raise would be the unsafe direction. Opt in by wrapping the tier;
+no spec key and no cascade rule changes. The trace step and the `ai_answer` record carry the
+result (outcome, counts and the kinds not found, never a value).
+
 ## Which kind of producer answered
 
 `Decision.to_dict()` carries an `ai_answer` record (`homelabnext/provenance.py`, draft schema
@@ -81,5 +97,5 @@ removed.
 tier's answer is `source: model` with the role it asked (`model_role`); an escalation is
 `source: human`. `why` lists, in order, each cheaper tier that did not answer and its outcome
 (`abstained`, `below-threshold`, `error`, `timeout`, `invalid`, `uncorroborated`, `budget`). It
-holds names only: no text from an item, a rationale or a trace detail. The pinned model id, its
+holds names only (and, for a grounded tier, the grounding outcome, counts and kinds): no text from an item, a rationale or a trace detail. The pinned model id, its
 digest and the gateway request id are not known to the cascade, so they are not in this record.
