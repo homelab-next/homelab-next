@@ -22,6 +22,7 @@ from .target import (
     load_target,
     make_factory,
 )
+from .versions import suite_ceiling
 
 __all__ = [
     "MIN_CHECKS",
@@ -56,6 +57,11 @@ class CapabilityRun:
     error_kind: str | None = None
     meta: dict[str, Any] = field(default_factory=dict)
     only: list[str] | None = None  # the --check selection, if any
+    #: the contract version the run was made at, the suite's own version and the digest of its
+    #: file (ADR-0041 decision 3); None when the run stopped before the suite was loaded
+    contract_version: str | None = None
+    suite_version: str | None = None
+    suite_digest: str | None = None
 
     @property
     def executed(self) -> list[CheckResult]:
@@ -113,6 +119,9 @@ class CapabilityRun:
             "error": self.error,
             "error_kind": self.error_kind,
             "too_few": self.too_few,
+            "contract_version": self.contract_version,
+            "suite_version": self.suite_version,
+            "suite_digest": self.suite_digest,
             "provenance": dict(self.meta),
             "counts": {
                 "executed": len(self.executed),
@@ -133,16 +142,23 @@ def run_capability(
     root: str | Path | None = None,
     *,
     only: list[str] | None = None,
+    contract_version: str | None = None,
 ) -> CapabilityRun:
+    """Run ``capability`` against ``target`` at ``contract_version``: the newest contract version
+    of the suite when None (a later step makes that the version the binding claims)."""
     tgt = load_target(target, root) if isinstance(target, str) else target
     run_obj = CapabilityRun(capability, tgt.name, only=list(only) if only is not None else None)
     try:
         suite = load_suite(capability, root)
         binding = tgt.binding(capability)
-        try:  # a bad waiver or selection is misconfiguration, decided before any subject is built
-            validate_selection(suite, waive=binding.waive, only=only)
+        version = contract_version if contract_version is not None else suite_ceiling(suite)
+        try:  # a bad waiver, selection or version is misconfiguration, decided before any subject
+            validate_selection(suite, waive=binding.waive, only=only, contract_version=version)
         except ValueError as exc:
             raise ConformError(str(exc)) from exc
+        run_obj.contract_version = version
+        run_obj.suite_version = suite.version
+        run_obj.suite_digest = suite_digest(capability, root)
         run_obj.meta = provenance(capability, binding, root)
         factory = make_factory(binding, suite, root)
         run_obj.results = run_checks(
@@ -151,6 +167,7 @@ def run_capability(
             features=binding_features(binding, root),
             waive=binding.waive,
             only=only,
+            contract_version=version,
         )
     except ConformError:
         raise

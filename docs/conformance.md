@@ -1,6 +1,6 @@
 ---
 summary: 'The conformance harness: one suite per capability run against any target, how mutants prove a suite can fail, adding a suite, and the X-10 exporter.'
-summary_of: outline:sha256:5819bc2ce0631c58
+summary_of: outline:sha256:243da624092a5dec
 ---
 # Conformance harness
 
@@ -33,6 +33,7 @@ hnx conform list --all                # plus the extended suites (backup, dns, e
                                       # agent-runner)
 hnx conform run object-store          # against the in-memory fake
 hnx conform run all --out build/conform.json
+hnx conform run secrets --contract-version 1.0     # the checks live at one contract version
 hnx conform run secrets --target broken            # a defective fake: must FAIL, naming the check
 hnx conform run object-store --target staging      # a real service, see "Targets" below
 hnx conform mutants                   # prove every core suite catches its broken fakes
@@ -46,7 +47,8 @@ HNX_CONFORM_TARGET=staging python -m pytest conformance/object-store
 `hnx conform` needs a source checkout (suites live in `conformance/`); `--root DIR` points at one.
 Exit codes follow the repository convention: `0` ok, `1` a check failed, too few checks executed
 (or a capability has no passing test), `2` misconfiguration (including a `--check` id no suite
-has, a waiver the suite cannot honour, a `builtin:` other than `fake`, `broken` or
+has, a waiver the suite cannot honour, a `--contract-version` above the suite's or one no check
+names, a `builtin:` other than `fake`, `broken` or
 `broken:<mutant>`, or an adapter missing an endpoint or credential), `100` the run could not be
 measured (the subject could not be built, for example the service is unreachable - neither a
 pass nor a failure).  When several capabilities run (`run all`, `report`), each gets a verdict
@@ -109,6 +111,32 @@ def _(store):  # the subject: any implementation of the Protocol
   the reader to the wrong place.
 * Errors are the Protocol's own exception types.  An adapter translates its client library's
   errors into them; that translation is part of what is being proved.
+
+## Contract versions
+
+Every suite has a `version` (`MAJOR.MINOR.PATCH`, `1.0.0` for all of them today); its first two
+parts are the **contract version** ([ADR-0041](adr/0041-capability-contracts-are-versioned.md)).  A check
+says where it sits in that history, and a protocol module does the same for its members:
+
+```python
+SUITE.check("delete-is-idempotent", "...", since="1.1")  # arrives at 1.1
+SUITE.check("old-listing", "...", until="2.0")  # removed at 2.0
+SUITE.check("quota", "...", severity_since={"should": "1.0", "must": "1.3"})  # raised at 1.3
+SINCE = {"ObjectStore.delete": "1.1"}  # in the protocol module: qualified name -> version
+UNTIL = {"ObjectStore.old_list": "2.0"}
+```
+
+`hnx conform run CAP --contract-version X.Y` (and `run_checks(..., contract_version=)`) runs
+exactly the checks whose `since` is at most `X.Y` and whose `until`, if any, is above it, each at
+the severity it has there (`CheckSpec.severity_at`).  `testing.satisfies_protocol(subject, suite,
+version)` is the protocol check at that version: a member newer than it is not required, one it
+has already removed is not either.  Without the option a run is made at the suite's newest
+contract version.  A version above `Suite.version`, not `MAJOR.MINOR`, or that no `since` names
+(`versions.minors`) is misconfiguration, exit `2`; a later step replaces that lookup with a lock.
+Each run in the JSON result and each capability in the report carries `contract_version`,
+`suite_version` and `suite_digest` (the suite file's hash, as `suite_sha256`); they are optional
+fields of `homelabnext.conform.report/1`, so an older report still reads.  No suite uses a tag
+yet, so every check is `1.0` and a run at `1.0` is the run it always was.
 
 ## Targets
 
