@@ -176,7 +176,7 @@ def add_column_sql(col: Column, *, catalog: str, schema_name: str, table: str) -
     )
 
 
-def trino_ddl(schema: TableSchema, *, catalog: str, schema_name: str) -> str:
+def engine_ddl(schema: TableSchema, *, catalog: str, schema_name: str) -> str:
     """``CREATE TABLE IF NOT EXISTS`` for the Trino Iceberg connector."""
     cols = ",\n".join(
         f"    {_column_sql(c)}" + (" NOT NULL" if c.required else "") for c in schema.columns
@@ -185,6 +185,9 @@ def trino_ddl(schema: TableSchema, *, catalog: str, schema_name: str) -> str:
         f"CREATE TABLE IF NOT EXISTS {_q(catalog)}.{_q(schema_name)}.{_q(schema.name)} (\n{cols}\n)\n"
         f"WITH (\n    format = 'PARQUET',\n    partitioning = ARRAY['{schema.partition}']\n);\n"
     )
+
+
+trino_ddl = engine_ddl
 
 
 def _duck_type(col: Column) -> str:

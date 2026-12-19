@@ -417,7 +417,9 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "retro": (
         "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
-        "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing)",
+        "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing); "
+        "run (the job: self-test first, then new indicators swept against the history, written to its own namespace); "
+        "self-test; check (the settings); status (the last run and the queue)",
         lambda a: importlib.import_module("homelabnext.retro.cli").main(a),
     ),
     "exercise": (
