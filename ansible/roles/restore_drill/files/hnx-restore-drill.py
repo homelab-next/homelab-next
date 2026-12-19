@@ -226,7 +226,7 @@ def newest_snapshot(cfg, guest, store, env, at):
         raise Drill(
             f"newest snapshot of vm/{guest['vmid']} in {store} is not verified (state {state!r})"
         )
-    return f"vm/{guest['vmid']}/{now(snap['backup-time'])}"
+    return f"vm/{guest['vmid']}/{now(snap['backup-time'])}", float(snap["backup-time"])
 
 
 # ---------------------------------------------------------------- the checks inside the image
@@ -427,7 +427,9 @@ def drill_guest(cfg, guest, store, secrets, at=None):
     at = time.time() if at is None else at
     env = client_env(cfg, secrets)
     started = time.monotonic()
-    snapshot = newest_snapshot(cfg, guest, store, env, at)
+    # an export's age counts to the backup that holds it, not to now: the snapshot's own age has
+    # its limit above, and a daily export in a day-old snapshot is not a dump that stopped running
+    snapshot, backup_at = newest_snapshot(cfg, guest, store, env, at)
     os.makedirs(cfg["scratch_dir"], exist_ok=True)
     if (
         cfg["min_free_gb"]
@@ -490,7 +492,7 @@ def drill_guest(cfg, guest, store, secrets, at=None):
             )
         for mf in exports:
             try:
-                rec = check_export(mf, cfg, work, at, mnt)
+                rec = check_export(mf, cfg, work, backup_at, mnt)
                 services[rec["app"]] = {
                     "kind": "export",
                     "source": "export",

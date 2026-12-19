@@ -96,7 +96,7 @@ argument_specs:
         default: 36
       restore_drill_max_export_age_h:
         type: int
-        description: An application export older than this fails the drill (the scheduled dump did not run).
+        description: An application export older than this when its backup was taken fails the drill (the scheduled dump did not run).
         default: 36
       restore_drill_notify_url:
         type: str

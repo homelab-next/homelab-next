@@ -222,6 +222,23 @@ def test_a_missing_old_or_unverified_backup_fails(lab, capsys, rows, msg):
     assert rc == 1 and msg in json.loads(capsys.readouterr().out)["failure"]
 
 
+@pytest.mark.parametrize(("export_before_backup_h", "rc"), [(20, 0), (40, 1)])
+def test_an_exports_age_counts_to_its_backup_not_to_the_drill(
+    lab, capsys, export_before_backup_h, rc
+):
+    # a 30 h old snapshot holding a daily export made 20 h before it is 50 h old at the drill, and
+    # passes: the dump ran; one made 40 h before the backup did not run on time, and fails
+    backup_age_h = 30
+    created = NOW - (backup_age_h + export_before_backup_h) * 3600
+    make_export(lab / "guestfs", created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(created)))
+    (lab / "snapshots.json").write_text(json.dumps({"primary": [snap(130, age_h=backup_age_h)]}))
+    got, _ = drill(lab, "guest:app-a", "app-a")
+    out = capsys.readouterr().out
+    assert got == rc, out
+    if rc:
+        assert "40 h old (limit 36)" in json.loads(out)["failure"]
+
+
 def test_a_filesystem_that_is_not_a_guest_fails(lab, capsys):
     (lab / "guestfs/etc/os-release").unlink()
     rc, _ = drill(lab, "guest:app-b", "app-b")
