@@ -2104,6 +2104,7 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
         "LakeHealthExportMissing",
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
+        "LakeWriterCommitSlowerThanStaging",
         "LakeWriterNeverRan",
         "LakeWriterRejectBacklogAccumulating",
         "LakeWriterRowsSilentlyRejected",
@@ -2271,6 +2272,34 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, slice: hnx_m-server}
             exp_annotations: {summary: "a slice hnx_m-server spent 25% of the last five minutes waiting for memory"}
+  - name: a lake table committing more slowly than rows arrive fires after 30 minutes; one that keeps up, or within the estimate's slack, does not (LL-661)
+    interval: 1m
+    input_series:
+      # a: 60 rows a minute arrive, 10 a minute leave
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="a", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="a", table="t"}', values: '0+10x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="a", table="t"}', values: '0x120'}
+      # b: keeps up
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="b", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="b", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="b", table="t"}', values: '0x120'}
+      # c: 57 committed and 3 refused of every 60 that arrive; the refused rows left the queue too
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="c", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="c", table="t"}', values: '0+57x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="c", table="t"}', values: '0+3x120'}
+      # d: nothing arrives and nothing leaves
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="d", table="t"}', values: '5x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="d", table="t"}', values: '5x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="d", table="t"}', values: '0x120'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LakeWriterCommitSlowerThanStaging
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: LakeWriterCommitSlowerThanStaging
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, table: t}
+            exp_annotations: {summary: "a lake table t: rows are being committed more slowly than they arrive (0.2 rows/s committed) for 30 minutes: a backlog is forming (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@t')"}
 """
 
 CERT_TESTS = """\
