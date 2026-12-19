@@ -4,7 +4,8 @@ summary_of: outline:sha256:ce0bc906907aac22
 ---
 # ADR-0042: Restores are tested and the lab can cold-start
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-19; parts are built and most steps are not built yet:
+  see "Status of the build")
 - **Date:** 2026-11-07
 - **Related:** ADR-0004 (role hooks), ADR-0005 (swap procedure), ADR-0012 (the hypervisor is
   substrate), ADR-0016 (control `backup-verify`), ADR-0018 (generated maps), ADR-0021 (keys stay

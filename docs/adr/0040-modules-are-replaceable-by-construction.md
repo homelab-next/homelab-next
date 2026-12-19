@@ -4,7 +4,8 @@ summary_of: outline:sha256:61edf436f798ba33
 ---
 # ADR-0040: Make modules replaceable by construction
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-19; parts are built and most steps are not built yet:
+  see "Status of the build")
 - **Date:** 2026-11-07
 - **Related:** ADR-0002 (registry and capability aliases), ADR-0007 (model-role aliases), ADR-0009
   (the bus), ADR-0013 (the status hub over registered sources), ADR-0017 (approved broker
