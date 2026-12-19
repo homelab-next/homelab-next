@@ -130,7 +130,7 @@ def lab(tmp_path, monkeypatch):
         "client_cli": "backup-client",
         "authid": "drill@pbs!drill",
         "stores": ["primary", "second"],
-        "namespace": "pm205",
+        "namespace": "node-a",
         "host": "localhost",
         "guests": [
             {"id": "guest:app-a", "name": "app-a", "vmid": 130, "expect_export": True},
@@ -173,9 +173,9 @@ def test_a_good_drill_verifies_records_and_leaves_no_scratch_behind(lab, capsys)
 def test_a_guest_with_its_own_namespace_is_read_from_it_and_the_others_from_the_default(
     lab, capsys
 ):
-    """A guest backed up from another node (pm204) keeps its snapshots in its own namespace."""
+    """A guest backed up from another node (node-b) keeps its snapshots in its own namespace."""
     cfg = json.loads((lab / "cfg.json").read_text())
-    cfg["guests"][1]["namespace"] = "pm204"
+    cfg["guests"][1]["namespace"] = "node-b"
     (lab / "cfg.json").write_text(json.dumps(cfg))
     make_export(lab / "guestfs")
     assert drill(lab, "guest:app-b", "app-b")[0] == 0
@@ -186,7 +186,7 @@ def test_a_guest_with_its_own_namespace_is_read_from_it_and_the_others_from_the_
         for c in calls
         if "--ns " in c
     }
-    assert ns_by_vm == {"131": "pm204", "130": "pm205"}
+    assert ns_by_vm == {"131": "node-b", "130": "node-a"}
 
 
 def test_an_export_in_a_module_s_data_root_is_found_and_verified(lab, capsys):
@@ -442,9 +442,9 @@ def role_vars(tmp_path, **kw):
         "restore_drill_client_cli": "backup-client",
         "restore_drill_pbs_authid": "drill@pbs!drill",
         "restore_drill_stores": ["primary", "second"],
-        "restore_drill_namespace": "pm205",
+        "restore_drill_namespace": "node-a",
         "restore_drill_vmids": {"guest:app-a": 130, "guest:app-b": 131},
-        "restore_drill_namespaces": {"guest:app-b": "pm204"},
+        "restore_drill_namespaces": {"guest:app-b": "node-b"},
         "restore_drill_expect_export": ["guest:app-a"],
         "restore_drill_secret_env": {"PBS_PASSWORD": "pw", "PBS_FINGERPRINT": "AA:BB"},
         "restore_drill_cli": str(tmp_path / "sbin" / "hnx-restore-drill"),
@@ -480,7 +480,7 @@ def test_the_timer_task_installs_command_config_credentials_and_arms_the_timer(f
             "name": "app-b",
             "vmid": 131,
             "expect_export": False,
-            "namespace": "pm204",
+            "namespace": "node-b",
         },
     ]
     assert (
