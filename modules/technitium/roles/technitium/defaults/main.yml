@@ -37,6 +37,11 @@ technitium_health_timeout: 10
 technitium_expected_zones: {}
 # extra health probes over DNS: [{name: host.example.internal, type: A, expect: [<the address>]}]
 technitium_health_probes: []
+# Install the Query Logs (Sqlite) app only when explicitly enabled. Its database path is relative
+# to the app folder under the server's config/apps directory.
+technitium_query_log_enabled: false
+technitium_query_log_max_days: 14
+technitium_query_log_url: https://download.technitium.com/dns/apps/QueryLogsSqliteApp-v9.1.1.zip
 # restore_archive: the archived config tar on the host, and whether it may replace zones that
 # are already in the config folder
 technitium_restore_archive: ""

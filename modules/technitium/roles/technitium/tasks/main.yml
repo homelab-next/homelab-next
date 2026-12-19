@@ -39,3 +39,7 @@
     compose_app_spec: "{{ technitium_app.compose_app_spec }}"
     compose_app_secret_env: "{{ technitium_secret_env }}"
   no_log: true
+
+- name: Ensure query log app when enabled
+  ansible.builtin.include_tasks: query_log.yml
+  when: technitium_query_log_enabled | bool
