@@ -13,6 +13,7 @@
   ansible.builtin.getent:
     database: passwd
   check_mode: false  # read-only
+  no_log: true  # the whole passwd database; only the missing names are shown
 
 - name: List the accounts the staged manifest names by user
   ansible.builtin.set_fact:
@@ -28,6 +29,7 @@
     broker_manifest_missing_users: >-
       {{ broker_manifest_users | difference(getent_passwd.keys() | list)
          | difference((broker_client_users + broker_remote_users) if ansible_check_mode else []) | list }}
+  no_log: true  # reads getent_passwd (RL011); the refusal below names only the missing accounts
 
 - name: Refuse a manifest that names an account this host does not have
   ansible.builtin.fail:
