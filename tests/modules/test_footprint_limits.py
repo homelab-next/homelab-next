@@ -616,7 +616,7 @@ def test_a_module_with_no_role_defaults_is_not_judged(tmp_path):
     assert ml.headroom_problems(s, mr.selected(s, MODULES), {"example-inference": tmp_path}) == []
 
 
-def test_the_lab_in_tree_modules_that_state_a_limit_state_it_as_a_literal_number():
-    # the limit parser reads real role defaults: trino states its limit outright
-    got = ml.container_limit_mb(ROOT / "modules" / "trino", ["role:trino"])
-    assert got == {"trino_mem_limit": 20480.0}
+def test_the_limit_parser_reads_a_real_role_defaults_file_as_a_number_of_mebibytes():
+    # a real role (not a fixture): gateway states its limit outright and derives the rest from it
+    got = ml.container_limit_mb(ROOT / "modules" / "gateway", ["role:gateway"])
+    assert got == {"gateway_mem_limit": 512.0}

@@ -200,6 +200,10 @@ def bound_row(mid: str) -> dict:
     }
 
 
+#: the lab modules' memory_mb in this overlay, each above its container limit / 0.9
+RAISED_MB = {"garage": 2560, "iceberg-rest": 2560, "trino": 22784}
+
+
 def overlay(tmp: Path) -> Path:
     """A fictional overlay placing the three lake modules on one guest, every other required core
     slot an incumbent."""
@@ -241,7 +245,9 @@ def overlay(tmp: Path) -> Path:
     sel = {
         "profile": "lake-pilot",
         "hosts": {"lake": {"guest": "guest:lake-1"}},
-        "slots": {m["slot"]: [{"provider": mid, "instance": m["row"], "placement": {"server": "lake"}}]
+        # each footprint is raised past 10/9 of its containers' limits: the slice throttles at 90 % (LL-735)
+        "slots": {m["slot"]: [{"provider": mid, "instance": m["row"], "placement": {"server": "lake"},
+                               "footprint": {"server": {"memory_mb": RAISED_MB[mid]}}}]
                   for mid, m in MODULES.items()},
         "incumbents": incumbents,
     }  # fmt: skip

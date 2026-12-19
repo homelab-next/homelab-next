@@ -65,6 +65,7 @@ from typing import Any
 
 import yaml
 
+from homelabnext._yaml import safe_load
 from homelabnext.generators.fleet_units import PREFIX as UNIT_PREFIX
 from homelabnext.modules.rules import _placed, selected
 
@@ -166,7 +167,7 @@ def container_limit_mb(mod_dir: Path, roles: list[str]) -> dict[str, float]:
         try:
             if path.is_symlink() or path.stat().st_size > _DEFAULTS_MAX_BYTES:
                 continue
-            doc = yaml.safe_load(path.read_text())
+            doc = safe_load(path.read_text())
         except (OSError, yaml.YAMLError, UnicodeDecodeError):
             continue
         if not isinstance(doc, dict):
