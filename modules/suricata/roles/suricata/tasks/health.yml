@@ -32,6 +32,17 @@
           suricata: capture is not healthy: {{ _packets }} packet(s) captured, {{ _drops }} kernel drop(s)
           (bound {{ suricata_max_drop_ratio }} of captured); a mirror that stopped, a cable or tunnel that
           dropped, or a ring too small for the load
+    - name: Stream reassembly is inserting segments (tcp.insert_data_normal_fail)
+      vars:
+        _fail: "{{ ((suricata_counters.stdout | from_json).message.tcp | default({})).insert_data_normal_fail | default(0) | int }}"
+      ansible.builtin.assert:
+        that:
+          - (suricata_max_insert_data_fail | int) < 0 or (_fail | int) <= (suricata_max_insert_data_fail | int)
+        fail_msg: >-
+          suricata: the stream reassembler failed to insert {{ _fail }} segment(s) since start (bound
+          {{ suricata_max_insert_data_fail }}); a reassembly memcap that is too small or a flow whose
+          sequence state was lost to capture drops
+        success_msg: "suricata: tcp.insert_data_normal_fail is {{ _fail }}"
     - name: Look at the eve log
       ansible.builtin.stat:
         path: "{{ suricata_log_dir }}/{{ suricata_eve_file }}"

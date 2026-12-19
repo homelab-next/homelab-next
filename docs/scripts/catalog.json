@@ -1888,6 +1888,7 @@
         "timer:status_hub/hnx-hub-collect",
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
+        "timer:suricata/hnx-suricata-metrics",
         "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",
@@ -2952,6 +2953,26 @@
       "status": "active",
       "trigger": [
         "role:stratus"
+      ]
+    },
+    {
+      "exit": {
+        "0": "metrics written (hnx_network_sensor_up is 0 when the engine did not answer)",
+        "2": "the metrics could not be written"
+      },
+      "id": "suricata-metrics",
+      "inputs": "suricatasc's dump-counters output (read-only, over the engine's unix socket)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-suricata-metrics",
+      "kind": "job",
+      "language": "python",
+      "outputs": "hnx_suricata.prom in the textfile directory, written atomically",
+      "owner": "platform",
+      "path": "modules/suricata/roles/suricata/files/hnx-suricata-metrics.py",
+      "purpose": "Write the sensor's own capture counters (packets, kernel drops, stream reassembly insert failures) as node-exporter textfile metrics, so the metrics service can alert on a drop ratio or on reassembly failures.",
+      "status": "active",
+      "trigger": [
+        "timer:suricata/hnx-suricata-metrics",
+        "role:suricata"
       ]
     },
     {

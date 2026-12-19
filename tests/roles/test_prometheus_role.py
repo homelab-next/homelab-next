@@ -2064,6 +2064,32 @@ def test_a_site_that_expects_siem_delivery_is_paged_when_every_siem_series_is_go
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_the_network_sensor_rules_alert_on_drop_ratio_reassembly_failures_and_a_blind_export(
+    tmp_path,
+):
+    r = render(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    by = {
+        x["alert"]: x
+        for g in rules["groups"]
+        if g["name"] == "hnx-network-sensor"
+        for x in g["rules"]
+    }
+    assert sorted(by) == [
+        "NetworkSensorKernelDropsHigh",
+        "NetworkSensorMetricsBlind",
+        "NetworkSensorStreamInsertFailures",
+    ]
+    drops = by["NetworkSensorKernelDropsHigh"]["expr"]
+    assert "increase(hnx_network_sensor_capture_kernel_drops[15m])" in drops and "0.05 *" in drops
+    assert (
+        "hnx_network_sensor_tcp_insert_data_normal_fail"
+        in by["NetworkSensorStreamInsertFailures"]["expr"]
+    )
+    assert "hnx_network_sensor_up == 0" in by["NetworkSensorMetricsBlind"]["expr"]
+
+
 def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a_blind_check(
     tmp_path,
 ):

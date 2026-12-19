@@ -47,7 +47,7 @@
    "suricata": 1
   },
   "ansible/roles/suricata_enroll/tasks/main.yml": {
-   "suricata": 36
+   "suricata": 34
   },
   "ansible/roles/suricata_enroll/tasks/readiness.yml": {
    "suricata": 9

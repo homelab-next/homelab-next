@@ -32,6 +32,8 @@ restore_drill_stores: []
 restore_drill_namespace: ""
 # guest id -> the backup server's vm id; every guest of restore_drill_guests needs one
 restore_drill_vmids: {}
+# a guest backed up from another node keeps its snapshots in its own namespace (guest id to namespace)
+restore_drill_namespaces: {}
 # guest ids whose image must carry a fresh application export (ADR-0008 decision 2)
 restore_drill_expect_export: []
 # supplied from the secrets capability at run time, no literal default:

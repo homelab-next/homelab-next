@@ -163,6 +163,38 @@ argument_specs:
         - sig_id: 2210053
         - sig_id: 2210056
         - sig_id: 2210061
+      suricata_textfile_dir: &idtf
+        type: str
+        description: 'The node exporter textfile directory the capture-counter metrics are written to; empty turns the timer off.'
+        default: /var/lib/homelabnext-textfile
+      suricata_metrics_oncalendar: &idmc
+        type: str
+        description: 'systemd calendar for the capture-counter metrics timer.'
+        default: '*-*-* *:0/5:00 UTC'
+      suricata_systemd_dir: &idsd
+        type: path
+        description: 'Directory for the role''s systemd units.'
+        default: /etc/systemd/system
+      suricata_last_run_dir: &idld
+        type: path
+        description: 'Last-run record directory (role last_run).'
+        default: /var/lib/homelabnext/last-run
+      suricata_last_run_group: &idlg
+        type: str
+        description: 'Group of the last-run records.'
+        default: root
+      suricata_last_run_writer: &idlw
+        type: path
+        description: 'The shared last-run writer.'
+        default: /usr/local/libexec/homelabnext/hnx-last-run
+      suricata_metrics_script: &idms
+        type: path
+        description: 'Where the capture-counter metrics script is copied (the unit runs the default path; tests point it elsewhere).'
+        default: /usr/local/libexec/homelabnext/hnx-suricata-metrics
+      suricata_max_insert_data_fail: &idif
+        type: int
+        description: 'Health: the most tcp.insert_data_normal_fail since start before health fails; -1 only reports it.'
+        default: -1
       suricata_siem_agent_unit:
         type: str
         description: 'The SIEM agent''s systemd unit, restarted when the alert-only log''s localfile block is added (empty: the site restarts it).'
@@ -180,6 +212,14 @@ argument_specs:
       suricata_rule_sources: *id008
       suricata_stats_interval: *id009
       suricata_max_drop_ratio: *id010
+      suricata_textfile_dir: *idtf
+      suricata_metrics_oncalendar: *idmc
+      suricata_systemd_dir: *idsd
+      suricata_last_run_dir: *idld
+      suricata_last_run_group: *idlg
+      suricata_last_run_writer: *idlw
+      suricata_metrics_script: *idms
+      suricata_max_insert_data_fail: *idif
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
       suricata_capture_bpf_filter: *idbpf
@@ -206,6 +246,14 @@ argument_specs:
       suricata_rule_sources: *id008
       suricata_stats_interval: *id009
       suricata_max_drop_ratio: *id010
+      suricata_textfile_dir: *idtf
+      suricata_metrics_oncalendar: *idmc
+      suricata_systemd_dir: *idsd
+      suricata_last_run_dir: *idld
+      suricata_last_run_group: *idlg
+      suricata_last_run_writer: *idlw
+      suricata_metrics_script: *idms
+      suricata_max_insert_data_fail: *idif
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
       suricata_capture_bpf_filter: *idbpf
@@ -230,6 +278,14 @@ argument_specs:
       suricata_rule_sources: *id008
       suricata_stats_interval: *id009
       suricata_max_drop_ratio: *id010
+      suricata_textfile_dir: *idtf
+      suricata_metrics_oncalendar: *idmc
+      suricata_systemd_dir: *idsd
+      suricata_last_run_dir: *idld
+      suricata_last_run_group: *idlg
+      suricata_last_run_writer: *idlw
+      suricata_metrics_script: *idms
+      suricata_max_insert_data_fail: *idif
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
       suricata_capture_bpf_filter: *idbpf
