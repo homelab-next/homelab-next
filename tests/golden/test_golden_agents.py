@@ -149,3 +149,14 @@ def test_cli_check_exit_codes(world, tmp_path, capsys):
     profile.write_text(profile.read_text().replace("one alert", "an alert"))
     assert cli.main(argv) == 1
     assert "rerun the golden set" in capsys.readouterr().err
+
+
+def test_a_second_run_on_a_date_is_the_newest(world):
+    _, _, results, _ = world
+    for name in (
+        "results-2026-12-18.json",
+        "results-2026-12-18-b.json",
+        "results-2026-12-17-c.json",
+    ):
+        (results / name).write_text("{}")
+    assert ag.newest_results(results).name == "results-2026-12-18-b.json"

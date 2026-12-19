@@ -189,7 +189,11 @@ def run_agents(
 
 def newest_results(results_dir: Path) -> Path | None:
     """The newest ``results-DATE[-n].json`` by name (the date is the order)."""
-    names = sorted(p for p in results_dir.glob("results-*.json") if RESULTS_NAME.match(p.name))
+    # sorted by stem: "results-D" before "results-D-b" ("-" sorts before ".", so not by name)
+    names = sorted(
+        (p for p in results_dir.glob("results-*.json") if RESULTS_NAME.match(p.name)),
+        key=lambda p: p.stem,
+    )
     return names[-1] if names else None
 
 
