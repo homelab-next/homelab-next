@@ -1,0 +1,16 @@
+# An owner hold (prowler_held_reason) leaves the install in place but stops and disables the timer
+# and removes the job's last-run record: a record of the last run before the hold would otherwise
+# keep JobLastRunFailed or JobNotRunRecently firing for as long as the hold lasts. Lifting the hold
+# (an empty reason) enables the timer again in config.yml, and the next scan writes a new record.
+- name: Stop and disable the scan timer for the hold
+  ansible.builtin.systemd_service:
+    name: "{{ prowler_scan_timer }}"
+    enabled: false
+    state: stopped
+  when: prowler_held_reason | length > 0 and not ansible_check_mode
+
+- name: Remove the held scan's shared last-run record
+  ansible.builtin.file:
+    path: "{{ prowler_scan_job_record }}"
+    state: absent
+  when: prowler_held_reason | length > 0
