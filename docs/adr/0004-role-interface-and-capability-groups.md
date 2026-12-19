@@ -1,6 +1,6 @@
 ---
 summary: Service roles ship argument specs and six tagged task sets; inventory capability groups are what playbooks target, never host names.
-summary_of: outline:sha256:b3d0e1b40715040f
+summary_of: outline:sha256:9c47d0ca0c49fb31
 ---
 # ADR-0004: Roles declare an interface and inventory groups are capabilities
 
@@ -41,3 +41,13 @@ live" is then a role name, not a group, and role drift is detected only by accid
 
 Keep roles as they are and rely on documentation: that is the status quo that produced embedded
 addresses in the first place.
+
+## What is built
+
+- Decision 5: `hnx drift check` runs each listed service playbook as `ansible-playbook --check --diff` and writes
+  one results document (per playbook `unchanged`, `changed` with the task names, or `failed`; the diff text is
+  dropped, as it can hold file contents). Role `drift_check` (playbook `ansible/playbooks/drift_check.yml`) runs it
+  daily on the controller with a last-run record. `hnx drift verdict` is the lab criterion's observable: red on any
+  changed role, "could not measure" (exit 100) on a failed, missing or stale check
+  (`modules/lab-checks/README.md`, "The role drift criterion"). It stays off until the site sets
+  `drift_check_playbooks` and `drift_check_inventory`, applies the playbook, and adds the criterion to its register.

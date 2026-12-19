@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the daily check-mode drift run and its timer on the controller.
+    options:
+      drift_check_playbooks: &playbooks
+        type: list
+        elements: path
+        description: The service playbooks to run in check mode (absolute paths on the controller); each one's file name is its result's name.
+        required: true
+      drift_check_inventory: &inventory
+        type: path
+        description: The inventory the playbooks are checked against (absolute path on the controller).
+        required: true
+      drift_check_limit:
+        type: str
+        description: An ansible host pattern passed as --limit; empty = every host the playbooks target.
+        default: ""
+      drift_check_ansible_cli: &ansible
+        type: str
+        description: The ansible-playbook command.
+        default: ansible-playbook
+      drift_check_hnx_cli: &hnx
+        type: path
+        description: The hnx command (the release the control plane installs).
+        default: /opt/hnx/bin/hnx
+      drift_check_results_file: &results
+        type: path
+        description: The results document (JSON), derived data a run rewrites.
+        default: /var/lib/homelabnext/drift-check/results.json
+      drift_check_max_age_h: &age
+        type: int
+        description: Health fails when the results are older than this many hours.
+        default: 36
+      drift_check_timer_calendar:
+        type: str
+        description: The timer's OnCalendar (UTC).
+        default: "*-*-* 04:30:00 UTC"
+      drift_check_max_runtime_s:
+        type: int
+        description: The service's wall-clock limit.
+        default: 7200
+      drift_check_playbook_timeout_s:
+        type: int
+        description: The limit for one playbook's check.
+        default: 3600
+      drift_check_run_user:
+        type: str
+        description: The account that runs the check (it needs the controller's ansible access; read-only checks, no writes on hosts).
+        default: root
+      drift_check_unit_dir:
+        type: path
+        description: Where the units are written.
+        default: /etc/systemd/system
+      drift_check_systemctl_cli:
+        type: str
+        description: The systemctl command.
+        default: systemctl
+      drift_check_last_run_dir:
+        type: path
+        description: The directory of the timer's last-run record (role last_run).
+        default: /var/lib/homelabnext/last-run
+      drift_check_last_run_group:
+        type: str
+        description: The group that may read the last-run record.
+        default: root
+      drift_check_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
+  health:
+    short_description: Fail unless the results document is younger than drift_check_max_age_h (the check is running). A drifted role is the lab criterion's red, not unhealthy.
+    options:
+      drift_check_results_file: *results
+      drift_check_max_age_h: *age
+  readiness:
+    short_description: Fail unless the hnx and ansible-playbook commands exist.
+    options:
+      drift_check_hnx_cli: *hnx
+      drift_check_ansible_cli: *ansible
+  backup:
+    short_description: Declare no data to keep (the results are derived and a run rewrites them).
+    options:
+      drift_check_results_file: *results
+  restore:
+    short_description: Put a results document back from drift_check_restore_source (optional; the next run rewrites it).
+    options:
+      drift_check_results_file: *results
+      drift_check_restore_source:
+        type: path
+        description: A results.json written by the export hook.
+        required: true
+  upgrade:
+    short_description: Nothing pinned; the command ships with the hnx release.
+    options: {}
+  export:
+    short_description: Copy the results document (JSON, an open format) to drift_check_export_dir.
+    options:
+      drift_check_results_file: *results
+      drift_check_export_dir:
+        type: path
+        description: Where the exit copy is written.
+        required: true
