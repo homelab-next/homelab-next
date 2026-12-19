@@ -188,6 +188,9 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
             ratio = v / warn if v is not None and warn else None
             if ratio is None:
                 line = f"under the {w} warning line"
+            elif ratio > 1:
+                # the source judged it ok, the number is past the line: say both, never "close to"
+                line = f"over the {w} warning line, but its source reports it as OK"
             elif ratio >= 0.8:
                 line = f"close to the {w} warning line"
             elif ratio <= 0.5:
@@ -382,3 +385,89 @@ def group_words(
 def unmapped_words(what: str = "") -> tuple[str, str]:
     """``(sentence, short)`` of a group no source feeds."""
     return (f"{NO_SOURCE}" + (f": {what}" if what else ""), NO_SOURCE)
+
+
+# ---------------------------------------------------------------- history: trend and normal
+#: a reading is "steady" when its first and last quarter differ by under this share of the limit
+#: (of its range when it has no limit)
+STEADY_SHARE = 0.10
+NO_HISTORY = "no history yet"
+SHORT_HISTORY = "not enough history yet (needs 24 h)"
+SPARK_W = 124
+SPARK_H = 30
+
+
+def bound_of(limit: Limit) -> float | None:
+    """The one bound a trend line draws: the failing one, else the warning one."""
+    return limit.fail if limit.fail is not None else limit.warn
+
+
+def _span(points: Sequence[tuple[int, float]]) -> str:
+    secs = points[-1][0] - points[0][0]
+    return "under 1m" if secs < 60 else age_text(secs)
+
+
+def _quarters(values: Sequence[float]) -> tuple[float, float]:
+    q = max(1, len(values) // 4)
+    return sum(values[:q]) / q, sum(values[-q:]) / q
+
+
+def trend_text(points: Sequence[tuple[int, float]], limit: Limit) -> str:
+    """``steady over the last 6h 0m: from 30m to 31m, highest 40m``; empty when fewer than two
+    points or the unit is unknown (a figure with no unit is never shown)."""
+    if len(points) < 2 or limit.unit is None:
+        return ""
+    values = [v for _, v in points]
+    first, last = _quarters(values)
+    bound = bound_of(limit)
+    scale = abs(bound) if bound else max(values) - min(values)
+    if scale <= 0 or abs(last - first) <= STEADY_SHARE * scale:
+        word = "steady"
+    else:
+        word = "rising" if last > first else "falling"
+    u = limit.unit
+    return (
+        f"{word} over the last {_span(points)}: from {value_text(values[0], u)} to "
+        f"{value_text(values[-1], u)}, highest {value_text(max(values), u)}"
+    )
+
+
+def normal_text(normal: tuple[float, float] | None, unit: str | None) -> str:
+    """``usually 20m to 40m (last 7 days)``; with no range, the words that say why not."""
+    if unit is None:
+        return ""
+    if normal is None:
+        return SHORT_HISTORY
+    return f"usually {value_text(normal[0], unit)} to {value_text(normal[1], unit)} (last 7 days)"
+
+
+def spark(
+    points: Sequence[tuple[int, float]], limit: float | None, state: Any, title: str = ""
+) -> str:
+    """The trend line as inline SVG: attributes only, colour by a class from the fixed state
+    table.  ``title`` is its text alternative (the trend words).  Empty with fewer than two points."""
+    if len(points) < 2:
+        return ""
+    t0, t1 = points[0][0], points[-1][0]
+    values = [v for _, v in points]
+    lo, hi = min(values), max(values)
+    pad = 2.5
+
+    def x(t: float) -> float:
+        return pad + (SPARK_W - 2 * pad) * ((t - t0) / (t1 - t0) if t1 > t0 else 0.0)
+
+    def y(v: float) -> float:
+        frac = (v - lo) / (hi - lo) if hi > lo else 0.5
+        return SPARK_H - pad - (SPARK_H - 2 * pad) * frac
+
+    pts = " ".join(f"{x(t):.1f},{y(v):.1f}" for t, v in points)
+    line = ""
+    if limit is not None and lo <= limit <= hi and hi > lo:
+        line = f'<line x1="0" y1="{y(limit):.1f}" x2="{SPARK_W}" y2="{y(limit):.1f}"/>'
+    last = points[-1]
+    return (
+        f'<svg class="sp {clean_state(state)}" width="{SPARK_W}" height="{SPARK_H}" '
+        f'viewBox="0 0 {SPARK_W} {SPARK_H}" role="img"><title>{esc(title or "trend")}</title>'
+        f'{line}<polyline points="{pts}"/>'
+        f'<circle cx="{x(last[0]):.1f}" cy="{y(last[1]):.1f}" r="2.2"/></svg>'
+    )

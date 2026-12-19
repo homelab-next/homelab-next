@@ -309,6 +309,14 @@ def hud_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> 
         if not (cid in by_id and by_id[cid].get("panel") in PAGE_PANELS):
             out.append(f"hud cards: {cid!r} is not a page entry in the menu")
         select(f"card {cid}", c.get("select"))
+    for n, pin in enumerate(hud.get("pins") or []):
+        if sources is not None and pin["source"] not in sources:
+            out.append(f"hud pins: pin {n + 1} names unknown status source {pin['source']!r}")
+    seen = [(p["source"], p["item"]) for p in hud.get("pins") or []]
+    out += [
+        f"hud pins: {s}/{i} is pinned twice"
+        for s, i in sorted({x for x in seen if seen.count(x) > 1})
+    ]
     for source in hud.get("units") or {}:
         if sources is not None and source not in sources:
             out.append(f"hud units: unknown status source {source!r}")
