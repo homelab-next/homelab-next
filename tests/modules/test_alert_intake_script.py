@@ -76,6 +76,7 @@ def test_a_valid_event_becomes_one_alert_and_one_page(parts):
     intake, store, pages, _ = parts
     out = intake.handle(event())
     assert out["paged"] is True and out["count"] == 1 and out["duplicate"] is False
+    assert out["severity_id"] == 4
     assert [a.status for a in store.list_alerts()] == ["new"] and store.list_alerts()[
         0
     ].severity == "high"

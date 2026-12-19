@@ -66,6 +66,9 @@ from homelabnext.state import StateStore  # noqa: E402
 LOG = logging.getLogger("alert-intake")
 EVENT_TYPE = "homelabnext.alert.created"
 SEVERITY_RANK = {"info": 0, "low": 0, "medium": 1, "high": 2, "critical": 3}
+#: the OCSF severity_id of each alert severity (ADR-0006 decision 3); the same table as
+#: homelabnext.detections.severity.EVENT_SEVERITY, kept in step by a test (this script is standalone)
+SEVERITY_ID = {"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
 CASE_SEVERITY = {
     "info": "low",
     "low": "low",
@@ -213,7 +216,7 @@ class Intake:
             if not duplicate:
                 self._run(event, rec, canary)
             return {
-                "alert": rec["alert"], "count": rec.get("count", 1), "paged": rec.get("paged", False),
+                "alert": rec["alert"], "severity_id": SEVERITY_ID[data["severity"]], "count": rec.get("count", 1), "paged": rec.get("paged", False),
                 "case": rec.get("case"), "duplicate": duplicate,
             }  # fmt: skip
 
@@ -225,7 +228,9 @@ class Intake:
                     event["source"], data["title"], CASE_SEVERITY[data["severity"]],
                     dedup_key=dedup_key(data),
                 )  # fmt: skip
-                rec.update(alert=alert.id, count=alert.count)
+                rec.update(
+                    alert=alert.id, count=alert.count, severity_id=SEVERITY_ID[data["severity"]]
+                )
                 self.state.put(eid, rec)
             if canary:
                 if not rec.get("dismissed"):
@@ -277,7 +282,7 @@ def make_pager(base_url: str, topic: str, token: str, ca_file: str | None, plain
 
     def page(data: dict[str, Any], alert_id: str) -> None:
         ents = ", ".join(f"{e['kind']}={e['value']}" for e in data.get("entities", [])[:5])
-        text = f"{data['detection']} ({data['severity']}): {data['title']}"
+        text = f"{data['detection']} ({data['severity']}, severity_id {SEVERITY_ID[data['severity']]}): {data['title']}"
         if ents:
             text += f"\n{ents}"
         text += f"\ncase store alert {alert_id}"
