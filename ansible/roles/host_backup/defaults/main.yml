@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# File-level backup for a host that is not a hypervisor guest (control backup, applied per host): the
+# backup server's own client copies the declared paths into ONE snapshot per run,
+# type `host`, under the namespace the host's class owns, on a systemd timer in UTC. The server does the
+# retention (a prune job on the namespace), so the host never prunes.
+#
+# Credentials: the client reads PBS_PASSWORD (the backup token's secret) and PBS_FINGERPRINT (the server
+# certificate's) from a 0600 environment file. host_backup_secret_env is supplied from the secrets
+# capability at run time and written there; with it empty the role keeps the file that is already on the
+# host (and fails when there is none), so a converge run never needs the secret again.
+#
+# The paths are the caller's: say which state matters (configuration, rules, local scripts) and leave
+# rotating captures and large logs out; host_backup_excludes drops patterns inside the chosen paths.
+host_backup_install_client: true
+# the client command (required), and its package when that is not the command's name
+host_backup_client_package: ""
+# Where the client package comes from (a Debian repository of the backup server's vendor): the signing key
+# is pinned by checksum. Required while host_backup_install_client is true.
+host_backup_client_repo_url: ""
+host_backup_client_keyring_url: ""
+host_backup_client_keyring_sha256: ""
+host_backup_client_keyring_file: /usr/share/keyrings/hnx-backup-client-archive-keyring.gpg
+host_backup_client_sources_file: /etc/apt/sources.list.d/hnx-backup-client.sources
+host_backup_excludes: []
+host_backup_pbs_port: 8007
+# the backup id inside the namespace: the host's own short name unless the caller names another
+host_backup_backup_id: ""
+host_backup_secret_env: {}
+host_backup_env_file: /etc/hnx/host-backup.env
+host_backup_schedule: "*-*-* 09:00:00 UTC"
+host_backup_max_age_hours: 36
+host_backup_systemctl_cli: systemctl
+host_backup_unit_dir: /etc/systemd/system
+host_backup_state_dir: /var/lib/homelabnext/host-backup
+# Each run's last-run record (role last_run, docs/role-interface.md section 8): the shared per-host
+# directory the status hub's job-last-run mapping reads, and the group that may read it.
+host_backup_last_run_dir: /var/lib/homelabnext/last-run
+host_backup_last_run_group: root

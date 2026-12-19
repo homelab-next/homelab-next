@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not a setting: where the backup script is installed (the service's ExecStart names it).
+host_backup_script: /usr/local/libexec/homelabnext/host-backup
+# Fixed, not a setting: where the shared last-run writer (role last_run) is installed (the
+# service's ExecStartPre= and ExecStopPost= name it).
+host_backup_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

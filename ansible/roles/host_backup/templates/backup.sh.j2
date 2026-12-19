@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: host-backup
+#   kind: job
+#   purpose: Copy a host's declared configuration and state paths into one file-level snapshot on the backup server (type host, the host's namespace), and record the run's exit status for the role's health hook.
+#   owner: platform
+#   trigger: [timer:host_backup/backup, role:host_backup]
+#   inputs: the role's rendered settings (baked into this file); the backup token's secret and the server certificate fingerprint from the owner-only environment file (PBS_PASSWORD, PBS_FINGERPRINT)
+#   outputs: one snapshot on the backup server; last-run (exit status) under the role's state directory
+#   installs_to: /usr/local/libexec/homelabnext/host-backup
+#   exit:
+#     "0": the snapshot was written and every required path was in it
+#     "1": a required path was missing, or the client failed
+#     "2": no credentials in the environment
+# Managed by homelabnext (role host_backup, control backup); local changes are overwritten.
+# One scheduled run. The secret never appears on a command line: the client reads it from the environment.
+set -u
+STATE={{ host_backup_state_dir | quote }}
+mkdir -p "$STATE"
+finish() {
+  echo "$1" > "$STATE/last-run.tmp" && mv "$STATE/last-run.tmp" "$STATE/last-run"
+  exit "$1"
+}
+[ -n "${PBS_PASSWORD:-}" ] || { echo "host-backup: PBS_PASSWORD is not set (the unit's environment file)" >&2; finish 2; }
+export PBS_REPOSITORY={{ (host_backup_pbs_authid ~ '@' ~ host_backup_pbs_host ~ ':' ~ host_backup_pbs_port ~ ':' ~ host_backup_datastore) | quote }}
+missing=0
+set --
+{% for p in host_backup_paths %}
+if [ -e {{ p.path | quote }} ]; then
+  set -- "$@" {{ (p.name ~ '.pxar:' ~ p.path) | quote }}
+else
+  echo "host-backup: {{ 'optional path' if p.optional | default(false) else 'REQUIRED path' }} is not on this host: {{ p.path }}" >&2
+{% if not (p.optional | default(false)) %}
+  missing=1
+{% endif %}
+fi
+{% endfor %}
+[ "$#" -gt 0 ] || { echo "host-backup: none of the paths exists" >&2; finish 1; }
+{% for e in host_backup_excludes %}
+set -- "$@" --exclude {{ e | quote }}
+{% endfor %}
+{{ host_backup_client_cli | quote }} backup "$@" --backup-type host --backup-id {{ (host_backup_backup_id | default('', true)) | ternary(host_backup_backup_id, ansible_facts['hostname']) | quote }} --ns {{ host_backup_namespace | quote }} --skip-lost-and-found
+rc=$?
+[ "$rc" -eq 0 ] && [ "$missing" -eq 1 ] && rc=1
+finish "$rc"

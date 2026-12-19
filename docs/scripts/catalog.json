@@ -1339,6 +1339,27 @@
     },
     {
       "exit": {
+        "0": "the snapshot was written and every required path was in it",
+        "1": "a required path was missing, or the client failed",
+        "2": "no credentials in the environment"
+      },
+      "id": "host-backup",
+      "inputs": "the role's rendered settings (baked into this file); the backup token's secret and the server certificate fingerprint from the owner-only environment file (PBS_PASSWORD, PBS_FINGERPRINT)",
+      "installs_to": "/usr/local/libexec/homelabnext/host-backup",
+      "kind": "job",
+      "language": "shell",
+      "outputs": "one snapshot on the backup server; last-run (exit status) under the role's state directory",
+      "owner": "platform",
+      "path": "ansible/roles/host_backup/templates/backup.sh.j2",
+      "purpose": "Copy a host's declared configuration and state paths into one file-level snapshot on the backup server (type host, the host's namespace), and record the run's exit status for the role's health hook.",
+      "status": "active",
+      "trigger": [
+        "timer:host_backup/backup",
+        "role:host_backup"
+      ]
+    },
+    {
+      "exit": {
         "0": "every entry refreshed",
         "1": "at least one entry failed (its previous token file is left as it was)",
         "2": "usage or configuration error"
@@ -1839,6 +1860,7 @@
         "timer:hardware_metrics/hnx-hardware-metrics",
         "timer:honeypot/lake",
         "timer:honeypot/report",
+        "timer:host_backup/backup",
         "timer:intel_ingest/intel-ingest",
         "timer:kernel_module_options/hnx-module-options-check",
         "timer:lab_checks/lab-checks",
