@@ -40,7 +40,7 @@ live only in the private overlay.
    is a constant of the configuration; the peer is the socket source's own field; the line is the
    raw text. The stamp reads **no field of the event body** (a test holds every stamp to that).
 3. **Label and remap** (the sidecar, `roles/vector/files/hnx_modules/vector/sidecar.py` and `ocsf.py`).
-   - `labels.hnx_runtime` and `labels.hnx_tlp` are set by the core library's own rules,
+   - `labels.hnx_runtime`, `labels.hnx_known` and `labels.hnx_tlp` are set by the core library's own rules,
      `homelabnext.logpipeline.enrich` and `enrich_tlp`, from the rendered `runtime-labels.json` and
      `tlp-sources.json` (see below). The role copies the library's files **verbatim**
      (`homelabnext/tlp.py`, `homelabnext/logpipeline/*`) beside the sidecar; a test proves the list is
@@ -145,7 +145,8 @@ and the rule number stays in `finding_uid`: a detection id is never an engine ru
 - Bucket `vector_s3_bucket`, prefix `vector_s3_prefix` (default `lake-writer/staging/`); key
   `<prefix><table>/dt=%Y-%m-%d/hour=%H/<id>.ndjson.gz`. `dt` and `hour` are the **write** time (UTC),
   not the event's; the row's `time` is the event's.
-- A line is one JSON object: the row. Each row has `labels` (`hnx_tlp`, and `hnx_runtime` when set).
+- A line is one JSON object: the row. Each row has `labels` (`hnx_tlp`, `hnx_known`, and
+  `hnx_runtime` when set).
   The lake writer turns it into the lake row with `homelabnext.lake.rows.row_from_event` (the row's
   `tlp` is `labels.hnx_tlp`, never an event field) and refuses a row without a canonical label.
 - Delivery is **at least once**: a replayed line is the same `uid`, and the lake's content key makes it

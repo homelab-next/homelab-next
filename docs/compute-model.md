@@ -786,6 +786,8 @@ What is enforced:
   `network.extra_addresses`,
   or its events from them go unlabelled. On a site whose `log-pipeline` is pass-through nothing
   sets it and they stay silent.
+  `det:derp-relay-from-unknown-lab-guest` alerts when a host that is not a known lab guest
+  queries Tailscale DERP relay names, based on `labels.hnx_known: false` from the log pipeline.
 - **Agent sessions as modules.** A module role (an agent runtime included) already gets its own
   default-deny chain from `homelabnext.modules.egress`.
 
