@@ -1,11 +1,13 @@
 ---
-summary: One model store, each model once, pinned by commit and sha256; vLLM serves production from it, a few engines elsewhere.
-summary_of: outline:sha256:4020b828d8a1085d
+summary: One model store, each model once, pinned by commit and sha256; each module picks its production engine (the lab runs llama-server); vLLM is an alternative.
+summary_of: outline:sha256:ea58e6f6538f21ee
 ---
-# ADR-0023: Serve models from one pinned store with vLLM; Unsloth Studio is the GUI; retire Ollama and LM Studio
+# ADR-0023: Serve models from one pinned store with an engine chosen per module; Unsloth Studio is the GUI; retire Ollama and LM Studio
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-19)
 - **Date:** 2026-10-22
+- **Amended:** 2026-12-19 by the operator: decision 3 no longer requires vLLM; the production
+  engine is chosen per module (the lab runs llama-server); vLLM stays a documented alternative
 - **Related:** ADR-0007, ADR-0022, `schemas/platform/model_store.schema.json`,
   `schemas/platform/model_serving.schema.json`, [model serving](../model-serving.md),
   [LLM gateway](../llm-gateway.md)
@@ -38,7 +40,8 @@ separate: it decides how many cards and which parallelism, not which engine.
    file's sha256 and size. Its digest is `sha256:` of its `sha256sum` listing, and a role binding's
    `digest` pins exactly that. `hnx models store check` verifies the bytes; the `model_store` role
    fetches with `--revision <commit>` and refuses a mismatch.
-3. **vLLM is the production engine**, one systemd unit per served model, generated from the store,
+3. **The production engine is chosen per module.** The lab runs llama-server; vLLM stays a
+   documented alternative, not the required engine. For vLLM: one systemd unit per served model, generated from the store,
    the role table and a serving spec: `--served-model-name` = the binding's model id,
    `--max-model-len` = the role's `max_context_tokens`, `--scheduling-policy priority`, GPUs pinned
    in PCI bus order, the store read-only. vLLM never serves GGUF.
