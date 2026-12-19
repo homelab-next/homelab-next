@@ -1,0 +1,4 @@
+---
+group: Added
+---
+orchestration role, two deploy proofs (LL-705, LL-707). The health probe now makes one `tools/call` on each network MCP server a profile is granted, read from the profile's installed grants file, from a transient unit that carries that profile's own installed address, syscall and capability properties, and fails on an error answer (a JSON-RPC error or `isError`), naming the server; `orchestration_agent_probe_mcp_calls` names a server's call, otherwise the first tool with no required argument is called. A site that names `orchestration_verdict_notify_timer` has it enabled by the role only after the notifier's own `--no-notify` pass, run as the notifier's user once the controller is up, reads no `unmeasured (no verdict)` or `unmeasured (no run)` (the newest finished run's answer parses); otherwise the play stops with the timer untouched. Needs a new wheel; the site then names the timer and drops its own enable.

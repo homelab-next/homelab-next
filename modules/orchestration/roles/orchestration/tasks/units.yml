@@ -98,3 +98,8 @@
   when: >-
     orchestration_start | bool and not ansible_check_mode and orchestration_profiles_changed | bool
     and not (orchestration_do_start | bool or orchestration_do_restart | bool)
+
+# The verdict notifier's timer, when the site names one: enabled only after its own dry pass reads a verdict (LL-707).
+- name: Enable the verdict notifier's timer once the newest finished run's answer parses
+  ansible.builtin.include_tasks: verdict_notify_gate.yml
+  when: orchestration_verdict_notify_timer | length > 0 and orchestration_start | bool and not ansible_check_mode
