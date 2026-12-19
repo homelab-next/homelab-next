@@ -84,6 +84,14 @@
   check_mode: false  # read-only: it runs in --check too
   when: not broker_staging_pending | bool
 
+# `hnx broker validate` checks the manifest, not this host's accounts; the broker itself refuses a
+# caller with no account ("no such user") when it starts, and a restart onto such a manifest
+# crash-loops it (LL-724). The accounts are created before this file runs (main.yml), so a missing one
+# is real: stop here, with the live manifest, handlers and broker untouched.
+- name: Check that every account the staged manifest names exists on this host
+  ansible.builtin.include_tasks: manifest_users.yml
+  when: not broker_staging_pending | bool
+
 - name: Install the validated handlers
   ansible.builtin.copy:
     src: "{{ broker_config_dir }}/staged/handlers/{{ item | basename }}"
