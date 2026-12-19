@@ -106,6 +106,20 @@ cti_pipeline_handoff_keep: 20
 # when it fails). No module installs it: when set, readiness checks it is there and runs; empty: the
 # site declares no use of it
 cti_pipeline_claude_cli: ""
+# the prompt guard in front of that CLI (README, "The prompt guard"): `hnx prompt-check exec` reads the
+# prompt, refuses a secret, a deny-list term, a private address or a raw log, and only then starts the
+# real CLI. A wrapper under the CLI's own name is put first on the jobs' PATH, so the app is unchanged.
+# Declaring the CLI with the guard off fails readiness.
+cti_pipeline_prompt_guard: true
+# enforce: a refused prompt is not sent. observe: the would-be refusal is recorded and the call goes
+# through (the first days on real prompts); a call whose argument shape is not the allowed one is
+# refused in both
+cti_pipeline_prompt_guard_mode: enforce
+# the other settings of the check (max_bytes, raw_log_max_lines, raw_log_max_share,
+# raw_log_share_min_lines, denylist_file, allow): written to the guard's settings file; never `mode`
+cti_pipeline_prompt_guard_settings: {}
+# the `hnx` runtime release on the guest (role hnx_runtime): it must carry `prompt-check exec`
+cti_pipeline_prompt_guard_hnx: /opt/hnx/bin/hnx
 # distribution packages the app's jobs run (e.g. ffmpeg: the podcast's loudness normalisation);
 # installed by this role, nothing else of the host is assumed. Empty: none
 cti_pipeline_host_packages: []

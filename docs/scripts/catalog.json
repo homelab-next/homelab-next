@@ -840,6 +840,25 @@
     },
     {
       "exit": {
+        "0": "the client ran and succeeded (otherwise the client's own exit code)",
+        "127": "the real client could not be started",
+        "3": "the prompt or the call shape was refused; the client was not started"
+      },
+      "id": "cti-pipeline-prompt-guard",
+      "inputs": "the prompt on stdin and the client's arguments; the guard's settings file",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the real client's output and exit code; one record line per call (no prompt text)",
+      "owner": "platform",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/templates/guard-wrapper.sh.j2",
+      "purpose": "Stand in for the cloud CLI on the CTI jobs' PATH and pass the prompt through hnx prompt-check exec before the real client runs.",
+      "status": "active",
+      "trigger": [
+        "role:cti_pipeline"
+      ]
+    },
+    {
+      "exit": {
         "0": "every step succeeded",
         "1": "a step failed, could not start or was killed by a signal (its own status is in the run record; the steps after it did not run)",
         "143": "stopped (SIGTERM to the wrapper, the dispatcher's cancel)",

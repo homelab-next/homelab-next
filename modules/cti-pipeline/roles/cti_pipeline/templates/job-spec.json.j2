@@ -36,4 +36,4 @@
     'run_owner': cti_pipeline_dispatch_owner,
     'consumed_dir': lane_root ~ '/' ~ cti_pipeline_consumed_subdir,
     'publish_mode_env': cti_pipeline_publish_mode_env,
-    'placeholders': placeholders} | combine({'handoff': handoff} if cti_pipeline_handoff_enabled else {}) | to_nice_json }}
+    'placeholders': placeholders} | combine({'handoff': handoff} if cti_pipeline_handoff_enabled else {}) | combine({'guard_bin': cti_pipeline_guard_dir} if cti_pipeline_guard_active | bool else {}) | to_nice_json }}

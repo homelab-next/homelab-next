@@ -183,8 +183,20 @@ Settings are a JSON file: `mode` (`enforce`, the default, or `observe`, which re
 refuse and lets the call through), `max_bytes`, `raw_log_max_lines`, `raw_log_max_share`,
 `raw_log_share_min_lines`, `denylist` and `denylist_file`, and `allow` (exact values known to be
 public, a reviewed change). The check bounds, it does not prove: a secret with no recognisable
-shape passes. Nothing calls it yet; hold, release and the guard around the real client come in
-later slices of the AI answer safety design.
+shape passes.
+
+`hnx prompt-check exec [--settings FILE] [--caller C] [--provider P] [--record-file F] -- <client>
+<args>` is the guard in front of a cloud command-line client (door A of ADR-0061). It reads the
+whole prompt on stdin, runs the check, writes one record line (to `--record-file`, else stderr) and
+only then starts the client with the same bytes on its stdin; the client's output and exit code
+pass through. A refused prompt exits 3 and the client is never started. It also refuses, in both
+modes, a call whose arguments are not the allowed shape: for `claude`, print mode (`-p`) with only
+`--model`, `--output-format` and `--max-turns`, each with one short plain value and no positional
+word, so a prompt can never travel as an argument the check did not see (class `call-shape`). An
+unreadable settings file, a client with no allowed shape and a fault in the check refuse too. The
+cti-pipeline module installs it ([the prompt
+guard](../../modules/cti-pipeline/README.md#the-prompt-guard)). Hold, release and notification
+come in a later slice; the gateway door (Go) waits for the first cloud binding.
 
 ### Developer follow-ups
 
