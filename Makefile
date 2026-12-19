@@ -639,7 +639,7 @@ LAB_COMPOSE := docker compose $(LAB_ENV) -f $(LAB_DIR)/docker-compose.yml
 # it) unless LAB_I_UNDERSTAND_UNAUTHENTICATED=1 and every credential differs from its .env.example
 # placeholder (lab-smoke runs it through smoke.sh)
 lab-up:
-	bash $(LAB_DIR)/bind_guard.sh
+	bash $(LAB_DIR)/bind_guard.sh --ports
 	$(LAB_COMPOSE) up -d --build --wait --wait-timeout 420
 
 lab-down:

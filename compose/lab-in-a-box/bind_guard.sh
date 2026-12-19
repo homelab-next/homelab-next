@@ -12,17 +12,25 @@
 #     "0": safe to start
 #     "3": the compose configuration could not be resolved (nothing was run)
 #     "4": refused
+#     "5": a published port is already bound on this host (only with --ports, and in smoke.sh)
 #
 # Lab-in-a-box bind guard: refuse to publish the stack beyond loopback unless the operator says so
 # and every credential has been changed from its .env.example placeholder.
 #
 #   compose/lab-in-a-box/bind_guard.sh          # exit 0 ok, 3 cannot resolve, 4 refused
+#   compose/lab-in-a-box/bind_guard.sh --ports  # the same, then the busy-port pre-flight (5)
 #   . compose/lab-in-a-box/bind_guard.sh; lab_bind_guard   # from another bash script
 #
 # Why: with LAB_BIND set to a routable address the stack publishes OpenBao in dev mode (known root
 # token, no TLS), the object-store admin API (known token), and Trino, NATS, the catalog and ntfy
 # with no authentication at all. Docker publishes ports through its own firewall rules,
 # ahead of ufw or firewalld, so a host firewall does not cover them.
+#
+# The busy-port pre-flight (lab_port_preflight, LL-550): the lab publishes fixed host ports, so
+# whatever already listens on one answers the lab's checks. Once a smoke on a workstation talked
+# to the real orchestration service that held the same port. The pre-flight refuses to start (exit
+# 5) and names every busy port; it is a separate step so the guard's own tests do not depend on
+# which ports the host has free.
 #
 # Two passes, and both must pass:
 #
@@ -403,8 +411,57 @@ print(f"lab-in-a-box: WARNING: publishing {shown}; the query engine, bus, catalo
       " services have no authentication and OpenBao runs in dev mode", file=sys.stderr)
 PY
 
+# lab_port_preflight: exit 5 (naming each port) when a published host port (every LAB_PORT_* of
+# .env.example, with the value compose would use) is already bound on LAB_BIND or loopback. The
+# test is a bind attempt in python3 (a connect would hang on a host that drops packets to closed
+# ports); an address this host does not own, or a privileged port, is not judged. A stack of this
+# lab left up by --keep holds the same ports: make lab-down first.
+lab_port_preflight() {
+  local line key port bind pairs=()
+  bind=$(_lab_effective LAB_BIND)
+  [ -n "$bind" ] || bind=127.0.0.1
+  while IFS= read -r line || [ -n "$line" ]; do
+    key=${line%%=*}
+    case "$key" in LAB_PORT_*) ;; *) continue ;; esac
+    port=$(_lab_effective "$key")
+    [[ "$port" =~ ^[0-9]+$ ]] && pairs+=("$key=$port")
+  done <"$LAB_GUARD_DIR/.env.example"
+  command -v python3 >/dev/null 2>&1 || return 0  # the resolved pass needs python3 anyway
+  local busy
+  busy=$(python3 -I -c '
+import socket, sys
+bind = sys.argv[1]
+busy = []
+for pair in sys.argv[2:]:
+    key, _, port = pair.partition("=")
+    for host in dict.fromkeys([bind, "127.0.0.1"]):
+        s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
+        try:
+            s.bind((host, int(port)))
+        except OSError as exc:
+            if exc.errno == 98:  # EADDRINUSE
+                busy.append(pair)
+                break
+        finally:
+            s.close()
+print(" ".join(busy))
+' "$bind" "${pairs[@]}")
+  if [ -n "$busy" ]; then
+    echo "lab-in-a-box: refusing to start: these published ports are already bound on this host:" \
+      "$busy. Whatever listens there would answer the lab's checks instead of the lab's own" \
+      "container (LL-550). Stop it, run make lab-down if an earlier lab is still up, or set the" \
+      "LAB_PORT_* variable to a free port in compose/lab-in-a-box/.env." >&2
+    return 5
+  fi
+  return 0
+}
+
 # run directly (not sourced): act as a command
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  lab_bind_guard
-  exit $?
+  lab_bind_guard || exit $?
+  if [ "${1:-}" = "--ports" ]; then
+    lab_port_preflight
+    exit $?
+  fi
+  exit 0
 fi
