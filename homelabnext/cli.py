@@ -415,6 +415,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "starts the client with the same bytes)",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
+    "retro": (
+        "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
+        "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing)",
+        lambda a: importlib.import_module("homelabnext.retro.cli").main(a),
+    ),
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard)",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
