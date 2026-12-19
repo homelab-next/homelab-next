@@ -10,6 +10,11 @@
                            Exit 0 pass, 1 fail.
 ``hnx golden pins report`` (re)generate the evaluation report: against the deterministic fake by
                            default, or live (``--registry``) through the model-role resolver.
+``hnx golden agents``      golden tasks for agents (PRJ-042 step 11): ``run`` replays an agent
+                           manifest's suites (each agent's own charter as the system message)
+                           through the gateway and writes ``results-DATE.json``; ``check`` fails
+                           when a profile, charter, suite or model pin changed after the newest
+                           results, or those results failed.  Exit 0 pass, 1 fail, 2 usage.
 ``hnx golden codemode``    the Code Mode golden suites (CM-6): every task in classic MCP mode and
                            in Code Mode, the G-02 corpus inside tool results, against the scripted
                            fake model behind the fake inference server and the fake broker world;
@@ -81,6 +86,21 @@ def main(argv: list[str]) -> int:
         help="check: fail a canary entry that ran against the fake (an overlay with real models)",
     )
     _key_env(pins, "report, live: the backends' key (each binding is called directly)")
+    ag = sub.add_parser(
+        "agents", help="golden tasks for agents: run, or check the results are current"
+    )
+    ag.add_argument("action", choices=("run", "check"))
+    ag.add_argument("--manifest", required=True, type=Path)
+    ag.add_argument("--roles", required=True, help="model role table (JSON)")
+    ag.add_argument("--results-dir", required=True, type=Path)
+    ag.add_argument("--registry", help="run: the service registry")
+    ag.add_argument("--agent", help="run: only this agent (the results then hold only it)")
+    ag.add_argument("--date", help="run: the results date (default: today, UTC)")
+    ag.add_argument("--require-live", action="store_true", help="check: fail results from a fake")
+    ag.add_argument(
+        "--direct", action="store_true", help="run: the role's backend, not the gateway"
+    )
+    _key_env(ag, "the gateway key (with --direct: the backend's key)")
     cm = sub.add_parser(
         "codemode", help="Code Mode vs classic MCP mode suites against the fakes (CM-6)"
     )
@@ -109,6 +129,8 @@ def main(argv: list[str]) -> int:
         return _pins(args)
     if args.cmd == "codemode":
         return _codemode(args)
+    if args.cmd == "agents":
+        return _agents(args)
     suite = load_suite(args.suite)
     role = args.role or suite.role
     if not role:
@@ -339,6 +361,46 @@ def _binding_completer(
         return (lambda messages, params: client.chat(messages, **params)), "live"
 
     return canary_for
+
+
+def _agents(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from . import agents as ag
+
+    try:
+        manifest = ag.load_manifest(args.manifest)
+        table = RoleTable.load(args.roles)
+        if args.action == "check":
+            problems = ag.check_results(
+                manifest, table, args.results_dir, require_live=args.require_live
+            )
+            for p in problems:
+                print(f"golden agents: {p}", file=sys.stderr)
+            if not problems:
+                print(f"golden agents: {ag.newest_results(args.results_dir).name} is current")
+            return 1 if problems else 0
+        if not args.registry:
+            print("golden agents run: --registry is required", file=sys.stderr)
+            return 2
+        how = EvaluationResolver if args.direct else GatewayResolver
+        resolver = how(load_registry(args.registry), table)
+        completer, model_id = client_completer(resolver, manifest.role, **_client(args))
+        today = datetime.now(UTC)  # hermetic: allow CLI edge: real date unless --date
+        date = args.date or today.strftime("%Y-%m-%d")
+        doc = ag.run_agents(
+            manifest, table, completer, model_id=model_id, mode="live", date=date, only=args.agent
+        )
+        out = ag.results_path(date, args.results_dir)
+        out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except (ag.AgentGoldenError, OSError, ValueError, ResolutionError) as exc:
+        print(f"golden agents: {exc}", file=sys.stderr)
+        return 2
+    for name, a in doc["agents"].items():
+        r = a["report"]
+        print(f"{name}: {r['passed']}/{r['total']} passed")
+    print(f"wrote {out}")
+    return 0 if doc["ok"] else 1
 
 
 def _codemode(args: argparse.Namespace) -> int:

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+format: hnx-agent-golden/1
+role: main-reasoner
+agents:
+  - agent: example-triage
+    profile: example-triage.profile.yaml
+    suite: example-triage.yml
