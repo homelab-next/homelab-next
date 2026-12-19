@@ -74,6 +74,13 @@ def main(argv: list[str]) -> int:
     pins.add_argument("--roles", required=True, help="pinned model role table (JSON)")
     pins.add_argument("--report", required=True, help="evaluation report (JSON)")
     pins.add_argument("--suite", action="append", type=Path, help="golden suite (repeatable)")
+    pins.add_argument(
+        "--add-suite",
+        action="append",
+        type=Path,
+        help="a golden suite for a role of your own, run beside the shipped ones (repeatable; "
+        "give the same ones to report and check)",
+    )
     pins.add_argument("--registry", help="report: run live against this service registry")
     pins.add_argument(
         "--require-live",
@@ -193,7 +200,7 @@ def _pins(args: argparse.Namespace) -> int:
     from . import pins
 
     table = RoleTable.load(args.roles)
-    suites = args.suite or list(pins.DEFAULT_SUITES)
+    suites = [*(args.suite or pins.DEFAULT_SUITES), *(args.add_suite or ())]
     if args.action == "report":
         if args.registry:
             live = _live(args.registry, table, _client(args))
