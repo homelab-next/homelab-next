@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # THROWAWAY: the CM-7 sandbox spike's measurement job.  Runs only on a push to the spike branch
 # (never on a pull request or main) or by hand; the branch is never merged.  It installs a pinned
-# gVisor release, runs spike/codemode_cm7/measure.py as root (the 18 executor checks against each
+# gVisor release, runs conformance/spike_codemode_cm7/measure.py as root (the 18 executor checks against each
 # arm, then the plan's section 3.1 numbers) and uploads the JSON results.
 name: spike-codemode-cm7
 
@@ -59,11 +59,11 @@ jobs:
           grep -m1 'model name' /proc/cpuinfo || true
           systemctl --version | head -1
           /usr/bin/python3 --version
-      - name: measure (root: the sandbox arms need it)
+      - name: measure, as root because the sandbox arms need it
         run: |
           set -euo pipefail
           sudo env "PATH=$PATH" "PYTHONPATH=$PWD" \
-            python -m spike.codemode_cm7.measure \
+            python -m conformance.spike_codemode_cm7.measure \
               --runsc "/opt/gvisor-${GVISOR_VERSION}/runsc" \
               --out "$RUNNER_TEMP/cm7-results.json"
           cp "$RUNNER_TEMP/cm7-results.json" cm7-results.json

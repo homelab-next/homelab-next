@@ -13,8 +13,8 @@ from conformance.protocols.codemode_executor import (
     ExecutionResult,
     PendingCall,
 )
-from spike.codemode_cm7 import measure, runsc_executor, systemd_executor, wire
-from spike.codemode_cm7.slot_core import SlotPaths
+from conformance.spike_codemode_cm7 import measure, runsc_executor, systemd_executor, wire
+from conformance.spike_codemode_cm7.slot_core import SlotPaths
 
 
 def test_percentile_is_nearest_rank():

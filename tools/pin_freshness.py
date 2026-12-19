@@ -76,6 +76,11 @@ SOURCES: dict[str, tuple[str, str]] = {
     "ci:ZIZMOR_VERSION": ("pypi", "zizmor"),
     "ci:CADDY_VERSION": ("github", "caddyserver/caddy"),
     "ci:GITLEAKS_VERSION": ("github", "gitleaks/gitleaks"),
+    "ci:GVISOR_VERSION": (
+        "none",
+        "gVisor releases are dated tags (release-YYYYMMDD.N) that the github source does not parse, "
+        "and the spike branch that pins it is never merged: compare with google/gvisor by hand",
+    ),
     "role:docker_engine/docker_engine_version": (
         "none",
         "moby/moby tags engine releases docker-vX.Y.Z, which the github source does not parse: "

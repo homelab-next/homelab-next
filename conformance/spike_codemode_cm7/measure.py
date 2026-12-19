@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THROWAWAY CM-7 spike harness: the 18 executor checks, then the numbers of the plan's 3.1.
 
-``python -m spike.codemode_cm7.measure --out results.json`` from the repository root.  Arms:
+``python -m conformance.spike_codemode_cm7.measure --out results.json`` from the repository root.  Arms:
 ``none`` (the reference forking executor, no sandbox: the unsandboxed figure the ratios use),
 ``gvisor`` (``runsc``) and ``systemd`` (the hardened-unit baseline) and ``unshare`` (a bare network namespace, no root).  An arm that this machine
 cannot run is recorded as unavailable with the reason, never skipped silently.  Needs root for
@@ -171,7 +171,7 @@ def conformance(make: Callable[[], Any]) -> dict[str, Any]:
 
 
 def measure_arm(arm: str, make: Callable[[], Any], cfg: argparse.Namespace) -> dict[str, Any]:
-    from conformance.protocols.codemode_executor import Limits
+    from conformance.protocols.codemode_executor import DEFAULT_BROKER_BIND, Limits
     from conformance.suites.codemode_executor import _Broker
 
     out: dict[str, Any] = {}
@@ -185,7 +185,7 @@ def measure_arm(arm: str, make: Callable[[], Any], cfg: argparse.Namespace) -> d
     def run_on(ex: Any, broker: Any, program: str, limits: Limits) -> Any:
         return ex.run(program, language="python", broker=broker.endpoint, limits=limits)
 
-    broker = _Broker(("127.0.0.1", 0))  # no-raw-endpoint: allow the harness's own loopback broker
+    broker = _Broker(DEFAULT_BROKER_BIND)
     try:
         if arm != "none":
 

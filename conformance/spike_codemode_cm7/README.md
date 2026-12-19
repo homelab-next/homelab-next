@@ -17,7 +17,7 @@ the sandbox), `measure.py` (the 18 checks, then the numbers).
 3. As root, from the repository root:
 
    ```
-   sudo env PATH="$PATH" PYTHONPATH="$PWD" python -m spike.codemode_cm7.measure \
+   sudo env PATH="$PATH" PYTHONPATH="$PWD" python -m conformance.spike_codemode_cm7.measure \
      --runsc /opt/gvisor-<version>/runsc --out results.json
    ```
 

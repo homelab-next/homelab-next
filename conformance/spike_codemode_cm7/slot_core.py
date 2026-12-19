@@ -40,8 +40,8 @@ STAGE_FILES = (
     "conformance/protocols/codemode_executor.py",
     "conformance/fakes/code_executor.py",
     "conformance/fakes/code_executor_child.py",
-    "spike/codemode_cm7/sandbox_server.py",
-    "spike/codemode_cm7/wire.py",
+    "conformance/spike_codemode_cm7/sandbox_server.py",
+    "conformance/spike_codemode_cm7/wire.py",
 )
 START_TIMEOUT_S = 60.0
 RUN_GRACE_S = 5.0  # past a run's own wall cap before the host calls the slot hung
@@ -71,7 +71,7 @@ def stage(dest: Path) -> None:
     """Copy the sandbox's files flat-by-package into ``dest`` (world-readable, never writable)."""
     for rel in STAGE_FILES:
         name = Path(rel)
-        target = dest / (name.name if name.parent.name == "codemode_cm7" else rel)
+        target = dest / (name.name if name.parent.name == "spike_codemode_cm7" else rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / rel, target)
         target.chmod(0o644)
