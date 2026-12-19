@@ -50,6 +50,8 @@ __all__ = [
     "page_changes",
     "run_criteria",
     "save_state",
+    "standing_body",
+    "standing_rows",
 ]
 
 EXIT_PASS, EXIT_FAIL, EXIT_COULD_NOT_MEASURE = 0, 1, 100
@@ -264,6 +266,73 @@ def save_state(path, prev: dict[str, str], results_doc: dict) -> None:
     atomic_write_text(p, json.dumps(merged, indent=2, sort_keys=True) + "\n")
 
 
+STANDING_TITLE = "Invariants still red"
+_SINCE_KEY = "red_since"
+_DIGEST_KEY = "digest_at"
+
+
+def _since_path(state_path) -> pathlib.Path:
+    return pathlib.Path(str(state_path) + ".standing")
+
+
+def _load_since(state_path) -> dict:
+    try:
+        doc = json.loads(_since_path(state_path).read_text())
+    except (OSError, ValueError):
+        return {_SINCE_KEY: {}}
+    if not isinstance(doc, dict) or not isinstance(doc.get(_SINCE_KEY), dict):
+        return {_SINCE_KEY: {}}
+    return doc
+
+
+def _age_text(seconds: int) -> str:
+    days, rest = divmod(max(seconds, 0), 86400)
+    hours = rest // 3600
+    return f"{days}d {hours}h" if days else f"{hours}h"
+
+
+def standing_rows(
+    results_doc: dict, since: Mapping[str, str], now: dt.datetime, min_age_s: int
+) -> list[tuple[str, str, int]]:
+    """``(id, status, age_s)`` of every criterion red for at least ``min_age_s``, oldest first.
+
+    ``since`` is when each id was first seen red (an id with no entry is red from ``now``)."""
+    rows = []
+    for i, r in results_doc["results"].items():
+        if r["status"] not in RED:
+            continue
+        try:
+            first = dt.datetime.fromisoformat(since[i])
+        except (KeyError, ValueError, TypeError):
+            continue
+        age = int((now - first).total_seconds())
+        if age >= min_age_s:
+            rows.append((i, r["status"], age))
+    return sorted(rows, key=lambda x: (-x[2], x[0]))
+
+
+def standing_body(
+    rows: list[tuple[str, str, int]], statements: Mapping[str, str] | None = None
+) -> str:
+    """The standing-red digest: one line per criterion with its age, within ``PAGE_MAX_BYTES``."""
+    statements = statements or {}
+    lines = []
+    for i, status, age in rows:
+        said = " ".join(str(statements.get(i) or "").split())
+        if len(said) > PAGE_STATEMENT_MAX:
+            said = said[: PAGE_STATEMENT_MAX - 3] + "..."
+        lines.append(f"{i} {status} for {_age_text(age)}" + (f": {said}" if said else ""))
+    parts: list[str] = []
+    for n, ln in enumerate(lines):
+        rest = lines[n + 1 :]
+        tail = [f"and {len(rest)} more: " + ", ".join(r[0] for r in rows[n + 1 :])] if rest else []
+        if len("\n".join([*parts, ln, *tail]).encode("utf-8")) > PAGE_MAX_BYTES:
+            parts.append(f"and {len(lines) - n} more: " + ", ".join(r[0] for r in rows[n:]))
+            break
+        parts.append(ln)
+    return "\n".join(parts).encode("utf-8")[:PAGE_MAX_BYTES].decode("utf-8", "ignore")
+
+
 def page_changes(
     results_doc: dict,
     state_path,
@@ -271,6 +340,9 @@ def page_changes(
     *,
     baseline: bool = False,
     statements: Mapping[str, str] | None = None,
+    standing_after_s: int | None = None,
+    standing_every_s: int = 86400,
+    now: dt.datetime | None = None,
 ) -> tuple[list[str], list[str]]:
     """Send at most one 'newly broken' and one 'recovered' message, then persist state.
 
@@ -280,14 +352,49 @@ def page_changes(
     ``sender(title, body)`` is injected (a fake in tests, an ntfy/webhook/mail adapter live).
     State is saved only AFTER a successful send, so a failed page is retried next run rather
     than lost. ``baseline=True`` records the current state without paging (first adoption).
+
+    A criterion that stays red is never re-paged above, which is how a standing red gets ignored.
+    ``standing_after_s`` (off when None) adds one more page, "Invariants still red", at most once
+    per ``standing_every_s``: every criterion red for at least that long, with its age, oldest
+    first.  The time each was first seen red is kept beside the state file (``<state>.standing``).
     """
     prev = load_state(state_path)
     newly, rec = diff_state(prev, results_doc)
+    clock = (now or dt.datetime.now(dt.UTC)).replace(microsecond=0)
+    digest_due, standing = False, None
+    if standing_after_s is not None:
+        standing = _load_since(state_path)
+        since = standing[_SINCE_KEY]
+        for i, r in results_doc["results"].items():
+            if r["status"] in RED:
+                # first seen: the result's own checked_at (it moves only when status or evidence
+                # change, so it never overstates how long the criterion has been red)
+                since.setdefault(i, str(r.get("checked_at") or clock.isoformat()))
+            elif r["status"] == PASS:
+                since.pop(i, None)  # a skipped result says nothing: keep what is known
+        for i in [i for i in since if i not in results_doc["results"]]:
+            del since[i]  # its criterion left the register
+        try:
+            last = dt.datetime.fromisoformat(standing[_DIGEST_KEY])
+        except (KeyError, ValueError, TypeError):
+            last = None
+        digest_due = last is None or (clock - last).total_seconds() >= standing_every_s
     if not baseline:
         res = results_doc["results"]
         if newly:
             sender("Invariant newly broken", page_body(newly, res, statements))
         if rec:
             sender("Invariant recovered", "\n".join(f"{i} recovered" for i in rec))
+        if standing is not None and digest_due:
+            rows = standing_rows(results_doc, standing[_SINCE_KEY], clock, standing_after_s)
+            if rows:
+                sender(STANDING_TITLE, standing_body(rows, statements))
+                standing[_DIGEST_KEY] = clock.isoformat()
     save_state(state_path, prev, results_doc)
+    if standing is not None:
+        from homelabnext.state import atomic_write_text
+
+        atomic_write_text(
+            _since_path(state_path), json.dumps(standing, indent=2, sort_keys=True) + "\n"
+        )
     return newly, rec

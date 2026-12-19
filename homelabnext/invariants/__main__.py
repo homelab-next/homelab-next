@@ -25,7 +25,7 @@ from ..notify.ceiling import CeilingSender, ceiling_arg
 from ..notify.core import Message
 from ..registers.schema import RegisterError, validate_invariants
 from . import Context, default_registry, load_directory, load_entry_points, overall_exit
-from .runner import page_changes, run_criteria
+from .runner import STANDING_TITLE, page_changes, run_criteria
 
 
 class _CommandSender:
@@ -50,13 +50,18 @@ def pager(sender, ceiling):
 
     def send(title: str, body: str) -> None:
         recovered = title == "Invariant recovered"
+        standing = title == STANDING_TITLE
         gate.send(
             Message(
-                key="invariants:recovered" if recovered else "invariants:newly-broken",
+                key="invariants:recovered"
+                if recovered
+                else "invariants:standing"
+                if standing
+                else "invariants:newly-broken",
                 title=title,
                 body=body,
-                level="info" if recovered else "crit",
-                tags=("recovered",) if recovered else (),
+                level="info" if recovered else "warn" if standing else "crit",
+                tags=("recovered",) if recovered else ("standing",) if standing else (),
             )
         )
 
@@ -90,6 +95,12 @@ def main(argv=None) -> int:
         help="the page channel's TLP ceiling; required with --notify-cmd (the stdout pager stays red); a page above it is withheld",
     )
     r.add_argument("--baseline", action="store_true", help="record state without paging")
+    r.add_argument(
+        "--standing-after-h",
+        type=float,
+        help="also page, once a day, the criteria red for at least this many hours, with their age "
+        "(a standing red is otherwise never paged again); needs --state",
+    )
     ns = ap.parse_args(argv)
     if ns.notify_cmd and not ns.no_notify and ns.notify_ceiling is None:
         # ADR-0033 decision 6: a channel with no declared ceiling is refused; only stdout is red
@@ -139,7 +150,14 @@ def main(argv=None) -> int:
         ceiling = ns.notify_ceiling if ns.notify_ceiling is not None else ceiling_arg("red")
         statements = {c["id"]: c.get("statement", "") for c in reg["criteria"]}
         page_changes(
-            doc, ns.state, pager(sender, ceiling), baseline=ns.baseline, statements=statements
+            doc,
+            ns.state,
+            pager(sender, ceiling),
+            baseline=ns.baseline,
+            statements=statements,
+            standing_after_s=None
+            if ns.standing_after_h is None
+            else int(ns.standing_after_h * 3600),
         )
     # carried-over results of criteria not run this time do not decide the exit code
     return overall_exit(doc, only - skip if only else None)
