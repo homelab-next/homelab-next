@@ -23,7 +23,7 @@ def test_percentile_is_nearest_rank():
     assert measure.percentile(twenty, 50) == 10
     assert measure.percentile([5.0], 95) == 5.0
     assert measure.percentile([3, 1, 2], 100) == 3
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no samples"):
         measure.percentile([], 95)
 
 
