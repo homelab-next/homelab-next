@@ -412,8 +412,8 @@ injection-eval:
 
 # R-01/R-03/R-04/R-07: every workflow pack in git validates offline (references resolve,
 # deterministic steps before any model, fixtures round-trip to the exact action calls, risky
-# actions bound to an approval of their payload digest) and the deploy pins match.  The StackStorm
-# render's check (`workflows st2 check`) is experimental: `make experimental` runs it
+# actions bound to an approval of their payload digest) and the deploy pins match.  The automation
+# slot's render check is invariant R-09, run by `make invariants` (CI's invariants job).
 workflows:
 	$(PY) -m homelabnext.cli workflows validate
 
@@ -482,7 +482,7 @@ projects:
 # The criteria of the components in tools/experimental.yml (its `invariants:`, held equal by
 # tools/tests/test_experimental.py) are skipped: `make experimental` runs their gates instead.
 INVARIANTS_OUT := build/invariants/results.json
-EXPERIMENTAL_INVARIANTS := R-09,P-08
+EXPERIMENTAL_INVARIANTS := P-08
 .PHONY: invariants
 invariants:
 	$(PY) -m homelabnext.invariants run examples/registers/invariants.yml --fast --no-notify --out $(INVARIANTS_OUT) --skip $(EXPERIMENTAL_INVARIANTS) $(INVARIANTS_ARGS)
