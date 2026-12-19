@@ -1,0 +1,896 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: cti-research
+#   kind: job
+#   purpose: Run one bounded research on the research service for a named subject and source list, judge the report against the floors, tag it by form and write one record and a last-run summary under the lane's root.
+#   owner: operator
+#   trigger: [role:cti_research]
+#   inputs: the job table, the source lists and the prompt templates (the config directory), the research service's HTTP API (account from systemd credentials), the dispatcher's run file (through its reader)
+#   outputs: <lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines
+#   installs_to: /usr/local/libexec/homelabnext/hnx-cti-research
+#   exit:
+#     "0": the research was judged ok and no alert post failed
+#     "1": the run ended not ok (empty, engine_error, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written
+#     "2": refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)
+#     "143": stopped by SIGTERM (the research is asked to terminate; no record)
+"""The driver of module cti-research (modules/cti-research/README.md).
+
+Commands::
+
+    run      --job J --lane L | --instance J-L   one bounded research, one record
+    validate                                     parse the job table, the lists and the prompts
+    status   [--lane L ...] [--check]            each job's last-run summary as JSON
+
+The job table, the source lists and the prompt templates are the only input of a query: nothing
+here reads an inventory, a services file or a host list, and the query holds template text, the
+job's subject, one date and list entries, nothing else. The research service does the searching,
+reading and the model calls; this script signs in once per run, starts one bounded research,
+polls it with a fixed interval under a wall-clock ceiling, judges the report, tags it by form (no
+model), writes the record atomically and, when configured, posts one short alert.
+
+Stdlib only (Python 3.11+): it runs by the guest's system interpreter.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import http.cookiejar
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import UTC, datetime, timedelta
+
+SCHEMA = "hnx-cti-research/1"
+JOBS_SCHEMA = "hnx-cti-research-jobs/1"
+LANES = ("real", "shadow")
+REPORT_TYPES = ("brief",)
+TLPS = ("clear", "green", "amber", "amber+strict", "red")
+DIMEFIL = (
+    "diplomatic",
+    "information",
+    "military",
+    "economic",
+    "financial",
+    "intelligence",
+    "law-enforcement",
+)
+ALERT_ON = ("failure", "always")
+
+# the run's judged outcome; "failed" exists only as the final status of a run whose research was ok
+# but whose alert post was refused (LL-676)
+OK, EMPTY, ENGINE_ERROR, TIMEOUT, UNAVAILABLE, FAILED = (
+    "ok", "empty", "engine_error", "timeout", "engine_unavailable", "failed",
+)  # fmt: skip
+
+# the floors' defaults; a job may override them (LL-655)
+MIN_REPORT_CHARS = 1500
+MIN_SOURCES = 3
+MAX_RUNTIME_S = 2700
+POLL_INTERVAL_S = 15.0
+POLL_TRANSIENT_GIVEUP = 5
+HTTP_TIMEOUT_S = 60
+MAX_BODY = 8 << 20
+
+# the bound on one research (quick mode, two rounds, two questions a round), as the old client had it
+RESEARCH_MODE = "quick"
+MAX_ITERATIONS = 2
+QUESTIONS_PER_ITERATION = 2
+
+# text the research service puts into a "completed" report when its model backend failed under it
+ENGINE_ERROR_MARKERS = (
+    "LangGraph agent error",
+    "No models loaded",
+    "model_not_found",
+    "Error during research",
+    "LLM Request - Failed",
+    "Error during synthesis",
+    "fallback synthesis",
+    "invalid_api_key",
+    "authentication_error",
+    "sources but synthesis failed:",
+    "Final answer synthesis failed",
+    "Failed to synthesize final answer",
+)  # fmt: skip
+
+JOB_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
+LIST_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
+ATTACK_RE = re.compile(r"(?<![A-Za-z0-9.])T\d{4}(?:\.\d{3})?(?![A-Za-z0-9])")
+URL_RE = re.compile(r"https?://[^\s<>\")\]]+")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+
+
+class Refused(Exception):
+    """Refused before any work: exit 2."""
+
+
+class Stopped(BaseException):
+    """SIGTERM."""
+
+
+def _on_term(signum, _frame):
+    raise Stopped(signum)
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def stamp(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_stamp(s: str) -> float:
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+
+
+# ----------------------------------------------------------------------------- the inputs
+
+
+def _read_json(path: str):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise Refused(f"cannot read {os.path.basename(path)}: {type(e).__name__}") from e
+
+
+def load_lists(config_dir: str) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    d = os.path.join(config_dir, "sources")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for n in names:
+        if n.endswith(".json"):
+            out[n[:-5]] = _read_json(os.path.join(d, n))
+    return out
+
+
+def load_prompts(config_dir: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    d = os.path.join(config_dir, "prompts")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for n in names:
+        if n.endswith(".md"):
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                out[n[:-3]] = f.read()
+    return out
+
+
+def check_list(name: str, doc) -> list[str]:
+    errs: list[str] = []
+    if not isinstance(doc, dict):
+        return [f"list {name}: not an object"]
+    if doc.get("id") != name:
+        errs.append(f"list {name}: id must equal the file name")
+    if not isinstance(doc.get("title"), str) or not doc["title"]:
+        errs.append(f"list {name}: title missing")
+    scheme = doc.get("scheme", "")
+    if scheme not in ("", "dimefil"):
+        errs.append(f"list {name}: scheme must be dimefil or absent")
+    entries = doc.get("entries")
+    if not isinstance(entries, list) or not entries:
+        return [*errs, f"list {name}: entries must be a non-empty list"]
+    for i, e in enumerate(entries):
+        where = f"list {name} entry {i}"
+        if not isinstance(e, dict):
+            errs.append(f"{where}: not an object")
+            continue
+        if not isinstance(e.get("name"), str) or not e["name"].strip():
+            errs.append(f"{where}: name missing")
+        if not (isinstance(e.get("url"), str) and e["url"].startswith("https://")) and not (
+            isinstance(e.get("domain"), str) and e["domain"] and "/" not in e["domain"]
+        ):
+            errs.append(f"{where}: needs an https url or a bare domain")
+        if not isinstance(e.get("kind"), str) or not e["kind"]:
+            errs.append(f"{where}: kind missing")
+        ins = e.get("instruments", [])
+        if not isinstance(ins, list) or any(x not in DIMEFIL for x in ins):
+            errs.append(f"{where}: instruments must be a list of {', '.join(DIMEFIL)}")
+        if scheme == "dimefil" and not ins:
+            errs.append(f"{where}: a dimefil list entry names the instruments it serves from")
+    return errs
+
+
+def check_jobs(jobs_doc, lists: dict[str, dict], prompts: dict[str, str]) -> list[str]:
+    errs: list[str] = []
+    if not isinstance(jobs_doc, dict) or jobs_doc.get("schema") != JOBS_SCHEMA:
+        return [f"the job table must be an object with schema {JOBS_SCHEMA}"]
+    jobs = jobs_doc.get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        return ["the job table has no jobs"]
+    for name, j in sorted(jobs.items()):
+        where = f"job {name}"
+        if not JOB_RE.match(name) or len(name) > 40:
+            errs.append(f"{where}: the name must be a lower-case slug of at most 40 characters")
+        if not isinstance(j, dict):
+            errs.append(f"{where}: not an object")
+            continue
+        if j.get("report_type") not in REPORT_TYPES:
+            errs.append(
+                f"{where}: unknown report type {j.get('report_type')!r} (known: {', '.join(REPORT_TYPES)})"
+            )
+        if (
+            not isinstance(j.get("subject"), str)
+            or not j["subject"].strip()
+            or len(j["subject"]) > 200
+        ):
+            errs.append(f"{where}: subject must be 1 to 200 characters")
+        elif re.search(r"[\x00-\x1f{}]", j["subject"]):
+            errs.append(f"{where}: subject holds a control character or a brace")
+        if j.get("list") not in lists:
+            errs.append(f"{where}: names the source list {j.get('list')!r}, which does not exist")
+        tpl = j.get("template")
+        if tpl not in prompts:
+            errs.append(f"{where}: names the prompt template {tpl!r}, which does not exist")
+        elif "{subject}" not in prompts[tpl]:
+            errs.append(f"{where}: the template {tpl} has no {{subject}} placeholder")
+        if j.get("tlp", "amber") not in TLPS:
+            errs.append(f"{where}: tlp must be one of {', '.join(TLPS)}")
+        if j.get("alert_on", "failure") not in ALERT_ON:
+            errs.append(f"{where}: alert_on must be one of {', '.join(ALERT_ON)}")
+        for key, lo, hi in (
+            ("since_days", 1, 3650), ("max_runtime_s", 1, 86400), ("max_age_s", 60, 31536000),
+            ("min_report_chars", 1, 1000000), ("min_sources", 0, 1000),
+        ):  # fmt: skip
+            v = j.get(key)
+            if v is not None and (
+                not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi
+            ):
+                errs.append(f"{where}: {key} must be an integer from {lo} to {hi}")
+        if not isinstance(j.get("max_age_s"), int):
+            errs.append(f"{where}: max_age_s is required (health judges freshness by it)")
+    return errs
+
+
+def load_all(config_dir: str):
+    jobs_doc = _read_json(os.path.join(config_dir, "jobs.json"))
+    lists, prompts = load_lists(config_dir), load_prompts(config_dir)
+    errs = check_jobs(jobs_doc, lists, prompts)
+    for n, doc in sorted(lists.items()):
+        errs += check_list(n, doc)
+    if errs:
+        raise Refused("; ".join(errs))
+    return jobs_doc["jobs"], lists, prompts
+
+
+def load_settings(config_dir: str) -> dict:
+    path = os.path.join(config_dir, "settings.json")
+    if not os.path.exists(path):
+        return {}
+    doc = _read_json(path)
+    if not isinstance(doc, dict):
+        raise Refused("settings.json is not an object")
+    return doc
+
+
+# ----------------------------------------------------------------------------- the query
+
+
+def render_sources(doc: dict) -> str:
+    """The list's entries as text: by instrument for a dimefil list, else one line each."""
+
+    def line(e: dict) -> str:
+        where = e.get("url") or e.get("domain")
+        return f"- {e['name']} ({where}; {e['kind']})"
+
+    entries = doc["entries"]
+    if doc.get("scheme") != "dimefil":
+        return "\n".join(line(e) for e in entries)
+    out = []
+    for inst in DIMEFIL:
+        rows = [line(e) for e in entries if inst in e.get("instruments", [])]
+        if rows:
+            out.append(f"{inst}:\n" + "\n".join(rows))
+    return "\n".join(out)
+
+
+def build_query(template: str, job: dict, list_doc: dict, today: datetime) -> str:
+    """Template text, the job's subject, one date and the list's entries: nothing else."""
+    since = (today - timedelta(days=int(job.get("since_days", 7)))).strftime("%Y-%m-%d")
+    # placeholders are replaced in one pass over the template, so a subject or a source name that
+    # holds a placeholder is never expanded again
+    values = {"subject": job["subject"], "since": since, "sources": render_sources(list_doc)}
+    return re.sub(r"\{(subject|since|sources)\}", lambda m: values[m.group(1)], template)
+
+
+# ----------------------------------------------------------------------------- the research service
+
+
+class EngineUnavailable(Exception):
+    pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+class Engine:
+    """The research service's API as the driver needs it. One session, one sign-in."""
+
+    def __init__(self, base: str, timeout: float = HTTP_TIMEOUT_S):
+        self.base = base.rstrip("/")
+        self.timeout = timeout
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),  # the service is internal: never through a proxy
+            urllib.request.HTTPCookieProcessor(self.jar),
+            _NoRedirect,
+        )
+        self.sign_ins = 0
+
+    def _call(
+        self, method: str, path: str, data=None, headers=None, ok=(200,)
+    ) -> tuple[int, bytes]:
+        req = urllib.request.Request(
+            self.base + path, data=data, method=method, headers=headers or {}
+        )
+        try:
+            with self.opener.open(req, timeout=self.timeout) as r:
+                status, body = r.status, r.read(MAX_BODY)
+        except urllib.error.HTTPError as e:
+            status, body = e.code, b""
+            e.close()
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise EngineUnavailable(f"{path}: {type(e).__name__}") from e
+        if status not in ok:
+            raise EngineUnavailable(f"{path}: HTTP {status}")
+        return status, body
+
+    def _csrf(self) -> str:
+        _, body = self._call("GET", "/auth/csrf-token")
+        try:
+            tok = json.loads(body)["csrf_token"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise EngineUnavailable("/auth/csrf-token: no token") from e
+        if not isinstance(tok, str) or not tok:
+            raise EngineUnavailable("/auth/csrf-token: no token")
+        return tok
+
+    def sign_in(self, username: str, password: str) -> None:
+        """The CSRF token, then the form: once per run. Any refusal ends the run (never retried)."""
+        self.sign_ins += 1
+        form = urllib.parse.urlencode(
+            {"csrf_token": self._csrf(), "username": username, "password": password}
+        ).encode()
+        self._call(
+            "POST", "/auth/login", form,
+            {"Content-Type": "application/x-www-form-urlencoded"}, ok=(302, 303),
+        )  # fmt: skip
+
+    def _json_headers(self) -> dict:
+        return {"X-CSRF-Token": self._csrf(), "Content-Type": "application/json"}
+
+    def start(self, query: str) -> str:
+        body = json.dumps(
+            {
+                "query": query,
+                "mode": RESEARCH_MODE,
+                "iterations": MAX_ITERATIONS,
+                "questions_per_iteration": QUESTIONS_PER_ITERATION,
+            }
+        ).encode()
+        _, out = self._call("POST", "/api/start_research", body, self._json_headers())
+        try:
+            rid = str(json.loads(out)["research_id"])
+        except (ValueError, KeyError, TypeError) as e:
+            raise EngineUnavailable("start_research: no research id") from e
+        if not re.match(r"^[A-Za-z0-9._-]{1,128}\Z", rid):
+            raise EngineUnavailable("start_research: unusable research id")
+        return rid
+
+    def status(self, rid: str) -> str:
+        _, out = self._call("GET", f"/api/research/{rid}/status")
+        try:
+            return str(json.loads(out).get("status", ""))
+        except (ValueError, AttributeError) as e:
+            raise EngineUnavailable("status: unreadable answer") from e
+
+    def report(self, rid: str):
+        _, out = self._call("GET", f"/api/report/{rid}")
+        try:
+            return json.loads(out)
+        except ValueError as e:
+            raise EngineUnavailable("report: unreadable answer") from e
+
+    def terminate(self, rid: str) -> bool:
+        """Best effort, never raises: the engine keeps a research it was not told to drop."""
+        try:
+            self._call("POST", f"/api/terminate/{rid}", b"{}", self._json_headers())
+            return True
+        except Exception:
+            return False
+
+
+def report_parts(report) -> tuple[str, list[dict]]:
+    """The report's text and its cited sources: the service's own list plus the URLs in the text."""
+    if isinstance(report, dict):
+        text = str(report.get("content") or report.get("report") or "")
+        raw = report.get("sources") or []
+    else:
+        text, raw = (report if isinstance(report, str) else ""), []
+    seen: dict[str, dict] = {}
+    for s in raw if isinstance(raw, list) else []:
+        if isinstance(s, str):
+            s = {"url": s}
+        if isinstance(s, dict):
+            url = str(s.get("url") or s.get("link") or "").strip()
+            if url and url not in seen:
+                seen[url] = {"url": url, "title": str(s.get("title") or s.get("name") or "")[:300]}
+    for url in URL_RE.findall(text):
+        url = url.rstrip(".,;:")
+        seen.setdefault(url, {"url": url, "title": ""})
+    return text, list(seen.values())
+
+
+def judge(text: str, sources: list[dict], min_chars: int, min_sources: int) -> tuple[str, str]:
+    """The floors (LL-655): a model-failure marker is engine_error; a thin report is empty."""
+    for marker in ENGINE_ERROR_MARKERS:
+        if marker in text:
+            return ENGINE_ERROR, marker
+    if len(text.strip()) < min_chars:
+        return EMPTY, f"report shorter than {min_chars} characters"
+    if len(sources) < min_sources:
+        return EMPTY, f"fewer than {min_sources} cited sources"
+    return OK, ""
+
+
+# ----------------------------------------------------------------------------- tags (no model)
+
+
+def sections(text: str) -> list[tuple[int, str, str]]:
+    """Markdown sections (level, title, body); a body runs to the next heading of the same or a higher level."""
+    lines = text.splitlines()
+    heads = [
+        (i, len(m.group(1)), m.group(2))
+        for i, ln in enumerate(lines)
+        if (m := HEADING_RE.match(ln))
+    ]
+    out = []
+    for k, (i, level, title) in enumerate(heads):
+        end = len(lines)
+        for i2, level2, _ in heads[k + 1 :]:
+            if level2 <= level:
+                end = i2
+                break
+        out.append((level, title, "\n".join(lines[i + 1 : end])))
+    return out
+
+
+def has_content(body: str) -> bool:
+    flat = re.sub(r"[^a-z0-9 ]+", " ", body.lower())
+    flat = " ".join(flat.split())
+    if not flat:
+        return False
+    # a section that says "not found" (and little else) holds no finding
+    return not (
+        re.match(r"(not found|none found|no information found)\b", flat) and len(flat) <= 200
+    )
+
+
+def dimefil_found(text: str) -> list[str]:
+    found = set()
+    for _level, title, body in sections(text):
+        t = re.sub(r"[^a-z]+", "-", title.lower()).strip("-")
+        for inst in DIMEFIL:
+            named = t == inst or t.startswith(inst + "-") or t.endswith("-" + inst)
+            if (named or inst in t.split("-")) and has_content(body):
+                found.add(inst)
+    return [i for i in DIMEFIL if i in found]
+
+
+def make_tags(text: str, job: dict, list_doc: dict) -> dict:
+    return {
+        "subject": job["subject"],
+        "report_type": job["report_type"],
+        "tlp": job.get("tlp", "amber"),
+        "dimefil": dimefil_found(text) if list_doc.get("scheme") == "dimefil" else [],
+        "cve": sorted({m.upper() for m in CVE_RE.findall(text)}),
+        "attack": sorted(set(ATTACK_RE.findall(text))),
+    }
+
+
+# ----------------------------------------------------------------------------- files
+
+
+def write_atomic(path: str, data: bytes) -> None:
+    """A temp file in the same directory, fsync, rename: a reader sees the old file or the new one."""
+    d = os.path.dirname(path)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    dfd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def dump(doc) -> bytes:
+    return (json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
+
+
+def read_credential(name: str) -> str:
+    d = os.environ.get("CREDENTIALS_DIRECTORY", "")
+    if not d:
+        return ""
+    try:
+        with open(os.path.join(d, name), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+# ----------------------------------------------------------------------------- notify
+
+
+def notify(settings: dict, job: str, lane: str, status: str) -> bool | None:
+    """One short alert: the job's name, its lane and a status word, never report text. True when
+    posted, False when the post failed (an exception or a non-2xx), None when none is configured."""
+    url = settings.get("notify_url") or ""
+    if not url:
+        return None
+    headers = {"Content-Type": "text/plain; charset=utf-8"}
+    token = read_credential("notify-token") or os.environ.get("HNX_CTI_RESEARCH_NOTIFY_TOKEN", "")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(
+        url, data=f"{job} ({lane}): {status}".encode(), method="POST", headers=headers
+    )
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect).open(
+            req, timeout=20
+        ) as r:
+            return 200 <= r.status < 300
+    except urllib.error.HTTPError as e:
+        e.close()
+        return False
+    except Exception:
+        return False
+
+
+# ----------------------------------------------------------------------------- run
+
+
+def run_id_from(dispatched: dict | None) -> str:
+    cand = (dispatched or {}).get("run_id") or os.environ.get("HNX_RUN_ID", "")
+    if isinstance(cand, str) and RUN_ID_RE.match(cand):
+        return cand
+    return f"{utc_now().strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+
+
+def read_dispatch(args, instance: str, lane_root: str) -> dict | None:
+    """The dispatcher's run file, through its reader (modules/orchestration README, "Module job
+    units"): a refusal is a refusal of the run. Without a reader (a run by hand) there is none."""
+    if not args.dispatch_reader:
+        return None
+    cmd = [
+        args.dispatch_reader, "--dir", args.dispatch_dir, "--instance", instance,
+        "--owner", args.dispatch_owner, "--consumed-dir", os.path.join(lane_root, "consumed"),
+    ]  # fmt: skip
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        doc = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        doc = None
+    if not isinstance(doc, dict):
+        raise Refused("the dispatcher's run file was refused by its reader")
+    return doc
+
+
+def do_research(engine: Engine, job: dict, query: str, settings: dict, creds) -> dict:
+    """Sign in once, start one bounded research, poll it, fetch the report. Returns the judged
+    outcome: {status, why, text, sources, research_id, engine_status, signin_s, research_s}."""
+    out = {
+        "status": UNAVAILABLE, "why": "", "text": "", "sources": [], "research_id": "",
+        "engine_status": "", "signin_s": 0.0, "research_s": 0.0,
+    }  # fmt: skip
+    interval = float(settings.get("poll_interval_s", POLL_INTERVAL_S))
+    ceiling = float(job.get("max_runtime_s", settings.get("max_runtime_s", MAX_RUNTIME_S)))
+    min_chars = int(job.get("min_report_chars", settings.get("min_report_chars", MIN_REPORT_CHARS)))
+    min_sources = int(job.get("min_sources", settings.get("min_sources", MIN_SOURCES)))
+    t0 = time.monotonic()
+    try:
+        engine.sign_in(*creds)
+    except EngineUnavailable as e:
+        out["why"] = f"sign-in refused or failed: {e}"
+        return out
+    out["signin_s"] = round(time.monotonic() - t0, 3)
+    t1 = time.monotonic()
+    rid = ""
+    try:
+        rid = out["research_id"] = engine.start(query)
+        streak = 0
+        while True:
+            if time.monotonic() - t1 >= ceiling:
+                engine.terminate(rid)
+                out["status"], out["why"] = (
+                    TIMEOUT,
+                    f"no result within {int(ceiling)} s; terminated",
+                )
+                break
+            try:
+                st = engine.status(rid)
+                streak = 0
+            except EngineUnavailable as e:
+                streak += 1
+                if "HTTP 401" in str(e) or streak >= POLL_TRANSIENT_GIVEUP:
+                    engine.terminate(rid)
+                    out["why"] = f"status unavailable: {e}"
+                    break
+                time.sleep(interval)
+                continue
+            out["engine_status"] = st
+            if st == "completed":
+                text, sources = report_parts(engine.report(rid))
+                out["text"], out["sources"] = text, sources
+                out["status"], out["why"] = judge(text, sources, min_chars, min_sources)
+                break
+            if st in ("failed", "suspended"):
+                out["status"], out["why"] = ENGINE_ERROR, f"the service ended the research as {st}"
+                break
+            time.sleep(interval)
+    except EngineUnavailable as e:
+        if rid:
+            engine.terminate(rid)
+        out["why"] = str(e)
+    except Stopped:
+        if rid:
+            engine.terminate(rid)
+        raise
+    out["research_s"] = round(time.monotonic() - t1, 3)
+    return out
+
+
+def cmd_run(args) -> int:
+    job_name, lane = args.job, args.lane
+    if args.instance:
+        job_name, _, lane = args.instance.rpartition("-")
+    instance = f"{job_name}-{lane}"
+    if lane not in LANES:
+        raise Refused(f"lane must be one of {', '.join(LANES)}")
+    jobs, lists, prompts = load_all(args.config_dir)
+    if job_name not in jobs:
+        raise Refused(f"the job table has no job {job_name!r}")
+    job = jobs[job_name]
+    settings = load_settings(args.config_dir)
+    lane_root = os.path.join(args.data_root, lane)  # the lane writes only here
+    dispatched = read_dispatch(args, instance, lane_root)
+    run_id = run_id_from(dispatched)
+    signal.signal(signal.SIGTERM, _on_term)
+
+    started = utc_now()
+    query = build_query(prompts[job["template"]], job, lists[job["list"]], started)
+    log(f"run {run_id}: job {job_name} lane {lane}")
+    creds = (read_credential("research-username"), read_credential("research-password"))
+    base = settings.get("research_url", "")
+    if not (base and all(creds)):
+        outcome = {
+            "status": UNAVAILABLE, "why": "no research service url or account is configured",
+            "text": "", "sources": [], "research_id": "", "engine_status": "",
+            "signin_s": 0.0, "research_s": 0.0,
+        }  # fmt: skip
+    else:
+        outcome = do_research(Engine(base), job, query, settings, creds)
+
+    # alerts: on any non-ok status, and on ok when the job asks for them; a failed post never
+    # aborts the run, it is counted (LL-676)
+    research_status = outcome["status"]
+    alerts_failed = 0
+    wants_alert = research_status != OK or job.get("alert_on", "failure") == "always"
+    if wants_alert and notify(settings, job_name, lane, research_status) is False:
+        alerts_failed += 1
+    final = FAILED if research_status == OK and alerts_failed else research_status
+
+    finished = utc_now()
+    record = {
+        "schema": SCHEMA,
+        "run_id": run_id,
+        "job": job_name,
+        "lane": lane,
+        "report_type": job["report_type"],
+        "subject": job["subject"],
+        "list": job["list"],
+        "template": job["template"],
+        "status": final,
+        "research_status": research_status,
+        "why": outcome["why"],
+        "tlp": job.get("tlp", "amber"),
+        "started": stamp(started),
+        "finished": stamp(finished),
+        "tags": make_tags(outcome["text"], job, lists[job["list"]]),
+        "sources": outcome["sources"],
+        "report": outcome["text"],
+        "report_sha256": hashlib.sha256(outcome["text"].encode()).hexdigest(),
+        "query_sha256": hashlib.sha256(query.encode()).hexdigest(),
+        "alerts_failed": alerts_failed,
+        "engine": {
+            "research_id": outcome["research_id"],
+            "status": outcome["engine_status"],
+            "signin_s": outcome["signin_s"],
+            "research_s": outcome["research_s"],
+            "sign_ins": 1 if base and all(creds) else 0,
+        },
+    }
+    raw = dump(record)
+    rec_path = os.path.join(lane_root, "out", job_name, f"{run_id}.json")
+    write_atomic(rec_path, raw)
+    last = {
+        "job": job_name,
+        "lane": lane,
+        "run_id": run_id,
+        "status": final,
+        "research_status": research_status,
+        "started": record["started"],
+        "finished": record["finished"],
+        "alerts_failed": alerts_failed,
+        "record": rec_path,
+        "record_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    write_atomic(os.path.join(lane_root, "state", f"{job_name}.last.json"), dump(last))
+    log(f"run {run_id}: {final}" + (f" ({outcome['why']})" if outcome["why"] else ""))
+    return 0 if final == OK else 1
+
+
+# ----------------------------------------------------------------------------- validate, status
+
+
+def cmd_validate(args) -> int:
+    jobs, lists, prompts = load_all(args.config_dir)
+    print(
+        json.dumps(
+            {"ok": True, "jobs": sorted(jobs), "lists": sorted(lists), "prompts": sorted(prompts)}
+        )
+    )
+    return 0
+
+
+def read_last(path: str) -> dict | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as f:
+            doc = json.loads(f.read(1 << 20))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def judge_last(
+    last: dict | None, max_age_s: int, now: float, allow_no_run: bool
+) -> tuple[bool, str]:
+    if last is None:
+        return (allow_no_run, "no run yet" if allow_no_run else "no last-run summary")
+    if last.get("status") != OK:
+        return False, f"the last run was {last.get('status')}"
+    if last.get("alerts_failed", 0) != 0:
+        return False, "the last run's alert post failed"
+    try:
+        age = now - parse_stamp(last["finished"])
+    except (KeyError, ValueError, TypeError):
+        return False, "the last-run summary has no valid finish time"
+    if age > max_age_s:
+        return False, f"the last success is {int(age)} s old, over {max_age_s} s"
+    rec = last.get("record")
+    try:
+        with open(rec, "rb") as f:
+            ok = hashlib.sha256(f.read()).hexdigest() == last.get("record_sha256")
+    except (OSError, TypeError):
+        return False, "the record is missing"
+    return (True, "") if ok else (False, "the record does not match its recorded hash")
+
+
+def cmd_status(args) -> int:
+    jobs_doc = _read_json(os.path.join(args.config_dir, "jobs.json"))
+    jobs = jobs_doc.get("jobs", {}) if isinstance(jobs_doc, dict) else {}
+    lanes = args.lane or list(LANES)
+    now = time.time()
+    rows, healthy = [], True
+    for name in sorted(jobs):
+        for lane in lanes:
+            last = read_last(os.path.join(args.data_root, lane, "state", f"{name}.last.json"))
+            ok, why = judge_last(last, int(jobs[name].get("max_age_s", 0)), now, args.allow_no_run)
+            healthy &= ok
+            rows.append(
+                {
+                    "job": name,
+                    "lane": lane,
+                    "ok": ok,
+                    "why": why,
+                    "max_age_s": jobs[name].get("max_age_s"),
+                    "last": last,
+                }
+            )
+    print(json.dumps({"ok": healthy, "jobs": rows}, indent=2, sort_keys=True))
+    return 0 if healthy or not args.check else 1
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="hnx-cti-research")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp, data=False):
+        sp.add_argument(
+            "--config-dir", default=os.environ.get("HNX_CTI_RESEARCH_CONFIG", ""), required=False
+        )
+        if data:
+            sp.add_argument("--data-root", default=os.environ.get("HNX_CTI_RESEARCH_DATA", ""))
+
+    r = sub.add_parser("run")
+    common(r, True)
+    r.add_argument("--job")
+    r.add_argument("--lane")
+    r.add_argument("--instance", help="<job>-<lane>, the unit instance")
+    r.add_argument("--dispatch-reader", default="")
+    r.add_argument("--dispatch-dir", default="")
+    r.add_argument("--dispatch-owner", default="")
+    v = sub.add_parser("validate")
+    common(v)
+    s = sub.add_parser("status")
+    common(s, True)
+    s.add_argument("--lane", action="append", choices=LANES)
+    s.add_argument("--check", action="store_true", help="exit 1 when any job is not healthy")
+    s.add_argument(
+        "--allow-no-run", action="store_true", help="a job with no run yet is not unhealthy"
+    )
+    args = p.parse_args(argv)
+    try:
+        if not args.config_dir:
+            raise Refused("--config-dir is required")
+        if args.cmd == "run":
+            if not (args.instance or (args.job and args.lane)):
+                raise Refused("run needs --job and --lane, or --instance")
+            if not args.data_root:
+                raise Refused("--data-root is required")
+            if args.dispatch_reader and not (args.dispatch_dir and args.dispatch_owner):
+                raise Refused("--dispatch-reader needs --dispatch-dir and --dispatch-owner")
+            return cmd_run(args)
+        if args.cmd == "validate":
+            return cmd_validate(args)
+        if not args.data_root:
+            raise Refused("--data-root is required")
+        return cmd_status(args)
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    except Stopped:
+        return 143
+
+
+if __name__ == "__main__":
+    sys.exit(main())

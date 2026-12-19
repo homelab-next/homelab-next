@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# An example source list for country briefs, one section per DIMEFIL instrument: well-known public
+# sources, kept short on purpose. Each entry names the instruments it serves from. A site replaces
+# or extends it with cti_research_source_lists and cti_research_source_list_entries
+# (modules/cti-research/README.md).
+id: dimefil
+title: DIMEFIL sources (example list)
+scheme: dimefil
+entries:
+  - {name: United Nations news, url: "https://news.un.org", kind: international-organisation, instruments: [diplomatic]}
+  - {name: Council on Foreign Relations, domain: cfr.org, kind: think-tank, instruments: [diplomatic, military]}
+  - {name: Freedom House reports, url: "https://freedomhouse.org/reports", kind: ngo-report, instruments: [information]}
+  - {name: Stockholm International Peace Research Institute, url: "https://www.sipri.org", kind: research-institute, instruments: [military]}
+  - {name: World Bank country data, url: "https://data.worldbank.org", kind: international-organisation, instruments: [economic]}
+  - {name: International Monetary Fund country pages, url: "https://www.imf.org/en/Countries", kind: international-organisation, instruments: [economic, financial]}
+  - {name: Financial Action Task Force, url: "https://www.fatf-gafi.org", kind: international-organisation, instruments: [financial, law-enforcement]}
+  - {name: Europol news, url: "https://www.europol.europa.eu/newsroom", kind: law-enforcement, instruments: [law-enforcement]}
+  - {name: Office of the Director of National Intelligence threat assessment, url: "https://www.dni.gov/index.php/newsroom/reports-publications", kind: government-assessment, instruments: [intelligence]}
