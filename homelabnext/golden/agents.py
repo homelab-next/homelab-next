@@ -84,10 +84,10 @@ def _rel(base: Path, raw: Any, where: str) -> Path:
 
 
 def load_manifest(path: str | Path) -> Manifest:
-    import yaml
+    from homelabnext import _yaml
 
     p = Path(path).resolve()
-    doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+    doc = _yaml.safe_load(p.read_text(encoding="utf-8"))
     if not isinstance(doc, dict) or doc.get("format") != MANIFEST_FORMAT:
         raise AgentGoldenError(f"{p.name}: not a {MANIFEST_FORMAT} manifest")
     role = doc.get("role")
@@ -120,9 +120,9 @@ def load_manifest(path: str | Path) -> Manifest:
 
 def system_prompt(profile: Path) -> str:
     """The agent's charter and prompt: the profile's ``default_task_description``."""
-    import yaml
+    from homelabnext import _yaml
 
-    doc = yaml.safe_load(profile.read_text(encoding="utf-8"))
+    doc = _yaml.safe_load(profile.read_text(encoding="utf-8"))
     text = doc.get("default_task_description") if isinstance(doc, dict) else None
     if not isinstance(text, str) or not text.strip():
         raise AgentGoldenError(f"{profile.name}: no default_task_description")

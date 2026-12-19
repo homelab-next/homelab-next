@@ -386,7 +386,8 @@ def _agents(args: argparse.Namespace) -> int:
         how = EvaluationResolver if args.direct else GatewayResolver
         resolver = how(load_registry(args.registry), table)
         completer, model_id = client_completer(resolver, manifest.role, **_client(args))
-        date = args.date or datetime.now(UTC).strftime("%Y-%m-%d")
+        today = datetime.now(UTC)  # hermetic: allow CLI edge: real date unless --date
+        date = args.date or today.strftime("%Y-%m-%d")
         doc = ag.run_agents(
             manifest, table, completer, model_id=model_id, mode="live", date=date, only=args.agent
         )

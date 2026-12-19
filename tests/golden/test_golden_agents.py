@@ -88,7 +88,7 @@ def test_changed_charter_or_suite_makes_results_stale(world, edit, what):
 def test_changed_model_pin_makes_results_stale(world):
     manifest, table, results, _ = world
     run_and_store(manifest, table, results)
-    other = RoleTable.from_dict(role_doc(large_model="example-27b-v2"))
+    other = RoleTable.from_dict(role_doc(large_model="example-large-v2"))
     assert any("pins" in p for p in ag.check_results(manifest, other, results))
 
 
