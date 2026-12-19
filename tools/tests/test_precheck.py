@@ -253,3 +253,11 @@ def test_the_shards_leave_static_to_precheck_and_perf_to_the_nightly():
     ]
     assert floor == "3.11"
     assert "tests/context/test_levels.py" in _marked("perf")
+
+
+@pytest.mark.static
+def test_the_precheck_ratchets_scan_the_history_for_leaks():
+    make = (ROOT / "Makefile").read_text()
+    ratchets = make.split("\nratchets:\n", 1)[1].split("\n\n", 1)[0]
+    assert "tools/leak_scan.py --history $(BASE)..HEAD" in ratchets
+    assert "ratchets" in make.split("precheck-run:", 1)[1].split("\n\n", 1)[0]

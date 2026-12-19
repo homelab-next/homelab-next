@@ -98,7 +98,11 @@ ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming ea
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
 so. `tools/install-prepush-hook.sh` installs it as the git pre-push hook of the clone or worktree
-it runs in (`git push --no-verify` skips it).
+it runs in (`git push --no-verify` skips it). The precheck also reads every line your commits added
+(`leak_scan.py --history BASE..HEAD`, in the ratchets), so a private address committed and deleted
+again fails the push, as it fails CI; and a new file git does not track yet fails the static run by
+name (`tools/tests/test_no_untracked_files.py`), because the git-based gates cannot see it: `git add`
+it first (`HNX_ALLOW_UNTRACKED=1` waives the rule for one run).
 
 A **`static` test** is a pytest rule that only reads the repository and runs no product: a grep
 or parse of the tree (no template reads a naive UTC `now()`, every role timer writes a last-run
