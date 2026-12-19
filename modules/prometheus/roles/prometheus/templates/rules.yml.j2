@@ -995,6 +995,21 @@ groups:
       # <table>/_rejected/ in the staging bucket silently (1,623 process_activity null-name, 775 raw_archive
       # unknown-column rows: data that never reached the lake). last-run rows_rejected alone is per-run, so a
       # standing _rejected/ backlog is its own alert (same policy, slower trigger).
+      # a writer that commits more slowly than rows arrive builds a backlog long before the age rule above can see
+      # it (LL-661: ~39 rows/s against a storm's 1,400 alerts/s, found 17 hours late). The staged figure is an
+      # estimate (arrivals times the mean rows of the objects read), so the rule allows a tenth of slack; rejected
+      # rows left the queue too, so they count with the committed ones. Not storm suppression: it only says so.
+      - alert: LakeWriterCommitSlowerThanStaging
+        expr: >-
+          (rate(hnx_lake_writer_rows_committed_total[30m]) + rate(hnx_lake_writer_rows_rejected_total[30m]))
+            < 0.9 * rate(hnx_lake_writer_rows_staged_total[30m])
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: rows are being committed more slowly than they arrive ({{ $value | printf \"%.1f\" }} rows/s committed) for 30 minutes: a backlog is forming (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
+{% endraw %}
       - alert: LakeWriterRowsSilentlyRejected
         expr: hnx_lake_writer_rows_rejected > 0
         for: 30m
