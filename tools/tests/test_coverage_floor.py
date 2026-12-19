@@ -238,8 +238,11 @@ def test_the_coverage_run_selects_the_tests_every_blocking_job_selects(tmp_path,
     assert cmd[cmd.index("-m", 3) + 1] == "not live and not experimental"
 
 
-def test_an_experimental_component_s_code_is_not_counted_in_its_unit(tmp_path, capsys):
-    (code,) = [p for p in coverage_floor.EXPERIMENTAL_CODE if p.endswith("_bridge.py")]
+def test_an_experimental_component_s_code_is_not_counted_in_its_unit(tmp_path, capsys, monkeypatch):
+    # No component in tools/experimental.yml lists code today (StackStorm left it 2026-12-19), so a
+    # stand-in entry inside a real unit proves the exclusion still works.
+    code = "homelabnext/workflows/stand_in_bridge.py"
+    monkeypatch.setattr(coverage_floor, "EXPERIMENTAL_CODE", frozenset({code}))
     report = _write(tmp_path, _report(**{code: _file(1000, 0)}))
     assert coverage_floor.main(["--json", str(report)]) == 0, capsys.readouterr().err
     report = _write(tmp_path, _report(**{"homelabnext/workflows/other.py": _file(1000, 0)}))
@@ -247,6 +250,5 @@ def test_an_experimental_component_s_code_is_not_counted_in_its_unit(tmp_path, c
 
 
 def test_the_experimental_code_is_inside_a_unit():
-    assert len(coverage_floor.EXPERIMENTAL_CODE) == 3
     for path in coverage_floor.EXPERIMENTAL_CODE:
         assert any(path.startswith(u.rstrip("/") + "/") for u in coverage_floor.UNITS), path
