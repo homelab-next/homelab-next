@@ -278,7 +278,7 @@ alias. Panels:
 - **sources**: the source table: state, kind, module, interval and staleness, last good read,
   error, what it reports.
 
-An optional top-level `hud:` block (views 1.12) maps the lab's sources onto the signed-in home
+An optional top-level `hud:` block (views 1.12, `pins` in 1.13) maps the lab's sources onto the signed-in home
 page ([the HUD](#the-hud-the-signed-in-home-page)); it is read by the HUD only and never enters
 the status document.
 
@@ -668,9 +668,10 @@ source the hub cannot read is one item that stands for its readings. Its worded 
 `/hud/list` (a withheld route: `403` without the front door, access-logged), and every link on the
 page goes to a page that exists.
 
-The `hud:` block (views schema 1.12) names, per lab: `sections` (the eight ids; `select`, `opens`
+The `hud:` block (views schema 1.13) names, per lab: `sections` (the eight ids; `select`, `opens`
 or `page`, `noun`, `missing`), `cards`, `units` (source id to `seconds`, `count`, `percent`,
-`celsius`, `watts` or `bytes`, for values whose unit the hub cannot know) and `lines` (at most 8
+`celsius`, `watts` or `bytes`, for values whose unit the hub cannot know), `pins` (at most 12 default
+pinned readings, each a source id and one of its items) and `lines` (at most 8
 lines of at most 10 stations: `title`, `select` with optional `item_prefix`, `opens` or `page`).
 `hnx status views check` refuses an unknown source, module, view or page. A link follows this
 order: the named `page` if served, else the named view's list, else the list filtered to the
@@ -683,11 +684,30 @@ limit, which is the one the source's registry mapping already holds (`warn_after
 A section, card or station no source feeds says `no source yet` and reads UNKNOWN, never a number.
 The page reloads every 60 s with a meta refresh and has no script, form or `style=` attribute.
 
+**Pinned readings and trend lines.** The Pinned column shows one block per entry of `hud.pins`: the
+reading's name, its value with unit, state word, what the value means against its limit, a trend
+line, its limit and its normal range. A pin whose source cannot be read, or whose reading is gone,
+reads `? UNKNOWN` with "No reading since 14:02Z" (or "Never read."), never its last value. Trend
+lines and normal ranges need a **value history**: with `hnx status collect --hud-history FILE` the
+collector keeps one sample per reading with a finite value, at most one per five minutes, in one
+SQLite file (rollback journal, so two processes share it), and drops samples older than 7 days (data
+retention, not a reading changing state on a date); `hnx status serve --hud-history FILE` reads it,
+opens it per page and never writes (a GET leaves the file byte for byte as it was). A store error
+at collect time is a warning, never a failed run. The trend line is an inline SVG (attributes and
+fixed classes only; the CSP is unchanged) with its words beside it: "steady", "rising" or "falling
+over the last 6h 0m: from 30m to 31m, highest 40m" (steady when the first and last quarter differ by
+under 10 % of the limit, or of the range where there is no limit). The normal range is "usually 20m to
+40m (last 7 days)", the 5th to 95th percentile, shown only once the samples span 24 h and number 100;
+before that it says "not enough history yet (needs 24 h)", and without a history file "no history
+yet". The same trend and range show on each reading of the HUD's lists and on the status cards of
+Needs you now and Incoming. In the `status_hub` role, `status_hub_hud_history` (a path under the
+state directory; empty: off) is given to both the collector and the hub.
+
 Access log: the signed-in HUD view at `/` is written at most once per person per hour (per
 process: `AccessLog.append_throttled`; a restart may log one extra line), because the page reloads
 itself. Refusals, the HUD's list pages, and every Approvals decision are logged every time.
 
-Not yet: pinned readings and trend lines, normal ranges, the log, buttons and forms, proposal
+Not yet: personal pins and a pin button, a predicted time to the limit, the log, buttons and forms, proposal
 cards, running jobs drawn on a line, and any reading no registered source feeds.
 
 ### Register pages: Kanban, Lessons, Runbooks, Invariants

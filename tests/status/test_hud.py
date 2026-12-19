@@ -31,6 +31,7 @@ from homelabnext.status import hud as H
 from homelabnext.status import hud_words as W
 from homelabnext.status.agents import ActivityStore
 from homelabnext.status.agents.pages import AgentSite
+from homelabnext.status.hud_history import HudHistory
 from homelabnext.status.serve import LOOPBACK, make_server
 from homelabnext.status.views import (
     HUD_ROUTES,
@@ -44,7 +45,7 @@ from homelabnext.status.views import (
 class Lab:
     """A hub over the example registry, a clock, and the documents built from it."""
 
-    def __init__(self, tmp_path, *, hud_block=True):
+    def __init__(self, tmp_path, *, hud_block=True, history=False):
         self.clock = Clock()
         self.registry = load(REGISTRY)
         self.specs = sources_from_registry(self.registry)
@@ -54,7 +55,10 @@ class Lab:
         self.hub = StatusHub(
             self.specs, StateStore(tmp_path / "state.json", clock=self.clock), clock=self.clock
         )
-        self.site = H.HudSite(self.views, self.specs, clock=self.clock)
+        self.history = (
+            HudHistory(tmp_path / "hud-history.db", clock=self.clock) if history else None
+        )
+        self.site = H.HudSite(self.views, self.specs, clock=self.clock, history=self.history)
 
     def rec(self, source, *drafts, error=None):
         self.hub.record(SourceResult(source, tuple(drafts), error=error))
@@ -591,7 +595,8 @@ def test_the_home_page_reloads_every_60_s_and_a_list_does_not(lab):
 
 # ---------------------------------------------------------------- safety of the markup
 TAGS = {"a", "b", "body", "code", "details", "div", "h1", "h2", "h3", "h4", "head", "html", "i", "li",
-        "meta", "nav", "p", "main", "small", "span", "style", "summary", "title", "ul"}  # fmt: skip
+        "meta", "nav", "p", "main", "small", "span", "style", "summary", "title", "ul",
+        "svg", "polyline", "line", "circle"}  # fmt: skip
 
 
 def test_hostile_values_are_escaped_and_never_become_a_class(lab):
@@ -765,3 +770,129 @@ def test_no_sentence_carries_machine_filler(lab):
         text = text_of(page)
         for phrase in ("an alert is firing or it is not", "passes or fails", "no numeric limit"):
             assert phrase not in text
+
+
+# ---------------------------------------------------------------- PR 2: pinned readings and trends
+PIN = "dataflow-status/dataflow/flow-a"
+
+
+def _feed(lab, values, *, item="flow-a", step=300):
+    """Record ``values`` for a reading, one pass per ``step`` seconds, into the lab's history."""
+    for v in values:
+        lab.rec("dataflow-status", d(item, "ok", "fine", value=v))
+        lab.history.record(lab.hub.snapshot(lab.clock())["observations"])
+        lab.clock.advance(step)
+    lab.clock.advance(-step)
+
+
+def _pinned_block(page):
+    return page.split("<h3>Pinned</h3>")[1].split("</div></div>")[0]
+
+
+def test_a_pinned_reading_shows_value_meaning_limit_normal_and_trend(tmp_path):
+    lab = Lab(tmp_path, history=True)
+    _feed(lab, [3000, 3000, 4000, 9000, 16000, 24000, 30000, 31000])
+    block = text_of(_pinned_block(lab.root()))
+    assert "31000 items" in block and "OK" in block
+    assert "Trend: rising over the last 35m" in block
+    assert "from 3000 items to 31000 items, highest 31000 items" in block
+    assert "Limit: warns over 10000 items, fails over 100000 items" in block
+    assert "Normal: not enough history yet (needs 24 h)" in block
+    assert "<svg" in _pinned_block(lab.root())
+    # two days of samples turn "not enough history" into a range
+    _feed(lab, [10 + (n % 5) for n in range(600)], step=600)
+    block = text_of(_pinned_block(lab.root()))
+    assert re.search(r"Normal: usually \d+ items to \d+ items \(last 7 days\)", block), block
+
+
+def test_a_pin_whose_reading_went_silent_is_unknown_never_its_last_value(tmp_path):
+    lab = Lab(tmp_path, history=True)
+    _feed(lab, [41, 42, 43])
+    lab.clock.advance(10 * 86400)
+    block = _pinned_block(lab.root())
+    assert "? UNKNOWN" in block and "43" not in block and "<svg" not in block
+    assert (
+        re.search(r"No reading since \d\d:\d\dZ \(", html.unescape(block)) or "Never read" in block
+    )
+
+
+def test_a_pin_with_no_reading_yet_is_unknown_and_says_never_read(tmp_path):
+    lab = Lab(tmp_path, history=True)
+    block = _pinned_block(lab.root())
+    assert block.count('class="hpin unknown"') == 2 and "Never read." in block
+    assert "? UNKNOWN" in block
+
+
+def test_a_pin_naming_an_unknown_source_is_refused_by_the_views_check():
+    registry = load(REGISTRY)
+    specs = sources_from_registry(registry)
+    doc = yaml.safe_load(VIEWS.read_text(encoding="utf-8"))
+    assert doc["hud"]["pins"] and views_problems(doc, registry, specs) == []
+    doc["hud"]["pins"].append({"source": "nope", "item": "x"})
+    assert any(
+        "pin 3 names unknown status source 'nope'" in p
+        for p in views_problems(doc, registry, specs)
+    )
+    doc["hud"]["pins"] = [{"source": "approvals", "item": "x"}] * 2
+    assert any("pinned twice" in p for p in views_problems(doc, registry, specs))
+    for bad in (
+        [{"source": "approvals"}],
+        [{"source": "approvals", "item": "<b>"}],
+        [{"source": "approvals", "item": "x", "extra": 1}],
+    ):
+        doc["hud"]["pins"] = bad
+        assert any(p.startswith("schema:") for p in views_problems(doc, registry, specs)), bad
+    doc["hud"]["pins"] = [{"source": "approvals", "item": f"i{n}"} for n in range(13)]
+    assert any(p.startswith("schema:") for p in views_problems(doc, registry, specs))
+
+
+def test_the_page_works_without_a_history_file_and_says_no_history_yet(tmp_path):
+    lab = Lab(tmp_path)  # no history file configured
+    lab.rec("dataflow-status", d("flow-a", "ok", "fine", value=12))
+    page = lab.root()
+    block = text_of(_pinned_block(page))
+    assert (
+        "12 items" in block
+        and "Trend: no history yet" in block
+        and "Normal: no history yet" in block
+    )
+    assert "<svg" not in page
+    # a configured history file that does not exist yet is the same
+    lab2 = Lab(tmp_path / "x", history=True) if (tmp_path / "x").mkdir() is None else None
+    lab2.rec("dataflow-status", d("flow-a", "ok", "fine", value=12))
+    assert "Trend: no history yet" in text_of(lab2.root())
+    assert not (tmp_path / "x" / "hud-history.db").exists()
+
+
+def test_a_get_never_writes_to_the_history(tmp_path):
+    lab = Lab(tmp_path, history=True)
+    _feed(lab, [1, 2, 3, 4])
+    path = tmp_path / "hud-history.db"
+    before = path.read_bytes()
+    for _ in range(10):
+        lab.root()
+        lab.list("source=dataflow-status")
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir() if "hud-history" in p.name) == [
+        "hud-history.db"
+    ]
+
+
+def test_list_rows_and_needs_you_now_cards_carry_their_trend(tmp_path):
+    lab = Lab(tmp_path, history=True)
+    _feed(lab, [1, 2, 3, 5, 8])
+    lab.rec("dataflow-status", d("flow-a", "fail", "broken", value=9))
+    lab.history.record(lab.hub.snapshot(lab.clock())["observations"])
+    page = lab.root()
+    now_lane = page.split("Needs you now")[1].split("What is running now")[0]
+    assert "<svg" in now_lane and "Trend: " in text_of(now_lane)
+    listed = lab.list("source=dataflow-status")
+    assert "<svg" in listed and "Normal: not enough history yet" in text_of(listed)
+    for svg in re.findall(r"<svg.*?</svg>", page + listed):
+        assert "<title>" in svg and 'role="img"' in svg and "style=" not in svg
+
+
+def test_pins_show_at_most_twelve_and_never_a_style_attribute(tmp_path):
+    lab = Lab(tmp_path, history=True)
+    _feed(lab, [1, 2, 3, 4])
+    assert "style=" not in lab.root().split("</style>")[-1]

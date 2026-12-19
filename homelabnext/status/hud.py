@@ -22,7 +22,7 @@ source feeds says ``no source yet`` and reads UNKNOWN, never a number and never 
 goes to a page that exists (a hub page, a menu view's worded list, or the list filtered to the
 station's own sources); a class name never comes from data.
 
-**What it leaves out (this release).**  Pinned readings and trend lines, normal ranges, the log,
+**What it leaves out (this release).**  Personal pins and a pin button, the log,
 every button, form and script (the page is read-only; its reload is a meta refresh), proposal cards,
 the trains of running jobs (running work is a text list), and "why it matters" lines.
 """
@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import hud_words as W
+from .hud_history import HudHistory
 from .hud_words import NO_SOURCE, Limit, Reading, esc, state_html
 from .model import SEVERITY, SourceSpec, parse_iso
 from .render import shell_html
@@ -51,6 +52,7 @@ GROUP_AT = 5
 REFRESH_S = 60
 MAX_LINES = 8
 MAX_STATIONS = 10
+MAX_PINS = 12
 #: the most reading rows one list page draws (the rest are counted, never silently dropped)
 LIST_CAP = 300
 HTML = "text/html; charset=utf-8"
@@ -138,10 +140,14 @@ class Ctx:
     now: float
     readings: dict[str, Reading] = field(default_factory=dict)
     sources_href: str = ""  # the menu's sources list, where a folded source card points
+    history: HudHistory | None = None  # the value history, when the lab keeps one
+    limits: dict[str, Limit] = field(default_factory=dict)
+    _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
+    _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         by_src = {s["id"]: s for s in self.sources}
-        limits: dict[str, Limit] = {}
+        limits = self.limits
         for row in self.obs:
             sid = row.get("source", "")
             if sid not in limits:
@@ -151,6 +157,41 @@ class Ctx:
 
     def of(self, row: Mapping[str, Any]) -> Reading:
         return self.readings[f"{row.get('source')}/{row.get('module')}/{row.get('item')}"]
+
+    def load_history(self, keys: Sequence[str]) -> None:
+        """Read the series and normal ranges of ``keys`` (once per page, one open of the file)."""
+        if self.history is None:
+            return
+        want = [k for k in set(keys) if k not in self._series]
+        self._series.update({k: [] for k in want})
+        self._series.update(self.history.series_many(want))
+        self._normals.update(self.history.normals(want))
+
+    def trend(self, r: Reading, *, always: bool = False) -> str:
+        """The trend line of a readable reading with its words.  Empty for a silent reading, one
+        with no known unit, or fewer than two samples; with ``always``, the last says
+        ``no history yet`` instead."""
+        if r.state in ("stale", "unknown"):
+            return ""
+        limit = self.limits.get(r.source, Limit(None))
+        pts = self._series.get(r.key) or []
+        words = W.trend_text(pts, limit)
+        if not words:
+            if always and limit.unit is not None:
+                return f'<div class="trend"><span>Trend: {W.NO_HISTORY}.</span></div>'
+            return ""
+        pic = W.spark(pts, W.bound_of(limit), r.state, f"{r.name}: {words}")
+        return f'<div class="trend">{pic}<span>Trend: {esc(words)}.</span></div>'
+
+    def normal(self, r: Reading) -> str:
+        """``Normal: usually ...``, or the words for no history; empty when no unit is known."""
+        if r.state in ("stale", "unknown"):
+            return ""
+        unit = self.limits.get(r.source, Limit(None)).unit
+        if self.history is None:
+            return f"Normal: {W.NO_HISTORY}" if unit else ""
+        words = W.normal_text(self._normals.get(r.key), unit)
+        return f"Normal: {words}" if words else ""
 
 
 def pick(
@@ -386,7 +427,15 @@ def _params(query: str) -> dict[str, str]:
 class HudSite:
     """The HUD home page and its lists, drawn from the built status document."""
 
-    def __init__(self, views: Mapping[str, Any], specs: Sequence[SourceSpec], *, clock: Any):
+    def __init__(
+        self,
+        views: Mapping[str, Any],
+        specs: Sequence[SourceSpec],
+        *,
+        clock: Any,
+        history: HudHistory | None = None,
+    ):
+        self.history = history
         self.views = views
         self.cfg: Mapping[str, Any] = views.get("hud") or {}
         self.specs = {s.id: s for s in specs}
@@ -506,6 +555,7 @@ class HudSite:
             self.cfg.get("units") or {},
             self.clock(),
             sources_href=listing,
+            history=self.history,
         )
 
     # -- the home page ----------------------------------------------------
@@ -560,6 +610,11 @@ class HudSite:
         cards = self.cards(ctx, doc, menu)
         lines = self.lines(ctx, menu)
         its = items(ctx)
+        pins = self._pins(ctx)
+        ctx.load_history(
+            [p[0] for p in pins if p[0]]
+            + [i.key for i in its if i.kind == "status"][: NOW_CAP + INCOMING_CAP]
+        )
         now_items = [i for i in its if i.lane == "now"]
         inc_items = [i for i in its if i.lane == "incoming"]
         rail = "".join(self._chip(g) for g in sections)
@@ -568,19 +623,71 @@ class HudSite:
         )
         centre = (
             f"<h3>Needs you now ({len(now_items)})</h3>"
-            + self._lane(now_items, NOW_CAP, "now", "Nothing needs you right now.")
+            + self._lane(ctx, now_items, NOW_CAP, "now", "Nothing needs you right now.")
             + "<h3>What is running now</h3>"
             + self._running(ctx, lines)
         )
         right = f"<h3>Incoming ({len(inc_items)})</h3>" + self._lane(
-            inc_items, INCOMING_CAP, "incoming", "Nothing new."
+            ctx, inc_items, INCOMING_CAP, "incoming", "Nothing new."
         )
-        left = f'<h3>Control plane</h3>{control}<h3>Pinned</h3><p class="calm">Nothing is pinned yet.</p>'
+        left = f"<h3>Control plane</h3>{control}<h3>Pinned</h3>{self._pinned(ctx, pins)}"
         main = (
             f'<div class="hrail">{rail}</div>'
             f'<div class="hcols"><div>{left}</div><div>{centre}</div><div>{right}</div></div>'
         )
         return main, self._nav(doc, menu, {g.id for g in cards}, home=False)
+
+    def _pins(self, ctx: Ctx) -> list[tuple[str, str, str]]:
+        """``(reading key, source, item)`` of each pin of the lab's default set, in its order; the
+        key is empty when the hub has no readable reading of it."""
+        silent = {s["id"] for s in ctx.sources if s["state"] in ("stale", "fail", "unknown")}
+        out = []
+        for pin in (self.cfg.get("pins") or [])[:MAX_PINS]:
+            sid, item = str(pin["source"]), str(pin["item"])
+            key = ""
+            if sid not in silent:
+                for row in ctx.obs:
+                    if row.get("source") == sid and row.get("item") == item:
+                        key = f"{sid}/{row.get('module')}/{item}"
+                        break
+            out.append((key, sid, item))
+        return out
+
+    def _pinned(self, ctx: Ctx, pins: Sequence[tuple[str, str, str]]) -> str:
+        if not pins:
+            return '<p class="calm">Nothing is pinned yet.</p>'
+        return "".join(self._pin(ctx, *p) for p in pins)
+
+    def _pin(self, ctx: Ctx, key: str, sid: str, item: str) -> str:
+        r = ctx.readings.get(key) if key else None
+        if r is None or r.state in ("stale", "unknown"):
+            spec = ctx.specs.get(sid)
+            name = (
+                W.name_of({"module": spec.module, "item": item}, spec)
+                if spec is not None
+                else f"{sid} / {item}"
+            )
+            src = next((s for s in ctx.sources if s["id"] == sid), {})
+            last = str(src.get("last_ok") or (r.since if r is not None else ""))
+            if last and W.clock_text(last) != "an unknown time":
+                words = f"No reading since {W.clock_text(last)} ({W.ago(ctx.now, last)} ago)."
+            else:
+                words = "Never read."
+            return (
+                f'<div class="hpin unknown"><div class="k">{state_html("unknown")}</div>'
+                f'<b class="t">{esc(name)}</b><p>{esc(words)}</p></div>'
+            )
+        limit = f"<div>Limit: {esc(r.limit_text)}</div>" if r.limit_text else ""
+        normal = ctx.normal(r)
+        normal = f"<div>{esc(normal)}</div>" if normal else ""
+        value = f'<div class="pv">{esc(r.value_text)}</div>' if r.value_text else ""
+        said = r.meaning if r.value_text else r.sentence
+        words = f"<p>{esc(said)}</p>" if said else ""
+        return (
+            f'<div class="hpin {W.clean_state(r.state)}"><div class="k">{state_html(r.state)}</div>'
+            f'<b class="t">{esc(r.name)}</b>{value}{words}'
+            f'{ctx.trend(r, always=True)}<div class="meta">{limit}{normal}</div></div>'
+        )
 
     def _chip(self, g: Group) -> str:
         watches = SECTION_WORDS[g.id][1]
@@ -597,23 +704,25 @@ class HudSite:
             f'<div class="h"><i>{esc(g.title)}</i>{state_html(g.state)}</div><p>{esc(g.sentence)}</p></a>'
         )
 
-    def _lane(self, rows: Sequence[Item], cap: int, lane: str, calm: str) -> str:
+    def _lane(self, ctx: Ctx, rows: Sequence[Item], cap: int, lane: str, calm: str) -> str:
         if not rows:
             return f'<p class="calm">{esc(calm)}</p>'
-        out = "".join(self._card(i, self.clock()) for i in rows[:cap])
+        out = "".join(self._card(i, ctx.now, ctx) for i in rows[:cap])
         if len(rows) > cap:
             out += f'<p class="hmore"><a href="{LIST}?lane={lane}">+{len(rows) - cap} more</a></p>'
         return out
 
-    def _card(self, i: Item, now: float) -> str:
+    def _card(self, i: Item, now: float, ctx: Ctx) -> str:
         when = W.since_text(now, i.since) if i.since else "never read"
         read = f" &middot; last read {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
         about = f"{esc(i.what)} &middot; " if i.what else ""
         more = f'<p><a href="{esc(i.href)}">see the sources list</a></p>' if i.href else ""
+        r = ctx.readings.get(i.key) if i.kind == "status" else None
+        trend = ctx.trend(r) if r is not None else ""
         return (
             f'<div class="hcard {W.clean_state(i.state)}"><div class="k">{_KIND_WORD.get(i.kind, "Reading")} '
             f'{state_html(i.state)}</div><b class="t">{esc(i.title)}</b><p>{esc(i.sentence)}</p>'
-            f'<div class="meta">{esc(when)}{read}</div>{more}'
+            f'<div class="meta">{esc(when)}{read}</div>{trend}{more}'
             f"<details><summary>about this reading</summary>{about}id <code>{esc(i.id)}</code></details></div>"
         )
 
@@ -716,7 +825,7 @@ class HudSite:
         head = f'<div class="hlist"><h2>{esc(title)}</h2>'
         if its is not None:
             body = (
-                "".join(self._card(i, ctx.now) for i in its[:LIST_CAP])
+                "".join(self._card(i, ctx.now, ctx) for i in its[:LIST_CAP])
                 or '<p class="calm">Nothing here.</p>'
             )
             more = (
@@ -750,12 +859,13 @@ class HudSite:
             (r for r in g.readings if r.state != "ok"), key=lambda r: (-SEVERITY[r.state], r.name)
         )
         good = sorted((r for r in g.readings if r.state == "ok"), key=lambda r: r.name)
+        ctx.load_history([r.key for r in (bad + good)[:LIST_CAP]])
         shown = 0
         for r in bad[:LIST_CAP]:
-            out.append(self._row(r, ctx.now))
+            out.append(self._row(r, ctx))
             shown += 1
         if good:
-            rows = "".join(self._row(r, ctx.now) for r in good[: max(0, LIST_CAP - shown)])
+            rows = "".join(self._row(r, ctx) for r in good[: max(0, LIST_CAP - shown)])
             out.append(
                 f"<details><summary>{len(good)} reading{'' if len(good) == 1 else 's'} OK</summary>{rows}</details>"
             )
@@ -771,13 +881,17 @@ class HudSite:
         out.append("</div>")
         return "".join(out)
 
-    def _row(self, r: Reading, now: float) -> str:
+    def _row(self, r: Reading, ctx: Ctx) -> str:
+        now = ctx.now
+        trend = ctx.trend(r, always=True)
+        normal = ctx.normal(r)
+        normal = f"<div>{esc(normal)}</div>" if normal else ""
         limit = f"<div>Limit: {esc(r.limit_text)}</div>" if r.limit_text else ""
         about = f"<div>About this reading: {esc(r.what)}</div>" if r.what else ""
         return (
             f'<details class="row"><summary><span class="rt">{esc(r.name)}</span> '
             f'{state_html(r.state)} <span class="rs">{esc(r.sentence)}</span></summary>'
-            f'<div class="body">{limit}<div>{esc(W.since_text(now, r.since))}</div>'
+            f'<div class="body">{limit}{normal}{trend}<div>{esc(W.since_text(now, r.since))}</div>'
             f"<div>Last read {esc(W.ago(now, r.observed_at))} ago</div>{about}"
             f"<div>Source <code>{esc(r.source)}</code></div></div></details>"
         )

@@ -200,3 +200,50 @@ def test_group_sentences_follow_the_table():
     kw["missing"] = ("open cases",)
     assert W.group_words([ok, ok], [], **kw)[0].endswith("; open cases: no source yet.")
     assert W.unmapped_words() == ("no source yet", "no source yet")
+
+
+# ---------------------------------------------------------------- trend, normal range, spark
+def _pts(values, step=300):
+    return [(1_000_000 + i * step, float(v)) for i, v in enumerate(values)]
+
+
+@pytest.mark.parametrize(
+    "values, word",
+    [
+        ([1800] * 12, "steady"),
+        ([1800, 1800, 1900, 1800, 1850, 1800, 1900, 1800], "steady"),
+        ([1800, 1800, 6000, 12000, 20000, 30000, 38000, 40000], "rising"),
+        ([40000, 38000, 30000, 20000, 12000, 6000, 1800, 1800], "falling"),
+    ],
+)
+def test_trend_words_say_steady_rising_or_falling(values, word):
+    limit = W.limit_of(_age_spec(warn_after_s=21600, fail_after_s=86400), {})
+    text = W.trend_text(_pts(values), limit)
+    assert text.startswith(f"{word} over the last ")
+    assert (
+        f"from {W.value_text(values[0], 'seconds')} to {W.value_text(values[-1], 'seconds')}, highest"
+        in text
+    )
+    assert W.trend_text(_pts(values[:1]), limit) == ""  # one point is no trend
+    assert W.trend_text(_pts(values), W.Limit(None)) == ""  # no unit, no figure
+
+
+def test_a_trend_with_no_limit_is_judged_against_its_own_range():
+    limit = W.Limit("count")
+    assert W.trend_text(_pts([5] * 8), limit).startswith("steady")
+    assert W.trend_text(_pts([1, 1, 2, 3, 5, 8, 9, 10]), limit).startswith("rising")
+
+
+def test_the_spark_is_attributes_only_and_has_a_text_alternative():
+    svg = W.spark(_pts([1, 3, 2, 5, 4]), 3.5, "warn", 'a "title" <b>')
+    assert svg.startswith(
+        '<svg class="sp warn" width="124" height="30" viewBox="0 0 124 30" role="img">'
+    )
+    assert "<title>a &quot;title&quot; &lt;b&gt;</title>" in svg
+    assert svg.count("<polyline") == 1 and svg.count("<circle") == 1 and svg.count("<line") == 1
+    assert "style=" not in svg and "<script" not in svg and "on" + "error" not in svg
+    # a limit out of range draws no line; a hostile state is forced through the table
+    assert "<line" not in W.spark(_pts([1, 3, 2]), 500.0, "ok")
+    assert W.spark(_pts([1, 3]), None, 'x" onload="y').startswith('<svg class="sp unknown"')
+    assert W.spark(_pts([1]), None, "ok") == ""
+    assert "nan" not in W.spark(_pts([4, 4, 4]), 4.0, "ok")  # a flat series still draws

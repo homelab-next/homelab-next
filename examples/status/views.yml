@@ -39,6 +39,10 @@ hud:
     topology: {}
   units:
     dataflow-status: count
+  # the default pinned readings (a source and one of its items), shown in order under Pinned
+  pins:
+    - {source: dataflow-status, item: flow-a}
+    - {source: orchestrator-queues, item: queued}
   lines:
     - id: governance
       title: Governance
