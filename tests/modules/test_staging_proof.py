@@ -53,3 +53,13 @@ def test_every_object_tree_dataset_is_a_documented_exception() -> None:
         for ds in doc.get("data", []):
             if ds["kind"] != "database" and ds["export"]["formats"] == ["object-tree"]:
                 assert f"| {mid} | {ds['id']} |" in page, f"{mid}:{ds['id']} not in data.md"
+
+
+def test_the_generator_itself_declares_staging_proof():
+    """The field comes from the generator, so regenerating the schema keeps it."""
+    from homelabnext.schemas.module_manifest import module_schema
+
+    dataset = module_schema()["$defs"]["dataset"]
+    proof = dataset["properties"]["staging_proof"]
+    assert proof["required"] == ["date", "evidence"]
+    assert "staging_proof" not in dataset.get("required", [])

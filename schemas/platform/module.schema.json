@@ -2259,6 +2259,7 @@
           "properties": {
             "date": {
               "type": "string",
+              "maxLength": 10,
               "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?!\\n)",
               "description": "When the export and the import were shown on staging."
             },
