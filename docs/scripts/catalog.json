@@ -14,7 +14,7 @@
       "owner": "maintainers",
       "path": "tools/migrate/agent_audit_backfill.py",
       "purpose": "Turn an archived agentmetry SQLite audit database into staged gzip NDJSON batches for the lake's agent_audit table (plan the archive, stage the batches in a local directory, upload them to the staging bucket), so the old audit events land in the same table the receiver fills.",
-      "status": "active",
+      "status": "deprecated",
       "trigger": [
         "manual"
       ]

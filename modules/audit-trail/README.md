@@ -73,6 +73,8 @@ the object store. `export` copies the spool's files under `export/<stamp>/`; `re
 
 ## Backfill
 
+**Deprecated (2026-12-19).** The backfill tool reads the audit database of one older lab only and that move is finished; it stays for a lab that still holds such an archive and may be removed in a later release.
+
 `tools/migrate/agent_audit_backfill.py` brings an archived agentmetry audit database (SQLite, `audit_events` with the
 canonical `event_json`) into the same table. `plan --db` counts the archive read-only (rows, oldest and newest event,
 rows per source app and per UTC day). `stage --db --out DIR` reads it in id order, streaming, and writes the receiver's
