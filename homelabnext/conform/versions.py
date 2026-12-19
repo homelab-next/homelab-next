@@ -19,9 +19,11 @@ from typing import Any
 from .core import Suite
 
 __all__ = [
+    "member_tags",
     "minors",
     "missing_members",
     "parse",
+    "patch_of",
     "protocol_members_at",
     "suite_ceiling",
     "validate",
@@ -39,6 +41,13 @@ def parse(version: str, *, contract: bool = False) -> tuple[int, int]:
         want = "MAJOR.MINOR" if contract else "MAJOR.MINOR[.PATCH]"
         raise ValueError(f"version {version!r} is not {want}")
     return int(m.group(1)), int(m.group(2))
+
+
+def patch_of(version: str) -> int:
+    """The PATCH part of ``"M.N"`` (0) or ``"M.N.P"``; anything else is a ``ValueError``."""
+    parse(version)
+    parts = version.split(".")
+    return int(parts[2]) if len(parts) == 3 else 0
 
 
 def suite_ceiling(suite: Suite) -> str:
@@ -66,6 +75,11 @@ def _maps(module: ModuleType) -> tuple[dict[str, str], dict[str, str]]:
             if not isinstance(name, str) or "." not in name:
                 raise ValueError(f"{module.__name__}: {name!r} is not a Class.member name")
     return since, until
+
+
+def member_tags(module: ModuleType) -> tuple[dict[str, str], dict[str, str]]:
+    """The ``SINCE`` and ``UNTIL`` maps of a protocol module (qualified name to version)."""
+    return _maps(module)
 
 
 def minors(suite: Suite) -> list[str]:

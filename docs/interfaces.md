@@ -523,6 +523,7 @@ change until its ADR is accepted):
 | `codemode/journal_step` | 1.0 | `schemas/codemode/journal_step.schema.json` | draft |
 | `codemode/token` | 1.0 | `schemas/codemode/token.schema.json` | draft |
 | `conform/capabilities` | 1.0 | `schemas/conform/capabilities.schema.json` | stable |
+| `conform/contract_versions` | 1.0 | `schemas/conform/contract_versions.schema.json` | draft |
 | `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.2 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.job.failed` | 1.4 | `schemas/events/agent.job.failed.schema.json` | stable |

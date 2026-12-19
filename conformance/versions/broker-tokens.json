@@ -1,0 +1,455 @@
+{
+  "capability": "broker-tokens",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "actor-comes-from-the-token",
+            "severity": "must",
+            "summary": "a token-authenticated call runs as the token's actor, whatever other token was issued since",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "answers-carry-the-request",
+            "severity": "must",
+            "summary": "a token call's answer, and a refusal raised once its request was built, name the request (request_id, request_digest)",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "call-cap-enforced-by-the-broker",
+            "severity": "must",
+            "summary": "the broker counts a token's calls, a refused one included, and refuses past max_calls however the program presents the token",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "call-cap-is-per-execution",
+            "severity": "must",
+            "summary": "a resume's token carries what is left of the execution's cap, never a fresh max_calls",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "expired-token-refused",
+            "severity": "must",
+            "summary": "a token past expires_at is refused token-expired",
+            "requires": [
+              "clock-control",
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "paused-token-refused",
+            "severity": "must",
+            "summary": "an accepted submit through a token pauses it: every later call or submit on it is refused token-paused",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "resume-needs-a-paused-execution-and-same-code",
+            "severity": "must",
+            "summary": "only a paused execution resumes, with the same program, and gets a new token; a running or finished one does not, and a fresh run of an existing execution id is refused",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "runner-bound-to-its-runs",
+            "severity": "must",
+            "summary": "only the runner a codemode.execute belongs to may be issued its token, spend it or read it; to another runner it is no run and no token",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "secret-never-stored-or-echoed",
+            "severity": "must",
+            "summary": "a token's secret is in no claim, no audit record and no error, refused or not; an unknown and a wrong secret get one answer",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "spent-token-refused",
+            "severity": "must",
+            "summary": "a spent token, or one whose codemode.execute has returned, is refused token-spent, with an audit record naming the token and the execution",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "token-narrows-never-widens",
+            "severity": "must",
+            "summary": "a token lists only actions the actor's own grants admit, never codemode.*, within the cap and the run's budget; its claims are the codemode.execute request's",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "token-run-names-a-denied-request",
+            "severity": "must",
+            "summary": "token_run of a paused request its approver denied is refused request-denied, naming the request (request_id, request_digest): a decided request, not a token refusal",
+            "requires": [
+              "approval-control",
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "token-run-runs-only-the-paused-request",
+            "severity": "must",
+            "summary": "a resumed program runs the request its execution paused on, and no other request of the actor's; the run counts and answers with the request",
+            "requires": [
+              "codemode-tokens"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "Broker.allow",
+            "kind": "method",
+            "signature": "def allow(caller: str, commands: Sequence[str]) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.audit",
+            "kind": "method",
+            "signature": "def audit() -> Sequence[AuditRecord]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.call",
+            "kind": "method",
+            "signature": "def call(caller: str, command: str, args: Mapping[str, Any]) -> Any",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.cancel",
+            "kind": "method",
+            "signature": "def cancel(caller: str, request_id: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.register",
+            "kind": "method",
+            "signature": "def register(command: str, handler: Callable[..., Any], args: Mapping[str, ArgSpec]) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.run",
+            "kind": "method",
+            "signature": "def run(caller: str, request_id: str) -> Any",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.status",
+            "kind": "method",
+            "signature": "def status(caller: str, request_id: str) -> RequestStatus",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.submit",
+            "kind": "method",
+            "signature": "def submit(caller: str, command: str, args: Mapping[str, Any]) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.issue_token",
+            "kind": "method",
+            "signature": "def issue_token(\n    runner: str,\n    request_id: str,\n    *,\n    sandbox_id: str,\n    actions: Sequence[str],\n    max_calls: int | None = None,\n    ttl_s: int | None = None,\n) -> IssuedToken",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.register_runner",
+            "kind": "method",
+            "signature": "def register_runner(runner: str, handler: Callable[[Mapping[str, Any]], Any]) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.spend_token",
+            "kind": "method",
+            "signature": "def spend_token(runner: str, token_id: str, outcome: str = 'finished') -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.token_call",
+            "kind": "method",
+            "signature": "def token_call(\n    token: str,\n    command: str,\n    args: Mapping[str, Any],\n    *,\n    target: str | None = None,\n    sandbox_id: str | None = None,\n) -> Mapping[str, Any]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.token_run",
+            "kind": "method",
+            "signature": "def token_run(\n    token: str,\n    request_id: str,\n    *,\n    sandbox_id: str | None = None,\n) -> Mapping[str, Any]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.token_status",
+            "kind": "method",
+            "signature": "def token_status(runner: str, token_id: str) -> Mapping[str, Any]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.token_submit",
+            "kind": "method",
+            "signature": "def token_submit(\n    token: str,\n    command: str,\n    args: Mapping[str, Any],\n    *,\n    target: str | None = None,\n    sandbox_id: str | None = None,\n) -> Mapping[str, Any]",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "ArgSpec",
+            "kind": "dataclass",
+            "module": "conformance.protocols.broker",
+            "fields": [
+              {
+                "name": "type",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "required",
+                "type": "bool",
+                "default": "`True`"
+              },
+              {
+                "name": "secret",
+                "type": "bool",
+                "default": "`False`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "AuditRecord",
+            "kind": "dataclass",
+            "module": "conformance.protocols.broker",
+            "fields": [
+              {
+                "name": "caller",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "command",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "outcome",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "args",
+                "type": "Mapping[str, Any]",
+                "default": "required"
+              },
+              {
+                "name": "operation",
+                "type": "str",
+                "default": "`'call'`"
+              },
+              {
+                "name": "request_id",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "reason",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "token_id",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "execution_id",
+                "type": "str | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "BrokerError",
+            "kind": "exception",
+            "module": "conformance.protocols.broker",
+            "base": "Exception"
+          },
+          {
+            "name": "Denied",
+            "kind": "exception",
+            "module": "conformance.protocols.broker",
+            "base": "BrokerError"
+          },
+          {
+            "name": "InvalidArguments",
+            "kind": "exception",
+            "module": "conformance.protocols.broker",
+            "base": "BrokerError"
+          },
+          {
+            "name": "IssuedToken",
+            "kind": "dataclass",
+            "module": "conformance.protocols.broker",
+            "fields": [
+              {
+                "name": "secret",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "claims",
+                "type": "Mapping[str, Any]",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "RequestStatus",
+            "kind": "dataclass",
+            "module": "conformance.protocols.broker",
+            "fields": [
+              {
+                "name": "request_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "caller",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "command",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "state",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          }
+        ],
+        "constants": [
+          {
+            "name": "CODEMODE_EXECUTE",
+            "value": "'codemode.execute'"
+          },
+          {
+            "name": "TOKEN_REFUSALS",
+            "value": "('token-invalid', 'token-sandbox-mismatch', 'token-expired', 'token-spent', 'token-paused', 'token-action-not-allowed', 'call-cap-reached', 'token-request-not-paused', 'request-not-approved')"
+          }
+        ],
+        "features": [
+          "approval-control",
+          "clock-control",
+          "codemode-tokens"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "843ff61a9b294ffa7af4b1a58e807bb9a436423d9fc7f8885aafa4e29e70adc1",
+          "closure": [
+            "conformance.fakes.command_broker",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.broker_tokens"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

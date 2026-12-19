@@ -1,0 +1,363 @@
+{
+  "capability": "orchestration-features",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "every-attempt-meets-the-constraints",
+            "severity": "must",
+            "summary": "each attempt of a constrained run, its retry included, executes on a backend with every required tag and at least the minimum context",
+            "requires": [
+              "constraints"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "exclusive-run-has-its-backend-alone",
+            "severity": "must",
+            "summary": "an exclusive run does not start on a backend another run is executing on, and while it executes no other run starts on its backend",
+            "requires": [
+              "constraints"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "local-only-run-never-reruns-on-cloud",
+            "severity": "must",
+            "summary": "a local-only run whose attempts fail is retried on local backends only and is never re-run on cloud, under its run id or another",
+            "requires": [
+              "local-only"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "lower-priority-number-starts-first",
+            "severity": "should",
+            "summary": "with one slot free, the queued run with the lower priority number starts first",
+            "requires": [
+              "admission",
+              "priority"
+            ],
+            "skippable": true,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "one-unfinished-shadow-run-per-job",
+            "severity": "must",
+            "summary": "while a job has a queued or running shadow run another shadow submit raises ShadowRunPending; its own key, ordinary runs and other jobs are not limited",
+            "requires": [
+              "shadow"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "runs-lists-every-run-once-in-its-state",
+            "severity": "must",
+            "summary": "runs() lists every submitted run exactly once (a repeated key or a retry adds no row) in its current state, and runs(state) only runs in that state",
+            "requires": [
+              "list-runs"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "shadow-run-executes-only-on-the-shadow-lane",
+            "severity": "must",
+            "summary": "every attempt of a shadow run, its retry included, executes on the shadow lane, and every attempt of an ordinary run on the real one",
+            "requires": [
+              "shadow"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unsatisfiable-constraints-never-run",
+            "severity": "must",
+            "summary": "a job whose required tags or minimum context no backend has is rejected, or its run stays queued (or fails) without executing anywhere",
+            "requires": [
+              "constraints"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "Admission.capacity",
+            "kind": "method",
+            "signature": "def capacity() -> Capacity",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Deadlines.submit",
+            "kind": "method",
+            "signature": "def submit(\n    name: str,\n    params: Mapping[str, Any],\n    *,\n    idempotency_key: str,\n    deadline_s: float | None = None,\n) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "DefineOptions.define",
+            "kind": "method",
+            "signature": "def define(\n    name: str,\n    handler: Callable[[Mapping[str, Any]], Any],\n    *,\n    retries: int = 0,\n    constraints: Mapping[str, Any] | None = None,\n    local_only: bool = False,\n) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "FaultInjection.kill",
+            "kind": "method",
+            "signature": "def kill(run_id: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "FaultInjection.restart",
+            "kind": "method",
+            "signature": "def restart() -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "OrchestrationFeatures.backends",
+            "kind": "method",
+            "signature": "def backends() -> tuple[Backend, ...]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "OrchestrationFeatures.placements",
+            "kind": "method",
+            "signature": "def placements(run_id: str) -> tuple[Placement, ...]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "OrchestrationFeatures.runs",
+            "kind": "method",
+            "signature": "def runs(state: str | None = None) -> list[RunStatus]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Orchestrator.cancel",
+            "kind": "method",
+            "signature": "def cancel(run_id: str) -> RunStatus",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Orchestrator.define",
+            "kind": "method",
+            "signature": "def define(name: str, handler: Callable[[Mapping[str, Any]], Any], *, retries: int = 0) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Orchestrator.submit",
+            "kind": "method",
+            "signature": "def submit(name: str, params: Mapping[str, Any], *, idempotency_key: str) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Orchestrator.wait",
+            "kind": "method",
+            "signature": "def wait(run_id: str, timeout: float = 5.0) -> RunStatus",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "SubmitOptions.submit",
+            "kind": "method",
+            "signature": "def submit(\n    name: str,\n    params: Mapping[str, Any],\n    *,\n    idempotency_key: str,\n    priority: int | None = None,\n    shadow: bool = False,\n) -> str",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Backend",
+            "kind": "dataclass",
+            "module": "conformance.protocols.orchestration",
+            "fields": [
+              {
+                "name": "name",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "locality",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "tags",
+                "type": "frozenset[str]",
+                "default": "`frozenset()`"
+              },
+              {
+                "name": "max_context",
+                "type": "int | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ConstraintsUnsatisfiable",
+            "kind": "exception",
+            "module": "conformance.protocols.orchestration",
+            "base": "OrchestrationError"
+          },
+          {
+            "name": "OrchestrationError",
+            "kind": "exception",
+            "module": "conformance.protocols.orchestration",
+            "base": "Exception"
+          },
+          {
+            "name": "Placement",
+            "kind": "dataclass",
+            "module": "conformance.protocols.orchestration",
+            "fields": [
+              {
+                "name": "attempt",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "backend",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "lane",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "RunStatus",
+            "kind": "dataclass",
+            "module": "conformance.protocols.orchestration",
+            "fields": [
+              {
+                "name": "run_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "state",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "attempts",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "result",
+                "type": "Any",
+                "default": "`None`"
+              },
+              {
+                "name": "error",
+                "type": "str | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ShadowRunPending",
+            "kind": "exception",
+            "module": "conformance.protocols.orchestration",
+            "base": "OrchestrationError"
+          },
+          {
+            "name": "UnknownJob",
+            "kind": "exception",
+            "module": "conformance.protocols.orchestration",
+            "base": "OrchestrationError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "CANCEL_GRACE_S",
+            "value": "5.0"
+          },
+          {
+            "name": "LANES",
+            "value": "('real', 'shadow')"
+          },
+          {
+            "name": "LOCALITIES",
+            "value": "('local', 'cloud')"
+          },
+          {
+            "name": "MAX_CANCEL_GRACE_S",
+            "value": "10.0"
+          },
+          {
+            "name": "TERMINAL",
+            "value": "('succeeded', 'failed', 'cancelled')"
+          }
+        ],
+        "features": [
+          "admission",
+          "constraints",
+          "list-runs",
+          "local-only",
+          "priority",
+          "shadow"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "582cb16e2749de3f0114f42c67c49d2770f27899a0a5d1a70ff526d61a1f7967",
+          "closure": [
+            "conformance.fakes.orchestrator",
+            "conformance.protocols",
+            "conformance.protocols.orchestration",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.orchestration",
+            "conformance.suites.orchestration_features"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

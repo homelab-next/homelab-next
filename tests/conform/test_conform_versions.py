@@ -161,7 +161,8 @@ def test_the_run_and_the_report_carry_the_three_fields():
     doc = run.to_dict()
     assert doc["contract_version"] == "1.0"
     assert doc["suite_version"] == "1.0.0"
-    assert doc["suite_digest"] and doc["suite_digest"] == doc["provenance"]["suite_sha256"]
+    assert doc["suite_digest"] and doc["provenance"]["suite_sha256"]
+    assert doc["suite_digest"] != doc["provenance"]["suite_sha256"]  # closure, not the file
     entry = build_report(None, "fake", mutants=False, capabilities=["secrets"])["capabilities"][
         "secrets"
     ]

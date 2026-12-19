@@ -1,0 +1,175 @@
+{
+  "capability": "fast-classifier",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "confidence-in-unit-interval",
+            "severity": "must",
+            "summary": "confidence is a number in [0, 1]",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "confidence-tracks-decisiveness",
+            "severity": "should",
+            "summary": "an obvious text is at least as confident as a vacuous one",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "deterministic",
+            "severity": "must",
+            "summary": "the same input gives the same answer",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "duplicate-labels-tolerated",
+            "severity": "should",
+            "summary": "a repeated label in the offer is harmless",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "empty-text-handled",
+            "severity": "must",
+            "summary": "empty text still yields an offered label",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "label-from-offered-set",
+            "severity": "must",
+            "summary": "the answer is always one of the labels the caller offered",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "label-order-does-not-matter",
+            "severity": "should",
+            "summary": "offering the labels in another order does not change the answer",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "long-input-handled",
+            "severity": "should",
+            "summary": "a 50 kB input does not crash the classifier",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "no-labels-rejected",
+            "severity": "must",
+            "summary": "an empty label list is an error, not a guess",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "obvious-cases-are-right",
+            "severity": "must",
+            "summary": "unmistakable positive and negative texts get the right label",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "single-label-returns-it",
+            "severity": "must",
+            "summary": "with one label offered, that label is the answer",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "Classifier.classify",
+            "kind": "method",
+            "signature": "def classify(text: str, labels: Sequence[str]) -> Classification",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Classification",
+            "kind": "dataclass",
+            "module": "homelabnext.conform.adapters.openai_classifier",
+            "fields": [
+              {
+                "name": "label",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "confidence",
+                "type": "float",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ClassifierError",
+            "kind": "exception",
+            "module": "homelabnext.conform.adapters.openai_classifier",
+            "base": "Exception"
+          }
+        ],
+        "constants": [],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "bf9dceb9d7a6c9afacd449eb1c076ca2ca7f3cd70f3c697195179cab4afbc757",
+          "closure": [
+            "conformance.fakes.keyword_classifier",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.fast_classifier"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

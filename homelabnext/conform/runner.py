@@ -12,7 +12,8 @@ from typing import Any
 
 from .adapters._env import AdapterConfigError
 from .core import CheckResult, Suite, run_checks, validate_selection
-from .registry import ConformError, find_root, load_module, load_suite
+from .registry import ConformError, find_root, load_module, load_suite, module_name
+from .surface import check_version, closure_digest
 from .target import (
     Binding,
     Target,
@@ -35,6 +36,7 @@ __all__ = [
     "run",
     "run_capability",
     "suite_digest",
+    "suite_file_sha256",
     "tree_digest",
 ]
 
@@ -154,6 +156,7 @@ def run_capability(
         version = contract_version if contract_version is not None else suite_ceiling(suite)
         try:  # a bad waiver, selection or version is misconfiguration, decided before any subject
             validate_selection(suite, waive=binding.waive, only=only, contract_version=version)
+            check_version(capability, version, root)  # the lock holds it and it is not removed
         except ValueError as exc:
             raise ConformError(str(exc)) from exc
         run_obj.contract_version = version
@@ -197,6 +200,12 @@ def run(
 
 
 def suite_digest(capability: str, root: str | Path | None = None) -> str | None:
+    """The digest of the suite's import closure, documentation stripped (ADR-0041 decision 2;
+    :func:`homelabnext.conform.surface.closure_digest`); None without the suite module's file."""
+    return closure_digest(module_name(capability), root)
+
+
+def suite_file_sha256(capability: str, root: str | Path | None = None) -> str | None:
     """sha256 of the suite module file alone (see :func:`tree_digest` for the shared code)."""
     path = getattr(load_module(capability, root), "__file__", None)
     if not path:
@@ -273,7 +282,7 @@ def provenance(capability: str, binding: Binding, root: str | Path | None = None
     tree (suites, protocols, fakes), the checkout SHA and whether the tree was dirty, and the
     adapter with its file and that file's hash."""
     meta: dict[str, Any] = {
-        "suite_sha256": suite_digest(capability, root),
+        "suite_sha256": suite_file_sha256(capability, root),
         "tree_sha256": tree_digest(root),
         "git_sha": git_sha(root),
         "dirty": git_dirty(root),

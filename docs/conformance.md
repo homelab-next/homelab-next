@@ -1,6 +1,6 @@
 ---
 summary: 'The conformance harness: one suite per capability run against any target, how mutants prove a suite can fail, adding a suite, and the X-10 exporter.'
-summary_of: outline:sha256:243da624092a5dec
+summary_of: outline:sha256:ec0a65c1e7ec151a
 ---
 # Conformance harness
 
@@ -126,17 +126,34 @@ SINCE = {"ObjectStore.delete": "1.1"}  # in the protocol module: qualified name 
 UNTIL = {"ObjectStore.old_list": "2.0"}
 ```
 
-`hnx conform run CAP --contract-version X.Y` (and `run_checks(..., contract_version=)`) runs
+`hnx conform run CAP --contract-version X.Y` runs
 exactly the checks whose `since` is at most `X.Y` and whose `until`, if any, is above it, each at
 the severity it has there (`CheckSpec.severity_at`).  `testing.satisfies_protocol(subject, suite,
 version)` is the protocol check at that version: a member newer than it is not required, one it
 has already removed is not either.  Without the option a run is made at the suite's newest
 contract version.  A version above `Suite.version`, not `MAJOR.MINOR`, or that no `since` names
-(`versions.minors`) is misconfiguration, exit `2`; a later step replaces that lookup with a lock.
+(`versions.minors`), that the lock lacks or marks `removed`, is misconfiguration, exit `2`.
 Each run in the JSON result and each capability in the report carries `contract_version`,
-`suite_version` and `suite_digest` (the suite file's hash, as `suite_sha256`); they are optional
-fields of `homelabnext.conform.report/1`, so an older report still reads.  No suite uses a tag
-yet, so every check is `1.0` and a run at `1.0` is the run it always was.
+`suite_version` and `suite_digest` (the suite's import closure; `suite_sha256` stays the file's hash), all optional
+fields of `homelabnext.conform.report/1`, so an older report still reads.  No suite uses a tag yet: every check is `1.0`.
+
+### The lock
+
+`conformance/versions/<capability>.json` ([schema](../schemas/conform/contract_versions.schema.json)) holds one
+entry per contract version: the surface extracted from the code at that version (checks, protocol members,
+data types, constants, features, schemas; no documentation), its status (`live`,
+`deprecated`, `removed`) and a list of patch records `{patch, suite_digest, closure, date, retroactive}`.
+`suite_digest` covers the suite's whole in-repository import closure (its protocol, helpers such as `_util`,
+fakes, any `homelabnext` module it reaches, but not `homelabnext.conform`), hashed as syntax trees with
+docstrings removed, so a helper edit changes every suite that imports it and a comment edit changes nothing.
+
+```
+hnx conform versions list [CAP] [--json]    # versions, statuses, newest patch; exit 1 if a lock lags Suite.version
+hnx conform versions freeze CAP | --all      # write or extend a lock; never rewrites an entry or record
+```
+
+`freeze` refuses a changed surface (that is a new contract version) and a changed digest without a higher
+patch in `Suite.version`. The gate that classifies every change (a contract_check tool under tools) is the next step.
 
 ## Targets
 
