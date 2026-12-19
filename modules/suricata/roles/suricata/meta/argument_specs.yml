@@ -189,7 +189,7 @@ argument_specs:
         default: /usr/local/libexec/homelabnext/hnx-last-run
       suricata_metrics_script: &idms
         type: path
-        description: 'Where the capture-counter metrics script is installed.'
+        description: 'Where the capture-counter metrics script is copied (the unit runs the default path; tests point it elsewhere).'
         default: /usr/local/libexec/homelabnext/hnx-suricata-metrics
       suricata_max_insert_data_fail: &idif
         type: int

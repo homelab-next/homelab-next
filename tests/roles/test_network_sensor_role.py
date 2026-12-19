@@ -93,7 +93,7 @@ def sv(tmp: Path, **kw) -> dict:
         "service_manage": False,
         "textfile_dir": "",  # the metrics timer is off unless a test turns it on
         "systemd_dir": str(tmp / "units"),
-        "metrics_script": str(tmp / "libexec" / "hnx-suricata-metrics"),
+        "metrics_script": str(tmp / "libexec" / f"hnx-{MID}-metrics"),
         "last_run_dir": str(tmp / "last-run"),
         "last_run_group": grp.getgrgid(os.getgid()).gr_name,
         "last_run_writer": str(tmp / "libexec" / "hnx-last-run"),
@@ -318,12 +318,12 @@ def test_the_metrics_timer_installs_its_units_and_a_second_run_changes_nothing(t
     kw = case(tmp_path, textfile_dir=str(tmp_path / "textfile"))
     r = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=kw["env"])
     assert r.returncode == 0, r.stdout + r.stderr
-    script = tmp_path / "libexec" / "hnx-suricata-metrics"
+    script = tmp_path / "libexec" / f"hnx-{MID}-metrics"
     assert script.stat().st_mode & 0o111
-    unit = (tmp_path / "units" / "hnx-suricata-metrics.service").read_text()
-    assert f"ExecStart={script} --out {tmp_path}/textfile/hnx_suricata.prom" in unit
+    unit = (tmp_path / "units" / f"hnx-{MID}-metrics.service").read_text()
+    assert f"ExecStart=/usr/local/libexec/homelabnext/{script.name} --out {tmp_path}/textfile/hnx_{MID}.prom" in unit
     assert "UMask=0022" in unit
-    assert (tmp_path / "units" / "hnx-suricata-metrics.timer").exists()
+    assert (tmp_path / "units" / f"hnx-{MID}-metrics.timer").exists()
     assert "systemctl" not in (tmp_path / "calls.log").read_text()  # service_manage is false
     again = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=kw["env"])
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
