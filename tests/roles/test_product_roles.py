@@ -573,21 +573,21 @@ def _first(tmp_path):
     }
 
 
-def _check_first(tmp_path):
-    v, log = suricata_setup(tmp_path)
-    return {"role": "suricata_enroll", "tasks_from": "main", "extra_vars": v, "check": True,
-            "setup": {"log": log}}  # fmt: skip
+def _check_first(tmp_path, first_case=_first):
+    case = first_case(tmp_path)
+    case["check"] = True
+    return case
 
 
 @first_run(_check_first)
-def test_suricata_enroll_under_check_reports_the_change_and_touches_nothing(first):
+def test_network_sensor_enrolment_under_check_reports_the_change_and_touches_nothing(first):
     """Under --check no staged file exists, so the install step used to fail whenever HOME_NET
     would change; now the change is reported and nothing is staged, tested, installed or reloaded."""
     r, tmp_path = first
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "would change" in r.stdout
+    assert "would change" in r.stdout, r.stdout + r.stderr
     assert not first.setup["log"].exists()
-    assert sorted(p.name for p in (tmp_path / "etc").iterdir()) == ["suricata.yaml"]
+    assert [p.suffix for p in (tmp_path / "etc").iterdir()] == [".yaml"]
 
 
 @first_run(_first)

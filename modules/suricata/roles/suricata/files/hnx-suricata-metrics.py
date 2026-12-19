@@ -10,17 +10,17 @@
 #   outputs: hnx_suricata.prom in the textfile directory, written atomically
 #   installs_to: /usr/local/libexec/homelabnext/hnx-suricata-metrics
 #   exit:
-#     "0": metrics written (hnx_suricata_up is 0 when the engine did not answer)
+#     "0": metrics written (hnx_network_sensor_up is 0 when the engine did not answer)
 #     "2": the metrics could not be written
 """Managed by homelabnext (role suricata); local changes are overwritten.
 
 Counters are the engine's own, cumulative since it started (they reset on a restart, which a
 Prometheus rate()/increase() handles). Families:
-  hnx_suricata_up                              1 when dump-counters answered
-  hnx_suricata_capture_kernel_packets          packets the capture saw
-  hnx_suricata_capture_kernel_drops            packets the kernel dropped before the engine
-  hnx_suricata_tcp_insert_data_normal_fail     segments the reassembler could not insert (memcap, lost sequence state)
-  hnx_suricata_export_timestamp_seconds        when this run wrote the file
+  hnx_network_sensor_up                              1 when dump-counters answered
+  hnx_network_sensor_capture_kernel_packets          packets the capture saw
+  hnx_network_sensor_capture_kernel_drops            packets the kernel dropped before the engine
+  hnx_network_sensor_tcp_insert_data_normal_fail     segments the reassembler could not insert (memcap, lost sequence state)
+  hnx_network_sensor_export_timestamp_seconds        when this run wrote the file
 """
 
 import argparse
@@ -46,19 +46,19 @@ def read(cli, timeout):
 
 def render(values, now):
     lines = [
-        "# HELP hnx_suricata_up 1 when the engine's dump-counters answered",
-        "# TYPE hnx_suricata_up gauge",
+        "# HELP hnx_network_sensor_up 1 when the engine's dump-counters answered",
+        "# TYPE hnx_network_sensor_up gauge",
     ]
-    lines.append(f"hnx_suricata_up {1 if values else 0}")
+    lines.append(f"hnx_network_sensor_up {1 if values else 0}")
     if values:
         for key in ("kernel_packets", "kernel_drops"):
-            name = f"hnx_suricata_capture_{key}"
+            name = f"hnx_network_sensor_capture_{key}"
             lines += [f"# TYPE {name} counter", f"{name} {values[key]}"]
-        name = "hnx_suricata_tcp_insert_data_normal_fail"
+        name = "hnx_network_sensor_tcp_insert_data_normal_fail"
         lines += [f"# TYPE {name} counter", f"{name} {values['insert_data_normal_fail']}"]
     lines += [
-        "# TYPE hnx_suricata_export_timestamp_seconds gauge",
-        f"hnx_suricata_export_timestamp_seconds {int(now)}",
+        "# TYPE hnx_network_sensor_export_timestamp_seconds gauge",
+        f"hnx_network_sensor_export_timestamp_seconds {int(now)}",
     ]
     return "\n".join(lines) + "\n"
 

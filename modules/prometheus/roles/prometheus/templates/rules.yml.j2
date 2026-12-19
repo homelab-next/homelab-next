@@ -894,22 +894,22 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the log pipeline liveness check has not written metrics for over 5 minutes"
 {% endraw %}
-  # Network sensor health (module suricata, textfile metrics hnx_suricata_*): the capture can run while the kernel drops
+  # Network sensor health (textfile metrics hnx_network_sensor_*): the capture can run while the kernel drops
   # a fast flow's segments, which desynchronises the engine (2026-12-06 storm). Drop ratio over a window, so a restart
   # (counter reset) is harmless. A host without the sensor exposes none of these.
-  - name: hnx-suricata
+  - name: hnx-network-sensor
     rules:
-      - alert: SuricataKernelDropsHigh
-        expr: increase(hnx_suricata_capture_kernel_drops[15m]) > 0.05 * increase(hnx_suricata_capture_kernel_packets[15m]) and increase(hnx_suricata_capture_kernel_packets[15m]) > 1000
+      - alert: NetworkSensorKernelDropsHigh
+        expr: increase(hnx_network_sensor_capture_kernel_drops[15m]) > 0.05 * increase(hnx_network_sensor_capture_kernel_packets[15m]) and increase(hnx_network_sensor_capture_kernel_packets[15m]) > 1000
         for: 15m
         labels:
           severity: warning
         annotations:
 {% raw %}
-          summary: "{{ $labels.instance }} the sensor's capture dropped more than 5% of packets over 15 minutes: a bulk flow on the mirror, a ring too small or a slow capture NIC (suricatasc -c dump-counters; the module's capture filter)"
+          summary: "{{ $labels.instance }} the sensor's capture dropped more than 5% of packets over 15 minutes: a bulk flow on the mirror, a ring too small or a slow capture NIC (sensor control CLI; the module's capture filter)"
 {% endraw %}
-      - alert: SuricataStreamInsertFailures
-        expr: increase(hnx_suricata_tcp_insert_data_normal_fail[15m]) > 0
+      - alert: NetworkSensorStreamInsertFailures
+        expr: increase(hnx_network_sensor_tcp_insert_data_normal_fail[15m]) > 0
         for: 30m
         labels:
           severity: warning
@@ -917,14 +917,14 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the sensor's stream reassembler failed to insert TCP segments for 30 minutes (tcp.insert_data_normal_fail): the reassembly memcap is hit or a flow's sequence state was lost, so stream rules fire on every packet"
 {% endraw %}
-      - alert: SuricataMetricsBlind
-        expr: hnx_suricata_up == 0 or time() - hnx_suricata_export_timestamp_seconds > 1800
+      - alert: NetworkSensorMetricsBlind
+        expr: hnx_network_sensor_up == 0 or time() - hnx_network_sensor_export_timestamp_seconds > 1800
         for: 15m
         labels:
           severity: warning
         annotations:
 {% raw %}
-          summary: "{{ $labels.instance }} the sensor's capture counters could not be read (or were not written for 30 minutes): the drop-ratio alert is blind (systemctl status hnx-suricata-metrics; suricatasc -c uptime)"
+          summary: "{{ $labels.instance }} the sensor's capture counters could not be read (or were not written for 30 minutes): the drop-ratio alert is blind (check the sensor metrics timer and control socket)"
 {% endraw %}
   # Lake writer health (module lake-writer, textfile metrics hnx_lake_*; delivery pipeline Stage 4): a writer can be
   # "running" every ten minutes while a table's staged batches pile up (raw_archive stalled for three days, LL-608)

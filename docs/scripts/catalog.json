@@ -2932,7 +2932,7 @@
     },
     {
       "exit": {
-        "0": "metrics written (hnx_suricata_up is 0 when the engine did not answer)",
+        "0": "metrics written (hnx_network_sensor_up is 0 when the engine did not answer)",
         "2": "the metrics could not be written"
       },
       "id": "suricata-metrics",

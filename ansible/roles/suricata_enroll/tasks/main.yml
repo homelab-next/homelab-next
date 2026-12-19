@@ -22,18 +22,18 @@
     dest: "{{ suricata_enroll_config_dir }}/{{ suricata_enroll_groups_file }}"
     mode: "0644"
   check_mode: true
-  register: suricata_enroll_written
+  register: groups_written
 
 # --check: the staged copies cannot be written, so the test and install steps are skipped and the
 # change is reported instead (the staging copy of the install step would fail on a missing file).
 - name: Report that the groups would change (check mode, nothing is staged, tested or installed)
   ansible.builtin.debug:
-    msg: "suricata_enroll: HOME_NET and the address groups would change; a real run tests them with suricata -T before installing"
+    msg: "network-sensor: HOME_NET and the address groups would change; a real run validates the configuration before installing"
   changed_when: true
-  when: suricata_enroll_written is changed and ansible_check_mode
+  when: groups_written is changed and ansible_check_mode
 
 - name: Test the new groups, then install them
-  when: suricata_enroll_written is changed and not ansible_check_mode
+  when: groups_written is changed and not ansible_check_mode
   vars:
     suricata_enroll_staged_groups: ".{{ suricata_enroll_groups_file }}.hnx-staged"
     suricata_enroll_staged_conf: ".{{ suricata_enroll_config_file }}.hnx-test"
