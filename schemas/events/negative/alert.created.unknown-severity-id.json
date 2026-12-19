@@ -14,10 +14,6 @@
     "observed_at": "2026-01-01T00:00:00Z",
     "entities": [
       {
-        "kind": "ip",
-        "value": "198.51.100.23"
-      },
-      {
         "kind": "host",
         "value": "app-01"
       }
