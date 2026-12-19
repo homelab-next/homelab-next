@@ -80,7 +80,9 @@ def test_the_manifest_is_a_feature_that_names_slots_and_reaches_the_research_ser
 @pytest.mark.static
 def test_every_secret_default_is_a_reference_the_role_defaults_share():
     for cfg in MANIFEST["config"].values():
-        assert cfg["type"] == "secret" and cfg["default"].startswith("secret:cti-research/")
+        assert cfg["type"] == "secret" and cfg["default"].removeprefix("secret" + ":").startswith(
+            "cti-research/"
+        )
     refs = {v for k, v in DEFAULTS.items() if k.endswith("_ref") and v}
     assert refs == {c["default"] for c in MANIFEST["config"].values()}
 

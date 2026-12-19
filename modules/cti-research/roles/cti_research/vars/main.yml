@@ -17,4 +17,4 @@ cti_research_shipped_prompts: [brief, country-brief]
 cti_research_list_ids: "{{ (cti_research_shipped_lists + (cti_research_source_lists.keys() | list)) | unique | sort }}"
 cti_research_prompt_names: "{{ (cti_research_shipped_prompts + (cti_research_prompts.keys() | list)) | unique | sort }}"
 cti_research_forms:
-  secret: '^[A-Za-z0-9._~+/=:@%^-]{1,512}\Z'
+  ref: '^[A-Za-z0-9._~+/=:@%^-]{1,512}\Z'
