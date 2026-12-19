@@ -16,6 +16,7 @@ from homelabnext.invariants import (
     overall_exit,
     page_changes,
     run_criteria,
+    standing_body,
 )
 from homelabnext.invariants.__main__ import main as inv_main
 from homelabnext.invariants.runner import EVIDENCE_MAX, PAGE_MAX_BYTES, clip_evidence, page_body
@@ -528,3 +529,72 @@ def test_a_page_stays_under_the_notify_size_limit_and_names_every_criterion():
     assert "(+5 more lines in the results)" in body
     one = page_body(ids[:1], res)
     assert len(one.encode("utf-8")) <= PAGE_MAX_BYTES and one.count("\n  line") == 4
+
+
+# ---- standing reds ---------------------------------------------------------------------------
+
+
+def _red(checked_at="2026-01-01T00:00:00+00:00", status="fail"):
+    return {"status": status, "evidence": "e", "checked_at": checked_at}
+
+
+def test_standing_digest_is_off_unless_asked(tmp_path):
+    st, s = tmp_path / "state.json", Sender()
+    doc = {"results": {"F-01": _red()}}
+    for _ in range(3):
+        page_changes(doc, st, s)
+    assert [t for t, _ in s.sent] == ["Invariant newly broken"]
+    assert not (tmp_path / "state.json.standing").exists()
+
+
+def test_standing_digest_pages_old_reds_with_age_once_a_day(tmp_path):
+    import datetime as dt
+
+    st, s = tmp_path / "state.json", Sender()
+    t0 = dt.datetime(2026, 1, 3, 12, tzinfo=dt.UTC)
+    doc = {
+        "results": {
+            "F-01": _red("2026-01-01T00:00:00+00:00"),  # 2d 12h at t0
+            "F-02": _red("2026-01-03T11:00:00+00:00"),  # 1h: under the threshold
+            "F-03": {"status": "pass", "evidence": "e", "checked_at": "x"},
+        }
+    }
+    kw = {"standing_after_s": 6 * 3600, "statements": {"F-01": "the thing holds"}}
+    page_changes(doc, st, s, now=t0, **kw)
+    assert [t for t, _ in s.sent] == ["Invariant newly broken", "Invariants still red"]
+    body = s.sent[1][1]
+    assert body == "F-01 fail for 2d 12h: the thing holds"
+    page_changes(doc, st, s, now=t0 + dt.timedelta(hours=3), **kw)  # same day: silent
+    assert len(s.sent) == 2
+    later = t0 + dt.timedelta(hours=25)
+    page_changes(doc, st, s, now=later, **kw)  # a day on: F-02 is now old enough too
+    assert s.sent[2][0] == "Invariants still red"
+    assert s.sent[2][1].splitlines()[0].startswith("F-01 fail for 3d 13h")
+    assert s.sent[2][1].splitlines()[1].startswith("F-02 fail for 1d 2h")
+
+
+def test_standing_digest_forgets_a_recovered_criterion_and_stays_quiet_when_none(tmp_path):
+    import datetime as dt
+
+    st, s = tmp_path / "state.json", Sender()
+    t0 = dt.datetime(2026, 1, 3, 12, tzinfo=dt.UTC)
+    page_changes({"results": {"F-01": _red()}}, st, s, now=t0, standing_after_s=3600)
+    page_changes({"results": {"F-01": {"status": "pass", "evidence": "e"}}}, st, s, now=t0)
+    page_changes(
+        {"results": {"F-01": {"status": "pass", "evidence": "e"}}},
+        st,
+        s,
+        now=t0 + dt.timedelta(days=2),
+        standing_after_s=3600,
+    )
+    assert [t for t, _ in s.sent] == [
+        "Invariant newly broken",
+        "Invariants still red",
+        "Invariant recovered",
+    ]
+
+
+def test_standing_body_stays_within_the_page_limit():
+    rows = [(f"X-{n:03d}", "fail", 90000 + n) for n in range(300)]
+    body = standing_body(rows, {r[0]: "statement " * 30 for r in rows})
+    assert len(body.encode()) <= 3000 and "more:" in body.splitlines()[-1]

@@ -391,7 +391,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 4 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 5 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -1226,7 +1226,13 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
         handlers=lambda m, h: st2.handler_problem(root, m, h),
     )
     assert {(p.rule, p.detail.split(":")[0]) for p in res.problems} == {
-        ("st2-handler", name) for name in ("agent-job-retry", "alert-diagnose", "proposal-validate")
+        ("st2-handler", name)
+        for name in (
+            "agent-job-retry",
+            "alert-diagnose",
+            "proposal-validate",
+            "proposal-validate-vault",
+        )
     }
 
 
@@ -1383,7 +1389,7 @@ def test_an_approved_request_st2_submitted_runs_exactly_once(tmp_path):
     rid = _held(svc, pdir, kv, 1)
     svc.approve(rid, "sso:operator-one")
     bridge.poll()
-    [returned] = hook.events
+    [returned] = [e for e in hook.events if e["type"] == st2_runtime.DECISION_EVENT]
     assert (returned["type"], returned["data"]["decision_id"]) == (st2_runtime.DECISION_EVENT, rid)
     assert st2_matches(rules_of()["homelabnext/rules/on_approved_run.yaml"], returned)
     admitted = st2_runtime.admit(

@@ -8,6 +8,12 @@ notify slot. A standing red is never re-paged; a page that could not be delivere
 ([ADR-0049](../../docs/adr/0049-the-soc-data-plane-and-the-lab-checks-move-as-modules.md) decision 7, the runner's
 `page_changes`).
 
+**Standing reds.** A red that stays red is paged once and then never again, which is how one gets ignored.
+Set `lab_checks_standing_after_h: N` (0 = off, the default) and the run also sends, at most once a day, an
+"Invariants still red" page: every criterion red for N hours or more, oldest first, with its age and statement.
+The time each was first seen red is kept beside the state file (`<state>.standing`); a criterion's own
+`checked_at` seeds it, so the age is never overstated.
+
 A page says what broke in words: for each newly red criterion its id, status and **statement**, then the
 first plain lines of its evidence (up to four; lines of a serialized object are skipped), within 3000 bytes
 so the notify service's message limit never refuses it; when many break at once the later ones keep their
