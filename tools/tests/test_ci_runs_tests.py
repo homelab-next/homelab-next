@@ -33,6 +33,32 @@ ROOT = Path(__file__).resolve().parents[2]
 FLOOR_TEST = "tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor"
 #: the jobs that carry Q-01: tests, lint (in precheck, `make precheck`) and the two secret scans
 GUARDED_JOBS = ("test", "precheck", "leak-scan", "secret-scan")
+#: the one job-level condition the docs-only lane puts on the test shards: skipped when
+#: tools/docs_lane.py (the base commit's copy, run by precheck) found the diff to be documentation
+LANE_SKIP = "needs.precheck.outputs.docs_only != 'true'"
+LANE_ONLY = "needs.precheck.outputs.docs_only == 'true'"
+#: the jobs the lane skips (every required check among them still reports: a job skipped by its
+#: own `if` counts as passing), and the ones that must run in it
+LANE_SKIPPED_JOBS = (
+    "test",
+    "test-role-keyorder",
+    "external-tools",
+    "real-tools",
+    "handler-units",
+    "unit-launcher",
+    "agent-runtime-hermes-unit",
+    "coverage",
+    "experimental",
+    "go-modules",
+    "gateway-conformance",
+    "orchestration-conformance",
+    "agent-runtime-hermes",
+    "agent-runtime-hermes-install",
+    "packaging",
+    "regression-tests",
+    "pip-audit",
+)
+LANE_KEPT_JOBS = ("precheck", "leak-scan", "secret-scan", "dependency-review")
 #: what a guarded step runs; such a step must not be conditional
 GUARDED_COMMANDS = ("pytest", "ruff check", "tools/leak_scan.py", "gitleaks", "make precheck")
 #: trigger keys that run the workflow on only some changes
@@ -145,8 +171,10 @@ def shard_problems(doc, run: str) -> list[str]:
         out.append("test: SHARD must be the job's own ${{ matrix.shard }}")
     ok = jobs.get("test-ok") or {}
     needs = ok.get("needs")
-    if "test" not in ([needs] if isinstance(needs, str) else needs or []):
-        out.append("test-ok: must need the test job, so it waits for every shard")
+    needs = [needs] if isinstance(needs, str) else needs or []
+    for need in ("test", "precheck", "docs-tests"):
+        if need not in needs:
+            out.append(f"test-ok: must need {need}, so it waits for it and reads its result")
     if ok.get("if") != "always()" or "continue-on-error" in ok:
         out.append("test-ok: must run whatever the shards did (if: always()), and fail with them")
     versions = sorted(
@@ -159,9 +187,17 @@ def shard_problems(doc, run: str) -> list[str]:
     for key in ("if", "continue-on-error", "shell"):
         if key in merge:
             out.append(f"test-ok: the merge step's {key}: lets it skip or pass while red")
-    if (merge.get("env") or {}).get("TEST") != "${{ needs.test.result }}":
-        out.append("test-ok: TEST must be ${{ needs.test.result }}")
-    # the default shell stops at the first failing line: the merge, then the shards' own verdict
+    want_env = {
+        "TEST": "${{ needs.test.result }}",
+        "DOCS_TESTS": "${{ needs.docs-tests.result }}",
+        "PRECHECK": "${{ needs.precheck.result }}",
+        "DOCS_ONLY": "${{ needs.precheck.outputs.docs_only }}",
+    }
+    if (merge.get("env") or {}) != want_env:
+        out.append(f"test-ok: the merge step's env must be exactly {want_env}")
+    # the default shell stops at the first failing line.  Outside the lane: the merge, then the
+    # shards' own verdict and docs-tests not having run; in it (the lane output true, precheck
+    # passed): the shards skipped and docs-tests passed
     lines = [ln.strip() for ln in merge["run"].splitlines() if ln.strip()]
     lines = [
         ln
@@ -169,11 +205,76 @@ def shard_problems(doc, run: str) -> list[str]:
         if not ln.startswith("echo ") or any(c in ln for c in ("|", ";", "&", "`", "$("))
     ]
     want = [
+        'if [ "$DOCS_ONLY" = true ]; then',
+        '[ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]',
+        "else",
         f'python3 -m tests.shard_report --groups {",".join(versions)} "$RUNNER_TEMP/shards"',
-        '[ "$TEST" = success ]',
+        '[ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]',
+        "fi",
     ]
     if lines != want:
         out.append(f"test-ok: the merge step must run exactly {want} (any echo aside)")
+    return out
+
+
+def lane_problems(doc, *, job: str = "precheck", first: int = 1) -> list[str]:
+    """The docs-only lane's decision: a step that runs the BASE commit's classifier from a
+    worktree of the base (never the checkout's own copy), early in ``job``, whose output the
+    job exposes; and every job the lane skips carries exactly the lane condition."""
+    jobs = doc.get("jobs") or {}
+    out = []
+    j = jobs.get(job) or {}
+    steps = j.get("steps") or []
+    lanes = [i for i, s in enumerate(steps) if s.get("id") == "lane"]
+    if len(lanes) != 1 or lanes[0] > first:
+        return [f"{job}: one step with id lane, right after the checkout, decides the lane"]
+    step = steps[lanes[0]]
+    run = step.get("run", "")
+    if "if" in step or "continue-on-error" in step:
+        out.append(f"{job}: the lane step must not be conditional")
+    if 'git worktree add --detach "$RUNNER_TEMP/judge" "$base"' not in run:
+        out.append(f"{job}: the classifier must come from a worktree of the base commit")
+    calls = [
+        ln
+        for ln in run.splitlines()
+        if "docs_lane.py" in ln and "git cat-file" not in ln and "echo" not in ln
+    ]
+    if len(calls) != 1 or 'python3 -I "$RUNNER_TEMP/judge/tools/docs_lane.py"' not in calls[0]:
+        out.append(f"{job}: the classifier must run only as python3 -I from the base worktree")
+    if '"$GITHUB_EVENT_NAME" = pull_request' not in run or "--base" not in run:
+        out.append(f"{job}: only a pull request, against its base, can be in the lane")
+    if (j.get("outputs") or {}).get("docs_only") != "${{ steps.lane.outputs.docs_only }}":
+        out.append(f"{job}: docs_only must be the lane step's output")
+    if job == "precheck":
+        for name in LANE_SKIPPED_JOBS:
+            if (jobs.get(name) or {}).get("if") != LANE_SKIP:
+                out.append(f"{name}: must carry exactly `if: {LANE_SKIP}`")
+        for name in LANE_KEPT_JOBS:
+            if "docs_only" in str(jobs.get(name, {}).get("if", "")):
+                out.append(f"{name}: runs in the lane (a scan, or the gates themselves)")
+        docs = jobs.get("docs-tests") or {}
+        if docs.get("if") != LANE_ONLY or docs.get("needs") != "precheck":
+            out.append(f"docs-tests: must need precheck and run only `if: {LANE_ONLY}`")
+        runs = " ".join(s.get("run", "") for s in docs.get("steps") or [])
+        if '-m "not live and not experimental and not static and not perf and docs"' not in runs:
+            out.append("docs-tests: must select the docs-marked tests (and not live ...)")
+        if "-k" in runs.split() or "--ignore" in runs or "||" in runs:
+            out.append("docs-tests: narrows or ignores its own result")
+        if (jobs.get("pip-audit") or {}).get("if") != LANE_SKIP:
+            out.append("pip-audit: skipped in the lane (operator 2026-12-19)")
+        go = jobs.get("go-ok") or {}
+        env = go.get("env") or (go.get("steps") or [{}])[0].get("env") or {}
+        if env.get("DOCS_ONLY") != "${{ needs.precheck.outputs.docs_only }}":
+            out.append("go-ok: must read the lane output from precheck")
+        if "precheck" not in (go.get("needs") or []) or go.get("if") != "always()":
+            out.append("go-ok: must need precheck and run always()")
+    else:
+        analyze = jobs.get("analyze") or {}
+        if analyze.get("if") or analyze.get("needs") != job:
+            out.append("analyze: a matrix job is skipped by its steps, never at job level")
+        for st in analyze.get("steps") or []:
+            if st.get("if") != "needs.lane.outputs.docs_only != 'true'":
+                out.append(f"analyze: step {st.get('uses')} must skip itself in the lane")
     return out
 
 
@@ -196,6 +297,8 @@ def job_problems(doc) -> list[str]:
             out.append(f"{name}: job is missing")
             continue
         for key in ("if", "continue-on-error"):
+            if key == "if" and name == "test" and job.get(key) == LANE_SKIP:
+                continue  # the docs-only lane: test-ok then requires docs-tests (lane_problems)
             if key in job:
                 out.append(f"{name}: job-level {key}: lets it skip or pass while red")
         for step in job.get("steps") or []:
@@ -444,4 +547,127 @@ def _sharded_step(doc):
     ],
 )
 def test_a_shard_no_job_runs_or_no_merge_counts_is_caught(edit):
+    assert selection_problems(_edited(edit))
+
+
+# --- the docs-only lane (tools/docs_lane.py): the shape that keeps it from skipping real work -----
+
+
+def _codeql():
+    return yaml.safe_load((ROOT / ".github" / "workflows" / "codeql.yml").read_text())
+
+
+def _test_ok_step(doc):
+    return doc["jobs"]["test-ok"]["steps"][-1]
+
+
+def test_the_docs_lane_is_decided_from_the_base_commit_and_every_skip_carries_its_condition():
+    assert lane_problems(_ci()) == []
+    assert lane_problems(_codeql(), job="lane") == []
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        # the classifier read from the head (the checkout) instead of the base worktree
+        lambda d: _lane_step(d).update(
+            run=_lane_step(d)["run"].replace(
+                '"$RUNNER_TEMP/judge/tools/docs_lane.py"', "tools/docs_lane.py"
+            )
+        ),
+        lambda d: _lane_step(d).update(
+            run=_lane_step(d)["run"].replace(
+                'git worktree add --detach "$RUNNER_TEMP/judge" "$base"', "true"
+            )
+        ),
+        lambda d: _lane_step(d).update({"if": "false"}),
+        lambda d: _lane_step(d).update(
+            run=_lane_step(d)["run"].replace('"$GITHUB_EVENT_NAME" = pull_request', "true")
+        ),
+        lambda d: d["jobs"]["precheck"]["outputs"].update(docs_only="true"),
+        lambda d: d["jobs"]["precheck"]["steps"].insert(0, {"run": "true"}),
+        # a lane-skipped job without its condition, or with a looser one
+        lambda d: d["jobs"]["packaging"].pop("if"),
+        lambda d: d["jobs"]["external-tools"].update({"if": "always()"}),
+        lambda d: d["jobs"]["pip-audit"].pop("if"),
+        # a scan or a gate skipped in the lane
+        lambda d: d["jobs"]["leak-scan"].update({"if": LANE_SKIP}),
+        lambda d: d["jobs"]["dependency-review"].update({"if": LANE_SKIP}),
+        # docs-tests missing, always on, or narrowed
+        lambda d: d["jobs"].pop("docs-tests"),
+        lambda d: d["jobs"]["docs-tests"].pop("if"),
+        lambda d: d["jobs"]["docs-tests"]["steps"][-1].update(
+            run=d["jobs"]["docs-tests"]["steps"][-1]["run"] + " || true"
+        ),
+        lambda d: d["jobs"]["docs-tests"]["steps"][-1].update(
+            run=d["jobs"]["docs-tests"]["steps"][-1]["run"].replace(" and docs", "")
+        ),
+        # go-ok blind to the lane
+        lambda d: d["jobs"]["go-ok"]["steps"][0]["env"].pop("DOCS_ONLY"),
+    ],
+)
+def test_a_lane_that_could_skip_real_work_is_caught(edit):
+    assert lane_problems(_edited(edit))
+
+
+def _lane_step(doc):
+    return next(s for s in doc["jobs"]["precheck"]["steps"] if s.get("id") == "lane")
+
+
+def test_a_codeql_matrix_job_skipped_at_job_level_is_caught():
+    def edit(d):
+        d["jobs"]["analyze"]["if"] = "needs.lane.outputs.docs_only != 'true'"
+
+    doc = copy.deepcopy(_codeql())
+    edit(doc)
+    assert lane_problems(doc, job="lane")
+    doc = copy.deepcopy(_codeql())
+    del doc["jobs"]["analyze"]["steps"][1]["if"]
+    assert lane_problems(doc, job="lane")
+
+
+def test_the_lane_condition_is_allowed_on_the_test_job_only():
+    assert job_problems(_ci()) == []
+    assert job_problems(_edited(lambda d: d["jobs"]["test"].update({"if": "always()"})))
+    assert job_problems(_edited(lambda d: d["jobs"]["precheck"].update({"if": LANE_SKIP})))
+    assert job_problems(_edited(lambda d: d["jobs"]["secret-scan"].update({"if": LANE_SKIP})))
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        # the lane accepting skipped shards with docs_only false (or not asking)
+        lambda d: _test_ok_step(d).update(
+            run=_test_ok_step(d)["run"].replace('"$DOCS_ONLY" = true', '"$DOCS_ONLY" != false')
+        ),
+        lambda d: _test_ok_step(d)["env"].update(DOCS_ONLY="true"),
+        lambda d: _test_ok_step(d)["env"].pop("DOCS_ONLY"),
+        # test-ok passing when docs-tests failed
+        lambda d: _test_ok_step(d).update(
+            run=_test_ok_step(d)["run"].replace('[ "$DOCS_TESTS" = success ]', "true")
+        ),
+        lambda d: _test_ok_step(d).update(
+            run=_test_ok_step(d)["run"].replace(
+                '[ "$DOCS_TESTS" = success ]', '[ "$DOCS_TESTS" != failure ]'
+            )
+        ),
+        lambda d: _test_ok_step(d)["env"].update(DOCS_TESTS="success"),
+        lambda d: d["jobs"]["test-ok"].update(needs=["precheck", "test"]),
+        lambda d: d["jobs"]["test-ok"].update(needs=["test", "docs-tests"]),
+        # the lane passing with precheck red
+        lambda d: _test_ok_step(d).update(
+            run=_test_ok_step(d)["run"].replace('[ "$PRECHECK" = success ] && ', "")
+        ),
+        # outside the lane: docs-tests may not stand in for the shards, nor the shards be skipped
+        lambda d: _test_ok_step(d).update(
+            run=_test_ok_step(d)["run"].replace(
+                '[ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]', '[ "$TEST" = success ]'
+            )
+        ),
+        lambda d: _test_ok_step(d).update(
+            run=_test_ok_step(d)["run"].replace('"$TEST" = success', '"$TEST" != failure')
+        ),
+    ],
+)
+def test_a_test_ok_that_would_pass_without_the_suite_is_caught(edit):
     assert selection_problems(_edited(edit))
