@@ -195,8 +195,9 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.models.cli").main(a),
     ),
     "golden": (
-        "golden tasks and model pins: run|pins check|pins report|codemode (Code Mode against "
-        "classic MCP mode, both against the fakes; CM-6)|canary (the egress canary)",
+        "golden tasks and model pins: run|pins check|pins report|agents run|agents check|"
+        "codemode (Code Mode against classic MCP mode, both against the fakes; CM-6)|"
+        "canary (the egress canary)",
         lambda a: importlib.import_module("homelabnext.golden.cli").main(a),
     ),
     "site": (
