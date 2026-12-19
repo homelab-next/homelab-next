@@ -648,16 +648,15 @@ def test_the_hud_has_no_script_no_form_no_style_attribute_and_the_hub_csp(tmp_pa
 
 
 def test_a_large_hub_renders_a_bounded_page(tmp_path):
+    # more readings than the largest cap (LIST_CAP) draws, recorded once: the store, not the page,
+    # is what makes a bigger count slow
     lab = Lab(tmp_path)
-    for n in range(0, 2000, 400):
-        lab.rec(
-            "dataflow-status",
-            *[d(f"flow-{k}", "fail" if k % 2 else "warn", "x", value=k) for k in range(n, n + 400)],
-        )
+    count = H.LIST_CAP + 100
     lab.rec(
         "dataflow-status",
-        *[d(f"flow-{k}", "fail" if k % 2 else "warn", "x", value=k) for k in range(2000)],
+        *[d(f"flow-{k}", "fail" if k % 2 else "warn", "x", value=k) for k in range(count)],
     )
+    assert count > max(H.LIST_CAP, H.NOW_CAP, H.INCOMING_CAP)
     page = lab.root()
     assert len(page) < 500_000
     assert page.count('<div class="hcard') - page.count('<div class="hcard">') <= 60
