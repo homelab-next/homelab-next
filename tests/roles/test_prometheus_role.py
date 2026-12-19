@@ -2104,6 +2104,7 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
         "LakeHealthExportMissing",
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
+        "LakeWriterCommitSlowerThanStaging",
         "LakeWriterNeverRan",
         "LakeWriterRejectBacklogAccumulating",
         "LakeWriterRowsSilentlyRejected",

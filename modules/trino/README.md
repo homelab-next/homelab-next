@@ -12,7 +12,7 @@ a real host, address, VM id or secret value.
 | Slot | `lake-query` (contract `conformance/protocols/lake.py`), stateless |
 | Adapter | the shared `homelabnext.conform.adapters.lake:make_lake` |
 | Product | Trino 484, `docker.io/trinodb/trino` pinned by tag and digest |
-| Host role | `server`: kind `vm`, baseline `base`, 4 vCPU, 20 GB, 20 GB |
+| Host role | `server`: kind `vm`, baseline `base`, 4 vCPU, 24 GB, 20 GB |
 | Role | `trino` (role interface v1), a wrapper of the core `compose_app` plus the maintenance timer |
 | Requires | `cap:secrets`, `cap:lake-catalog`, `cap:object-store`, `cap:notify` |
 | Egress | none |

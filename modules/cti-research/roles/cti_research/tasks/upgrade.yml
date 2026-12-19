@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# The module pins no artefact: its driver ships with the role, so an upgrade is the role's own
+# re-converge. This hook validates the inputs and the secrets, and refuses an installed job table
+# that is not this module's schema (a new driver must not meet a shape it cannot read).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Every secret resolves, in its form
+      ansible.builtin.include_tasks: credentials.yml
+    - name: Read the installed job table
+      ansible.builtin.slurp:
+        src: "{{ cti_research_config_dir }}/jobs.json"
+      register: cti_research_live_jobs
+      failed_when: false
+    - name: It is this module's schema
+      ansible.builtin.assert:
+        that: (cti_research_live_jobs.content | b64decode | from_json).schema == 'hnx-cti-research-jobs/1'
+        fail_msg: "cti-research: the installed job table is not hnx-cti-research-jobs/1"
+      when: cti_research_live_jobs.content is defined
+  tags: [upgrade]

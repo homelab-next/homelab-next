@@ -252,6 +252,23 @@ argument_specs:
         type: str
         description: "Absolute path of the claude CLI the app's fallback calls (outside /home and /root). No module installs it: when set, readiness checks it runs; empty: not declared."
         default: ""
+      cti_pipeline_prompt_guard:
+        type: bool
+        description: "Run the claude CLI through the prompt guard (`hnx prompt-check exec`): a wrapper under the CLI's name first on the jobs' PATH. Declaring the CLI with this false fails readiness."
+        default: true
+      cti_pipeline_prompt_guard_mode:
+        type: str
+        description: "enforce (a refused prompt is not sent) or observe (the would-be refusal is recorded, the call goes through). A call whose argument shape is not the allowed one is refused in both."
+        default: enforce
+        choices: [enforce, observe]
+      cti_pipeline_prompt_guard_settings:
+        type: dict
+        description: "The check's other settings (max_bytes, raw_log_max_lines, raw_log_max_share, raw_log_share_min_lines, denylist_file, allow), written to the guard's settings file. Never `mode`."
+        default: {}
+      cti_pipeline_prompt_guard_hnx:
+        type: path
+        description: "The hnx runtime release's command on the guest (role hnx_runtime); readiness checks that it carries `prompt-check exec`."
+        default: /opt/hnx/bin/hnx
 
   health:
     short_description: "The current release is the pin, every unit file is in place, the app imports, the gateway answers a real-sized request with content, the lake answers over the lab CA, and each active lane's jobs are fresh."

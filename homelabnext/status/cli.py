@@ -558,6 +558,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             baselines=_baseline_site(args),
             approvals=approvals,
             maps=maps,
+            hud=_hud_site(views, specs, agents_cfg, clock),
             tls=tls,
             plain_http=args.plain_http,
             max_per_client=args.max_per_client,
@@ -760,6 +761,16 @@ def _approvals_site(cfg, clock: Callable[[], float]):
     from .approvals import ApprovalsSite
 
     return ApprovalsSite.from_settings(cfg.approvals, cfg.front_door, clock=clock)
+
+
+def _hud_site(views, specs, agents_cfg, clock: Callable[[], float]):
+    """The HUD home page when the views file has a ``hud:`` block and a front door is configured
+    (the tier at ``/`` is decided by the front door; without one, ``/`` is the public page)."""
+    if not views.get("hud") or agents_cfg is None or agents_cfg.front_door is None:
+        return None
+    from .hud import HudSite
+
+    return HudSite(views, specs, clock=clock)
 
 
 def _positive_int(text: str) -> int:

@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the CTI research jobs (the driver, the data, the units and the credentials).
+    options: &opts
+      cti_research_logical_id:
+        type: str
+        description: The instance id and the unit set's name (at most 15 characters), e.g. cti-research.
+        required: true
+      cti_research_research_id:
+        type: str
+        description: The registry id of the research service row.
+        required: true
+      cti_research_config_dir:
+        type: str
+        description: Where the job table, the settings, the lists, the prompts and the credentials are written.
+        default: /etc/hnx/{{ cti_research_logical_id }}
+      cti_research_data_root:
+        type: str
+        description: 'The module''s data root: one root per lane (out/, state/, consumed/) and export/.'
+        default: /var/lib/hnx-modules/{{ cti_research_logical_id }}
+      cti_research_bin_dir:
+        type: str
+        description: Where the driver is installed.
+        default: /usr/local/libexec/homelabnext
+      cti_research_owner:
+        type: str
+        description: Owner of the install and configuration directories and the credential files.
+        default: root
+      cti_research_owner_group:
+        type: str
+        description: Group of those directories and of export/.
+        default: root
+      cti_research_group:
+        type: str
+        description: The group of the lane users; it reads the data root.
+        default: hnx-{{ cti_research_logical_id }}
+      cti_research_manage_accounts:
+        type: bool
+        description: Create the group and the lane users.
+        default: true
+      cti_research_lanes:
+        type: list
+        description: The lanes placed on this guest (real, shadow).
+        default:
+        - real
+        - shadow
+      cti_research_notify_id:
+        type: str
+        description: The registry id of a notify service, or empty (alerts are logged, never sent).
+        default: ''
+      cti_research_notify_topic:
+        type: str
+        description: The topic path alerts are posted to.
+        default: cti-research
+      cti_research_notify_token_ref:
+        type: str
+        description: A secret reference of a bearer token for the notify service, or empty.
+        default: ''
+      cti_research_username_ref:
+        type: str
+        description: Secret reference of the research service account's sign-in name.
+        default: secret:cti-research/username
+      cti_research_passphrase_ref:
+        type: str
+        description: Secret reference of that account's password.
+        default: secret:cti-research/passphrase
+      cti_research_jobs:
+        type: dict
+        description: The job table (job id to its settings); the shipped default is two examples.
+        default:
+          threat-weekly:
+            report_type: brief
+            subject: Example sector threat landscape
+            list: cti
+            template: brief
+            since_days: 7
+            tlp: amber
+            max_runtime_s: 2700
+            max_age_s: 691200
+          country-monthly:
+            report_type: brief
+            subject: Example Country
+            list: dimefil
+            template: country-brief
+            since_days: 31
+            tlp: amber
+            max_runtime_s: 3600
+            max_age_s: 3024000
+      cti_research_source_lists:
+        type: dict
+        description: A site's own source lists (id to a whole list document), replacing a shipped one of that
+          id.
+        default: {}
+      cti_research_source_list_entries:
+        type: dict
+        description: Entries appended to a list (id to a list of entries).
+        default: {}
+      cti_research_prompts:
+        type: dict
+        description: A site's own prompt templates (name to text), replacing a shipped one of that name.
+        default: {}
+      cti_research_min_report_chars:
+        type: int
+        description: The default minimum report length below which a run is empty.
+        default: 1500
+      cti_research_min_sources:
+        type: int
+        description: The default minimum number of cited sources below which a run is empty.
+        default: 3
+      cti_research_poll_interval_s:
+        type: int
+        description: Seconds between the driver's status polls of one research.
+        default: 15
+      cti_research_health_allow_no_run:
+        type: bool
+        description: Tolerate a job with no run yet in health (right after an install).
+        default: false
+      cti_research_unit_dir:
+        type: str
+        description: Where the unit template and its drop-ins are written.
+        default: /etc/systemd/system
+      cti_research_systemctl_cli:
+        type: str
+        description: The systemctl command.
+        default: systemctl
+      cti_research_reload_systemd:
+        type: bool
+        description: Run daemon-reload when a unit file changed.
+        default: true
+      cti_research_memory_max:
+        type: str
+        description: The job unit's MemoryMax.
+        default: 512M
+      cti_research_tasks_max:
+        type: int
+        description: The job unit's TasksMax.
+        default: 64
+      cti_research_dispatch_dir:
+        type: str
+        description: The dispatcher's run-file root.
+        default: /var/lib/hnx-dispatch
+      cti_research_dispatch_service:
+        type: str
+        description: The orchestration controller's service id.
+        default: orchestrator
+      cti_research_dispatch_owner:
+        type: str
+        description: The dispatcher's user (owner of the run files).
+        default: hnx-orchestrator
+      cti_research_dispatch_reader:
+        type: str
+        description: The dispatcher's run-file reader the driver runs.
+        default: /opt/hnx/orchestration/bin/hnx-dispatch-read
+      cti_research_dispatch_group:
+        type: str
+        description: The run-file group the units join.
+        default: hnx-{{ cti_research_dispatch_service }}_{{ cti_research_logical_id }}
+      cti_research_connect_timeout:
+        type: int
+        description: Seconds readiness waits for the research service to accept a connection.
+        default: 10
+      cti_research_restore_source:
+        type: str
+        description: The export directory a restore reads (<lane>/out, <lane>/state).
+        default: ''
+      cti_research_restore_force:
+        type: bool
+        description: Replace records a lane already holds when restoring.
+        default: false
+  readiness:
+    short_description: Check every dependency before anything is written (read-only).
+    options: *opts
+  health:
+    short_description: Judge the install and every placed job's last run record (read-only, never signs in).
+    options: *opts
+  backup:
+    short_description: Export the records and write the backup manifest.
+    options: *opts
+  export:
+    short_description: Export the lanes' records and summaries as a tree.
+    options: *opts
+  restore:
+    short_description: Restore the records from an export.
+    options: *opts
+  upgrade:
+    short_description: Validate an upgrade (a re-converge on the new driver).
+    options: *opts

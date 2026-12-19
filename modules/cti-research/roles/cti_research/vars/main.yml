@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable: the names every task and template shares.
+cti_research_marker: "managed by homelab-next (modules/cti-research)"
+cti_research_script: "{{ cti_research_bin_dir }}/hnx-cti-research"
+cti_research_unit_template: "hnx-{{ cti_research_logical_id }}@.service"
+cti_research_dropin_name: 10-lane.conf
+cti_research_auth_dir: "{{ cti_research_config_dir }}/credentials"
+cti_research_export_dir: "{{ cti_research_data_root }}/export"
+cti_research_lane_user:
+  real: "hnx-{{ cti_research_logical_id }}-real"
+  shadow: "hnx-{{ cti_research_logical_id }}-shadow"
+cti_research_lane_dirs: [out, state, consumed]
+cti_research_report_types: [brief]
+cti_research_tlps: [clear, green, amber, amber+strict, red]
+cti_research_shipped_lists: [cti, dimefil]
+cti_research_shipped_prompts: [brief, country-brief]
+cti_research_list_ids: "{{ (cti_research_shipped_lists + (cti_research_source_lists.keys() | list)) | unique | sort }}"
+cti_research_prompt_names: "{{ (cti_research_shipped_prompts + (cti_research_prompts.keys() | list)) | unique | sort }}"
+cti_research_forms:
+  ref: '^[A-Za-z0-9._~+/=:@%^-]{1,512}\Z'

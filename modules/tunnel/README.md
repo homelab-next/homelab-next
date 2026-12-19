@@ -14,7 +14,7 @@ secret value; those live only in the private overlay.
 |---|---|
 | Slot | `tunnel` (provisional: no contract yet), stateless |
 | Product | cloudflared 2026.10.7, `docker.io/cloudflare/cloudflared` pinned by tag and digest |
-| Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 256 MB, 2 GB |
+| Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 512 MB, 2 GB |
 | Role | `tunnel` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the token, read by name at deploy time) |
 | Egress | `internet` from `server`, outbound only (Cloudflare's edge, port 7844) |

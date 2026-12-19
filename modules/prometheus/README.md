@@ -12,7 +12,7 @@ names a real host, address, VM id or secret value; those live only in the privat
 | Slot | `metrics`, provisional (no contract yet; see "The slot") |
 | Adapter | the shared `homelabnext.conform.adapters.metrics:make`, a read-only client of the query, alert, rule and target endpoints |
 | Product | Prometheus 3.15.1, `docker.io/prom/prometheus` pinned by tag and digest |
-| Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 1 GB, 40 GB |
+| Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 2 GB, 40 GB |
 | Role | `prometheus` (role interface v1), a wrapper of the core `compose_app` |
 | Beside it | the core role `node_exporter` (control `metrics-agent`), applied to every guest |
 | Requires | `cap:secrets` (the publish token, scrape credentials), `cap:notify` (the alerts) |

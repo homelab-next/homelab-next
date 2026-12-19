@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# The accounts, then the directories, one owner each: the data root is root's, read by the module's
+# group; each lane's root and its working directories are that lane's user's alone (0700), so the
+# shadow lane can neither write nor read the real lane's records; export/ is root's.
+- name: Create the module's group
+  ansible.builtin.group:
+    name: "{{ cti_research_group }}"
+    system: true
+  when: cti_research_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create each lane's user (no home, no shell)
+  ansible.builtin.user:
+    name: "{{ cti_research_lane_user[item] }}"
+    group: "{{ cti_research_group }}"
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+  loop: "{{ cti_research_lanes }}"
+  when: cti_research_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the data root (root's, read by the module's group) and the export directory (root's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ cti_research_owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ cti_research_data_root }}", group: "{{ cti_research_group }}", mode: "0750"}
+    - {path: "{{ cti_research_export_dir }}", group: "{{ cti_research_owner_group }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [backup, export, restore, upgrade]
+
+- name: Create each lane's root and its working directories (the lane's user's alone)
+  ansible.builtin.file:
+    path: "{{ cti_research_data_root }}/{{ item.0 }}{{ '' if item.1 == '.' else '/' ~ item.1 }}"
+    state: directory
+    follow: false  # the lane user can replace any of these with a link; root re-owns the link, never its target
+    owner: "{{ cti_research_lane_user[item.0] }}"
+    group: "{{ cti_research_group }}"
+    mode: "0700"
+  loop: "{{ cti_research_lanes | product(['.'] + cti_research_lane_dirs) | list }}"
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1 }}"
+  tags: [backup, export, restore, upgrade]

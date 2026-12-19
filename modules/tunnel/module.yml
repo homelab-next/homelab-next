@@ -40,7 +40,7 @@ requires:
   hosts:
     - role: server
       kind: vm
-      footprint: {cpu: 1, memory_mb: 256, disk_gb: 2}
+      footprint: {cpu: 1, memory_mb: 512, disk_gb: 2}
       guest:
         baselines: [base]
       roles: [role:tunnel]

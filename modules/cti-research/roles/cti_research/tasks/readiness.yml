@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless every dependency is there before anything is written: the inputs (every job names an
+# existing list, template and a known report type), systemd and an interpreter, the dispatcher's user
+# and group (the orchestration role creates them), the research service's row and its answer to a
+# connection, and every secret in its form. It never signs in to the research service.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Every secret resolves, in its form
+      ansible.builtin.include_tasks: credentials.yml
+    - name: Look for systemd on the host
+      ansible.builtin.stat:
+        path: /run/systemd/system
+      register: cti_research_systemd_stat
+    - name: The host runs systemd
+      ansible.builtin.assert:
+        that: cti_research_systemd_stat.stat.isdir | default(false)
+        fail_msg: "cti-research: the host does not run systemd (the jobs are units)"
+    - name: The interpreter the driver runs is Python 3.11 or newer
+      ansible.builtin.command:
+        argv: [python3, -I, -c, "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"]
+      changed_when: false
+      check_mode: false
+    - name: Look for the dispatcher's user and run-file group (the orchestration role creates them)
+      ansible.builtin.getent:
+        database: "{{ item.db }}"
+        key: "{{ item.key }}"
+      loop:
+        - {db: passwd, key: "{{ cti_research_dispatch_owner }}"}
+        - {db: group, key: "{{ cti_research_dispatch_group }}"}
+      loop_control:
+        label: "{{ item.db }} {{ item.key }}"
+    - name: The registry rows resolve (the research service, and the notify service when one is named)
+      ansible.builtin.assert:
+        that: lookup('hnx_registry', item, field='url') is match('^https?://')
+        fail_msg: "cti-research: {{ item }} is not a service of the registry"
+      loop: "{{ [cti_research_research_id, cti_research_notify_id] | select | list }}"
+    - name: The research service accepts a connection
+      ansible.builtin.wait_for:
+        host: "{{ lookup('hnx_registry', cti_research_research_id, field='host') }}"
+        port: "{{ lookup('hnx_registry', cti_research_research_id, field='port') }}"
+        timeout: "{{ cti_research_connect_timeout | int }}"
+  tags: [readiness]

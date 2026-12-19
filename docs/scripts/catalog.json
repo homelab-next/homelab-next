@@ -14,7 +14,7 @@
       "owner": "maintainers",
       "path": "tools/migrate/agent_audit_backfill.py",
       "purpose": "Turn an archived agentmetry SQLite audit database into staged gzip NDJSON batches for the lake's agent_audit table (plan the archive, stage the batches in a local directory, upload them to the staging bucket), so the old audit events land in the same table the receiver fills.",
-      "status": "active",
+      "status": "deprecated",
       "trigger": [
         "manual"
       ]
@@ -840,6 +840,25 @@
     },
     {
       "exit": {
+        "0": "the client ran and succeeded (otherwise the client's own exit code)",
+        "127": "the real client could not be started",
+        "3": "the prompt or the call shape was refused; the client was not started"
+      },
+      "id": "cti-pipeline-prompt-guard",
+      "inputs": "the prompt on stdin and the client's arguments; the guard's settings file",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the real client's output and exit code; one record line per call (no prompt text)",
+      "owner": "platform",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/templates/guard-wrapper.sh.j2",
+      "purpose": "Stand in for the cloud CLI on the CTI jobs' PATH and pass the prompt through hnx prompt-check exec before the real client runs.",
+      "status": "active",
+      "trigger": [
+        "role:cti_pipeline"
+      ]
+    },
+    {
+      "exit": {
         "0": "every step succeeded",
         "1": "a step failed, could not start or was killed by a signal (its own status is in the run record; the steps after it did not run)",
         "143": "stopped (SIGTERM to the wrapper, the dispatcher's cancel)",
@@ -893,6 +912,27 @@
       "status": "active",
       "trigger": [
         "role:cti_pipeline"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the research was judged ok and no alert post failed",
+        "1": "the run ended not ok (empty, engine_error, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written",
+        "143": "stopped by SIGTERM (the research is asked to terminate; no record)",
+        "2": "refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)"
+      },
+      "id": "cti-research",
+      "inputs": "the job table, the source lists and the prompt templates (the config directory), the research service's HTTP API (account from systemd credentials), the dispatcher's run file (through its reader)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-cti-research",
+      "kind": "job",
+      "language": "python",
+      "outputs": "<lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines",
+      "owner": "operator",
+      "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research.py",
+      "purpose": "Run one bounded research on the research service for a named subject and source list, judge the report against the floors, tag it by form and write one record and a last-run summary under the lane's root.",
+      "status": "active",
+      "trigger": [
+        "role:cti_research"
       ]
     },
     {

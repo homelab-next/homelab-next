@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the module pins no artefact (the driver ships with the role), so an upgrade is a validated
+# re-converge: validate, export the records first, then converge. Run the health hook after.
+- name: Upgrade the CTI research jobs
+  hosts: mod_cti_research_worker
+  become: true
+  tasks:
+    - name: Validate the upgrade
+      ansible.builtin.include_role:
+        name: cti_research
+        tasks_from: upgrade
+    - name: Export the records first
+      ansible.builtin.include_role:
+        name: cti_research
+        tasks_from: export
+    - name: Converge on the new driver
+      ansible.builtin.include_role:
+        name: cti_research
