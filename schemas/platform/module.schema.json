@@ -2249,6 +2249,28 @@
         "retention": {
           "$ref": "#/$defs/retention"
         },
+        "staging_proof": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "date",
+            "evidence"
+          ],
+          "properties": {
+            "date": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?!\\n)",
+              "description": "When the export and the import were shown on staging."
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "Where the round trip is recorded (a drill record, a swap record or a report path)."
+            }
+          },
+          "description": "ADR-0008 decision 3: the export and import of this dataset were demonstrated on staging. Optional (additive); a public module's dataset without it needs the module on tools/staging_proof.allow.yml."
+        },
         "tlp": {
           "enum": [
             "clear",

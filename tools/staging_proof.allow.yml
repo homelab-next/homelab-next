@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# Modules that own data (a `data:` block) but record no `staging_proof` on a dataset yet (ADR-0008
+# decision 3: a stateful product is adopted only after export and import are shown on staging).
+# homelabnext.modules.rules.staging_proof_problems refuses a public module's dataset with no
+# `staging_proof` unless the module is listed here with the reason. A module leaves the list when
+# each of its datasets records the proof; a new module never joins it (the ratchet counts it).
+allow:
+  - module: alert-intake
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: assemblyline
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: audit-trail
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: caddy
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: caldera
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: cape
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: cti-pipeline
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: cti-research
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: dfir-iris
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: documents
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: freshrss
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: garage
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: gateway
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: ghidra
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: gitea
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: honeypot
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: iceberg-rest
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: intel-ingest
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: intelowl
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: keycloak
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: lab-checks
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: lake-writer
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: lakekeeper
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: media-automation
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: media
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: misp
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: nifi
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: ntfy
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: openproject
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: openwebui
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: orchestration
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: prowler
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: publishing
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: raptor
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: research
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: risk-score
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: source-census
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: stackstorm
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: stratus
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: synapse-cortex
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: technitium
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: tts
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: vector
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: velociraptor
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: vulnerability-intake
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: vulnerability-scanner
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: wazuh
+    reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)

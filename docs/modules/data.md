@@ -1,6 +1,6 @@
 ---
 summary: 'Module manifest reference: the data block and lifecycle safety (export, import, retention), and how config, credentials and identifiers are declared.'
-summary_of: outline:sha256:2a34da2303850d2f
+summary_of: outline:sha256:7509be2ed23c2c39
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: data, lifecycle safety and configuration
@@ -71,6 +71,66 @@ Slot-level export/import (rule 3): each stateful slot's protocol gains `export(d
 manifest` and `import_(src, manifest, limits=None)` (the shape of `conformance/protocols/migration.py`) in the slot's export formats with a MUST round-trip check; role interface 1.1
 adds `tasks/import.yml`; X-07 becomes slot-keyed ("every selected provider of a stateful slot passes
 that slot's round trip").
+
+## Exports that are not an open-format dump (ADR-0008)
+
+ADR-0008 decision 1 asks for an open-format dump. A `database` dataset is dumped by the export timer
+(`pg_dump -Fc`, MariaDB `--single-transaction`), and the datasets declaring `json`, `jsonl` or
+`zone-file` write those formats. The datasets below declare `object-tree`: a verified copy of the
+product's own files, usable to restore the same product but not an open-format dump (STIX, JSON). None
+of them is small enough to build here (each needs its own mapping and loss note, decision 4), so each is
+an **accepted exception**, not a gap hidden by the import check; the operator may overrule any row.
+No module holds STIX as its own state, so no STIX export is owed yet. A dataset leaves this table when
+its export declares an open format.
+
+| Module | Dataset | Kind | Reason |
+|---|---|---|---|
+| alert-intake | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| assemblyline | results | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| audit-trail | spool | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| caddy | acme | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| caldera | operations | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| caldera | adversaries | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| caldera | agents | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| caldera | artifacts | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| cape | results | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| cti-pipeline | store | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| cti-research | records | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| dfir-iris | files | files | plain files copied as a tree, already an open layout |
+| documents | library | files | plain files copied as a tree, already an open layout |
+| garage | store | state | object-store metadata snapshot plus the data tree; the store is the portable layer itself (S3 API), a product dump adds nothing |
+| gateway | usage | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| ghidra | results | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| ghidra | projects | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| gitea | instance | state | the forge is exported by its own git repositories; the instance state copy is for restore, repositories are cloneable |
+| honeypot | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| intel-ingest | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| lab-checks | results | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| lake-writer | staging | object-prefix | staging objects copied as a tree; transient by design, rebuilt from the sources |
+| lake-writer | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| media-automation | config | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| media | config | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| ntfy | auth | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| openproject | attachments | files | plain files copied as a tree, already an open layout |
+| prowler | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| raptor | runs | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| risk-score | ledger | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| source-census | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| stratus | results | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| tts | voice | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| vector | staging | object-prefix | staging objects copied as a tree; transient by design, rebuilt from the sources |
+| vector | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| velociraptor | server-state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| vulnerability-intake | spool | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+
+## Staging proof (ADR-0008 decision 3)
+
+A module that owns data is stateful. Each of its datasets declares `export` and `import` (the schema
+requires both) and a `staging_proof` (`date`, `evidence`): when and where the export and import were
+shown on staging. The loader refuses a module of the repository's `modules/` tree's dataset with no `staging_proof` unless the module
+is listed in `tools/staging_proof.allow.yml` with a reason. Every module that owned data when the gate
+arrived is listed (none records a proof yet); the list only shrinks, and a new module never joins it
+(`tools/allowlist_ratchet.py` counts it). Overlay and example modules are not held to it.
 
 ## `config:`, credentials and identifiers
 
