@@ -24,7 +24,10 @@ PATHS = [
 
 def render(name: str, **over) -> str:
     env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(TEMPLATES), undefined=jinja2.StrictUndefined
+        loader=jinja2.FileSystemLoader(TEMPLATES),
+        undefined=jinja2.StrictUndefined,
+        # shell scripts and unit files, not HTML: escaping would corrupt them (as Ansible renders)
+        autoescape=jinja2.select_autoescape(default=False),
     )
     env.filters["quote"] = lambda s: shlex.quote(str(s))
     env.filters["ternary"] = lambda c, a, b: a if c else b
