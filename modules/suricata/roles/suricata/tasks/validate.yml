@@ -20,6 +20,7 @@
       - suricata_eve_max_age_seconds | int > suricata_stats_interval | int
       - suricata_max_insert_data_fail | int >= -1
       - (suricata_textfile_dir == '') or (suricata_textfile_dir is match(suricata_path_pattern))
+      - suricata_metrics_script is match(suricata_path_pattern)
       - suricata_metrics_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
       - suricata_af_packet_buffer_bytes | int >= 1048576
       - suricata_capture_bpf_filter is string

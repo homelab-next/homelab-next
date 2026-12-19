@@ -77,7 +77,6 @@ def main(argv=None):
         tmp = a.out + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(render(values, time.time()))
-        os.chmod(tmp, 0o644)
         os.replace(tmp, a.out)
     except OSError as exc:
         print(f"hnx-suricata-metrics: cannot write {a.out}: {exc}", file=sys.stderr)

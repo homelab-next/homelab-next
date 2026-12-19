@@ -60,6 +60,7 @@ suricata_systemd_dir: /etc/systemd/system
 suricata_last_run_dir: /var/lib/homelabnext/last-run
 suricata_last_run_group: root
 suricata_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+suricata_metrics_script: /usr/local/libexec/homelabnext/hnx-suricata-metrics
 # Health also reads tcp.insert_data_normal_fail (reassembly could not insert a segment: a memcap hit or
 # lost sequence state, the 2026-12-06 storm's signature). Cumulative since start: -1 only reports it,
 # 0 or more fails health above that count.

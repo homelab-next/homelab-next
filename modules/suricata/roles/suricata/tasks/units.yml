@@ -32,7 +32,7 @@
     - name: Install the metrics script
       ansible.builtin.copy:
         src: hnx-suricata-metrics.py
-        dest: /usr/local/libexec/homelabnext/hnx-suricata-metrics
+        dest: "{{ suricata_metrics_script }}"
         mode: "0755"
 
     - name: Install the metrics service and timer
@@ -46,7 +46,9 @@
     - name: Reload systemd when a unit changed
       ansible.builtin.command:
         argv: ["{{ suricata_systemctl_cli }}", daemon-reload]
-      when: suricata_metrics_units is changed
+      when:
+        - suricata_service_manage | bool
+        - suricata_metrics_units is changed
       changed_when: true
 
     - name: Read whether the timer is enabled and active
@@ -57,6 +59,7 @@
       changed_when: false
       failed_when: false
       check_mode: false
+      when: suricata_service_manage | bool
 
     - name: Enable and start the timer
       ansible.builtin.command:
@@ -64,4 +67,5 @@
       changed_when: true
       when:
         - not ansible_check_mode
+        - suricata_service_manage | bool
         - suricata_metrics_timer_state.results[0].stdout | trim != 'enabled' or suricata_metrics_timer_state.results[1].stdout | trim != 'active'

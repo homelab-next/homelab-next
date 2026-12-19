@@ -187,6 +187,10 @@ argument_specs:
         type: path
         description: 'The shared last-run writer.'
         default: /usr/local/libexec/homelabnext/hnx-last-run
+      suricata_metrics_script: &idms
+        type: path
+        description: 'Where the capture-counter metrics script is installed.'
+        default: /usr/local/libexec/homelabnext/hnx-suricata-metrics
       suricata_max_insert_data_fail: &idif
         type: int
         description: 'Health: the most tcp.insert_data_normal_fail since start before health fails; -1 only reports it.'
@@ -214,6 +218,7 @@ argument_specs:
       suricata_last_run_dir: *idld
       suricata_last_run_group: *idlg
       suricata_last_run_writer: *idlw
+      suricata_metrics_script: *idms
       suricata_max_insert_data_fail: *idif
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
@@ -247,6 +252,7 @@ argument_specs:
       suricata_last_run_dir: *idld
       suricata_last_run_group: *idlg
       suricata_last_run_writer: *idlw
+      suricata_metrics_script: *idms
       suricata_max_insert_data_fail: *idif
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
@@ -278,6 +284,7 @@ argument_specs:
       suricata_last_run_dir: *idld
       suricata_last_run_group: *idlg
       suricata_last_run_writer: *idlw
+      suricata_metrics_script: *idms
       suricata_max_insert_data_fail: *idif
       suricata_eve_max_age_seconds: *id011
       suricata_af_packet_buffer_bytes: *id012
