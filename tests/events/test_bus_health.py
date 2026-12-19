@@ -99,9 +99,10 @@ def test_probe_forwarder_reads_the_health_answer():
         def log_message(self, *a):
             return None
 
-    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    host = socket.gethostbyname("localhost")
+    srv = http.server.HTTPServer((host, 0), H)
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    base = f"http://{host}:{srv.server_address[1]}"
     try:
         assert health.probe_forwarder(f"{base}/ok") is True
         assert health.probe_forwarder(f"{base}/down") is False  # its bus is down
@@ -109,7 +110,7 @@ def test_probe_forwarder_reads_the_health_answer():
     finally:
         srv.shutdown()
         srv.server_close()
-    assert health.probe_forwarder("http://127.0.0.1:1/healthz", timeout=1) is False
+    assert health.probe_forwarder(f"{base}/ok", timeout=1) is False  # nothing listens now
 
 
 def test_parse_consumers():

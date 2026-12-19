@@ -21,6 +21,7 @@ import argparse
 import json
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -155,7 +156,7 @@ def _add_auth(p: argparse.ArgumentParser) -> None:
     p.add_argument("--secrets-dir", help="files named after secret references (else env)")
 
 
-def _health(a: argparse.Namespace) -> int:
+def _health(a: argparse.Namespace, clock: Callable[[], float] = time.time) -> int:
     """0 when written; 100 when the bus could not be reached (a file with only the timestamp and
     the liveness is still written, so the absent series read as fails)."""
     from . import health, intake
@@ -180,7 +181,7 @@ def _health(a: argparse.Namespace) -> int:
         else {
             "dead": {},
             "lag": {},
-            "at": time.time(),
+            "at": clock(),
             **({"forwarder": int(probe())} if probe else {}),
         }
     )
