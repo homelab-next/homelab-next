@@ -542,6 +542,46 @@ def test_an_override_can_disable_or_add_an_engine_and_a_bad_one_is_refused(tmp_p
         assert r.returncode != 0 and "compose_app_export_engines" in r.stdout + r.stderr
 
 
+def test_a_database_image_the_detection_does_not_know_fails_the_role_until_named(tmp_path):
+    """LL-722: a service on a pg-family image with an empty job list was installed with no dump, silently."""
+    spec = {
+        "services": {
+            "pg": {
+                "image": "registry.example.test/community/pg-gvm",
+                "tag": "stable",
+                "digest": "sha256:" + "e" * 64,
+            },
+            "web": SPEC["services"]["web"],
+        }
+    }
+    r = run_role(tmp_path, "compose_app", "export_timer", role_vars(tmp_path, spec=spec))
+    assert r.returncode != 0
+    out = r.stdout + r.stderr
+    assert "pg" in out and "no dump job" in out
+    assert not (tmp_path / "units" / "hnx-export-app.timer").exists()
+    named = tmp_path / "named"
+    named.mkdir()
+    ok = run_role(
+        named,
+        "compose_app",
+        "export_timer",
+        role_vars(named, spec=spec, compose_app_export_engines={"pg": "postgres"}),
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert json.loads((named / "opt" / "export-manifest.json").read_text())["jobs"] == [
+        {"service": "pg", "engine": "postgres"}
+    ]
+    skipped = tmp_path / "skipped"
+    skipped.mkdir()
+    none = run_role(
+        skipped,
+        "compose_app",
+        "export_timer",
+        role_vars(skipped, spec=spec, compose_app_export_engines={"pg": "none"}),
+    )
+    assert none.returncode == 0, none.stdout + none.stderr  # deliberate: nothing to keep
+
+
 def test_an_application_with_no_database_gets_no_timer(tmp_path):
     spec = {"services": {"web": SPEC["services"]["web"], "cache": SPEC["services"]["cache"]}}
     r = run_role(tmp_path, "compose_app", "export_timer", role_vars(tmp_path, spec=spec))
