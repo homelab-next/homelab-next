@@ -321,7 +321,10 @@ def test_the_metrics_timer_installs_its_units_and_a_second_run_changes_nothing(t
     script = tmp_path / "libexec" / f"hnx-{MID}-metrics"
     assert script.stat().st_mode & 0o111
     unit = (tmp_path / "units" / f"hnx-{MID}-metrics.service").read_text()
-    assert f"ExecStart=/usr/local/libexec/homelabnext/{script.name} --out {tmp_path}/textfile/hnx_{MID}.prom" in unit
+    assert (
+        f"ExecStart=/usr/local/libexec/homelabnext/{script.name} --out {tmp_path}/textfile/hnx_{MID}.prom"
+        in unit
+    )
     assert "UMask=0022" in unit
     assert (tmp_path / "units" / f"hnx-{MID}-metrics.timer").exists()
     assert "systemctl" not in (tmp_path / "calls.log").read_text()  # service_manage is false
