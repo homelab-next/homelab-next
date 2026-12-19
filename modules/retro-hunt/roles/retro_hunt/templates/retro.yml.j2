@@ -1,0 +1,8 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module retro-hunt, role retro_hunt); local changes are overwritten.
+# No secret is in this file: the credentials are owner-only files beside it.
+{% set extra_lake = {} %}
+{% if retro_hunt_lake_ca_file != '' %}{% set _ = extra_lake.update({'ca_file': retro_hunt_lake_ca_file}) %}{% endif %}
+{% if retro_hunt_lake_read_catalog != '' %}{% set _ = extra_lake.update({'read_catalog': retro_hunt_lake_read_catalog}) %}{% endif %}
+{% set doc = retro_hunt_settings | combine({'lake': extra_lake}, recursive=True) -%}
+{{ doc | to_nice_yaml(indent=2) }}

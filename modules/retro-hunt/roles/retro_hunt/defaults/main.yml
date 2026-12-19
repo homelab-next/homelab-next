@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+retro_hunt_user: hnx-retro-hunt
+retro_hunt_group: hnx-retro-hunt
+retro_hunt_hnx_bin: /opt/hnx/bin/hnx
+# the lake login (the domain, the warehouse, the engine's catalog name and the platform's URL are the
+# site's: no defaults). The login reads four soc event tables and reads and writes the namespace retro.
+retro_hunt_lake_user: retro-hunt
+retro_hunt_lake_ca_file: ""
+retro_hunt_lake_read_catalog: ""
+retro_hunt_reader_cred: secret:retro-hunt/reader-password
+# the threat-intel platform: a key of its own and the CA it is verified against (no unverified call)
+retro_hunt_intel_types: [domain, hostname, ip-src, ip-dst, sha256, url]
+retro_hunt_threat_intel_key_cred: secret:retro-hunt/threat-intel-key
+retro_hunt_threat_intel_ca_cred: secret:retro-hunt/ca
+# the job's bounds (homelabnext.retro.settings): starting notes, the site sets the real numbers
+retro_hunt_lookback_days: 30
+retro_hunt_span_days: 7
+retro_hunt_statement_deadline_s: 300
+retro_hunt_batch_size: 2000
+retro_hunt_chunk_size: 200
+retro_hunt_max_statements_per_run: 400
+retro_hunt_max_runtime_s: 3000
+retro_hunt_max_indicators_per_day: 20000
+retro_hunt_max_pages_per_run: 50
+retro_hunt_max_entities: 50
+retro_hunt_ignore_domains: []
+retro_hunt_ignore_networks: []
+retro_hunt_export_dir: /var/lib/hnx-modules/retro-hunt/export
+retro_hunt_restore_source: ""
+# the timer: once a day, on the calendar (never an interval: LL-041), with a 300 second random delay
+retro_hunt_oncalendar: "*-*-* 03:40:00 UTC"
+retro_hunt_lake_query_id: lake-query
+retro_hunt_lake_catalog_id: lake-catalog
+retro_hunt_unit_dir: /etc/systemd/system
+retro_hunt_systemctl_cli: systemctl
+# the unit reports its runs to the shared last-run record (role last_run)
+retro_hunt_last_run_dir: /var/lib/homelabnext/last-run
+retro_hunt_last_run_group: root
+retro_hunt_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# how the check runs AS the service user (the state is the service user's alone); a role test runs
+# unprivileged and sets this to an empty list
+retro_hunt_as_service_user: [runuser, -u, "{{ retro_hunt_user }}", --]

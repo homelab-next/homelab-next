@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module retro-hunt): the daily run, on the calendar, never an interval.
+[Unit]
+Description=Retro hunt, once a day
+
+[Timer]
+OnCalendar={{ retro_hunt_oncalendar }}
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target
