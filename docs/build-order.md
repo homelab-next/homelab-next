@@ -105,10 +105,6 @@ capability fails unless the operator applied the `experimental-growth` label
 ([CONTRIBUTING.md](../CONTRIBUTING.md), "Experimental and frozen components").
 Today it lists:
 
-- **StackStorm**, *experimental* until a lab host runs it ([stackstorm.md](stackstorm.md)). The
-  workflow packs stay a product-neutral spec and `hnx workflows validate` stays blocking; the
-  orchestration controller stays the agent-session scheduler (the two do different jobs:
-  [workflows.md](workflows.md)).
 - **Code Mode**, *frozen* at its current step until the core lab runs (CM-7 and CM-8 not built;
   [codemode.md](codemode.md), ADR-0031).
 - **The strategy stack** (objectives, requirements, RFIs, measures), *frozen*
