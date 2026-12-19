@@ -124,6 +124,8 @@ vulnerability_finding) are written in exactly the columns of the pinned lake sch
 conventions and are staged under their own table names for the lake writer to take. `raw_archive` is the source census's table; its
 columns are the module's contract.
 
+Command-line values in `process_activity` are redacted at write, and the table stays TLP red.
+
 **Severity** is OCSF's `severity_id` (1 informational, 2 low, 3 medium, 4 high, 5 critical), derived from
 the severity the **source** grades, through a documented band table, never a rule level copied across
 (the old pipeline wrote the manager's 0-15 `rule_level` into the column, so a level 12 read as "severity
