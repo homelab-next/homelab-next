@@ -17,7 +17,7 @@ REGISTERS_OUT := build/registers
 help:
 	@echo "targets: check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-canary agent-lint prompts-lint memory-replay injection-check injection-report workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check licence-check clean"
 	@echo "experimental and frozen components (tools/experimental.yml; never in check): experimental"
-	@echo "Code Mode golden suites (CM-6; frozen, run by experimental): codemode-golden-report"
+	@echo "Code Mode golden suites (CM-6; checked in gates): codemode-golden-report"
 	@echo "hygiene: helpers-lint dup-check tls-lint (and the F-23 edge lint) workstation-lint run-output-lint keyring-check keyring"
 	@echo "knowledge graph (local docs/graph/, integrity checked in gates): graph"
 	@echo "strategy to task (examples/strategy, docs/strategy.md; frozen, run by experimental): strategy"
@@ -151,6 +151,8 @@ gates:
 	$(PY) -m homelabnext.cli docs capabilities check
 	$(PY) -m homelabnext.cli docs index check docs/README.md docs/adr/README.md
 	$(PY) -m homelabnext.cli docs facts check
+	$(PY) -m homelabnext.cli codemode gen --check
+	$(PY) -m homelabnext.cli golden codemode --check $(CODEMODE_GOLDEN)
 	$(PY) -m homelabnext.cli status catalog check
 	$(PY) -m homelabnext.cli status views check
 	$(PY) -m homelabnext.cli graph check

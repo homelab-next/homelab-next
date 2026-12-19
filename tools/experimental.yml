@@ -35,22 +35,6 @@
 #   code       optional: modules of its own inside a security-critical unit, which the coverage
 #              floor (tools/coverage_floor.py) leaves out of that unit, as it leaves out the tests
 components:
-  code-mode:
-    status: frozen
-    decided: 2026-10-31
-    why: >-
-      Frozen at CM-6 (CM-7 and CM-8 are not built). Agents use normal broker actions meanwhile;
-      the code stays and is not deleted.
-    until: the core lab runs (docs/build-order.md, "The v0 slice")
-    docs: [docs/codemode.md, docs/adr/0031-code-mode-through-the-broker.md]
-    tests:
-      - tests/codemode
-      - tests/golden/test_golden_codemode.py
-    gates:
-      - python -m homelabnext.cli codemode gen --check
-      - python -m homelabnext.cli golden codemode --check homelabnext/golden/examples/codemode/report.json
-      - python -m homelabnext.cli conform report --capability codemode-executor --capability codemode-runner
-    conform: [codemode-executor, codemode-runner]
   strategy:
     status: frozen
     decided: 2026-10-31

@@ -38,7 +38,7 @@ __all__ = [
 #: named (``--capability``) and ``make experimental`` runs them
 #: (``projects`` stays blocking although the home-built store is frozen: the same suite holds the
 #: OpenProject adapter, the lab's one projects backend, to the contract)
-EXPERIMENTAL: tuple[str, ...] = ("codemode-executor", "codemode-runner")
+EXPERIMENTAL: tuple[str, ...] = ()
 
 
 class ConformError(Exception):
