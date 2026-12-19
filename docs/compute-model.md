@@ -918,6 +918,19 @@ or the replay, a decision role by a decision suite; the report must hold exactly
 suites' runs, each of its suite's kind, and no canary entry for a role the table lacks; the role
 kinds (`inputs.kinds`) and the code that decides a verdict (`inputs.code`: the golden runner, its
 scorers, the suite loader and the model client) are pinned inputs.
+**Golden tasks for agents** (PRJ-042 step 11, `homelabnext.golden.agents`, `hnx golden agents`).
+The suites above judge a model role; an agent is a profile (its `default_task_description` is its
+charter and prompt) on a role. A manifest (`hnx-agent-golden/1`, example in
+`homelabnext/golden/examples/agents/`) lists each agent's profile, its chat suite (the synthetic tool
+results are in each task's prompt; the profile's own text becomes the system message, so a suite never
+copies the charter) and any further files it is made of. `hnx golden agents run` replays them through the
+gateway and writes `results-DATE.json`, with the digest of every source file, the suite and the system
+prompt, and the role's pins. `hnx golden agents check` fails when the newest results are missing, failed,
+fake (`--require-live`), or **stale**: a profile, charter, suite or model pin differs from what the results
+recorded. That is the trigger: change a model, a prompt or a charter and the check stays red until the set
+is rerun and its results committed. It judges charter, prompt and model on fixed evidence in one turn;
+tool plumbing is the Code Mode harness's job.
+
 A suite or cascade role the table does not have is not run and is no problem here (`hnx decide
 lint` holds every tracked spec's model tiers to the repository's table, rule `model-roles`), so an overlay that
 keeps a subset of the example roles, or serves `fast-classifier` as a decision model, is
