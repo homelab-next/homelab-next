@@ -130,3 +130,22 @@ def test_manifest_refuses_absolute_and_missing_paths(tmp_path):
 def test_shipped_example_suite_parses(world):
     manifest, *_ = world
     assert len(ag.load_agent_suite(manifest.agents[0]).tasks) == 3
+
+
+def test_cli_check_exit_codes(world, tmp_path, capsys):
+    from homelabnext.golden import cli
+
+    manifest, table, results, d = world
+    roles = tmp_path / "roles.json"
+    roles.write_text(json.dumps(role_doc()))
+    argv = [
+        "agents", "check", "--manifest", str(manifest.path), "--roles", str(roles),
+        "--results-dir", str(results),
+    ]  # fmt: skip
+    assert cli.main(argv) == 1  # no results yet
+    run_and_store(manifest, table, results)
+    assert cli.main(argv) == 0
+    profile = d / "example-triage.profile.yaml"
+    profile.write_text(profile.read_text().replace("one alert", "an alert"))
+    assert cli.main(argv) == 1
+    assert "rerun the golden set" in capsys.readouterr().err
