@@ -85,6 +85,10 @@ argument_specs:
         type: int
         description: Health fails when the last successful scan is older than this many hours (0 does not judge).
         default: 192
+      prowler_held_reason:
+        type: str
+        description: 'Pause scans and their health age check while an owner hold is active; empty lifts the hold.'
+        default: ""
       prowler_health_timeout:
         type: int
         description: Seconds a health probe may take.

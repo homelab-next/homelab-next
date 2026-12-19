@@ -81,6 +81,8 @@ class FakeDnsAdmin:
         self.tokens: set[str] = set()
         self.logins = 0
         self.recursion = "AllowOnlyForPrivateNetworks"
+        self.apps: dict[str, dict[str, Any]] = {}
+        self.app_install_requests: list[tuple[str, str]] = []
         self._sessions = itertools.count(1)
         self._lock = threading.Lock()
         self._httpd = ThreadingHTTPServer((LOOPBACK, 0), self._handler())
@@ -127,6 +129,32 @@ class FakeDnsAdmin:
             return 200, {"username": self.user, "status": "ok"}, "json"
         if path == "settings/get":
             return 200, {"response": {"recursion": self.recursion}, "status": "ok"}, "json"
+        if path == "apps/list":
+            rows = [{"name": name} for name in sorted(self.apps)]
+            return 200, {"response": {"apps": rows}, "status": "ok"}, "json"
+        if path == "apps/downloadAndInstall":
+            name = form.get("name", "")
+            self.app_install_requests.append((name, form.get("url", "")))
+            self.apps[name] = {
+                "enableLogging": False,
+                "maxQueueSize": 200000,
+                "maxLogDays": 0,
+                "maxLogRecords": 0,
+                "enableVacuum": False,
+                "useInMemoryDb": False,
+                "sqliteDbPath": "querylogs.db",
+                "connectionString": "Data Source='{sqliteDbPath}'; Cache=Shared;",
+            }
+            return 200, {"response": {"installedApp": {"name": name}}, "status": "ok"}, "json"
+        if path == "apps/config/get":
+            config = self.apps.get(form.get("name", ""))
+            if config is None:
+                return 200, {"status": "error", "errorMessage": "No such app."}, "json"
+            return 200, {"response": {"config": json.dumps(config)}, "status": "ok"}, "json"
+        if path == "apps/config/set":
+            name = form.get("name", "")
+            self.apps[name] = json.loads(form["config"])
+            return 200, {"response": {}, "status": "ok"}, "json"
         if path == "zones/list":
             zs = [{"name": n, "type": "Primary"} for n in sorted(self.zones)]
             return 200, {"response": {"zones": zs}, "status": "ok"}, "json"

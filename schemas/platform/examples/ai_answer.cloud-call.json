@@ -1,0 +1,27 @@
+{
+  "source": "model",
+  "producer": "cli-guard",
+  "provider": "example-provider/example-model",
+  "why": [
+    {
+      "tier": "small",
+      "outcome": "below-threshold"
+    },
+    {
+      "tier": "large",
+      "outcome": "overflow"
+    }
+  ],
+  "grounding": {
+    "outcome": "review",
+    "cited": 4,
+    "grounded": 3,
+    "kinds_not_found": [
+      "ipv4"
+    ]
+  },
+  "prompt_check": {
+    "verdict": "allowed",
+    "release_id": "rel-1"
+  }
+}

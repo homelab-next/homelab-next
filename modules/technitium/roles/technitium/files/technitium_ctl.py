@@ -27,6 +27,8 @@ message on stderr and exit 1; exit 2 is a usage error):
   archive-apply  place the allowlisted files of that tar into a (stopped) server's config folder
   answers        ask a server over DNS (port 53) and check what it says
   compare        every record, and every answer, of one server against another
+  apps-ensure    install and configure the Query Logs (Sqlite) app
+  apps-check     require the Query Logs (Sqlite) app to be installed
 
 The admin password is never an argument: it is read from the environment variable named by
 ``--password-env`` (default ``HNX_TECHNITIUM_PASSWORD``) and sent in a POST form, never in a URL.
@@ -660,6 +662,59 @@ def cmd_compare(args: argparse.Namespace) -> dict[str, Any]:
     return {"zones": report, "dns_answers_compared": queries}
 
 
+# -------------------------------------------------------------------------- query log app
+QUERY_LOG_APP = "Query Logs (Sqlite)"
+
+
+def _installed_apps(api: Api) -> list[dict[str, Any]]:
+    return list(api.call("apps/list")["response"].get("apps", []))
+
+
+def cmd_apps_check(args: argparse.Namespace) -> dict[str, Any]:
+    names = {str(app.get("name", "")) for app in _installed_apps(_api(args))}
+    if QUERY_LOG_APP not in names:
+        raise Refused(f"{QUERY_LOG_APP} app is not installed")
+    return {"installed": True}
+
+
+def cmd_apps_ensure(args: argparse.Namespace) -> dict[str, Any]:
+    if not args.url.startswith("https://"):
+        raise Refused("the app package URL must use https")
+    if not 1 <= args.max_days <= 365:
+        raise Refused("the query log retention must be between 1 and 365 days")
+    api = _api(args)
+    names = {str(app.get("name", "")) for app in _installed_apps(api)}
+    changed = False
+    if QUERY_LOG_APP not in names:
+        api.call("apps/downloadAndInstall", name=QUERY_LOG_APP, url=args.url)
+        changed = True
+
+    doc = api.call("apps/config/get", name=QUERY_LOG_APP)
+    raw_config = doc["response"].get("config")
+    if raw_config is None or raw_config == "":
+        config: dict[str, Any] = {}
+    else:
+        try:
+            config = json.loads(raw_config)
+        except (TypeError, ValueError):
+            raise Refused(f"{QUERY_LOG_APP} app config is not JSON") from None
+        if not isinstance(config, dict):
+            raise Refused(f"{QUERY_LOG_APP} app config is not a JSON object")
+
+    desired = {
+        "enableLogging": True,
+        "maxLogDays": args.max_days,
+        "useInMemoryDb": False,
+        "sqliteDbPath": "querylogs.db",
+        "connectionString": "Data Source='{sqliteDbPath}'; Cache=Shared;",
+    }
+    if any(config.get(key) != value for key, value in desired.items()):
+        config.update(desired)
+        api.call("apps/config/set", name=QUERY_LOG_APP, config=json.dumps(config, sort_keys=True))
+        changed = True
+    return {"changed": changed, "installed": True, "maxLogDays": args.max_days}
+
+
 # ------------------------------------------------------------------------------------- the CLI
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -722,6 +777,14 @@ def _parser() -> argparse.ArgumentParser:
     sp.add_argument("--dns-old", help="host:port of the old server's DNS, to compare answers too")
     sp.add_argument("--dns-new", help="host:port of the new server's DNS")
     sp.set_defaults(fn=cmd_compare)
+    sp = sub.add_parser("apps-ensure")
+    api_args(sp)
+    sp.add_argument("--url", required=True)
+    sp.add_argument("--max-days", type=int, required=True)
+    sp.set_defaults(fn=cmd_apps_ensure)
+    sp = sub.add_parser("apps-check")
+    api_args(sp)
+    sp.set_defaults(fn=cmd_apps_check)
     return p
 
 

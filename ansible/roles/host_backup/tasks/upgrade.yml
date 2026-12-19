@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Nothing pinned; the vendor's package follows the patching control.
+- name: Nothing to do for upgrade
+  ansible.builtin.debug:
+    msg: host_backup has no upgrade step
+  tags: [upgrade]

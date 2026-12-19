@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Refuse a host that is not Debian-family (the role installs the vendor's Debian package)
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: "host_backup supports Debian-family hosts only (got {{ ansible_facts['os_family'] }})"
+
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Install the backup client
+  ansible.builtin.include_tasks: client.yml
+  when: host_backup_install_client | bool
+
+- name: Write the credentials, the backup script and its timer
+  ansible.builtin.include_tasks: config.yml

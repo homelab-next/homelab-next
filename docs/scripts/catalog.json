@@ -1339,6 +1339,27 @@
     },
     {
       "exit": {
+        "0": "the snapshot was written and every required path was in it",
+        "1": "a required path was missing, or the client failed",
+        "2": "no credentials in the environment"
+      },
+      "id": "host-backup",
+      "inputs": "the role's rendered settings (baked into this file); the backup token's secret and the server certificate fingerprint from the owner-only environment file (PBS_PASSWORD, PBS_FINGERPRINT)",
+      "installs_to": "/usr/local/libexec/homelabnext/host-backup",
+      "kind": "job",
+      "language": "shell",
+      "outputs": "one snapshot on the backup server; last-run (exit status) under the role's state directory",
+      "owner": "platform",
+      "path": "ansible/roles/host_backup/templates/backup.sh.j2",
+      "purpose": "Copy a host's declared configuration and state paths into one file-level snapshot on the backup server (type host, the host's namespace), and record the run's exit status for the role's health hook.",
+      "status": "active",
+      "trigger": [
+        "timer:host_backup/backup",
+        "role:host_backup"
+      ]
+    },
+    {
+      "exit": {
         "0": "every entry refreshed",
         "1": "at least one entry failed (its previous token file is left as it was)",
         "2": "usage or configuration error"
@@ -1385,7 +1406,7 @@
         "1": "some file is not"
       },
       "id": "hygiene",
-      "inputs": "the tracked tree (git ls-files), from the repository root or ROOT",
+      "inputs": "the tracked tree (git ls-files), from the repository root or ROOT; tools/published_media.json",
       "kind": "check",
       "language": "python",
       "outputs": "one line per problem, or hygiene: clean",
@@ -1839,6 +1860,7 @@
         "timer:hardware_metrics/hnx-hardware-metrics",
         "timer:honeypot/lake",
         "timer:honeypot/report",
+        "timer:host_backup/backup",
         "timer:intel_ingest/intel-ingest",
         "timer:kernel_module_options/hnx-module-options-check",
         "timer:lab_checks/lab-checks",
@@ -1882,7 +1904,7 @@
         "2": "misconfiguration"
       },
       "id": "leak-scan",
-      "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE",
+      "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json",
       "invariant": [
         "F-05",
         "F-18",
@@ -2287,7 +2309,7 @@
         "2": "usage error or bad allowlist"
       },
       "id": "no-raw-endpoints",
-      "inputs": "the tree; tools/no_raw_endpoints.allow.yml",
+      "inputs": "the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.json",
       "invariant": [
         "X-01"
       ],
@@ -2550,7 +2572,7 @@
         "2": "misconfiguration (not an overlay, unreadable .sops.yaml or marker)"
       },
       "id": "private-leak-check",
-      "inputs": "mode: private (the private overlay's CI) or public (this repository); a checkout root",
+      "inputs": "mode: private (the private overlay's CI) or public (this repository); a checkout root; tools/published_media.json",
       "invariant": [
         "F-21"
       ],
@@ -2573,7 +2595,7 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
-      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base)",
+      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
       ],

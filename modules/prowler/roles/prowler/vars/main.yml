@@ -16,6 +16,9 @@ prowler_unit_dir: /etc/systemd/system
 prowler_scan_unit: "hnx-{{ prowler_logical_id }}-scan.service"
 prowler_scan_timer: "hnx-{{ prowler_logical_id }}-scan.timer"
 prowler_systemctl_cli: systemctl
+prowler_scan_job_id: timer:prowler/scan
+# Same percent encoding as role last_run's record_path helper.
+prowler_scan_job_record: "{{ prowler_last_run_dir }}/{{ prowler_scan_job_id | replace(':', '%3A') | replace('/', '%2F') }}.json"
 prowler_owner_group: root
 # "<access key id>:<secret access key>": the id is upper-case letters and digits, the key the base64
 # alphabet; a value of another shape is refused before anything is written
