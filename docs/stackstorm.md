@@ -887,9 +887,13 @@ excerpt drifts from it):
                          "$JS.ACK.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.*",
                          "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.>",
                          "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-proposal-created",
+                         "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-decision-requested",
                          "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-proposal-created",
+                         "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-decision-requested",
                          "$JS.ACK.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.*",
-                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.>"]},
+                         "$JS.ACK.HNXLAB_BROKER.st2-decision-requested.*.*.*.*.*",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.>",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-decision-requested.*.*.*.*.>"]},
    "subscribe": {"allow": ["_INBOX.hnx-st2-bridge.>"]}}}
 ]
 ```

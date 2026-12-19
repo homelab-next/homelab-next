@@ -1389,7 +1389,7 @@ def test_an_approved_request_st2_submitted_runs_exactly_once(tmp_path):
     rid = _held(svc, pdir, kv, 1)
     svc.approve(rid, "sso:operator-one")
     bridge.poll()
-    [returned] = [e for e in hook.events if e["type"] == st2_runtime.DECISION_EVENT]
+    [returned] = [e for e in hook.events if e["type"] == "homelabnext.decision.returned"]
     assert (returned["type"], returned["data"]["decision_id"]) == (st2_runtime.DECISION_EVENT, rid)
     assert st2_matches(rules_of()["homelabnext/rules/on_approved_run.yaml"], returned)
     admitted = st2_runtime.admit(
