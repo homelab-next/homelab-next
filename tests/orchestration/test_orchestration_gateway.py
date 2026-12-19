@@ -51,7 +51,7 @@ def test_sync_joins_turns_by_tag_and_settles_only_finished_jobs(filled):
     ]
     turns = filled.turns()
     assert {t: [x["turn_id"] for x in v] for t, v in turns.items()} == {
-        "run-0001": ["req-a1", "req-a2"], "hnx-run-0002": ["req-b1"], "run-0003": ["req-c1"],
+        "run-0001": ["req-a1", "req-a2"], "gw-run-0002": ["req-b1"], "run-0003": ["req-c1"],
     }  # fmt: skip
     assert [j["run_id"] for j in filled.unsettled()] == ["run-0004"]
     with FakeSpendLogs() as gw:  # reading again rewrites the same rows; now run-0004 settles too

@@ -21,7 +21,7 @@ research. Use outside the lab requires explicit permission.
 
 ## Placement: an isolated guest, and only one
 
-**Placement is deferred: pm200 VLAN 40 (the isolated research network), after old-lab retirement.** The module is placement-agnostic: the overlay adds the host when that network exists; nothing here names a guest, address or VM id.
+**Placement is deferred: node-old VLAN 40 (the isolated research network), after old-lab retirement.** The module is placement-agnostic: the overlay adds the host when that network exists; nothing here names a guest, address or VM id.
 
 The module's host role declares `exposure: isolated`, so the loader **refuses the selection** unless
 the host it lands on is marked `isolated: true` by the site ("an isolated role lands only on an

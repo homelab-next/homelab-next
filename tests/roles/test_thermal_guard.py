@@ -531,7 +531,7 @@ def test_validate_accepts_a_correct_ladder_whatever_the_key_order(tmp_path):
 
 def test_conf_dir_mode_is_not_managed_by_this_role():
     """The conf dir is shared (needrestart keeps it 0700 for its token file); setting its mode here made two roles flip it on
-    every run, so a second apply changed 2 tasks instead of 0 (found on the first real pm205 apply, 2026-11-30)."""
+    every run, so a second apply changed 2 tasks instead of 0 (found on the first real node-a apply, 2026-11-30)."""
     import yaml
 
     tasks = yaml.safe_load(

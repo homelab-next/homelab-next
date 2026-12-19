@@ -515,7 +515,7 @@ def test_backup_vmids_on_node_filters_policy_and_node(good):
     assert 140 in vmids  # lake-core on hv-a under daily
     # secrets-core is in the daily policy with retain {daily: 14} -- the filter keeps it (an
     # opt-out, not a retain override, is what skips a guest; LL: the retain mismatch in the
-    # lab's pm205-daily siem row is the same shape)
+    # lab's node-a-daily siem row is the same shape)
     assert 131 in vmids
     # the vmids match the members list reported (same set; vmids is sorted by vmid, the members
     # list by guest id, so compare as sets)

@@ -130,7 +130,7 @@ def lab(tmp_path, monkeypatch):
         "client_cli": "backup-client",
         "authid": "drill@pbs!drill",
         "stores": ["primary", "second"],
-        "namespace": "pm205",
+        "namespace": "node-a",
         "host": "localhost",
         "guests": [
             {"id": "guest:app-a", "name": "app-a", "vmid": 130, "expect_export": True},
@@ -423,7 +423,7 @@ def role_vars(tmp_path, **kw):
         "restore_drill_client_cli": "backup-client",
         "restore_drill_pbs_authid": "drill@pbs!drill",
         "restore_drill_stores": ["primary", "second"],
-        "restore_drill_namespace": "pm205",
+        "restore_drill_namespace": "node-a",
         "restore_drill_vmids": {"guest:app-a": 130, "guest:app-b": 131},
         "restore_drill_expect_export": ["guest:app-a"],
         "restore_drill_secret_env": {"PBS_PASSWORD": "pw", "PBS_FINGERPRINT": "AA:BB"},

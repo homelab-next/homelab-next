@@ -54,7 +54,7 @@ test:
 
 # LL-615 (2026-11-30): run the role suite AGAIN with every mapping input alphabetized to the form
 # inventory rendering shows the role on a real apply.  A test that passes under `make test` but
-# fails here is hiding a key-order dependency in the role it exercises (the thermal_guard pm205
+# fails here is hiding a key-order dependency in the role it exercises (the thermal_guard node-a
 # first apply, PR #771; see tests/roles/conftest.py --hnx-sort-role-inputs and SORT_MAPPINGS in
 # rolerun.py).  `make test-role-keyorder` runs it; CI's test-role-keyorder job does too, as 8 shards
 # (SHARD=I/N passes --shard I/N; unset runs the whole suite).

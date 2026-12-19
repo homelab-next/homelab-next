@@ -951,7 +951,7 @@ def test_an_edge_access_line_becomes_an_http_activity_row_with_client_site_statu
     assert (row["http_method"], row["url"], row["http_status"], row["status_id"]) == (
         "GET", "/status.json", 200, 1,
     )  # fmt: skip
-    assert row["user_agent"] == "curl/8.9.0" and row["host_name"] == "hnx-edge-01"
+    assert row["user_agent"] == "curl/8.9.0" and row["host_name"] == "edge-host"
     assert missing[0]["http_status"] == 404 and missing[0]["status_id"] == 2
     assert missing[0]["dst_endpoint"]["hostname"] == "no-such.example.internal"
 

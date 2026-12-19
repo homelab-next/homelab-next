@@ -127,7 +127,7 @@ What it means:
 
 ## Serving on a CMP card (2026-12-07): measured, then stopped
 
-The base and adapter ran as a second llama-server on pm204 card ...2408 (81:00.0) beside the
+The base and adapter ran as a second llama-server on node-b card ...2408 (81:00.0) beside the
 Qwen4 server: `hnx-llama-classifier.service` on its own port bound to the host address, -np 4, ctx 2048, the same
 llama.cpp b12969 CUDA build, nft admitting only loopback and the gateway host (copies in the
 lab's private host notes). It used 3.9 GB of the card's free memory. Qwen4 decode, one request

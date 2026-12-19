@@ -258,7 +258,7 @@ def _group(rows: Iterable[Row]) -> dict[str, int]:
 
 
 def plane_gate(ledger: Ledger, plane: str, today: dt.date) -> list[str]:
-    """Rows of ``plane`` that are not finished: the pm200 power-off gate for a plane.
+    """Rows of ``plane`` that are not finished: the node-old power-off gate for a plane.
 
     A row passes when it is ``new-primary`` or ``old-retired`` with nothing undecided, held or
     unproven, or when it is a drop, retire or archive row with its decision cited and ``old-retired``.

@@ -539,18 +539,18 @@
    {
     "row": {
      "agent_id": "020",
-     "agent_name": "hnx-edge-01",
+     "agent_name": "edge-host",
      "decoder_name": "json",
      "full_log": "{\"level\":\"info\",\"ts\":1795628767.8,\"logger\":\"http.log.access.hnx_access\",\"msg\":\"handled request\",\"request\":{\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"client_ip\":\"203.0.113.50\",\"proto\":\"HTTP/2.0\",\"method\":\"GET\",\"host\":\"hub.example.internal\",\"uri\":\"/status.json\",\"headers\":{\"User-Agent\":[\"curl/8.9.0\"],\"Cookie\":[\"REDACTED\"]}},\"bytes_read\":0,\"user_id\":\"\",\"duration\":0.012,\"size\":1534,\"status\":200,\"resp_headers\":{\"Content-Type\":[\"application/json\"]}}",
      "labels": {
       "hnx_tlp": "green"
      },
      "location": "/var/lib/hnx-modules/edge/logs/access.log",
-     "raw": "{\"agent\":{\"id\":\"020\",\"ip\":\"192.0.2.131\",\"name\":\"hnx-edge-01\"},\"data\":{\"bytes_read\":0,\"duration\":0.012,\"level\":\"info\",\"logger\":\"http.log.access.hnx_access\",\"msg\":\"handled request\",\"request\":{\"client_ip\":\"203.0.113.50\",\"headers\":{\"Cookie\":[\"REDACTED\"],\"User-Agent\":[\"curl/8.9.0\"]},\"host\":\"hub.example.internal\",\"method\":\"GET\",\"proto\":\"HTTP/2.0\",\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"uri\":\"/status.json\"},\"resp_headers\":{\"Content-Type\":[\"application/json\"]},\"size\":1534,\"status\":200,\"ts\":1795628767.8,\"user_id\":\"\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"level\\\":\\\"info\\\",\\\"ts\\\":1795628767.8,\\\"logger\\\":\\\"http.log.access.hnx_access\\\",\\\"msg\\\":\\\"handled request\\\",\\\"request\\\":{\\\"remote_ip\\\":\\\"203.0.113.50\\\",\\\"remote_port\\\":\\\"51234\\\",\\\"client_ip\\\":\\\"203.0.113.50\\\",\\\"proto\\\":\\\"HTTP/2.0\\\",\\\"method\\\":\\\"GET\\\",\\\"host\\\":\\\"hub.example.internal\\\",\\\"uri\\\":\\\"/status.json\\\",\\\"headers\\\":{\\\"User-Agent\\\":[\\\"curl/8.9.0\\\"],\\\"Cookie\\\":[\\\"REDACTED\\\"]}},\\\"bytes_read\\\":0,\\\"user_id\\\":\\\"\\\",\\\"duration\\\":0.012,\\\"size\\\":1534,\\\"status\\\":200,\\\"resp_headers\\\":{\\\"Content-Type\\\":[\\\"application/json\\\"]}}\",\"location\":\"/var/lib/hnx-modules/edge/logs/access.log\",\"timestamp\":\"2026-11-22T10:10:00.000+0000\"}",
+     "raw": "{\"agent\":{\"id\":\"020\",\"ip\":\"192.0.2.131\",\"name\":\"edge-host\"},\"data\":{\"bytes_read\":0,\"duration\":0.012,\"level\":\"info\",\"logger\":\"http.log.access.hnx_access\",\"msg\":\"handled request\",\"request\":{\"client_ip\":\"203.0.113.50\",\"headers\":{\"Cookie\":[\"REDACTED\"],\"User-Agent\":[\"curl/8.9.0\"]},\"host\":\"hub.example.internal\",\"method\":\"GET\",\"proto\":\"HTTP/2.0\",\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"uri\":\"/status.json\"},\"resp_headers\":{\"Content-Type\":[\"application/json\"]},\"size\":1534,\"status\":200,\"ts\":1795628767.8,\"user_id\":\"\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"level\\\":\\\"info\\\",\\\"ts\\\":1795628767.8,\\\"logger\\\":\\\"http.log.access.hnx_access\\\",\\\"msg\\\":\\\"handled request\\\",\\\"request\\\":{\\\"remote_ip\\\":\\\"203.0.113.50\\\",\\\"remote_port\\\":\\\"51234\\\",\\\"client_ip\\\":\\\"203.0.113.50\\\",\\\"proto\\\":\\\"HTTP/2.0\\\",\\\"method\\\":\\\"GET\\\",\\\"host\\\":\\\"hub.example.internal\\\",\\\"uri\\\":\\\"/status.json\\\",\\\"headers\\\":{\\\"User-Agent\\\":[\\\"curl/8.9.0\\\"],\\\"Cookie\\\":[\\\"REDACTED\\\"]}},\\\"bytes_read\\\":0,\\\"user_id\\\":\\\"\\\",\\\"duration\\\":0.012,\\\"size\\\":1534,\\\"status\\\":200,\\\"resp_headers\\\":{\\\"Content-Type\\\":[\\\"application/json\\\"]}}\",\"location\":\"/var/lib/hnx-modules/edge/logs/access.log\",\"timestamp\":\"2026-11-22T10:10:00.000+0000\"}",
      "route": "vector/siem-archives",
      "source_kind": "siem",
      "time": "2026-11-22T10:10:00.000000Z",
-     "uid": "bd1763f29a8642911ef1b2e3c17d4ad2047ed28d"
+     "uid": "07c58928878eb46d6ff1cdd2e33206433095ad22"
     },
     "table": "raw_archive"
    },
@@ -563,14 +563,14 @@
      "dst_endpoint": {
       "hostname": "hub.example.internal"
      },
-     "host_name": "hnx-edge-01",
+     "host_name": "edge-host",
      "http_method": "GET",
      "http_status": 200,
      "labels": {
       "hnx_tlp": "green"
      },
      "metadata": {
-      "log_source": "hnx-edge-01",
+      "log_source": "edge-host",
       "product": "edge-access-log",
       "version": "1.3.0"
      },
@@ -582,7 +582,7 @@
      "status_id": 1,
      "time": "2026-11-22T10:10:00.000000Z",
      "type_uid": 400200,
-     "uid": "5fbd7efefcd79955a38ac8d6c087d493c7c4742f",
+     "uid": "95c6bb2251657c6623da8f121897f3ed90e452e9",
      "url": "/status.json",
      "user_agent": "curl/8.9.0"
     },
@@ -593,18 +593,18 @@
    {
     "row": {
      "agent_id": "020",
-     "agent_name": "hnx-edge-01",
+     "agent_name": "edge-host",
      "decoder_name": "json",
      "full_log": "{\"level\":\"info\",\"ts\":1795628768.1,\"logger\":\"http.log.access.hnx_access\",\"msg\":\"handled request\",\"request\":{\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"client_ip\":\"203.0.113.50\",\"proto\":\"HTTP/2.0\",\"method\":\"GET\",\"host\":\"no-such.example.internal\",\"uri\":\"/.env\",\"headers\":{\"User-Agent\":[\"curl/8.9.0\"],\"Cookie\":[\"REDACTED\"]}},\"bytes_read\":0,\"user_id\":\"\",\"duration\":0.0004,\"size\":12,\"status\":404}",
      "labels": {
       "hnx_tlp": "green"
      },
      "location": "/var/lib/hnx-modules/edge/logs/access.log",
-     "raw": "{\"agent\":{\"id\":\"020\",\"ip\":\"192.0.2.131\",\"name\":\"hnx-edge-01\"},\"data\":{\"bytes_read\":0,\"duration\":0.0004,\"level\":\"info\",\"logger\":\"http.log.access.hnx_access\",\"msg\":\"handled request\",\"request\":{\"client_ip\":\"203.0.113.50\",\"headers\":{\"Cookie\":[\"REDACTED\"],\"User-Agent\":[\"curl/8.9.0\"]},\"host\":\"no-such.example.internal\",\"method\":\"GET\",\"proto\":\"HTTP/2.0\",\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"uri\":\"/.env\"},\"size\":12,\"status\":404,\"ts\":1795628768.1,\"user_id\":\"\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"level\\\":\\\"info\\\",\\\"ts\\\":1795628768.1,\\\"logger\\\":\\\"http.log.access.hnx_access\\\",\\\"msg\\\":\\\"handled request\\\",\\\"request\\\":{\\\"remote_ip\\\":\\\"203.0.113.50\\\",\\\"remote_port\\\":\\\"51234\\\",\\\"client_ip\\\":\\\"203.0.113.50\\\",\\\"proto\\\":\\\"HTTP/2.0\\\",\\\"method\\\":\\\"GET\\\",\\\"host\\\":\\\"no-such.example.internal\\\",\\\"uri\\\":\\\"/.env\\\",\\\"headers\\\":{\\\"User-Agent\\\":[\\\"curl/8.9.0\\\"],\\\"Cookie\\\":[\\\"REDACTED\\\"]}},\\\"bytes_read\\\":0,\\\"user_id\\\":\\\"\\\",\\\"duration\\\":0.0004,\\\"size\\\":12,\\\"status\\\":404}\",\"location\":\"/var/lib/hnx-modules/edge/logs/access.log\",\"timestamp\":\"2026-11-22T10:10:01.000+0000\"}",
+     "raw": "{\"agent\":{\"id\":\"020\",\"ip\":\"192.0.2.131\",\"name\":\"edge-host\"},\"data\":{\"bytes_read\":0,\"duration\":0.0004,\"level\":\"info\",\"logger\":\"http.log.access.hnx_access\",\"msg\":\"handled request\",\"request\":{\"client_ip\":\"203.0.113.50\",\"headers\":{\"Cookie\":[\"REDACTED\"],\"User-Agent\":[\"curl/8.9.0\"]},\"host\":\"no-such.example.internal\",\"method\":\"GET\",\"proto\":\"HTTP/2.0\",\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"uri\":\"/.env\"},\"size\":12,\"status\":404,\"ts\":1795628768.1,\"user_id\":\"\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"level\\\":\\\"info\\\",\\\"ts\\\":1795628768.1,\\\"logger\\\":\\\"http.log.access.hnx_access\\\",\\\"msg\\\":\\\"handled request\\\",\\\"request\\\":{\\\"remote_ip\\\":\\\"203.0.113.50\\\",\\\"remote_port\\\":\\\"51234\\\",\\\"client_ip\\\":\\\"203.0.113.50\\\",\\\"proto\\\":\\\"HTTP/2.0\\\",\\\"method\\\":\\\"GET\\\",\\\"host\\\":\\\"no-such.example.internal\\\",\\\"uri\\\":\\\"/.env\\\",\\\"headers\\\":{\\\"User-Agent\\\":[\\\"curl/8.9.0\\\"],\\\"Cookie\\\":[\\\"REDACTED\\\"]}},\\\"bytes_read\\\":0,\\\"user_id\\\":\\\"\\\",\\\"duration\\\":0.0004,\\\"size\\\":12,\\\"status\\\":404}\",\"location\":\"/var/lib/hnx-modules/edge/logs/access.log\",\"timestamp\":\"2026-11-22T10:10:01.000+0000\"}",
      "route": "vector/siem-archives",
      "source_kind": "siem",
      "time": "2026-11-22T10:10:01.000000Z",
-     "uid": "5f910dc4c23ac7e9f84e606230f64c0084cbc4c5"
+     "uid": "bd7c92d72fa041bc5e0d90a87ec1a2ceff4d7e93"
     },
     "table": "raw_archive"
    },
@@ -617,14 +617,14 @@
      "dst_endpoint": {
       "hostname": "no-such.example.internal"
      },
-     "host_name": "hnx-edge-01",
+     "host_name": "edge-host",
      "http_method": "GET",
      "http_status": 404,
      "labels": {
       "hnx_tlp": "green"
      },
      "metadata": {
-      "log_source": "hnx-edge-01",
+      "log_source": "edge-host",
       "product": "edge-access-log",
       "version": "1.3.0"
      },
@@ -636,7 +636,7 @@
      "status_id": 2,
      "time": "2026-11-22T10:10:01.000000Z",
      "type_uid": 400200,
-     "uid": "5f39050485e8b3933d0024d81adbf79a8e2afac0",
+     "uid": "8b97f3214972b978fb8af581b081b9f3ec4f62c1",
      "url": "/.env",
      "user_agent": "curl/8.9.0"
     },
@@ -647,18 +647,18 @@
    {
     "row": {
      "agent_id": "020",
-     "agent_name": "hnx-edge-01",
+     "agent_name": "edge-host",
      "decoder_name": "json",
      "full_log": "{\"level\":\"error\",\"ts\":1795628769.0,\"logger\":\"http.log.error\",\"msg\":\"dial tcp: lookup status-hub.svc.example.internal: i/o timeout\",\"request\":{\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"client_ip\":\"203.0.113.50\",\"proto\":\"HTTP/2.0\",\"method\":\"GET\",\"host\":\"hub.example.internal\",\"uri\":\"/status.json\",\"headers\":{\"User-Agent\":[\"curl/8.9.0\"],\"Cookie\":[\"REDACTED\"]}},\"duration\":3.0,\"status\":502}",
      "labels": {
       "hnx_tlp": "green"
      },
      "location": "/var/lib/hnx-modules/edge/logs/access.log",
-     "raw": "{\"agent\":{\"id\":\"020\",\"ip\":\"192.0.2.131\",\"name\":\"hnx-edge-01\"},\"data\":{\"duration\":3.0,\"level\":\"error\",\"logger\":\"http.log.error\",\"msg\":\"dial tcp: lookup status-hub.svc.example.internal: i/o timeout\",\"request\":{\"client_ip\":\"203.0.113.50\",\"headers\":{\"Cookie\":[\"REDACTED\"],\"User-Agent\":[\"curl/8.9.0\"]},\"host\":\"hub.example.internal\",\"method\":\"GET\",\"proto\":\"HTTP/2.0\",\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"uri\":\"/status.json\"},\"status\":502,\"ts\":1795628769.0},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"level\\\":\\\"error\\\",\\\"ts\\\":1795628769.0,\\\"logger\\\":\\\"http.log.error\\\",\\\"msg\\\":\\\"dial tcp: lookup status-hub.svc.example.internal: i/o timeout\\\",\\\"request\\\":{\\\"remote_ip\\\":\\\"203.0.113.50\\\",\\\"remote_port\\\":\\\"51234\\\",\\\"client_ip\\\":\\\"203.0.113.50\\\",\\\"proto\\\":\\\"HTTP/2.0\\\",\\\"method\\\":\\\"GET\\\",\\\"host\\\":\\\"hub.example.internal\\\",\\\"uri\\\":\\\"/status.json\\\",\\\"headers\\\":{\\\"User-Agent\\\":[\\\"curl/8.9.0\\\"],\\\"Cookie\\\":[\\\"REDACTED\\\"]}},\\\"duration\\\":3.0,\\\"status\\\":502}\",\"location\":\"/var/lib/hnx-modules/edge/logs/access.log\",\"timestamp\":\"2026-11-22T10:10:02.000+0000\"}",
+     "raw": "{\"agent\":{\"id\":\"020\",\"ip\":\"192.0.2.131\",\"name\":\"edge-host\"},\"data\":{\"duration\":3.0,\"level\":\"error\",\"logger\":\"http.log.error\",\"msg\":\"dial tcp: lookup status-hub.svc.example.internal: i/o timeout\",\"request\":{\"client_ip\":\"203.0.113.50\",\"headers\":{\"Cookie\":[\"REDACTED\"],\"User-Agent\":[\"curl/8.9.0\"]},\"host\":\"hub.example.internal\",\"method\":\"GET\",\"proto\":\"HTTP/2.0\",\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"uri\":\"/status.json\"},\"status\":502,\"ts\":1795628769.0},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"level\\\":\\\"error\\\",\\\"ts\\\":1795628769.0,\\\"logger\\\":\\\"http.log.error\\\",\\\"msg\\\":\\\"dial tcp: lookup status-hub.svc.example.internal: i/o timeout\\\",\\\"request\\\":{\\\"remote_ip\\\":\\\"203.0.113.50\\\",\\\"remote_port\\\":\\\"51234\\\",\\\"client_ip\\\":\\\"203.0.113.50\\\",\\\"proto\\\":\\\"HTTP/2.0\\\",\\\"method\\\":\\\"GET\\\",\\\"host\\\":\\\"hub.example.internal\\\",\\\"uri\\\":\\\"/status.json\\\",\\\"headers\\\":{\\\"User-Agent\\\":[\\\"curl/8.9.0\\\"],\\\"Cookie\\\":[\\\"REDACTED\\\"]}},\\\"duration\\\":3.0,\\\"status\\\":502}\",\"location\":\"/var/lib/hnx-modules/edge/logs/access.log\",\"timestamp\":\"2026-11-22T10:10:02.000+0000\"}",
      "route": "vector/siem-archives",
      "source_kind": "siem",
      "time": "2026-11-22T10:10:02.000000Z",
-     "uid": "e8dc35f6d1f5c3f00d3c78d0cbff3e067ed1de8c"
+     "uid": "7d7039f240a123a56a202849d0169284b944254e"
     },
     "table": "raw_archive"
    }

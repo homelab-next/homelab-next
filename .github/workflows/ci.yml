@@ -220,7 +220,7 @@ jobs:
 
   # LL-615 (2026-11-30): re-run the role suite with every mapping input sorted alphabetically,
   # the form inventory rendering shows the role on a real apply.  A test that passes under the main
-  # test shards but fails here is hiding a key-order dependency in the role (thermal_guard pm205
+  # test shards but fails here is hiding a key-order dependency in the role (thermal_guard node-a
   # first apply, PR #771).  tests/roles/ alone under xdist workers, in 8 shards: the suite is about
   # 25000 s of test time (2026-12-05), ~100 min on one 4-CPU runner, so a single job always hit its
   # 30-minute timeout and was cancelled before reporting anything.  Hosted, like the test shards:
