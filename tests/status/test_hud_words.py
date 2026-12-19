@@ -247,3 +247,14 @@ def test_the_spark_is_attributes_only_and_has_a_text_alternative():
     assert W.spark(_pts([1, 3]), None, 'x" onload="y').startswith('<svg class="sp unknown"')
     assert W.spark(_pts([1]), None, "ok") == ""
     assert "nan" not in W.spark(_pts([4, 4, 4]), 4.0, "ok")  # a flat series still draws
+
+
+def test_an_ok_reading_past_its_warning_line_says_so_and_never_close_to():
+    limit = W.Limit("count", 10000, 100000)
+    said = W.meaning("ok", 18000, limit)
+    assert (
+        said
+        == "over the 10000 items warning line, but its source reports it as OK (fails at 100000 items)"
+    )
+    assert "close to" not in said
+    assert W.meaning("ok", 9000, limit).startswith("close to the 10000 items warning line")

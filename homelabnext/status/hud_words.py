@@ -188,6 +188,9 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
             ratio = v / warn if v is not None and warn else None
             if ratio is None:
                 line = f"under the {w} warning line"
+            elif ratio > 1:
+                # the source judged it ok, the number is past the line: say both, never "close to"
+                line = f"over the {w} warning line, but its source reports it as OK"
             elif ratio >= 0.8:
                 line = f"close to the {w} warning line"
             elif ratio <= 0.5:
