@@ -3036,6 +3036,25 @@
     },
     {
       "exit": {
+        "0": "every file at its count",
+        "1": "a file with more hand-written table names than its count (or one not listed), or fewer (lower the count)",
+        "2": "usage error or a malformed allowlist"
+      },
+      "id": "table-name-lint",
+      "inputs": "schemas/**/*.json (each x-lake.table); the tracked text files outside schemas/ and docs/; tools/table_name.allow.yml",
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per file above or below its reviewed count",
+      "owner": "maintainers",
+      "path": "tools/table_name_lint.py",
+      "purpose": "Fail when a lake table's name is written by hand outside schemas/ (ADR-0001 decision 2), beyond the counts in tools/table_name.allow.yml.",
+      "status": "active",
+      "trigger": [
+        "make:gates"
+      ]
+    },
+    {
+      "exit": {
         "0": "one cycle ran (readings taken, state written, any due action taken or, in dry-run, only logged)",
         "2": "the configuration could not be read or the state directory could not be written"
       },
