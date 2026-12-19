@@ -22,7 +22,7 @@ argument_specs:
         default: ansible-playbook
       drift_check_hnx_cli: &hnx
         type: path
-        description: The hnx command (the release the control plane installs).
+        description: Where readiness expects hnx (the unit runs /opt/hnx/bin/hnx, the release the control plane installs).
         default: /opt/hnx/bin/hnx
       drift_check_results_file: &results
         type: path

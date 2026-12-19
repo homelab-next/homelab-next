@@ -9,7 +9,7 @@ Wants=network-online.target
 Type=oneshot
 User={{ drift_check_run_user }}
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ drift_check_last_run_dir }} --group {{ drift_check_last_run_group }} --job timer:drift_check/hnx-drift-check --unit %n --calendar "{{ drift_check_timer_calendar }}" --delay 600
-ExecStart={{ drift_check_hnx_cli }} drift check -i {{ drift_check_inventory }} --out {{ drift_check_results_file }} --ansible-playbook {{ drift_check_ansible_cli }} --timeout {{ drift_check_playbook_timeout_s }}{% if drift_check_limit | length > 0 %} --limit {{ drift_check_limit }}{% endif %} {{ drift_check_playbooks | join(' ') }}
+ExecStart=/opt/hnx/bin/hnx drift check -i {{ drift_check_inventory }} --out {{ drift_check_results_file }} --ansible-playbook {{ drift_check_ansible_cli }} --timeout {{ drift_check_playbook_timeout_s }}{% if drift_check_limit | length > 0 %} --limit {{ drift_check_limit }}{% endif %} {{ drift_check_playbooks | join(' ') }}
 # exit 1 (a role would change) and 100 (a playbook could not be checked) are the lab criterion's to report, not a failed unit
 SuccessExitStatus=1 100
 TimeoutStartSec={{ drift_check_max_runtime_s }}

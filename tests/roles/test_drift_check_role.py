@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import os
-import time
 
 from rolerun import calls, last_run_vars, logging_fake, run_role
 
@@ -51,6 +50,6 @@ def test_health_needs_a_recent_results_document(tmp_path):
     assert run_role(tmp_path, "drift_check", "health", _vars(tmp_path)).returncode != 0
     results.write_text("{}")
     assert run_role(tmp_path, "drift_check", "health", _vars(tmp_path)).returncode == 0
-    old = time.time() - 40 * 3600
+    old = results.stat().st_mtime - 40 * 3600
     os.utime(results, (old, old))
     assert run_role(tmp_path, "drift_check", "health", _vars(tmp_path)).returncode != 0

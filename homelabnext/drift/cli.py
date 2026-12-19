@@ -23,9 +23,10 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
+
+from homelabnext.state.store import atomic_write_text
 
 SCHEMA = "hnx-drift-check/1"
 CHANGED, UNCHANGED, FAILED = "changed", "unchanged", "failed"
@@ -96,11 +97,7 @@ def exit_code(doc: dict) -> int:
 
 def write(doc: dict, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".drift-")
-    with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")
-    os.chmod(tmp, 0o640)
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps(doc, indent=2, sort_keys=True) + "\n", mode=0o640)
 
 
 def verdict(path: Path, max_age_s: int, now: dt.datetime | None = None) -> tuple[int, str]:
