@@ -4,7 +4,8 @@ summary_of: outline:sha256:8aa38099168e3e13
 ---
 # ADR-0060: A risk scorer that scores only what it can see
 
-- **Status:** proposed
+- **Status:** proposed (approved by the operator 2026-12-19; accepted once ADR-0049, which it
+  depends on, is accepted)
 - **Date:** 2026-12-16
 - **Related:** ADR-0027, ADR-0049, [risk](../risk.md), [modules](../modules.md),
   [log pipeline](../log-pipeline.md), `homelabnext/risk/`, `modules/risk-score/`
