@@ -1923,6 +1923,7 @@
         "ci:release/build",
         "make:leak-scan",
         "make:leak-scan-history",
+        "make:ratchets",
         "make:secret-scan",
         "pre-commit:leak-scan",
         "pre-commit:secret-scan",

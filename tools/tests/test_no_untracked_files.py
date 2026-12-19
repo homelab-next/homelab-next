@@ -20,12 +20,23 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _git_env() -> dict[str, str]:
+    """The environment without a hook's GIT_DIR and friends: the pre-push hook runs this file, and
+    those would point `git -C path` at the hook's repository instead of path's own (ceiling kept)."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("GIT_") or k == "GIT_CEILING_DIRECTORIES"
+    }
+
+
 def untracked_files(root: Path) -> list[str] | None:
     """The untracked, non-ignored paths under ``root``; ``None`` when it is not a git work tree."""
     run = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard"],
         capture_output=True,
         check=False,
+        env=_git_env(),
     )
     if run.returncode != 0:
         return None
@@ -54,7 +65,7 @@ def test_no_untracked_non_ignored_file_in_the_work_tree():
 
 def _repo(path: Path) -> Path:
     path.mkdir()
-    subprocess.run(["git", "-C", str(path), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(path), "init", "-q"], check=True, env=_git_env())
     return path
 
 
@@ -68,7 +79,7 @@ def test_the_helper_names_an_untracked_file_and_not_a_staged_or_ignored_one(tmp_
     files = untracked_files(repo)
     assert files == [".gitignore", "examples/new.json"]
     assert "examples/new.json" in message(files)
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=_git_env())
     assert untracked_files(repo) == []
 
 
