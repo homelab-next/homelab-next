@@ -1,6 +1,6 @@
 ---
 summary: Every guest has a backup policy and every datastore a consistent dump; drills restore into an isolated zone; boot and UPS order come from the dependency graph.
-summary_of: outline:sha256:e2ac09ceaad99c52
+summary_of: outline:sha256:ce0bc906907aac22
 ---
 # ADR-0042: Restores are tested and the lab can cold-start
 
@@ -454,6 +454,33 @@ so the dumps, drills and off-site copies come before the boot order.
     check refuses a `:latest` and a digest-less fixture; the criterion fails on an engine fixture
     past its end of life. The lab's own pins and upgrades are overlay and stand-up work recorded
     in `TODO.md`.
+
+### Status of the build (2026-12-19)
+
+Plan steps against the tree on 2026-12-19. "Built" means present in homelab-next. The numbers are
+the steps above; the status line above is unchanged.
+
+| Step | State |
+|---|---|
+| 1 Backup policy invariant | Not built. The guest schema's `backup` block has no `reason` (`schemas/platform/guest.schema.json`, now 1.10); `homelabnext/compute/validate.py` only checks that a named policy exists; a missing block still reads as `none` (`homelabnext/compute/model.py`); `docs/checklist.md` has no F-25 row |
+| 2 Consistent dumps | Built another way: the export timer takes the dumps (Postgres, MySQL, SQLite online backup, state trees with a quiesce) and writes a manifest and a listing hash (`ansible/roles/compose_app/files/hnx-export-run.py`). The backup hook still writes a list of paths (`ansible/roles/compose_app/tasks/backup.yml`). Not built: the `recovery` block with `rto`, `rpo` and `start_without` in `schemas/platform/service.json` (now 2.16), rule RL015 in `tools/role_lint.py`, and the image digest, engine version and fingerprint in the export manifest |
+| 3 Service drills in a restore zone | Not built. The drill restores an image and re-checks the export listings; it starts no service and runs no suite (`ansible/roles/restore_drill/files/hnx-restore-drill.py`). A zone's `purpose` is a free word, with no restore rule (`schemas/platform/site.schema.json`) |
+| 4 Drill status and paging | Mostly built: the `drill-records` status source (`homelabnext/status/mapping.py`), one page per change from the drill, and `hnx recovery drills check` (`homelabnext/recovery/drills.py`). Not built: F-10, F-14 and X-07 as automated criteria (X-07 is still `evidence: server` in `examples/registers/invariants.yml`; the checklist rows are SERVER) and any `rto` check |
+| 5 OpenBao break-glass | Role built: server mode, Shamir keys, a snapshot-only principal (`ansible/roles/openbao/`). Not built: `docs/recovery.md`, a server-mode profile for lab-in-a-box (it runs dev mode, `compose/lab-in-a-box/docker-compose.yml`), the nightly unseal rehearsal and F-13's criterion |
+| 6 Off-site copies | Suite and fakes built, without versions: six checks behind the `offsite-immutable` feature (`conformance/suites/backup.py`), three fakes (`conformance/fakes/backup_store.py`) and the protocol members (`conformance/protocols/backup.py`). Not built: the ciphertext-only egress check (`docs/modules/egress.md` says "not yet") and a provider module. The operator has parked the off-site copy |
+| 7 Recovery graph and boot order | Not built. `homelabnext/recovery/` holds `cli.py` and `drills.py` only. The dependency edges exist elsewhere (`homelabnext/graph/sources.py`, `depends_on` from `upstreams`) |
+| 8 Order reaches the hypervisor | Not built. `homelabnext/compute/gen/terraform_proxmox.py` renders `on_boot` only |
+| 9 Cold-start rehearsal | Not built. `compose/lab-in-a-box/smoke.sh` has no cold-start option |
+| 10 Ordered UPS shutdown and startup | Not built. Each host shuts itself down on the UPS signal (`ansible/roles/nut_ups/`); there is no host-ordered plan and no fleet stop file in `homelabnext/`, `ansible/` or `orchestrator/`. NUT transcripts exist under `tests/status/fixtures/nut/` |
+| 11 Pins and end of life | Half. RL009 requires pinned images (`tools/role_lint.py`); there is no end-of-life table or criterion |
+
+Text that has moved on:
+
+- Guest schema 1.7 and service schema 2.11 are named in the steps; the schemas are now 1.10 and
+  2.16, so the new fields take the next free minor.
+- Consistent dumps run on the export timer, not in the backup hook (step 2).
+- The off-site suite checks are already in the tree (step 6), so that step does not wait for
+  versioned suites; only the stamp `1.0` does.
 
 ## Alternatives
 
