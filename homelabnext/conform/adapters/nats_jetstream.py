@@ -955,6 +955,13 @@ class JetStreamConsumer:
             while len(self._expect_dead) > self.EXPECT_DEAD_MAX:  # a long-lived consumer
                 self._expect_dead.discard(min(self._expect_dead))
 
+    def pending(self) -> int:
+        """Messages the server has not settled for good: waiting to be delivered plus in flight."""
+        info = self.bus.api(f"CONSUMER.INFO.{self.bus.stream}.{self.durable}", missing="consumer")
+        if info is None:
+            raise EventsError(f"durable {self.durable!r} no longer exists")
+        return int(info.get("num_pending", 0)) + int(info.get("num_ack_pending", 0))
+
     def dead_letters(self) -> list[Delivery]:
         bus = self.bus
         deadline = bus._clock() + bus.dlq_wait
