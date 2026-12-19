@@ -1,0 +1,384 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The words of the status hub's HUD: every figure the HUD shows is written here.
+
+Pure functions over plain rows, no I/O.  A reading is never a bare number (W1): it carries what
+it is, the value with its unit, a state word with a shape (colour is never the only signal), and
+what the value means against its limit.  A unit comes from two places only: the mapper kind (the
+age mappers and ``job-last-run`` count seconds) or the lab's ``hud.units`` entry for that source.
+A reading whose unit is unknown shows no figure of its own (it shows the mapper's own sentence and
+"unit not declared"), and a thing with no source says ``no source yet`` and reads UNKNOWN, never
+a number and never OK.
+
+The limits are the ones the source's registry mapping already holds (``warn_after_s`` and
+``fail_after_s`` for the age mappers, ``thresholds`` for a Prometheus query), read at serve time.
+"""
+
+from __future__ import annotations
+
+import html
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from .mapping import DRILL_FAIL_AFTER_S, DRILL_WARN_AFTER_S, age_text
+from .model import SEVERITY, STATES, SourceSpec, parse_iso
+
+#: hub state -> the word shown (W2)
+WORD = {"fail": "ACT", "warn": "WATCH", "stale": "UNKNOWN", "unknown": "UNKNOWN", "ok": "OK"}
+#: hub state -> the shape shown beside the word, so colour is never the only signal
+SHAPE = {"fail": "■", "warn": "▲", "stale": "?", "unknown": "?", "ok": "●"}
+NO_SOURCE = "no source yet"
+UNITS = ("seconds", "count", "percent", "celsius", "watts", "bytes")
+#: mappers whose ``value`` is an age in seconds against ``warn_after_s`` / ``fail_after_s``
+AGE_BUILTINS = frozenset({"table-snapshot-age", "backup-snapshot-age", "drill-records"})
+#: mappers whose ``value`` is a count and whose limit is the age of the oldest entry
+COUNT_BUILTINS = frozenset({"orchestrator-queue", "broker-pending", "records-lanes"})
+_NAMES = {
+    "table-snapshot-age": "newest data in {item}",
+    "backup-snapshot-age": "newest backup of {item}",
+    "drill-records": "last proven restore of {item}",
+    "job-last-run": "scheduled job {item}",
+    "invariants-results": "check {item}",
+}
+
+
+@dataclass(frozen=True)
+class Limit:
+    unit: str | None  # one of UNITS, or None when the hub cannot know it
+    warn: float | None = None
+    fail: float | None = None
+    below: bool = False  # thresholds.direction == "below": the bounds are floors
+    rule: str = ""  # a fixed phrase when the limit is not a number
+
+
+@dataclass(frozen=True)
+class Reading:
+    key: str  # "source/module/item"
+    source: str
+    item: str
+    state: str  # the effective hub state
+    name: str  # W5
+    value_text: str  # "30m", or "" when no unit is known (or the reading is silent)
+    meaning: str  # W4
+    sentence: str  # "{value_text}, {meaning}", or the mapper's own sentence
+    short: str  # W9
+    ratio: float | None  # value over its nearest warning bound: "closest to its limit"
+    since: str  # RFC 3339
+    observed_at: str
+    what: str  # the source's own ``what:`` text
+    limit_text: str  # "warns at 6h 0m, fails at 24h 0m", or the rule, or "no limit known"
+
+
+def esc(v: Any) -> str:
+    return html.escape("" if v is None else str(v), quote=True)
+
+
+def clean_state(state: Any) -> str:
+    """A state forced through the fixed table: a class name never comes from data."""
+    return state if state in STATES else "unknown"
+
+
+def state_html(state: Any) -> str:
+    s = clean_state(state)
+    return f'<span class="s {s}">{SHAPE[s]} {WORD[s]}</span>'
+
+
+def worst_state(states: Sequence[str]) -> str:
+    """The worst of ``states`` (fail, stale, unknown, warn, ok); ``unknown`` for none."""
+    got = [clean_state(s) for s in states]
+    return max(got, key=lambda s: SEVERITY[s]) if got else "unknown"
+
+
+# ---------------------------------------------------------------- the limit of a source
+def limit_of(spec: SourceSpec | None, units: Mapping[str, str]) -> Limit:
+    """The limit a source's registry mapping declares (see the module docstring)."""
+    if spec is None:
+        return Limit(None)
+    m = spec.mapping
+    builtin = m.get("builtin")
+    if builtin in AGE_BUILTINS:
+        warn, fail = m.get("warn_after_s"), m.get("fail_after_s")
+        if builtin == "drill-records":
+            warn = DRILL_WARN_AFTER_S if warn is None else warn
+            fail = DRILL_FAIL_AFTER_S if fail is None else fail
+        return Limit("seconds", _num(warn), _num(fail))
+    if builtin in COUNT_BUILTINS:
+        warn = m.get("warn_after_s")
+        rule = (
+            f"warns when the oldest has waited over {age_text(warn)}"
+            if isinstance(warn, int | float) and not isinstance(warn, bool)
+            else ""
+        )
+        return Limit("count", rule=rule)
+    if builtin == "job-last-run":
+        return Limit("seconds")
+    th = m.get("thresholds")
+    if isinstance(th, Mapping):
+        unit = units.get(spec.id)
+        return Limit(
+            unit if unit in UNITS else None,
+            _num(th.get("warn")),
+            _num(th.get("fail")),
+            below=th.get("direction") == "below",
+        )
+    unit = units.get(spec.id)
+    return Limit(unit if unit in UNITS else None)
+
+
+def _num(v: Any) -> float | None:
+    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
+
+
+# ---------------------------------------------------------------- values
+def _plain(v: float) -> str:
+    return str(int(v)) if float(v).is_integer() else f"{v:.1f}".rstrip("0").rstrip(".")
+
+
+def _bytes(v: float) -> str:
+    n = float(v)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(n) < 1000 or unit == "TB":
+            return f"{_plain(n) if unit == 'B' else f'{n:.1f}'} {unit}"
+        n /= 1000
+    return f"{n:.1f} TB"  # pragma: no cover
+
+
+def value_text(value: Any, unit: str | None) -> str:
+    """``value`` with its unit, in words; empty when no unit is known or the value is no number."""
+    v = _num(value)
+    if unit is None or v is None or not math.isfinite(v):
+        return ""
+    if unit == "seconds":
+        return age_text(v)
+    if unit == "count":
+        return f"{_plain(v)} item" + ("" if v == 1 else "s")
+    if unit == "percent":
+        return f"{_plain(v)} %"
+    if unit == "celsius":
+        return f"{_plain(v)} °C"
+    if unit == "watts":
+        return f"{_plain(v)} W"
+    if unit == "bytes":
+        return _bytes(v)
+    return ""
+
+
+def meaning(state: str, value: Any, limit: Limit) -> str:
+    """What the value means against its limit (W4)."""
+    unit, warn, fail = limit.unit, limit.warn, limit.fail
+    v = _num(value)
+    if limit.rule:
+        return limit.rule
+    if unit is None or (warn is None and fail is None):
+        return ""
+    w = value_text(warn, unit) if warn is not None else ""
+    f = value_text(fail, unit) if fail is not None else ""
+    if limit.below:
+        if state == "ok":
+            line = f"above the {w} warning floor" if w else f"above the {f} floor"
+            return line + (f" (fails at or below {f})" if w and f else "")
+        if state == "warn":
+            return f"at or below the {w} warning floor" + (f"; fails at or below {f}" if f else "")
+        if state == "fail":
+            return f"at or below the {f or w} floor"
+        return ""
+    if state == "ok":
+        if w:
+            ratio = v / warn if v is not None and warn else None
+            if ratio is None:
+                line = f"under the {w} warning line"
+            elif ratio >= 0.8:
+                line = f"close to the {w} warning line"
+            elif ratio <= 0.5:
+                line = f"well under the {w} warning line"
+            else:
+                line = f"under the {w} warning line"
+            return line + (f" (fails at {f})" if f else "")
+        return f"inside the {f} limit"
+    if state == "warn":
+        return f"over the {w} warning line" + (f"; fails at {f}" if f else "")
+    if state == "fail":
+        if f and v is not None and fail is not None and v > fail:
+            return f"over the {f} limit"
+        return f"failed; its limit is {f or w}"
+    return ""
+
+
+def limit_text(limit: Limit) -> str:
+    """The limit as one phrase for the 'limit' line of a reading's body; empty when none is known
+    (nothing is then said about limits)."""
+    if limit.rule:
+        return limit.rule
+    if limit.unit is None or (limit.warn is None and limit.fail is None):
+        return ""
+    word = "at or below" if limit.below else "over"
+    parts = []
+    if limit.warn is not None:
+        parts.append(f"warns {word} {value_text(limit.warn, limit.unit)}")
+    if limit.fail is not None:
+        parts.append(f"fails {word} {value_text(limit.fail, limit.unit)}")
+    return ", ".join(parts)
+
+
+def name_of(row: Mapping[str, Any], spec: SourceSpec | None) -> str:
+    """What the reading is, in plain words (W5)."""
+    builtin = spec.mapping.get("builtin") if spec is not None else None
+    item = str(row.get("item", ""))
+    if builtin in _NAMES:
+        return _NAMES[builtin].format(item=item)
+    return f"{row.get('module', '')} / {item}"
+
+
+def since(row: Mapping[str, Any]) -> str:
+    """When the reading entered the state it is in: ``expires_at`` for a stale one; else the last
+    history entry whose state is the recorded one; else ``observed_at``."""
+    if row.get("state") == "stale":
+        return str(row.get("expires_at") or row.get("observed_at") or "")
+    reported = row.get("reported_state", row.get("state"))
+    for entry in reversed(row.get("history") or []):
+        if len(entry) == 2 and entry[1] == reported:
+            return str(entry[0])
+    return str(row.get("observed_at") or "")
+
+
+# ---------------------------------------------------------------- time (W8)
+def _ts(text: str) -> float | None:
+    try:
+        return parse_iso(text)
+    except ValueError:
+        return None
+
+
+def ago(now: float, text: str) -> str:
+    """``3h 10m`` for the time from ``text`` to ``now``; ``never`` when ``text`` is empty."""
+    t = _ts(text) if text else None
+    if t is None:
+        return "never"
+    return "under 1m" if now - t < 60 else age_text(now - t)
+
+
+def clock_text(text: str) -> str:
+    """``14:02Z``: the time of day, always UTC."""
+    t = _ts(text) if text else None
+    if t is None:
+        return "an unknown time"
+    return f"{text[11:16]}Z" if len(text) >= 16 and text[10] in "Tt " else "an unknown time"
+
+
+def since_text(now: float, text: str) -> str:
+    """``since 14:02Z (3h 10m ago)``."""
+    if not text or _ts(text) is None:
+        return "since an unknown time"
+    return f"since {clock_text(text)} ({ago(now, text)} ago)"
+
+
+# ---------------------------------------------------------------- one reading
+def reading(
+    row: Mapping[str, Any],
+    spec: SourceSpec | None,
+    limit: Limit,
+    source_row: Mapping[str, Any] | None = None,
+    *,
+    now: float,
+) -> Reading:
+    """The words for one observation row."""
+    state = clean_state(row.get("state"))
+    when = since(row)
+    name = name_of(row, spec)
+    summary = str(row.get("summary") or "")
+    silent = state in ("stale", "unknown")
+    vt = "" if silent else value_text(row.get("value"), limit.unit)
+    ratio = None
+    v, warn = _num(row.get("value")), limit.warn
+    if not silent and limit.unit is not None and v is not None and not limit.below and warn:
+        ratio = v / warn
+    if state == "stale":
+        mean = f"the hub has not been able to read this {since_text(now, when)}"
+        sentence, short = mean[0].upper() + mean[1:] + ".", "not readable"
+    elif state == "unknown":
+        mean = "never read" if not row.get("observed_at") else "state unknown"
+        sentence = summary or mean.capitalize()
+        short = "unknown"
+    elif vt:
+        mean = meaning(state, row.get("value"), limit)
+        sentence = f"{vt}, {mean}" if mean else vt
+        fail_or_warn = limit.fail if limit.fail is not None else limit.warn
+        if fail_or_warn is not None and not limit.rule:
+            short = f"{vt} \u00b7 limit {value_text(fail_or_warn, limit.unit)}"
+        else:
+            short = f"reads {vt}"
+    elif limit.rule or limit.unit is not None:
+        mean = meaning(state, row.get("value"), limit)
+        sentence = "; ".join(x for x in (summary, mean) if x) or WORD[state].title()
+        short = WORD[state].title() if not summary else summary[:40]
+    else:
+        has_bounds = limit.warn is not None or limit.fail is not None
+        mean = "unit not declared" if has_bounds else ""
+        sentence = (f"{summary} ({mean})" if mean else summary) if summary else WORD[state].title()
+        short = WORD[state].title()
+    return Reading(
+        key=f"{row.get('source')}/{row.get('module')}/{row.get('item')}",
+        source=str(row.get("source", "")),
+        item=str(row.get("item", "")),
+        state=state,
+        name=name,
+        value_text=vt,
+        meaning=mean,
+        sentence=sentence,
+        short=short,
+        ratio=ratio,
+        since=when,
+        observed_at=str(row.get("observed_at") or ""),
+        what=spec.what if spec is not None else "",
+        limit_text=limit_text(limit),
+    )
+
+
+# ---------------------------------------------------------------- a group (W6, W9)
+def group_words(
+    readings: Sequence[Reading],
+    silent: Sequence[tuple[str, str]],
+    *,
+    n_sources: int,
+    noun: str,
+    missing: Sequence[str],
+    now: float,
+) -> tuple[str, str]:
+    """``(sentence, short)`` for a mapped group.  ``readings``: those of sources the hub can read;
+    ``silent``: ``(source id, last_ok or "")`` of every selected source it cannot read."""
+    tail = "".join(f"; {m}: {NO_SOURCE}" for m in missing)
+    bad = [r for r in readings if r.state != "ok"]
+    n = len(readings)
+    if silent:
+        times = sorted(t for _, t in silent)
+        oldest = times[0]  # "" (never read) sorts first
+        began = (
+            "at least one has never been read"
+            if not oldest
+            else f"the oldest silence began {ago(now, oldest)} ago"
+        )
+        s = f"The hub cannot read {len(silent)} of {n_sources} sources here; {began}"
+        if bad:
+            s += f". {len(bad)} of {n} {noun} need attention"
+        return s + tail + ".", f"cannot read {len(silent)} of {n_sources}"
+    if not readings:
+        return "No reading yet" + tail + ".", "no reading yet"
+    if bad:
+        top = sorted(bad, key=lambda r: (-SEVERITY[r.state], r.name))[0]
+        s = f"{len(bad)} of {n} {noun} need attention. Worst: {top.name}: {top.sentence.rstrip('.')}"
+        return s + tail + ".", f"{len(bad)} of {n} need attention"
+    if n == 1:
+        r = readings[0]
+        return f"{r.name}: {r.sentence.rstrip('.')}" + tail + ".", r.short
+    s = f"All {n} {noun} are OK"
+    ranked = [r for r in readings if r.ratio is not None]
+    if ranked:
+        top = max(ranked, key=lambda r: (r.ratio or 0.0, r.name))
+        s += f". Closest to its limit: {top.name}: {top.sentence.rstrip('.')}"
+    return s + tail + ".", f"{n} of {n} OK"
+
+
+def unmapped_words(what: str = "") -> tuple[str, str]:
+    """``(sentence, short)`` of a group no source feeds."""
+    return (f"{NO_SOURCE}" + (f": {what}" if what else ""), NO_SOURCE)

@@ -22,6 +22,39 @@ exports:
   activity.csv: {tlp: clear}
   activity.jsonl: {tlp: clear}
 
+# the signed-in home page (docs/status.md, "The HUD: the signed-in home page"): which sources feed
+# which of its eight sections, which pages are cards, what unit a value has where the hub cannot
+# know it, and the stations of its lines.  Optional; read only by the HUD, never part of the
+# public status document.  A section, card or station with no select reads "no source yet".
+hud:
+  sections:
+    alarms: {select: {sources: [metrics-alerts]}, opens: fleet}
+    decisions: {select: {sources: [approvals]}, noun: queues, page: approvals}
+    agents: {select: {sources: [orchestrator-queues, orchestrator-runs]}, noun: queues}
+    data: {select: {sources: [dataflow-status]}, noun: flows}
+    safety: {select: {sources: [invariants, job-runs]}, noun: checks, missing: [restore drill]}
+    # cases, findings and hardware have no source here: they read "no source yet"
+  cards:
+    approvals: {select: {sources: [approvals]}}
+    topology: {}
+  units:
+    dataflow-status: count
+  lines:
+    - id: governance
+      title: Governance
+      note: proposal to decision
+      stations:
+        - {title: Proposals, select: {sources: [proposals]}, page: approvals}
+        - {title: Approvals, select: {sources: [approvals], item_prefix: [pending]}, opens: governance}
+        - {title: Applied}
+    - id: agent-work
+      title: Agent work
+      note: queue to done
+      stations:
+        - {title: Queue, select: {sources: [orchestrator-queues], item_prefix: [queued]}}
+        - {title: Admitted, select: {sources: [orchestrator-queues], item_prefix: [running]}}
+        - {title: Done}
+
 menu:
   - id: overview
     title: Overview
