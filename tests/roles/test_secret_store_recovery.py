@@ -23,7 +23,6 @@ import http.client
 import json
 import os
 import re
-import secrets
 import socket
 import subprocess
 import time
@@ -163,7 +162,7 @@ def test_root_token_is_regenerated_from_the_shares_after_the_initial_root_is_rev
     code, attempt = call(sock, "PUT", "sys/generate-root/attempt", {})
     assert code == 200
     code, bad = call(sock, "PUT", "sys/generate-root/update",
-                     {"key": base64.b64encode(secrets.token_bytes(32)).decode(),
+                     {"key": base64.b64encode(bytes(range(1, 33))).decode(),  # a fixed wrong share
                       "nonce": attempt["nonce"]})  # fmt: skip
     assert code != 200 or bad.get("complete") is not True
     call(sock, "DELETE", "sys/generate-root/attempt")
