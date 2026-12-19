@@ -14,7 +14,7 @@ research. Use outside the lab requires explicit permission.
 |---|---|
 | Kind | feature, no slot, no registry row, no public route, no SSO, no reverse proxy |
 | Product release | 5.3.0 (`caldera_version`), its commit pinned too (`caldera_source_commit`) |
-| Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 2 vCPU, 4 GB, 40 GB |
+| Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 2 vCPU, 5 GB, 40 GB |
 | Role | `caldera` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the two passwords, read by name at deploy time) |
 | Egress | install and upgrade only, optional (see Egress) |

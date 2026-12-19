@@ -201,7 +201,7 @@ def bound_row(mid: str) -> dict:
 
 
 #: the lab modules' memory_mb in this overlay, each above its container limit / 0.9
-RAISED_MB = {"garage": 2560, "iceberg-rest": 2560, "trino": 22784}
+RAISED_MB = {"garage": 3072, "iceberg-rest": 3072, "lakekeeper": 1536, "trino": 24576}
 
 
 def overlay(tmp: Path) -> Path:

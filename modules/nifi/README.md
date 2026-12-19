@@ -14,7 +14,7 @@ directory names a real host, address, VM id or secret value.
 | Slot | `dataflow` (provisional: no contract yet), stateful, export format `json` |
 | Adapter | `homelabnext.conform.adapters.dataflow:make` (read-only probe: version, single-node cluster summary, controller status, bulletins) |
 | Product | NiFi 2.12.0 (published 2026-09-14), `docker.io/apache/nifi` pinned by tag and digest |
-| Host role | `server`: kind `vm`, baseline `base`, 2 vCPU, 4 GB, 40 GB (the footprint is a floor: raise the heap with the flows) |
+| Host role | `server`: kind `vm`, baseline `base`, 2 vCPU, 5 GB, 40 GB (the footprint is a floor: raise the heap with the flows) |
 | Role | `nifi` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets`, `cap:object-store`, `cap:lake-catalog`, `cap:lake-query`, `cap:events` |
 | Egress | none by default; `internet` is a per-site option (`optional: true`, see "Egress") |
@@ -204,4 +204,4 @@ the secret store). The one-off `export` hook above (flow definitions through the
   service's own sign-in tokens expire (about 12 hours; the single-user provider has no setting for it).
   Until the hub can refresh a token (or the oidc path gives it a long-lived one from the identity
   provider), that source needs a token renewed on a schedule; this module does not run that timer.
-- The footprint (2 vCPU, 4 GB) is a floor; the guest's real size and the flows' needs decide the heap.
+- The footprint (2 vCPU, 5 GB) is a floor; the guest's real size and the flows' needs decide the heap.

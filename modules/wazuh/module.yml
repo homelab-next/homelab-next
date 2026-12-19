@@ -63,7 +63,7 @@ requires:
   hosts:
     - role: server
       kind: vm
-      footprint: {cpu: 8, memory_mb: 24576, disk_gb: 300}
+      footprint: {cpu: 8, memory_mb: 28672, disk_gb: 300}
       guest:
         baselines: [base]
       roles: [role:wazuh]

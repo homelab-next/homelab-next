@@ -48,7 +48,7 @@ requires:
   hosts:
     - role: server
       kind: vm
-      footprint: {cpu: 1, memory_mb: 2048, disk_gb: 4}
+      footprint: {cpu: 1, memory_mb: 3072, disk_gb: 4}
       guest:
         baselines: [base]
       roles: [role:iceberg_rest]
