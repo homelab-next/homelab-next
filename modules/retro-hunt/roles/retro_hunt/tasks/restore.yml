@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore state.json from <restore_source>/state.json, verified against its sha256 file first. It
+# refuses a state that already holds a queue of waiting batches (restoring over it would lose them)
+# and a file that is not the job's state (no `retro` section).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: A source is named
+      ansible.builtin.assert:
+        that: retro_hunt_restore_source is match(retro_hunt_path_pattern)
+        fail_msg: "retro-hunt: retro_hunt_restore_source is an absolute path"
+    - name: Hash the source state
+      ansible.builtin.stat:
+        path: "{{ retro_hunt_restore_source }}/state.json"
+        checksum_algorithm: sha256
+        get_checksum: true
+      register: retro_hunt_src_state
+    - name: Read the recorded hash
+      ansible.builtin.slurp:
+        src: "{{ retro_hunt_restore_source }}/state.sha256"
+      register: retro_hunt_src_sum
+    - name: The state is there and is the one that was exported
+      ansible.builtin.assert:
+        that:
+          - retro_hunt_src_state.stat.exists
+          - (retro_hunt_src_sum.content | b64decode).split()[0] == retro_hunt_src_state.stat.checksum
+        fail_msg: "retro-hunt: the source state is missing or does not match its sha256"
+    - name: Read the source state
+      ansible.builtin.slurp:
+        src: "{{ retro_hunt_restore_source }}/state.json"
+      register: retro_hunt_src_doc
+    - name: It is the job's state
+      ansible.builtin.assert:
+        that: (retro_hunt_src_doc.content | b64decode | from_json).data | default({}) | dict2items | selectattr('key', 'equalto', 'retro') | list | length == 1
+        fail_msg: "retro-hunt: the source file is not a retro job state"
+    - name: Is there a state now
+      ansible.builtin.stat:
+        path: "{{ retro_hunt_state_dir }}/state.json"
+      register: retro_hunt_live_stat
+    - name: Read it
+      ansible.builtin.slurp:
+        src: "{{ retro_hunt_state_dir }}/state.json"
+      register: retro_hunt_live_doc
+      when: retro_hunt_live_stat.stat.exists
+    - name: The state now holds no queue
+      ansible.builtin.assert:
+        that: >-
+          not retro_hunt_live_stat.stat.exists
+          or ((retro_hunt_live_doc.content | b64decode | from_json).data.retro.queue | default([]) | length) == 0
+        fail_msg: "retro-hunt: the state in place holds a queue of waiting batches; restoring over it would lose them"
+    - name: Restore it
+      ansible.builtin.copy:
+        src: "{{ retro_hunt_restore_source }}/state.json"
+        dest: "{{ retro_hunt_state_dir }}/state.json"
+        remote_src: true
+        owner: "{{ retro_hunt_user }}"
+        group: "{{ retro_hunt_group }}"
+        mode: "0600"
+  tags: [restore]

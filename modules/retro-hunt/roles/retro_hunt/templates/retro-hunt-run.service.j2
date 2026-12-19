@@ -1,0 +1,48 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module retro-hunt): one run of the retro hunt.
+# A failed run sends nothing: it is read from the last-run record (the status hub), not paged.
+# Exit 2 (the settings, or a refusal), 3 (the self-test did not find its plant) and 100 (the lake or
+# the platform could not be read) fail the unit on purpose; a second start while one runs exits 0
+# and does nothing. The run has no option to skip its self-test.
+[Unit]
+Description=Retro hunt: prove the search, read new indicators, search the lake's history
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ retro_hunt_user }}
+Group={{ retro_hunt_group }}
+EnvironmentFile={{ retro_hunt_env_file }}
+# the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ retro_hunt_last_run_dir }} --group {{ retro_hunt_last_run_group }} --job timer:retro_hunt/retro-hunt-run --unit %n --calendar "{{ retro_hunt_oncalendar }}" --delay 300
+ExecStart=/opt/hnx/bin/hnx retro run --config {{ retro_hunt_config_file }}
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ retro_hunt_last_run_dir }} --group {{ retro_hunt_last_run_group }} --job timer:retro_hunt/retro-hunt-run --unit %n --calendar "{{ retro_hunt_oncalendar }}" --delay 300
+TimeoutStartSec={{ (retro_hunt_max_runtime_s | int) + 300 }}
+Nice=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths={{ retro_hunt_state_dir }}
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=64

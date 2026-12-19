@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# What a backup captures: the export directory (a copy of the state with its sha256; run the export
+# hook first). The live state is written by a run, so it is not listed. The credentials are not
+# listed either: the install writes them again from the secret store.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Write the backup manifest
+      ansible.builtin.copy:
+        dest: "{{ retro_hunt_state_dir }}/backup-manifest.json"
+        content: "{{ {'service': retro_hunt_logical_id,
+                      'paths': [retro_hunt_export_dir],
+                      'note': 'the export directory holds state.json, a copy of the job state, and its sha256; run the export hook first. The live state is not listed (a run writes it); credentials are not listed (written again from the secret store)'} | to_nice_json }}\n"
+        owner: "{{ retro_hunt_user }}"
+        group: "{{ retro_hunt_group }}"
+        mode: "0640"
+  tags: [backup]

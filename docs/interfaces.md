@@ -39,7 +39,7 @@ hardware that is not part of the first drop: document the interface and ship a f
 | `homelabnext/novelty/ schemas/platform/novelty_spec.schema.json schemas/ocsf/novelty_finding.v1.json docs/novelty.md tests/novelty/ examples/novelty/` | novelty | `hnx novelty`; ADR-0036 |
 | `homelabnext/{lake/census.py,lake/cli.py,logbursts.py} modules/source-census/ tests/{lake/test_source_census*.py,logbursts/} tests/modules/test_source_census_module.py tests/roles/test_source_census_role.py` | source-census | `hnx lake`, `hnx logbursts`; ADR-0049 decisions 8 and 9 |
 | `homelabnext/risk/ modules/risk-score/ docs/risk.md tests/risk/ tests/modules/test_risk_score_module.py tests/roles/test_risk_score_role.py` | risk-score | `hnx risk`; ADR-0060 |
-| `homelabnext/retro/ tests/retro/ docs/retro.md` | (library; module `retro-hunt` later) | `hnx retro sweep`, `run`, `self-test`, `check`, `status`; ADR-0063; PRJ-076 |
+| `homelabnext/retro/ tests/retro/ docs/retro.md modules/retro-hunt/ tests/modules/test_retro_hunt_module.py tests/roles/test_retro_hunt_role.py` | retro-hunt | `hnx retro sweep`, `run`, `self-test`, `check`, `status`; ADR-0063; PRJ-076 |
 
 Rules that apply to every task: Python >= 3.11, standard library first; an SPDX header on every
 source file; no network in tests; clocks and randomness injected; no real identifiers (see

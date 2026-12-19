@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The retro hunt: its settings, the lake login and platform key as owner-only files, the platform's CA, the service user and the daily timer."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []
