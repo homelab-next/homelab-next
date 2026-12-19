@@ -14,7 +14,7 @@ host, address, name, VM id or secret value; those live only in the private overl
 | Slot | `case-management`, provisional (no contract yet), stateful, migration format `object-tree` |
 | Adapter | `homelabnext.conform.adapters.case_management:make` (a read-only probe: the API refuses a caller with no key, answers the key, reports its version) |
 | Product | DFIR-IRIS 2.4.29 (`ghcr.io/dfir-iris/iriswebapp_{app,db,nginx}`, one release), RabbitMQ 3.12.14; all pinned by tag and digest |
-| Host role | `server`: kind `vm`, baseline `base`, footprint 4 vCPU, 6144 MB, 30 GB |
+| Host role | `server`: kind `vm`, baseline `base`, footprint 4 vCPU, 7168 MB, 30 GB |
 | Role | `dfir_iris` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the nine secrets, read by name at deploy time) |
 | Egress | none |
@@ -47,7 +47,7 @@ Measured against the real 2.4.29 images (a fresh instance, the cases of an earli
 the app runs as an arbitrary user with `cap_drop: ALL`; resident memory is about 200 MB for the app,
 60 MB for the database, 130 MB for the broker, 15 MB for the front, and the worker one process per
 CPU at about 150 MB each (16 CPUs reached a 1 GB cap, so the default cap is 2g; a 4-vCPU guest
-runs four). The 6144 MB footprint is the cap sum with room, not the idle use (about 2 GB).
+runs four). The 7168 MB footprint is the cap sum with room, not the idle use (about 2 GB).
 
 ## What the overlay adds
 
@@ -281,7 +281,7 @@ root (with the export) is kept for the operator to archive or delete.
 A **dedicated small guest**, `cases-host`, VMID 138 (its address the VMID on the lab VLAN, the cutover
 plan's convention; confirm 138 is free), 4 vCPU, 8 GB, 60 GB on `vmdata`, in the PBS namespace the
 other node-a guests use. Why: evidence uploaded by analysts and an API key for agents are a different
-trust and backup profile from the agents' own guest; the module's footprint (4 vCPU, 6144 MB cap
+trust and backup profile from the agents' own guest; the module's footprint (4 vCPU, 7168 MB cap
 sum, about 2 GB used) does not fit beside OpenProject on `projects-host` (4 vCPU, 8 GB, which
 OpenProject's own footprint nearly fills); and a restore of either does not touch the other. If a
 guest is to be saved, `agents-host` (8 vCPU, 32 GB) has the room and is where the consumers

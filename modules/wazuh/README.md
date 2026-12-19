@@ -293,7 +293,7 @@ keys: 0700.
 
 ## Placement and what the overlay adds
 
-One host role, `server`: 8 vCPU, 24 GiB, 300 GB at least (the module's footprint; the lab's guest is
+One host role, `server`: 8 vCPU, 28 GiB, 300 GB at least (the module's footprint; the lab's guest is
 12 vCPU, 32 GiB, 400 GB). The overlay adds: the module row in `lab/modules.yml` (one instance for both slots) and the registry
 row as bound in `lab/services.yml`; the guest's firewall (1514/1515 from the agents' subnets, the
 dashboard from the edge host only, 5514 from the pipeline's host only, the two APIs from the named

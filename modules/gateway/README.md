@@ -14,7 +14,7 @@ overlay.
 | Slot | `inference` (contract `conformance/protocols/inference.py`), stateless |
 | Adapter | the shared `homelabnext.conform.adapters.llm_gateway:make`, features `streaming`, `gateway`, `turn-records`, `anthropic-messages` |
 | Product | the lab's own gateway, `orchestrator/cmd/gateway`, as the image `image/Dockerfile` builds |
-| Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 512 MB, 10 GB |
+| Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 1 GB, 10 GB |
 | Role | `gateway` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the keys, read by name at deploy time) |
 | Egress | `internet`, for the one cloud provider host the site allows |

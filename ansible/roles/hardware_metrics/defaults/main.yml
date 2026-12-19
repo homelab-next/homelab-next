@@ -25,6 +25,9 @@
 #   event_bridge  the statistics an event bridge writes (hardware_metrics_event_bridge_stats_files, one JSON
 #               file per bridge): events quarantined and dead-lettered since it started, its state and the
 #               file's age. A named file that cannot be read is a failed collector.
+#   slices      the memory state of each module slice (hnx.slice/<module>/<role>, read from the cgroup files):
+#               memory.high events (the kernel throttling the slice at its MemoryHigh), current use, the
+#               high limit and the some-avg300 pressure. A host without hnx.slice exports nothing for it (LL-735).
 # hardware_metrics_collectors (required): a non-empty list of the above
 hardware_metrics_textfile_dir: /var/lib/homelabnext-textfile
 hardware_metrics_interval: "*-*-* *:*:00 UTC"
@@ -43,6 +46,8 @@ hardware_metrics_pci_dir: /sys/bus/pci/devices
 hardware_metrics_proc_dir: /proc
 # the runtime_release collector: where role hnx_runtime keeps its releases, current link and scan tool
 hardware_metrics_runtime_prefix: /opt/hnx
+# the slices collector: the cgroup v2 mount
+hardware_metrics_cgroup_dir: /sys/fs/cgroup
 # the event_bridge collector: each bridge's statistics file (required with that collector)
 hardware_metrics_event_bridge_stats_files: []
 # the GPU collectors count the driver's error reports in this boot's kernel log

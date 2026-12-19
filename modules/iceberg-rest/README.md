@@ -11,7 +11,7 @@ directory names a real host, address, VM id or secret value.
 | Slot | `lake-catalog` (contract `conformance/protocols/lake.py`) |
 | Adapter | the shared `homelabnext.conform.adapters.lake:make_lake` |
 | Product | the Apache Iceberg REST catalog server, `docker.io/apache/iceberg-rest-fixture` pinned by digest |
-| Host role | `server`: kind `vm`, baseline `base`, 1 vCPU, 2 GB, 4 GB |
+| Host role | `server`: kind `vm`, baseline `base`, 1 vCPU, 3 GB, 4 GB |
 | Role | `iceberg_rest` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets`, `cap:object-store` |
 | Egress | none |

@@ -171,6 +171,27 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the kernel OOM-killed {{ $value | printf \"%.0f\" }} process(es) in the last {% endraw %}{{ prometheus_alert_oom_window }}{% raw %} (journalctl -k | grep -i oom): the host or its cgroup is short of memory"
 {% endraw %}
+      # A module slice (hw_slice_*, hardware_metrics collector slices) that the kernel throttles at its MemoryHigh,
+      # or that waits on memory: its program cannot use the memory it was given, and nothing is OOM-killed, so no
+      # other rule sees it (LL-735: a lake engine at "free" memory, memory.events high at 6.5 million).
+      - alert: SliceMemoryThrottled
+        expr: increase(hw_slice_memory_high_events_total[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} slice {{ $labels.slice }} was throttled at its MemoryHigh {{ $value | printf \"%.0f\" }} time(s) in 10 minutes: raise the module's memory_mb (its footprint) or lower its container limits"
+{% endraw %}
+      - alert: SliceMemoryPressure
+        expr: hw_slice_memory_pressure_some_avg300 > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} slice {{ $labels.slice }} spent {{ $value | printf \"%.0f\" }}% of the last five minutes waiting for memory"
+{% endraw %}
       - alert: FilesystemFillPredicted
         expr: >-
           predict_linear(node_filesystem_avail_bytes{fstype!~`{{ prometheus_alert_fill_ignore_fstypes }}`}[{{ prometheus_alert_fill_lookback }}], {{ prometheus_alert_fill_horizon_hours | int * 3600 }}) < 0
