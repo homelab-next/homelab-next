@@ -8,7 +8,7 @@ are read).  Every value is a bound parameter; a statement that does not pass
 ``max_rows`` rows raises :class:`TooManyRows`; it is never cut short.
 
 Hits are "look at this": they say an indicator appears in old events, not that anything happened.
-This module writes nothing and calls no one.
+This module writes nothing and calls no one; ``namespace`` only names the schema it reads.
 """
 
 from __future__ import annotations
@@ -103,11 +103,13 @@ def plan_spans(
     return spans
 
 
-def _table(catalog: str, table: str) -> str:
-    return quote_table(f"{catalog}.soc.{table}")
+def _table(catalog: str, table: str, namespace: str = "soc") -> str:
+    return quote_table(f"{catalog}.{namespace}.{table}")
 
 
-def sweep_sql(hunt: Hunt, count: int, *, lake: Any, catalog: str, max_rows: int) -> str:
+def sweep_sql(
+    hunt: Hunt, count: int, *, lake: Any, catalog: str, max_rows: int, namespace: str = "soc"
+) -> str:
     """The grouped read for ``count`` indicator values; the values are ``:v0 ..``, the time range
     ``:since`` and ``:until``.  The time bound is on the partition column, as plain comparisons."""
     d = dialect_of(lake)
@@ -122,19 +124,19 @@ def sweep_sql(hunt: Hunt, count: int, *, lake: Any, catalog: str, max_rows: int)
     sql = (
         f"SELECT {m} AS value, coalesce({ent}, '') AS entity, count(*) AS events, "
         f"min({t}) AS first_event, max({t}) AS last_event "
-        f"FROM {_table(catalog, hunt.table)} "
+        f"FROM {_table(catalog, hunt.table, namespace)} "
         f"WHERE {t} >= :since AND {t} < :until AND {m} IN ({marks}) "
         f"GROUP BY {m}, coalesce({ent}, '') LIMIT {int(max_rows) + 1}"
     )
     return select_only(sql)
 
 
-def window_sql(table: str, *, lake: Any, catalog: str) -> str:
+def window_sql(table: str, *, lake: Any, catalog: str, namespace: str = "soc") -> str:
     """What the table really holds in a span, so a zero is not read as clean days it never had."""
     t = field_expr(dialect_of(lake), ["time"])
     return select_only(
         f"SELECT count(*) AS n, min({t}) AS oldest, max({t}) AS newest "
-        f"FROM {_table(catalog, table)} WHERE {t} >= :since AND {t} < :until"
+        f"FROM {_table(catalog, table, namespace)} WHERE {t} >= :since AND {t} < :until"
     )
 
 
@@ -176,6 +178,21 @@ class SweepResult:
         return out
 
 
+def new_window() -> dict[str, Any]:
+    """An empty account of what a table held over a window: rows, oldest, newest."""
+    return {"n": 0, "oldest": None, "newest": None}
+
+
+def fold_window(totals: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
+    """Add one span's window row (``n``, ``oldest``, ``newest``) to ``totals``."""
+    row = rows[0] if rows else {}
+    totals["n"] += int(row.get("n") or 0)
+    for key, pick in (("oldest", min), ("newest", max)):
+        if row.get(key) is not None:
+            t = _time(row[key])
+            totals[key] = t if totals[key] is None else pick(totals[key], t)
+
+
 def sweep(
     run: Callable[[str, Mapping[str, Any]], list[dict[str, Any]]],
     lake: Any,
@@ -187,6 +204,7 @@ def sweep(
     span_days: int = DEFAULT_SPAN_DAYS,
     max_rows: int = DEFAULT_MAX_ROWS,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    namespace: str = "soc",
 ) -> SweepResult:
     """Read the lake for ``indicators`` over the look-back; ``run(sql, params)`` is the read path
     and ``lake`` declares the SQL dialect.  Statements are spent per table, span and chunk."""
@@ -203,28 +221,25 @@ def sweep(
     merged: OrderedDict[tuple[str, str, str, str], dict[str, Any]] = OrderedDict()
     hunts = [h for h in HUNTS if h.kind in by_kind]
     for table in dict.fromkeys(h.table for h in hunts):
-        n, oldest, newest = 0, None, None
+        totals = new_window()
         for since, until in spans:
             rows = run(
-                window_sql(table, lake=lake, catalog=catalog), {"since": since, "until": until}
+                window_sql(table, lake=lake, catalog=catalog, namespace=namespace),
+                {"since": since, "until": until},
             )
             res.statements += 1
-            row = rows[0] if rows else {}
-            n += int(row.get("n") or 0)
-            if row.get("oldest") is not None:
-                t = _time(row["oldest"])
-                oldest = t if oldest is None else min(oldest, t)
-            if row.get("newest") is not None:
-                t = _time(row["newest"])
-                newest = t if newest is None else max(newest, t)
-        res.tables[table] = {"n": n, "oldest": oldest, "newest": newest}
+            fold_window(totals, rows)
+        res.tables[table] = totals
     for hunt in hunts:
         pool = by_kind[hunt.kind]
         by_value = {i.value: i for i in pool}
         for since, until in spans:
             for k in range(0, len(pool), batch_size):
                 chunk = pool[k : k + batch_size]
-                sql = sweep_sql(hunt, len(chunk), lake=lake, catalog=catalog, max_rows=max_rows)
+                sql = sweep_sql(
+                    hunt, len(chunk), lake=lake, catalog=catalog, max_rows=max_rows,
+                    namespace=namespace,
+                )  # fmt: skip
                 rows = run(sql, _params(hunt, chunk, since, until))
                 res.statements += 1
                 if len(rows) > max_rows:

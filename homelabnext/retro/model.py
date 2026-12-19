@@ -14,8 +14,10 @@ __all__ = [
     "KINDS",
     "MAX_LOOKBACK_DAYS",
     "Indicator",
+    "IndicatorRow",
     "RetroError",
     "Sighting",
+    "SightingRow",
     "Skipped",
     "TooManyRows",
     "digest",
@@ -40,6 +42,11 @@ class TooManyRows(RetroError):
 
 def digest(*parts: str) -> str:
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:16]
+
+
+def _fixed(value: Any) -> Any:
+    """A field fixed by the type, not by the caller: the job can write no other provenance."""
+    return field(default=value, init=False)
 
 
 @dataclass(frozen=True)
@@ -78,10 +85,10 @@ class Sighting:
     last_event: datetime
     found_at: datetime
     # fixed by the type, not by the caller: the job can write no other provenance
-    found_how: str = field(default=FOUND_HOW, init=False)
-    caught_at_the_time: bool = field(default=False, init=False)
-    tlp: str = field(default="red", init=False)  # ADR-0033: a lab sighting is red
-    source: str = field(default="retro", init=False)
+    found_how: str = _fixed(FOUND_HOW)
+    caught_at_the_time: bool = _fixed(False)
+    tlp: str = _fixed("red")  # ADR-0033: a lab sighting is red
+    source: str = _fixed("retro")
 
     @property
     def sighting_id(self) -> str:
@@ -92,3 +99,70 @@ class Sighting:
         for k in ("first_event", "last_event", "found_at"):
             d[k] = d[k].isoformat()
         return {"sighting_id": self.sighting_id, **d}
+
+
+@dataclass(frozen=True)
+class IndicatorRow:
+    """One row of ``retro.indicator``: a value the job read from the platform and what became of it.
+
+    ``status`` is ``search`` (it goes into a sweep) or ``never_searched`` (stored with its reason,
+    never part of a statement)."""
+
+    indicator_id: str
+    kind: str
+    value: str
+    intel_type: str
+    attribute_id: int
+    batch_id: str
+    status: str
+    seen_at: datetime
+    run_id: str
+    reason: str | None = None
+    tlp: str = field(default="red", init=False)
+    source: str = field(default="retro", init=False)
+
+    def as_row(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class SightingRow:
+    """One row of ``retro.sighting``: an indicator seen in one table for one entity (or, when
+    ``noisy``, for more entities than the bound, as the one row for that table and column).  The
+    provenance fields are fixed by the type: the job can write no other."""
+
+    indicator_id: str
+    kind: str
+    value: str
+    event_table: str
+    event_column: str
+    entity_kind: str
+    entity: str
+    events: int
+    entities: int
+    noisy: bool
+    first_event: datetime
+    last_event: datetime
+    window_from: datetime
+    window_to: datetime
+    table_oldest: datetime | None
+    intel_at: datetime
+    found_at: datetime
+    batch_id: str
+    run_id: str
+    found_how: str = _fixed(FOUND_HOW)
+    caught_at_the_time: bool = _fixed(False)
+    tlp: str = _fixed("red")  # ADR-0033: a lab sighting is red
+    source: str = _fixed("retro")
+
+    @property
+    def sighting_id(self) -> str:
+        return digest(self.indicator_id, self.event_table, self.event_column, self.entity)
+
+    @property
+    def lag_s(self) -> int:
+        """``intel_at - first_event`` in seconds; negative when the event came after the indicator."""
+        return int((self.intel_at - self.first_event).total_seconds())
+
+    def as_row(self) -> dict[str, Any]:
+        return {**asdict(self), "sighting_id": self.sighting_id, "lag_s": self.lag_s}

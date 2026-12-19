@@ -325,39 +325,9 @@ def _imports(path: Path) -> set[str]:
     return out
 
 
-def test_the_package_imports_no_notify_event_or_webhook_function():
-    banned = re.compile(
-        r"notify|events|webhook|alert|smtp|urllib\.request|http\.client|requests|socket", re.I
-    )
-    for path in PACKAGE.glob("*.py"):
-        for name in _imports(path):
-            assert not banned.search(name), f"{path.name} imports {name}"
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Call):
-                fn = ast.unparse(node.func)
-                assert not re.search(
-                    r"notify|webhook|send_|write_batch|\.write\(",
-                    fn.replace("sys.stdout.write", ""),
-                ), (path.name, fn)
-
-
-def test_no_statement_writes_and_no_writer_is_named():
-    lake = Lake()
-    run_sweep(
-        lake, [ind("a.example.com"), ind("8.8.8.8"), ind(SHA), ind("https://e.example.com/p")]
-    )
-    for sql, _ in lake.statements:
-        assert re.match(r"SELECT\b", sql)
-        assert not re.search(r"\b(INSERT|UPDATE|DELETE|MERGE|CREATE|DROP|ALTER|TRUNCATE)\b", sql)
-    text = "\n".join(p.read_text() for p in PACKAGE.glob("*.py"))
-    assert not re.search(r"detection_finding|raw_archive|\bINSERT\b|\bCREATE TABLE\b", text)
-    # only soc event tables are read
-    assert {h.table for h in HUNTS} <= {
-        "dns_activity",
-        "network_activity",
-        "http_activity",
-        "file_activity",
-    }
+# The two tests that stood here ("the package imports no notify, event or webhook function" and "no
+# statement writes and no writer is named") described the whole package when it only read.  The job
+# now writes its own namespace, so they live on, as strict as can be, in test_retro_must_not.py.
 
 
 def test_a_sighting_cannot_carry_another_provenance():
