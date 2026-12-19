@@ -157,7 +157,7 @@ def test_a_turn_reads_every_shape_the_spend_log_uses():
         "2026-01-01T00:02:00Z", 250, 16000, True,
     )  # fmt: skip
     b1 = turn_from_row(by_id["req-b1"], TAGS_SET)  # tags as JSON text, a failure, a mangled name
-    assert (b1["gateway_tag"], b1["status"], b1["error_code"]) == ("hnx-run-0002", "failure", "503")
+    assert (b1["gateway_tag"], b1["status"], b1["error_code"]) == ("gw-run-0002", "failure", "503")
     assert b1["model_role"] is None and b1["ttft_ms"] is None and b1["cache_hit"] is None
     assert turn_from_row(by_id["req-x9"], TAGS_SET) is None  # another job's turn
     assert turn_from_row({**by_id["req-a1"], "request_id": "a b"}, TAGS_SET) is None

@@ -95,17 +95,17 @@ def test_a_templated_registry_path_is_resolved(tmp_path):
 PLATFORM = """\
 lab: {name: demo, domain: example.internal, svc_label: svc, owner: platform-team}
 hosts:
-  hnx-apps-01: {zone: mgmt}
+  apps-host: {zone: mgmt}
 services:
-  alert: {capability: notify, host: hnx-apps-01, protocol: http, port: 80, tls: none}
-  alert-tls: {capability: notify-tls, host: hnx-apps-01, protocol: http, port: 443, tls: internal}
-  gateway: {capability: llm-gateway, host: hnx-apps-01, protocol: https, port: 4000, tls: public}
-  bus: {capability: events, host: hnx-apps-01, protocol: nats, port: 4222, tls: none}
-  alert-eval: {capability: notify, host: hnx-apps-01, protocol: http, port: 8080, tls: none,
+  alert: {capability: notify, host: apps-host, protocol: http, port: 80, tls: none}
+  alert-tls: {capability: notify-tls, host: apps-host, protocol: http, port: 443, tls: internal}
+  gateway: {capability: llm-gateway, host: apps-host, protocol: https, port: 4000, tls: public}
+  bus: {capability: events, host: apps-host, protocol: nats, port: 4222, tls: none}
+  alert-eval: {capability: notify, host: apps-host, protocol: http, port: 8080, tls: none,
               standing: {tier: eval, until: "2027-01-01", why: trial}}
-  alert-old: {capability: notify, host: hnx-apps-01, protocol: http, port: 81, tls: none,
+  alert-old: {capability: notify, host: apps-host, protocol: http, port: 81, tls: none,
              standing: {tier: legacy, until: "2027-01-01", why: old lab}}
-  lost: {capability: lost, host: hnx-gone-01, protocol: http, port: 80, tls: none}
+  lost: {capability: lost, host: gone-host, protocol: http, port: 80, tls: none}
 """
 
 
@@ -140,7 +140,7 @@ def test_a_platform_row_takes_its_scheme_from_protocol_and_tls_and_names_its_ali
     ("terms", "message"),
     [
         (["nope"], "unknown service id 'nope'"),
-        (["lost"], "names host 'hnx-gone-01', which is not in the registry's hosts map"),
+        (["lost"], "names host 'gone-host', which is not in the registry's hosts map"),
         (["alert-old"], "is a legacy row: it answers by no name"),
     ],
 )
@@ -169,7 +169,7 @@ def test_impl_is_the_product_that_provides_the_capability(platform, tmp_path):
     row's ``impl`` tells them apart; a row that does not say reads empty."""
     reg = tmp_path / "impl.yml"
     reg.write_text(
-        PLATFORM + "  front: {capability: inference, impl: gate, host: hnx-apps-01, protocol: http,"
+        PLATFORM + "  front: {capability: inference, impl: gate, host: apps-host, protocol: http,"
         " port: 4100, tls: none}\n"
     )
     spec = importlib.util.spec_from_file_location("hnx_registry", PLUGIN)
@@ -182,12 +182,12 @@ def test_impl_is_the_product_that_provides_the_capability(platform, tmp_path):
 
 def test_host_id_is_the_placement_while_host_stays_the_alias(platform):
     """Placement is not addressing: ``host_id`` is the row's logical host id, ``host`` its alias."""
-    assert platform(["alert", "bus"], field="host_id") == ["hnx-apps-01", "hnx-apps-01"]
+    assert platform(["alert", "bus"], field="host_id") == ["apps-host", "apps-host"]
     assert platform(["alert"], field="host") == ["notify.svc.example.internal"]
 
 
 def test_host_id_of_a_row_outside_the_hosts_map_is_refused(platform):
-    with pytest.raises(AnsibleLookupError, match="'lost' names host 'hnx-gone-01'"):
+    with pytest.raises(AnsibleLookupError, match="'lost' names host 'gone-host'"):
         platform(["lost"], field="host_id")
 
 

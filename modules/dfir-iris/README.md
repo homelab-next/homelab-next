@@ -278,12 +278,12 @@ root (with the export) is kept for the operator to archive or delete.
 
 ## Placement (proposed; the overlay's to decide)
 
-A **dedicated small guest**, `hnx-cases-01`, VMID 138 (its address the VMID on the lab VLAN, the cutover
+A **dedicated small guest**, `cases-host`, VMID 138 (its address the VMID on the lab VLAN, the cutover
 plan's convention; confirm 138 is free), 4 vCPU, 8 GB, 60 GB on `vmdata`, in the PBS namespace the
-other pm205 guests use. Why: evidence uploaded by analysts and an API key for agents are a different
+other node-a guests use. Why: evidence uploaded by analysts and an API key for agents are a different
 trust and backup profile from the agents' own guest; the module's footprint (4 vCPU, 6144 MB cap
-sum, about 2 GB used) does not fit beside OpenProject on `hnx-projects-01` (4 vCPU, 8 GB, which
+sum, about 2 GB used) does not fit beside OpenProject on `projects-host` (4 vCPU, 8 GB, which
 OpenProject's own footprint nearly fills); and a restore of either does not touch the other. If a
-guest is to be saved, `hnx-agents-01` (8 vCPU, 32 GB) has the room and is where the consumers
+guest is to be saved, `agents-host` (8 vCPU, 32 GB) has the room and is where the consumers
 (triage agents) run, at the price of the evidence and the case database sharing a guest with the
-agents. Firewall: 8443 from `hnx-agents-01` and the analysts' addresses; no outbound.
+agents. Firewall: 8443 from `agents-host` and the analysts' addresses; no outbound.

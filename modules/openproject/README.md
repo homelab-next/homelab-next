@@ -46,7 +46,7 @@ database keeps its own accounts and the seed password is ignored.
 
 ## What the overlay adds
 
-- the guest (`hnx-projects-01` in the cutover plan) and the module's `server` placement;
+- the guest (`projects-host` in the cutover plan) and the module's `server` placement;
 - the instance and `grants.public_routes` for the public row;
 - the registry row as the module declares it plus the site's `public_hostname`
   (`projects.<domain>`) and, at most, `standing`, `backup_job` and `scope`;

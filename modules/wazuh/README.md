@@ -122,7 +122,7 @@ Authorization: <the whole value of the forwarder-auth secret>
     "title": "<the rule's description, 200 characters at most>",
     "severity": "high",
     "observed_at": "2026-11-22T10:00:00.000+00:00",
-    "entities": [{"kind": "host", "value": "hnx-agents-01"}, {"kind": "ip", "value": "<address>"}]
+    "entities": [{"kind": "host", "value": "agents-host"}, {"kind": "ip", "value": "<address>"}]
   }
 }
 ```

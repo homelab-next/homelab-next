@@ -41,7 +41,7 @@ not part of carrying the lake over.
   mode: every write fails with "Invalid payload signature" without it).
 - **`busy_timeout=30000`** on the JDBC URL (LL-407): SQLite allows one writer at a time and this one
   file backs every writer of the lake; without a timeout a transaction that meets the lock fails at
-  once and the writer drops its whole batch (the old lab lost an hour of `wazuh_archive.events` this
+  once and the writer drops its whole batch (the old lab lost an hour of `old_lake.events` this
   way). The wait is `iceberg_rest_busy_timeout_ms`. It does not remove the single-writer ceiling.
 - **The object store** is found by its registry id (`iceberg_rest_object_store_id`, default
   `object-store`; the registry row must be an `object-store`), or by `iceberg_rest_s3_url`.

@@ -162,7 +162,7 @@
      "model_group": "mdl triage <large>",
      "cache_hit": "",
      "status": "failure",
-     "request_tags": "[\"hnx-run-0002\"]",
+     "request_tags": "[\"gw-run-0002\"]",
      "metadata": {
       "user_api_key_alias": "agent-triage",
       "requester_metadata": {

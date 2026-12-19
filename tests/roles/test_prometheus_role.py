@@ -646,17 +646,17 @@ tests:
     interval: 1m
     input_series:
       # 25 hours of 1 (1500 1-minute samples), past the 24h window
-      - {series: 'host_reboot_required{instance="a", guest="hnx-core-01"}', values: '1x1500'}
+      - {series: 'host_reboot_required{instance="a", guest="core-host"}', values: '1x1500'}
       # 25 hours of 0 (never pending)
-      - {series: 'host_reboot_required{instance="b", guest="hnx-apps-01"}', values: '0x1500'}
+      - {series: 'host_reboot_required{instance="b", guest="apps-host"}', values: '0x1500'}
       # pending for 10h then cleared for the rest: no streak reaches 24h
-      - {series: 'host_reboot_required{instance="c", guest="hnx-edge-01"}', values: '1x600 0x900'}
+      - {series: 'host_reboot_required{instance="c", guest="edge-host"}', values: '1x600 0x900'}
     alert_rule_test:
       - eval_time: 25h
         alertname: HostRebootRequired
         exp_alerts:
-          - exp_labels: {severity: warning, instance: a, guest: hnx-core-01}
-            exp_annotations: {summary: "hnx-core-01 has had a reboot pending for over 24h: nothing has acted on it"}
+          - exp_labels: {severity: warning, instance: a, guest: core-host}
+            exp_annotations: {summary: "core-host has had a reboot pending for over 24h: nothing has acted on it"}
 """
 
 

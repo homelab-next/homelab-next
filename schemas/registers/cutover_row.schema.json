@@ -3,7 +3,7 @@
   "$id": "https://schemas.example.internal/homelabnext/registers/cutover_row/1.0",
   "title": "Cutover ledger row",
   "x-draft": "ADR-0043 (proposed): the model, check and render landed first; the decider gates and revocation records follow; not frozen, may change before acceptance",
-  "description": "One row of the cutover ledger (ADR-0043): one old-lab service, flow, agent, timer or dataset, its successor, its disposition and the proof for each transition. The machine state (old, new-shadow, new-primary, old-retired) is NOT a field: it is derived from the row's `transition` events (register_event). Additive to ADR-0043's field list: `plane` (a coarse group a gate can name, for example the pm200 power-off gate's `soc`), `decision` (who decided a drop, retire or archive, with a citation), `checks` (the gates passed so far: data verified, consumers repointed, soak), `soak_ends`, `hold` (why a row is held) and `links` (where the evidence is).",
+  "description": "One row of the cutover ledger (ADR-0043): one old-lab service, flow, agent, timer or dataset, its successor, its disposition and the proof for each transition. The machine state (old, new-shadow, new-primary, old-retired) is NOT a field: it is derived from the row's `transition` events (register_event). Additive to ADR-0043's field list: `plane` (a coarse group a gate can name, for example the node-old power-off gate's `soc`), `decision` (who decided a drop, retire or archive, with a citation), `checks` (the gates passed so far: data verified, consumers repointed, soak), `soak_ends`, `hold` (why a row is held) and `links` (where the evidence is).",
   "type": "object",
   "properties": {
     "uid": {

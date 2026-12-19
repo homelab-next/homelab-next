@@ -56,7 +56,7 @@ def _lesson(n: int, **kw) -> dict:
 def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> None:
     root.mkdir(exist_ok=True)
     _dump(root / "lessons.yml", {"lessons": lessons or [
-        _lesson(1, systems=["lake", "siem_core"]),
+        _lesson(1, systems=["lake", "beta_core"]),
         _lesson(2, status="partial", title="needle in a haystack", systems=["alpha"]),
         _lesson(3, status="open", systems=["lake"]),
     ]})  # fmt: skip
@@ -76,7 +76,7 @@ def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> N
         ],
     })  # fmt: skip
     _dump(root / "runbooks.yml", {"runbooks": [
-        {"id": "RB-001", "name": "Alpha rules", "kind": "app", "systems": ["siem-core", "alpha"],
+        {"id": "RB-001", "name": "Alpha rules", "kind": "app", "systems": ["beta-core", "alpha"],
          "summary": "sum", "when_to_use": "when", "access": "acc",
          "checklist": [{"step": "do the thing", "verify": "see the thing"}],
          "verification": "done when", "identity": {"hostname": "host-a"},
@@ -353,7 +353,7 @@ def test_lesson_filters(regs):
     assert "LL-002" in q and "LL-001" not in q
     st = _get(site, "/lessons", "status=open")
     assert "LL-003" in st and "LL-001" not in st and "LL-002" not in st
-    sysf = _get(site, "/lessons", "status=all&system=siem-core")  # _ and - are the same tag
+    sysf = _get(site, "/lessons", "status=all&system=beta-core")  # _ and - are the same tag
     assert "LL-001" in sysf and "LL-002" not in sysf
     one = _get(site, "/lessons", "id=LL-002")
     assert "LL-002" in one and "LL-001" not in one and "<details open>" in one
@@ -378,7 +378,7 @@ def test_pagination_caps_rows_and_links_the_pages(tmp_path):
 def test_runbooks_show_checklists_with_verify_and_the_lessons_that_apply(regs):
     html = _get(_site(regs), "/runbooks")
     assert "do the thing" in html and "verify: see the thing" in html and "host-a" in html
-    assert 'href="/lessons?id=LL-001"' in html  # siem_core (lesson) == siem-core (runbook)
+    assert 'href="/lessons?id=LL-001"' in html  # beta_core (lesson) == beta-core (runbook)
     assert 'href="/lessons?id=LL-002"' in html and "LL-003" not in html.split("RB-002")[0]
     assert "Other flow" in html
     only = _get(_site(regs), "/runbooks", "status=flow")
