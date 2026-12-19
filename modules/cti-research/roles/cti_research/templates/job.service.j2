@@ -1,0 +1,52 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ cti_research_marker }}, service {{ cti_research_logical_id }}); local changes are overwritten.
+# The job units of cti-research instance {{ cti_research_logical_id }}: hnx-{{ cti_research_logical_id }}@<job>-<lane>.service,
+# started by the orchestration controller's dispatcher (systemctl start --wait, under the polkit rule the
+# orchestration role writes for this set) and never enabled; the module ships no timer. The template
+# alone runs as the least-privileged lane's user; a declared instance's drop-in names its lane's user,
+# the one directory it may write and its credentials. Its own cgroup, user and sandbox.
+[Unit]
+Description=cti-research {{ cti_research_logical_id }} job %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ cti_research_lane_user.shadow }}
+Group={{ cti_research_group }}
+# the dispatcher's run-file group (contract v3): the driver reads its own run file through the reader, as its own user
+SupplementaryGroups={{ cti_research_dispatch_group }}
+ExecStart=/usr/bin/python3 -I {{ cti_research_script }} run --instance %i --config-dir {{ cti_research_config_dir }} --data-root {{ cti_research_data_root }} --dispatch-reader {{ cti_research_dispatch_reader }} --dispatch-dir {{ cti_research_dispatch_dir }}/{{ cti_research_dispatch_service }}/{{ cti_research_logical_id }} --dispatch-owner {{ cti_research_dispatch_owner }}
+# the dispatcher returns this file's tail as the job's answer: the driver logs constants, ids and statuses only, never a secret or report text
+StandardOutput=append:/var/log/hnx-jobs/{{ cti_research_logical_id }}/%i.log
+StandardError=inherit
+TimeoutStartSec=3600
+TimeoutStopSec=90
+{% if hnx_module_slice | default('') %}
+# the module role's slice (the module play's hnx_module_slice): its limits and its egress policy apply
+Slice={{ hnx_module_slice }}
+{% endif %}
+MemoryMax={{ cti_research_memory_max }}
+TasksMax={{ cti_research_tasks_max | int }}
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

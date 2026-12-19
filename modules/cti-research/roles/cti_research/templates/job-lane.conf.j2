@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ cti_research_marker }}, service {{ cti_research_logical_id }}, instance {{ item.0 }}-{{ item.1 }}); local changes are overwritten.
+# The {{ item.1 }} lane of job {{ item.0 }}: its user, the one directory it may write (its lane's root),
+# its time budget (the job's wall clock plus a margin) and the credentials the driver is given (systemd
+# credentials, read by PID 1 from root-only files).
+[Service]
+User={{ cti_research_lane_user[item.1] }}
+ReadWritePaths={{ cti_research_data_root }}/{{ item.1 }}
+TimeoutStartSec={{ (cti_research_jobs[item.0].max_runtime_s | default(2700) | int) + 600 }}
+LoadCredential=research-username:{{ cti_research_auth_dir }}/research-username
+LoadCredential=research-password:{{ cti_research_auth_dir }}/research-password
+{% if cti_research_notify_token_ref != '' %}
+LoadCredential=notify-token:{{ cti_research_auth_dir }}/notify-token
+{% endif %}

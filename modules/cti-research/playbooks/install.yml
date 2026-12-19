@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the module on the guest the site placed its `worker` role on. The apply path
+# (docs/modules/apply.md) renders its own modules.yml and does not import this file; it is the module's
+# own entry point for a lab that runs one module by hand.
+- name: Install the CTI research jobs
+  hosts: mod_cti_research_worker
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: cti_research
+        tasks_from: readiness
+      tags: [mod_cti_research]
+  roles:
+    - role: cti_research
+      tags: [mod_cti_research]
