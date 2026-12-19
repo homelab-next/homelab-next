@@ -59,9 +59,11 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from homelabnext.generators.fleet_units import PREFIX as UNIT_PREFIX
 from homelabnext.modules.rules import _placed, selected
@@ -71,6 +73,8 @@ __all__ = [
     "GUEST_DISK_KINDS",
     "UNIT_DIR",
     "LimitsError",
+    "container_limit_mb",
+    "headroom_problems",
     "render",
     "slice_name",
     "write",
@@ -138,6 +142,81 @@ def slice_name(module: str, role: str | None = None) -> str:
 
 def _cpu_percent(cpu: float, count: int) -> int:
     return max(1, round(cpu * count * 100))
+
+
+#: a container limit a role's defaults state outright (``<role>_mem_limit: 20g``); a templated
+#: value (``{{ ... }}``) or a derived key such as ``..._mem_limit_bytes`` is not one
+_LIMIT_KEY = re.compile(r"^[a-z][a-z0-9_]*_mem_limit\Z")
+_LIMIT_VALUE = re.compile(r"^([1-9][0-9]{0,5})([kmg])\Z")
+_UNIT_MB = {"k": 1 / 1024, "m": 1, "g": 1024}
+_DEFAULTS_MAX_BYTES = 1 << 20
+
+
+def container_limit_mb(mod_dir: Path, roles: list[str]) -> dict[str, float]:
+    """``{<key>: MiB}`` for every container limit (``*_mem_limit``) the defaults of the given
+    roles (``roles/<name>/defaults/main.yml`` of the module) state as a literal such as ``20g``.
+    A role with no readable defaults, and a value that is templated, add nothing: the check
+    judges what the module itself declares, not what a site's variables may change."""
+    out: dict[str, float] = {}
+    for role in roles:
+        name = role.removeprefix("role:")
+        if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+            continue
+        path = mod_dir / "roles" / name / "defaults" / "main.yml"
+        try:
+            if path.is_symlink() or path.stat().st_size > _DEFAULTS_MAX_BYTES:
+                continue
+            doc = yaml.safe_load(path.read_text())
+        except (OSError, yaml.YAMLError, UnicodeDecodeError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        for key, val in doc.items():
+            m = (
+                _LIMIT_VALUE.match(val)
+                if isinstance(val, str) and _LIMIT_KEY.match(str(key))
+                else None
+            )
+            if m:
+                out[str(key)] = int(m.group(1)) * _UNIT_MB[m.group(2)]
+    return out
+
+
+def headroom_problems(site: Doc, sel: Doc, dirs: Mapping[str, Path]) -> list[str]:
+    """Memory headroom (LL-735): a slice throttles at ``MemoryHigh``, 90 % of its footprint's
+    ``memory_mb``, so a footprint equal to its containers' limits can never be used in full: the
+    kernel throttles and evicts the program's own file pages (thrashing) with no OOM kill.  Each
+    placed host role whose 90 % is below the sum of the container limits its roles declare
+    (:func:`container_limit_mb`, times the placements sharing the slice) is a problem, naming the
+    module, the role, the host and the numbers.  Roles placed on an external host are not
+    judged (no slice there)."""
+    hosts = site.get("hosts") or {}
+    slices: dict[tuple[str, str, str], list[float]] = {}  # -> [footprint MiB, containers MiB]
+    for mod, _inst, role, h, host in _placed(site, sel):
+        if h is None or mod not in dirs or not isinstance(hosts.get(host), dict):
+            continue
+        if hosts[host].get("kind") == "external":
+            continue
+        fp = h.get("footprint")
+        mem = fp.get("memory_mb") if isinstance(fp, dict) else None
+        if isinstance(mem, bool) or not isinstance(mem, (int, float)):
+            continue
+        n = h.get("count", 1)
+        n = n if isinstance(n, int) and not isinstance(n, bool) and n >= 1 else 1
+        limits = container_limit_mb(dirs[mod], [str(r) for r in h.get("roles", [])])
+        row = slices.setdefault((host, mod, role), [0, 0.0])
+        row[0] += mem * n
+        row[1] += sum(limits.values()) * n
+    out = []
+    for (host, mod, role), (mem, limit) in sorted(slices.items()):
+        high = mem * 9 // 10
+        if limit and high < limit:
+            out.append(
+                f"{mod}/{role} on {host}: memory_mb {mem:g} puts MemoryHigh at {high:g} MiB, "
+                f"below the {limit:g} MiB its containers may use (their limits summed): "
+                f"raise memory_mb to at least {math.ceil(limit * 10 / 9)}"
+            )
+    return out
 
 
 def _slice(module: str, role: str, fp: Doc, count: int, host: str) -> str:

@@ -17,6 +17,7 @@
       - hardware_metrics_pci_dir is match(hardware_metrics_path_pattern)
       - hardware_metrics_proc_dir is match(hardware_metrics_path_pattern)
       - hardware_metrics_runtime_prefix is match(hardware_metrics_path_pattern)
+      - hardware_metrics_cgroup_dir is match(hardware_metrics_path_pattern)
       - hardware_metrics_systemctl_cli is match(hardware_metrics_cli_pattern)
       - hardware_metrics_event_bridge_stats_files is sequence and hardware_metrics_event_bridge_stats_files is not string
       - hardware_metrics_event_bridge_stats_files | reject('match', hardware_metrics_path_pattern) | list | length == 0

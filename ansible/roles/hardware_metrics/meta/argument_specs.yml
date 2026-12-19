@@ -7,7 +7,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge and slices (required).
       hardware_metrics_textfile_dir: &id001
         type: path
         description: The node exporter's textfile directory the metrics file is written to (control metrics-agent's textfile_dir).
@@ -104,6 +104,10 @@ argument_specs:
         type: path
         description: Where role hnx_runtime keeps its releases, its current link and bin/hnx-release-procs (the runtime_release collector).
         default: /opt/hnx
+      hardware_metrics_cgroup_dir: &id040
+        type: path
+        description: The cgroup v2 mount the slices collector reads the module slices' memory files from.
+        default: /sys/fs/cgroup
       hardware_metrics_event_bridge_stats_files: &id031
         type: list
         elements: path
@@ -129,7 +133,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge and slices (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
@@ -153,6 +157,7 @@ argument_specs:
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
       hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_cgroup_dir: *id040
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
       hardware_metrics_gpu_ignore_pci_ids: *id032
@@ -164,7 +169,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge and slices (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
@@ -188,6 +193,7 @@ argument_specs:
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
       hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_cgroup_dir: *id040
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
       hardware_metrics_gpu_ignore_pci_ids: *id032
@@ -199,7 +205,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge and slices (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
@@ -223,6 +229,7 @@ argument_specs:
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
       hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_cgroup_dir: *id040
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
       hardware_metrics_gpu_ignore_pci_ids: *id032
