@@ -14,6 +14,7 @@ counts:
   credential-headers-allow: 1
   run-output-lint-allow: 0
   shared-helpers-allow: 26
+  staging-proof-allow: 48
   table-name-allow: 7
   tls-verify-allow: 0
   workstation-refs-allow: 2

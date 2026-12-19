@@ -75,6 +75,8 @@ allow:
     reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
   - module: research
     reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
+  - module: retro-hunt
+    reason: merged 2026-12-19 just before this gate; not deployed yet, so its staging round trip is owed before the lab adopts it
   - module: risk-score
     reason: export and import are declared, no staging round trip is recorded yet (existing module, adopted before the gate)
   - module: source-census

@@ -114,6 +114,7 @@ its export declares an open format.
 | openproject | attachments | files | plain files copied as a tree, already an open layout |
 | prowler | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
 | raptor | runs | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| retro-hunt | state | state | state tree copied as files (state.json); no neutral dump built |
 | risk-score | ledger | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
 | source-census | state | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
 | stratus | results | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
