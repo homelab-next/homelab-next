@@ -34,13 +34,6 @@ UNITS = ("seconds", "count", "percent", "celsius", "watts", "bytes")
 AGE_BUILTINS = frozenset({"table-snapshot-age", "backup-snapshot-age", "drill-records"})
 #: mappers whose ``value`` is a count and whose limit is the age of the oldest entry
 COUNT_BUILTINS = frozenset({"orchestrator-queue", "broker-pending", "records-lanes"})
-#: what a mapper kind with no numeric limit says instead (a fixed phrase per kind)
-_RULES = {
-    "invariants-results": "passes or fails; no numeric limit",
-    "prometheus-alerts": "an alert is firing or it is not; no numeric limit",
-    "job-last-run": "judged against the job's own schedule; no numeric limit",
-    "agentmetry-audit": "judged by the age of the newest audit record; no numeric limit",
-}
 _NAMES = {
     "table-snapshot-age": "newest data in {item}",
     "backup-snapshot-age": "newest backup of {item}",
@@ -115,11 +108,11 @@ def limit_of(spec: SourceSpec | None, units: Mapping[str, str]) -> Limit:
         rule = (
             f"warns when the oldest has waited over {age_text(warn)}"
             if isinstance(warn, int | float) and not isinstance(warn, bool)
-            else "no limit on the count; no numeric limit"
+            else ""
         )
         return Limit("count", rule=rule)
     if builtin == "job-last-run":
-        return Limit("seconds", rule=_RULES["job-last-run"])
+        return Limit("seconds")
     th = m.get("thresholds")
     if isinstance(th, Mapping):
         unit = units.get(spec.id)
@@ -130,7 +123,7 @@ def limit_of(spec: SourceSpec | None, units: Mapping[str, str]) -> Limit:
             below=th.get("direction") == "below",
         )
     unit = units.get(spec.id)
-    return Limit(unit if unit in UNITS else None, rule=_RULES.get(str(builtin), ""))
+    return Limit(unit if unit in UNITS else None)
 
 
 def _num(v: Any) -> float | None:
@@ -178,7 +171,7 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
     if limit.rule:
         return limit.rule
     if unit is None or (warn is None and fail is None):
-        return "no limit known"
+        return ""
     w = value_text(warn, unit) if warn is not None else ""
     f = value_text(fail, unit) if fail is not None else ""
     if limit.below:
@@ -189,7 +182,7 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
             return f"at or below the {w} warning floor" + (f"; fails at or below {f}" if f else "")
         if state == "fail":
             return f"at or below the {f or w} floor"
-        return "no limit known"
+        return ""
     if state == "ok":
         if w:
             ratio = v / warn if v is not None and warn else None
@@ -209,15 +202,16 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
         if f and v is not None and fail is not None and v > fail:
             return f"over the {f} limit"
         return f"failed; its limit is {f or w}"
-    return "no limit known"
+    return ""
 
 
 def limit_text(limit: Limit) -> str:
-    """The limit as one phrase for the 'limit' line of a reading's body."""
+    """The limit as one phrase for the 'limit' line of a reading's body; empty when none is known
+    (nothing is then said about limits)."""
     if limit.rule:
         return limit.rule
     if limit.unit is None or (limit.warn is None and limit.fail is None):
-        return "no limit known"
+        return ""
     word = "at or below" if limit.below else "over"
     parts = []
     if limit.warn is not None:
@@ -308,20 +302,20 @@ def reading(
         short = "unknown"
     elif vt:
         mean = meaning(state, row.get("value"), limit)
-        sentence = f"{vt}, {mean}"
+        sentence = f"{vt}, {mean}" if mean else vt
         fail_or_warn = limit.fail if limit.fail is not None else limit.warn
         if fail_or_warn is not None and not limit.rule:
             short = f"{vt} \u00b7 limit {value_text(fail_or_warn, limit.unit)}"
         else:
-            short = f"{vt} \u00b7 " + ("no numeric limit" if limit.rule else "no limit known")
+            short = f"reads {vt}"
     elif limit.rule or limit.unit is not None:
         mean = meaning(state, row.get("value"), limit)
-        sentence = f"{summary}; {mean}" if summary else mean
+        sentence = "; ".join(x for x in (summary, mean) if x) or WORD[state].title()
         short = WORD[state].title() if not summary else summary[:40]
     else:
         has_bounds = limit.warn is not None or limit.fail is not None
-        mean = "unit not declared" if has_bounds else "no limit known"
-        sentence = f"{summary} ({mean})" if summary else mean
+        mean = "unit not declared" if has_bounds else ""
+        sentence = (f"{summary} ({mean})" if mean else summary) if summary else WORD[state].title()
         short = WORD[state].title()
     return Reading(
         key=f"{row.get('source')}/{row.get('module')}/{row.get('item')}",

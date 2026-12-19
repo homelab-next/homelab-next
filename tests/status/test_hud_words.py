@@ -105,19 +105,13 @@ def test_a_declared_unit_formats_the_value(unit, value, text):
     assert W.value_text(float("nan"), unit) == "" and W.value_text(True, unit) == ""
 
 
-@pytest.mark.parametrize(
-    "mapper, text",
-    [
-        ("invariants-results", "passes or fails; no numeric limit"),
-        ("prometheus-alerts", "an alert is firing or it is not; no numeric limit"),
-    ],
-)
-def test_a_mapper_with_a_rule_and_no_number_says_the_rule(mapper, text):
+@pytest.mark.parametrize("mapper", ["invariants-results", "prometheus-alerts", "job-last-run"])
+def test_a_mapper_with_no_limit_says_nothing_about_limits(mapper):
     s = spec("rule", mapping={"builtin": mapper})
     limit = W.limit_of(s, {})
-    assert limit.rule == text and W.meaning("ok", None, limit) == text
+    assert limit.rule == "" and W.meaning("ok", None, limit) == "" and W.limit_text(limit) == ""
     r = W.reading(_row("ok", None, source="rule", summary="all pass"), s, limit, None, now=T0)
-    assert r.sentence == f"all pass; {text}"
+    assert r.sentence == "all pass" and "limit" not in r.sentence
 
 
 def test_a_queue_says_what_makes_it_warn():
@@ -127,11 +121,14 @@ def test_a_queue_says_what_makes_it_warn():
     assert r.sentence == "4 items, warns when the oldest has waited over 1h 0m"
 
 
-def test_no_limit_known_is_said_in_words():
-    assert W.meaning("ok", 3, W.Limit("count")) == "no limit known"
-    assert W.limit_text(W.Limit(None)) == "no limit known"
-    r = W.reading(_row("ok", 3, source="x"), None, W.limit_of(None, {}), None, now=T0)
-    assert r.meaning == "no limit known" and r.value_text == ""
+def test_no_limit_means_nothing_is_said_about_limits():
+    assert W.meaning("ok", 3, W.Limit("count")) == "" and W.limit_text(W.Limit(None)) == ""
+    r = W.reading(
+        _row("ok", 3, source="x", summary="3 here"), None, W.limit_of(None, {}), None, now=T0
+    )
+    assert r.meaning == "" and r.value_text == "" and r.sentence == "3 here"
+    seen = W.reading(_row("ok", 3, source="x"), _age_spec(), W.Limit("count"), None, now=T0)
+    assert seen.sentence == "3 items" and "limit" not in seen.short.replace("reads", "")
 
 
 def test_a_silent_reading_never_shows_its_last_value_and_says_since_when():

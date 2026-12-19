@@ -224,6 +224,8 @@ height:.25rem;border-radius:.15rem;background:var(--line)}
 background:var(--ok);position:relative;z-index:1;font-size:.7rem;line-height:.85rem;color:var(--bg);font-weight:700}
 .dot.warn{background:var(--warn);border-radius:.2rem}.dot.fail{background:var(--fail);border-radius:0}
 .dot.unknown{background:var(--unknown)}.dot.stale{background:var(--stale)}
+.rj{margin:.6rem 0 .2rem;padding-top:.5rem;border-top:1px solid var(--line);font-size:.78rem;
+letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}
 .live{margin:.25rem 0 0;padding-left:1.1rem;font-size:.8rem;color:var(--mute)}
 details.row{border-top:1px solid var(--line)}details.row>summary{padding:.5rem .25rem;overflow-wrap:anywhere}
 details.row .body{padding:.1rem .25rem .6rem 1.2rem;font-size:.85rem;color:var(--mute)}

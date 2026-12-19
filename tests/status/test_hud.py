@@ -427,14 +427,39 @@ def test_a_silent_source_is_one_item_and_folds_its_readings(lab):
     assert page.count("Source dataflow-status") == 1 and "folded" in page
 
 
-def test_a_never_read_source_is_one_incoming_item(lab):
-    mine = [i for i in H.items(lab.ctx()) if i.key == "dataflow-status/_source"]
-    assert len(mine) == 1 and (mine[0].lane, mine[0].state, mine[0].since) == (
-        "incoming",
-        "unknown",
-        "",
-    )
+def test_a_single_never_read_source_is_one_incoming_item(lab):
+    for spec_ in lab.specs:
+        if spec_.id != "dataflow-status":
+            lab.rec(spec_.id, d("a", "ok", "fine"))
+    mine = H.items(lab.ctx())
+    assert [(i.key, i.lane, i.state, i.since) for i in mine] == [
+        ("dataflow-status/_source", "incoming", "unknown", "")
+    ]
     assert "never been read" in mine[0].sentence
+
+
+def test_nine_never_read_sources_are_one_incoming_card_naming_five(lab):
+    ids = [s.id for s in lab.specs]
+    for sid in ids[9:]:
+        lab.rec(sid, d("a", "ok", "fine"))
+    mine = H.items(lab.ctx())
+    assert len(mine) == 1 and mine[0].title == "9 sources have never been read"
+    assert (mine[0].lane, mine[0].state) == ("incoming", "unknown")
+    never = sorted(ids[:9])
+    assert mine[0].sentence == f"{', '.join(never[:5])} and 4 more."
+    page = lab.root()
+    assert page.count("have never been read") == 1 and "Incoming (1)" in page
+    assert 'href="/index.html#view-sources">see the sources list' in page
+    assert "Source " + never[0] not in page
+
+
+def test_sources_that_cannot_be_read_now_fold_into_one_now_card(lab):
+    for sid in ("dataflow-status", "orchestrator-queues", "approvals"):
+        lab.rec(sid, d("a", "ok", "fine", value=1))
+    lab.clock.advance(10 * 86400)
+    cards = [i for i in H.items(lab.ctx()) if i.key == "_sources/went"]
+    assert len(cards) == 1 and cards[0].title == "3 sources cannot be read now"
+    assert cards[0].lane == "now" and cards[0].folded == 3
 
 
 def test_more_than_five_items_of_one_source_become_one_card(lab):
@@ -448,9 +473,9 @@ def test_more_than_five_items_of_one_source_become_one_card(lab):
 
 def test_now_is_sorted_worst_then_oldest(lab):
     lab.rec("dataflow-status", d("first", "fail", "down", value=1))
-    lab.clock.advance(600)
+    lab.clock.advance(5)
     lab.rec("orchestrator-queues", d("queued", "fail", "stuck", value=1))
-    lab.clock.advance(600)
+    lab.clock.advance(5)
     lab.rec("approvals", d("pending-approvals", "warn", "slow", value=1))
     now = [i for i in H.items(lab.ctx()) if i.lane == "now"]
     assert [i.key.split("/")[0] for i in now[:2]] == ["dataflow-status", "orchestrator-queues"]
@@ -483,7 +508,11 @@ def test_running_work_is_listed_as_text_under_the_lines(lab):
         d("queued", "ok", "0", value=0, work=True),
     )
     page = lab.root()
-    assert '<ul class="live"><li>orchestrator / running: 2 running jobs</li></ul>' in page
+    assert (
+        '<h4 class="rj">Running jobs</h4><ul class="live"><li>orchestrator / running: '
+        "2 running jobs</li></ul>" in page
+    )
+    assert page.index("Running jobs") > page.index("What is running now")
     assert H.running(lab.doc()["observations"])[0]["item"] == "running"
 
 
@@ -726,3 +755,14 @@ def test_a_refusal_or_decision_line_is_never_throttled(tmp_path):
     assert len((tmp_path / "a.jsonl").read_text().splitlines()) == 3
     clock.advance(3600)
     assert log.append_throttled("operator", "hud") is not None
+
+
+def test_no_sentence_carries_machine_filler(lab):
+    for sid in ("invariants", "metrics-alerts", "job-runs", "agentmetry-audit", "proposals"):
+        lab.rec(sid, d("a", "ok", "fine"))
+    lab.rec("approvals", d("pending-approvals", "warn", "2 requests", value=2, work=True))
+    pages = [lab.root(), lab.list(""), lab.list("section=safety"), lab.list("section=alarms")]
+    for page in pages:
+        text = text_of(page)
+        for phrase in ("an alert is firing or it is not", "passes or fails", "no numeric limit"):
+            assert phrase not in text

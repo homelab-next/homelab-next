@@ -120,6 +120,7 @@ class Item:
     observed_at: str
     what: str
     folded: int = 0  # a silent source stands for this many readings
+    href: str = ""  # where a folded card points (the sources list), else none
 
 
 def item_id(kind: str, key: str) -> str:
@@ -136,6 +137,7 @@ class Ctx:
     units: Mapping[str, str]
     now: float
     readings: dict[str, Reading] = field(default_factory=dict)
+    sources_href: str = ""  # the menu's sources list, where a folded source card points
 
     def __post_init__(self) -> None:
         by_src = {s["id"]: s for s in self.sources}
@@ -200,6 +202,71 @@ def make_group(
     return Group(gid, title, True, state, sentence, short, href, readings, feed, quiet)
 
 
+def _names(ids: Sequence[str]) -> str:
+    shown = ", ".join(ids[:GROUP_AT])
+    return shown + (f" and {len(ids) - GROUP_AT} more" if len(ids) > GROUP_AT else "")
+
+
+def _one_source(ctx: Ctx, sid: str, s: Mapping[str, Any], n: int) -> Item:
+    state = W.clean_state(s["state"])
+    last = str(s.get("last_ok") or "")
+    why = str(s.get("error") or "").strip()
+    head = f"The hub cannot read source {sid}"
+    head += f"; it was last read {W.ago(ctx.now, last)} ago" if last else "; it has never been read"
+    tail = (
+        f" {n} reading{'' if n == 1 else 's'} from it {'is' if n == 1 else 'are'} folded into this card."
+        if n
+        else ""
+    )
+    return Item(
+        id=item_id("source", f"{sid}/_source"),
+        kind="source",
+        key=f"{sid}/_source",
+        state=state,
+        lane=LANE.get(state, "incoming"),
+        title=f"Source {sid}",
+        sentence=head + (f": {why}." if why else ".") + tail,
+        since=last,
+        observed_at=str(s.get("last_attempt") or ""),
+        what=str(s.get("what") or ""),
+        folded=n,
+    )
+
+
+def _folded_sources(
+    ctx: Ctx, kind: str, pool: Mapping[str, Mapping[str, Any]], readings: Mapping[str, int]
+) -> Item:
+    """Every never-read source, or every source that cannot be read now, as ONE card (more than one
+    of either would flood a lane): the first :data:`GROUP_AT` named, then "and N more"."""
+    ids = sorted(pool)
+    n = len(ids)
+    state = W.worst_state([pool[i]["state"] for i in ids])
+    if kind == "never":
+        title, state = f"{n} sources have never been read", "unknown"
+    else:
+        title = f"{n} sources cannot be read now"
+    folded = sum(readings[i] for i in ids)
+    tail = (
+        f" {folded} reading{'' if folded == 1 else 's'} from them folded into this card."
+        if folded
+        else ""
+    )
+    return Item(
+        id=item_id("source", f"{kind}/{','.join(ids)}"),
+        kind="source",
+        key=f"_sources/{kind}",
+        state=state,
+        lane=LANE.get(state, "incoming"),
+        title=title,
+        sentence=f"{_names(ids)}.{tail}",
+        since=min(str(pool[i].get("last_ok") or "") for i in ids),
+        observed_at=min(str(pool[i].get("last_attempt") or "") for i in ids),
+        what="",
+        folded=folded,
+        href=ctx.sources_href,
+    )
+
+
 def items(ctx: Ctx) -> list[Item]:
     """The things that need a person's eye: a source the hub cannot read is ONE item and stands
     for its readings (the hub's no-flood rule); every other reading that is not ok is an item.
@@ -212,36 +279,13 @@ def items(ctx: Ctx) -> list[Item]:
     for row in ctx.obs:
         if row.get("source") in silent:
             folded[row["source"]] += 1
-    for sid, s in silent.items():
-        state = W.clean_state(s["state"])
-        last = str(s.get("last_ok") or "")
-        why = str(s.get("error") or "").strip()
-        head = f"The hub cannot read source {sid}"
-        if last:
-            head += f"; it was last read {W.ago(ctx.now, last)} ago"
+    never = {sid: s for sid, s in silent.items() if not s.get("last_ok")}
+    went = {sid: s for sid, s in silent.items() if s.get("last_ok")}
+    for kind, pool in (("never", never), ("went", went)):
+        if len(pool) > 1:
+            out.append(_folded_sources(ctx, kind, pool, folded))
         else:
-            head += "; it has never been read"
-        n = folded[sid]
-        tail = (
-            f" {n} reading{'' if n == 1 else 's'} from it {'is' if n == 1 else 'are'} folded into this card."
-            if n
-            else ""
-        )
-        out.append(
-            Item(
-                id=item_id("source", f"{sid}/_source"),
-                kind="source",
-                key=f"{sid}/_source",
-                state=state,
-                lane=LANE.get(state, "incoming"),
-                title=f"Source {sid}",
-                sentence=head + (f": {why}." if why else ".") + tail,
-                since=last,
-                observed_at=str(s.get("last_attempt") or ""),
-                what=str(s.get("what") or ""),
-                folded=n,
-            )
-        )
+            out.extend(_one_source(ctx, sid, s, folded[sid]) for sid, s in pool.items())
     for row in ctx.obs:
         r = ctx.of(row)
         if r.state == "ok" or r.source in silent:
@@ -447,12 +491,21 @@ class HudSite:
         return out
 
     def _context(self, doc: Mapping[str, Any]) -> Ctx:
+        listing = next(
+            (
+                f"/index.html#view-{m['id']}"
+                for m in doc["menu"]
+                if m.get("kind") == "panel" and m.get("panel") == "sources"
+            ),
+            "",
+        )
         return Ctx(
             [dict(o) for o in doc.get("observations", [])],
             [dict(s) for s in doc.get("sources", [])],
             self.specs,
             self.cfg.get("units") or {},
             self.clock(),
+            sources_href=listing,
         )
 
     # -- the home page ----------------------------------------------------
@@ -556,10 +609,11 @@ class HudSite:
         when = W.since_text(now, i.since) if i.since else "never read"
         read = f" &middot; last read {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
         about = f"{esc(i.what)} &middot; " if i.what else ""
+        more = f'<p><a href="{esc(i.href)}">see the sources list</a></p>' if i.href else ""
         return (
             f'<div class="hcard {W.clean_state(i.state)}"><div class="k">{_KIND_WORD.get(i.kind, "Reading")} '
             f'{state_html(i.state)}</div><b class="t">{esc(i.title)}</b><p>{esc(i.sentence)}</p>'
-            f'<div class="meta">{esc(when)}{read}</div>'
+            f'<div class="meta">{esc(when)}{read}</div>{more}'
             f"<details><summary>about this reading</summary>{about}id <code>{esc(i.id)}</code></details></div>"
         )
 
@@ -567,21 +621,18 @@ class HudSite:
         rows = running(ctx.obs)
         if not lines and not rows:
             return '<p class="calm">Nothing is running right now.</p>'
-        parts = []
-        if lines:
-            body = "".join(
-                f'<div class="lrow"><div class="lname">{esc(title)}<small>{esc(note)}</small></div>'
-                f'<div class="track">{"".join(self._station(g) for g in stations)}</div></div>'
-                for title, note, stations in lines
-            )
-            parts.append(f'<div class="hcard">{body}</div>')
+        body = "".join(
+            f'<div class="lrow"><div class="lname">{esc(title)}<small>{esc(note)}</small></div>'
+            f'<div class="track">{"".join(self._station(g) for g in stations)}</div></div>'
+            for title, note, stations in lines
+        )
         if rows:
             lis = "".join(
                 f"<li>{esc(r['module'])} / {esc(r['item'])}: {esc(r['summary'])}</li>"
                 for r in rows[:20]
             )
-            parts.append(f'<ul class="live">{lis}</ul>')
-        return "".join(parts)
+            body += f'<h4 class="rj">Running jobs</h4><ul class="live">{lis}</ul>'
+        return f'<div class="hcard">{body}</div>'
 
     def _station(self, g: Group) -> str:
         s = W.clean_state(g.state)
@@ -721,12 +772,12 @@ class HudSite:
         return "".join(out)
 
     def _row(self, r: Reading, now: float) -> str:
+        limit = f"<div>Limit: {esc(r.limit_text)}</div>" if r.limit_text else ""
+        about = f"<div>About this reading: {esc(r.what)}</div>" if r.what else ""
         return (
-            f'<details class="row"><summary><span class="rt">{esc(r.name)}</span> {state_html(r.state)} '
-            f'<span class="rs">{esc(r.sentence)}</span></summary><div class="body">'
-            f"<div>Limit: {esc(r.limit_text)}</div>"
-            f"<div>{esc(W.since_text(now, r.since))}</div>"
-            f"<div>Last read {esc(W.ago(now, r.observed_at))} ago</div>"
-            + (f"<div>About this reading: {esc(r.what)}</div>" if r.what else "")
-            + f"<div>Source <code>{esc(r.source)}</code></div></div></details>"
+            f'<details class="row"><summary><span class="rt">{esc(r.name)}</span> '
+            f'{state_html(r.state)} <span class="rs">{esc(r.sentence)}</span></summary>'
+            f'<div class="body">{limit}<div>{esc(W.since_text(now, r.since))}</div>'
+            f"<div>Last read {esc(W.ago(now, r.observed_at))} ago</div>{about}"
+            f"<div>Source <code>{esc(r.source)}</code></div></div></details>"
         )
