@@ -70,9 +70,15 @@ class KeepsUnknownLabelPipeline(FakeLogPipeline):
     """Defect: an address the table does not hold leaves the event's own label in place."""
 
     def _label(self, r):
+        e = enrich(r.event, r.observed, self.table)
         if r.observed is not None and self.table.lookup(r.observed) is None:
-            return copy.deepcopy(dict(r.event))
-        return enrich(r.event, r.observed, self.table)
+            kept = copy.deepcopy(dict(r.event))
+            labels = kept.get("labels")
+            if isinstance(labels, dict) or labels is None:
+                # only the source label is wrong: the known label is still set
+                kept["labels"] = {**(labels or {}), KNOWN_LABEL: e["labels"][KNOWN_LABEL]}
+            return kept
+        return e
 
 
 class KeepsKnownLabelPipeline(FakeLogPipeline):
@@ -157,12 +163,12 @@ class MissingObservedFromHostPipeline(FakeLogPipeline):
 
 
 class ReplacesLabelsPipeline(FakeLogPipeline):
-    """Defect: ``labels`` is replaced by the runtime label alone, losing the event's others."""
+    """Defect: ``labels`` is replaced by the runtime labels alone, losing the event's others."""
 
     def _label(self, r):
         e = enrich(r.event, r.observed, self.table)
         if isinstance(e.get("labels"), dict) and LABEL in e["labels"]:
-            e["labels"] = {LABEL: e["labels"][LABEL]}
+            e["labels"] = {k: e["labels"][k] for k in (LABEL, KNOWN_LABEL) if k in e["labels"]}
         return e
 
 
