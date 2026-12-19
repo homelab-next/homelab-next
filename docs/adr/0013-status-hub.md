@@ -4,7 +4,7 @@ summary_of: outline:sha256:307e554cc253d6af
 ---
 # ADR-0013: One read-only status hub over registered status sources
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-20
 - **Amended:** 2026-10-20 by ADR-0017 stage 2b (the Approvals page, decision 1's one exception);
   by ADR-0033 (the hub's readers have TLP ceilings, stage 1b decision 1)

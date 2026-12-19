@@ -4,7 +4,7 @@ summary_of: outline:sha256:30267d991007fea5
 ---
 # ADR-0039: Give each capability one primary product
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-11-07
 - **Related:** ADR-0002 (the registry and capability aliases), ADR-0005 (the swap procedure),
   ADR-0007 (model-role aliases), ADR-0011 (private inventory stays private), ADR-0020

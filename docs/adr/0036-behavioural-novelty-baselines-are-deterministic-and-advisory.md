@@ -4,7 +4,7 @@ summary_of: outline:sha256:0365a5d172926402
 ---
 # ADR-0036: Behavioural novelty baselines are deterministic, recomputed from the lake, and advisory
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-11-04
 - **Related:** ADR-0006 (detections in a Sigma subset); ADR-0013 and ADR-0033 (the lake, TLP
   labels and reader ceilings); ADR-0030 (agents act only through the broker);

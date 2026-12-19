@@ -4,7 +4,7 @@ summary_of: outline:sha256:d394840b82bb7d3b
 ---
 # ADR-0024: Keep every MCP server in one catalog and generate everything else from it
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-22
 - **Related:** ADR-0017, ADR-0021, `schemas/platform/mcp_server.schema.json`,
   [MCP catalog](../mcp-catalog.md), [agent profiles](../agent.md), [graph](../graph.md),

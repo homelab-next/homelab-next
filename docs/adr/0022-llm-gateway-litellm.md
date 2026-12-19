@@ -4,7 +4,7 @@ summary_of: outline:sha256:45eeec97747ec04d
 ---
 # ADR-0022: Run LiteLLM, the supported way, as the only LLM gateway
 
-- **Status:** proposed
+- **Status:** superseded by ADR-0038 (by the operator, 2026-12-18)
 - **Date:** 2026-10-21
 - **Amended:** 2026-10-31: the Bifrost adapter is removed; LiteLLM is the only gateway and Bifrost
   is the documented exit (decision 5, amended; see the amendment at the end of Decision)
