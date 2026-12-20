@@ -59,10 +59,10 @@ from homelabnext import paths, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.modules import guest_hosts as gh
+from homelabnext.modules import labels, supply
 from homelabnext.modules import patches as pt
 from homelabnext.modules import registry_rows as rr
 from homelabnext.modules import rules as mr
-from homelabnext.modules import supply
 from homelabnext.schemas.module_manifest import RESERVED_IDS
 
 Doc = dict[str, Any]
@@ -795,6 +795,8 @@ def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
     c, mid = doc.get("contributes", {}), doc["id"]
     from homelabnext.decommission.planes import PLANES
 
+    out += labels.authored_label_problems(doc, "module.yml")
+
     known = set(PLANES) | AUDIT_EXTRA_PLANES
     audit = doc.get("lifecycle", {}).get("remove", {}).get("audit", [])
     unknown = sorted({a for a in audit if a not in known})
@@ -829,6 +831,7 @@ def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
         doc_rows = read(e)
         if doc_rows is _UNREAD:
             continue
+        out += labels.authored_label_problems(doc_rows, e)
         rows = doc_rows.get("services") if isinstance(doc_rows, dict) else None
         if not isinstance(rows, dict) or not all(
             isinstance(k, str) and isinstance(v, dict) for k, v in rows.items()
@@ -847,6 +850,7 @@ def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
         if "file" not in job:
             continue
         units = read(job["file"])
+        out += labels.authored_label_problems(units, job["file"])
         if units is not _UNREAD and not (
             isinstance(units, list) and all(isinstance(u, dict) for u in units)
         ):

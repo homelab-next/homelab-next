@@ -25,6 +25,7 @@ import ipaddress
 import json
 import re
 from collections import defaultdict
+from collections.abc import Mapping
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -42,6 +43,7 @@ from homelabnext.edge_identity import (
     IdentityHeaders,
     foreign_strip_lines,
 )
+from homelabnext.modules import labels as module_labels
 from homelabnext.registry.model import (
     ANSWERING_TIERS,
     STANDINGS,
@@ -1180,9 +1182,14 @@ def _client(
     *,
     pkce: bool = True,
     public: bool = False,
+    label: str = module_labels.RESERVED_SITE,
 ) -> dict:
     """One confidential OIDC client: authorization code with PKCE only, the trimmed scopes, and
     the secret by reference (``$(env:...)``, substituted at import from the secret store).
+
+    ``label`` is the client's ``hnx.module`` attribute (ADR-0040 decision 3, the SSO carrier in
+    :data:`homelabnext.modules.module_labels.CARRIERS`): the module that owns the client, or a reserved
+    label for a client the core or the site owns.
 
     ``pkce=False`` (a row's ``oidc.pkce: false``, 2.15, ADR-0034 amendment 2026-11-25) drops the
     S256 requirement for this one client, whose product cannot send a code challenge. It is
@@ -1192,7 +1199,10 @@ def _client(
     out = {
         # an exempt client gets an EMPTY method, never an absent key: the IdP merges attributes on
         # update, so leaving the key out would keep a previous S256 on a client that had it
-        "attributes": {"pkce.code.challenge.method": "S256" if pkce else ""},
+        "attributes": {
+            module_labels.CARRIERS["sso_clients"].key: label,
+            "pkce.code.challenge.method": "S256" if pkce else "",
+        },
         "clientAuthenticatorType": "client-secret",
         "clientId": name,
         "defaultClientScopes": list(DEFAULT_CLIENT_SCOPES),
@@ -1307,16 +1317,36 @@ def _realm_services(reg: Registry, edge_hosts) -> list[Service]:
     return selected
 
 
+def _module_rows(reg: Registry, module_rows) -> dict[str, str]:
+    """``module_rows`` checked: a mapping of existing row names to module ids."""
+    if module_rows is None:
+        return {}
+    if not isinstance(module_rows, Mapping) or not all(
+        isinstance(k, str) and isinstance(v, str) and v for k, v in module_rows.items()
+    ):
+        raise GeneratorRefusal("idp_realm: module_rows maps a row name to a module id")
+    unknown = sorted(set(module_rows) - set(reg.services))
+    if unknown:
+        raise GeneratorRefusal(
+            f"idp_realm: module_rows names no registry row: {', '.join(unknown)}"
+        )
+    return dict(module_rows)
+
+
 @register(
     "idp_realm",
     "OIDC IdP realm (clients, groups and their roles, MFA browser flow) for services with auth=idp",
     "identity provider (realm import)",
     when_named=require_realm_idp,
     dirs=("idp",),
-    options=("reserved_usernames", "edge_hosts", "mfa_exempt_group"),
+    options=("reserved_usernames", "edge_hosts", "mfa_exempt_group", "module_rows"),
 )
 def idp_realm(
-    reg: Registry, reserved_usernames=None, edge_hosts=None, mfa_exempt_group=None
+    reg: Registry,
+    reserved_usernames=None,
+    edge_hosts=None,
+    mfa_exempt_group=None,
+    module_rows=None,
 ) -> dict[str, str]:
     """The IdP's realm as an importable realm document (ADR-0034): one confidential OIDC client
     per ``auth: idp`` service (redirects under its public hostname) and one for the auth proxy
@@ -1339,7 +1369,13 @@ def idp_realm(
     ``mfa_exempt_group`` (a group name, default none) is the one exception to the passkey: the
     members of that group sign in with a password alone, everyone else still needs the passkey
     (see :func:`_mfa_flows`).  The group is rendered with no client role and with the realm role
-    of the same name; who is in it is runtime data (users are never in the realm document)."""
+    of the same name; who is in it is runtime data (users are never in the realm document).
+
+    ``module_rows`` (a mapping of registry row name to the module id that contributes it, from
+    :func:`homelabnext.modules.registry_rows.expected_rows`) decides each client's ``hnx.module``
+    attribute: the module's id for a row it contributes, ``hnx:site`` for any other row (the
+    site's own registry), ``hnx:core`` for the auth proxy's client (the core's)."""
+    owners = _module_rows(reg, module_rows)
     if mfa_exempt_group is not None and (
         not isinstance(mfa_exempt_group, str) or not _EXEMPT_GROUP.fullmatch(mfa_exempt_group)
     ):
@@ -1357,7 +1393,16 @@ def idp_realm(
         # 2.13: the callbacks the row declares itself (the registry has held each to the row's
         # own name and port); the only way a row with no public route gets a redirect
         redirects = ([f"{root}/*"] if root else []) + list(s.oidc_redirect_uris)
-        clients.append(_client(s.name, s.owner, redirects, root, pkce=s.oidc_pkce))
+        clients.append(
+            _client(
+                s.name,
+                s.owner,
+                redirects,
+                root,
+                pkce=s.oidc_pkce,
+                label=module_labels.owner_value(owners.get(s.name)),
+            )
+        )
         if s.roles:
             roles[s.name] = [
                 {"clientRole": True, "description": f"{s.name} {r}", "name": r} for r in s.roles
@@ -1369,7 +1414,9 @@ def idp_realm(
             for s in gated
             if s.public_hostname and s.is_primary
         )
-        clients.append(_client(proxy.name, proxy.owner, callbacks, None))
+        clients.append(
+            _client(proxy.name, proxy.owner, callbacks, None, label=module_labels.RESERVED_CORE)
+        )
     clients.sort(key=lambda c: c["clientId"])
     grants = registry_grants(reg) if edge_hosts is None else _realm_grants(gated)
     groups = [
