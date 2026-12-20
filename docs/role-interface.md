@@ -308,6 +308,7 @@ written before this has none of these fields and is still read.
 | RL012 | `shell`/`raw`, or `command` with a templated free-form string |
 | RL013 | `validate_certs: false` |
 | RL014 | privileged container, container-runtime socket (docker, containerd, podman, CRI-O) or a bind source spelled with compose interpolation (`$VAR`, `${VAR:-/}`, `~`) in defaults/vars/templates |
+| RL015 | a role runs a known database image (postgres, mariadb, mysql, opensearch and kin) but declares no non-empty `<role>_recovery` mapping: the entries of the registry row's `recovery` block (service schema 2.17, ADR-0042) |
 | PB001 | playbook targets a hostname instead of a capability group |
 | PB002 | play without `hosts:` |
 

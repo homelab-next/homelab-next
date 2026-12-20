@@ -21,9 +21,9 @@ DOC = yaml.safe_load((ROOT / "examples/services.yml").read_text())
 
 
 def test_version_is_2_16_frozen_and_additive():
-    assert CURRENT["$id"].endswith("/platform/service/2.16")
-    assert FROZEN_216 == CURRENT
-    assert sc.is_additive(FROZEN_215, CURRENT) == []
+    assert FROZEN_216["$id"].endswith("/platform/service/2.16")
+    assert sc.is_additive(FROZEN_215, FROZEN_216) == []
+    assert sc.is_additive(FROZEN_216, CURRENT) == []
 
 
 def _with_tlp(value):

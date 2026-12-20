@@ -27,6 +27,9 @@ def test_version_is_2_12_frozen_and_additive():
 def _with_source(mapping):
     doc = copy.deepcopy(DOC)
     svc = next(iter(doc["services"].values()))
+    for later in doc["services"].values():  # 2.17 keys: this document is judged against 2.12
+        later.pop("start_without", None)
+        later.pop("recovery", None)
     svc["status_sources"] = [
         {
             "id": "freshness-probe",

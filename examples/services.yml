@@ -48,6 +48,9 @@ services:
     owner: platform-team
     version: "13.0"
     tls: none
+    # starts and answers from its zone while the secret store is still sealed (ADR-0042 decision 7)
+    start_without:
+      - {capability: secrets, reason: a resolver answers from the zone it holds before it can read the secret store, degraded: serves-static}
     tags: [core]
 
   edge-proxy:
@@ -141,6 +144,9 @@ services:
     version: "0.14.1"
     tls: internal
     backup_job: daily-core
+    # the catalog's database, dumped by the row's export job (ADR-0042 decision 2)
+    recovery:
+      catalog-db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}
     tags: [data, catalog]
 
   lake-query:

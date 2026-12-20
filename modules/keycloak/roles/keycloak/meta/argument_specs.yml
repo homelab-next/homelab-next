@@ -3,6 +3,10 @@ argument_specs:
   main:
     short_description: Run Keycloak and its PostgreSQL as compose_app containers, then import or converge the generated realm.
     options:
+      keycloak_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}}
       keycloak_logical_id: &logical
         type: str
         description: "The instance's registry id (the service row the site binds, e.g. idp)."

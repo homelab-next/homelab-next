@@ -1567,7 +1567,9 @@ criteria:
     Until one does, the runner does not run it; the `X-02` plugin only ever reported skip.
   observable: >-
     on each host, list the listening sockets and compare with the registry: every registry row has
-    health, metrics, backup and auth mode, and every live listener maps to a row
+    health, metrics, backup and auth mode, and every live listener maps to a row. The registry half
+    is already enforced offline by `hnx registry validate` (a `recovery` entry is well formed and its
+    schedule is no longer than its `rpo`, service schema 2.17); this live half is not
   remediation: Add the missing registry row or remove the stray listener.
 - id: X-07
   statement: Export hooks are exercised.
