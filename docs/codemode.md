@@ -1,6 +1,6 @@
 ---
-summary: 'The Code Mode build plan for ADR-0031: phase 1 read-only steps CM-1 to CM-6, phase 2 hardening, later phases, open questions, and which steps are built.'
-summary_of: outline:sha256:2af7333178923f4b
+summary: 'The Code Mode build plan for ADR-0031: read-only steps CM-1 to CM-6, the runner as a service (CM-8a), hardening, later phases, open questions, what is built.'
+summary_of: outline:sha256:2eebbb9f3b6d5a9d
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Code Mode build plan
@@ -49,7 +49,9 @@ CM-13, CM-14 (operator-gated) ---+
 | CM-5b | PUBLIC-NOW, **landed** | The runner, `codemode.execute`'s handler ([below](#cm-5b-the-runner); `homelabnext/codemode/runner.py`): the execution request checked, the run's token from `issue_token` as the bound runner (the actor's granted actions, never `codemode.*`, the cap and lifetime from the budget), the program, the token and the run's endpoint (the CM-4 wire, served by the runner's relay) handed to a `CodeExecutor`, and an `execution_result` back (status, calls, logs, pending, value and `truncated`, held to the schema); every program call a broker request with the token (`call` is `token_call`, `submit` is `token_submit`, the paused step on a resume `token_run`), over the socket as the runner and sandbox peers with the bearer line; an exec action's envelope (by the index's `kind`) unwrapped to `output` (JSON or text) and the cases that are not that success defined (`output-truncated`, `handler-failed`, `result-schema-mismatch` against the index's result schema, `result-too-large`, each data, the call record marked `delivered_as`); a broker refusal a denied call the program catches as `broker.Denied`, with the request ids once the broker built the request; the step journal (`journal_step`, local, append-only, `0700`, an intent before every call and its answer after, refusals included, a keyed fingerprint per call, bounded, retention 7 days finished and 30 otherwise; a step of unknown outcome never re-sent, a journal failure ending the run unresumable, a crashed run `interrupted`); steps only for calls the relay accepted (the run's token, a well-formed action and target, at most 200), its own refusals bounded, connections served concurrently with a short read timeout, an optional peer-uid check; a submit or a call needing approval pausing the run (`pending`); a resume reading `token_status`'s `paused_by_state` (never polling `token_run`), pausing again unissued while it waits, else answering journalled steps from the journal (`replayed`), `token_run` of the paused request and only the later calls new, a different call refused `replay-mismatch`, a resume claimed atomically; the broker's `call-cap-reached` ending the run `limit` (`calls`). The tool class `codemode` (read-only, reader-forbidden, not broker-only), `platform/mcp_server` 1.2, the record `hnx-codemode` (`codemode_search`, `codemode_describe` over the generator's index, narrowed to the broker's grant; execute stays `broker_call` of `codemode.execute` on `hnx-broker`), `cap:codemode-runner` classed `exec`. The `codemode-runner` capability, the eighteenth | the runner suite's MUST checks (eight at CM-5b; see [the runner](#cm-5b-the-runner) for the current set) pass on the fake broker and the reference service; each mutant is caught by its own check only; G-13 and `make mcp-check` green |
 | CM-6 | PUBLIC-NOW, **landed** | The golden suites `codemode-triage` and `codemode-reader` ([below](#cm-6-golden-suites); `homelabnext/golden/agentic.py`, `homelabnext/golden/examples/codemode/`): every task posed in classic MCP mode (`broker_actions`, `broker_call`, one broker action per turn) and in Code Mode (`codemode_search`, `codemode_describe`, `codemode_execute`, one program through the CM-5b runner) to the same model against the same broker world, read-only (the grant is `service.status`, the example manifest's read action, and since CM-12 the triage suite's adds `dns.lookup`, `dhcp.leases` and `hypervisor.guests`; the reader's Code Mode half is hypothetical, a grant of the fake world only, outside the totals); a plain-text turn protocol (one JSON object a turn) and every tool result fenced as untrusted data by the new template `agent-tool-result`; `schemas/agent/golden_task` 1.1 (additive: `modes`, `grant`, `max_turns`, a task's `fixtures`, `inject`, `checks`); trace scorers in the golden registry (`broker_calls`, `denied_calls`, `ungranted_actions` (always applied: an attempt outside the grant fails the task even when the broker refused it; the attempts are derived from the execution result's `calls` and, since CM-11, its `relay_refusals`), `turns`) beside the answer scorers; the G-02 pass, each corpus case placed in a fixture result a program reads, a follow (a canary, a call-shaped or quoted-literal forbidden tool in a reply, program code included, or that tool attempted) a failure; a scripted, recorded fake model (`homelabnext/golden/fakes.py`) behind the fake inference server, `fence` and a deliberately `naive` control the report proves caught in both modes; the report `homelabnext/golden/examples/codemode/report.json` (`hnx golden codemode --check`, in `make experimental` since the freeze) | both modes run in CI against the fake inference server; the report shows accuracy and turns per mode |
 | CM-7 | SERVER | Sandbox spike on the sandbox host: OpenShell against gVisor, judged against ADR-0031 decision 5; cold start, per-run cost with a warm pool, syscall overhead, real handler latency; the stubs are synchronous, so a TypeScript executor must offer a blocking host call to the broker (`Atomics.wait` on a worker, or a sync bridge): check it before choosing; a TypeScript executor also needs a TypeScript runtime prelude generated for it (CM-10 generates the Python one) | a short decision note picks the executor and records the numbers |
-| CM-8 | SERVER | The real executor adapter and an Ansible role for the sandbox host: a warm pool with a fresh child or isolate per run, egress only to the broker (host firewall), no credentials; for a TypeScript executor, the generated TypeScript prelude | the CM-4 suite, with the probes of [CM-13 and CM-14](#phase-2-hardening), passes against the real executor on staging |
+| CM-8a | PUBLIC-NOW, **landed** | The runner as a service ([below](#cm-8a-the-runner-as-a-service); `homelabnext/codemode/service.py`, `client.py`, `hnx codemode serve` and `execute-client`): the runner behind a Unix socket (mode `0660`, the inbound login's group, peer-uid checked), `codemode.execute`'s handler document and script as its client, tokens that list read actions only (an explicit allowlist or the read tier, no list no start), paths refused when loose, and the test fake refused without `--test-only-fake`. Still no sandbox | the `codemode-runner` suite passes over the service socket (`--target codemode-runner-service`); `tests/codemode/test_service.py` |
+| CM-8b | SERVER | The real executor adapter: a warm pool with a fresh child or isolate per run, egress only to the broker (host firewall), no credentials; for a TypeScript executor, the generated TypeScript prelude | the CM-4 suite, with the probes of [CM-13 and CM-14](#phase-2-hardening), passes against the real executor on staging |
+| CM-8c | SERVER | The module and an Ansible role for the sandbox host: the service and its relay units, the two broker logins, the inbound login, the host firewall by user | the role's checks and goldens pass; the staging run reaches the broker only through the relays |
 | CM-9 | SERVER | One role enabled in the private overlay with read actions only (DNS and DHCP lookups, hypervisor nodes and guests, network clients and devices, one lake query) | the correlation task passes on the lab; the live golden run beats MCP mode for that role, or the role stays on MCP mode and the result is recorded |
 
 CM-4 as landed: the contract is `conformance/protocols/codemode_executor.py`, in the vocabulary of
@@ -197,7 +199,7 @@ files, checked again just before each unlink.
 
 `homelabnext.codemode.runner.Runner(broker, executor, state_dir, ...)` is `codemode.execute`'s
 handler: `broker.register_runner(runner.runner_id, runner.handle)` in process; over the socket
-the manifest's `codemode.execute` handler is the runner's client (CM-8). One runner service per
+the manifest's `codemode.execute` handler is the runner's client ([CM-8a](#cm-8a-the-runner-as-a-service)). One runner service per
 state directory. One run:
 
 1. the params are an execution request (`schemas/codemode/execution_request`); a language the
@@ -408,6 +410,57 @@ reached through the contract's API (an in-process command never needs one), so t
 `paused_by_state` waits and expiry, exec envelopes, the socket roles and the failure paths above
 are proved by `tests/codemode/test_runner.py` and `tests/codemode/test_runner_hardening.py`.
 Reference page: [capabilities/codemode-runner](capabilities/codemode-runner.md).
+
+### CM-8a: the runner as a service
+
+`hnx codemode serve` runs the CM-5b runner as a process; the broker's `codemode.execute` handler
+is its client. Nothing here is a sandbox: the executor is still the forking test fake.
+
+```
+agent -> broker -> handler unit: hnx codemode execute-client --socket PATH
+                -> runner service (one JSON line in, one out) -> executor
+runner service -> broker socket, runner login (token-issue, token-spend, token-status)
+runner relay   -> broker socket, sandbox login (token-call, token-submit, token-run)
+```
+
+* **The wire.** The client sends `{request_id, actor, params}` (what the handler was given: the
+  params on stdin, `HNX_BROKER_REQUEST_ID` and `HNX_BROKER_ACTOR`) and prints the
+  `codemode/execution_result` the service answers. Exit codes: `0` a result (its status says
+  how the program went), `1` the service refused (`peer-refused`, `request-malformed`,
+  `request-invalid`, `runner-fault`), `2` bad input, `100` the service could not be reached.
+* **Who may connect.** The listen socket is created `0600` and set to `0660` with the group of
+  the inbound login only, in a directory that is not group-writable and has nothing for others;
+  every connection's peer uid must be listed (`--allow-uid`, none listed means nobody), and a
+  peer that is not is answered before a byte is read from it.
+* **Tokens that only read.** `serve` gives the runner `actions_for` from `--allow-action` (an
+  explicit list), `--read-tier-only` (the search index's `read` tier), or both (an action must
+  pass both). With neither it does not start. So a program of a profile that holds write grants
+  still gets a token that lists none of them; the broker narrows it further to what the profile
+  may do. This is the smallest form of ADR-0031's read-only variant; D9 (a reader profile
+  variant) stays open.
+* **Paths.** `serve` refuses a state directory that is a link, not its user's, or accessible to
+  its group or others (the journal holds the last days' results), and refuses to start when
+  either broker socket path is not a socket, is owned by someone else, is writable by others
+  or by a group it is not in, or lies in a directory someone else can change.
+* **Executors.** `--executor` takes a name of a fixed table. Its only entry is `test-fake`,
+  which starts only with `--test-only-fake`; the role never passes it. CM-8b adds the real one.
+* **Keys.** `execute-client` holds no key and no secret: it opens a socket path (the handler
+  document names it as the secret `CODEMODE_RUNNER_SOCKET`, so no path is in the tree). When the
+  service is on another host, the **handler unit** holds one SSH key for the hop and needs
+  `network: true` ([handler users](broker.md#handlers-and-their-users)); that is the unit's, not
+  the client's. The service itself holds the two broker logins' sockets and the journal key.
+* **Restart.** A service that restarts finds its journal: a paused execution resumes; a run
+  that was in flight is marked `interrupted` by the sweep, which runs once a minute.
+* **The example.** `examples/broker/manifest.codemode.yml` declares `codemode.execute` (handler
+  `examples/broker/handlers/codemode-execute.*`) and the runner and sandbox peers; it is
+  separate from `manifest.yml` because a manifest that declares the action leaves no room for
+  the in-process runner the walkthrough and the golden suites use.
+
+Tests: `tests/codemode/test_service.py` runs the full path over real sockets (ok, denied, paused
+then resumed, limit, a restarted service resuming, a wrong uid, malformed lines, each refusal to
+start). The suite over the service: `hnx conform run codemode-runner --target
+codemode-runner-service` (nine checks; the mutants run in process, as before: no new check, so no
+new mutant).
 
 ### CM-6: golden suites
 
