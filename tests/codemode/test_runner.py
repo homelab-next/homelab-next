@@ -226,9 +226,10 @@ def test_an_index_others_may_write_or_a_symlink_is_refused(tmp_path, monkeypatch
     real_fstat = os.fstat
     writable = (root / "triage" / "search.json").stat().st_ino
 
-    class Odd:  # the stat of a group-writable file, without making one
+    class Odd:  # the stat of a file writable by a group others are in, without making one
         def __init__(self, st):
             self.st_mode, self.st_uid = st.st_mode | stat_mod.S_IWGRP, st.st_uid
+            self.st_gid = 2**31 - 7  # no such group: never this user's private one
 
     def fstat(fd):
         st = real_fstat(fd)
@@ -681,3 +682,97 @@ def test_a_broker_that_cannot_be_reached_is_an_error_call(tmp_path, executor):
     assert res["calls"] == [
         {"step": 0, "action": "cm.a", "outcome": "error", "reason": "broker-unreachable"}
     ]
+
+
+_ME = 4100  # a made-up non-root user: the tests read the same as root or not
+
+
+def _accounts(monkeypatch, runner_mod, *, members=(), sharer=False):
+    """This process as user ``_ME`` with a user private group (gid 4242) in fake account
+    tables; ``members`` are the group's listed members, ``sharer`` adds another account whose
+    primary group it is."""
+    import types
+
+    owner = types.SimpleNamespace(pw_name="owner", pw_uid=_ME, pw_gid=4242)
+    accounts = [owner, types.SimpleNamespace(pw_name="else", pw_uid=_ME + 1, pw_gid=5000)]
+    if sharer:
+        accounts.append(types.SimpleNamespace(pw_name="sharer", pw_uid=_ME + 2, pw_gid=4242))
+    group = types.SimpleNamespace(gr_name="owner", gr_gid=4242, gr_mem=list(members))
+
+    def getgrgid(gid):
+        if gid != 4242:
+            raise KeyError(gid)
+        return group
+
+    monkeypatch.setattr(runner_mod.os, "geteuid", lambda: _ME)
+    monkeypatch.setattr(
+        runner_mod.pwd, "getpwuid", lambda uid: owner if uid == _ME else accounts[1]
+    )
+    monkeypatch.setattr(runner_mod.pwd, "getpwall", lambda: accounts)
+    monkeypatch.setattr(runner_mod.grp, "getgrgid", getgrgid)
+
+
+def _faked_stats(monkeypatch, runner_mod, root, extra_bits):
+    """Every index read under ``root`` is ``_ME``'s, group 4242, mode 0644; triage's also
+    carries ``extra_bits``."""
+    real_fstat = os.fstat
+    target = (root / "triage" / "search.json").stat().st_ino
+    indexes = {(root / slug / "search.json").stat().st_ino for slug in ("reader", "triage")}
+
+    class Faked:
+        def __init__(self, st):
+            bits = extra_bits if st.st_ino == target else 0
+            self.st_mode = (st.st_mode & ~0o7777) | 0o644 | bits
+            self.st_uid, self.st_gid = _ME, 4242
+
+    def fstat(fd):
+        st = real_fstat(fd)
+        return Faked(st) if st.st_ino in indexes else st
+
+    monkeypatch.setattr(runner_mod.os, "fstat", fstat)
+
+
+@pytest.mark.parametrize(
+    ("members", "sharer", "accepted"),
+    [
+        ((), False, True),  # umask 0002 under user private groups: only the owner can write
+        (("owner",), False, True),
+        (("owner", "else"), False, False),  # another member could write the index
+        ((), True, False),  # another account's primary group
+    ],
+)
+def test_a_group_writable_index_is_read_only_through_the_owners_private_group(
+    tmp_path, monkeypatch, members, sharer, accepted
+):
+    import stat as stat_mod
+
+    from homelabnext.codemode import runner as runner_mod
+
+    root = _index_copy(tmp_path / "a")
+    _accounts(monkeypatch, runner_mod, members=members, sharer=sharer)
+    _faked_stats(monkeypatch, runner_mod, root, stat_mod.S_IWGRP)
+    expected = ["profile:reader", "profile:triage"] if accepted else ["profile:reader"]
+    assert sorted(load_index(root)) == expected
+
+
+def test_a_world_writable_index_is_refused_even_in_a_private_group(tmp_path, monkeypatch):
+    import stat as stat_mod
+
+    from homelabnext.codemode import runner as runner_mod
+
+    root = _index_copy(tmp_path / "a")
+    _accounts(monkeypatch, runner_mod)
+    _faked_stats(monkeypatch, runner_mod, root, stat_mod.S_IWOTH)
+    assert sorted(load_index(root)) == ["profile:reader"]
+
+
+def test_roots_files_get_no_private_group_exception(tmp_path, monkeypatch):
+    import stat as stat_mod
+
+    from homelabnext.codemode import runner as runner_mod
+
+    root = _index_copy(tmp_path / "a")
+    _accounts(monkeypatch, runner_mod)
+    _faked_stats(monkeypatch, runner_mod, root, stat_mod.S_IWGRP)
+    monkeypatch.setattr(runner_mod.os, "geteuid", lambda: 0)
+    assert sorted(load_index(root)) == []  # 0644 files of another user are refused as well

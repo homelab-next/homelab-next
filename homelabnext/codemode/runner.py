@@ -122,11 +122,13 @@ its sandbox host are CM-7 and CM-8.
 from __future__ import annotations
 
 import contextlib
+import grp
 import hmac
 import ipaddress
 import json
 import logging
 import os
+import pwd
 import re
 import socket
 import stat
@@ -280,12 +282,33 @@ def unwrap(result: Any, kind: str | None = "exec") -> tuple[str, Any]:
 _NOFOLLOW = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 
 
+def _private_group(st: os.stat_result) -> bool:
+    """Whether the group of a file this user owns is the user's own private group (the user
+    private group scheme of Debian and most Linux distributions, where umask 0002 makes every
+    checkout group-writable): the owner's primary group, naming no member but the owner, and
+    the primary group of no other account. Group write then lets no other user write; any
+    doubt (an unknown id, a lookup that fails) answers no."""
+    me = os.geteuid()
+    if me == 0 or st.st_uid != me:
+        return False
+    try:
+        owner = pwd.getpwuid(me)
+        group = grp.getgrgid(st.st_gid)
+        accounts = pwd.getpwall()
+    except (KeyError, OSError, OverflowError):
+        return False
+    if group.gr_gid != owner.pw_gid or any(m != owner.pw_name for m in group.gr_mem):
+        return False
+    return all(a.pw_gid != group.gr_gid or a.pw_uid == me for a in accounts)
+
+
 def read_index(profile_dir: Path) -> Any:
     """``<profile_dir>/search.json`` as JSON: the directory opened without following a symlink
     (``O_DIRECTORY``), the file opened relative to that descriptor (``dir_fd``) without
     following one either, so nothing is resolved by path twice; and only when it is a regular
-    file that no other user may write (not group- or world-writable, owned by this user or
-    root): what it says decides what a program's namespaces call."""
+    file that no other user may write (not world-writable, group-writable only through this
+    user's own private group, see :func:`_private_group`; owned by this user or root): what it
+    says decides what a program's namespaces call."""
     dfd = os.open(profile_dir, _NOFOLLOW | os.O_DIRECTORY)
     try:
         fd = os.open("search.json", _NOFOLLOW, dir_fd=dfd)
@@ -295,8 +318,10 @@ def read_index(profile_dir: Path) -> Any:
         st = os.fstat(fh.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise ValueError("not a regular file")
-        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-            raise ValueError("group- or world-writable")
+        if st.st_mode & stat.S_IWOTH:
+            raise ValueError("world-writable")
+        if st.st_mode & stat.S_IWGRP and not _private_group(st):
+            raise ValueError("group-writable by a group other users are in")
         if st.st_uid not in (os.geteuid(), 0):
             raise ValueError("owned by another user")
         return json.loads(fh.read().decode("utf-8"))
