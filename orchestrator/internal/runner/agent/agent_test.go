@@ -86,7 +86,7 @@ func fakeBody(args []string) int {
 		return 0
 	case "detach":
 		// hand the turn to a detached process of its own session that outlives the body, as a
-		// runtime with a per-home gateway does (homelab-infra lesson LL-698's shape), then answer
+		// runtime with a per-home gateway does (the shape of a lesson from the lab's first agent runtime), then answer
 		cmd := exec.Command(os.Args[0], "agent-body", "hang")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		if err := cmd.Start(); err != nil {
@@ -251,8 +251,8 @@ func TestRun_ClaimsNeedTheGateway(t *testing.T) {
 }
 
 // Cancel ends the whole session, a detached (setsid) descendant included: the shape of a runtime
-// that hands its turn to a per-home gateway process outliving its caller (homelab-infra lesson
-// LL-698). The same body under a launcher that kills only the process group leaves it behind.
+// that hands its turn to a per-home gateway process outliving its caller (a lesson from the lab's first agent runtime;
+// see the old lab's notes). The same body under a launcher that kills only the process group leaves it behind.
 func TestRun_CancelEndsTheWholeSessionADetachedChildIncluded(t *testing.T) {
 	for _, groupOnly := range []bool{false, true} {
 		pidfile := filepath.Join(t.TempDir(), "daemon.pid")

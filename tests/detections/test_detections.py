@@ -59,9 +59,9 @@ def rule_text(cond="sel", sel="    Image|endswith: '\\x.exe'"):
 
 
 # ---- shipped content
-def test_eleven_rules_across_tactics():
+def test_twelve_rules_across_tactics():
     rules = load_rules(DET)
-    assert len(rules) == 11
+    assert len(rules) == 12
     assert len({r.path.parent.name for r in rules}) >= 7
     assert all(r.attack_techniques for r in rules)
 
@@ -273,7 +273,7 @@ def test_wazuh_bundle_wellformed_golden():
     text = be.bundle(arts)
     golden("wazuh/_bundle.xml", text)
     root = ET.fromstring(text)
-    assert len(root.findall("rule")) == 11  # every rule is deployable
+    assert len(root.findall("rule")) == 12  # every rule is deployable
 
 
 #: the rules armed by the log pipeline's runtime label (docs/log-pipeline.md); inert before it

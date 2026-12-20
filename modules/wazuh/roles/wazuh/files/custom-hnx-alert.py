@@ -38,7 +38,7 @@ from datetime import datetime, timedelta, timezone
 
 _UTC = timezone(timedelta(0))  # the product's own Python is 3.10: no UTC alias
 TYPE = "homelabnext.alert.created"
-SCHEMA = "https://schemas.example.internal/homelabnext/events/alert.created/1.2"
+SCHEMA = "https://schemas.example.internal/homelabnext/events/alert.created/1.3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.environ.get("HNX_ALERT_OUTBOX", "/var/ossec/logs/hnx-alert-outbox")
 OUTBOX_MAX = 500
@@ -67,6 +67,11 @@ ENTITY_FIELDS = (
 def derive_id(source: str, dedupe_key: str) -> str:
     material = json.dumps([TYPE, source, "", dedupe_key], separators=(",", ":"), ensure_ascii=True)
     return "evt-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+#: the OCSF severity_id of each severity name (ADR-0006 decision 3); the same table as
+#: homelabnext.detections.severity.EVENT_SEVERITY, kept in step by a test (this script is standalone)
+SEVERITY_ID = {"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
 
 
 def severity(level: int) -> str:
@@ -123,6 +128,7 @@ def build(alert: dict, cfg: dict) -> dict:
         "detection": det,
         "title": (str(rule.get("description") or f"Wazuh rule {rid}")[:200]) or "Wazuh alert",
         "severity": sev,
+        "severity_id": SEVERITY_ID[sev],
         "observed_at": _timestamp(alert.get("timestamp")),
     }
     ents = entities(alert)

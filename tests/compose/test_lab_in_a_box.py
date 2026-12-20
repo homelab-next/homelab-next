@@ -2317,3 +2317,65 @@ def test_off_loopback_with_no_kept_credential_volume_passes(lab_copy, tmp_path):
         env={"PATH": path, "LAB_BIND": ROUTABLE}, capture_output=True, text=True,
     )  # fmt: skip
     assert r.returncode == 0, r.stderr
+
+
+# --- the busy-port pre-flight (LL-550) and the required-conformance flag's entry points (LL-548) ---
+
+
+def _preflight(lab, tmp_path, **env):
+    return subprocess.run(
+        [
+            shutil.which("bash"),
+            "-c",
+            '. "$1" && lab_port_preflight',
+            "x",
+            str(lab / "bind_guard.sh"),
+        ],
+        env={"PATH": stub_path(tmp_path, ("dirname", "mkdir", "python3")), **env},
+        capture_output=True,
+        text=True,
+    )
+
+
+def _one_port_lab(lab):
+    (lab / ".env.example").write_text(f"LAB_BIND={LOOPBACK}\nLAB_PORT_CASES=1\nLAB_PORT_QUERY=2\n")
+
+
+def test_preflight_refuses_a_busy_published_port_and_names_it(lab_copy, tmp_path):
+    import socket
+
+    _one_port_lab(lab_copy)
+    with socket.socket() as listener, socket.socket() as spare:
+        listener.bind((LOOPBACK, 0))
+        listener.listen(1)
+        spare.bind((LOOPBACK, 0))
+        busy, free = listener.getsockname()[1], spare.getsockname()[1]
+        spare.close()  # a port nothing listens on
+        r = _preflight(lab_copy, tmp_path, LAB_PORT_CASES=str(busy), LAB_PORT_QUERY=str(free))
+    assert r.returncode == 5, r.stderr
+    assert f"LAB_PORT_CASES={busy}" in r.stderr and "LAB_PORT_QUERY" not in r.stderr
+
+
+def test_preflight_passes_when_every_published_port_is_free(lab_copy, tmp_path):
+    import socket
+
+    _one_port_lab(lab_copy)
+    with socket.socket() as a, socket.socket() as b:
+        a.bind((LOOPBACK, 0))
+        b.bind((LOOPBACK, 0))
+        ports = (a.getsockname()[1], b.getsockname()[1])
+        a.close()
+        b.close()
+        r = _preflight(
+            lab_copy, tmp_path, LAB_PORT_CASES=str(ports[0]), LAB_PORT_QUERY=str(ports[1])
+        )
+    assert r.returncode == 0, r.stderr
+
+
+def test_lab_up_and_smoke_run_the_port_preflight_and_the_gates_require_conformance():
+    assert "bind_guard.sh --ports" in (ROOT / "Makefile").read_text()
+    smoke = (LAB / "smoke.sh").read_text()
+    assert smoke.index("lab_port_preflight") < smoke.index("up_args=(up -d")
+    for wf in ("nightly.yml", "ci.yml"):
+        text = (ROOT / ".github" / "workflows" / wf).read_text()
+        assert "smoke.sh --require-conformance" in text, wf

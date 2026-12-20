@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agent activity, the collector, the mTLS edge hop, Approvals and the register pages.'
-summary_of: outline:sha256:d8a2e27b33dea876
+summary_of: outline:sha256:55a8bcdd65f534e2
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -278,6 +278,10 @@ alias. Panels:
 - **sources**: the source table: state, kind, module, interval and staleness, last good read,
   error, what it reports.
 
+An optional top-level `hud:` block (views 1.12, `pins` in 1.13) maps the lab's sources onto the signed-in home
+page ([the HUD](#the-hud-the-signed-in-home-page)); it is read by the HUD only and never enters
+the status document.
+
 Every other `panel:` is a page of its own (section 6): the agent pages, strategy, projects,
 baselines, approvals, the generated maps and the directory pages Links, Schedule and Agent
 roster (views 1.7). Every page but the agent pages is withheld from the public view and sits in
@@ -288,7 +292,8 @@ the `private` group ([TLP ceilings and release transforms](#tlp-ceilings-and-rel
 `hnx status render --out DIR [--now TIME]` writes `index.html` (self-contained: inline CSS, no
 script, no CDN; the menu switches views with `#view-<id>` anchors and CSS `:target`) and
 `status.json`. The same input renders the same bytes. `hnx status serve` answers the same two
-documents live (`/`, `/index.html`, `/status.json`), **GET and HEAD only** (every other method is
+documents live (`/`, `/index.html`, `/status.json`; with a `hud:` block and a front door, `/`
+answers by the viewer's grant, see [the HUD](#the-hud-the-signed-in-home-page)), **GET and HEAD only** (every other method is
 405), building each response from the state file only, so no source can stall it (O-07). One
 build is reused while its input files (the state file, the activity store and its `-wal`) are
 unchanged and for at most 15 seconds (`homelabnext.status.serve.DocumentMemo`), so a burst of
@@ -330,6 +335,10 @@ the `status-public` release transform keeps (next section). A consumer of `statu
 public view, so it cannot rely on a withdrawn key being present.
 
 ### TLP ceilings and release transforms
+
+`/` is the one route with two readers: the public page (`clear`) and, for a signed-in viewer of a
+hub with a `hud:` block, the HUD (`red`). `/index.html` and `/status.json` are never the HUD, so
+a front-door grant still raises no public ceiling.
 
 The hub's data is the lab's own, so it is `red` ([ADR-0033](adr/0033-data-carries-tlp-every-reader-has-a-ceiling.md)
 decision 2). Every view and export is a reader with a TLP ceiling (decision 6), declared in
@@ -637,6 +646,69 @@ and lane (outcomes, p50/p95 wall time and queue wait, tokens, cache-read share, 
 fallbacks, input vs output size), the trend by day, and one job's gateway turns. It reads the
 telemetry store `hnx orchestration` fills, names and numbers only; see
 [orchestration telemetry](orchestration-telemetry.md) ([[orchestration-telemetry]]).
+
+### The HUD: the signed-in home page
+
+With a `hud:` block in `views.yml` and a front door configured, `GET /` answers by the viewer's
+grant ([ADR-0013](adr/0013-status-hub.md) decision 1). A request that passes the trusted front
+door and holds a viewer group is granted `red` and gets the HUD. **Every other request gets
+today's public page, byte for byte**: not a 403, not a redirect, not a hint. That includes a
+forged identity header (stripped before the route sees it), a signed-in person outside the viewer
+groups, and every visitor when no HUD or front door is configured. `/index.html` and
+`/status.json` stay the public view for everyone, so a signed-in person still reaches the old
+page at `/index.html`. The signed-in left menu links its panels there and starts with a Home link.
+
+The HUD reads the built status document only (a request never calls a source). Layout: a top row
+of eight sections (Alarms, Decisions waiting, Cases, Findings, Agents and LLM, Data flowing,
+Hardware, Safety net); under it three columns: **Control plane** cards (every menu grid view with a
+`select`, plus the pages named in `hud.cards`) and Pinned; **Needs you now** and **What is running
+now** (lines of stations, each station a link; running work is listed as text); **Incoming**.
+Failing and blind readings go to Needs you now, warnings and never-read ones to Incoming; a
+source the hub cannot read is one item that stands for its readings. Its worded lists live under
+`/hud/list` (a withheld route: `403` without the front door, access-logged), and every link on the
+page goes to a page that exists.
+
+The `hud:` block (views schema 1.13) names, per lab: `sections` (the eight ids; `select`, `opens`
+or `page`, `noun`, `missing`), `cards`, `units` (source id to `seconds`, `count`, `percent`,
+`celsius`, `watts` or `bytes`, for values whose unit the hub cannot know), `pins` (at most 12 default
+pinned readings, each a source id and one of its items) and `lines` (at most 8
+lines of at most 10 stations: `title`, `select` with optional `item_prefix`, `opens` or `page`).
+`hnx status views check` refuses an unknown source, module, view or page. A link follows this
+order: the named `page` if served, else the named view's list, else the list filtered to the
+station's own sources.
+
+Every figure is written in words (`homelabnext.status.hud_words`): what it is, the value with its
+unit, a state word with a shape (OK ●, WATCH ▲, ACT ■, UNKNOWN ?), and what it means against its
+limit, which is the one the source's registry mapping already holds (`warn_after_s`,
+`fail_after_s`, `thresholds`). A value with no known unit shows no figure ("unit not declared").
+A section, card or station no source feeds says `no source yet` and reads UNKNOWN, never a number.
+The page reloads every 60 s with a meta refresh and has no script, form or `style=` attribute.
+
+**Pinned readings and trend lines.** The Pinned column shows one block per entry of `hud.pins`: the
+reading's name, its value with unit, state word, what the value means against its limit, a trend
+line, its limit and its normal range. A pin whose source cannot be read, or whose reading is gone,
+reads `? UNKNOWN` with "No reading since 14:02Z" (or "Never read."), never its last value. Trend
+lines and normal ranges need a **value history**: with `hnx status collect --hud-history FILE` the
+collector keeps one sample per reading with a finite value, at most one per five minutes, in one
+SQLite file (rollback journal, so two processes share it), and drops samples older than 7 days (data
+retention, not a reading changing state on a date); `hnx status serve --hud-history FILE` reads it,
+opens it per page and never writes (a GET leaves the file byte for byte as it was). A store error
+at collect time is a warning, never a failed run. The trend line is an inline SVG (attributes and
+fixed classes only; the CSP is unchanged) with its words beside it: "steady", "rising" or "falling
+over the last 6h 0m: from 30m to 31m, highest 40m" (steady when the first and last quarter differ by
+under 10 % of the limit, or of the range where there is no limit). The normal range is "usually 20m to
+40m (last 7 days)", the 5th to 95th percentile, shown only once the samples span 24 h and number 100;
+before that it says "not enough history yet (needs 24 h)", and without a history file "no history
+yet". The same trend and range show on each reading of the HUD's lists and on the status cards of
+Needs you now and Incoming. In the `status_hub` role, `status_hub_hud_history` (a path under the
+state directory; empty: off) is given to both the collector and the hub.
+
+Access log: the signed-in HUD view at `/` is written at most once per person per hour (per
+process: `AccessLog.append_throttled`; a restart may log one extra line), because the page reloads
+itself. Refusals, the HUD's list pages, and every Approvals decision are logged every time.
+
+Not yet: personal pins and a pin button, a predicted time to the limit, the log, buttons and forms, proposal
+cards, running jobs drawn on a line, and any reading no registered source feeds.
 
 ### Register pages: Kanban, Lessons, Runbooks, Invariants
 
@@ -971,7 +1043,7 @@ keep a client-sent header the auth proxy omits) with the generated snippet, whic
 client-sent header whose name contains `auth-request` (any case, `-` or `_` at each separator)
 twice: first in the site, so no path of the site reaches the hub with one, and again inside the
 `route` before `forward_auth`; `tools/caddy_lint.py` fails CI on a pin or a config that does not.
-Every private view is appended to the access log (`private.access_log`, JSONL, mode 0600: `at`,
+Every private view is appended to the access log (the auto-refreshing HUD at `/`: at most one line per person per hour) (`private.access_log`, JSONL, mode 0600: `at`,
 `user`, `view`, `session`, `event`), which is itself a private page. Detail content is rendered as
 escaped text only (never HTML or markdown) and nothing in this code feeds it back into an agent's
 context.

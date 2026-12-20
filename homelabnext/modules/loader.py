@@ -1822,6 +1822,9 @@ def check(
     except KeyError:
         return Report(sorted(set(problems)), notes, warnings=warnings)  # site_problems said
     problems += [Problem("site", p) for p in gh.placement_problems(site, sel, guests)]
+    from homelabnext.modules.limits import headroom_problems
+
+    problems += [Problem("site", p) for p in headroom_problems(site, sel, vtree.dirs)]
     from homelabnext.modules.egress import unenforced
 
     warnings += unenforced(site, sel, vtree.dirs, load)

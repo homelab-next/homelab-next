@@ -69,6 +69,10 @@ argument_specs:
         type: str
         description: The namespace the guests' backups are in.
         default: ""
+      restore_drill_namespaces:
+        type: dict
+        description: Guest id to its own backup namespace, for a guest backed up from another node (its snapshots are not in restore_drill_namespace); the token needs read on it.
+        default: {}
       restore_drill_vmids:
         type: dict
         description: Guest id to the backup server's vm id; every guest of restore_drill_guests needs one.
@@ -96,7 +100,7 @@ argument_specs:
         default: 36
       restore_drill_max_export_age_h:
         type: int
-        description: An application export older than this fails the drill (the scheduled dump did not run).
+        description: An application export older than this when its backup was taken fails the drill (the scheduled dump did not run).
         default: 36
       restore_drill_notify_url:
         type: str

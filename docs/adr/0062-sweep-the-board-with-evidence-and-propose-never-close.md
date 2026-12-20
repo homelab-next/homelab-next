@@ -4,7 +4,10 @@ summary_of: outline:sha256:6ef7057b1b9b835b
 ---
 # ADR-0062: Sweep the board with evidence and propose, never close
 
-- **Status:** proposed
+- **Status:** proposed (approved by the operator 2026-12-19; accepted once ADR-0055, which it
+  depends on, is accepted): the sweep's code lives in the lab's
+  private overlay, because it is lab-specific; ADR-0026 allows a later move of a generic part
+  to the public repository. This ADR records the rule: propose with evidence, never close.
 - **Date:** 2026-12-18
 - **Related:** ADR-0013 (status hub), ADR-0014 (conflict-free writes), ADR-0020 (project
   management), ADR-0046 (repository governance), ADR-0051 (agent runner),
@@ -64,7 +67,8 @@ read. Only one step needs judgement: does this evidence meet the goal the card s
 11. **The sweep runs on a calendar in the lab, as its own user with read-only grants and its
     own gateway key**, and judges a card again only when its evidence changed. A check pages
     when the sweep stops running. It starts as a site-installed timer; if it stays it becomes
-    a feature module.
+    a feature module. Its code lives in the lab's private overlay (lab-specific); ADR-0026
+    allows a later move of a generic part.
 12. **Requests for new cards use the same path.** An agent that wants a card writes a
     `card-request` note in its own lane; the sweep proposes it as a new card, after checking
     that no card covers it. There is no separate project-manager agent.

@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# The CTI research jobs as a feature module (docs/modules.md; README.md beside this file): scheduled
+# briefs on a named subject, driven through the research service by a stdlib driver, run per job and
+# per lane (real, shadow) as hardened systemd units the orchestration dispatcher starts (the contract
+# of modules/cti-pipeline). It names slots, never a product: which research service answers is the
+# site's selection, and every real value (the guest, the registry ids, the subjects, the account, the
+# secret values) is the overlay's. Release 1 writes files only; it ships no timer.
+manifest_version: "1.0"
+id: cti-research
+kind: feature
+title: Moriarty, the CTI research agent (scheduled briefs through the research service)
+description: Runs scheduled CTI research jobs as module-owned job units the orchestration dispatcher starts (one per job and lane); each signs in to the research service once, runs one bounded research for a subject with a source list and a prompt template, judges the report against floors (empty, engine error, timeout), tags it by form and writes one record under the lane's root; health judges every placed job's last record.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+bundle: {id: soc, group: threat-intel}
+identifiers:
+  - {kind: secret-name, name: cti-research, on_remove: keep}
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the research service's account is read by name at deploy time
+    - cap: cap:research
+      provisional: true
+      purpose: the driver signs in to the research service and runs one bounded research per job (the service does the searching, reading and model calls)
+    - cap: cap:orchestration
+      version: "1.0"
+      purpose: the controller's dispatcher starts the job units (orchestration_job_units names this instance's set) and owns the schedule
+  hosts:
+    - role: worker
+      kind: vm
+      footprint: {cpu: 1, memory_mb: 1024, disk_gb: 10}
+      guest:
+        baselines: [base]
+      roles: [role:cti_research]
+      purpose: holds the driver, the job table and each lane's records; a job runs in its own unit under the module's slice
+prefers:
+  capabilities:
+    - cap: cap:notify
+      version: "1.0"
+      purpose: one short alert when a job ends not ok
+      fallback:
+        behaviour: the jobs log the status and send nothing
+egress:
+  - host: worker
+    to: [svc:research]
+    purpose: the driver reaches the research service only (it fetches pages itself; this module has no internet access)
+contributes:
+  roles:
+    - file: roles/cti_research
+  preflight:
+    - {role: role:cti_research, hook: readiness}
+  docs:
+    - file: README.md
+data:
+  - id: records
+    kind: state
+    description: Each lane's run records (out/<job>/<run_id>.json, schema hnx-cti-research/1) and last-run summaries (state/<job>.last.json), exported under export/<stamp>/<lane>/.
+    export: {formats: [object-tree], via: role:cti_research}
+    import: {formats: [object-tree], via: role:cti_research}
+    retention: {keep: forever}
+config:
+  username:
+    type: secret
+    description: the research service account's sign-in name (cti_research_username_ref)
+    default: secret:cti-research/username
+    overlay: optional
+  passphrase:
+    type: secret
+    description: that account's password (cti_research_passphrase_ref)
+    default: secret:cti-research/passphrase
+    overlay: optional
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "the orchestration module's job-unit set for this instance is declared in the same overlay change (orchestration_job_units); the module ships no timer"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a validated re-converge on the new driver and data files; the records are exported first"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: true
+    audit: [inventory, playbooks, live-refs, monitoring, secret-names, dns, contributions]

@@ -15,7 +15,7 @@
 """alert-intake: the SIEM's alerts become alerts in the case store (ADR-0049 decision 5).
 
 One event is one ``homelabnext.alert.created`` document (CloudEvents structured JSON, schema
-``events/alert.created`` 1.2) posted to ``/v1/alerts`` with ``Authorization: Bearer <token>``.
+``events/alert.created`` 1.3) posted to ``/v1/alerts`` with ``Authorization: Bearer <token>``.
 
 * **Only the SIEM may raise an alert**: the event's ``source`` must equal the configured source,
   or it is refused (403), however valid the token.
@@ -66,6 +66,9 @@ from homelabnext.state import StateStore  # noqa: E402
 LOG = logging.getLogger("alert-intake")
 EVENT_TYPE = "homelabnext.alert.created"
 SEVERITY_RANK = {"info": 0, "low": 0, "medium": 1, "high": 2, "critical": 3}
+#: the OCSF severity_id of each alert severity (ADR-0006 decision 3); the same table as
+#: homelabnext.detections.severity.EVENT_SEVERITY, kept in step by a test (this script is standalone)
+SEVERITY_ID = {"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
 CASE_SEVERITY = {
     "info": "low",
     "low": "low",
@@ -80,6 +83,11 @@ _DET = re.compile(r"det:[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _ALERT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
 _ENTITY_KINDS = ("host", "user", "ip", "domain", "hash", "process")
+
+
+def severity_id(data: dict[str, Any]) -> Any:
+    """The alert's OCSF severity_id: the event's own when it carries one, else from ``severity``."""
+    return data.get("severity_id", SEVERITY_ID[data["severity"]])
 
 
 class Refused(Exception):
@@ -122,6 +130,9 @@ def validate(event: Any, allowed_source: str) -> dict[str, Any]:
         raise bad("data.title must be 1 to 200 characters")
     if data.get("severity") not in SEVERITY_RANK:
         raise bad("data.severity is not one of info, low, medium, high, critical")
+    sid = severity_id(data)
+    if isinstance(sid, bool) or sid not in (0, 1, 2, 3, 4, 5, 6, 99):
+        raise bad("data.severity_id is not an OCSF severity id (0 to 6, 99)")
     if not isinstance(data.get("observed_at"), str) or not _TIME.fullmatch(data["observed_at"]):
         raise bad("data.observed_at is missing or malformed")
     entities = data.get("entities", [])
@@ -213,7 +224,7 @@ class Intake:
             if not duplicate:
                 self._run(event, rec, canary)
             return {
-                "alert": rec["alert"], "count": rec.get("count", 1), "paged": rec.get("paged", False),
+                "alert": rec["alert"], "severity_id": severity_id(data), "count": rec.get("count", 1), "paged": rec.get("paged", False),
                 "case": rec.get("case"), "duplicate": duplicate,
             }  # fmt: skip
 
@@ -225,7 +236,7 @@ class Intake:
                     event["source"], data["title"], CASE_SEVERITY[data["severity"]],
                     dedup_key=dedup_key(data),
                 )  # fmt: skip
-                rec.update(alert=alert.id, count=alert.count)
+                rec.update(alert=alert.id, count=alert.count, severity_id=severity_id(data))
                 self.state.put(eid, rec)
             if canary:
                 if not rec.get("dismissed"):
@@ -277,7 +288,7 @@ def make_pager(base_url: str, topic: str, token: str, ca_file: str | None, plain
 
     def page(data: dict[str, Any], alert_id: str) -> None:
         ents = ", ".join(f"{e['kind']}={e['value']}" for e in data.get("entities", [])[:5])
-        text = f"{data['detection']} ({data['severity']}): {data['title']}"
+        text = f"{data['detection']} ({data['severity']}, severity_id {severity_id(data)}): {data['title']}"
         if ents:
             text += f"\n{ents}"
         text += f"\ncase store alert {alert_id}"

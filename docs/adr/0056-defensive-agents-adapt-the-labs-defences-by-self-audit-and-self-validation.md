@@ -82,7 +82,7 @@ reconciled when it lands).
   make `main-reasoner` itself a `clear` role and refuse every `red` request. Decision 11 below adds
   a distinct, per-request **failover** that the chain computation excludes.
 
-**Lessons that shaped it** (homelab-infra register): LL-110 and LL-112 (RAPTOR re-derived "is this
+**Lessons that shaped it** (the lab's lessons register): LL-110 and LL-112 (RAPTOR re-derived "is this
 endpoint local" at three call sites and tried a cloud provider), LL-641 (a model passed speed tests
 and failed the egress canary: speed tests are not safety tests), LL-542 (a logged-out Claude
 fallback and a dead backend went unnoticed for two days because timers were green), LL-655 (LDR

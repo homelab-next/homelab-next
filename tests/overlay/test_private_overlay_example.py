@@ -62,7 +62,7 @@ DEPLOY_LABEL = "hnx-deploy"
 #: the one other self-hosted runs-on (operator-approved 2026-11-22 22:41): homelab-next's own ci.yml may send a job to the
 #: lab's ephemeral CI pool (modules/ci-runner, label hnx-ci: one throwaway VM per job, public egress only), word for word
 #: this expression: a push (to main) or a pull request whose head is a branch of this repository, only while the
-#: repository variable is `on`, and only on the jobs POOL_JOBS names (the test shards only through POOL_SHARD_RUNS_ON, for a leg whose matrix says pool: true; never go or the lab); a fork's pull request always gets the hosted runner. Nothing else in the job may name a
+#: repository variable is `on`, and only on the jobs POOL_JOBS names (the test shards and test-ok only through POOL_SHARD_RUNS_ON, which adds a second variable, HNX_CI_SHARDS_POOL; never go or the lab); a fork's pull request always gets the hosted runner. Nothing else in the job may name a
 #: self-hosted runner, no other workflow may use it, and the overlay templates may not.
 POOL_LABEL = "hnx-ci"
 POOL_RUNS_ON = (
@@ -71,9 +71,10 @@ POOL_RUNS_ON = (
     ' && fromJSON(\'["self-hosted","linux","x64","hnx-ci"]\')'
     " || 'ubuntu-latest' }}"
 )
-#: the test shards' variant: the same expression behind a matrix flag, so a leg can take the pool while another stays hosted
-POOL_SHARD_RUNS_ON = POOL_RUNS_ON.replace("${{ (", "${{ matrix.python.pool && (", 1)
-POOL_SHARD_JOB = "test"
+#: the test shards' variant (operator 2026-12-19 18:40): the same expression behind a second repository variable, so the
+#: shards and their aggregator take the pool only while HNX_CI_SHARDS_POOL is `on` too, and stay hosted otherwise
+POOL_SHARD_RUNS_ON = POOL_RUNS_ON.replace("${{ (", "${{ vars.HNX_CI_SHARDS_POOL == 'on' && (", 1)
+POOL_SHARD_JOBS = frozenset({"test", "test-ok"})
 POOL_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 #: the ci.yml jobs that run on the pool: none of them carries a suite time budget set on hosted runners' speed
 POOL_JOBS = frozenset({
@@ -117,7 +118,7 @@ def lint_workflow(path: Path) -> list[str]:
         for name, job in (doc.get("jobs") or {}).items():
             pool = path == POOL_WORKFLOW and (
                 (name in POOL_JOBS and job.get("runs-on") == POOL_RUNS_ON)
-                or (name == POOL_SHARD_JOB and job.get("runs-on") == POOL_SHARD_RUNS_ON)
+                or (name in POOL_SHARD_JOBS and job.get("runs-on") == POOL_SHARD_RUNS_ON)
             )
             rest = {k: v for k, v in job.items() if not (pool and k == "runs-on")}
             blob = json.dumps(rest)  # runs-on, and a matrix or expression that could feed it
@@ -227,14 +228,15 @@ def test_ci_yml_may_send_a_job_to_the_pool_with_the_exact_expression_only(tmp_pa
         assert any("only deploy.yml may" in p for p in lint_workflow(f)), other
 
 
-def test_the_shard_job_may_use_only_its_flagged_variant_of_the_expression(tmp_path, monkeypatch):
+def test_the_shard_jobs_may_use_only_their_variant_of_the_expression(tmp_path, monkeypatch):
     ci = tmp_path / "ci.yml"
     monkeypatch.setattr(sys.modules[__name__], "POOL_WORKFLOW", ci)
     ci.write_text(_pool_job(POOL_SHARD_RUNS_ON))
     assert lint_workflow(ci) == []
     for v in (
-        POOL_SHARD_RUNS_ON.replace("matrix.python.pool && ", ""),  # every leg on the pool
-        POOL_SHARD_RUNS_ON.replace("matrix.python.pool", "true"),
+        POOL_SHARD_RUNS_ON.replace("vars.HNX_CI_SHARDS_POOL == 'on' && ", ""),  # no shards switch
+        POOL_SHARD_RUNS_ON.replace("vars.HNX_CI_SHARDS_POOL == 'on'", "true"),
+        POOL_SHARD_RUNS_ON.replace("HNX_CI_SHARDS_POOL", "HNX_CI_POOL"),
         POOL_SHARD_RUNS_ON.replace(" && vars.HNX_CI_POOL == 'on'", ""),
         POOL_SHARD_RUNS_ON.replace("(github.event_name == 'push' || ", "("),
     ):
@@ -251,15 +253,12 @@ def test_the_real_ci_yml_pools_exactly_the_listed_jobs_and_keeps_the_rest_hosted
     jobs = yaml.safe_load(POOL_WORKFLOW.read_text())["jobs"]
     pooled = {n for n, j in jobs.items() if j.get("runs-on") == POOL_RUNS_ON}
     assert pooled == POOL_JOBS
-    # the shards: through the flagged variant, with no leg on the pool (measured 2026-11-23: hosted shards on xdist 6-8 min,
-    # the pool's 13 min under load); a leg moves to the pool by flipping its flag, here and in ci.yml
-    assert jobs[POOL_SHARD_JOB]["runs-on"] == POOL_SHARD_RUNS_ON
-    legs = {
-        m["version"]: m.get("pool") for m in jobs[POOL_SHARD_JOB]["strategy"]["matrix"]["python"]
-    }
-    assert legs == {"3.13": False}
+    # the shards and test-ok: through the variant behind HNX_CI_SHARDS_POOL (hosted shards 6-8 min on xdist, the pool's 13 min;
+    # the suite budgets are scaled for it, see suite_budget_pool_scale in pyproject.toml)
+    for name in POOL_SHARD_JOBS:
+        assert jobs[name]["runs-on"] == POOL_SHARD_RUNS_ON, name
+    assert not POOL_SHARD_JOBS & POOL_JOBS
     for name in (
-        "test-ok",
         "go",
         "go-ok",
         "lab-in-a-box",
@@ -1328,3 +1327,40 @@ def test_deploy_runs_only_the_first_attempt_of_the_head_of_main(tmp_path):
     assert code != 0 and "not the head of main" in out
     code, out = _freshness_step(tmp_path, ok, head="not a sha")
     assert code != 0 and "could not read the head" in out
+
+
+def _runs_on(
+    expr: str, *, event: str, head_repo: str, pool: str | None, shards: str | None
+) -> object:
+    """Evaluate a runs-on expression of this file's shape with GitHub's rules: && and || return an operand."""
+    body = expr.removeprefix("${{ ").removesuffix(" }}")
+    py = body.replace("&&", " and ").replace("||", " or ")
+    py = re.sub(r"fromJSON\('(.*?)'\)", lambda m: repr(json.loads(m.group(1))), py)
+    scope = {
+        "github": type("G", (), {
+            "event_name": event, "repository": "o/r",
+            "event": type("E", (), {"pull_request": type("P", (), {"head": type("H", (), {
+                "repo": type("R", (), {"full_name": head_repo})()})()})()}),
+        })(),
+        "vars": type("V", (), {"HNX_CI_POOL": pool, "HNX_CI_SHARDS_POOL": shards})(),
+    }  # fmt: skip
+    return eval(py, {"__builtins__": {}}, scope)  # a reviewed constant, not input
+
+
+def test_the_shard_expression_falls_back_to_hosted_unless_both_variables_are_on():
+    pooled = ["self-hosted", "linux", "x64", "hnx-ci"]
+    run = POOL_SHARD_RUNS_ON
+    assert _runs_on(run, event="push", head_repo="", pool="on", shards="on") == pooled
+    assert _runs_on(run, event="pull_request", head_repo="o/r", pool="on", shards="on") == pooled
+    # a fork's pull request, either variable off, unset or anything but `on`
+    for kw in (
+        {"event": "pull_request", "head_repo": "fork/r", "pool": "on", "shards": "on"},
+        {"event": "push", "head_repo": "", "pool": "on", "shards": "off"},
+        {"event": "push", "head_repo": "", "pool": "on", "shards": None},
+        {"event": "push", "head_repo": "", "pool": "off", "shards": "on"},
+        {"event": "push", "head_repo": "", "pool": None, "shards": "on"},
+        {"event": "pull_request", "head_repo": "o/r", "pool": "on", "shards": "ON"},
+    ):
+        assert _runs_on(run, **kw) == "ubuntu-latest", kw
+    # the plain pool expression is untouched by the shards variable
+    assert _runs_on(POOL_RUNS_ON, event="push", head_repo="", pool="on", shards=None) == pooled

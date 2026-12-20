@@ -595,10 +595,10 @@ def test_the_real_withheld_sites_refuse_an_anonymous_request(served, tmp_path):
 def test_the_withheld_routes_cover_every_withheld_page():
     from homelabnext.status.maps import assets
     from homelabnext.status.maps.pages import JSON_ROUTES
-    from homelabnext.status.views import PAGE_PANELS, WITHHELD_ROUTES, withheld_route
+    from homelabnext.status.views import HUD_ROUTES, PAGE_PANELS, WITHHELD_ROUTES, withheld_route
 
     pages = {PAGE_PANELS[p] for p in WITHHELD_PANELS}
-    assert pages | {assets.SCRIPT_ROUTE, *JSON_ROUTES} == set(WITHHELD_ROUTES)
+    assert pages | {assets.SCRIPT_ROUTE, *JSON_ROUTES, *HUD_ROUTES} == set(WITHHELD_ROUTES)
     assert withheld_route("/orchestration/job") and not withheld_route("/rosterx")
     assert not any(withheld_route(r) for r in ("/", "/agents", "/activity", "/activity.csv"))
 
@@ -621,7 +621,7 @@ def test_every_route_the_hub_serves_has_a_ceiling_by_its_tier():
         want = PUBLIC_CEILING if panel in rel.VIEWS else PRIVATE_CEILING
         assert route_ceiling(path) == want, panel
     for path in (*MAP_ROUTES, assets.SCRIPT_ROUTE, approvals.PAGE, approvals.DECIDE,
-                 "/private/session", "/orchestration/job"):  # fmt: skip
+                 "/private/session", "/orchestration/job", "/hud/list"):  # fmt: skip
         assert route_ceiling(path) == PRIVATE_CEILING, path
     for path in ("/", "/index.html", "/status.json", "/activity.csv", "/agents/session"):
         assert route_ceiling(path) == PUBLIC_CEILING, path

@@ -238,6 +238,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     common(p, state=True)
     p = sub.add_parser("collect", help="one collection pass over the due sources")
     common(p, state=True)
+    p.add_argument(
+        "--hud-history",
+        metavar="FILE",
+        help="keep the value history the HUD's trend lines and normal ranges read (SQLite; "
+        "written here, read by serve --hud-history)",
+    )
     p.add_argument("--root", default=".", help="what poll-file targets are relative to")
     p.add_argument("--all", action="store_true", help="every polled source, due or not")
     p.add_argument(
@@ -287,6 +293,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     p = sub.add_parser("serve", help="serve the page and status.json live (GET only)")
     common(p, views=True, state=True)
     remote_opts(p, 8099)
+    p.add_argument(
+        "--hud-history",
+        metavar="FILE",
+        help="the value history the collector keeps (collect --hud-history): the HUD's trend "
+        "lines and normal ranges; read only, absent means no history",
+    )
     p.add_argument("--tls-cert", metavar="FILE", help="serve TLS: the server certificate (PEM)")
     p.add_argument("--tls-key", metavar="FILE", help="the server certificate's key (PEM)")
     p.add_argument(
@@ -558,6 +570,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             baselines=_baseline_site(args),
             approvals=approvals,
             maps=maps,
+            hud=_hud_site(views, specs, agents_cfg, clock, getattr(args, "hud_history", None)),
             tls=tls,
             plain_http=args.plain_http,
             max_per_client=args.max_per_client,
@@ -753,6 +766,20 @@ def _projects_site(args, clock: Callable[[], float]):
     return ProjectsSite(args.projects, strategy=getattr(args, "strategy", None), clock=clock)
 
 
+def _record_history(path, hub, clock: Callable[[], float]) -> None:
+    """Keep the pass's values for the HUD's trend lines; a store error is a warning, never a
+    failed run."""
+    from .hud_history import HudHistory
+
+    try:
+        HudHistory(path, clock=clock).record(hub.snapshot(clock())["observations"])
+    except Exception as exc:
+        print(
+            f"hnx status collect: --hud-history {path}: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+
+
 def _approvals_site(cfg, clock: Callable[[], float]):
     """The Approvals page when ``agents.yml`` configures it (and its front door is on)."""
     if cfg is None or cfg.approvals is None or cfg.front_door is None:
@@ -760,6 +787,21 @@ def _approvals_site(cfg, clock: Callable[[], float]):
     from .approvals import ApprovalsSite
 
     return ApprovalsSite.from_settings(cfg.approvals, cfg.front_door, clock=clock)
+
+
+def _hud_site(views, specs, agents_cfg, clock: Callable[[], float], history_path=None):
+    """The HUD home page when the views file has a ``hud:`` block and a front door is configured
+    (the tier at ``/`` is decided by the front door; without one, ``/`` is the public page)."""
+    if not views.get("hud") or agents_cfg is None or agents_cfg.front_door is None:
+        return None
+    from .hud import HudSite
+
+    history = None
+    if history_path:
+        from .hud_history import HudHistory
+
+        history = HudHistory(history_path, clock=clock)
+    return HudSite(views, specs, clock=clock, history=history)
 
 
 def _positive_int(text: str) -> int:
@@ -875,6 +917,8 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
         print(
             f"{r.source:<22} {'ok' if r.ok else 'error'}  {len(r.drafts)} item(s)  {r.error or ''}"
         )
+    if getattr(args, "hud_history", None):
+        _record_history(args.hud_history, hub, clock)
     if args.notify_topic:
         from homelabnext.notify import CeilingSender, Notifier, NtfySender
         from homelabnext.notify.ceiling import ceiling_from_flag

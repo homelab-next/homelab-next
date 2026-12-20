@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# The retro hunt (docs/retro.md; README.md beside this file): once a day it reads the threat-intel
+# platform's new indicators, stores them in its own lake namespace and searches the lake's history
+# for them, so a value that becomes known late is still looked for in what already happened. A hit is
+# "found later, not caught at the time": a thing to look at, never an alert. It is code in the runtime
+# release (`hnx retro`); this module places the settings, two credentials, a CA, one service and one
+# timer. Every real value (the guest, the lake domain, the platform's URL, the secrets) is the
+# site's: the overlay's lab/modules.yml and secret store. The runtime release is applied first.
+manifest_version: "1.0"
+id: retro-hunt
+kind: feature
+title: Retro hunt
+description: Reads the threat-intel platform's new indicators once a day, stores them in its own lake namespace and searches the lake's event history for them inside fixed bounds; a hit is found later, not caught at the time; a run first proves on a test table that a planted indicator is found, and a run that cannot prove it stops before the platform is read; work over a bound waits and is counted.
+owner: platform-team
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+bundle: {id: soc, group: threat-intel}
+requires:
+  capabilities:
+    - cap: cap:lake-query
+      version: "1.0"
+      purpose: the job reads four event tables (name, address, hash and URL columns) and reads and writes its own namespace, retro
+    - cap: cap:lake-catalog
+      version: "1.0"
+      purpose: its endpoint is resolved by the shared lake client the job reads and writes through
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the lake login's password, the platform key and the platform's CA are read by name at deploy time
+    - cap: cap:threat-intel
+      provisional: true
+      purpose: the job reads the platform's actionable attributes over its HTTPS API with a key of its own (read access to attributes only)
+  hosts:
+    - role: job
+      kind: any
+      footprint: {cpu: 0.5, memory_mb: 512, disk_gb: 2}
+      roles: [role:retro_hunt]
+      purpose: runs the daily job as its own unprivileged user and holds its state (the runtime release, role hnx_runtime, is applied first)
+egress: none
+contributes:
+  roles:
+    - file: roles/retro_hunt
+  scheduler_jobs:
+    - timer: timer:retro_hunt/retro-hunt-run
+  preflight:
+    - {role: role:retro_hunt, hook: readiness}
+  docs:
+    - file: README.md
+data:
+  - id: state
+    kind: state
+    description: "The job's state (state.json): per type the highest platform id read, the queue of waiting batches and the day's count. Losing it loses the queue, and the job refuses to start blind (exit 2); the lake still holds what was stored and found."
+    export: {formats: [object-tree], via: role:retro_hunt}
+    import: {formats: [object-tree], via: role:retro_hunt}
+    retention: {keep: forever}
+config:
+  lake_domain:
+    type: string
+    description: the registry domain the lake-query endpoint resolves under
+    overlay: required
+  lake_warehouse:
+    type: string
+    description: the lake catalog's warehouse name (needed to build the shared lake client)
+    overlay: required
+  lake_catalog:
+    type: string
+    description: the query engine's catalog name the soc namespace and the retro namespace live in
+    overlay: required
+  intel_url:
+    type: string
+    description: the threat-intel platform's base URL (https)
+    overlay: required
+  lake_password:
+    type: secret
+    description: the lake-query login's password of the login retro-hunt (SELECT on four soc event tables; create, read, insert and delete in the namespace retro; nothing else)
+    default: secret:retro-hunt/reader-password
+    overlay: required
+  threat_intel_key:
+    type: secret
+    description: the API key of a dedicated platform account of its own (read access to attributes only), never the ingest's key and never an administrator's
+    default: secret:retro-hunt/threat-intel-key
+    overlay: required
+  threat_intel_ca:
+    type: secret
+    description: the CA certificate (PEM) the platform is verified against; the job makes no unverified call
+    default: secret:retro-hunt/ca
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the job is code in the runtime release (hnx retro): the role's upgrade hook proves the installed release answers it and records the release; the settings converge on the next install"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: true
+    audit: [inventory, playbooks, live-refs, secret-names, contributions]

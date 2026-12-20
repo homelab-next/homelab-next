@@ -28,14 +28,20 @@ watched party: a runtime that wrote `hnx_runtime: none` would never alert, and a
    folds field names would read those as the label;
 2. looks up the **observed source**: the address the collector itself saw, never a field of the
    event body (`source.ip`, `host.name` and the like are what the runtime wrote);
-3. sets the table's value for that address, `model` or `none`; an address the table does not
-   hold, no address, or one that is not a bare IP address (a port, a zone id, a host name) leaves
-   the event **without** the label.
+3. sets `labels.hnx_runtime` to the table's value for that address, `model` or `none`; an address
+   the table does not hold, no address, or one that is not a bare IP address (a port, a zone id, a
+   host name) leaves the event without `hnx_runtime`.
 
 The observed source is the peer address of the connection a host's log arrived on, or, for a log
 written by another service about a client (a resolver's query log, a proxy's access log), the
 client address that service recorded. The collector supplies it beside the event. The table is
 keyed by address only: a host name in a log line is the sender's own claim.
+
+The same lookup sets `labels.hnx_known` to `true` when the observed address is in the runtime table
+of known lab guests and `false` for every other value, including a missing or malformed address.
+The pipeline removes any version of that label carried by the event first.
+`det:derp-relay-from-unknown-lab-guest` matches `false` for DNS queries to DERP relay names,
+which compiles to both supported back ends.
 
 The rule for one event is `homelabnext.logpipeline.enrich(event, observed, table)`. A record that
 is not an object (an array, a string, null) has nowhere to carry the label and nothing the rule

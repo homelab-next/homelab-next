@@ -25,6 +25,13 @@ FIXTURE = Path(__file__).parent / "fixtures" / "blue_planner_lead.json"
 ADDR = json.loads(FIXTURE.read_text(encoding="utf-8"))["addresses"]
 # built here, so that no private address and no network address is written in the repository
 ADDR["private"] = ".".join(str(o) for o in ADDR["private_octets"])
+ADDR["public_kept"] = ".".join(str(o) for o in ADDR["public_kept_octets"])
+ADDR["public_in_ignored_network"] = ".".join(
+    str(o) for o in ADDR["public_in_ignored_network_octets"]
+)
+CDN_ADDR = ".".join(str(o) for o in (104, 16, 1, 1))  # inside a published CDN range
+RESOLVER_ADDR = ".".join(["1"] * 4)  # a public resolver every network talks to
+DOC_ADDR = ".".join(str(o) for o in (198, 51, 100, 77))  # a documentation address, kept
 ADDR["ignored_network"] = str(
     ipaddress.ip_network(
         f"{ADDR['public_in_ignored_network']}/{ADDR['ignored_prefix_bits']}", strict=False
@@ -846,3 +853,46 @@ def test_the_cve_the_lead_is_about_is_hunted_before_the_rest_of_a_long_list():
     cves = [o.value for o in found if o.kind == "cve"]
     assert cves == ["CVE-2026-9999", "CVE-2020-0001"]
     assert "CVE-2020-0014: past the per-case limit, not hunted" in skipped
+
+
+# ----------------------------------------------------------------------------- generic observables
+def test_generic_names_files_and_addresses_are_never_hunted():
+    doc = lead(
+        detection_logic=[
+            "reads `config.yaml` and calls `os.environ` then fetches https://cdn.google.com/x",
+            "beacon to updates.bad-seed.example, www.microsoft.com, d111.cloudfront.net",
+            f"and {CDN_ADDR}, {RESOLVER_ADDR} and {DOC_ADDR}",
+            "writes `seed_compressed_blob` and `Settings.json`",
+        ],
+        telemetry_needed=[],
+        attack_techniques=[],
+        cves=[],
+    )
+    found, skipped = bp.observables(doc)
+    got = {(o.kind, o.value) for o in found}
+    assert ("domain", "updates.bad-seed.example") in got
+    assert ("file_name", "seed_compressed_blob") in got
+    values = {v for _, v in got}
+    assert not values & {"config.yaml", "os.environ", "cdn.google.com", "www.microsoft.com"}
+    assert not values & {"d111.cloudfront.net", CDN_ADDR, RESOLVER_ADDR, "settings.json"}
+    text = "\n".join(skipped)
+    assert "os.environ: a code reference, not a host" in text
+    assert "config.yaml: a file name every project has" in text
+    assert "d111.cloudfront.net: a name every network talks to" in text
+    assert f"{CDN_ADDR}: a CDN or public resolver address, shared by many sites" in text
+    assert "Settings.json: a file name every project has" in text
+
+
+def test_ignore_generic_false_keeps_them_and_cves_are_always_kept():
+    doc = lead(
+        detection_logic=["calls `os.environ`, `config.yaml` and d111.cloudfront.net"],
+        telemetry_needed=[],
+        attack_techniques=[],
+    )
+    found, _ = bp.observables(doc, ignore_generic=False)
+    values = {o.value for o in found}
+    assert {"config.yaml", "os.environ", "d111.cloudfront.net"} <= values
+    kept, _ = bp.observables(doc)
+    assert [o.kind for o in kept] == ["cve", "cve"] and {o.value for o in kept} == {
+        "CVE-2026-0001", "CVE-2026-0002",
+    }  # fmt: skip

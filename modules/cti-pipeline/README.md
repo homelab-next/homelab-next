@@ -267,6 +267,35 @@ guest and restore it with the source's counts.
   enrichment services, the notifier) from the lane env and the lane secrets;
 - relative state paths (`data/`, `state/`, `podcast/`, `dist/`), which resolve in the lane root.
 
+## The prompt guard
+
+A job that calls the `claude` CLI sends a prompt to a hosted model outside the lab. The label check
+(TLP admission) judges the label, not the text, so the role puts the prompt check in front of the
+CLI ([egress](../../docs/modules/egress.md), "Prompt check"):
+
+- `cti_pipeline_claude_cli` declares the CLI; `cti_pipeline_prompt_guard` (default `true`) puts
+  `hnx prompt-check exec` in front of it. The role writes a wrapper under the CLI's own name in
+  `<install dir>/guard/` (root's, 0755) and `hnx-cti-run` puts that directory first on the steps'
+  `PATH`, so the app's lookup finds the wrapper and the app is unchanged. The wrapper reads the
+  prompt from stdin, checks it and starts the real CLI (the declared path) with the same bytes.
+- `cti_pipeline_prompt_guard_mode`: `enforce` (default; a refused prompt is not sent, the job sees a
+  failed call, exit 3) or `observe` (the would-be refusal is recorded and the call goes through:
+  the first days on real prompts, to see the false-refusal rate). `cti_pipeline_prompt_guard_settings`
+  carries the other settings (`max_bytes`, `raw_log_max_lines`, `raw_log_max_share`,
+  `raw_log_share_min_lines`, `denylist_file`, `allow`; never `mode`), written to
+  `<config>/prompt-check.json`. A call whose arguments are not the allowed shape (print mode, `--model`,
+  `--output-format`, `--max-turns`) is refused in both modes.
+- Each call adds one JSON line to `<lane root>/hnx-prompt-check/records.jsonl` (lane user's, 0600):
+  time, caller (`<id>:<job>`), provider and model name, the prompt's SHA-256 and size, the verdict,
+  the classes with counts and line numbers, the rule version. Never the prompt or a matched value.
+  The file is not exported or restored and is not pruned: lines are a few hundred bytes.
+- **Readiness fails** when the CLI is declared and `cti_pipeline_prompt_guard` is `false`, or when
+  `cti_pipeline_prompt_guard_hnx` (default `/opt/hnx/bin/hnx`, the runtime release) does not carry
+  `prompt-check exec`. A site that declares no CLI has no wrapper and none is left behind.
+- Limits: the guard bounds, it does not prove. The app could call the real CLI by its full path (it
+  looks it up by name today); a secret with no recognisable shape passes. The wrapper's and the
+  settings' owner is root, so a job cannot change them.
+
 ## What the overlay sets
 
 - the selection: `cti-pipeline` (the instance id, a slug of up to 24 characters: it is the unit
@@ -338,10 +367,10 @@ What the module needs on the guest and no module provides, with the check that f
 |---|---|---|
 | the app artefact, a venv from `cti_pipeline_python` | this role (the artefact pin) | readiness: the pin, `import venv, ensurepip, sqlite3` |
 | the dispatcher's user and run-file group | the orchestration role | readiness: `getent` |
-| the `claude` CLI (the app's in-job fallback, D1: local model first) | **no module**: the site installs it | readiness, when `cti_pipeline_claude_cli` names a path: it must exist and `--version` must exit 0; the message says how to supply it. The path must be outside `/home` and `/root` (the units use `ProtectHome=yes`). Empty: the site does not declare the fallback |
+| the `claude` CLI (the app's in-job fallback, D1: local model first) | **no module**: the site installs it | readiness, when `cti_pipeline_claude_cli` names a path: it must exist and `--version` must exit 0, and the prompt guard must be on (`cti_pipeline_prompt_guard`, see "The prompt guard"); the message says how to supply it. The path must be outside `/home` and `/root` (the units use `ProtectHome=yes`). Empty: the site does not declare the fallback |
 | distribution packages a job runs (`ffmpeg` for the podcast) | this role, from `cti_pipeline_host_packages` | the job fails with the app's own message when one is missing (the podcast: `ffmpeg normalization failed`) |
 | node, npm, wrangler | not needed here | the Pages deploy is the publishing module's, and only in `live` |
-| the `hnx` runtime release | not needed here | the publishing module's (its readiness checks it) |
+| the `hnx` runtime release | not needed for the jobs; needed for the prompt guard when the claude CLI is declared | readiness: `<cti_pipeline_prompt_guard_hnx> prompt-check exec --help` must exit 0 |
 
 ## Known limits (stated, not hidden)
 

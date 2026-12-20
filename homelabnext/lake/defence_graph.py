@@ -88,6 +88,21 @@ def _text(v: Any) -> str:
     return "" if v is None else str(v)
 
 
+def same_version(declared: str, live: str) -> bool:
+    """Two spellings of one version: a leading ``v``, ``+`` against ``-`` before a build id, and
+    trailing ``.0`` parts in the numeric release (``12.1`` is ``12.1.0``).  Any other difference is drift."""
+
+    def norm(v: str) -> tuple[list[str], str]:
+        v = v.strip().lower().removeprefix("v").replace("+", "-")
+        release, _, rest = v.partition("-")
+        parts = release.split(".")
+        while len(parts) > 1 and parts[-1] == "0":
+            parts.pop()
+        return parts, rest
+
+    return norm(declared) == norm(live)
+
+
 def check_inputs(doc: Any) -> list[str]:
     """Every problem of a site inputs document (empty: it can be built)."""
     if not isinstance(doc, Mapping):
@@ -168,7 +183,7 @@ def exposure_rows(
         live = _text(got.get("version"))
         if live:
             version, vsrc = live, "live:" + _text(got.get("how") or "probe")
-            if declared and declared != live:
+            if declared and not same_version(declared, live):
                 drift.append(f"{service}@{asset}: declared {declared}, running {live}")
         elif declared:
             version, vsrc = declared, "declared"

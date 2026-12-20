@@ -4,6 +4,7 @@
 from .adapter import PROTOCOL, SystemOneServer, handle_decide, validate_request
 from .cascade import Cascade, CascadeConfigError, Decision, Step
 from .faults import FaultyTier
+from .grounded import GroundedTier
 from .impact_scan import AhoCorasick, ImpactScanner, ScanResult
 from .replay import (
     GateResult,
@@ -28,6 +29,7 @@ __all__ = [
     "DecisionSpec",
     "FaultyTier",
     "GateResult",
+    "GroundedTier",
     "ImpactScanner",
     "Item",
     "ModelTier",

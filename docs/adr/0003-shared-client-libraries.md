@@ -4,7 +4,7 @@ summary_of: outline:sha256:a3e774d821dcbdc2
 ---
 # ADR-0003: One shared client library per data seam; private copies are a CI failure
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-15
 - **Related:** ADR-0001, ADR-0002, ADR-0010
 

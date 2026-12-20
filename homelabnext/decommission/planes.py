@@ -258,8 +258,8 @@ def hv_firewall(t: Target, a: Adapters) -> Result:
 
 
 def _token_pattern(term: str) -> re.Pattern[str]:
-    """``term`` inside a file or volume NAME: ``hnx-gpu-01-user-data.yaml`` and
-    ``retired-hnx-gpu-01-disk0`` match ``hnx-gpu-01``; ``hnx-gpu-010-x`` and ``hnx-gpu-01-2`` do
+    """``term`` inside a file or volume NAME: ``gpu-host-01-user-data.yaml`` and
+    ``retired-gpu-host-01-disk0`` match ``gpu-host-01``; ``gpu-host-010-x`` and ``gpu-host-01-2`` do
     not (the plain word rule stops at ``-``, which is the point of a name like this one)."""
     return re.compile(
         r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9]|-\d|\.\d)", re.IGNORECASE

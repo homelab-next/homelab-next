@@ -16,6 +16,7 @@
       - prowler_findings_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
       - prowler_findings_mode is match('^0[0-7]{3}\Z')
       - prowler_scan_max_age_h | int >= 0
+      - prowler_held_reason == '' or prowler_held_reason is match('^[ -~]{1,200}\Z')
       - prowler_mutelist is sequence and prowler_mutelist is not string
       - >-
         [prowler_config_dir, prowler_data_root, prowler_venv]

@@ -4,7 +4,7 @@ summary_of: outline:sha256:3f0c77e3a4567c7a
 ---
 # ADR-0002: The service registry and DNS capability aliases are the only source of addresses
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-15
 - **Related:** ADR-0003, ADR-0004, ADR-0007, `docs/interfaces.md`
 - **Amended-by:** ADR-0039

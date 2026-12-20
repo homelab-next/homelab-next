@@ -506,6 +506,11 @@ def table_snapshot_age(payload: Any, mapping: Mapping[str, Any], now: float) -> 
     return [Draft(item, state, clean_summary(summary), value=max(0, int(age)))]
 
 
+#: the restore-drill mapper's own limits when its mapping names none (30 and 90 days)
+DRILL_WARN_AFTER_S = 30 * 86400
+DRILL_FAIL_AFTER_S = 90 * 86400
+
+
 def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Draft]:
     """Restore-drill records (``/var/lib/homelabnext/restore-drill/drills.json``, written by role
     ``restore_drill`` on the backup host; ADR-0042 decision 3's record shape).
@@ -537,8 +542,8 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
     warn_after = mapping.get("warn_after_s")
     fail_after = mapping.get("fail_after_s")
     limits = {
-        "warn_after_s": 30 * 86400 if warn_after is None else warn_after,
-        "fail_after_s": 90 * 86400 if fail_after is None else fail_after,
+        "warn_after_s": DRILL_WARN_AFTER_S if warn_after is None else warn_after,
+        "fail_after_s": DRILL_FAIL_AFTER_S if fail_after is None else fail_after,
     }
     out: list[Draft] = []
     for prefix, group in (("", guests), ("export:", services)):

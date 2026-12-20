@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Reviewed hand-written lake table names outside schemas/ (tools/table_name_lint.py, ADR-0001
+# decision 2).  Every entry is a test fixture that needs a literal, qualified name; package code,
+# roles and scripts have none.  The gate fails a file above its count and one below it, so this
+# list only shrinks; new code takes a table name from the schema registry.
+allow:
+  - path: tests/ids/test_ids_grammar.py
+    count: 1
+    reason: test fixture; the literal name is the input under test, not a table the code writes
+  - path: tests/ids/test_ids_lint.py
+    count: 1
+    reason: test fixture; the literal name is the input under test, not a table the code writes
+  - path: tests/modules/test_census.py
+    count: 10
+    reason: test fixture; the literal name is the input under test, not a table the code writes
+  - path: tests/modules/test_census_tables.py
+    count: 2
+    reason: test fixture; the literal name is the input under test, not a table the code writes
+  - path: tests/modules/test_module_loader.py
+    count: 2
+    reason: test fixture; the literal name is the input under test, not a table the code writes
+  - path: tests/modules/test_tlp_backfill_cli.py
+    count: 4
+    reason: test fixture; the literal name is the input under test, not a table the code writes
+  - path: tests/roles/test_module_census.py
+    count: 2
+    reason: test fixture; the literal name is the input under test, not a table the code writes

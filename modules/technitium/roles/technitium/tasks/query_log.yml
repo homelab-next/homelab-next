@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# The opt-in app stores its database beneath the server's config/apps tree and retains only the
+# configured number of days. The admin secret is read from the same store as health and export.
+- name: Install and configure query logging
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - "{{ technitium_ctl_path }}"
+      - apps-ensure
+      - --api
+      - "{{ technitium_api_url }}"
+      - --user
+      - "{{ technitium_admin_user }}"
+      - --url
+      - "{{ technitium_query_log_url }}"
+      - --max-days
+      - "{{ technitium_query_log_max_days | int }}"
+  environment:
+    HNX_TECHNITIUM_PASSWORD: "{{ lookup('hnx_secret', technitium_admin_login_ref) }}"
+  register: technitium_query_log_result
+  changed_when: (technitium_query_log_result.stdout | from_json).changed
+  no_log: true

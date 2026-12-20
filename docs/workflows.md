@@ -27,9 +27,8 @@ the tree names and holds the table to failing for its site handlers only.
 The pack is the product-neutral spec, and `hnx workflows validate` stays a blocking gate. The
 playbook engine that runs the pinned packs on events and schedules is StackStorm
 ([stackstorm.md](stackstorm.md), [[stackstorm]], `hnx workflows st2 render | check`), which is
-**experimental** since 2026-10-31 (`tools/experimental.yml`): its render check and tests run in
-`make experimental` and CI's non-blocking `experimental` job, not in `make check`, until a lab
-host runs it.
+blocking: its render check is invariant R-09 (`make invariants`) and its tests run in CI's
+required test job.
 
 The playbook engine and the [orchestration controller](orchestration-controller.md)
 ([[orchestration-controller]]) do different jobs and do not compete. The engine decides *when* a

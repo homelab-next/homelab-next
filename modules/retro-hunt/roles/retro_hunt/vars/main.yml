@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# the owner of what only root may write (a role test runs unprivileged and sets its own)
+retro_hunt_root_owner: root
+retro_hunt_root: /var/lib/hnx-modules/retro-hunt
+retro_hunt_state_dir: "{{ retro_hunt_root }}/state"
+retro_hunt_config_dir: /etc/hnx-modules/retro-hunt
+retro_hunt_cred_dir: "{{ retro_hunt_config_dir }}/credentials"
+retro_hunt_config_file: "{{ retro_hunt_config_dir }}/retro.yml"
+retro_hunt_env_file: "{{ retro_hunt_config_dir }}/retro.env"
+retro_hunt_ca_file: "{{ retro_hunt_config_dir }}/ca.pem"
+retro_hunt_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
+retro_hunt_ident_pattern: '^[A-Za-z_][A-Za-z0-9_]*\Z'
+retro_hunt_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+)+\Z'
+retro_hunt_ref_pattern: '^secret:[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+\Z'
+retro_hunt_url_pattern: '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?\Z'
+# a domain or address-like name the ignore list may hold (checked again by the command)
+retro_hunt_ignore_pattern: '^[A-Za-z0-9][A-Za-z0-9.:/_-]{0,252}\Z'
+# the platform types the job maps to a kind (homelabnext.retro.intake.KIND_OF_TYPE)
+retro_hunt_known_types: [domain, hostname, ip-src, ip-dst, sha256, url]
+# the hard ceilings of the bounds (homelabnext.retro.settings.CEILINGS)
+retro_hunt_ceilings: {lookback_days: 365, span_days: 31, statement_deadline_s: 900, batch_size: 5000,
+  chunk_size: 400, max_statements_per_run: 2000, max_runtime_s: 21600, max_indicators_per_day: 200000,
+  max_pages_per_run: 500, max_entities: 500}
+retro_hunt_bounds:
+  lookback_days: "{{ retro_hunt_lookback_days | int }}"
+  span_days: "{{ retro_hunt_span_days | int }}"
+  statement_deadline_s: "{{ retro_hunt_statement_deadline_s | int }}"
+  batch_size: "{{ retro_hunt_batch_size | int }}"
+  chunk_size: "{{ retro_hunt_chunk_size | int }}"
+  max_statements_per_run: "{{ retro_hunt_max_statements_per_run | int }}"
+  max_runtime_s: "{{ retro_hunt_max_runtime_s | int }}"
+  max_indicators_per_day: "{{ retro_hunt_max_indicators_per_day | int }}"
+  max_pages_per_run: "{{ retro_hunt_max_pages_per_run | int }}"
+  max_entities: "{{ retro_hunt_max_entities | int }}"
+# the two credential files, owner-only (the CA is a certificate, not a secret, and is written beside the settings)
+retro_hunt_credentials:
+  - {name: reader-password, ref: "{{ retro_hunt_reader_cred }}"}
+  - {name: threat-intel-key, ref: "{{ retro_hunt_threat_intel_key_cred }}"}
+retro_hunt_secret_refs:
+  - {name: reader-password, ref: "{{ retro_hunt_reader_cred }}"}
+  - {name: threat-intel-key, ref: "{{ retro_hunt_threat_intel_key_cred }}"}
+  - {name: ca, ref: "{{ retro_hunt_threat_intel_ca_cred }}"}
+retro_hunt_settings:
+  lake:
+    domain: "{{ retro_hunt_lake_domain }}"
+    warehouse: "{{ retro_hunt_lake_warehouse }}"
+    catalog: "{{ retro_hunt_lake_catalog }}"
+    user: "{{ retro_hunt_lake_user }}"
+    credential_file: "{{ retro_hunt_cred_dir }}/reader-password"
+  intel:
+    url: "{{ retro_hunt_intel_url }}"
+    key_file: "{{ retro_hunt_cred_dir }}/threat-intel-key"
+    ca_file: "{{ retro_hunt_ca_file }}"
+    types: "{{ retro_hunt_intel_types }}"
+  state_dir: "{{ retro_hunt_state_dir }}"
+  retro: "{{ retro_hunt_bounds | combine({'ignore_domains': retro_hunt_ignore_domains, 'ignore_networks': retro_hunt_ignore_networks}) }}"

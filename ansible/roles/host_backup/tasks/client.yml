@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The vendor's archive keyring (pinned by checksum)
+  ansible.builtin.get_url:
+    url: "{{ host_backup_client_keyring_url }}"
+    dest: "{{ host_backup_client_keyring_file }}"
+    checksum: "sha256:{{ host_backup_client_keyring_sha256 }}"
+    mode: "0644"
+
+- name: The client-only repository (deb822)
+  ansible.builtin.copy:
+    dest: "{{ host_backup_client_sources_file }}"
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: {{ host_backup_client_repo_url }}
+      Suites: {{ ansible_facts['distribution_release'] }}
+      Components: main
+      Signed-By: {{ host_backup_client_keyring_file }}
+  register: host_backup_repo
+
+- name: Install the client
+  ansible.builtin.apt:
+    name: "{{ host_backup_client_package | default('', true) or host_backup_client_cli }}"
+    state: present
+    update_cache: "{{ host_backup_repo is changed }}"
+    cache_valid_time: 3600

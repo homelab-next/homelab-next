@@ -195,8 +195,9 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.models.cli").main(a),
     ),
     "golden": (
-        "golden tasks and model pins: run|pins check|pins report|codemode (Code Mode against "
-        "classic MCP mode, both against the fakes; CM-6)|canary (the egress canary)",
+        "golden tasks and model pins: run|pins check|pins report|agents run|agents check|"
+        "codemode (Code Mode against classic MCP mode, both against the fakes; CM-6)|"
+        "canary (the egress canary)",
         lambda a: importlib.import_module("homelabnext.golden.cli").main(a),
     ),
     "site": (
@@ -409,8 +410,17 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "prompt-check": (
         "scan: check a prompt on stdin before it leaves for a cloud model; JSON record out; "
-        "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs)",
+        "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs); "
+        "exec -- <client> <args>: the guard in front of a cloud client (checks stdin, then "
+        "starts the client with the same bytes)",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
+    ),
+    "retro": (
+        "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
+        "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing); "
+        "run (the job: self-test first, then new indicators swept against the history, written to its own namespace); "
+        "self-test; check (the settings); status (the last run and the queue)",
+        lambda a: importlib.import_module("homelabnext.retro.cli").main(a),
     ),
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard)",

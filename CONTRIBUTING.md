@@ -98,7 +98,11 @@ ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming ea
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
 so. `tools/install-prepush-hook.sh` installs it as the git pre-push hook of the clone or worktree
-it runs in (`git push --no-verify` skips it).
+it runs in (`git push --no-verify` skips it). The precheck also reads every line your commits added
+(`leak_scan.py --history BASE..HEAD`, in the ratchets), so a private address committed and deleted
+again fails the push, as it fails CI; and a new file git does not track yet fails the static run by
+name (`tools/tests/test_no_untracked_files.py`), because the git-based gates cannot see it: `git add`
+it first (`HNX_ALLOW_UNTRACKED=1` waives the rule for one run).
 
 A **`static` test** is a pytest rule that only reads the repository and runs no product: a grep
 or parse of the tree (no template reads a naive UTC `now()`, every role timer writes a last-run
@@ -448,6 +452,8 @@ changelog, above) first runs `python3 tools/changelog_compile.py`: it puts the e
 of their group in `## [Unreleased]` and deletes the fragments; `--check` only validates them (an optional argument names another changelog file).
 
 ## Pull requests
+
+A new or changed component gets a [threat model](docs/threat-models/README.md) (15 minutes, from the template), and a security-sensitive pull request runs `/security-review` on its branch.
 
 Small, one concern, green `make precheck` before every push (CI's first job), green `make check`
 before review. Describe what a reviewer can run. The maintainers read each

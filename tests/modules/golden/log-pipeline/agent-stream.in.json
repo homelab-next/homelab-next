@@ -225,7 +225,7 @@
     "agent": {
       "id": "020",
       "ip": "192.0.2.131",
-      "name": "hnx-edge-01"
+      "name": "edge-host"
     },
     "data": {
       "bytes_read": 0,
@@ -271,7 +271,7 @@
     "agent": {
       "id": "020",
       "ip": "192.0.2.131",
-      "name": "hnx-edge-01"
+      "name": "edge-host"
     },
     "data": {
       "bytes_read": 0,
@@ -312,7 +312,7 @@
     "agent": {
       "id": "020",
       "ip": "192.0.2.131",
-      "name": "hnx-edge-01"
+      "name": "edge-host"
     },
     "data": {
       "duration": 3.0,

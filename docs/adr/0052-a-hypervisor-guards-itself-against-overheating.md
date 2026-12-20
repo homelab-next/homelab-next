@@ -4,7 +4,7 @@ summary_of: outline:sha256:319391012f4ba32e
 ---
 # ADR-0052: A hypervisor guards itself against overheating
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-11-30
 - **Related:** `hardware_metrics` (control hardware-metrics, the 1-minute census),
   [compute model](../compute-model.md) ("Node notifications"), ADR-0016 (guest baselines)

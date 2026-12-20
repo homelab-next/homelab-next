@@ -716,3 +716,31 @@ def test_rows_rejected_and_rejected_objects_are_exported_so_a_partial_reject_run
     # the run reads ``ok`` even though 1,623 rows were silently dead-lettered: this is exactly
     # the gap the two new series close (LL-186: a check that is not scheduled is not a control)
     assert m['hnx_lake_writer_last_run_ok{table="process_activity"}'] == 1
+
+
+def test_the_row_counters_of_the_last_run_are_exported_per_table_as_counters(
+    store, schemas, tmp_path
+):
+    """LL-661: committed and staged rows per table, so a rule has two rates to compare."""
+    cfg = lw.Config(env(tmp_path, HNX_LW_TABLES="process_activity,raw_archive"))
+    at = NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+    d = tmp_path / "state" / "process_activity"
+    d.mkdir(parents=True)
+    totals = {"rows_staged": 900, "rows_committed": 700, "rows_rejected": 5, "mean_rows": 2.0}
+    lw.StateStore(d / "last-run.json").put("last", {"ok": True, "at": at, "totals": totals})
+    # a record from before the counters existed exports none, and never an invented zero
+    d = tmp_path / "state" / "raw_archive"
+    d.mkdir(parents=True)
+    lw.StateStore(d / "last-run.json").put("last", {"ok": True, "at": at})
+    out = tmp_path / "w.prom"
+    lw.cmd_export_metrics(cfg, schemas, out, store=store, catalog=None, now=NOW)
+    text = out.read_text()
+    m = parse(text)
+    assert m['hnx_lake_writer_rows_staged_total{table="process_activity"}'] == 900
+    assert m['hnx_lake_writer_rows_committed_total{table="process_activity"}'] == 700
+    assert m['hnx_lake_writer_rows_rejected_total{table="process_activity"}'] == 5
+    assert not [
+        k for k in m if k.startswith("hnx_lake_writer_rows_staged_total") and "raw_archive" in k
+    ]
+    assert "# TYPE hnx_lake_writer_rows_staged_total counter" in text
+    assert "# TYPE hnx_lake_writer_rows_committed_total counter" in text

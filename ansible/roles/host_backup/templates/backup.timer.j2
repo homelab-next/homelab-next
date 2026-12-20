@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role host_backup, control backup); local changes are overwritten.
+[Unit]
+Description=homelabnext file-level host backup, scheduled (control backup)
+
+[Timer]
+OnCalendar={{ host_backup_schedule }}
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

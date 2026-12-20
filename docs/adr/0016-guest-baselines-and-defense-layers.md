@@ -4,7 +4,7 @@ summary_of: outline:sha256:45281911bc7f41bd
 ---
 # ADR-0016: Guest baselines and defense layers
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-20
 - **Related:** ADR-0001, ADR-0004, ADR-0012, ADR-0013, `docs/compute-model.md`,
   `schemas/platform/baseline_set.schema.json` (1.0; 1.1 for decision 7; 1.2 for decision 8),

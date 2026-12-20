@@ -60,6 +60,8 @@ prowler_mutelist: []
 # week and a day, the timer's period plus a day for a run that started late
 prowler_scan_max_age_h: 192
 prowler_health_timeout: 10
+# An owner hold keeps the install in place while stopping scans and suppressing stale-run alerts.
+prowler_held_reason: ""
 # the shared last-run record directory (role last_run) and the group that may read it
 prowler_last_run_dir: /var/lib/homelabnext/last-run
 prowler_last_run_group: root

@@ -573,6 +573,23 @@ def _first(tmp_path):
     }
 
 
+def _check_first(tmp_path, first_case=_first):
+    case = first_case(tmp_path)
+    case["check"] = True
+    return case
+
+
+@first_run(_check_first)
+def test_network_sensor_enrolment_under_check_reports_the_change_and_touches_nothing(first):
+    """Under --check no staged file exists, so the install step used to fail whenever HOME_NET
+    would change; now the change is reported and nothing is staged, tested, installed or reloaded."""
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "would change" in r.stdout, r.stdout + r.stderr
+    assert not first.setup["log"].exists()
+    assert [p.suffix for p in (tmp_path / "etc").iterdir()] == [".yaml"]
+
+
 @first_run(_first)
 def test_suricata_enroll_never_installs_a_file_that_fails_the_test(first):
     r, tmp_path = first
