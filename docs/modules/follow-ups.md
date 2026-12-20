@@ -207,3 +207,9 @@ Still open:
   render a second read-only catalog (`trino_reader_catalog`), but readers still say `iceberg`, so
   moving them (their clients, the lake adapter's `trino_catalog`, and the rules denying them the
   writable catalog) is open, with the writers and the maintenance user keeping `iceberg`.
+- **ADR-0049, accepted with parts not built** (2026-12-19): decision 7's criterion mechanism
+  (invariant schema 1.1, cadences, `hnx scripts run`, `hnx modules render`); the three intel
+  contracts of step 11; the family-by-family port of step 14; a criterion that runs the manager
+  error burst clusterer; criteria from the sensor modules; the move of the SIEM agent role, the
+  sensor enroll role and the SIEM backend out of the core into their modules (steps 6a and 10);
+  and a contract for the `endpoint-forensics` slot so it can be marked `privileged`.
