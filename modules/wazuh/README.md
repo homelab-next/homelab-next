@@ -114,7 +114,7 @@ Authorization: <the whole value of the forwarder-auth secret>
   "time": "2026-11-22T10:00:00Z",
   "severity": "high",                                  (info | low | medium | high | critical)
   "datacontenttype": "application/json",
-  "dataschema": "https://schemas.example.internal/homelabnext/events/alert.created/1.2",
+  "dataschema": "https://schemas.example.internal/homelabnext/events/alert.created/1.3",
   "tlp": "red",                                        (the source's declaration, wazuh_alert_tlp; never taken from the event)
   "data": {
     "alert_id": "1700000000.123456",                   (the manager's alert id)

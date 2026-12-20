@@ -12,6 +12,7 @@ SUITE = Suite(
     "fast-classifier",
     "small text classifier: label from the offered set, confidence in [0, 1], deterministic",
     "conformance.protocols.classifier:Classifier",
+    version="1.0.0",
 )
 
 POS = "This is wonderful, excellent work. Thank you!"

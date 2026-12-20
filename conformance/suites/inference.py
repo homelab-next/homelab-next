@@ -29,6 +29,7 @@ SUITE = Suite(
     "inference",
     "OpenAI-compatible /v1 chat, streaming and embeddings behind a role alias",
     "conformance.protocols.inference:InferenceClient",
+    version="1.0.0",
 )
 
 PROMPT = [{"role": "user", "content": "Say hello in one short sentence."}]

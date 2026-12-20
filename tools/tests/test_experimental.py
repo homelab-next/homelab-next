@@ -121,7 +121,9 @@ def job_problems(ci_doc: dict) -> list[str]:
     out = []
     if job.get("continue-on-error") is not True:
         out.append(f"{JOB}: must be continue-on-error: true (it blocks no merge)")
-    if "if" in job:
+    if job.get("if", "needs.precheck.outputs.docs_only != 'true'") != (
+        "needs.precheck.outputs.docs_only != 'true'"
+    ):  # only the docs-only lane's skip (tools/docs_lane.py) is allowed
         out.append(f"{JOB}: a job-level if: lets it stop running")
     runs = [str(s.get("run", "")).strip() for s in job.get("steps") or []]
     if "make experimental PY=python" not in runs:

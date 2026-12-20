@@ -32,6 +32,7 @@ SUITE = Suite(
     "a stateful slot's export is verifiable and its import refuses unsafe trees, atomically",
     "conformance.protocols.migration:Migratable",
     tier="extended",
+    version="1.0.0",
 )
 
 BODY = {"a.txt": b"alpha\n", "b/c.txt": b"charlie\n"}

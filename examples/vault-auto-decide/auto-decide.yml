@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# A synthetic policy for the auto-decide evaluator (schemas/broker/auto_decide).
+# `hnx vault auto-decide eval|backtest --policy` reads it.  It is shadow: nothing acts on it.
+version: 1
+mode: shadow            # off | shadow | enforce
+enforce: {deny: false, approve_detection: false, approve_low: false}
+applies_to: {action: vault.gate, filed_by: "profile:vault", header_version: 3}
+
+verdict:
+  lane: agents/findings/adjudication
+  writer: proposal-validator
+  require: [proposal_sha256, written_at]   # stamped by the vault server; an old verdict goes to a person
+  label_must_match_card: true
+  max_age_days: 7
+
+classes:
+  low_priority:                  # there is no priority field; this is the definition
+    proposal_severity: [info, low]
+    verdict_severity: [info, low, absent]   # the validator's own severity must not be higher
+  detection_rule:
+    type: detection-rule
+    agent: detection-engineering
+  medium_high:                   # shadow only: promoted on evidence, by the operator
+    proposal_severity: [medium, high]
+
+rules:                           # first match wins; no match is a person
+  - {id: deny-duplicate, decision: deny, verdicts: [DUPLICATE], require: duplicate_of, group: deny}
+  - {id: deny-superseded, decision: deny, verdicts: [SUPERSEDED], require: superseded_by, group: deny}
+  - {id: deny-stale, decision: deny, verdicts: [STALE], group: deny}
+  - {id: approve-detection, decision: approve, verdicts: [VALIDATED, VALIDATED-WITH-CAVEATS], class: detection_rule, group: approve_detection}
+  - {id: approve-low, decision: approve, verdicts: [VALIDATED, VALIDATED-WITH-CAVEATS], class: low_priority, group: approve_low}
+  - {id: approve-medium-high, decision: approve, verdicts: [VALIDATED, VALIDATED-WITH-CAVEATS], class: medium_high, shadow_only: true}
+
+# The code's base list is always on and checked first. This file may only add phrases.
+hard_never:
+  add: [example-control-plane]
+
+never_auto:
+  types: [completion-request, capability-request, escalation]
+  agents: [operator, claude, claude-code, proposal-validator]
+  verdict_flags: [{escalate: true}]
+  front_matter: [disagreeing-blocks, missing-fields, overrides-auto-decision]
+  card_markers: ["[TRUNCATED", "[REDACTED"]
+  text_names: [lab/broker/, auto-decide, CODEOWNERS, lab/orchestration/charters/, allow_agent_approvers, risk_policy]
+  never_auto_approve_only: true
+
+note_max_chars: 2000

@@ -658,6 +658,7 @@ def inputs(
         load_nodes,
         load_registry_for,
         registry_placement,
+        registry_stateful,
     )
     from homelabnext.compute.model import ComputeError
     from homelabnext.compute.zones import (
@@ -675,6 +676,7 @@ def inputs(
     if not isinstance(doc, Mapping):
         raise ComputeError(f"{site_path}: expected a mapping")
     zones, domain = open_site(site_path)
+    reg = registry if registry is not None else load_registry_for(site_path)
     found: list[Any] = []
     fleet = load_fleet(
         guests_dir,
@@ -685,9 +687,8 @@ def inputs(
         power=site_power(site_path),
         site_addresses=addresses_from_site(doc),
         delegated6=doc.get("delegated_prefixes6"),
-        placement=registry_placement(
-            registry if registry is not None else load_registry_for(site_path)
-        ),
+        placement=registry_placement(reg),
+        stateful=registry_stateful(reg),
     )
     if problems_out is not None:
         problems_out.extend(str(p) for p in found)

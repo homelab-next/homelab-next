@@ -17,7 +17,7 @@ import sys
 from collections.abc import Sequence
 
 from .baselines import coverage, coverage_text
-from .loader import load_fleet, load_registry_for, registry_placement
+from .loader import load_fleet, load_registry_for, registry_placement, registry_stateful
 from .model import ComputeError, ComputeUnreadable
 from .plan import plan as make_plan
 from .plan import read_tree
@@ -73,6 +73,7 @@ def _fleet(args: argparse.Namespace):
         site_addresses=facts["site_addresses"],
         delegated6=facts["delegated6"],
         placement=registry_placement(args.registry_doc),
+        stateful=registry_stateful(args.registry_doc),
     )
 
 

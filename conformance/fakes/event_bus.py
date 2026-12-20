@@ -77,6 +77,13 @@ class FakeConsumer:
     def dead_letters(self) -> list[Delivery]:
         return list(self._dead)
 
+    def pending(self) -> int:
+        """Messages not settled for good: queued for redelivery, in flight, or not yet delivered."""
+        fresh = sum(
+            1 for m in self.bus._log[self._cursor - 1 :] if subject_matches(self.pattern, m.subject)
+        )
+        return len(self._redeliver) + len(self._in_flight) + fresh
+
     def _reopen(self) -> None:
         """A restart: whatever was fetched but not settled becomes deliverable again - unless that
         delivery was its last allowed attempt: an unsettled delivery counts against

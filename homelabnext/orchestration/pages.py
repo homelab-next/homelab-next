@@ -32,7 +32,6 @@ from homelabnext.status.agents.pages import _chips, _href, _n, _table
 from homelabnext.status.render import _e, nav_html, shell_html
 
 from .model import NO_BACKEND, OUTCOMES, _total, group_key, rollup
-from .store import TelemetryStore
 
 __all__ = ["ROUTES", "OrchestrationSite"]
 
@@ -113,9 +112,10 @@ def _usage(j: Mapping[str, Any], key: str) -> Any:
 
 
 class OrchestrationSite:
-    """The orchestration routes of ``hnx status serve`` over one :class:`TelemetryStore`."""
+    """The orchestration routes of ``hnx status serve`` over one store view: a status source (:class:`.source.SourceView`) or,
+    for the deprecated ``--orchestration``, the store itself."""
 
-    def __init__(self, store: TelemetryStore, *, clock: Callable[[], float]):
+    def __init__(self, store: Any, *, clock: Callable[[], float]):
         self.store, self.clock = store, clock
 
     def handle(self, route: str, query: str, doc: Mapping[str, Any]) -> Response | None:

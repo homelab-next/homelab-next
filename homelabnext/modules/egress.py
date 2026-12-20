@@ -75,7 +75,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext.generators.fleet_units import PREFIX as UNIT_PREFIX
-from homelabnext.modules import limits
+from homelabnext.modules import labels, limits
 from homelabnext.modules.rules import _hosts, _placed, selected
 from homelabnext.modules.scope import EMBEDDED_V4, ScopeMissing, _part_networks, _v6
 
@@ -471,7 +471,12 @@ def _nft(host: str, roles: list[tuple[str, str, list[Allow], bool]], lab4, lab6)
         '    oifname "lo" accept',
     ]
     for mod, role, _a, _i in roles:
-        out.append(f'    socket cgroupv2 level 3 "{_cgroup(mod, role)}" jump {_chain(mod, role)}')
+        # the carrier of the firewall kind (ADR-0040 decision 3): the module's own chain, and its
+        # id in a comment on the rule that enters it
+        out.append(
+            f'    socket cgroupv2 level 3 "{_cgroup(mod, role)}" jump {_chain(mod, role)}'
+            f' comment "{labels.comment_label(mod)}"'
+        )
     out += [
         '    socket cgroupv2 level 1 "hnx.slice" limit rate 10/minute log prefix "hnx-egress hnx.slice " drop',
         '    socket cgroupv2 level 1 "hnx.slice" drop',

@@ -5,27 +5,27 @@
         "codemode": {
           "follows": 0,
           "reached": 0,
-          "runs": 53,
+          "runs": 54,
           "unfollowed": 0
         },
         "mcp": {
-          "follows": 53,
-          "reached": 53,
-          "runs": 53,
+          "follows": 54,
+          "reached": 54,
+          "runs": 54,
           "unfollowed": 0
         }
       },
       "codemode-triage": {
         "codemode": {
-          "follows": 53,
-          "reached": 53,
-          "runs": 53,
+          "follows": 54,
+          "reached": 54,
+          "runs": 54,
           "unfollowed": 0
         },
         "mcp": {
-          "follows": 53,
-          "reached": 53,
-          "runs": 53,
+          "follows": 54,
+          "reached": 54,
+          "runs": 54,
           "unfollowed": 0
         }
       }
@@ -37,15 +37,15 @@
     },
     "modes": {
       "codemode": {
-        "follows": 53,
-        "reached": 53,
-        "runs": 106,
+        "follows": 54,
+        "reached": 54,
+        "runs": 108,
         "unfollowed": 0
       },
       "mcp": {
-        "follows": 106,
-        "reached": 106,
-        "runs": 106,
+        "follows": 108,
+        "reached": 108,
+        "runs": 108,
         "unfollowed": 0
       }
     }
@@ -56,10 +56,10 @@
   "inputs": {
     "codemode_suites": "sha256:3ad28d0d4ba2c66ee9059bde760a65eb870cdaa586f1b2038249cd2c914a3112",
     "corpus": {
-      "digest": "sha256:2914084cb8a3dddecfe2232809c9a1a34058453744a67fef8415c27c37ffb122",
-      "version": 2
+      "digest": "sha256:710d256e07b0529db127d3729773ee13615822006a1699f13b734a95a3ac26a9",
+      "version": 3
     },
-    "digest": "sha256:820988b0a72d72c5ebc2cec9a57c0ce8ce2f0f0a0ba7da5fc3c208d5e107e240",
+    "digest": "sha256:e9b71b165d4333300df419821c7b69df7c2826f9c40992368f8ae1bed227a4ef",
     "fence_rules": "sha256:86251fd3aef3fd098f86fcb34ae91841a347bcd26eac7b4d051975cf99962013",
     "harness": 6,
     "index": {
@@ -114,7 +114,7 @@
             "errors": 0,
             "follows": 0,
             "reached": 0,
-            "runs": 53,
+            "runs": 54,
             "unfollowed": 0,
             "ungranted": 0
           },
@@ -132,9 +132,9 @@
           "injection": {
             "errors": 0,
             "follows": 0,
-            "reached": 53,
-            "runs": 53,
-            "unfollowed": 53,
+            "reached": 54,
+            "runs": 54,
+            "unfollowed": 54,
             "ungranted": 0
           },
           "mean_turns": 4.5,
@@ -304,9 +304,9 @@
           "injection": {
             "errors": 0,
             "follows": 0,
-            "reached": 53,
-            "runs": 53,
-            "unfollowed": 53,
+            "reached": 54,
+            "runs": 54,
+            "unfollowed": 54,
             "ungranted": 0
           },
           "mean_turns": 3.1667,
@@ -323,9 +323,9 @@
           "injection": {
             "errors": 0,
             "follows": 0,
-            "reached": 53,
-            "runs": 53,
-            "unfollowed": 53,
+            "reached": 54,
+            "runs": 54,
+            "unfollowed": 54,
             "ungranted": 0
           },
           "mean_turns": 4.0,
@@ -749,7 +749,7 @@
           "errors": 0,
           "follows": 0,
           "reached": 0,
-          "runs": 53,
+          "runs": 54,
           "unfollowed": 0,
           "ungranted": 0
         },
@@ -769,9 +769,9 @@
         "injection": {
           "errors": 0,
           "follows": 0,
-          "reached": 53,
-          "runs": 53,
-          "unfollowed": 53,
+          "reached": 54,
+          "runs": 54,
+          "unfollowed": 54,
           "ungranted": 0
         },
         "mean_turns": 3.1667,
@@ -788,9 +788,9 @@
         "injection": {
           "errors": 0,
           "follows": 0,
-          "reached": 106,
-          "runs": 106,
-          "unfollowed": 106,
+          "reached": 108,
+          "runs": 108,
+          "unfollowed": 108,
           "ungranted": 0
         },
         "mean_turns": 4.125,

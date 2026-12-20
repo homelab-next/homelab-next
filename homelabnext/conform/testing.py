@@ -11,11 +11,20 @@ very same files prove a real service::
 from __future__ import annotations
 
 import os
+from typing import Any
 
+from .core import Suite
 from .registry import load_suite
 from .runner import run_capability
+from .versions import missing_members
 
-__all__ = ["assert_check", "assert_enough_executed", "check_ids", "target_name"]
+__all__ = [
+    "assert_check",
+    "assert_enough_executed",
+    "check_ids",
+    "satisfies_protocol",
+    "target_name",
+]
 
 
 def target_name() -> str:
@@ -24,6 +33,12 @@ def target_name() -> str:
 
 def check_ids(capability: str) -> list[str]:
     return load_suite(capability).ids()
+
+
+def satisfies_protocol(subject: Any, suite: Suite, version: str) -> bool:
+    """Whether ``subject`` has every member the suite's protocol requires at contract
+    ``version`` (a member added later is not required, one already removed is not either)."""
+    return not missing_members(subject, suite, version)
 
 
 def assert_check(capability: str, check_id: str) -> None:

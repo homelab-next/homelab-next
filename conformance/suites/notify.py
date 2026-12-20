@@ -13,6 +13,7 @@ SUITE = Suite(
     "notify",
     "exactly-once delivery of faithful messages; one page per state change, one recovery",
     "conformance.protocols.notify:NotifyTarget",
+    version="1.0.0",
 )
 
 

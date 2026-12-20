@@ -1,0 +1,447 @@
+{
+  "capability": "orchestration",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "cancel-before-start-never-runs",
+            "severity": "must",
+            "summary": "a cancelled queued run does not execute",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "cancel-finished-run-is-noop",
+            "severity": "must",
+            "summary": "cancelling a finished run leaves it as it was",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "cancel-running-run-frees-capacity",
+            "severity": "must",
+            "summary": "cancelling a running run stops it: it ends cancelled, its capacity is released at once and admits new work, and its late result is discarded",
+            "requires": [
+              "admission"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "capacity-returns-to-zero-after-churn",
+            "severity": "must",
+            "summary": "after runs that succeed, fail, retry and are cancelled queued or running, no hold remains",
+            "requires": [
+              "admission"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "deadline-expiry-frees-capacity",
+            "severity": "must",
+            "summary": "a run past its deadline ends failed with an error naming the deadline, releases its capacity without waiting for its body, and its late result is discarded",
+            "requires": [
+              "admission",
+              "deadline"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "distinct-keys-distinct-runs",
+            "severity": "must",
+            "summary": "different keys are different runs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "failing-run-does-not-affect-others",
+            "severity": "must",
+            "summary": "one failed run leaves another run unharmed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "failure-is-recorded",
+            "severity": "must",
+            "summary": "a raising job ends failed with its error text and one attempt",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "idempotency-key-runs-once",
+            "severity": "must",
+            "summary": "the same key twice gives one run and one execution",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "killed-worker-fails-run-and-frees-capacity",
+            "severity": "must",
+            "summary": "a run whose worker dies ends failed, its capacity is released, and nothing the dead worker produces lands",
+            "requires": [
+              "admission",
+              "fault-injection"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "params-arrive-unchanged",
+            "severity": "must",
+            "summary": "nested parameters reach the handler as submitted",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "restart-reconciles-runs-and-capacity",
+            "severity": "must",
+            "summary": "after a restart a run that was executing is ended (never run a second time), no dead worker holds capacity or reports a result, and queued runs and idempotency keys survive",
+            "requires": [
+              "admission",
+              "fault-injection"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "retries-are-bounded",
+            "severity": "must",
+            "summary": "a job that always fails stops after retries + 1 attempts",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "retries-until-success",
+            "severity": "must",
+            "summary": "a job that fails twice succeeds on the third attempt with retries=2",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "retrying-run-keeps-its-hold",
+            "severity": "must",
+            "summary": "a run between attempts is live: after a failed attempt it stays running and keeps its hold through the retry, then releases it when the retry succeeds",
+            "requires": [
+              "admission"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "runs-job-and-returns-result",
+            "severity": "must",
+            "summary": "a submitted job runs and its result is reported",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-job-raises",
+            "severity": "must",
+            "summary": "submitting an undefined job raises UnknownJob",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "Admission.capacity",
+            "kind": "method",
+            "signature": "def capacity() -> Capacity",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Deadlines.submit",
+            "kind": "method",
+            "signature": "def submit(\n    name: str,\n    params: Mapping[str, Any],\n    *,\n    idempotency_key: str,\n    deadline_s: float | None = None,\n) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "DefineOptions.define",
+            "kind": "method",
+            "signature": "def define(\n    name: str,\n    handler: Callable[[Mapping[str, Any]], Any],\n    *,\n    retries: int = 0,\n    constraints: Mapping[str, Any] | None = None,\n    local_only: bool = False,\n) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "FaultInjection.kill",
+            "kind": "method",
+            "signature": "def kill(run_id: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "FaultInjection.restart",
+            "kind": "method",
+            "signature": "def restart() -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "OrchestrationFeatures.backends",
+            "kind": "method",
+            "signature": "def backends() -> tuple[Backend, ...]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "OrchestrationFeatures.placements",
+            "kind": "method",
+            "signature": "def placements(run_id: str) -> tuple[Placement, ...]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "OrchestrationFeatures.runs",
+            "kind": "method",
+            "signature": "def runs(state: str | None = None) -> list[RunStatus]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Orchestrator.cancel",
+            "kind": "method",
+            "signature": "def cancel(run_id: str) -> RunStatus",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Orchestrator.define",
+            "kind": "method",
+            "signature": "def define(name: str, handler: Callable[[Mapping[str, Any]], Any], *, retries: int = 0) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Orchestrator.submit",
+            "kind": "method",
+            "signature": "def submit(name: str, params: Mapping[str, Any], *, idempotency_key: str) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Orchestrator.wait",
+            "kind": "method",
+            "signature": "def wait(run_id: str, timeout: float = 5.0) -> RunStatus",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "SubmitOptions.submit",
+            "kind": "method",
+            "signature": "def submit(\n    name: str,\n    params: Mapping[str, Any],\n    *,\n    idempotency_key: str,\n    priority: int | None = None,\n    shadow: bool = False,\n) -> str",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Backend",
+            "kind": "dataclass",
+            "module": "conformance.protocols.orchestration",
+            "fields": [
+              {
+                "name": "name",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "locality",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "tags",
+                "type": "frozenset[str]",
+                "default": "`frozenset()`"
+              },
+              {
+                "name": "max_context",
+                "type": "int | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ConstraintsUnsatisfiable",
+            "kind": "exception",
+            "module": "conformance.protocols.orchestration",
+            "base": "OrchestrationError"
+          },
+          {
+            "name": "OrchestrationError",
+            "kind": "exception",
+            "module": "conformance.protocols.orchestration",
+            "base": "Exception"
+          },
+          {
+            "name": "Placement",
+            "kind": "dataclass",
+            "module": "conformance.protocols.orchestration",
+            "fields": [
+              {
+                "name": "attempt",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "backend",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "lane",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "RunStatus",
+            "kind": "dataclass",
+            "module": "conformance.protocols.orchestration",
+            "fields": [
+              {
+                "name": "run_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "state",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "attempts",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "result",
+                "type": "Any",
+                "default": "`None`"
+              },
+              {
+                "name": "error",
+                "type": "str | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ShadowRunPending",
+            "kind": "exception",
+            "module": "conformance.protocols.orchestration",
+            "base": "OrchestrationError"
+          },
+          {
+            "name": "UnknownJob",
+            "kind": "exception",
+            "module": "conformance.protocols.orchestration",
+            "base": "OrchestrationError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "CANCEL_GRACE_S",
+            "value": "5.0"
+          },
+          {
+            "name": "LANES",
+            "value": "('real', 'shadow')"
+          },
+          {
+            "name": "LOCALITIES",
+            "value": "('local', 'cloud')"
+          },
+          {
+            "name": "MAX_CANCEL_GRACE_S",
+            "value": "10.0"
+          },
+          {
+            "name": "TERMINAL",
+            "value": "('succeeded', 'failed', 'cancelled')"
+          }
+        ],
+        "features": [
+          "admission",
+          "deadline",
+          "fault-injection"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "0d085ef88deacdd4c0949ace6d8520a1804d9594e66492531d9fd8ff375d7d8b",
+          "closure": [
+            "conformance.fakes.orchestrator",
+            "conformance.protocols",
+            "conformance.protocols.orchestration",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.orchestration"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

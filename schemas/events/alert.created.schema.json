@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/events/alert.created/1.2",
+  "$id": "https://schemas.example.internal/homelabnext/events/alert.created/1.3",
   "title": "Event homelabnext.alert.created",
   "description": "A detection fired. Starts the reaction chain; carries the logical detection id, never an engine rule number.",
   "allOf": [
@@ -29,6 +29,19 @@
             },
             "severity": {
               "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/severity"
+            },
+            "severity_id": {
+              "enum": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                99
+              ],
+              "description": "The OCSF severity_id of severity (ADR-0006 decision 3): 0 Unknown, 1 Informational, 2 Low, 3 Medium, 4 High, 5 Critical, 6 Fatal, 99 Other."
             },
             "observed_at": {
               "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"

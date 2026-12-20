@@ -38,6 +38,7 @@ SUITE = Suite(
     "secrets",
     "versioned key-value secrets with leases and redacted errors",
     "conformance.protocols.secrets:SecretStore",
+    version="1.0.0",
 )
 
 VALUE = "s3cr3t-value-DO-NOT-LEAK"

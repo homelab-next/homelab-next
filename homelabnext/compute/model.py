@@ -350,6 +350,10 @@ class Fleet:
     #: ``cap_<capability>`` group, even outside the platform vocabulary (a site's own capability
     #: names never enter the public class table); every other guest keeps the vocabulary check
     placement: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    #: with a service registry: registry host name -> the names of its stateful rows
+    #: (:func:`homelabnext.compute.loader.registry_stateful`); a hypervisor that holds one cannot
+    #: opt out of backup (ADR-0042 decision 1)
+    stateful: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def node_firewall(self, node: str) -> bool:
         """Whether the node (hypervisor) itself enforces a firewall.  Unlisted = yes (safe default)."""

@@ -14,6 +14,7 @@ import pytest
 
 from homelabnext.decide.adapter import LOOPBACK
 from homelabnext.decide.cli import main as decide_main
+from homelabnext.decide.goldset import file_sha256, freeze
 from homelabnext.decide.question_eval import (
     Answer,
     evaluate,
@@ -242,20 +243,24 @@ def test_percentile_nearest_rank():
     assert percentile([1.0, 2.0, 3.0, 4.0], 50) == 2.0
 
 
-def test_cli_check_and_eval(q, capsys, monkeypatch):
+def test_cli_check_and_eval(q, capsys, monkeypatch, tmp_path):
     assert decide_main(["questions", "check"]) == 0
     assert "vault-overlap" in capsys.readouterr().out
     fake = FakeEndpoint({"PROPOSAL": choice("unrelated")})
     monkeypatch.setenv("HNX_DECIDE_KEY", KEY)
+    gold = tmp_path / "gold.jsonl"  # a gold run needs a frozen copy (ADR-0055 decision 5)
+    gold.write_bytes(FIXTURE.read_bytes())
+    freeze(gold)
     try:
         rc = decide_main(
-            ["questions", "eval", "vault-overlap", "--data", str(FIXTURE), "--base-url", fake.url]
+            ["questions", "eval", "vault-overlap", "--data", str(gold), "--base-url", fake.url]
         )
     finally:
         fake.close()
     out = capsys.readouterr().out
     assert rc == 1  # a fixture of six never clears a sixty-item bar
     assert json.loads(out)["headline"]["misses"] == 2
+    assert json.loads(out)["gold_sha256"] == file_sha256(gold)
     assert KEY not in out
     assert fake.seen[0][1] == f"Bearer {KEY}"
     assert decide_main(["questions", "eval", "nope", "--data", "x", "--base-url", "y"]) == 2

@@ -100,6 +100,7 @@ homelabnext = [
   "golden/examples/codemode/*.yml",
   "agent/*.yml",
   "risk/*.json",
+  "credential_patterns.json",
   "agent/terms.md",
   "agent/prompts/templates/*.yml",
   "agent/prompts/injection/*.yml",
@@ -146,6 +147,11 @@ suite_budget_default = "90"  # 60 until 2026-11-23: the suites near it (maps, re
 # 2026-11-23: with xdist workers sharing the runner's cores a test's own clock stretches (roles summed 19680 s against 14800
 # serially; a runaway suite still doubles that), so every budget is multiplied by this when a run uses workers
 suite_budget_xdist_scale = "1.75"
+# 2026-12-19: the test shards run on the self-hosted pool while the repository variable HNX_CI_SHARDS_POOL is on (ci.yml sets
+# HNX_SHARDS_ON_POOL=1 for them and for test-ok).  A shard took 12.7-13.5 min there against 6.5-7.7 hosted (2026-11-23, middles
+# 13.1 / 7.1), a ratio of 1.85: every suite budget, and the merge's per-shard fixture setup budgets, are multiplied by this
+# while it is set.  The one place for the figure; re-measure it when the pool's image or cores change.
+suite_budget_pool_scale = "1.85"
 suite_shared_budget_default = "15"
 suite_shared_budgets = [
   "tests/roles = 60",  # 18.8 s measured serially, 30.5 s beside xdist workers (2026-11-23)
