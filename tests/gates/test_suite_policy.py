@@ -1056,3 +1056,59 @@ def test_this_repos_budgets_are_scaled_only_for_runs_on_xdist_workers():
     assert float(ini["suite_budget_xdist_scale"]) == 1.75
     src = (Path(ROOT) / "tests" / "suite_policy.py").read_text()
     assert 'getattr(config.option, "numprocesses", None) or is_xdist_worker(config)' in src
+
+
+def test_the_pool_scale_applies_only_when_the_shards_ran_on_the_pool(tmp_path):
+    """Six 0.2s tests sum to 1.2s: over a 0.8s budget, but under it once HNX_SHARDS_ON_POOL=1 scales
+    the budget by suite_budget_pool_scale; any other value of the variable leaves the budget alone."""
+    slow = "import time\n\n" + "".join(
+        f"def test_{k}():\n    time.sleep(0.2)\n\n" for k in range(6)
+    )
+    _project(tmp_path, ini_budgets="slow = 0.8", slow__test_slow=slow)
+    ini = tmp_path / "pytest.ini"
+    ini.write_text(ini.read_text() + "suite_budget_pool_scale = 5\n")
+    for value in (None, "", "0", "on"):
+        env = {} if value is None else {"HNX_SHARDS_ON_POOL": value}
+        bad = _pytest(tmp_path, env=env)
+        assert bad.returncode == 1 and "suite time budget exceeded" in bad.stdout, (
+            value,
+            bad.stdout,
+        )
+    ok = _pytest(tmp_path, env={"HNX_SHARDS_ON_POOL": "1"})
+    assert ok.returncode == 0, ok.stdout
+
+
+def test_the_merge_scales_the_shared_setup_limits_for_the_pool(monkeypatch):
+    path = Path(ROOT) / "pyproject.toml"
+    monkeypatch.delenv("HNX_SHARDS_ON_POOL", raising=False)
+    hosted_default, hosted = shard_report.load_shared_limits(path)
+    monkeypatch.setenv("HNX_SHARDS_ON_POOL", "1")
+    default, per = shard_report.load_shared_limits(path)
+    import tomllib
+
+    scale = float(
+        tomllib.loads(path.read_text())["tool"]["pytest"]["ini_options"]["suite_budget_pool_scale"]
+    )
+    assert scale > 1 and default == hosted_default * scale
+    assert per == {s: v * scale for s, v in hosted.items()}
+
+
+@pytest.mark.static
+def test_the_pool_scale_is_declared_once_and_ci_yml_tells_the_shards_and_test_ok_where_they_ran():
+    import tomllib
+
+    import yaml
+
+    with open(Path(ROOT) / "pyproject.toml", "rb") as f:
+        ini = tomllib.load(f)["tool"]["pytest"]["ini_options"]
+    # 12.7-13.5 min a shard on the pool against 6.5-7.7 hosted (2026-11-23): middles 13.1 / 7.1
+    assert float(ini["suite_budget_pool_scale"]) == 1.85
+    ci = yaml.safe_load((Path(ROOT) / ".github" / "workflows" / "ci.yml").read_text())
+    flag = ci["env"]["HNX_SHARDS_ON_POOL"]
+    # the same condition as the shards' runs-on, so the scale applies exactly when they ran on the pool
+    cond = flag.removeprefix("${{ ").removesuffix(" && '1' || '' }}")
+    for job in ("test", "test-ok"):
+        assert ci["jobs"][job]["runs-on"].startswith("${{ " + cond + " && fromJSON("), job
+    for name, job in ci["jobs"].items():
+        for step in job.get("steps", []):
+            assert "HNX_SHARDS_ON_POOL" not in step.get("env", {}), (name, "set once, at the top")
