@@ -1,0 +1,236 @@
+{
+  "capability": "edge",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "auth-required-blocks-anonymous",
+            "severity": "must",
+            "summary": "a protected route returns 401 and never contacts the upstream",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "auth-sets-identity-header",
+            "severity": "must",
+            "summary": "an authenticated request carries the user the proxy resolved",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "forwarded-for-appended",
+            "severity": "should",
+            "summary": "the client address is appended to X-Forwarded-For",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "hop-by-hop-headers-dropped",
+            "severity": "should",
+            "summary": "Connection/Upgrade style headers are not forwarded",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "host-match-ignores-case-and-port",
+            "severity": "must",
+            "summary": "Host matching is case-insensitive and ignores the port",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "known-host-routes-to-upstream",
+            "severity": "must",
+            "summary": "a configured host reaches its upstream",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "longest-prefix-wins",
+            "severity": "must",
+            "summary": "the most specific path prefix selects the upstream",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "path-is-normalised-before-routing",
+            "severity": "must",
+            "summary": "dot segments cannot dodge a protected prefix",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "spoofed-identity-header-stripped",
+            "severity": "must",
+            "summary": "a client-supplied identity header never reaches the upstream",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-host-is-404",
+            "severity": "must",
+            "summary": "an unconfigured host never reaches any upstream",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "upstream-failure-is-502",
+            "severity": "must",
+            "summary": "an upstream that raises yields 502, not an exception",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "EdgeProxy.add_route",
+            "kind": "method",
+            "signature": "def add_route(host: str, upstream: str, *, prefix: str = '/', auth: bool = False) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EdgeProxy.add_upstream",
+            "kind": "method",
+            "signature": "def add_upstream(name: str, handler: Callable[[Request], Response]) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EdgeProxy.handle",
+            "kind": "method",
+            "signature": "def handle(request: Request) -> Response",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EdgeProxy.set_authenticator",
+            "kind": "method",
+            "signature": "def set_authenticator(fn: Callable[[Mapping[str, str]], str | None]) -> None",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Request",
+            "kind": "dataclass",
+            "module": "conformance.protocols.edge",
+            "fields": [
+              {
+                "name": "host",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "path",
+                "type": "str",
+                "default": "`'/'`"
+              },
+              {
+                "name": "method",
+                "type": "str",
+                "default": "`'GET'`"
+              },
+              {
+                "name": "headers",
+                "type": "Mapping[str, str]",
+                "default": "`dict()`"
+              },
+              {
+                "name": "client",
+                "type": "str",
+                "default": "`'203.0.113.7'`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Response",
+            "kind": "dataclass",
+            "module": "conformance.protocols.edge",
+            "fields": [
+              {
+                "name": "status",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "body",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "headers",
+                "type": "Mapping[str, str]",
+                "default": "`dict()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          }
+        ],
+        "constants": [
+          {
+            "name": "IDENTITY_HEADER",
+            "value": "'x-auth-user'"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "9ea5fd478bc21118557fd8c1c2b29688b3a63304a5c33799b1f75e736d7ea70d",
+          "closure": [
+            "conformance.fakes.edge_proxy",
+            "conformance.protocols",
+            "conformance.protocols.edge",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.edge"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

@@ -1020,6 +1020,21 @@ def _git_files(directory: Path) -> list[Path] | None:
     return [directory / n for n in names]
 
 
+#: the two secret-group rules that guess from prose whether a word is a credential (a keyed word
+#: next to a value, a long random-looking string): a published explorer is mostly prose that names
+#: where secrets are kept (``secret:area/name``, ``token_auth_enabled = yes``), so they judge it
+#: wrongly 49 times over on the intel cycle explorer.  Every rule that matches a credential's own
+#: shape (keys, tokens, PEM blocks, vault blobs, a secret variable name) and the deny-list still run
+PUBLISHED_PROSE_RULES = frozenset({"keyed-secret", "high-entropy-string"})
+
+
+def published_patterns(patterns: Iterable[Pattern] = PATTERNS) -> list[Pattern]:
+    """What is held against published media (tools/published_media.json): the secret group less
+    :data:`PUBLISHED_PROSE_RULES`, whatever groups the run selected.  No ``scrub-allow`` marker
+    and no exemption applies there (the secret group is never suppressed by either)."""
+    return [p for p in PATTERNS if p.group == "secret" and p.name not in PUBLISHED_PROSE_RULES]
+
+
 def published_prefixes(root: Path) -> tuple[str, ...]:
     """The published-media prefixes of the checkout at ``root`` (tools/published_media.json)."""
     try:
@@ -1038,12 +1053,15 @@ def _is_published(f: Path, root: Path, prefixes: tuple[str, ...]) -> bool:
     return published_media.is_published(rel.as_posix(), prefixes)
 
 
-def iter_files(paths: Iterable[str], walk: bool = False) -> Iterator[Path | Skipped]:
+def iter_files(
+    paths: Iterable[str], walk: bool = False, published: bool = False
+) -> Iterator[Path | Skipped]:
     """Files to scan under ``paths``, and each directory that could not be listed.
 
     ``walk`` ignores git (and so its ignore rules) and prunes nothing but ``.git``.  Published
     media (tools/published_media.json of the directory, or of the working directory for a file
-    named on its own) is left out.
+    named on its own) is left out; with ``published`` it is all that is yielded (the second pass,
+    which holds it to the secret group and the deny-list only).
     """
     cwd_media: tuple[str, ...] | None = None
     for raw in paths:
@@ -1053,14 +1071,14 @@ def iter_files(paths: Iterable[str], walk: bool = False) -> Iterator[Path | Skip
         if not p.is_dir() or p.is_symlink():
             if cwd_media is None:
                 cwd_media = published_prefixes(Path.cwd())
-            if not _is_published(p, Path.cwd(), cwd_media):
+            if _is_published(p, Path.cwd(), cwd_media) == published:
                 yield p
             continue
         media = published_prefixes(p)
         tracked = None if walk else _git_files(p)
         if tracked is not None:
             for f in tracked:
-                if _is_published(f.relative_to(p) if media else f, p, media):
+                if _is_published(f.relative_to(p) if media else f, p, media) != published:
                     continue
                 if f.exists() or f.is_symlink():  # deleted-but-tracked files are skipped
                     yield f
@@ -1087,7 +1105,9 @@ def iter_files(paths: Iterable[str], walk: bool = False) -> Iterator[Path | Skip
             for name in sorted(files):
                 if name == ".git":  # worktree pointer file
                     continue
-                if media and _is_published(Path(root, name).relative_to(p), p, media):
+                if published and not media:
+                    continue
+                if media and _is_published(Path(root, name).relative_to(p), p, media) != published:
                     continue
                 yield Path(root) / name
         yield from unlisted
@@ -1167,6 +1187,21 @@ def scan_paths(
                 text, printable_path(str(f)), pats, denylist, suppressed, None, exemptions, used
             )
         )
+    # Published media (tools/published_media.json) is exempt from the network, identity and path
+    # groups (inlined data and scripts are not source), never from the secret group's credential
+    # shapes or the deny-list (published_patterns): a credential pasted into an explorer is as public as one in a README.  No marker
+    # and no exemption applies there, and binary media (video) has no text to read.
+    secrets = published_patterns()
+    for f in iter_files(paths, walk, published=True):
+        if isinstance(f, Skipped):
+            continue  # an unlistable directory: the first pass has reported it
+        text = read_text_file(f)
+        if isinstance(text, Skipped):
+            binary = text.reason == "binary (NUL byte)"  # a video: no text to read, not unscanned
+            if skipped is not None and not binary and not _allowed_skip(text.path, globs):
+                skipped.append(text)
+            continue
+        hits.extend(scan_text(text, printable_path(str(f)), secrets, denylist))
     return hits
 
 
@@ -1209,10 +1244,11 @@ def scan_history(
             m = HUNK_RE.match(raw)
             lineno = int(m.group(1)) if m else 0
         elif raw.startswith("+"):
+            line_pats = pats
             if published_media.is_published(path, media):
-                lineno += 1
-                continue
-            for h in scan_text(raw[1:], f"{sha}:{path}", pats, denylist, path=path):
+                # published media: the secret group and the deny-list only, whatever groups ran
+                line_pats = published_patterns()
+            for h in scan_text(raw[1:], f"{sha}:{path}", line_pats, denylist, path=path):
                 hits.append(Hit(h.path, lineno, h.pattern, h.shown))
             lineno += 1
         elif raw.startswith(" "):
@@ -1248,6 +1284,7 @@ def _say_published(args: argparse.Namespace) -> None:
     line = published_media.note("leak_scan", seen)
     if line:
         print(line)
+        print("leak_scan: published media is held to credential shapes and the deny-list only")
 
 
 def main(argv: list[str] | None = None) -> int:

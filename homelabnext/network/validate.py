@@ -591,6 +591,8 @@ def _semantic(doc: dict, reg: Any, r: Report) -> None:
             )
 
     _firewall(doc, reg, zone_ids, r)
+    for msg in restore_zone_problems(doc, reg):
+        r.error(msg)
     _dns(doc, reg, r)
     # 1.1: UPS ids, power declarations of the router, switches and edge (homelabnext/power.py);
     # the hypervisors and physical hosts are checked with the guests (hnx guests validate)
@@ -637,6 +639,78 @@ def _need_service(
             "named here (ADR-0039)"
         )
     return False
+
+
+#: a zone with this ``purpose`` is a restore zone (ADR-0042 decision 3): drills restore into it
+RESTORE_PURPOSE = "restore"
+#: the capability whose primary row is the backup host: the zone's one peer
+RESTORE_PEER_CAPABILITY = "backup"
+
+
+def restore_zones(doc: dict) -> list[str]:
+    """The ids of the site's restore zones, in document order."""
+    return [z["id"] for z in doc.get("zones", []) if z.get("purpose") == RESTORE_PURPOSE]
+
+
+def restore_zone_problems(doc: dict, reg: Any = None) -> list[str]:
+    """What a restore zone's isolation (ADR-0042 decision 3) refuses: the zone has no route to
+    another zone and no egress, and its only flows are the two the generators write to the backup
+    host, so no ``zone_to_zone`` allow, no ``to: any`` allow and no service exception touches it.
+    With the registry, the backup host must exist and live outside every restore zone."""
+    restore = set(restore_zones(doc))
+    if not restore:
+        return []
+    out: list[str] = []
+    zones = {z["id"]: z for z in doc["zones"]}
+    for zid in sorted(restore):
+        if zones[zid]["egress"]["internet"] != "deny":
+            out.append(f"zone {zid}: a restore zone needs egress.internet=deny")
+    for i, rule in enumerate(doc["firewall"].get("zone_to_zone", [])):
+        if rule["action"] != "allow":
+            continue
+        where = f"firewall.zone_to_zone[{i}]"
+        for side in ("from", "to"):
+            if rule[side] in restore:
+                out.append(
+                    f"{where}: allow {side} restore zone {rule[side]!r}; its only flows are the "
+                    "two generated to the backup host"
+                )
+        if rule["to"] == "any":
+            out.append(
+                f"{where}: allow to 'any' reaches restore zone(s) {', '.join(sorted(restore))}; "
+                "name the zones it may reach instead"
+            )
+    if reg is None:
+        return out
+    for i, exc in enumerate(doc["firewall"].get("service_exceptions", [])):
+        if exc["action"] != "allow":
+            continue
+        froms = exc["from"] if isinstance(exc["from"], list) else [exc["from"]]
+        svc = reg.row(ref_id(exc["to"]), *EXCEPTION_TIERS)
+        where = f"firewall.service_exceptions[{i}]"
+        for fref in froms:
+            if ref_id(fref) in restore:
+                out.append(
+                    f"{where}: allow from restore zone {ref_id(fref)!r}; its only flows are the "
+                    "two generated to the backup host"
+                )
+        if svc is not None and reg.hosts[svc.host].zone in restore:
+            out.append(
+                f"{where}: {exc['to']} lives in restore zone {reg.hosts[svc.host].zone!r}; "
+                "nothing may be allowed into it"
+            )
+    peer = reg.by_capability(RESTORE_PEER_CAPABILITY)
+    if peer is None:
+        out.append(
+            f"restore zone {', '.join(sorted(restore))}: no primary {RESTORE_PEER_CAPABILITY} "
+            "service names the host its two flows go to"
+        )
+    elif reg.hosts[peer.host].zone in restore:
+        out.append(
+            f"service {peer.name}: the backup host {peer.host} lives in restore zone "
+            f"{reg.hosts[peer.host].zone!r}; it must be outside every restore zone"
+        )
+    return out
 
 
 def _firewall(doc: dict, reg: Any, zone_ids: dict[str, dict], r: Report) -> None:

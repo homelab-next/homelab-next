@@ -15,7 +15,8 @@
                      [--allow-remote --allowed-host NAME ...] [--agents FILE] [--secrets-dir DIR]
                      [--tls-cert FILE --tls-key FILE --client-ca FILE [--client-name NAME ...]
                       | --plain-http]
-                     [--strategy DIR] [--projects DIR] [--orchestration DB]
+                     [--strategy DIR] [--projects DIR]
+                     [--orchestration-source FILE]
                      [--registers DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
@@ -37,8 +38,8 @@ loopback, plain HTTP needs ``--plain-http`` (tests, lab-in-a-box).
 ``--strategy`` (``examples/strategy``) has ``serve`` add the strategy pages (Strategy,
 Requirements, Objectives, RFIs; ``docs/strategy.md``); ``--projects`` (``examples/projects``)
 adds the Projects page (open projects and their steps, blocked work, work by strategy record;
-``docs/projects.md``); ``--orchestration DB`` (the store ``hnx orchestration`` fills) adds the
-Orchestration page (agent jobs per profile and backend, and one job's gateway turns;
+``docs/projects.md``); ``--orchestration-source FILE`` (the status source ``hnx orchestration status-source``
+writes; ``--orchestration DB`` is a deprecated alias) adds the Orchestration page (agent jobs per profile and backend, and one job's gateway turns;
 ``docs/orchestration-telemetry.md``); ``--registers DIR`` (kanban.yml, lessons.yml,
 runbooks.yml, invariants.yml, optional invariants.results.json and meta.json) adds the Kanban,
 Lessons, Runbooks and Invariants register pages (``docs/status.md``, "Register pages");
@@ -119,7 +120,9 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
     agents = site.summary(now) if site is not None else None
     strategy = bool(getattr(args, "strategy", None))
     projects = bool(getattr(args, "projects", None))
-    orchestration = bool(getattr(args, "orchestration", None))
+    orchestration = bool(
+        getattr(args, "orchestration_source", None) or getattr(args, "orchestration", None)
+    )
     registers = bool(getattr(args, "registers", None))
     baselines = getattr(args, "cmd", "serve") == "serve" and bool(getattr(args, "guests", None))
     return build_status(
@@ -334,9 +337,14 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--projects", help="a projects directory: serve the Projects page (docs/projects.md)"
     )
     p.add_argument(
+        "--orchestration-source",
+        help="the orchestration telemetry status source (the file 'hnx orchestration "
+        "status-source' writes): serve the Orchestration page (docs/orchestration-telemetry.md)",
+    )
+    p.add_argument(
         "--orchestration",
-        help="the orchestration telemetry store: serve the Orchestration page "
-        "(docs/orchestration-telemetry.md)",
+        help="DEPRECATED, goes after one release: the telemetry store itself; use "
+        "--orchestration-source",
     )
     p.add_argument(
         "--registers",
@@ -736,16 +744,19 @@ def _strategy_site(args, clock: Callable[[], float]):
 
 
 def _orchestration_site(args, clock: Callable[[], float]):
-    """The Orchestration page for ``--orchestration DB``, or None.  The hub only reads the store:
-    it is opened read-only, and a path that is not an existing store is an error at start
-    (``OSError``/``ValueError``, exit 2), never a new empty database."""
-    if not getattr(args, "orchestration", None):
-        return None
-    from homelabnext.orchestration.pages import OrchestrationSite
-    from homelabnext.orchestration.store import TelemetryStore
+    """The Orchestration page for ``--orchestration-source FILE`` (a status source the telemetry
+    store's owner writes), or for the deprecated ``--orchestration DB``, or None.  The hub opens
+    no database itself: both are read through :mod:`homelabnext.orchestration.source`.  A path
+    that is not an existing source or store is an error at start (``OSError``/``ValueError``,
+    exit 2), never a new empty file."""
+    from homelabnext.orchestration.source import open_site
 
-    store = TelemetryStore(args.orchestration, clock=clock, read_only=True)
-    return OrchestrationSite(store, clock=clock)
+    return open_site(
+        source=getattr(args, "orchestration_source", None),
+        legacy_db=getattr(args, "orchestration", None),
+        clock=clock,
+        note=lambda text: print(text, file=sys.stderr),
+    )
 
 
 def _registers_site(args, clock: Callable[[], float]):

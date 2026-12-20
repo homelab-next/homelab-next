@@ -481,6 +481,14 @@ def _contract(
     )
 
 
+def contract_shapes(
+    mod: ModuleType,
+) -> tuple[list[Shape], list[Shape], list[tuple[str, str]], list[Shape]]:
+    """(protocols, data shapes, constants, exceptions) of a contract module: what a capability
+    page shows, and what ``homelabnext.conform.surface`` freezes into a lock."""
+    return _contract(mod)
+
+
 def _order_errors(classes: list[type]) -> list[Shape]:
     """Depth-first from each root, children in the order found."""
     out: list[Shape] = []

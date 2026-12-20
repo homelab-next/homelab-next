@@ -1,13 +1,13 @@
 --- services.yml
 +++ services.yml
-@@ -148,4 +148,4 @@
+@@ -154,4 +154,4 @@
      capability: lake-query
 -    impl: trino
 -    host: lake-core
 +    impl: duckdb
 +    host: lake-core-2
      protocol: https
-@@ -159,3 +159,3 @@
+@@ -165,3 +165,3 @@
      owner: data-team
 -    version: "484.0"
 +    version: "1.5"

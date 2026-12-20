@@ -40,6 +40,7 @@ SUITE = Suite(
     "the controller and its siblings, ended by the manager, started and stopped only as polkit allows",
     "conformance.protocols.agent_runner:AgentRunner",
     tier="extended",
+    version="1.0.0",
 )
 
 

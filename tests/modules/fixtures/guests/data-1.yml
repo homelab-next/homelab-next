@@ -20,6 +20,6 @@ network:
     - {address: "2001:db8:20::11", why: The IPv6 address its traffic to the lab leaves by.}
 capability: cap:object-store
 tags: [prod]
-backup: {policy: none}
+backup: {policy: none, reason: "Test guest with no data of its own; rebuilt from its configuration."}
 owners: {primary: platform-team}
 baseline: {names: [server]}

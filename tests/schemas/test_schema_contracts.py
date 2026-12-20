@@ -43,6 +43,8 @@ EXPECTED = {
     "registers/lesson.schema.json",
     "registers/runbook.schema.json",
     "registers/cutover_row.schema.json",
+    "registers/cutover_revocation.schema.json",
+    "registers/agent_roster.schema.json",
     "registers/invariant.schema.json",
     "registers/kanban_item.schema.json",
     "registers/register_event.schema.json",

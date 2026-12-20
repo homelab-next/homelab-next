@@ -18,6 +18,7 @@ from parley_fakes import (
     reducers_for,
     resolver,
     text_round,
+    tool_json,
     tool_round,
     writer,
 )
@@ -137,7 +138,7 @@ def test_a_typed_question_about_the_queue_is_answered_from_the_status_server(sta
     assert status == 200 and doc == {"answer": "Three jobs are queued.", "notes": []}
     assert headers["Content-Type"] == "application/json"
     told = mcls.requests[1]["body"]["messages"][-1]["content"]
-    assert json.loads(told)["now"] == {
+    assert tool_json(told)["now"] == {
         "queued": 3,
         "admitted": 0,
         "running": 2,
@@ -157,7 +158,7 @@ def test_a_typed_question_about_a_case_goes_through_the_case_server(stack):
         status == 200 and doc["answer"] == "Case fifteen is open. The details are on your screen."
     )
     assert "attacker.example.internal" in doc["details"]
-    told = json.loads(mcls.requests[1]["body"]["messages"][-1]["content"])
+    told = tool_json(mcls.requests[1]["body"]["messages"][-1]["content"])
     assert told["cases"][0]["id"] == 15
     assert (
         json.loads(sink[0])["arguments"] == {"limit": 5}

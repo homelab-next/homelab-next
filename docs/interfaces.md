@@ -173,7 +173,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `golden`,
 `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
-`ssh-ca`, `lake`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `retro`, `github-usage`, `exercise`.
+`ssh-ca`, `lake`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `retro`, `github-usage`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
 check itself could not measure.
@@ -513,6 +513,7 @@ change until its ADR is accepted):
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
 | `broker/audit` | 1.7 | `schemas/broker/audit.schema.json` | stable |
+| `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
 | `broker/manifest` | 1.12 | `schemas/broker/manifest.schema.json` | stable |
@@ -523,6 +524,7 @@ change until its ADR is accepted):
 | `codemode/journal_step` | 1.0 | `schemas/codemode/journal_step.schema.json` | draft |
 | `codemode/token` | 1.0 | `schemas/codemode/token.schema.json` | draft |
 | `conform/capabilities` | 1.0 | `schemas/conform/capabilities.schema.json` | stable |
+| `conform/contract_versions` | 1.0 | `schemas/conform/contract_versions.schema.json` | draft |
 | `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.2 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.job.failed` | 1.4 | `schemas/events/agent.job.failed.schema.json` | stable |
@@ -558,7 +560,7 @@ change until its ADR is accepted):
 | `platform/customization` | 1.2 | `schemas/platform/customization.schema.json` | stable |
 | `platform/export_manifest` | 1.0 | `schemas/platform/export_manifest.schema.json` | draft |
 | `platform/gateway_config` | 1.0 | `schemas/platform/gateway_config.schema.json` | draft |
-| `platform/guest` | 1.10 | `schemas/platform/guest.schema.json` | stable |
+| `platform/guest` | 1.11 | `schemas/platform/guest.schema.json` | stable |
 | `platform/interface` | 1.0 | `schemas/platform/interface.schema.json` | draft |
 | `platform/lake_table` | 1.0 | `schemas/platform/lake_table.schema.json` | draft |
 | `platform/mcp_server` | 1.4 | `schemas/platform/mcp_server.schema.json` | stable |
@@ -574,11 +576,13 @@ change until its ADR is accepted):
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
 | `platform/script_header` | 1.0 | `schemas/platform/script_header.schema.json` | stable |
-| `platform/service` | 2.16 | `schemas/platform/service.json` | stable |
+| `platform/service` | 2.17 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/note` | 1.4 | `schemas/records/note.schema.json` | stable |
+| `registers/agent_roster` | 1.0 | `schemas/registers/agent_roster.schema.json` | draft |
+| `registers/cutover_revocation` | 1.0 | `schemas/registers/cutover_revocation.schema.json` | draft |
 | `registers/cutover_row` | 1.0 | `schemas/registers/cutover_row.schema.json` | draft |
 | `registers/decision_spec` | 1.3 | `schemas/registers/decision_spec.json` | stable |
 | `registers/invariant` | 1.0 | `schemas/registers/invariant.schema.json` | stable |

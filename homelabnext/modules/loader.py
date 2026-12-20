@@ -59,10 +59,10 @@ from homelabnext import paths, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.modules import guest_hosts as gh
+from homelabnext.modules import labels, supply
 from homelabnext.modules import patches as pt
 from homelabnext.modules import registry_rows as rr
 from homelabnext.modules import rules as mr
-from homelabnext.modules import supply
 from homelabnext.schemas.module_manifest import RESERVED_IDS
 
 Doc = dict[str, Any]
@@ -88,6 +88,7 @@ __all__ = [
     "core_units",
     "discover",
     "inputs",
+    "labelled_problems",
     "load_input",
     "load_json",
     "load_yaml",
@@ -97,6 +98,7 @@ __all__ = [
     "read_tree_file",
     "running_pair_problems",
     "running_problems",
+    "unread_labelled",
 ]
 
 #: the largest file the loader reads (a manifest, a record, the selection, the inventory, the role
@@ -122,6 +124,12 @@ MAX_ROLE_ENTRIES = 5_000
 MAX_ROLE_DEPTH = 12
 #: the kinds of what runs that the two-way check compares, as the inventory names them
 INVENTORY_KINDS = ("units", "rows", "mcp_servers", "agents", "tables")
+#: the kinds of labelled objects a module creates in another system, read through the owning
+#: provider's read API (ADR-0040 decision 3, plan step 10); each is judged by its label
+#: (:func:`labelled_problems`), not by a declared name
+LABELLED_KINDS = ("sso_clients", "dns_records", "firewall_rules", "secrets")
+#: every kind an inventory can name in ``not_gathered``
+GATHERABLE_KINDS = INVENTORY_KINDS + LABELLED_KINDS
 #: contributed kinds validated against a record type (the rest are checked for containment only)
 VALIDATED_KINDS = (
     "mcp_servers",  # platform/mcp_server
@@ -445,6 +453,25 @@ def load_yaml(path: str | Path, *, follow: bool = True) -> Any:
     """A YAML file read safely (:func:`read_bytes`): duplicate keys and aliases refused, and a
     document nested too deeply refused; each as :class:`Unreadable`."""
     return parse_yaml(_text(path, follow))
+
+
+def _in_public_tree(mod_dir: Path) -> bool:
+    """Whether the module sits in this checkout's own ``modules/`` (never an example or overlay)."""
+    root = paths.checkout_root()
+    return root is not None and Path(mod_dir).resolve().parent == (root / "modules").resolve()
+
+
+STAGING_PROOF_ALLOW = "tools/staging_proof.allow.yml"
+
+
+def _staging_proof_allowed() -> dict[str, str]:
+    """Module id to reason, from the checkout's ``tools/staging_proof.allow.yml`` (ADR-0008
+    decision 3); empty outside a checkout."""
+    root = paths.checkout_root()
+    if root is None or not (root / STAGING_PROOF_ALLOW).is_file():
+        return {}
+    doc = load_yaml(root / STAGING_PROOF_ALLOW)
+    return {e["module"]: e["reason"] for e in doc.get("allow", [])}
 
 
 def parse_yaml(text: str) -> Any:
@@ -795,6 +822,8 @@ def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
     c, mid = doc.get("contributes", {}), doc["id"]
     from homelabnext.decommission.planes import PLANES
 
+    out += labels.authored_label_problems(doc, "module.yml")
+
     known = set(PLANES) | AUDIT_EXTRA_PLANES
     audit = doc.get("lifecycle", {}).get("remove", {}).get("audit", [])
     unknown = sorted({a for a in audit if a not in known})
@@ -829,6 +858,7 @@ def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
         doc_rows = read(e)
         if doc_rows is _UNREAD:
             continue
+        out += labels.authored_label_problems(doc_rows, e)
         rows = doc_rows.get("services") if isinstance(doc_rows, dict) else None
         if not isinstance(rows, dict) or not all(
             isinstance(k, str) and isinstance(v, dict) for k, v in rows.items()
@@ -847,6 +877,7 @@ def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
         if "file" not in job:
             continue
         units = read(job["file"])
+        out += labels.authored_label_problems(units, job["file"])
         if units is not _UNREAD and not (
             isinstance(units, list) and all(isinstance(u, dict) for u in units)
         ):
@@ -1679,6 +1710,39 @@ def running_problems(
             out.append(Problem("running", why))
     if isinstance(inventory.get("notify_pairs"), list):
         out += running_pair_problems(tree, sel, inventory["notify_pairs"], core)
+    out += labelled_problems(sel, inventory)
+    return out
+
+
+def unread_labelled(inventory: Doc) -> list[str]:
+    """The labelled kinds the inventory did not read: named in ``not_gathered``, or with no list
+    under ``labelled`` (an inventory made before the census read them).  Never read as clean."""
+    skipped = set(inventory.get("not_gathered", []))
+    held = inventory.get("labelled")
+    held = held if isinstance(held, Mapping) else {}
+    return [k for k in LABELLED_KINDS if k in skipped or k not in held]
+
+
+def labelled_problems(sel: Mapping[str, Doc], inventory: Doc) -> list[Problem]:
+    """Every object of a labelled kind (``inventory["labelled"]``, per kind a list of
+    ``{name, label?}``) is owned: its label is a module the site selects, a reserved owner
+    (``hnx:core``, ``hnx:site``) or ``builtin`` (a provider's own default).  A label naming a
+    module the site does not select is a leftover; no label at all is an object nothing
+    generated.  A kind the inventory did not read (:func:`unread_labelled`) is not judged."""
+    out: list[Problem] = []
+    unread = set(unread_labelled(inventory))
+    for kind in LABELLED_KINDS:
+        if kind in unread:
+            continue
+        for obj in sorted(inventory["labelled"][kind], key=lambda o: o["name"]):
+            label, name = obj.get("label"), obj["name"]
+            if label is None:
+                why = f"{kind} {name} carries no module, reserved or builtin label"
+            elif label in labels.OWNERS_NOT_MODULES or label in sel:
+                continue
+            else:
+                why = f"{kind} {name} is labelled {label}, which the site does not select"
+            out.append(Problem("running", why))
     return out
 
 
@@ -1754,6 +1818,10 @@ def check(
             problems += [
                 Problem(n, p) for p in mr.module_problems(m, d, dict(slots), load, in_tree_roots)
             ]
+            if _in_public_tree(d):
+                problems += [
+                    Problem(n, p) for p in mr.staging_proof_problems(m, _staging_proof_allowed())
+                ]
         except Unreadable as exc:
             problems.append(Problem(n, str(exc)))
             continue
@@ -1913,6 +1981,7 @@ def _runtime(
             "namespace that is no module's or the core's was not judged"
         )
     skipped = [k for k in INVENTORY_KINDS if k in inventory.get("not_gathered", [])]
+    skipped += unread_labelled(inventory)
     if skipped:
         notes.append(
             "the inventory does not report " + ", ".join(skipped) + ": not compared (not_gathered)"

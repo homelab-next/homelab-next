@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/conform/contract_versions/1.0",
+  "x-draft": "ADR-0041 (proposed): the lock of a capability's contract versions, written by hnx conform versions freeze; not frozen, may change until ADR-0041 is accepted",
+  "title": "Contract versions of a capability (the lock)",
+  "description": "conformance/versions/<capability>.json: one entry per contract version (MAJOR.MINOR) of a conformance suite, holding the surface extracted at that version, its status and a list of patch records. Entries and records are append-only; a status moves only forward, live to deprecated to removed. Written by homelabnext.conform.surface.freeze and read by the harness.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capability", "versions"],
+  "properties": {
+    "capability": {"type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$(?!\\n)", "maxLength": 64},
+    "versions": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$(?!\\n)"},
+      "additionalProperties": {"$ref": "#/$defs/entry"}
+    }
+  },
+  "$defs": {
+    "entry": {
+      "description": "One contract version: its status, the surface frozen at it and the patch records of the suite within it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "surface", "patches"],
+      "properties": {
+        "status": {"enum": ["live", "deprecated", "removed"]},
+        "deprecated_in": {"type": "string", "minLength": 1, "description": "The release that first shipped the next major; set when the status leaves live."},
+        "surface": {"$ref": "#/$defs/surface"},
+        "patches": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/patch"}}
+      }
+    },
+    "patch": {
+      "description": "A revision of the suite within a contract version: the digest of its import closure at that time.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["patch", "suite_digest", "closure", "date", "retroactive"],
+      "properties": {
+        "patch": {"type": "integer", "minimum": 0},
+        "suite_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$(?!\\n)"},
+        "closure": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1},
+          "description": "Dotted names of the modules the digest covers, sorted."
+        },
+        "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?!\\n)"},
+        "retroactive": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1},
+          "description": "Ids of the checks this patch added that bind every version of the major."
+        }
+      }
+    },
+    "surface": {
+      "description": "What the suite and its protocol expose at one contract version, extracted from the code, documentation left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checks", "members", "types", "constants", "features", "schemas"],
+      "properties": {
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "severity", "summary", "requires", "skippable", "since", "until", "severity_since"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "severity": {"enum": ["must", "should"]},
+              "summary": {"type": "string"},
+              "requires": {"type": "array", "items": {"type": "string"}},
+              "skippable": {"type": "boolean"},
+              "since": {"$ref": "#/$defs/version"},
+              "until": {"oneOf": [{"$ref": "#/$defs/version"}, {"type": "null"}]},
+              "severity_since": {
+                "oneOf": [
+                  {"type": "null"},
+                  {"type": "object", "additionalProperties": {"$ref": "#/$defs/version"}}
+                ]
+              }
+            }
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "kind", "signature", "since", "until"],
+            "properties": {
+              "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$(?!\\n)"},
+              "kind": {"enum": ["method", "attribute"]},
+              "signature": {"type": "string"},
+              "since": {"$ref": "#/$defs/version"},
+              "until": {"oneOf": [{"$ref": "#/$defs/version"}, {"type": "null"}]}
+            }
+          }
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "kind", "module"],
+            "properties": {
+              "name": {"type": "string"},
+              "kind": {"enum": ["dataclass", "enum", "typeddict", "exception", "protocol"]},
+              "module": {"type": "string"},
+              "base": {"type": "string"},
+              "frozen": {"type": "boolean"},
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "type", "default"],
+                  "properties": {
+                    "name": {"type": "string"},
+                    "type": {"type": "string"},
+                    "default": {"type": "string"}
+                  }
+                }
+              },
+              "methods": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "signature"],
+                  "properties": {"name": {"type": "string"}, "signature": {"type": "string"}}
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "constants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "value"],
+            "properties": {"name": {"type": "string"}, "value": {"type": "string"}}
+          }
+        },
+        "features": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "schemas": {
+          "type": "object",
+          "description": "Schemas the contract exchanges: the $id name (for example platform/guest) to its major.",
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "version": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$(?!\\n)"}
+  }
+}

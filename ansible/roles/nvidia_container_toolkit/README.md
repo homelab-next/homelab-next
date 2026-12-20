@@ -153,7 +153,7 @@ baselines:
 | Variable | Default |
 |---|---|
 | `nvidia_container_toolkit_expected_gpus` | required (1 to 16, or `any` to check no count) |
-| `nvidia_container_toolkit_version` / `_package_revision` | `1.20.1` / `1` (apt version `1.20.1-1`, exact) |
+| `nvidia_container_toolkit_version` / `_package_revision` | `1.20.2` / `1` (apt version `1.20.2-1`, exact) |
 | `nvidia_container_toolkit_repository` | `https://nvidia.github.io/libnvidia-container` (`""`: the host's own sources) |
 | `nvidia_container_toolkit_channel` | `stable` |
 | `nvidia_container_toolkit_key_fingerprints` | the vendor key above |

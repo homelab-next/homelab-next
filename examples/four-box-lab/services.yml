@@ -90,7 +90,7 @@ services:
     health: {kind: tcp}
     upstreams: [idp]
     owner: platform-team
-    version: "2.11.7"
+    version: "2.11.9"
     tls: public
     description: Terminates TLS for the published consoles and asks the IdP who is calling.
   detections:

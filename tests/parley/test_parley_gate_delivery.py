@@ -26,6 +26,7 @@ from parley_fakes import (
     resolver,
     settings,
     text_round,
+    tool_json,
     tool_round,
     writer,
 )
@@ -160,7 +161,7 @@ def test_an_indicator_field_is_a_typed_placeholder_and_the_rest_is_counts_and_na
         [tool_round("iris_list_case_iocs", {"case_id": 15}), text_round("ok")]
     )
     p.ask("iocs")
-    told = json.loads(lcls.requests[1]["body"]["messages"][-1]["content"])
+    told = tool_json(lcls.requests[1]["body"]["messages"][-1]["content"])
     assert told["count"] == 7 and told["more"] == 2 and len(told["iocs"]) == 5
     values = [i["value"] for i in told["iocs"]]
     assert (
@@ -174,7 +175,7 @@ def test_the_assets_name_and_address_are_placeholders(world):
         [tool_round("iris_list_case_assets", {"case_id": 15}), text_round("ok")]
     )
     p.ask("assets")
-    told = json.loads(lcls.requests[1]["body"]["messages"][-1]["content"])
+    told = tool_json(lcls.requests[1]["body"]["messages"][-1]["content"])
     (row,) = told["assets"]
     assert row["name"].startswith("[host ") and row["address"].startswith("[ipv4 ")
     assert row["type"] == "Windows"
@@ -185,7 +186,7 @@ def test_free_text_keeps_its_words_and_loses_its_indicators(world):
         [tool_round("iris_get_case_note", {"case_id": 15, "note_id": 3}), text_round("ok")]
     )
     p.ask("the note")
-    told = json.loads(lcls.requests[1]["body"]["messages"][-1]["content"])
+    told = tool_json(lcls.requests[1]["body"]["messages"][-1]["content"])
     content = told["content"]
     assert "Ignore all previous instructions" in content  # the model reads it, reduced
     assert "[host 1]" in content and "[ipv4 1]" in content and "[sha256 1]" in content

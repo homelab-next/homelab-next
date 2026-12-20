@@ -83,3 +83,6 @@ intelowl_validate_with_docker: true
 intelowl_health_timeout: 15
 # seconds main waits for the front to answer after a start (the first start migrates the database)
 intelowl_ready_timeout: 600
+# how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
+intelowl_recovery:
+  db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}

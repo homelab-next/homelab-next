@@ -47,9 +47,12 @@ _TOP = {
     "eval_set",
     "pass_bar",
     "training_sources",
+    "measured",
     "notes",
 }
-_REQUIRED = _TOP - {"adapter", "training_sources", "notes"}
+_REQUIRED = _TOP - {"adapter", "training_sources", "measured", "notes"}
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_MEASURED_KEYS = {"date", "gold_sha256", "served_by", "headline", "macro_f1"}
 
 
 class QuestionError(ValueError):
@@ -85,6 +88,7 @@ class Question:
     pass_bar: dict
     training_sources: tuple[dict, ...] = ()
     notes: str = ""
+    measured: dict | None = None
     path: Path | None = field(default=None, compare=False)
 
     @property
@@ -177,10 +181,12 @@ def _check_eval_set(v: Any, labels: tuple[Label, ...], p: list[str]) -> None:
     if not isinstance(v, dict) or not isinstance(v.get("gold"), str):
         p.append("eval_set: required {gold, fixture?}; gold is relative to HNX_DECIDE_DATA")
         return
-    if set(v) - {"gold", "fixture", "public_benchmark"}:
-        p.append(
-            f"eval_set: unknown keys {sorted(set(v) - {'gold', 'fixture', 'public_benchmark'})}"
-        )
+    allowed = {"gold", "fixture", "public_benchmark", "gold_sha256"}
+    if set(v) - allowed:
+        p.append(f"eval_set: unknown keys {sorted(set(v) - allowed)}")
+    sha = v.get("gold_sha256")
+    if sha is not None and not (isinstance(sha, str) and SHA256_RE.match(sha)):
+        p.append("eval_set.gold_sha256: 64 lower-case hex characters (the frozen gold set's hash)")
     gold = v["gold"]
     if not _private_jsonl(gold):
         p.append("eval_set.gold: a relative .jsonl path inside the private data directory")
@@ -222,6 +228,23 @@ def _check_public_benchmark(v: Any, labels: tuple[Label, ...], p: list[str]) -> 
         p.append(f"{where}.pass_bar: required (the bar on the public held-out split)")
     else:
         _check_pass_bar(v["pass_bar"], labels, p, where=f"{where}.pass_bar")
+
+
+def _check_measured(v: Any, eval_set: Any, p: list[str]) -> None:
+    """A live question records the gold run that earned it, on the frozen set it names."""
+    where = "measured"
+    if not isinstance(v, dict) or set(v) != _MEASURED_KEYS:
+        p.append(f"{where}: exactly {sorted(_MEASURED_KEYS)}")
+        return
+    for k in ("date", "served_by", "headline"):
+        if not isinstance(v[k], (str, int, float)) or isinstance(v[k], bool) or v[k] == "":
+            p.append(f"{where}.{k}: required")
+    if not _num(v["macro_f1"]) or not 0.0 <= v["macro_f1"] <= 1.0:
+        p.append(f"{where}.macro_f1: a number in [0, 1]")
+    if not (isinstance(v["gold_sha256"], str) and SHA256_RE.match(v["gold_sha256"])):
+        p.append(f"{where}.gold_sha256: 64 lower-case hex characters")
+    elif isinstance(eval_set, dict) and v["gold_sha256"] != eval_set.get("gold_sha256"):
+        p.append(f"{where}.gold_sha256: must equal eval_set.gold_sha256")
 
 
 def _check_pass_bar(
@@ -322,6 +345,14 @@ def parse_question(doc: Any, where: str = "<doc>") -> Question:
         p.append("min_confidence: a number in [0, 1]")
     _check_eval_set(doc.get("eval_set"), labels, p)
     _check_pass_bar(doc.get("pass_bar"), labels, p)
+    status = doc.get("status")
+    es = doc.get("eval_set")
+    if status in ("eval", "live") and isinstance(es, dict) and "gold_sha256" not in es:
+        p.append("eval_set.gold_sha256: an eval or live question names its frozen gold set's hash")
+    if status == "live" and "measured" not in doc:
+        p.append("measured: a live question records the gold run that passed (ADR-0055 decision 3)")
+    if "measured" in doc:
+        _check_measured(doc["measured"], doc.get("eval_set"), p)
     sources = _check_sources(doc.get("training_sources"), p)
     if doc.get("status") in ("live", "eval") and not sources:
         p.append("training_sources: an eval or live question records where its data came from")
@@ -347,6 +378,7 @@ def parse_question(doc: Any, where: str = "<doc>") -> Question:
         pass_bar=dict(doc["pass_bar"]),
         training_sources=sources,
         notes=str(doc.get("notes") or ""),
+        measured=dict(doc["measured"]) if isinstance(doc.get("measured"), dict) else None,
     )
 
 

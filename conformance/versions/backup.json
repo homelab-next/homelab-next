@@ -1,0 +1,377 @@
+{
+  "capability": "backup",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "copy-offsite-roundtrip",
+            "severity": "must",
+            "summary": "a snapshot copied off-site reads back byte-for-byte",
+            "requires": [
+              "offsite-immutable"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "delete-must-fail",
+            "severity": "must",
+            "summary": "the automation credential cannot delete an off-site copy inside its retention window",
+            "requires": [
+              "offsite-immutable"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "disable-versioning-must-fail",
+            "severity": "must",
+            "summary": "the automation credential cannot turn off versioning on the bucket",
+            "requires": [
+              "offsite-immutable"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "empty-dataset-allowed",
+            "severity": "must",
+            "summary": "an empty source can be snapshotted and restored",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "list-is-newest-first",
+            "severity": "must",
+            "summary": "snapshots list newest first with increasing sequence numbers",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "prune-keeps-newest",
+            "severity": "must",
+            "summary": "prune keeps the newest N and deletes the rest",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "restore-from-offsite",
+            "severity": "must",
+            "summary": "a full restore from the off-site copy returns exactly the content of its snapshot",
+            "requires": [
+              "offsite-immutable"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "restore-unknown-raises",
+            "severity": "must",
+            "summary": "restoring or verifying a missing snapshot raises NoSuchSnapshot",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "shorten-retention-must-fail",
+            "severity": "must",
+            "summary": "the automation credential cannot shorten a copy's retention window",
+            "requires": [
+              "offsite-immutable"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "snapshot-is-immutable",
+            "severity": "must",
+            "summary": "editing the source dataset afterwards does not change the snapshot",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "snapshot-restore-roundtrip",
+            "severity": "must",
+            "summary": "a restore returns exactly the snapshotted files",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "sources-are-independent",
+            "severity": "must",
+            "summary": "pruning or snapshotting one source never touches another",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "verify-detects-corruption",
+            "severity": "must",
+            "summary": "a snapshot whose bytes changed fails verification",
+            "requires": [
+              "fault-injection"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "verify-offsite",
+            "severity": "must",
+            "summary": "a copy whose remote bytes changed fails verify_offsite",
+            "requires": [
+              "fault-injection",
+              "offsite-immutable"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "verify-true-for-intact",
+            "severity": "must",
+            "summary": "an untouched snapshot verifies",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "BackupStore.copy_offsite",
+            "kind": "method",
+            "signature": "def copy_offsite(snapshot_id: str) -> OffsiteCopy",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.delete_offsite_attempt",
+            "kind": "method",
+            "signature": "def delete_offsite_attempt(offsite_id: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.disable_versioning_attempt",
+            "kind": "method",
+            "signature": "def disable_versioning_attempt() -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.list",
+            "kind": "method",
+            "signature": "def list(source: str) -> Sequence[Snapshot]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.prune",
+            "kind": "method",
+            "signature": "def prune(source: str, keep_last: int) -> Sequence[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.restore",
+            "kind": "method",
+            "signature": "def restore(snapshot_id: str) -> dict[str, bytes]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.restore_from_offsite",
+            "kind": "method",
+            "signature": "def restore_from_offsite(offsite_id: str) -> dict[str, bytes]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.shorten_retention_attempt",
+            "kind": "method",
+            "signature": "def shorten_retention_attempt(offsite_id: str, retain_until: float) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.snapshot",
+            "kind": "method",
+            "signature": "def snapshot(source: str, data: Mapping[str, bytes]) -> Snapshot",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.verify",
+            "kind": "method",
+            "signature": "def verify(snapshot_id: str) -> bool",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "BackupStore.verify_offsite",
+            "kind": "method",
+            "signature": "def verify_offsite(offsite_id: str) -> bool",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "BackupError",
+            "kind": "exception",
+            "module": "conformance.protocols.backup",
+            "base": "Exception"
+          },
+          {
+            "name": "NoSuchOffsiteCopy",
+            "kind": "exception",
+            "module": "conformance.protocols.backup",
+            "base": "BackupError"
+          },
+          {
+            "name": "NoSuchSnapshot",
+            "kind": "exception",
+            "module": "conformance.protocols.backup",
+            "base": "BackupError"
+          },
+          {
+            "name": "OffsiteCopy",
+            "kind": "dataclass",
+            "module": "conformance.protocols.backup",
+            "fields": [
+              {
+                "name": "id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "snapshot_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "source",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "files",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "checksum",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "retain_until",
+                "type": "float",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "OffsiteImmutable",
+            "kind": "exception",
+            "module": "conformance.protocols.backup",
+            "base": "BackupError"
+          },
+          {
+            "name": "Snapshot",
+            "kind": "dataclass",
+            "module": "conformance.protocols.backup",
+            "fields": [
+              {
+                "name": "id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "source",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "seq",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "files",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "checksum",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          }
+        ],
+        "constants": [],
+        "features": [
+          "fault-injection",
+          "offsite-immutable"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "8f8670513a71aaa6be4ade82af6157039f197d0443b49ff98dca65dfe63eddf2",
+          "closure": [
+            "conformance.fakes.backup_store",
+            "conformance.protocols",
+            "conformance.protocols.backup",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.backup"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

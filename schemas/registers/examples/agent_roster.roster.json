@@ -1,0 +1,12 @@
+{
+  "agents": [
+    {
+      "key": "triage",
+      "charter": "charters/triage.md",
+      "profile": "profiles/triage.yml",
+      "schedule": "on-alert",
+      "row": "01a15e4e-758c-7313-a3c9-0445ca755d12"
+    },
+    {"key": "old-digest", "status": "dropped", "reason": "replaced by the status hub digest"}
+  ]
+}

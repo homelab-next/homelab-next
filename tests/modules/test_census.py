@@ -26,6 +26,7 @@ SMALL_LAB = EXAMPLES / "sites" / "small-lab.yml"
 BOOT = "00000000-0000-4000-8000-000000000001"
 NOW = 1_800_000_000
 STARTED = 1000
+LABELLED = ("sso_clients", "dns_records", "firewall_rules", "secrets")
 NOPAIRS = {"boot_id": BOOT, "now": NOW, "records": {"broker": None, "status": None}}
 
 
@@ -81,7 +82,7 @@ def test_units_are_the_union_of_what_every_host_reports_enabled(tmp_path):
     assert inventory == {
         "schema_version": "1.0",
         "units": ["egress", "external-collector-pull"],
-        "not_gathered": ["rows", "mcp_servers", "agents", "tables"],
+        "not_gathered": ["rows", "mcp_servers", "agents", "tables", *LABELLED],
         "listening": [
             {"host": "gpu-1", "sockets": []},
             {"host": "infer-core.example", "sockets": []},
@@ -99,6 +100,8 @@ def test_units_are_the_union_of_what_every_host_reports_enabled(tmp_path):
         "no host lists an installed MCP client configuration (module_census_mcp_configs): "
         "MCP servers not gathered",
         "no host's census listed a lake catalog (module_census_catalog_url): tables not gathered",
+        "no host's census read sso_clients, dns_records, firewall_rules, secrets (labelled "
+        "objects): not gathered",
     ]
     # what it writes is a valid inventory
     schema = ld._schema("platform", "module_inventory.schema.json")
@@ -158,7 +161,7 @@ def test_agents_are_gathered_from_the_brokers_that_answered(tmp_path):
     _with_agents(d, "lake", ["core-staff-scorecard"])  # a second broker: the union
     inventory, notes = census.gather(d)
     assert inventory["agents"] == ["core-staff-scorecard", "external-collector-analyst"]
-    assert inventory["not_gathered"] == ["rows", "mcp_servers", "tables"]
+    assert inventory["not_gathered"] == ["rows", "mcp_servers", "tables", *LABELLED]
     assert "asked 2 broker(s): 2 agent(s) served" in notes
     assert ld._errors(ld._schema("platform", "module_inventory.schema.json"), inventory) == []
 
@@ -216,7 +219,7 @@ def test_tables_are_gathered_from_the_catalogs_that_answered(tmp_path):
     _with_tables(d, "lake-2", {"tables": ["ocsf.authentication"], "left_out": 0})  # the union
     inventory, notes = census.gather(d)
     assert inventory["tables"] == ["table:lab_own.x", "table:ocsf.authentication"]
-    assert inventory["not_gathered"] == ["rows", "mcp_servers", "agents"]
+    assert inventory["not_gathered"] == ["rows", "mcp_servers", "agents", *LABELLED]
     assert "listed 2 lake catalog(s): 2 table(s)" in notes
     assert any(n.startswith("2 catalog namespace(s) or table(s) not of the") for n in notes)
     assert ld._errors(ld._schema("platform", "module_inventory.schema.json"), inventory) == []
@@ -687,8 +690,8 @@ def test_a_gathered_inventory_compares_units_and_notes_the_kinds_it_does_not_rep
         "running: units external-collector-extra runs but external-collector declares no such entry"
     ]
     assert (
-        "the inventory does not report rows, mcp_servers, agents, tables: not compared "
-        "(not_gathered)" in report.notes
+        "the inventory does not report rows, mcp_servers, agents, tables, sso_clients, "
+        "dns_records, firewall_rules, secrets: not compared (not_gathered)" in report.notes
     )
 
 

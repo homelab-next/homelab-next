@@ -64,17 +64,48 @@ jobs:
   precheck:
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
+    # The docs-only lane (tools/docs_lane.py): true when a pull request's whole diff is documentation.
+    # Every other job reads it from here (needs.precheck.outputs.docs_only); a push never sets it.
+    outputs:
+      docs_only: ${{ steps.lane.outputs.docs_only }}
     env:
       # Caddy's own reading of every Caddyfile (caddy adapt) for the F-23 semantic check. Version
       # and checksum are pinned together: bump both from the release's checksums file
       # (caddy_<version>_checksums.txt, which publishes SHA-512).
-      CADDY_VERSION: "2.11.7"
-      CADDY_SHA512: "a7a433a1b133efc3c8d10eb0b99d52a24b5ef5c322dc77f5282182b1c0402139ab83f3a99f0c52409df77d20123fb0b523edad8a66d8f5e49136197bf61ef0e7"
+      CADDY_VERSION: "2.11.9"
+      CADDY_SHA512: "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0  # the base commit, for the ratchets
           persist-credentials: false
+      # The docs-only lane: the classifier is the BASE commit's copy (a worktree of the base, as
+      # regression-tests runs its judge), so a pull request cannot edit the allowlist to call itself
+      # documentation; a base without the tool (the change that adds it), a push, or anything the
+      # tool cannot decide is false, and the whole suite runs.  Limit: the ci.yml that runs is the
+      # pull request's own, so a change to it can skip anything; review of .github/ covers that.
+      - name: docs-only lane (does the pull request change documentation only?)
+        id: lane
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PUSH_BEFORE: ${{ github.event.before }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -uo pipefail
+          docs_only=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=$(python3 -m homelabnext.gitbase) || base=
+            if [ -n "$base" ] && git cat-file -e "$base:tools/docs_lane.py" 2>/dev/null \
+                && git worktree add --detach "$RUNNER_TEMP/judge" "$base"; then
+              answer=$(python3 -I "$RUNNER_TEMP/judge/tools/docs_lane.py" --repo "$GITHUB_WORKSPACE" \
+                --event "$GITHUB_EVENT_NAME" --base "$base" --head HEAD --labels "$LABELS") || answer=
+              [ "$answer" = docs_only=true ] && docs_only=true
+            else
+              echo "docs lane: the base has no tools/docs_lane.py (or no base): the whole suite runs"
+            fi
+          fi
+          echo "docs lane: docs_only=$docs_only (base ${base:-none})"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/python-deps
         with:
           python-version: "3.13"
@@ -123,6 +154,7 @@ jobs:
     # top of this file); then, and only while the pool conditions above hold, they run on the pool.  The expression is the pool one
     # with `vars.HNX_CI_SHARDS_POOL == 'on' &&` in front, word for word (tests/overlay/test_private_overlay_example.py)
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 45  # backstop: a twelfth of the suite takes 6-8 min hosted on xdist workers, about 13 on the pool (45 holds for both)
     strategy:
@@ -206,7 +238,7 @@ jobs:
   # the one stable check name for branch protection (the shard jobs' names carry the matrix):
   # fails unless every shard passed and together they ran the whole suite once
   test-ok:
-    needs: test
+    needs: [precheck, test, docs-tests]
     if: always()
     runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}  # beside its shards
     timeout-minutes: 5
@@ -214,18 +246,65 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      # no shard ran in the docs-only lane, so there is no report to download there
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        if: needs.precheck.outputs.docs_only != 'true'
         with:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
-      # standard library only (tests/shard_report.py): the runner's own python3, nothing installed
-      - name: every shard passed, together they ran each test once, every suite kept its budget
+      # standard library only (tests/shard_report.py): the runner's own python3, nothing installed.
+      # In the docs-only lane (a pull request whose whole diff tools/docs_lane.py found to be
+      # documentation) the shards are skipped and docs-tests is the suite: it must have passed, and
+      # precheck too.  Anywhere else the rules are what they were, and docs-tests must not have run.
+      - name: every shard passed, together they ran each test once, every suite kept its budget (docs-only lane, docs-tests passed)
         env:
           TEST: ${{ needs.test.result }}
+          DOCS_TESTS: ${{ needs.docs-tests.result }}
+          PRECHECK: ${{ needs.precheck.result }}
+          DOCS_ONLY: ${{ needs.precheck.outputs.docs_only }}
         run: |
-          echo "test: $TEST"
-          python3 -m tests.shard_report --groups 3.13 "$RUNNER_TEMP/shards"
-          [ "$TEST" = success ]
+          echo "precheck: $PRECHECK, test: $TEST, docs-tests: $DOCS_TESTS, docs_only: $DOCS_ONLY"
+          if [ "$DOCS_ONLY" = true ]; then
+            [ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]
+          else
+            python3 -m tests.shard_report --groups 3.13 "$RUNNER_TEMP/shards"
+            [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]
+          fi
+
+  # The docs-only lane's suite: the tests that read a docs-lane file (tests/docs_readers.txt marks
+  # them `docs`), run only when precheck found the pull request's whole diff to be documentation.
+  # test-ok (the required name) passes on it in place of the twelve shards.
+  docs-tests:
+    needs: precheck
+    if: needs.precheck.outputs.docs_only == 'true'
+    runs-on: ubuntu-latest  # hosted, like the test shards
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: "test,lake,mcp,ansible"
+      # what the shards have (a reader of a docs file may be a Go tool's test, or run the controller)
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: build the controller once, from the orchestrator module's pinned dependencies
+        working-directory: orchestrator
+        env:
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+        run: go mod download && go build -o "$RUNNER_TEMP/controller" ./cmd/controller
+      - name: the tests that read a documentation file
+        env:
+          HNX_REQUIRE_GO: "1"
+          HNX_CONTROLLER_BIN: ${{ runner.temp }}/controller
+          HNX_REQUIRE_MODULES: "duckdb,pyarrow,pyiceberg,sqlalchemy,mcp,ansible,xdist"
+          HNX_REQUIRE_TOOLS: "ansible-playbook"
+        run: python -m pytest -q -m "not live and not experimental and not static and not perf and docs" -n auto --dist loadfile
 
   # LL-615 (2026-11-30): re-run the role suite with every mapping input sorted alphabetically,
   # the form inventory rendering shows the role on a real apply.  A test that passes under the main
@@ -239,6 +318,7 @@ jobs:
   # (branch protection stays on it), but the job's red is the signal.
   test-role-keyorder:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -279,6 +359,7 @@ jobs:
   # and playwright for node (a browser download).
   external-tools:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -364,6 +445,7 @@ jobs:
   # -rs prints the skips, which must be none of nft, dnsmasq, unshare or setpriv.
   real-tools:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -406,6 +488,7 @@ jobs:
   # changes its host, so it never runs on the self-hosted pool.
   handler-units:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -452,6 +535,7 @@ jobs:
   # run, so the check name stays stable for branch protection.
   unit-launcher:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
@@ -552,6 +636,7 @@ jobs:
   # address): the orchestration role's post-deploy probe covers that class on the real host.
   agent-runtime-hermes-unit:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -671,6 +756,7 @@ jobs:
   # line coverage from its own tests (pytest-cov from the test extra).
   coverage:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     # one pytest per group of units, Python subprocesses measured too: slower than the old single run
     timeout-minutes: 20
@@ -692,6 +778,7 @@ jobs:
   # that they do not rot unseen.  Do not make it a required check (tools/tests/test_experimental.py).
   experimental:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     continue-on-error: true
@@ -712,6 +799,7 @@ jobs:
   # and go-ok passes: a no-op.  Go outside every module, or a go.work, fails go-modules.
   go-modules:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
@@ -933,6 +1021,7 @@ jobs:
   # tests do; deps, which downloads, runs before it with the network.
   gateway-conformance:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -977,6 +1066,7 @@ jobs:
   # loopback, as an unprivileged user under no_new_privs. Every executed check must pass.
   orchestration-conformance:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
@@ -1062,6 +1152,7 @@ jobs:
   # checks the module exists for.
   agent-runtime-hermes:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ubuntu-latest  # hosted: it fetches the pinned runtime and its wheels from the internet
     timeout-minutes: 30
     defaults:
@@ -1119,6 +1210,7 @@ jobs:
   # fetches from the internet and starts a container.
   agent-runtime-hermes-install:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -1181,21 +1273,28 @@ jobs:
   # passed, every module's go job passed (or there was none to run), and the gateway and the
   # controller passed their conformance suites (always run: both are modules here, ADR-0026).
   go-ok:
-    needs: [go-modules, go, gateway-conformance, orchestration-conformance]
+    needs: [precheck, go-modules, go, gateway-conformance, orchestration-conformance]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: the Go modules were discovered and every one passed, and so did the gateway's and the controller's conformance runs
+      - name: the Go modules were discovered and every one passed, and so did the gateway's and the controller's conformance runs (docs-only lane, all of them rightly skipped)
         env:
+          PRECHECK: ${{ needs.precheck.result }}
+          DOCS_ONLY: ${{ needs.precheck.outputs.docs_only }}
           MODULES: ${{ needs.go-modules.result }}
           GO: ${{ needs.go.result }}
           GATEWAY: ${{ needs.gateway-conformance.result }}
           ORCHESTRATION: ${{ needs.orchestration-conformance.result }}
         run: |
-          echo "go-modules: $MODULES, go: $GO, gateway-conformance: $GATEWAY, orchestration-conformance: $ORCHESTRATION"
-          [ "$MODULES" = success ] && { [ "$GO" = success ] || [ "$GO" = skipped ]; } \
-            && [ "$GATEWAY" = success ] && [ "$ORCHESTRATION" = success ]
+          echo "docs_only: $DOCS_ONLY, go-modules: $MODULES, go: $GO, gateway-conformance: $GATEWAY, orchestration-conformance: $ORCHESTRATION"
+          if [ "$DOCS_ONLY" = true ]; then
+            [ "$PRECHECK" = success ] && [ "$MODULES" = skipped ] && [ "$GO" = skipped ] \
+              && [ "$GATEWAY" = skipped ] && [ "$ORCHESTRATION" = skipped ]
+          else
+            [ "$MODULES" = success ] && { [ "$GO" = success ] || [ "$GO" = skipped ]; } \
+              && [ "$GATEWAY" = success ] && [ "$ORCHESTRATION" = success ]
+          fi
 
   # The lab-in-a-box: the real stack, brought up by the nightly's smoke, on every change that can
   # affect it.  lab-paths decides (tools/lab_paths.py: the stack's compose file, config, images and
@@ -1396,6 +1495,7 @@ jobs:
   # path allowlist for both artefacts is tests/packaging/test_artifacts.py, run by `test`).
   packaging:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1461,6 +1561,7 @@ jobs:
   # main re-proves the whole merged range and is never cancelled; a 17-fix range took about 4 min.
   regression-tests:
     needs: [precheck, go-modules]
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
@@ -1537,6 +1638,7 @@ jobs:
 
   pip-audit:
     needs: precheck
+    if: needs.precheck.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:

@@ -15,6 +15,16 @@
       "subject": "homelabnext.agent.job.failed"
     },
     {
+      "durable": "st2-decision-requested",
+      "rules": [
+        "homelabnext.on_proposal_validate_vault"
+      ],
+      "sources": [
+        "svc:broker"
+      ],
+      "subject": "homelabnext.decision.requested"
+    },
+    {
       "durable": "st2-decision-returned",
       "rules": [
         "homelabnext.on_approved_run"
