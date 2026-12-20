@@ -3557,6 +3557,24 @@
     },
     {
       "exit": {
+        "0": "the host was read; verdicts is empty when no container loops",
+        "1": "docker could not be read, or the collector is not installed"
+      },
+      "id": "workflow-broker-container-triage",
+      "inputs": "the validated params as JSON on stdin (the alert's instance label, for the record only)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "one JSON document on stdout, schema and a list of verdicts (container and diagnosis each)",
+      "owner": "broker",
+      "path": "workflows/handlers/container-triage.sh",
+      "purpose": "Broker handler for container.triage; reads this host's crash-looping containers with docker ps, inspect and logs and prints the deterministic classifier's verdicts.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the notify service accepted the page",
         "1": "no alert_id or token, the service could not be reached, refused the token (401, 403), or failed (anything else)"
       },

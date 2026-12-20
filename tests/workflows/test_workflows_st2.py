@@ -267,7 +267,7 @@ def test_drift_is_reported_file_by_file(tmp_path):
 
 
 @pytest.mark.static
-def test_rendered_documents_have_the_fields_stackstorm_requires():
+def test_rendered_documents_have_the_fields_the_engine_requires():
     res = go(binding())
     kinds = {}
     for path, text in res.files.items():
@@ -392,7 +392,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 5 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 6 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -1231,6 +1231,7 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
         for name in (
             "agent-job-retry",
             "alert-diagnose",
+            "crash-loop-triage",
             "proposal-validate",
             "proposal-validate-vault",
         )

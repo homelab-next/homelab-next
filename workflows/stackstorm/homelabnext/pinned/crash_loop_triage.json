@@ -1,0 +1,139 @@
+{
+  "coalesce": {
+    "key": "$event.data.instance",
+    "window_s": 600
+  },
+  "digest": "sha256:9657625797124b85dceaae2f778924faf36535c7dba68b4d7554166340012766",
+  "mode": "shadow",
+  "pack": {
+    "actor": "profile:workflow-agents",
+    "broker_manifest": "workflows/broker.manifest.json",
+    "description": "Classify the crash-looping containers of the host a container crash-loop alert names, read-only.",
+    "fixtures": [
+      {
+        "event": {
+          "data": {
+            "active_at": "2026-01-01T00:00:00Z",
+            "alert_ref": "alert:ContainerCrashLooping@host-a.example:9100",
+            "alertname": "ContainerCrashLooping",
+            "instance": "host-a.example:9100",
+            "severity": "critical"
+          },
+          "id": "evt-crash-0001",
+          "source": "svc:metrics",
+          "specversion": "1.0",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.ops.alert.firing"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "container.triage",
+              "params": {
+                "alert_ref": "alert:ContainerCrashLooping@host-a.example:9100",
+                "instance": "host-a.example:9100"
+              },
+              "result": "executed"
+            }
+          ]
+        },
+        "name": "crash-loop-alert-triages-the-host"
+      },
+      {
+        "event": {
+          "data": {
+            "active_at": "2026-01-01T00:00:00Z",
+            "alert_ref": "alert:DiskAlmostFull@host-a.example:9100",
+            "alertname": "DiskAlmostFull",
+            "instance": "host-a.example:9100"
+          },
+          "id": "evt-crash-0002",
+          "source": "svc:metrics",
+          "specversion": "1.0",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.ops.alert.firing"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "other-alert-not-triggered"
+      },
+      {
+        "event": {
+          "data": {
+            "active_at": "2026-01-01T00:00:00Z",
+            "alert_ref": "alert:ContainerCrashLooping@host-a.example:9100",
+            "alertname": "ContainerCrashLooping",
+            "instance": "host-a.example:9100"
+          },
+          "id": "evt-crash-0003",
+          "source": "svc:automation",
+          "specversion": "1.0",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.ops.alert.firing"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "wrong-source-not-triggered"
+      },
+      {
+        "event": {
+          "data": {
+            "active_at": "2026-01-01T00:00:00Z",
+            "alert_ref": "alert:ContainerCrashLooping",
+            "alertname": "ContainerCrashLooping"
+          },
+          "id": "evt-crash-0004",
+          "source": "svc:metrics",
+          "specversion": "1.0",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.ops.alert.firing"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "alert-without-instance-not-triggered"
+      }
+    ],
+    "pack": "crash-loop-triage",
+    "steps": [
+      {
+        "action": "container.triage",
+        "id": "triage",
+        "kind": "action",
+        "params": {
+          "alert_ref": "$event.data.alert_ref",
+          "instance": "$event.data.instance"
+        }
+      }
+    ],
+    "trigger": {
+      "event": "homelabnext.ops.alert.firing",
+      "where": [
+        {
+          "equals": "svc:metrics",
+          "ref": "$event.source"
+        },
+        {
+          "in": [
+            "ContainerCrashLooping",
+            "ContainerRestartingRepeatedly"
+          ],
+          "ref": "$event.data.alertname"
+        },
+        {
+          "exists": true,
+          "ref": "$event.data.instance"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "risky": {
+    "triage": false
+  }
+}
