@@ -28,6 +28,7 @@
 #     - timer:lake_writer/lake-writer-health
 #     - timer:lynis/scan
 #     - timer:media_automation/cleanup-downloads
+#     - timer:media_automation/qbittorrent-ban-reset
 #     - timer:media_automation/rename-cleanup
 #     - timer:media_automation/stalled-repair
 #     - timer:misp/hnx-misp-audit-export

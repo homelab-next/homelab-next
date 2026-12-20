@@ -94,6 +94,8 @@ media_automation_qbittorrent_user: admin
 media_automation_helpers_enabled: true
 # Enable the completed-downloads cleanup timer.
 media_automation_helper_cleanup_enabled: true
+# Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
+media_automation_helper_ban_reset_enabled: true
 # Enable the stalled-torrent repair timer.
 media_automation_helper_stalled_enabled: true
 # Enable the release-name cleanup timer (renames files in the library; the apps are rescanned after).
