@@ -10,7 +10,7 @@
 # (the rendered idp/realm.json on the controller), keycloak_tls_server_name (the name the server
 # certificate is issued for, the edge's server_name) and keycloak_edge_addresses (the edge
 # guests' addresses: the only proxies whose forwarded headers the IdP reads).
-keycloak_image: "quay.io/keycloak/keycloak:26.8.1@sha256:a78d6b79572168cb25886b80a8b5b8d4ed4390743e3eecb810538683e209dd6b"
+keycloak_image: "quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406"
 keycloak_postgres_image: "docker.io/library/postgres:17.10@sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # hypervisor's per-VM firewall admits the edge guest alone on this port

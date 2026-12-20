@@ -68,8 +68,8 @@ jobs:
       # Caddy's own reading of every Caddyfile (caddy adapt) for the F-23 semantic check. Version
       # and checksum are pinned together: bump both from the release's checksums file
       # (caddy_<version>_checksums.txt, which publishes SHA-512).
-      CADDY_VERSION: "2.11.7"
-      CADDY_SHA512: "a7a433a1b133efc3c8d10eb0b99d52a24b5ef5c322dc77f5282182b1c0402139ab83f3a99f0c52409df77d20123fb0b523edad8a66d8f5e49136197bf61ef0e7"
+      CADDY_VERSION: "2.11.9"
+      CADDY_SHA512: "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
