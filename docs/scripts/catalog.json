@@ -975,6 +975,25 @@
     },
     {
       "exit": {
+        "0": "the answer was printed (false is the answer to anything it cannot decide)",
+        "2": "usage error"
+      },
+      "id": "docs-lane",
+      "inputs": "the git diff between a base commit and HEAD (--base, --head); the event name; the labels on the pull request",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line, docs_only=true or docs_only=false",
+      "owner": "maintainers",
+      "path": "tools/docs_lane.py",
+      "purpose": "Decide whether a pull request's diff is documentation only (the docs fast lane): print docs_only=true or docs_only=false.",
+      "status": "active",
+      "trigger": [
+        "ci:ci/precheck",
+        "ci:codeql/lane"
+      ]
+    },
+    {
+      "exit": {
         "0": "done (for restore, the target equals the manifest by counts and by every file's checksum)",
         "1": "a count or a checksum differs, or the dump is not intact",
         "2": "usage error, a refused target or a command on an endpoint failed"
