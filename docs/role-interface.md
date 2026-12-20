@@ -283,8 +283,11 @@ first on a `compose_app` module's host.
   be listed, so they stay refused.
 
 Developer follow-ups (review 2): the health hook now asserts every `compose_app_spec` service has a
-running, healthy container. Still unverified: the backup manifest may omit `./` bind sources
-(review item ansible-a-l--practice--5), and a restore may not keep file ownership (--8).
+running, healthy container. Closed (ADR-0042 decision 2, ADR-0040 step 3): the backup manifest resolves
+`./` bind sources against the compose directory and names every named volume (`named_volumes`), and the
+dump manifest records, for each dump, the owner, group and mode a restore sets, the image digest and
+engine version that wrote it, and a row-count fingerprint for the two SQL engines and SQLite. A manifest
+written before this has none of these fields and is still read.
 
 ## 7. Linter rules
 

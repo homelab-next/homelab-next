@@ -33,6 +33,7 @@ SUITE = Suite(
     "idp",
     "issue/verify short-lived bearer tokens; forged, expired, revoked and garbage tokens fail",
     "conformance.protocols.idp:IdentityProvider",
+    version="1.0.0",
 )
 
 # The structural forgeries below run on every token shape and never skip: a token with dots is

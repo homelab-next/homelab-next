@@ -49,6 +49,7 @@ SUITE = Suite(
     "and an off-site immutable copy whose credential cannot delete, shorten or unversion",
     "conformance.protocols.backup:BackupStore",
     tier="extended",
+    version="1.0.0",
 )
 
 #: the feature a subject declares to have its off-site lane probed (``offsite-immutable``, a

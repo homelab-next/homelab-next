@@ -640,11 +640,12 @@ blocks it, and the work linked to each strategy record. It reads the project fil
 
 ### Orchestration page
 
-`hnx status serve --orchestration DB` adds the Orchestration page, menu entry `panel:
+`hnx status serve --orchestration-source FILE` (a status source; `--orchestration DB` is a
+deprecated alias) adds the Orchestration page, menu entry `panel:
 orchestration` (views schema 1.9): agent jobs of the orchestration controller per profile, backend
 and lane (outcomes, p50/p95 wall time and queue wait, tokens, cache-read share, cost, retries,
 fallbacks, input vs output size), the trend by day, and one job's gateway turns. It reads the
-telemetry store `hnx orchestration` fills, names and numbers only; see
+status source `hnx orchestration status-source` writes from the telemetry store, names and numbers only; see
 [orchestration telemetry](orchestration-telemetry.md) ([[orchestration-telemetry]]).
 
 ### The HUD: the signed-in home page

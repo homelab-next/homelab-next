@@ -1,6 +1,6 @@
 ---
 summary: 'Module manifest reference: what a module contributes and who approves it, the trust tiers selection grants, names bound to the module, agents.'
-summary_of: outline:sha256:d17934edc2dfe962
+summary_of: outline:sha256:26bdb3ac1856a17c
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: contributions, trust tiers, names and agents
@@ -33,6 +33,29 @@ The core builds each registry from every selected module's entries; **the core k
 Derived rather than contributed: **backup membership** (from `data` and stateful slots), **network
 flows and firewall edges** (from `requires`, service `upstreams` and `egress`), **install order**
 (from `requires`). Alert rules and dashboards are a follow-up contribution key.
+
+### Labels: which module an object belongs to
+
+Each kind of object a module causes outside its own directory has one **label carrier**, kept in
+`homelabnext.modules.labels` (`CARRIERS`), so the module's objects can be found and, one day,
+collected ([ADR-0040](../adr/0040-modules-are-replaceable-by-construction.md) decision 3):
+
+| Kind | Carrier | Stamped by |
+|---|---|---|
+| `sso_clients` | the client attribute `hnx.module` | the realm generator (`--module-row ROW=MODULE` names the module of a row) |
+| `firewall_rules` | the module's own chain and an `hnx:<id>` comment on the rule that enters it | the egress generator |
+| `dns_records` | the managed-record ownership marker the dns provider keeps | the dns provider module |
+| `secrets` | the `secret:<id>/` namespace and a metadata key | the secret store's provider module |
+| `lake_tables`, `timers` | the table namespace; the bound unit name | the loader's name binding; the fleet-unit generator |
+
+Objects no module owns carry a reserved label: `hnx:core` (the core's generators) or `hnx:site`
+(the site's own registry rows). **Labels are the generators'**: the loader refuses a manifest, a
+service-rows file or a unit spec that carries a label key (`hnx.module`, `hnx_module`,
+`hnx-module`) or an `hnx:<id>` label itself. A contribution key that makes objects elsewhere must
+name its kinds in `KEY_KINDS`, and every kind needs a carrier; a new key with neither fails
+`tests/modules/test_labels.py`. Not built yet: the carriers for `dashboards` and `alert_rules`
+(they wait for the first provider of that kind to be a module), and reading the labels back (the
+census, plan step 10).
 
 ### Trust tiers: what selecting a module grants
 

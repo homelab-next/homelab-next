@@ -10,7 +10,7 @@ render everything else from those files: infrastructure-as-code, hypervisor comm
 seeds, an Ansible inventory, registry hosts and backup jobs. Nothing here needs hardware: the
 whole chain is tested with golden files from a synthetic fleet.
 
-* Contract: `schemas/platform/guest.schema.json` (version 1.10, additive over 1.0 to 1.9; frozen copies in `schemas/_frozen/`).
+* Contract: `schemas/platform/guest.schema.json` (version 1.11, additive over 1.0 to 1.10; frozen copies in `schemas/_frozen/`).
 * Baseline set: `schemas/platform/baseline_set.schema.json` (version 1.2; `_baselines.yml` beside the guest files; [Baselines and defense layers](#baselines-and-defense-layers), ADR-0016).
 * Code: `homelabnext/compute/`. CLI: `hnx guests`.
 * Example fleet and goldens: `tests/compute/fleet/`, `tests/compute/golden/`.
@@ -82,7 +82,7 @@ trailing newline), then the schema, then `homelabnext.compute.validate`:
 | `provisioning: manual` requires `requires_root_steps` | the hand work is written down |
 | `capability` is a capability the platform names, or, with a registry, one a row on the guest's own host serves (a site's own capability names never enter the public class table; `render`, `plan` and `baselines` read the same registry as `validate`, so they accept the same guests; the same holds for its `cap_<capability>` group): one the capability-class table `homelabnext/agent/tool_classes.yml` classes (it classes every capability the registry, the conformance contracts, `capabilities.yml` and the module slots name), or a core or extended conformance suite; so an edge, DNS, backup or hypervisor guest says `cap:edge`, `cap:dns`, `cap:backup` or `cap:hypervisor`, not the nearest of the eighteen core capabilities in `docs/interfaces.md` | the registry's host `role`, the inventory's `hnx_capability` and the runtime labels are read from it, so a borrowed name is wrong data downstream; one vocabulary (the one the agent and MCP rules use), not a third list |
 | `capability_groups` are known inventory groups (`docs/role-interface.md` section 5, or `cap_<capability>`) | playbooks target groups |
-| `backup.policy` is defined (or `none`) | |
+| every guest that is not `status: retired` has a `backup` block: `backup.policy` is defined, or `none` with a `backup.reason` (guest 1.11); a hypervisor's `none` is refused while a registry row with a `backup_job` sits on it | a guest nobody wrote a policy for cannot be restored when it is needed (ADR-0042 decision 1, checklist F-25); `backup-jobs` lists the opt-outs and their reasons beside the jobs |
 | a NIC with `firewall: disabled` on a node that enforces a firewall needs `network.firewall_exemption.reason` | see below |
 | a node's `host_firewall` (in `_nodes.yml`) declares an `ssh` or a `web` management source, names no `any` or `/0` for 22, 8006, the consoles or SPICE without `allow_any_management: true`, no key it does not take, no source or rule twice, and only zones that exist | see [Node host firewall](#node-host-firewall) |
 | `firewall_rules`: unique names, ports for tcp/udp (none for icmp), valid port ranges, existing `zone:` sources and destinations, valid CIDRs; on vm/lxc only with the flag on, on a host only when its baselines resolve `host-firewall` or `egress-filter` (a host's rules reach its own `nftables_host` ruleset, never a hypervisor file) | rules that cannot be rendered are errors, not skips |

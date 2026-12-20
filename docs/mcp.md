@@ -277,9 +277,9 @@ agents from each other, not an account from itself.
   `<findings_prefix><YYYY-MM-DD-HHMM>-<agent>.md` (UTC) with frontmatter `type`, `agent`, `date`,
   `time`, `status`, `severity`, `escalate`, `title`. Title at most 200 characters, body at most 64000
   bytes.
-* `write_verdict(proposal, verdict, body, severity?)`: only for a lane with `verdicts: true` (which
+* `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?)`: only for a lane with `verdicts: true` (which
   then has no `write_finding`); files `<findings_prefix><proposal>` with a `verdict:` line, and
-  replaces the lane's own earlier verdict on that proposal; see [mcp-vault](mcp-vault.md).
+  replaces the lane's own earlier verdict on that proposal, stamps `proposal_sha256` and `written_at`, and refuses a DUPLICATE without an existing `duplicate_of`; see [mcp-vault](mcp-vault.md).
 * `list_proposals_waiting()`: only for a lane with `proposals: true`; the notes of `proposed/`, newest
   first, with the label of each one's verdict; see [mcp-vault](mcp-vault.md). `listen_loopback: true`
   also binds the loopback address on the same port.

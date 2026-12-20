@@ -179,6 +179,14 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
             "validator refusing each, and lists them for the IdP module's health hook",
         )
         p.add_argument(
+            "--module-row",
+            action="append",
+            default=None,
+            metavar="ROW=MODULE",
+            help="a registry row a module contributes (repeatable): the idp_realm generator "
+            "labels that row's client with the module's id (hnx.module); other rows are hnx:site",
+        )
+        p.add_argument(
             "--mfa-exempt-group",
             default=None,
             metavar="GROUP",
@@ -240,6 +248,12 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
     if args.probe_exclude and not args.probe_targets:
         print("hnx: --probe-exclude needs --probe-targets", file=err)
         return 2
+    module_rows: dict[str, str] | None = None
+    if args.module_row:
+        module_rows = dict(m.split("=", 1) for m in args.module_row if "=" in m)
+        if len(module_rows) != len(args.module_row):
+            print("hnx: --module-row is ROW=MODULE, each row once", file=err)
+            return 2
     probe_targets = {"exclude": args.probe_exclude or []} if args.probe_targets else None
     node_targets = (
         None
@@ -255,6 +269,7 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
                     "edge_hosts": args.edge_host,
                     "reserved_usernames": args.reserved_username,
                     "mfa_exempt_group": args.mfa_exempt_group,
+                    "module_rows": module_rows,
                     "node_targets": node_targets,
                     "probe_targets": probe_targets,
                 },

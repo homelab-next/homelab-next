@@ -553,6 +553,26 @@ def _img(tmp_path):
     return img, img / "var/backups/compose/db-app/export/db"
 
 
+def test_an_old_manifest_without_dump_records_still_reads(tmp_path):
+    mod = load()
+    _img(tmp_path)
+    assert _check(mod, tmp_path)["files"] == 1  # make_export writes the manifest as it was before
+
+
+def test_a_manifest_with_dump_records_reads_and_a_malformed_one_is_refused(tmp_path):
+    mod = load()
+    _, base = _img(tmp_path)
+    meta = json.loads((base / "manifest.json").read_text())
+    record = {"image_digest": "sha256:" + "0" * 64, "engine_version": "16.4", "mode": "0600"}
+    meta["jobs"]["db"]["dumps"] = {"app.dump": record}
+    (base / "manifest.json").write_text(json.dumps(meta))
+    assert _check(mod, tmp_path)["fingerprint_match"] is True
+    meta["jobs"]["db"]["dumps"] = ["app.dump"]
+    (base / "manifest.json").write_text(json.dumps(meta))
+    with pytest.raises(mod.Drill, match="malformed"):
+        _check(mod, tmp_path)
+
+
 def test_a_fifo_as_manifest_is_refused_not_blocked_on(tmp_path):
     mod = load()
     _, base = _img(tmp_path)

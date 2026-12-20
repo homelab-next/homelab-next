@@ -1,10 +1,12 @@
 ---
 summary: Each fast-tier decision is a registered question with a frozen operator-checked gold set; teachers label, gold grades, failures fall through to a larger model.
-summary_of: outline:sha256:81c6e82f123b9cb1
+summary_of: outline:sha256:96e129d617366236
 ---
 # ADR-0055: Clef decision questions and distillation
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-19; the registry, the grading harness,
+  teacher labelling and the public-benchmark tier are built; training, the audit, the runtime
+  fall-through and the small-lora serving path are not built yet: see "Status of the build")
 - **Date:** 2026-12-06
 - **Related:** ADR-0007 (model role aliases), ADR-0038 (the LLM gateway), ADR-0047 (agent runs are
   evaluated), [gateway](../gateway.md) (`POST /v1/systemone`), [llama.cpp decision mode](../../modules/llamacpp/README.md#decision-mode-llamacpp_mode-decision),
@@ -161,6 +163,24 @@ cards.
   DGA family, the live Clef and the large role zero-shot as baselines, and a LoRA on Qwen3-1.7B
   trained on the workstation GPU. Results: [dga-domain results](../decide/dga-domain-results.md).
   Its lab gold set (resolver names, operator-checked) is still owed before `eval`.
+
+### Status of the build (2026-12-19)
+
+| # | Decision | State | Note |
+|---|---|---|---|
+| 1 | Fast tier owns closed questions only | Built, with gaps | Two answer types and fixed labels with definitions are enforced. "No irreversible act without a fallback" is a review judgment; nothing checks it |
+| 2 | One registry file per question | Built, with gaps | Parsing, loading, `hnx decide questions check` and seven files are in place. "A wording change is a new version and a new gold run" is not enforced; only `vault-overlap` has a wording test |
+| 3 | Status lifecycle | Built, with gaps | The statuses exist and `eval` and `live` must record sources. Nothing yet requires a frozen gold set for `eval` or a passing report for `live` |
+| 4 | Teacher labels, training, gate, audit | Built, with gaps | Teacher labelling and the gate on gold are built. QLoRA training is not built (no training code in the repository). The audit of live answers is not built for questions |
+| 5 | Teacher labels never grade; gold frozen by hash and kept apart from training data | Built, with gaps | Teacher labels never grade (built). Freezing gold by hash, the hash in every report and the disjoint check are not built; the gold-set integrity work is PR B (branch `feat/adr0055-gold-integrity`), in review, not merged |
+| 6 | Headline metric and pass bar | Built | Scoring and the bar keys are in place |
+| 7 | A failing answer falls through to the large role | Not built | The harness only counts fall-throughs. No runtime asks a question, applies the confidence floor, then asks the fallback role; no counter, no alert. The live caller of the duplicate check is outside this repository |
+| 8 | Latency budget per question, through the gateway | Built | The bar has a p95 latency key and `eval` takes the gateway URL |
+| 9 | Data sources and licences | Built | Source checks run when a question file loads |
+| 10 | `small-lora` serving path | Not built (schema only) | No `lora-classifier` role, no adapter setting in the llama.cpp module, no contention baseline. One proof exists: the DGA adapter ran on llama-server with `--lora` on CPU |
+| 11 | Public-benchmark tier | Built | Held-out family checks and results pages under `docs/decide/` |
+
+No question is live on a gold set yet; `vault-overlap` is still `live-unvalidated`.
 
 ## Alternatives
 

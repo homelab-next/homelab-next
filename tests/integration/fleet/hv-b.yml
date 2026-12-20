@@ -8,3 +8,4 @@ capability: cap:events
 tags: [prod, hypervisor]
 owners: {primary: platform-team}
 baseline: {names: [base]}
+backup: {policy: none, reason: "Test guest with no data of its own; rebuilt from its configuration."}

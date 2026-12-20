@@ -172,7 +172,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.parley.cli").main(a),
     ),
     "orchestration": (
-        "orchestration telemetry: consume|ingest|turns|report|export|import|verdict (page on an agent's verdict) "
+        "orchestration telemetry: consume|ingest|turns|report|export|import|verdict (page on an agent's verdict)|status-source (the status hub's feed) "
         "(docs/orchestration-telemetry.md); mcp (the read-only orchestrator-status MCP server, "
         "docs/mcp-orchestration.md)",
         lambda a: importlib.import_module("homelabnext.orchestration.cli").main(a),
@@ -220,7 +220,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.swap.cli").main(a),
     ),
     "conform": (
-        "capability conformance suites: list|run|mutants|report",
+        "capability conformance suites: list|run|mutants|report|versions (the lock of each suite's contract versions, ADR-0041)",
         lambda a: importlib.import_module("homelabnext.conform.cli").main(a),
     ),
     "decommission": (
@@ -228,7 +228,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.decommission.cli").main(a),
     ),
     "cutover": (
-        "the cutover ledger (ADR-0043): check|render|gate LEDGER_DIR",
+        "the cutover ledger (ADR-0043): check|render|gate LEDGER_DIR, revocations check, roster check",
         lambda a: importlib.import_module("homelabnext.cutover.cli").main(a),
     ),
     "docs": (
@@ -263,7 +263,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.scripts.cli").main(a),
     ),
     "events": (
-        "event seam: deploy-changed (what-changed event, F-15)|flush|requeue|enrich-coverage (T-04)|intake (controller job events to the bus)",
+        "event seam: deploy-changed (what-changed event, F-15)|flush|requeue|enrich-coverage (T-04)|intake (controller job events to the bus)|health (bus health measurements)",
         lambda a: importlib.import_module("homelabnext.events.cli").main(a),
     ),
     "status": (
@@ -425,6 +425,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard)",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
+    ),
+    "governance": (
+        "GitHub's settings against git (read-only): check --rulesets (live rulesets against "
+        ".github/rulesets/; exit 1 on a difference or a bypass actor, 2 if unmeasurable)",
+        lambda a: importlib.import_module("homelabnext.governance.cli").main(a),
     ),
 }
 

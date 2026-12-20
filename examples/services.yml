@@ -59,7 +59,7 @@ services:
     health: {kind: tcp}
     upstreams: [auth-proxy, dashboards, idp, metrics, status-hub, uptime]
     owner: platform-team
-    version: "2.11.7"
+    version: "2.11.9"
     tls: public
     tags: [core, edge]
 

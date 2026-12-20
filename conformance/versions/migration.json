@@ -1,0 +1,242 @@
+{
+  "capability": "migration",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "export-is-verifiable",
+            "severity": "must",
+            "summary": "an export's tree matches its own manifest exactly",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refusal-changes-nothing",
+            "severity": "must",
+            "summary": "a refusal found on the last file leaves the data exactly as it was (no partial import)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-digest-mismatch",
+            "severity": "must",
+            "summary": "a file whose sha256 differs from the manifest is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-hard-link",
+            "severity": "must",
+            "summary": "a file with a second hard link is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-missing-file",
+            "severity": "must",
+            "summary": "a listed file absent from the tree is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-over-caller-limits",
+            "severity": "must",
+            "summary": "a tree over the caller's tighter limits (files, bytes per file, bytes in all) is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-special-file",
+            "severity": "must",
+            "summary": "a socket (or any non-regular file) in the tree is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-symlink",
+            "severity": "must",
+            "summary": "a file that is a symbolic link is refused, never followed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-symlinked-directory",
+            "severity": "must",
+            "summary": "a directory that is a symbolic link is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-symlinked-root",
+            "severity": "must",
+            "summary": "a root that is a symbolic link is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-traversal",
+            "severity": "must",
+            "summary": "a manifest path with '..' is refused, even when the file exists",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-unlisted-file",
+            "severity": "must",
+            "summary": "a file the manifest does not list is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "round-trip",
+            "severity": "must",
+            "summary": "importing an export and exporting again gives the same files",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "Migratable.export",
+            "kind": "method",
+            "signature": "def export(dest: Path, fmt: str) -> dict[str, Any]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Migratable.export_formats",
+            "kind": "attribute",
+            "signature": "tuple[str, ...]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Migratable.import_",
+            "kind": "method",
+            "signature": "def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Migratable.slot",
+            "kind": "attribute",
+            "signature": "str",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "ImportRefused",
+            "kind": "exception",
+            "module": "homelabnext.modules.importcheck",
+            "base": "Exception"
+          },
+          {
+            "name": "Limits",
+            "kind": "dataclass",
+            "module": "homelabnext.modules.importcheck",
+            "fields": [
+              {
+                "name": "max_files",
+                "type": "int",
+                "default": "`100000`"
+              },
+              {
+                "name": "max_bytes",
+                "type": "int",
+                "default": "`68719476736`"
+              },
+              {
+                "name": "max_file_bytes",
+                "type": "int",
+                "default": "`8589934592`"
+              },
+              {
+                "name": "max_depth",
+                "type": "int",
+                "default": "`32`"
+              },
+              {
+                "name": "max_path_len",
+                "type": "int",
+                "default": "`1024`"
+              }
+            ],
+            "methods": [
+              {
+                "name": "tighten",
+                "signature": "def tighten(other: Limits | None) -> Limits"
+              }
+            ],
+            "frozen": true
+          }
+        ],
+        "constants": [],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "06383e56fefe5dc3dc5e7703d02c8b0f791ef58eb1cf6ac4689610f211fae70a",
+          "closure": [
+            "conformance.fakes.migration_store",
+            "conformance.protocols",
+            "conformance.protocols.migration",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.migration",
+            "homelabnext",
+            "homelabnext._version",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

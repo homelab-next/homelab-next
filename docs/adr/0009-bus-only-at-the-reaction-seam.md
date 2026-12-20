@@ -9,7 +9,8 @@ summary_of: outline:sha256:16a943a11ecd382a
 - **Related:** ADR-0001, ADR-0003, ADR-0005, ADR-0017, ADR-0033
 - **Amended:** 2026-11-01: the three event classes and the two sanctioned publish paths (the
   broker's outbox relay was built against the `EventBus` protocol, not a forwarder); 2026-12-06:
-  the forwarder itself (`hnx events intake`), the bus side of the first path
+  the forwarder itself (`hnx events intake`), the bus side of the first path; 2026-12-19: the
+  decision 5 measurements and their three lab criteria
 
 ## Context
 
@@ -70,6 +71,12 @@ time the reaction layer (alert in, workflow out) benefits from decoupling.
   envelope 1.2 (ADR-0033), but no producer sets them and nothing filters on them, so the bus is an
   egress point that is "not yet" checked (`docs/modules.md`); a single publish path that runs the
   egress check is open work, not decided here.
+- Decision 5 is measured: `hnx events health` (`homelabnext/events/health.py`) writes dead-letter
+  depth and consumer lag per consumer (`Consumer.pending()` on the JetStream adapter and the fake),
+  the forwarder's liveness (its `/healthz`) and its own timestamp as textfile metrics. Lab criteria
+  N-46 (dead letters), N-47 (lag; bound `EVENTS_LAG_MAX`) and N-48 (forwarder) are in
+  `modules/lab-checks/README.md`; an unmeasured series or a stale timestamp fails. A site must run
+  the command on a timer on the bus guest; no role ships that timer yet.
 
 ## Alternatives
 

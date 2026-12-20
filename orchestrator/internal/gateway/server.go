@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/credmask"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/gatewaytag"
 )
 
@@ -82,6 +83,7 @@ type Server struct {
 	cloudClient *http.Client
 	log         *slog.Logger
 	limits      *Limiter
+	masker      *credmask.Masker
 
 	reserveTokens int
 	writeTimeout  time.Duration
@@ -137,6 +139,11 @@ func New(o Options) *Server {
 		s.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	s.limits = NewLimiter(o.Config, s.now)
+	m, err := credmask.Default()
+	if err != nil { // the embedded list is held valid by credmask's tests
+		panic(err)
+	}
+	s.masker = m
 	s.counters = newCounters(o.Config)
 	return s
 }
