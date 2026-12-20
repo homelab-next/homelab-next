@@ -179,6 +179,19 @@ way: never as clean.
 leftover), and on one with no label at all; a selected module's, a reserved owner's and a
 `builtin` object do not fail.
 
+**The provider read adapters.** Two providers list their kind by name and label only, each in its own
+module's directory, run on the provider's host by a role hook and written into the host's answer as
+`labelled`. The IdP's (`modules/keycloak/census/keycloak_read.py`) lists
+`sso_clients`: each client's id and its `hnx.module` attribute; the IdP's own default clients are
+`builtin`. The DNS provider's (`modules/technitium/census/technitium_read.py`) lists
+`dns_records`: each record set as `<name>/<TYPE>` and the `hnx-module=<label>` marker in its comment;
+a zone's own SOA and NS records are `builtin`, and a set whose records disagree about their owner is
+unowned. Each runs as a read-only scoped identity (the IdP's `view-clients` role; a user who may only
+view zones), whose token is in the environment, never an argument. Each asks for one thing and
+refuses the rest in code: the client listing, or the zone and record listing. A client secret, a
+record's data, a write and a setting are out of reach, and only names and labels are returned.
+Wiring the hooks into the roles and the `firewall_rules` and `secrets` adapters follow.
+
 **Why the other kinds are not gathered.** The census lists only what a host, or a query the runner
 can make without new credentials, reports truthfully and in full; a kind it cannot measure stays in
 `not_gathered`, so the loader says it was not compared instead of judging the declarations against

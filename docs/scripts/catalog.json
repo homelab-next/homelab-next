@@ -975,6 +975,25 @@
     },
     {
       "exit": {
+        "0": "the records were listed",
+        "1": "refused input or an error from the server (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "dns-zone-read",
+      "inputs": "the API address as the one argument; the reader's session token in the environment variable HNX_DNS_READ_TOKEN",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"dns_records\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "modules/technitium/census/technitium_read.py",
+      "purpose": "List the dns provider's records by name and owner marker for the module census, through a read-only scoped identity (never a write, never a setting).",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the answer was printed (false is the answer to anything it cannot decide)",
         "2": "usage error"
       },
@@ -1576,6 +1595,25 @@
       "status": "active",
       "trigger": [
         "role:keycloak"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the clients were listed",
+        "1": "refused input or an error from the IdP (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "keycloak-read",
+      "inputs": "settings as one JSON document on stdin (address, server_name, cafile, realm); the reader's bearer token in the environment variable HNX_IDP_READ_TOKEN",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"sso_clients\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "modules/keycloak/census/keycloak_read.py",
+      "purpose": "List the realm's SSO clients by name and owner label for the module census, through a read-only scoped identity (never a secret, never a write).",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {

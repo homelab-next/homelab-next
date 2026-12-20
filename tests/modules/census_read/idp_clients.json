@@ -1,0 +1,10 @@
+[
+  {"clientId": "account", "enabled": true, "attributes": {}},
+  {"clientId": "admin-cli", "enabled": true, "attributes": {}},
+  {"clientId": "app-one", "enabled": true,
+   "attributes": {"hnx.module": "external-collector", "pkce.code.challenge.method": "S256"}},
+  {"clientId": "site-portal", "enabled": true, "attributes": {"hnx.module": "hnx:site"}},
+  {"clientId": "left-behind", "enabled": true, "attributes": {"hnx.module": "other-object-store"}},
+  {"clientId": "hand-made", "enabled": true, "attributes": {}},
+  {"clientId": "forged", "enabled": true, "attributes": {"hnx.module": "Not A Label!"}}
+]
