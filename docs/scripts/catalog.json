@@ -989,7 +989,9 @@
       "status": "active",
       "trigger": [
         "ci:ci/precheck",
-        "ci:codeql/lane"
+        "ci:codeql/lane",
+        "ci:pr-guard/guard",
+        "script:pr-guard"
       ]
     },
     {
