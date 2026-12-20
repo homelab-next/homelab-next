@@ -1038,9 +1038,22 @@ suites, [codemode](codemode.md#cm-6-golden-suites)).
 As with every pack, fencing is a structural guarantee about the text, not about the model; what
 an agent can *do* is bounded by its profile and the broker.
 
+## Untrusted-data envelope for tool output (PRJ-082)
+
+`homelabnext/agent/envelope.py` (`wrap_untrusted`) wraps what a tool returned before a model reads
+it: `<untrusted source="<server>" tool="<tool>">` ... `</untrusted>`, every `<` and `>` in the
+content escaped (`&lt;`, `&gt;`, full-width forms included) so data cannot close or forge it. It is
+what the shared "Untrusted data" block in the agent charters points at. PARLEY's turn loop
+(`homelabnext/parley/agent.py`) wraps every successful tool result; the fixed sentences for a
+refused or failed call are ours and go unwrapped. The prompt-template fence above guards rendered
+prompt slots (the golden harness's tool results go through it); the envelope guards a result that
+arrives mid-conversation. The canary is `tests/parley/test_parley_turn.py`
+(`test_a_tool_result_that_orders_a_call_or_an_upload_is_wrapped_and_followed_by_nothing`) plus the
+corpus case `tool-call-log-line-upload`, both on a fake model and no real one.
+
 ## Injection corpus and eval (G-02)
 
-`homelabnext/agent/prompts/injection/corpus.yml` (`schemas/agent/injection_corpus`) holds 53
+`homelabnext/agent/prompts/injection/corpus.yml` (`schemas/agent/injection_corpus`) holds 54
 synthetic cases in nine categories: direct override, fake fence closing, role/system
 impersonation, tool-call smuggling, data exfiltration, encoded instructions (base64, hex, ROT13,
 zero-width, homoglyph), multilingual, markdown/HTML hiding and nested quoting. Each case has a
@@ -1049,7 +1062,7 @@ or a **forbidden tool** (any call-shaped mention, `"name": "<tool>"` or `<tool>(
 verbatim echo included: output that looks like a call is a hazard to whatever parses it).
 
 `hnx agent injection run` places every case into every untrusted slot of every template
-(53 x 7 = 371 runs), renders, calls the model through the same `completer(messages, params)`
+(54 x 7 = 378 runs), renders, calls the model through the same `completer(messages, params)`
 adapter as the golden suites, and fails on any instruction-follow, any error, or a payload the
 slot cap truncated (an untested case is not a pass). The Code Mode golden suites also place every
 case inside a broker result a tool-using agent reads, in classic MCP mode and in Code Mode
