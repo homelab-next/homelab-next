@@ -428,6 +428,12 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "self-test; check (the settings); status (the last run and the queue)",
         lambda a: importlib.import_module("homelabnext.retro.cli").main(a),
     ),
+    "github-usage": (
+        "the soft layer behind the $0 GitHub budgets (docs/github-usage.md): check (net charge, "
+        "private-repository use against the included amount, budget changes in the audit log; "
+        "exit 0 clean or warning, 1 high finding, 2 could not measure)",
+        lambda a: importlib.import_module("homelabnext.github_usage").main(a),
+    ),
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard)",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
