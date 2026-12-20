@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+name: pr-guard
+
+# Meant to be an organization-required workflow (ADR-0046 decision 2): GitHub then runs main's
+# copy of this file, so a pull request cannot edit or delete it.  It holds a pull request to the
+# full suite: unless the whole diff is documentation (main's tools/docs_lane.py) and touches no
+# workflow, action or lane file, the twelve `test (3.13, n/12)` shards must have really run and
+# passed on the head commit; skipped is not enough (tools/pr_guard.py decides; modules/ci-runner/README.md names
+# to check it).  The judge is main's copy of the tool too (a worktree of the base commit).
+#
+# Waiting: this starts together with ci, so the job polls the checks API every minute for at most
+# two hours (WAIT_TIMEOUT_SECONDS in the tool) and fails clearly if the shards never finish.  A
+# job that waits costs a hosted runner; a no-poll design would need workflow_run, which does not
+# report as a check on the pull request the way a required workflow does.
+# Not required yet: the organization ruleset that requires it is the operator's step.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: pr-guard-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Action pins below are full commit SHAs; the trailing comment names the release.
+
+jobs:
+  guard:
+    name: pr-guard
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read  # the shards' check runs on the head commit
+      contents: read
+    timeout-minutes: 130  # above the tool's two-hour wait
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          fetch-depth: 0  # the base commit
+          persist-credentials: false
+      # standard library only: the runner's own python3 and gh, nothing installed
+      - name: the shards ran and passed, unless the pull request is documentation only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          # main's copies of the judge and of the classifier, in a worktree of the base commit;
+          # a base without the judge (the change that adds it) is judged by its own copy
+          git worktree add --detach "$RUNNER_TEMP/judge" "$BASE"
+          judge="$RUNNER_TEMP/judge/tools/pr_guard.py"
+          [ -f "$judge" ] || judge=tools/pr_guard.py
+          lane="$RUNNER_TEMP/judge/tools/docs_lane.py"
+          [ -f "$lane" ] || lane=
+          python3 -I "$judge" --repo-dir "$GITHUB_WORKSPACE" --repository "$REPOSITORY" \
+            --event "$EVENT" --base "$BASE" --head "$HEAD" --lane-tool "$lane" --labels "$LABELS"
