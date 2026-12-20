@@ -52,7 +52,7 @@ a throwaway placeholder from `compose/lab-in-a-box/.env.example`.
 ```bash
 pip install -e ".[dev,core,nats]"   # the events suite needs the NATS client
 make lab-up       # build the fakes, start everything, wait until every healthcheck passes
-make lab-smoke    # up, check each service end to end, run `hnx conform` if present, tear down
+make lab-smoke    # up, check each service end to end, run `hnx conform` if present, tear down (the nightly and CI add `--require-conformance`; a busy published port refuses the start, exit 5)
 make lab-broker   # only the broker end to end: broker, hub and edge containers, the scenario, down
 make lab-down     # remove the stack and its volumes
 ```

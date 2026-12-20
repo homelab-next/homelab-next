@@ -2,7 +2,7 @@
 # The log-pipeline provider on Vector (docs/modules.md; README.md beside this file): the SOC's
 # aggregator. Vector owns the transport (syslog 514/udp and 6514/tcp+TLS, the sensors' vector
 # protocol on 6000, the Wazuh manager's alert and archive files); a sidecar beside it sets
-# labels.hnx_runtime and labels.hnx_tlp with the core library's own rules (never from the event),
+# labels.hnx_runtime, labels.hnx_known and labels.hnx_tlp with the core library's own rules (never from the event),
 # remaps to OCSF, and Vector stages the batches in the object store for the lake writer. The raw
 # syslog goes on, unchanged, to the manager's syslog input so its decoders keep working. Every real
 # value (the guest, the addresses, the secret values, the rendered label tables) is the site's:

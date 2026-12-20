@@ -151,6 +151,7 @@
       - status_hub_notify_topic is match('^[A-Za-z0-9_-]{0,64}\Z')
       - status_hub_notify_ceiling in ['clear', 'green', 'amber', 'amber+strict', 'red']
       - status_hub_registers_dir == '' or status_hub_registers_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_hud_history == '' or status_hub_hud_history is match('^/[A-Za-z0-9._/-]+\Z')
       - status_hub_logins | length == 0 or status_hub_tls | bool
       - status_hub_logins | map(attribute='name') | select('match', '^[a-z0-9][a-z0-9_-]{0,62}\Z') | list | length == status_hub_logins | length
       - status_hub_logins | map(attribute='name') | unique | list | length == status_hub_logins | length

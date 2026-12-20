@@ -76,6 +76,7 @@ def test_a_valid_event_becomes_one_alert_and_one_page(parts):
     intake, store, pages, _ = parts
     out = intake.handle(event())
     assert out["paged"] is True and out["count"] == 1 and out["duplicate"] is False
+    assert out["severity_id"] == 4
     assert [a.status for a in store.list_alerts()] == ["new"] and store.list_alerts()[
         0
     ].severity == "high"
@@ -300,3 +301,10 @@ def test_webhook_refuses_a_bad_token_a_bad_body_and_a_foreign_source(served):
     assert store.list_alerts() == [] and _Notify.got == []
     with urllib.request.urlopen(url + "/healthz", timeout=5) as r:
         assert json.loads(r.read()) == {"status": "ok"}
+
+
+def test_an_event_severity_id_is_used_and_a_bad_one_refused(parts):
+    intake, *_ = parts
+    assert intake.handle(event("sid-1", severity_id=5))["severity_id"] == 5
+    with pytest.raises(ai.Refused):
+        intake.handle(event("sid-2", severity_id=7))

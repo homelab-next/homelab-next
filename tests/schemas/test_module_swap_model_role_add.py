@@ -339,7 +339,7 @@ def test_a_remove_leg_for_a_role_the_table_after_keeps_is_refused(reports):
 def test_an_unknown_change_is_refused(reports):
     swap = _swap(reports["live"], change="replace")
     p = ms.model_role_problems(swap, _ev(reports["live"]))
-    assert p[0] == "model_roles[0]: change must be one of ['add', 'rebind', 'remove']"
+    assert p[0] == "model_roles[0]: change must be one of ['add', 'extend', 'rebind', 'remove']"
     assert len(p) == 2  # and the added role is uncovered
 
 

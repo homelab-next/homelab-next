@@ -40,12 +40,14 @@
 #     - timer:prometheus/alerts
 #     - timer:prowler/scan
 #     - timer:restore_drill/drill
+#     - timer:retro_hunt/retro-hunt-run
 #     - timer:risk_score/risk-score-run
 #     - timer:rkhunter/scan
 #     - timer:source_census/source-census-run
 #     - timer:status_hub/hnx-hub-collect
 #     - timer:status_hub/hnx-hub-login-token
 #     - timer:status_hub/hnx-hub-pull
+#     - timer:suricata/hnx-suricata-metrics
 #     - timer:thermal_guard/hnx-thermal-guard
 #     - timer:trino/lake-maintenance
 #     - timer:trivy/scan

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: export the records first (lifecycle.remove.export_first), then remove the units, their
+# drop-ins, the credentials, the configuration and the driver. The data root (the records and the
+# exports) is kept for the operator to archive or delete. The research service's data is not touched.
+- name: Remove the CTI research jobs
+  hosts: mod_cti_research_worker
+  become: true
+  tasks:
+    - name: Export the records first
+      ansible.builtin.include_role:
+        name: cti_research
+        tasks_from: export
+    - name: Find the unit template and the drop-in directories
+      ansible.builtin.find:
+        paths: /etc/systemd/system
+        patterns: ["hnx-{{ cti_research_logical_id }}@*"]
+        file_type: any
+        recurse: false
+      register: cti_research_remove_units
+    - name: Remove them, the credentials, the configuration and the driver
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ cti_research_remove_units.files | map(attribute='path') | list
+           + ['/etc/hnx/' ~ cti_research_logical_id, '/usr/local/libexec/homelabnext/hnx-cti-research'] }}
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true

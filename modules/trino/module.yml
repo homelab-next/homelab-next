@@ -81,7 +81,7 @@ requires:
   hosts:
     - role: server
       kind: vm
-      footprint: {cpu: 4, memory_mb: 20480, disk_gb: 20}
+      footprint: {cpu: 4, memory_mb: 24576, disk_gb: 20}
       guest:
         baselines: [base]
       roles: [role:trino]

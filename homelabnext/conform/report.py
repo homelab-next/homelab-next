@@ -111,6 +111,9 @@ def build_report(
             "skipped": [x.check for x in run.results if x.status == "skip"],
             "untested": [x.check for x in run.results if x.status == "untested"],
             "error": run.error,
+            "contract_version": run.contract_version,
+            "suite_version": run.suite_version,
+            "suite_digest": run.suite_digest,
             "provenance": dict(run.meta),
         }
         reasons: list[str] = []

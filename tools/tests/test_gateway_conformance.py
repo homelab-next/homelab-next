@@ -34,7 +34,11 @@ def _fake_models() -> list[str]:
 
 def test_the_job_always_runs_and_ends_with_the_suite():
     job = CI["jobs"]["gateway-conformance"]
-    assert "if" not in job and "continue-on-error" not in job
+    # the docs-only lane (tools/docs_lane.py) may skip the whole job, never a step of it
+    assert (
+        job.get("if") in (None, "needs.precheck.outputs.docs_only != 'true'")
+        and "continue-on-error" not in job
+    )
     assert not any("continue-on-error" in step or "if" in step for step in job["steps"])
     on = CI.get("on") or CI[True]  # PyYAML reads the bare key `on` as True
     for event in ("push", "pull_request"):

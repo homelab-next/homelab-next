@@ -44,7 +44,7 @@ requires:
   hosts:
     - role: server
       kind: vm
-      footprint: {cpu: 2, memory_mb: 1024, disk_gb: 40}
+      footprint: {cpu: 2, memory_mb: 2048, disk_gb: 40}
       guest:
         baselines: [base]
       roles: [role:prometheus]

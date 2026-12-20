@@ -98,3 +98,6 @@ misp_audit_export_textfile_owner: root
 misp_audit_export_last_run_dir: /var/lib/homelabnext/last-run
 misp_audit_export_last_run_group: root
 misp_audit_export_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
+misp_recovery:
+  db: {engine: sql, method: mysql-dump, schedule: 24h, retain: 14, rto: 12h, rpo: 24h}

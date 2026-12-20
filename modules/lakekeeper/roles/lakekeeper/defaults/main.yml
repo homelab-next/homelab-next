@@ -44,3 +44,6 @@ lakekeeper_db_mem_limit: 768m
 lakekeeper_start: true
 lakekeeper_validate_with_docker: true
 lakekeeper_health_timeout: 10
+# how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
+lakekeeper_recovery:
+  catalog-db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}

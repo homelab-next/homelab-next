@@ -1112,3 +1112,44 @@ def test_freshness_prints_only_the_json_when_every_job_is_fresh(tmp_path, capsys
     assert state.main(["freshness", str(runs), "cve=7200", "--now", "1795086000"]) == 0
     out = capsys.readouterr().out
     assert out.count("\n") == 1 and json.loads(out)["ok"] is True
+
+
+# ----------------------------------------------------------------------------- the prompt guard
+
+
+def test_the_guards_directory_is_first_on_the_steps_path_and_never_the_specs_to_set(tmp_path):
+    guard = str(tmp_path / "opt" / "guard")
+    spec, _body = _spec(tmp_path, guard_bin=guard)
+    loaded = run.load_spec(str(spec), os.getuid(), "fresh-real")
+    empty = tmp_path / "creds-empty"
+    empty.mkdir()
+    env = run.environment(loaded, {"run_id": "r" * 32}, str(empty))
+    assert env["PATH"].split(":")[0] == guard
+    assert env["PATH"].endswith(run.BASE_PATH)
+    plain, _ = _spec(tmp_path / "plain")
+    plain_env = run.environment(
+        run.load_spec(str(plain), os.getuid(), "fresh-real"), {"run_id": "r" * 32}, str(empty)
+    )
+    assert guard not in plain_env["PATH"]
+    bad, _ = _spec(tmp_path / "bad", env={"PATH": "/tmp"})
+    with pytest.raises(run.Refused, match="reserved"):
+        run.load_spec(str(bad), os.getuid(), "fresh-real")
+
+
+@pytest.mark.parametrize(
+    "guard",
+    ["relative/bin", "/opt/guard/", "/opt/../guard", "/opt/a:/tmp", "/", 7, ""],
+)
+def test_a_malformed_guard_directory_is_refused(tmp_path, guard):
+    spec, _ = _spec(tmp_path, guard_bin=guard)
+    with pytest.raises(run.Refused, match="guard_bin"):
+        run.load_spec(str(spec), os.getuid(), "fresh-real")
+
+
+@pytest.mark.parametrize("below", ["real/bin", "real", ""])
+def test_a_guard_directory_the_lane_can_write_is_refused(tmp_path, below):
+    lanes = tmp_path / "var" / "lib" / "intel"
+    guard = str(lanes / below).rstrip("/")
+    spec, _ = _spec(tmp_path, guard_bin=guard)
+    with pytest.raises(run.Refused, match="guard_bin"):
+        run.load_spec(str(spec), os.getuid(), "fresh-real")

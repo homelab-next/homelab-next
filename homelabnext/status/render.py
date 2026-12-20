@@ -191,13 +191,65 @@ border-radius:.25rem;text-decoration:none}
 .cell.pass::before{content:"\\2713 "}.cell.fail::before{content:"\\2715 "}.cell.error::before{content:"! "}
 .cell.untested::before{content:"? "}.cell.deferred::before{content:"\\2013 "}
 .rsteps{padding-left:1.4rem}.rsteps li{margin:.25rem 0}
+.hudp{display:block}.hudp nav{width:auto;border-right:0;border-bottom:1px solid var(--line);display:flex;
+flex-wrap:wrap;gap:.25rem .5rem;align-items:center;padding:.5rem .9rem}.hudp nav h1{margin:0 .5rem 0 0}
+.hudp nav p{margin:0 .75rem 0 0}.hudp nav a{display:inline-block}.hudp main{padding:.75rem .9rem}
+.hrail{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.5rem;margin:0 0 .75rem}
+.hchip{display:block;background:var(--panel);border:1px solid var(--line);border-left:.3rem solid var(--unknown);
+border-radius:.5rem;padding:.5rem .55rem;min-width:0;text-decoration:none}
+.hchip.ok,.hchip.warn,.hchip.fail,.hchip.unknown,.hchip.stale{color:inherit}
+.hchip h4{margin:0;font-size:.78rem;color:var(--mute);display:flex;flex-wrap:wrap;justify-content:space-between;gap:.25rem}
+.hchip .v{font-size:.8rem;font-weight:600;line-height:1.35;margin:.2rem 0;overflow-wrap:anywhere}
+.hchip .l{font-size:.72rem;color:var(--mute)}
+.hcols{display:grid;grid-template-columns:17rem minmax(0,1fr) 20rem;gap:.75rem}
+.hcols>div{min-width:0}.hcols h3{margin:0 0 .5rem;font-size:.78rem;letter-spacing:.08em;color:var(--mute);
+text-transform:uppercase}.hcols h3:not(:first-child){margin-top:1rem}
+.hcard,.cpc{display:block;background:var(--panel);border:1px solid var(--line);border-left:.3rem solid var(--unknown);
+border-radius:.6rem;padding:.65rem .75rem;margin:0 0 .6rem;text-decoration:none}
+.hcard.ok,.hcard.warn,.hcard.fail,.hcard.unknown,.hcard.stale,.cpc.ok,.cpc.warn,.cpc.fail,.cpc.unknown,.cpc.stale{color:inherit}
+.hcard p,.cpc p{margin:.25rem 0;overflow-wrap:anywhere}.hcard .t{display:block;font-size:.95rem;overflow-wrap:anywhere}
+.hcard .k,.cpc .h{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.25rem;font-size:.72rem;
+letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}.cpc .h i{font-style:normal}
+.hcard .meta{color:var(--mute);font-size:.78rem}.hcard details{margin-top:.35rem;font-size:.8rem;color:var(--mute)}
+.cpc:hover,.hchip:hover,.stn:hover b{text-decoration:underline}
+.calm{color:var(--mute);padding:.8rem;border:1px dashed var(--line);border-radius:.6rem;margin:0 0 .6rem}
+.lrow{display:grid;grid-template-columns:7.5rem minmax(0,1fr);gap:.5rem;align-items:start;padding:.7rem 0;
+border-top:1px solid var(--line)}.lrow:first-child{border-top:0}
+.lname{font-weight:650}.lname small{display:block;color:var(--mute);font-weight:400}
+.track{display:flex;position:relative}.track:before{content:"";position:absolute;left:5%;right:5%;top:.55rem;
+height:.25rem;border-radius:.15rem;background:var(--line)}
+.stn{flex:1;text-align:center;position:relative;min-width:0;padding:0 .2rem;color:inherit;text-decoration:none}
+.stn b{display:block;font-size:.8rem}.stn span{display:block;font-size:.72rem;color:var(--mute);overflow-wrap:anywhere}
+.dot{display:block;width:1.2rem;height:1.2rem;border-radius:50%;margin:0 auto .25rem;border:.18rem solid var(--bg);
+background:var(--ok);position:relative;z-index:1;font-size:.7rem;line-height:.85rem;color:var(--bg);font-weight:700}
+.dot.warn{background:var(--warn);border-radius:.2rem}.dot.fail{background:var(--fail);border-radius:0}
+.dot.unknown{background:var(--unknown)}.dot.stale{background:var(--stale)}
+.rj{margin:.6rem 0 .2rem;padding-top:.5rem;border-top:1px solid var(--line);font-size:.78rem;
+letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}
+.live{margin:.25rem 0 0;padding-left:1.1rem;font-size:.8rem;color:var(--mute)}
+details.row{border-top:1px solid var(--line)}details.row>summary{padding:.5rem .25rem;overflow-wrap:anywhere}
+details.row .body{padding:.1rem .25rem .6rem 1.2rem;font-size:.85rem;color:var(--mute)}
+.hmore{font-size:.85rem}.hlist .lead{font-size:1.05rem;margin:.25rem 0 .5rem}
+.hpin{background:var(--panel);border:1px solid var(--line);border-left:.3rem solid var(--unknown);
+border-radius:.5rem;padding:.5rem .6rem;margin:0 0 .5rem;overflow-wrap:anywhere}
+.hpin.ok{border-left-color:var(--ok)}.hpin.warn{border-left-color:var(--warn)}.hpin.fail{border-left-color:var(--fail)}
+.hpin .k{font-size:.78rem}.hpin .pv{font-size:1.1rem;font-weight:650}.hpin p{margin:.15rem 0;font-size:.85rem}
+.hpin .meta{font-size:.78rem;color:var(--mute)}
+.trend{display:flex;align-items:center;gap:.5rem;margin:.25rem 0;font-size:.78rem;color:var(--mute)}
+svg.sp{flex:none}.sp polyline{fill:none;stroke:var(--unknown);stroke-width:1.8}
+.sp circle{fill:var(--unknown)}.sp line{stroke:var(--mute);stroke-width:1;stroke-dasharray:3 3}
+.sp.ok polyline{stroke:var(--ok)}.sp.ok circle{fill:var(--ok)}.sp.warn polyline{stroke:var(--warn)}
+.sp.warn circle{fill:var(--warn)}.sp.fail polyline{stroke:var(--fail)}.sp.fail circle{fill:var(--fail)}
+@media (max-width:68rem){.hrail{grid-template-columns:repeat(4,minmax(0,1fr))}.hcols{grid-template-columns:1fr}}
 @media (max-width:40rem){.ap{padding:.7rem .75rem}.act{flex-direction:column;align-items:stretch}
 .act input[type=text]{flex:none;width:100%;min-height:3rem;font-size:1rem}
 .act .btns{width:100%}.btn{flex:1;min-height:3.25rem;font-size:1.05rem}
 .ap .body{max-height:none}}
 @media (max-width:60rem){.split{grid-template-columns:1fr}}
 @media (max-width:40rem){body{display:block}nav{width:auto;border-right:0;
-border-bottom:1px solid var(--line)}.board{grid-auto-flow:row;grid-auto-columns:auto}.prow{grid-template-columns:1fr}}
+border-bottom:1px solid var(--line)}.board{grid-auto-flow:row;grid-auto-columns:auto}.prow{grid-template-columns:1fr}
+.hrail{grid-template-columns:repeat(2,minmax(0,1fr))}.track{flex-wrap:wrap;row-gap:.5rem}.lrow{grid-template-columns:1fr}
+.hudp nav{display:flex}}
 """
 
 
@@ -333,9 +385,15 @@ def nav_html(
     private ``index.html`` included).  ``private``: the request passed the trusted front
     door -- only then is the private group rendered at all, and then only its pages that are
     served (the Approvals entry appears only when approvals are configured).  ``home``: the page
-    the panel anchors live on, for a static page other than ``index.html``."""
+    the panel anchors live on, for a static page other than ``index.html``.  A live ``private``
+    menu links its panels to ``/index.html#view-<id>`` and starts with a Home link to ``/``."""
     prefix = "/" if live else (home or "")
     nav, group = [], None
+    if live and private:
+        # a signed-in reader's ``/`` may be the HUD (:mod:`homelabnext.status.hud`): the panels
+        # live on /index.html, the public page, and Home goes to the root
+        prefix = "/index.html"
+        nav.append('<a href="/">Home</a>')
     for m in doc["menu"]:
         if m.get("group") == "private" and not (private and m.get("available", True)):
             continue
@@ -381,19 +439,22 @@ def shell_html(
     head: str = "",
     tail: str = "",
     theme: str | None = None,
+    body_class: str = "",
 ) -> str:
-    """One page of the shell: the menu and ``main`` (already-escaped HTML).  ``head``/``tail``:
+    """One page of the shell: the menu and ``main`` (already-escaped HTML).  ``body_class``: a
+    fixed class on ``<body>`` (the HUD's top-bar layout; never from data).  ``head``/``tail``:
     trusted markup before the hub's stylesheet (so a CSP meta comes first) and at the end of
     ``body`` (the interactive maps' own
     stylesheet and script, :mod:`homelabnext.status.maps.assets`); ``theme``: a fixed
     ``data-theme`` on ``<html>`` (those maps start dark)."""
     meta = f'<meta http-equiv="refresh" content="{int(refresh_s)}">' if refresh_s else ""
     attrs = f' data-theme="{_e(theme)}"' if theme else ""
+    body = f' class="{_e(body_class)}"' if body_class else ""
     return (
         "<!doctype html>\n"
         f'<html lang="en"{attrs}><head><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width,initial-scale=1">{meta}'
-        f"<title>{_e(title)}</title>{head}<style>{_CSS}</style></head><body>"
+        f"<title>{_e(title)}</title>{head}<style>{_CSS}</style></head><body{body}>"
         f"{nav}<main>{main}</main>{tail}</body></html>\n"
     )
 

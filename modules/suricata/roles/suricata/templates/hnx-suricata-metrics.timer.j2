@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role suricata, instance {{ suricata_logical_id }}); local changes are overwritten.
+# On the calendar, never an interval (LL-041).
+[Unit]
+Description=suricata {{ suricata_logical_id }}: capture counters, on the calendar
+
+[Timer]
+OnCalendar={{ suricata_metrics_oncalendar }}
+Persistent=true
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

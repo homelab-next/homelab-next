@@ -13,7 +13,8 @@ shard instead (``suite_shared_budget_default``, ``suite_shared_budgets`` per sui
 session (exit 1) and the summary names it.  ``suite_budget_default`` (seconds) applies to every
 suite, ``suite_budgets`` (``"<suite> = <seconds>"`` lines) overrides it per suite, and the
 environment variable ``HNX_SUITE_BUDGET_SCALE`` multiplies every budget (a slow machine, a coverage
-run).  ``--suite-times`` prints the table.
+run) and ``HNX_SHARDS_ON_POOL=1`` (ci.yml sets it when the shards run on the self-hosted pool) multiplies them by
+``suite_budget_pool_scale``.  ``--suite-times`` prints the table.
 
 **No silent skips.**  A skip (``pytest.skip``, ``skipif``, ``importorskip``, at collection or at
 run time) must give a reason matching one of the ``skip_reasons`` regular expressions (searched,
@@ -90,6 +91,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "suite_budget_xdist_scale",
         "factor on every budget when the run uses pytest-xdist workers (a test's own clock "
         "stretches while they share the cores)",
+        default="1",
+    )
+    parser.addini(
+        "suite_budget_pool_scale",
+        "factor on every budget when HNX_SHARDS_ON_POOL=1 (ci.yml: the shards ran on the slower self-hosted pool)",
         default="1",
     )
     parser.addini(
@@ -195,6 +201,8 @@ def pytest_configure(config: pytest.Config) -> None:
     scale = float(os.environ.get("HNX_SUITE_BUDGET_SCALE", "1") or "1")
     if getattr(config.option, "numprocesses", None) or is_xdist_worker(config):
         scale *= float(config.getini("suite_budget_xdist_scale"))
+    if os.environ.get("HNX_SHARDS_ON_POOL") == "1":
+        scale *= float(config.getini("suite_budget_pool_scale"))
     config.stash[_STATE] = {
         "default": default,
         "budgets": parse_budgets(config.getini("suite_budgets")),

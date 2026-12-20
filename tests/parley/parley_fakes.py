@@ -544,3 +544,8 @@ class Events:
     @property
     def types(self) -> list[str]:
         return [e["type"] for e in self.items]
+
+
+def tool_json(content):
+    """The JSON a tool message carries inside its untrusted-data envelope."""
+    return json.loads(content.split(">\n", 1)[1].rsplit("\n</untrusted>", 1)[0])

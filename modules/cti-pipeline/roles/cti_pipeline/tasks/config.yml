@@ -77,6 +77,47 @@
     group: "{{ cti_pipeline_owner_group }}"
     mode: "0755"
 
+# the prompt guard: root's directory first on the jobs' PATH, a wrapper under the CLI's own name that
+# runs `hnx prompt-check exec` in front of the real CLI, and the settings it reads. The jobs' users can
+# read and run them, never change them. Off or no CLI declared: nothing of it is left
+- name: Write the guard's settings (root's; the mode is the role's variable)
+  ansible.builtin.copy:
+    content: "{{ (cti_pipeline_prompt_guard_settings | combine({'mode': cti_pipeline_prompt_guard_mode})) | to_nice_json }}"
+    dest: "{{ cti_pipeline_guard_settings_file }}"
+    owner: "{{ cti_pipeline_owner }}"
+    group: "{{ cti_pipeline_owner_group }}"
+    mode: "0644"
+  when: cti_pipeline_guard_active | bool
+
+- name: Write the guard's wrapper under the CLI's own name
+  ansible.builtin.template:
+    src: guard-wrapper.sh.j2
+    dest: "{{ cti_pipeline_guard_wrapper }}"
+    owner: "{{ cti_pipeline_owner }}"
+    group: "{{ cti_pipeline_owner_group }}"
+    mode: "0755"
+  when: cti_pipeline_guard_active | bool
+
+- name: Find what the guard's directory holds
+  ansible.builtin.find:
+    paths: "{{ cti_pipeline_guard_dir }}"
+    hidden: true
+  register: cti_pipeline_guard_files
+
+- name: Remove a wrapper the site no longer declares (the role's directory only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ cti_pipeline_guard_files.files | map(attribute='path')
+       | reject('equalto', cti_pipeline_guard_wrapper if cti_pipeline_guard_active | bool else '') | list }}
+
+- name: Remove the guard's settings when the guard is not declared
+  ansible.builtin.file:
+    path: "{{ cti_pipeline_guard_settings_file }}"
+    state: absent
+  when: not (cti_pipeline_guard_active | bool)
+
 - name: Write each declared instance's job spec (root's; the wrapper refuses any other owner)
   ansible.builtin.template:
     src: job-spec.json.j2

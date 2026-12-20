@@ -1,0 +1,190 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: The retro hunt, its settings, its credentials, its service user and its daily timer.
+    options: &opts
+      retro_hunt_logical_id:
+        type: str
+        description: The instance's id (the module's selection instance).
+        required: true
+      retro_hunt_lake_domain:
+        type: str
+        description: The registry domain the lake-query endpoint resolves under.
+        required: true
+      retro_hunt_lake_warehouse:
+        type: str
+        description: The lake catalog's warehouse name (the shared lake client needs it to be built).
+        required: true
+      retro_hunt_lake_catalog:
+        type: str
+        description: The query engine's catalog name the soc and retro namespaces live in.
+        required: true
+      retro_hunt_intel_url:
+        type: str
+        description: The threat-intel platform's base URL (https).
+        required: true
+      retro_hunt_user:
+        type: str
+        description: The system user the run uses.
+        default: hnx-retro-hunt
+      retro_hunt_group:
+        type: str
+        description: The system group the run uses.
+        default: hnx-retro-hunt
+      retro_hunt_hnx_bin:
+        type: str
+        description: The hnx command of the runtime release (role hnx_runtime), which holds the job; the scheduled
+          run is `hnx retro run`.
+        default: /opt/hnx/bin/hnx
+      retro_hunt_lake_user:
+        type: str
+        description: The login the job signs in to the query engine as.
+        default: retro-hunt
+      retro_hunt_lake_ca_file:
+        type: str
+        description: A private CA file that verifies the query endpoint (empty means the system roots).
+        default: ''
+      retro_hunt_lake_read_catalog:
+        type: str
+        description: A separate catalog name the event tables are read through (empty means the lake catalog).
+        default: ''
+      retro_hunt_reader_cred:
+        type: str
+        description: The secret reference of the lake login's password (a name, never a value).
+        default: secret:retro-hunt/reader-password
+      retro_hunt_threat_intel_key_cred:
+        type: str
+        description: The secret reference of the platform key of this job's own account (a name, never a value).
+        default: secret:retro-hunt/threat-intel-key
+      retro_hunt_threat_intel_ca_cred:
+        type: str
+        description: The secret reference of the CA certificate (PEM) the platform is verified against.
+        default: secret:retro-hunt/ca
+      retro_hunt_intel_types:
+        type: list
+        description: The platform attribute types read (only the six the job maps to a kind).
+        default:
+        - domain
+        - hostname
+        - ip-src
+        - ip-dst
+        - sha256
+        - url
+        elements: str
+      retro_hunt_lookback_days:
+        type: int
+        description: How far back the history is searched, in days (1 to 365).
+        default: 30
+      retro_hunt_span_days:
+        type: int
+        description: The days one statement reads (1 to 31).
+        default: 7
+      retro_hunt_statement_deadline_s:
+        type: int
+        description: The seconds one statement may run before it is cancelled (1 to 900).
+        default: 300
+      retro_hunt_batch_size:
+        type: int
+        description: The indicators one batch holds (1 to 5000).
+        default: 2000
+      retro_hunt_chunk_size:
+        type: int
+        description: The indicators one per-entity detail statement holds (1 to 400).
+        default: 200
+      retro_hunt_max_statements_per_run:
+        type: int
+        description: The most statements one run sends (1 to 2000); one batch must fit in it.
+        default: 400
+      retro_hunt_max_runtime_s:
+        type: int
+        description: The seconds one run may take (1 to 21600).
+        default: 3000
+      retro_hunt_max_indicators_per_day:
+        type: int
+        description: The most indicators that start a sweep in a day (1 to 200000); the rest wait and are counted.
+        default: 20000
+      retro_hunt_max_pages_per_run:
+        type: int
+        description: The most platform pages one run reads (1 to 500).
+        default: 50
+      retro_hunt_max_entities:
+        type: int
+        description: The entities that may see a value before it is called noisy (1 to 500).
+        default: 50
+      retro_hunt_ignore_domains:
+        type: list
+        description: Names that are never searched.
+        default: []
+        elements: str
+      retro_hunt_ignore_networks:
+        type: list
+        description: Networks that are never searched.
+        default: []
+        elements: str
+      retro_hunt_export_dir:
+        type: str
+        description: Where the export writes the state copy.
+        default: /var/lib/hnx-modules/retro-hunt/export
+      retro_hunt_restore_source:
+        type: str
+        description: A directory holding state.json and state.sha256 to restore (restore hook).
+        default: ''
+      retro_hunt_as_service_user:
+        type: list
+        description: The command prefix that runs the check as the service user.
+        default:
+        - runuser
+        - -u
+        - hnx-retro-hunt
+        - --
+        elements: str
+      retro_hunt_oncalendar:
+        type: str
+        description: The timer's calendar, once a day (ending in UTC).
+        default: '*-*-* 03:40:00 UTC'
+      retro_hunt_lake_query_id:
+        type: str
+        description: The registry row of the lake query service.
+        default: lake-query
+      retro_hunt_lake_catalog_id:
+        type: str
+        description: The registry row of the lake catalog.
+        default: lake-catalog
+      retro_hunt_unit_dir:
+        type: path
+        description: Where the units are written.
+        default: /etc/systemd/system
+      retro_hunt_systemctl_cli:
+        type: str
+        description: systemctl.
+        default: systemctl
+      retro_hunt_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      retro_hunt_last_run_group:
+        type: str
+        description: The group that reads the last-run records.
+        default: root
+      retro_hunt_last_run_writer:
+        type: path
+        description: The shared last-run writer.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
+  health:
+    short_description: Fail unless the settings, the credentials and the CA are in place and the command accepts the settings.
+    options: *opts
+  readiness:
+    short_description: Fail unless the host has the runtime release with the retro command and every credential is set.
+    options: *opts
+  backup:
+    short_description: Declare what a backup captures (the exported state).
+    options: *opts
+  restore:
+    short_description: Restore the state from a directory, never over a state that holds a queue.
+    options: *opts
+  upgrade:
+    short_description: Prove the installed release answers the retro command and record it.
+    options: *opts
+  export:
+    short_description: Write a copy of the state with its sha256.
+    options: *opts

@@ -2,10 +2,10 @@
   "schema": "homelabnext.detections.attack_coverage/v1",
   "counted_from": "rules whose must_fire and must_not_fire fixtures all pass",
   "summary": {
-    "rules_total": 11,
-    "rules_counted": 11,
-    "techniques_covered": 8,
-    "tactics_covered": 7
+    "rules_total": 12,
+    "rules_counted": 12,
+    "techniques_covered": 9,
+    "tactics_covered": 8
   },
   "techniques": {
     "T1059.001": {
@@ -22,6 +22,14 @@
       ],
       "tactics": [
         "initial-access"
+      ]
+    },
+    "T1090": {
+      "rules": [
+        "det:derp-relay-from-unknown-lab-guest"
+      ],
+      "tactics": [
+        "command-and-control"
       ]
     },
     "T1098.004": {
@@ -78,6 +86,9 @@
     }
   },
   "tactics": {
+    "command-and-control": [
+      "T1090"
+    ],
     "credential-access": [
       "T1552.005"
     ],
@@ -156,11 +167,11 @@
   "backends": {
     "wazuh": {
       "counted_from": "the same fixtures, run through the backend's compiled rules",
-      "rules_counted": 11,
-      "techniques_covered": 8,
+      "rules_counted": 12,
+      "techniques_covered": 9,
       "must_fire": {
-        "fired": 28,
-        "total": 28
+        "fired": 29,
+        "total": 29
       },
       "uncounted": []
     }

@@ -11,3 +11,4 @@ capability_groups: [cap_sensor]
 power: {ups: ups-a}
 tags: [prod, sensor]
 owners: {primary: platform-team}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}

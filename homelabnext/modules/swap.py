@@ -184,8 +184,9 @@ def _ref_problem(ref: Any) -> str:
 
 
 #: a leg's change, and the binding references it names: a rebind moves one binding of a role both
-#: tables have, an add brings a role with its one binding, a remove drops a role
-CHANGES = {"rebind": ("from", "to"), "add": ("to",), "remove": ("from",)}
+#: tables have, an add brings a role with its one binding, a remove drops a role, an extend adds
+#: one more deployment of a model the role already binds
+CHANGES = {"rebind": ("from", "to"), "add": ("to",), "remove": ("from",), "extend": ("to",)}
 
 
 def _change(leg: Doc) -> str:
@@ -212,6 +213,8 @@ def _leg_problem(leg: Any) -> str:
         if why := _ref_problem(leg.get(key)):
             return f"{key} {why}"
     ev = leg.get("evaluation")
+    if ev is None and change == "extend":
+        return ""  # an extend's model is already evidenced in the role (model_role_problems)
     if not isinstance(ev, dict) or not isinstance(ev.get("report"), str):
         return "evaluation must name its report digest"
     if not isinstance(ev.get("require_live", False), bool):
@@ -290,6 +293,8 @@ def _kind_problem(change: str, role: str, changed: set, added: set, removed: set
         return "an add leg brings a role only the table after has; this one is in the table before"
     if change == "remove" and role not in removed:
         return "a remove leg drops a role only the table before has; this one is in the table after"
+    if change == "extend" and role not in changed:
+        return "an extend leg adds a binding to a role both tables have"
     return ""
 
 
@@ -307,7 +312,14 @@ def model_role_problems(swap: Doc, models: ModelEvidence) -> list[str]:
       ``model_role_changes``, since every field beside its pin arrives new (the gate holds that
       name to the trust change, as for an existing role);
     * **remove** a role only the table before has: the leg's ``from`` is its one binding, on the
-      instance the leg moves (the gate also refuses it while a configuration file names it).
+      instance the leg moves (the gate also refuses it while a configuration file names it);
+    * **extend** a role both tables have by one more deployment of a model it already binds: the
+      table after is the table before plus the leg's ``to``, whose model id, version and digest
+      are those of a binding the role has before (the same store entry, so the same weights and
+      the same evidence), on the instance the leg moves.  Its ``evaluation`` is optional (when
+      given it is checked as any leg's); a new model on a new backend is an add or a rebind, with
+      its live report.  The gate also refuses an extend whose new binding leaves the lab, and
+      the record names the role in ``model_role_changes`` (the binding list is a trust change).
 
     A new binding's backend is the instance the leg moves (``svc:<instance>``, the row the swap
     renames the incoming provider's to; inferred from the name, no manifest is read).  Every leg,
@@ -372,6 +384,27 @@ def model_role_problems(swap: Doc, models: ModelEvidence) -> list[str]:
                 )
                 continue
             out += _new_binding_problems(where, leg, swap, new, models)
+        if change == "extend" and new is not None:
+            was = models.before.get(role).bindings
+            now = models.after.get(role).bindings
+            if sorted(_pin_of(b) for b in now) != sorted(
+                [*(_pin_of(b) for b in was), _pin_of(new)]
+            ):
+                out.append(
+                    f"{where}: the table after is not the table before plus the new binding; an "
+                    "extend adds one binding, and every binding the role had stays as it was"
+                )
+            if (new.model_id, new.version, new.digest) not in {
+                (b.model_id, b.version, b.digest) for b in was
+            }:
+                out.append(
+                    f"{where}: the new binding's model ({new.model_id} {new.version} "
+                    f"{new.digest}) is not one the role binds before: an extend deploys a model "
+                    "the role already carries; a new model is a rebind or an add, with its live "
+                    "report"
+                )
+            if "evaluation" not in leg:
+                continue
         if change == "rebind" and old is not None and new is not None:
             if _pin_of(old) == _pin_of(new):
                 out.append(f"{where}: the old and new binding are the same pin; nothing is rebound")

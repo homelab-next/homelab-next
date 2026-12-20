@@ -30,6 +30,7 @@ import ipaddress
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -115,6 +116,8 @@ class AccessLog:
     def __init__(self, path: str | Path, *, clock: Callable[[], float] = time.time):
         self.path = Path(path)
         self.clock = clock
+        self._last: dict[tuple[str, str], float] = {}
+        self._last_lock = threading.Lock()
 
     def append(
         self,
@@ -140,6 +143,23 @@ class AccessLog:
         finally:
             os.close(fd)
         return entry
+
+    def append_throttled(
+        self, user: str, view: str, *, window_s: float = 3600.0
+    ) -> dict[str, Any] | None:
+        """:meth:`append` for a view that reloads itself (the HUD's home page, every 60 s): at
+        most one line per ``(user, view)`` within ``window_s`` seconds of the last line this
+        process wrote for that pair (None when the line is skipped).  The key is the person the
+        front door named and a fixed view name, never anything the client chooses.  The memory is
+        per process: a restart may log one extra line.  Refusals and decisions are never
+        throttled; they call :meth:`append`."""
+        key, now = (user, view), self.clock()
+        with self._last_lock:
+            last = self._last.get(key)
+            if last is not None and 0 <= now - last < window_s:
+                return None
+            self._last[key] = now
+        return self.append(user, view)
 
     def entries(self, limit: int = 500) -> list[Mapping[str, Any]]:
         """The newest ``limit`` entries, newest first (a corrupt line is skipped, not fatal).  The

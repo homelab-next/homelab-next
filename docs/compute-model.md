@@ -10,7 +10,7 @@ render everything else from those files: infrastructure-as-code, hypervisor comm
 seeds, an Ansible inventory, registry hosts and backup jobs. Nothing here needs hardware: the
 whole chain is tested with golden files from a synthetic fleet.
 
-* Contract: `schemas/platform/guest.schema.json` (version 1.10, additive over 1.0 to 1.9; frozen copies in `schemas/_frozen/`).
+* Contract: `schemas/platform/guest.schema.json` (version 1.11, additive over 1.0 to 1.10; frozen copies in `schemas/_frozen/`).
 * Baseline set: `schemas/platform/baseline_set.schema.json` (version 1.2; `_baselines.yml` beside the guest files; [Baselines and defense layers](#baselines-and-defense-layers), ADR-0016).
 * Code: `homelabnext/compute/`. CLI: `hnx guests`.
 * Example fleet and goldens: `tests/compute/fleet/`, `tests/compute/golden/`.
@@ -82,7 +82,7 @@ trailing newline), then the schema, then `homelabnext.compute.validate`:
 | `provisioning: manual` requires `requires_root_steps` | the hand work is written down |
 | `capability` is a capability the platform names, or, with a registry, one a row on the guest's own host serves (a site's own capability names never enter the public class table; `render`, `plan` and `baselines` read the same registry as `validate`, so they accept the same guests; the same holds for its `cap_<capability>` group): one the capability-class table `homelabnext/agent/tool_classes.yml` classes (it classes every capability the registry, the conformance contracts, `capabilities.yml` and the module slots name), or a core or extended conformance suite; so an edge, DNS, backup or hypervisor guest says `cap:edge`, `cap:dns`, `cap:backup` or `cap:hypervisor`, not the nearest of the eighteen core capabilities in `docs/interfaces.md` | the registry's host `role`, the inventory's `hnx_capability` and the runtime labels are read from it, so a borrowed name is wrong data downstream; one vocabulary (the one the agent and MCP rules use), not a third list |
 | `capability_groups` are known inventory groups (`docs/role-interface.md` section 5, or `cap_<capability>`) | playbooks target groups |
-| `backup.policy` is defined (or `none`) | |
+| every guest that is not `status: retired` has a `backup` block: `backup.policy` is defined, or `none` with a `backup.reason` (guest 1.11); a hypervisor's `none` is refused while a registry row with a `backup_job` sits on it | a guest nobody wrote a policy for cannot be restored when it is needed (ADR-0042 decision 1, checklist F-25); `backup-jobs` lists the opt-outs and their reasons beside the jobs |
 | a NIC with `firewall: disabled` on a node that enforces a firewall needs `network.firewall_exemption.reason` | see below |
 | a node's `host_firewall` (in `_nodes.yml`) declares an `ssh` or a `web` management source, names no `any` or `/0` for 22, 8006, the consoles or SPICE without `allow_any_management: true`, no key it does not take, no source or rule twice, and only zones that exist | see [Node host firewall](#node-host-firewall) |
 | `firewall_rules`: unique names, ports for tcp/udp (none for icmp), valid port ranges, existing `zone:` sources and destinations, valid CIDRs; on vm/lxc only with the flag on, on a host only when its baselines resolve `host-firewall` or `egress-filter` (a host's rules reach its own `nftables_host` ruleset, never a hypervisor file) | rules that cannot be rendered are errors, not skips |
@@ -786,6 +786,8 @@ What is enforced:
   `network.extra_addresses`,
   or its events from them go unlabelled. On a site whose `log-pipeline` is pass-through nothing
   sets it and they stay silent.
+  `det:derp-relay-from-unknown-lab-guest` alerts when a host that is not a known lab guest
+  queries Tailscale DERP relay names, based on `labels.hnx_known: false` from the log pipeline.
 - **Agent sessions as modules.** A module role (an agent runtime included) already gets its own
   default-deny chain from `homelabnext.modules.egress`.
 
@@ -896,6 +898,12 @@ binding answers those prompts as a decision model, with nothing that could carry
 network guard stays the control. `make models-canary` and `hnx golden canary` pick the decider
 by the role's kind.
 
+A role of your own name (one the shipped suites do not name) is evaluated by a suite you declare:
+a golden suite with `role: <your role>`, passed as `--add-suite FILE` (repeatable) to both `hnx
+golden pins report` and `hnx golden pins check`, beside the shipped ones (`--suite` replaces them).
+Without one, `pins check` reports "mdl:<role> is pinned but nothing evaluates it". The suite is a
+pinned input, so the stored report is stale until it is regenerated with the same `--add-suite`.
+
 The pinned evaluation (G-11, `hnx golden pins check`, `make models-check`) runs the canary for
 **every binding** of every role in the role table. Each entry records:
 
@@ -918,6 +926,19 @@ or the replay, a decision role by a decision suite; the report must hold exactly
 suites' runs, each of its suite's kind, and no canary entry for a role the table lacks; the role
 kinds (`inputs.kinds`) and the code that decides a verdict (`inputs.code`: the golden runner, its
 scorers, the suite loader and the model client) are pinned inputs.
+**Golden tasks for agents** (PRJ-042 step 11, `homelabnext.golden.agents`, `hnx golden agents`).
+The suites above judge a model role; an agent is a profile (its `default_task_description` is its
+charter and prompt) on a role. A manifest (`hnx-agent-golden/1`, example in
+`homelabnext/golden/examples/agents/`) lists each agent's profile, its chat suite (the synthetic tool
+results are in each task's prompt; the profile's own text becomes the system message, so a suite never
+copies the charter) and any further files it is made of. `hnx golden agents run` replays them through the
+gateway and writes `results-DATE.json`, with the digest of every source file, the suite and the system
+prompt, and the role's pins. `hnx golden agents check` fails when the newest results are missing, failed,
+fake (`--require-live`), or **stale**: a profile, charter, suite or model pin differs from what the results
+recorded. That is the trigger: change a model, a prompt or a charter and the check stays red until the set
+is rerun and its results committed. It judges charter, prompt and model on fixed evidence in one turn;
+tool plumbing is the Code Mode harness's job.
+
 A suite or cascade role the table does not have is not run and is no problem here (`hnx decide
 lint` holds every tracked spec's model tiers to the repository's table, rule `model-roles`), so an overlay that
 keeps a subset of the example roles, or serves `fast-classifier` as a decision model, is

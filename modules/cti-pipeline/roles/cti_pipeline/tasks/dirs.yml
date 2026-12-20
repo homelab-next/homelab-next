@@ -105,6 +105,7 @@
   loop:
     - {path: "{{ cti_pipeline_install_dir }}", mode: "0755"}
     - {path: "{{ cti_pipeline_install_dir }}/bin", mode: "0755"}
+    - {path: "{{ cti_pipeline_guard_dir }}", mode: "0755"}
     - {path: "{{ cti_pipeline_releases_dir }}", mode: "0755"}
     - {path: "{{ cti_pipeline_config_dir }}", mode: "0755"}
     - {path: "{{ cti_pipeline_jobs_dir }}", mode: "0755"}

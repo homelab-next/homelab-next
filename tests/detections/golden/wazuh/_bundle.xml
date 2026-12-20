@@ -22,6 +22,14 @@
     <description>A guest firewall refused a connection to a cloud instance metadata service</description>
     <mitre><id>T1552.005</id></mitre>
   </rule>
+  <!-- det:derp-relay-from-unknown-lab-guest -->
+  <rule id="900012" level="12">
+    <if_group>hnx_generic</if_group>
+    <field name="dns.question.name" type="pcre2">(?i)^derp.*\.tailscale\.com\.?$</field>
+    <field name="labels.hnx_known" type="pcre2">(?i:^false$)</field>
+    <description>A host that is not a known lab guest queries Tailscale DERP relay names</description>
+    <mitre><id>T1090</id></mitre>
+  </rule>
   <!-- det:mass-file-rename-ransom-extension -->
   <rule id="900002" level="12">
     <if_group>hnx_generic</if_group>

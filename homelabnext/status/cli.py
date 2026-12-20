@@ -15,7 +15,8 @@
                      [--allow-remote --allowed-host NAME ...] [--agents FILE] [--secrets-dir DIR]
                      [--tls-cert FILE --tls-key FILE --client-ca FILE [--client-name NAME ...]
                       | --plain-http]
-                     [--strategy DIR] [--projects DIR] [--orchestration DB]
+                     [--strategy DIR] [--projects DIR]
+                     [--orchestration-source FILE]
                      [--registers DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
@@ -37,8 +38,8 @@ loopback, plain HTTP needs ``--plain-http`` (tests, lab-in-a-box).
 ``--strategy`` (``examples/strategy``) has ``serve`` add the strategy pages (Strategy,
 Requirements, Objectives, RFIs; ``docs/strategy.md``); ``--projects`` (``examples/projects``)
 adds the Projects page (open projects and their steps, blocked work, work by strategy record;
-``docs/projects.md``); ``--orchestration DB`` (the store ``hnx orchestration`` fills) adds the
-Orchestration page (agent jobs per profile and backend, and one job's gateway turns;
+``docs/projects.md``); ``--orchestration-source FILE`` (the status source ``hnx orchestration status-source``
+writes; ``--orchestration DB`` is a deprecated alias) adds the Orchestration page (agent jobs per profile and backend, and one job's gateway turns;
 ``docs/orchestration-telemetry.md``); ``--registers DIR`` (kanban.yml, lessons.yml,
 runbooks.yml, invariants.yml, optional invariants.results.json and meta.json) adds the Kanban,
 Lessons, Runbooks and Invariants register pages (``docs/status.md``, "Register pages");
@@ -119,7 +120,9 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
     agents = site.summary(now) if site is not None else None
     strategy = bool(getattr(args, "strategy", None))
     projects = bool(getattr(args, "projects", None))
-    orchestration = bool(getattr(args, "orchestration", None))
+    orchestration = bool(
+        getattr(args, "orchestration_source", None) or getattr(args, "orchestration", None)
+    )
     registers = bool(getattr(args, "registers", None))
     baselines = getattr(args, "cmd", "serve") == "serve" and bool(getattr(args, "guests", None))
     return build_status(
@@ -238,6 +241,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     common(p, state=True)
     p = sub.add_parser("collect", help="one collection pass over the due sources")
     common(p, state=True)
+    p.add_argument(
+        "--hud-history",
+        metavar="FILE",
+        help="keep the value history the HUD's trend lines and normal ranges read (SQLite; "
+        "written here, read by serve --hud-history)",
+    )
     p.add_argument("--root", default=".", help="what poll-file targets are relative to")
     p.add_argument("--all", action="store_true", help="every polled source, due or not")
     p.add_argument(
@@ -287,6 +296,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     p = sub.add_parser("serve", help="serve the page and status.json live (GET only)")
     common(p, views=True, state=True)
     remote_opts(p, 8099)
+    p.add_argument(
+        "--hud-history",
+        metavar="FILE",
+        help="the value history the collector keeps (collect --hud-history): the HUD's trend "
+        "lines and normal ranges; read only, absent means no history",
+    )
     p.add_argument("--tls-cert", metavar="FILE", help="serve TLS: the server certificate (PEM)")
     p.add_argument("--tls-key", metavar="FILE", help="the server certificate's key (PEM)")
     p.add_argument(
@@ -322,9 +337,14 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--projects", help="a projects directory: serve the Projects page (docs/projects.md)"
     )
     p.add_argument(
+        "--orchestration-source",
+        help="the orchestration telemetry status source (the file 'hnx orchestration "
+        "status-source' writes): serve the Orchestration page (docs/orchestration-telemetry.md)",
+    )
+    p.add_argument(
         "--orchestration",
-        help="the orchestration telemetry store: serve the Orchestration page "
-        "(docs/orchestration-telemetry.md)",
+        help="DEPRECATED, goes after one release: the telemetry store itself; use "
+        "--orchestration-source",
     )
     p.add_argument(
         "--registers",
@@ -558,6 +578,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             baselines=_baseline_site(args),
             approvals=approvals,
             maps=maps,
+            hud=_hud_site(views, specs, agents_cfg, clock, getattr(args, "hud_history", None)),
             tls=tls,
             plain_http=args.plain_http,
             max_per_client=args.max_per_client,
@@ -723,16 +744,19 @@ def _strategy_site(args, clock: Callable[[], float]):
 
 
 def _orchestration_site(args, clock: Callable[[], float]):
-    """The Orchestration page for ``--orchestration DB``, or None.  The hub only reads the store:
-    it is opened read-only, and a path that is not an existing store is an error at start
-    (``OSError``/``ValueError``, exit 2), never a new empty database."""
-    if not getattr(args, "orchestration", None):
-        return None
-    from homelabnext.orchestration.pages import OrchestrationSite
-    from homelabnext.orchestration.store import TelemetryStore
+    """The Orchestration page for ``--orchestration-source FILE`` (a status source the telemetry
+    store's owner writes), or for the deprecated ``--orchestration DB``, or None.  The hub opens
+    no database itself: both are read through :mod:`homelabnext.orchestration.source`.  A path
+    that is not an existing source or store is an error at start (``OSError``/``ValueError``,
+    exit 2), never a new empty file."""
+    from homelabnext.orchestration.source import open_site
 
-    store = TelemetryStore(args.orchestration, clock=clock, read_only=True)
-    return OrchestrationSite(store, clock=clock)
+    return open_site(
+        source=getattr(args, "orchestration_source", None),
+        legacy_db=getattr(args, "orchestration", None),
+        clock=clock,
+        note=lambda text: print(text, file=sys.stderr),
+    )
 
 
 def _registers_site(args, clock: Callable[[], float]):
@@ -753,6 +777,20 @@ def _projects_site(args, clock: Callable[[], float]):
     return ProjectsSite(args.projects, strategy=getattr(args, "strategy", None), clock=clock)
 
 
+def _record_history(path, hub, clock: Callable[[], float]) -> None:
+    """Keep the pass's values for the HUD's trend lines; a store error is a warning, never a
+    failed run."""
+    from .hud_history import HudHistory
+
+    try:
+        HudHistory(path, clock=clock).record(hub.snapshot(clock())["observations"])
+    except Exception as exc:
+        print(
+            f"hnx status collect: --hud-history {path}: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+
+
 def _approvals_site(cfg, clock: Callable[[], float]):
     """The Approvals page when ``agents.yml`` configures it (and its front door is on)."""
     if cfg is None or cfg.approvals is None or cfg.front_door is None:
@@ -760,6 +798,21 @@ def _approvals_site(cfg, clock: Callable[[], float]):
     from .approvals import ApprovalsSite
 
     return ApprovalsSite.from_settings(cfg.approvals, cfg.front_door, clock=clock)
+
+
+def _hud_site(views, specs, agents_cfg, clock: Callable[[], float], history_path=None):
+    """The HUD home page when the views file has a ``hud:`` block and a front door is configured
+    (the tier at ``/`` is decided by the front door; without one, ``/`` is the public page)."""
+    if not views.get("hud") or agents_cfg is None or agents_cfg.front_door is None:
+        return None
+    from .hud import HudSite
+
+    history = None
+    if history_path:
+        from .hud_history import HudHistory
+
+        history = HudHistory(history_path, clock=clock)
+    return HudSite(views, specs, clock=clock, history=history)
 
 
 def _positive_int(text: str) -> int:
@@ -875,6 +928,8 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
         print(
             f"{r.source:<22} {'ok' if r.ok else 'error'}  {len(r.drafts)} item(s)  {r.error or ''}"
         )
+    if getattr(args, "hud_history", None):
+        _record_history(args.hud_history, hub, clock)
     if args.notify_topic:
         from homelabnext.notify import CeilingSender, Notifier, NtfySender
         from homelabnext.notify.ceiling import ceiling_from_flag

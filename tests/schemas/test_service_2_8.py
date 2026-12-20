@@ -48,6 +48,8 @@ def test_tlp_ceiling_validates_in_2_8_only_and_reaches_the_model():
     assert sc.errors_for(CURRENT, doc, REG) == [] and _problems(doc) == []
     legacy = copy.deepcopy(doc)
     for service in legacy["services"].values():
+        service.pop("recovery", None)  # 2.17
+        service.pop("start_without", None)  # 2.17
         if service.get("metrics"):
             service["metrics"].pop("scheme", None)
             service["metrics"].pop("auth", None)

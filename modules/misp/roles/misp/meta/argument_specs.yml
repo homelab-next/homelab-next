@@ -5,6 +5,10 @@ argument_specs:
       database, cache) with secrets from references, the background workers started and every account's
       API key set.
     options:
+      misp_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {db: {engine: sql, method: mysql-dump, schedule: 24h, retain: 14, rto: 12h, rpo: 24h}}
       misp_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. cti).

@@ -13,6 +13,8 @@
       - restore_drill_namespace is match('^[A-Za-z0-9_-]*\Z')
       - restore_drill_secret_env.PBS_PASSWORD | default('') | length > 0
       - restore_drill_expect_export | difference(restore_drill_guests | map(attribute='id') | list) | length == 0
+      - restore_drill_namespaces.keys() | difference(restore_drill_guests | map(attribute='id') | list) | length == 0
+      - restore_drill_namespaces.values() | select('match', '^[A-Za-z0-9_-]+\Z') | list | length == restore_drill_namespaces | length
       - restore_drill_vmids.keys() | difference(restore_drill_guests | map(attribute='id') | list) | length == 0
       - restore_drill_config_file is match('^/[A-Za-z0-9._/-]+\Z') and restore_drill_scratch_dir is match('^/[A-Za-z0-9._/-]{2,}\Z')
     fail_msg: >-
@@ -27,7 +29,7 @@
       {%- set out = [] -%}
       {%- for g in restore_drill_guests -%}
       {%- set vmid = restore_drill_vmids[g.id] | default(-1) | int -%}
-      {%- set _ = out.append({'id': g.id, 'name': g.name, 'vmid': vmid, 'expect_export': g.id in restore_drill_expect_export}) -%}
+      {%- set _ = out.append({'id': g.id, 'name': g.name, 'vmid': vmid, 'expect_export': g.id in restore_drill_expect_export, 'namespace': restore_drill_namespaces[g.id] | default('')}) -%}
       {%- endfor -%}
       {{ out }}
 

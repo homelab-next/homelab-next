@@ -111,3 +111,6 @@ assemblyline_start: true
 assemblyline_validate_with_docker: true
 assemblyline_health_timeout: 15
 assemblyline_ready_timeout: 900
+# how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
+assemblyline_recovery:
+  datastore: {engine: search, method: search-snapshot, schedule: 24h, retain: 14, rto: 8h, rpo: 24h}

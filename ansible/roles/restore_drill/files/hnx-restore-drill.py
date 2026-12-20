@@ -50,6 +50,7 @@ import urllib.request
 
 SCHEMA = "homelabnext.restore-drill/1"
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
+NAMESPACE = re.compile(r"^[A-Za-z0-9_-]*\Z")
 GUEST_ID = re.compile(r"^(?:guest:)?[a-z0-9][a-z0-9-]*\Z")
 LOOP = re.compile(r"^/dev/loop\d+\Z")
 # a loop device's partition nodes appear, and a detach completes, a moment after losetup returns
@@ -113,6 +114,7 @@ def load_config(path):
             not GUEST_ID.match(str(g.get("id", "")))
             or not NAME.match(str(g.get("name", "")))
             or not isinstance(g.get("vmid"), int)
+            or not NAMESPACE.match(str(g.get("namespace", "")))
         ):
             raise ValueError(
                 f"guest {g!r}: an id (guest:<name>), a plain name and a numeric vmid are required"
@@ -185,6 +187,11 @@ def client_cli(cfg):
     return cfg["client_cli"]
 
 
+def namespace(cfg, guest):
+    """The guest's own backup namespace (a guest on another node), else the config's."""
+    return guest.get("namespace") or cfg["namespace"]
+
+
 def repository(cfg, store):
     return f"{cfg['authid']}@{cfg['host']}:{store}"
 
@@ -198,7 +205,7 @@ def newest_snapshot(cfg, guest, store, env, at):
             "--repository",
             repository(cfg, store),
             "--ns",
-            cfg["namespace"],
+            namespace(cfg, guest),
             "--output-format",
             "json",
         ],
@@ -355,6 +362,14 @@ def check_export(manifest_rel, cfg, scratch, at, root):
         raise Drill(
             f"export of {app}: the last run failed for {', '.join(sorted(stale))} (stale dump)"
         )
+    # `dumps` (what wrote each dump: digest, engine version, fingerprint, owner) is newer than the
+    # manifest: an older one has none and is read as before; a present one must have its shape
+    for svc, job in (meta.get("jobs") or {}).items():
+        if "dumps" in job and not (
+            isinstance(job["dumps"], dict)
+            and all(isinstance(d, dict) for d in job["dumps"].values())
+        ):
+            raise Drill(f"export of {app}: the dump record of {svc} is malformed")
     entries = []
     for line in read_text(root, base_rel + "/listing.sha256").splitlines():
         digest, _, rel = line.partition("  ")
@@ -457,7 +472,7 @@ def drill_guest(cfg, guest, store, secrets, at=None):
                 "--repository",
                 repository(cfg, store),
                 "--ns",
-                cfg["namespace"],
+                namespace(cfg, guest),
             ],
             env=env,
         )

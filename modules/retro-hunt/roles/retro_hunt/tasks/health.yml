@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy: the settings, the two credential files and the CA are in place with the right modes, and
+# the command itself, run as the service user, accepts the settings (`hnx retro check`: no lake, no
+# platform). It does not run the job and does not call the lake (a lake that is behind is not an
+# unhealthy role; `hnx retro status` says where the job stands). Reads only.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Stat the settings, the CA and the two credential files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ retro_hunt_config_file }}"
+        - "{{ retro_hunt_ca_file }}"
+        - "{{ retro_hunt_cred_dir }}/reader-password"
+        - "{{ retro_hunt_cred_dir }}/threat-intel-key"
+      register: retro_hunt_stats
+    - name: They exist
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: "retro-hunt: {{ item.item }} is missing"
+      loop: "{{ retro_hunt_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+    - name: Both credentials are 0600 (the run refuses one readable by group or others)
+      ansible.builtin.assert:
+        that: item.stat.mode == '0600'
+        fail_msg: "retro-hunt: {{ item.item }} is not 0600"
+      loop: "{{ retro_hunt_stats.results[2:] }}"
+      loop_control:
+        label: "{{ item.item }}"
+    - name: The command accepts the settings, as the service user (root reads what it cannot)
+      ansible.builtin.command:
+        argv: "{{ retro_hunt_as_service_user + [retro_hunt_hnx_bin, 'retro', 'check', '--config', retro_hunt_config_file] }}"
+      changed_when: false
+  tags: [health]

@@ -14,7 +14,7 @@
       "owner": "maintainers",
       "path": "tools/migrate/agent_audit_backfill.py",
       "purpose": "Turn an archived agentmetry SQLite audit database into staged gzip NDJSON batches for the lake's agent_audit table (plan the archive, stage the batches in a local directory, upload them to the staging bucket), so the old audit events land in the same table the receiver fills.",
-      "status": "active",
+      "status": "deprecated",
       "trigger": [
         "manual"
       ]
@@ -305,6 +305,26 @@
       "status": "active",
       "trigger": [
         "make:brand"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the runner answered with a result (its status says whether the program succeeded)",
+        "1": "the runner service refused the request",
+        "100": "the runner service could not be reached",
+        "2": "the request identity or the params are missing"
+      },
+      "id": "broker-example-codemode-execute",
+      "inputs": "the validated params as JSON on stdin; HNX_BROKER_REQUEST_ID and HNX_BROKER_ACTOR; the CODEMODE_RUNNER_SOCKET secret (the path of the runner service's listen socket)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the execution result (schemas/codemode/execution_result) as JSON on stdout",
+      "owner": "broker",
+      "path": "examples/broker/handlers/codemode-execute.sh",
+      "purpose": "Broker handler for codemode.execute; hands the execution request to the Code Mode runner service and prints its execution result.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -840,6 +860,25 @@
     },
     {
       "exit": {
+        "0": "the client ran and succeeded (otherwise the client's own exit code)",
+        "127": "the real client could not be started",
+        "3": "the prompt or the call shape was refused; the client was not started"
+      },
+      "id": "cti-pipeline-prompt-guard",
+      "inputs": "the prompt on stdin and the client's arguments; the guard's settings file",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the real client's output and exit code; one record line per call (no prompt text)",
+      "owner": "platform",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/templates/guard-wrapper.sh.j2",
+      "purpose": "Stand in for the cloud CLI on the CTI jobs' PATH and pass the prompt through hnx prompt-check exec before the real client runs.",
+      "status": "active",
+      "trigger": [
+        "role:cti_pipeline"
+      ]
+    },
+    {
+      "exit": {
         "0": "every step succeeded",
         "1": "a step failed, could not start or was killed by a signal (its own status is in the run record; the steps after it did not run)",
         "143": "stopped (SIGTERM to the wrapper, the dispatcher's cancel)",
@@ -897,6 +936,27 @@
     },
     {
       "exit": {
+        "0": "the research was judged ok and no alert post failed",
+        "1": "the run ended not ok (empty, engine_error, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written",
+        "143": "stopped by SIGTERM (the research is asked to terminate; no record)",
+        "2": "refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)"
+      },
+      "id": "cti-research",
+      "inputs": "the job table, the source lists and the prompt templates (the config directory), the research service's HTTP API (account from systemd credentials), the dispatcher's run file (through its reader)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-cti-research",
+      "kind": "job",
+      "language": "python",
+      "outputs": "<lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines",
+      "owner": "operator",
+      "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research.py",
+      "purpose": "Run one bounded research on the research service for a named subject and source list, judge the report against the floors, tag it by form and write one record and a last-run summary under the lane's root.",
+      "status": "active",
+      "trigger": [
+        "role:cti_research"
+      ]
+    },
+    {
+      "exit": {
         "0": "no reference remains",
         "1": "references remain",
         "2": "usage error"
@@ -931,6 +991,46 @@
       "status": "active",
       "trigger": [
         "role:technitium"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the records were listed",
+        "1": "refused input or an error from the server (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "dns-zone-read",
+      "inputs": "the API address as the one argument; the reader's session token in the environment variable HNX_DNS_READ_TOKEN",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"dns_records\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "modules/technitium/census/technitium_read.py",
+      "purpose": "List the dns provider's records by name and owner marker for the module census, through a read-only scoped identity (never a write, never a setting).",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the answer was printed (false is the answer to anything it cannot decide)",
+        "2": "usage error"
+      },
+      "id": "docs-lane",
+      "inputs": "the git diff between a base commit and HEAD (--base, --head); the event name; the labels on the pull request",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line, docs_only=true or docs_only=false",
+      "owner": "maintainers",
+      "path": "tools/docs_lane.py",
+      "purpose": "Decide whether a pull request's diff is documentation only (the docs fast lane): print docs_only=true or docs_only=false.",
+      "status": "active",
+      "trigger": [
+        "ci:ci/precheck",
+        "ci:codeql/lane",
+        "ci:pr-guard/guard",
+        "script:pr-guard"
       ]
     },
     {
@@ -1519,9 +1619,29 @@
     },
     {
       "exit": {
+        "0": "the clients were listed",
+        "1": "refused input or an error from the IdP (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "keycloak-read",
+      "inputs": "settings as one JSON document on stdin (address, server_name, cafile, realm); the reader's bearer token in the environment variable HNX_IDP_READ_TOKEN",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"sso_clients\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "modules/keycloak/census/keycloak_read.py",
+      "purpose": "List the realm's SSO clients by name and owner label for the module census, through a read-only scoped identity (never a secret, never a write).",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "safe to start",
         "3": "the compose configuration could not be resolved (nothing was run)",
-        "4": "refused"
+        "4": "refused",
+        "5": "a published port is already bound on this host (only with --ports, and in smoke.sh)"
       },
       "id": "lab-bind-guard",
       "inputs": "LAB_BIND and the credentials (environment, .env, .env.example), then the configuration docker compose resolves from them",
@@ -1711,7 +1831,8 @@
         "1": "a service or check failed",
         "2": "usage",
         "3": "docker or compose missing, or the compose configuration could not be resolved",
-        "4": "refused a non-loopback LAB_BIND or published port"
+        "4": "refused a non-loopback LAB_BIND or published port",
+        "5": "a published port is already bound on this host"
       },
       "id": "lab-smoke",
       "inputs": "compose/lab-in-a-box settings (.env.example, .env, environment)",
@@ -1880,12 +2001,14 @@
         "timer:prometheus/alerts",
         "timer:prowler/scan",
         "timer:restore_drill/drill",
+        "timer:retro_hunt/retro-hunt-run",
         "timer:risk_score/risk-score-run",
         "timer:rkhunter/scan",
         "timer:source_census/source-census-run",
         "timer:status_hub/hnx-hub-collect",
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
+        "timer:suricata/hnx-suricata-metrics",
         "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",
@@ -1923,6 +2046,7 @@
         "ci:release/build",
         "make:leak-scan",
         "make:leak-scan-history",
+        "make:ratchets",
         "make:secret-scan",
         "pre-commit:leak-scan",
         "pre-commit:secret-scan",
@@ -2548,6 +2672,25 @@
     },
     {
       "exit": {
+        "0": "the pull request is documentation only (and no guarded path changed), or all twelve shards ran and passed",
+        "1": "a shard was skipped, cancelled or failed, or the wait ran out",
+        "2": "usage error"
+      },
+      "id": "pr-guard",
+      "inputs": "the git diff between a base and a head commit, the labels on the pull request, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), main's tools/docs_lane.py",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line per reason and a final verdict line on stdout",
+      "owner": "maintainers",
+      "path": "tools/pr_guard.py",
+      "purpose": "Hold a pull request to the full suite unless its whole diff is documentation: wait for the twelve test shards on the head commit and require that they really ran and passed.",
+      "status": "active",
+      "trigger": [
+        "ci:pr-guard/guard"
+      ]
+    },
+    {
+      "exit": {
         "0": "every gate passed",
         "1": "some gate failed (the targets are named)",
         "2": "the base could not be decided in CI"
@@ -2595,13 +2738,13 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
-      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
+      "inputs": "the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
       ],
       "kind": "check",
       "language": "python",
-      "outputs": "one line per violation; --update rewrites the baseline when no product's total rises",
+      "outputs": "one line per violation (with --identifiers, a product in a consumer-facing name or a stale reviewed entry); --update rewrites the baseline when no product's total rises",
       "owner": "maintainers",
       "path": "tools/product_name_lint.py",
       "purpose": "Fail when a product name appears in the core outside its provider module, beyond the shrinking baseline.",
@@ -2953,6 +3096,26 @@
     },
     {
       "exit": {
+        "0": "metrics written (hnx_network_sensor_up is 0 when the engine did not answer)",
+        "2": "the metrics could not be written"
+      },
+      "id": "suricata-metrics",
+      "inputs": "suricatasc's dump-counters output (read-only, over the engine's unix socket)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-suricata-metrics",
+      "kind": "job",
+      "language": "python",
+      "outputs": "hnx_suricata.prom in the textfile directory, written atomically",
+      "owner": "platform",
+      "path": "modules/suricata/roles/suricata/files/hnx-suricata-metrics.py",
+      "purpose": "Write the sensor's own capture counters (packets, kernel drops, stream reassembly insert failures) as node-exporter textfile metrics, so the metrics service can alert on a drop ratio or on reassembly failures.",
+      "status": "active",
+      "trigger": [
+        "timer:suricata/hnx-suricata-metrics",
+        "role:suricata"
+      ]
+    },
+    {
+      "exit": {
         "0": "sealed, checked, staged or pruned",
         "1": "the backup, the destination or the request is refused (the reason on stderr)",
         "2": "usage error"
@@ -2968,6 +3131,25 @@
       "status": "active",
       "trigger": [
         "role:synapse_cortex"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every file at its count",
+        "1": "a file with more hand-written table names than its count (or one not listed), or fewer (lower the count)",
+        "2": "usage error or a malformed allowlist"
+      },
+      "id": "table-name-lint",
+      "inputs": "schemas/**/*.json (each x-lake.table); the tracked text files outside schemas/ and docs/; tools/table_name.allow.yml",
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per file above or below its reviewed count",
+      "owner": "maintainers",
+      "path": "tools/table_name_lint.py",
+      "purpose": "Fail when a lake table's name is written by hand outside schemas/ (ADR-0001 decision 2), beyond the counts in tools/table_name.allow.yml.",
+      "status": "active",
+      "trigger": [
+        "make:gates"
       ]
     },
     {

@@ -36,6 +36,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [vulnerability-intake](vulnerability-intake/README.md) | host vulnerability scans (Trivy) into the lake's vulnerability_finding table |
 | [source-census](source-census/README.md) | flags log sources that went silent |
 | [risk-score](risk-score/README.md) | scores each visible host from its findings; a host it cannot see has no score |
+| [retro-hunt](retro-hunt/README.md) | searches the lake's history once a day for newly known indicators; a hit is found later, never an alert |
 | [honeypot](honeypot/README.md) | ingests honeypot events and writes a daily intel report |
 | [velociraptor](velociraptor/README.md) | endpoint forensics |
 | [dfir-iris](dfir-iris/README.md) | case management |
@@ -47,6 +48,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 |---|---|
 | [misp](misp/README.md) | threat-intelligence platform |
 | [intelowl](intelowl/README.md) | observable enrichment |
+| [cti-research](cti-research/README.md) | Moriarty: scheduled CTI briefs through the research service, run as orchestration job units |
 | [intel-ingest](intel-ingest/README.md) | daily job writing threat-intel indicators as graph nodes |
 | [cti-pipeline](cti-pipeline/README.md) | site-built threat-intelligence app run as orchestrated jobs |
 | [assemblyline](assemblyline/README.md) | file analysis pipeline for self-audit |

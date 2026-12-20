@@ -138,6 +138,12 @@ in either direction, so a handler's "this needs a person's approval" can never b
 manifest entry that says `false`. A service built from documents that were not validated still
 requires approval when either one asks for it.
 
+`codemode.execute` is an exec action like any other: its handler is the Code Mode runner
+service's client (`hnx codemode execute-client`, [CM-8a](codemode.md#cm-8a-the-runner-as-a-service);
+example `examples/broker/handlers/codemode-execute.*` in `examples/broker/manifest.codemode.yml`).
+The client holds no key; a handler unit that reaches a runner on another host by SSH holds that
+one key and needs `network: true` in its `broker_handler_units` entry.
+
 A handler document (1.2) may also carry `result_schema`: a JSON Schema object describing the
 handler's `output` once decoded as JSON. The broker checks only that it is a valid 2020-12 schema
 when it loads the document (a malformed one refuses the manifest, naming the file); it does **not**
@@ -1400,9 +1406,13 @@ broker scenario's `bus-acl` step sends the reply attacks against a real bus, and
                          "$JS.ACK.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.*",
                          "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.>",
                          "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-proposal-created",
+                         "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-decision-requested",
                          "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-proposal-created",
+                         "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-decision-requested",
                          "$JS.ACK.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.*",
-                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.>"]},
+                         "$JS.ACK.HNXLAB_BROKER.st2-decision-requested.*.*.*.*.*",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.>",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-decision-requested.*.*.*.*.>"]},
    "subscribe": {"allow": ["_INBOX.hnx-st2-bridge.>"]}}}
 ]
 ```

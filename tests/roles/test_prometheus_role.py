@@ -646,17 +646,17 @@ tests:
     interval: 1m
     input_series:
       # 25 hours of 1 (1500 1-minute samples), past the 24h window
-      - {series: 'host_reboot_required{instance="a", guest="hnx-core-01"}', values: '1x1500'}
+      - {series: 'host_reboot_required{instance="a", guest="core-host"}', values: '1x1500'}
       # 25 hours of 0 (never pending)
-      - {series: 'host_reboot_required{instance="b", guest="hnx-apps-01"}', values: '0x1500'}
+      - {series: 'host_reboot_required{instance="b", guest="apps-host"}', values: '0x1500'}
       # pending for 10h then cleared for the rest: no streak reaches 24h
-      - {series: 'host_reboot_required{instance="c", guest="hnx-edge-01"}', values: '1x600 0x900'}
+      - {series: 'host_reboot_required{instance="c", guest="edge-host"}', values: '1x600 0x900'}
     alert_rule_test:
       - eval_time: 25h
         alertname: HostRebootRequired
         exp_alerts:
-          - exp_labels: {severity: warning, instance: a, guest: hnx-core-01}
-            exp_annotations: {summary: "hnx-core-01 has had a reboot pending for over 24h: nothing has acted on it"}
+          - exp_labels: {severity: warning, instance: a, guest: core-host}
+            exp_annotations: {summary: "core-host has had a reboot pending for over 24h: nothing has acted on it"}
 """
 
 
@@ -2064,6 +2064,32 @@ def test_a_site_that_expects_siem_delivery_is_paged_when_every_siem_series_is_go
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_the_network_sensor_rules_alert_on_drop_ratio_reassembly_failures_and_a_blind_export(
+    tmp_path,
+):
+    r = render(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    by = {
+        x["alert"]: x
+        for g in rules["groups"]
+        if g["name"] == "hnx-network-sensor"
+        for x in g["rules"]
+    }
+    assert sorted(by) == [
+        "NetworkSensorKernelDropsHigh",
+        "NetworkSensorMetricsBlind",
+        "NetworkSensorStreamInsertFailures",
+    ]
+    drops = by["NetworkSensorKernelDropsHigh"]["expr"]
+    assert "increase(hnx_network_sensor_capture_kernel_drops[15m])" in drops and "0.05 *" in drops
+    assert (
+        "hnx_network_sensor_tcp_insert_data_normal_fail"
+        in by["NetworkSensorStreamInsertFailures"]["expr"]
+    )
+    assert "hnx_network_sensor_up == 0" in by["NetworkSensorMetricsBlind"]["expr"]
+
+
 def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a_blind_check(
     tmp_path,
 ):
@@ -2078,6 +2104,7 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
         "LakeHealthExportMissing",
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
+        "LakeWriterCommitSlowerThanStaging",
         "LakeWriterNeverRan",
         "LakeWriterRejectBacklogAccumulating",
         "LakeWriterRowsSilentlyRejected",
@@ -2219,6 +2246,60 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, mountpoint: /data, fstype: ext4}
             exp_annotations: {summary: "a /data is filling at its recent rate and will be full within 24 h (-740B projected)"}
+  - name: a module slice the kernel keeps throttling at its MemoryHigh fires; a flat counter and one throttled only once do not (LL-735)
+    interval: 1m
+    input_series:
+      - {series: 'hw_slice_memory_high_events_total{instance="a", slice="hnx_m-server"}', values: '0+100x40'}
+      - {series: 'hw_slice_memory_high_events_total{instance="b", slice="hnx_m-server"}', values: '6500000x40'}
+      - {series: 'hw_slice_memory_high_events_total{instance="c", slice="hnx_m-server"}', values: '0x5 50x35'}
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SliceMemoryThrottled
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, slice: hnx_m-server}
+            exp_annotations: {summary: "a slice hnx_m-server was throttled at its MemoryHigh 1000 time(s) in 10 minutes: raise the module's memory_mb (its footprint) or lower its container limits"}
+  - name: a module slice that spends a tenth of five minutes waiting for memory fires; a calm one does not (LL-735)
+    interval: 1m
+    input_series:
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="a", slice="hnx_m-server"}', values: '0x5 25x35'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="b", slice="hnx_m-server"}', values: '4x40'}
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SliceMemoryPressure
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SliceMemoryPressure
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, slice: hnx_m-server}
+            exp_annotations: {summary: "a slice hnx_m-server spent 25% of the last five minutes waiting for memory"}
+  - name: a lake table committing more slowly than rows arrive fires after 30 minutes; one that keeps up, or within the estimate's slack, does not (LL-661)
+    interval: 1m
+    input_series:
+      # a: 60 rows a minute arrive, 10 a minute leave
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="a", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="a", table="t"}', values: '0+10x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="a", table="t"}', values: '0x120'}
+      # b: keeps up
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="b", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="b", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="b", table="t"}', values: '0x120'}
+      # c: 57 committed and 3 refused of every 60 that arrive; the refused rows left the queue too
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="c", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="c", table="t"}', values: '0+57x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="c", table="t"}', values: '0+3x120'}
+      # d: nothing arrives and nothing leaves
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="d", table="t"}', values: '5x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="d", table="t"}', values: '5x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="d", table="t"}', values: '0x120'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LakeWriterCommitSlowerThanStaging
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: LakeWriterCommitSlowerThanStaging
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, table: t}
+            exp_annotations: {summary: "a lake table t: rows are being committed more slowly than they arrive (0.2 rows/s committed) for 30 minutes: a backlog is forming (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@t')"}
 """
 
 CERT_TESTS = """\

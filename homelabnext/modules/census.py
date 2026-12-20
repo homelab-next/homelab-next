@@ -110,6 +110,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from homelabnext.modules import labels
 from homelabnext.modules import loader as ld
 from homelabnext.notify import record as nr
 
@@ -151,6 +152,11 @@ MAX_LINES = 4096
 #: where a name belongs than a name, so it is refused (clipped in the message) and never persisted
 MCP_NAME_MAX = 64
 MAX_SOCKETS = 16384
+#: the name of a labelled object as its system holds it (a client id, a DNS name, a rule comment,
+#: a secret path): printable ASCII, never a control character or a space
+OBJECT_NAME_RE = re.compile(r"[A-Za-z0-9*_][A-Za-z0-9._:/@*+=-]{0,252}")
+#: the most labelled objects one kind may list (across every host)
+MAX_LABELLED = 65536
 #: one lake table as the catalog listing reports it, ``<namespace>.<name>`` (the inventory's
 #: ``table:<namespace>.<name>`` without its prefix: ``platform/module_inventory``, at most 129)
 TABLE_RE = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
@@ -267,6 +273,49 @@ def parse_mcp(configs: Any, host: str) -> tuple[set[str], list[str]]:
                 )
             names.add(name)
     return names, notes
+
+
+def parse_labelled(found: Any, host: str) -> dict[str, dict[str, str | None]]:
+    """The labelled objects one host's provider reads reported: per kind
+    (:data:`homelabnext.modules.loader.LABELLED_KINDS`) a list of ``{name, label}``, ``label``
+    null for an object that carries none.  A label is a module id (a firewall comment's
+    ``hnx:<id>`` is read as ``<id>``), ``hnx:core``, ``hnx:site`` or ``builtin``.  Names only:
+    nothing here can hold a value."""
+    if not isinstance(found, dict) or not found or not set(found) <= set(ld.LABELLED_KINDS):
+        raise CensusError(f"{host}: the labelled objects are not a map of kind to a list")
+    out: dict[str, dict[str, str | None]] = {}
+    for kind, objects in found.items():
+        if not isinstance(objects, list) or len(objects) > MAX_LABELLED:
+            raise CensusError(f"{host}: the {kind} are not a list of at most {MAX_LABELLED}")
+        held: dict[str, str | None] = {}
+        for i, obj in enumerate(objects, 1):
+            if not isinstance(obj, dict) or set(obj) != {"name", "label"}:
+                raise CensusError(f"{host}: {kind} object {i} is not {{name, label}}")
+            name = obj["name"]
+            if not isinstance(name, str) or not OBJECT_NAME_RE.fullmatch(name):
+                raise CensusError(f"{host}: {kind} object {i} has no valid name")
+            label = _owner_label(obj["label"], host, kind, name)
+            if name in held:
+                raise CensusError(f"{host}: {kind} {ld._shown(name)} is listed twice")
+            held[name] = label
+        out[kind] = held
+    return out
+
+
+def _owner_label(label: Any, host: str, kind: str, name: str) -> str | None:
+    """A label as the inventory holds it: a module id, a reserved label or ``builtin``; None for
+    no label."""
+    if label is None:
+        return None
+    if isinstance(label, str):
+        bare = label.removeprefix("hnx:")
+        if label in labels.OWNERS_NOT_MODULES:
+            return label
+        if label != bare and NAME_RE.fullmatch(bare) and len(bare) <= 64:
+            return bare
+        if NAME_RE.fullmatch(label) and len(label) <= 64:
+            return label
+    raise CensusError(f"{host}: {kind} {ld._shown(name)} has a label that is no owner")
 
 
 def parse_tables(found: Any, host: str) -> tuple[set[str], int]:
@@ -481,16 +530,23 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
     mcp_hosts = 0
     listening: list[dict[str, Any]] = []
     tables: set[str] = set()
+    labelled: dict[str, dict[str, str | None]] = {}
+    labelled_hosts = 0
     catalogs = 0
     tables_left = 0
     base = {"host", "enabled", "active", "pairs", "listening"}
     for file, host in sorted(expected.items()):
         doc = _read(root / file)
-        if not isinstance(doc, dict) or not base <= set(doc) <= base | {"agents", "mcp", "tables"}:
+        if not isinstance(doc, dict) or not base <= set(doc) <= base | {
+            "agents",
+            "mcp",
+            "tables",
+            "labelled",
+        }:
             raise CensusError(
                 f"{file}: not {{host, enabled, active, pairs, listening}} (and agents on a "
                 "broker host, mcp where MCP client configurations are installed, tables on a "
-                "lake catalog host)"
+                "lake catalog host, labelled where the provider read adapters ran)"
             )
         if doc["host"] != host:
             raise CensusError(f"{file}: written for {ld._shown(doc['host'])}")
@@ -512,6 +568,15 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
             mcp |= found_mcp
             stale_notes += absent
             mcp_hosts += 1
+        if "labelled" in doc:
+            labelled_hosts += 1
+            for kind, held in parse_labelled(doc["labelled"], host).items():
+                for name, label in held.items():
+                    if labelled.setdefault(kind, {}).setdefault(name, label) != label:
+                        raise CensusError(
+                            f"{host}: {kind} {ld._shown(name)} is labelled differently by "
+                            "another host"
+                        )
         if "tables" in doc:
             found_tables, left = parse_tables(doc["tables"], host)
             tables |= found_tables
@@ -553,6 +618,16 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
             "no host's census listed a lake catalog (module_census_catalog_url): tables not "
             "gathered"
         )
+    if labelled_hosts:
+        notes.append(
+            f"read labelled objects ({', '.join(sorted(labelled))}) on {labelled_hosts} host(s): "
+            f"{sum(map(len, labelled.values()))} object(s)"
+        )
+    unread = [k for k in ld.LABELLED_KINDS if k not in labelled]
+    if unread:
+        notes.append(
+            "no host's census read " + ", ".join(unread) + " (labelled objects): not gathered"
+        )
     if templates:
         notes.append(
             f"{templates} template unit(s) or instance(s) (hnx-<name>@...) left out: an instance "
@@ -563,6 +638,7 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
         | ({"agents"} if brokers else set())
         | ({"mcp_servers"} if mcp_hosts else set())
         | ({"tables"} if catalogs else set())
+        | set(labelled)
     )
     inventory: dict[str, Any] = {"schema_version": "1.0", "units": sorted(units)}
     if mcp_hosts:
@@ -571,7 +647,16 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
         inventory["agents"] = sorted(agents)
     if catalogs:
         inventory["tables"] = sorted(tables)
-    inventory["not_gathered"] = [k for k in ld.INVENTORY_KINDS if k not in gathered]
+    if labelled:
+        inventory["labelled"] = {
+            kind: [
+                {"name": n, **({"label": lb} if lb is not None else {})}
+                for n, lb in sorted(labelled[kind].items())
+            ]
+            for kind in ld.LABELLED_KINDS
+            if kind in labelled
+        }
+    inventory["not_gathered"] = [k for k in ld.GATHERABLE_KINDS if k not in gathered]
     inventory["listening"] = listening
     if records:
         inventory["notify_pairs"] = [

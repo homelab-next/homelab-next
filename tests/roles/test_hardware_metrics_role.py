@@ -681,3 +681,60 @@ def test_the_last_runs_collector_is_configured_and_a_host_without_records_is_hea
     )
     r = run_role(tmp_path, "hardware_metrics", "health", v)
     assert r.returncode != 0 and "source: last_runs" in r.stdout
+
+
+# ---- the slices collector (LL-735): a module slice throttled at its MemoryHigh ----------------------
+
+
+def _cgroup(tmp_path: Path) -> Path:
+    cg = tmp_path / "cgroup"
+    s = cg / "hnx.slice" / "hnx_lake.slice" / "hnx_lake-server.slice"
+    s.mkdir(parents=True)
+    # the shapes a cgroup v2 kernel writes (cgroup-v2 documentation)
+    (s / "memory.events").write_text(
+        "low 0\nhigh 6500000\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n"
+    )
+    (s / "memory.current").write_text("23622320128\n")
+    (s / "memory.high").write_text("23622320128\n")
+    (s / "memory.pressure").write_text(
+        "some avg10=12.50 avg60=9.00 avg300=4.25 total=123456\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+    )
+    free = cg / "hnx.slice" / "hnx_x.slice" / "hnx_x-server.slice"
+    free.mkdir(parents=True)
+    (free / "memory.events").write_text("low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+    (free / "memory.high").write_text("max\n")
+    return cg
+
+
+def test_the_slices_collector_reads_high_events_use_limit_and_pressure_of_each_module_slice(
+    tmp_path,
+):
+    r, prom = _collect(tmp_path, ["slices"], cgroup_dir=str(_cgroup(tmp_path)))
+    assert r.returncode == 0, r.stderr
+    lake = 'slice="hnx_lake-server"'
+    assert f"hw_slice_memory_high_events_total{{{lake}}} 6500000" in prom
+    assert f"hw_slice_memory_current_bytes{{{lake}}} 23622320128" in prom
+    assert f"hw_slice_memory_high_bytes{{{lake}}} 23622320128" in prom
+    assert f"hw_slice_memory_pressure_some_avg300{{{lake}}} 4.25" in prom
+    # a slice at "max" has no high limit to export, and none without pressure accounting
+    assert 'hw_slice_memory_high_events_total{slice="hnx_x-server"} 0' in prom
+    assert 'hw_slice_memory_high_bytes{slice="hnx_x-server"}' not in prom
+    assert 'hw_slice_memory_pressure_some_avg300{slice="hnx_x-server"}' not in prom
+    assert 'hw_collector_up{collector="slices"} 1' in prom
+
+
+def test_a_host_without_module_slices_exports_nothing_of_the_slices_collector(tmp_path):
+    cg = tmp_path / "empty-cgroup"
+    cg.mkdir()
+    r, prom = _collect(tmp_path, ["slices", "zfs"], cgroup_dir=str(cg))
+    assert r.returncode == 0, r.stderr
+    assert "hw_slice_" not in prom and 'collector="slices"' not in prom
+    assert 'hw_collector_up{collector="zfs"} 1' in prom
+
+
+def test_a_slice_whose_events_cannot_be_read_fails_the_collector_and_says_so(tmp_path):
+    cg = _cgroup(tmp_path)
+    (cg / "hnx.slice" / "hnx_lake.slice" / "hnx_lake-server.slice" / "memory.events").unlink()
+    _r, prom = _collect(tmp_path, ["slices"], cgroup_dir=str(cg))
+    assert 'hw_collector_up{collector="slices"} 0' in prom
+    assert "hw_slice_memory_high_events_total" not in prom

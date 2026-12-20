@@ -1402,3 +1402,102 @@ def test_a_line_separator_inside_a_string_does_not_cut_the_event(schemas, sep):
     assert rejects == []
     assert [r["uid"] for r in rows] == ["raw_archive-1", "raw_archive-2"]
     assert rows[0]["full_log"] == text
+
+
+# ------------------------------------------------------------------ row counters (LL-661)
+
+
+def _totals(tmp_path):
+    return lw.last_run(tmp_path / "state", "dns_activity")["totals"]
+
+
+def test_a_run_counts_the_rows_it_committed_and_the_first_run_counts_no_backlog(
+    lake, store, schemas, tmp_path
+):
+    for i in range(1, 4):
+        stage(
+            store,
+            "dns_activity",
+            f"b{i}.jsonl",
+            [event("dns_activity", i * 10 + j) for j in (1, 2)],
+        )
+    res = make(lake, store, schemas, tmp_path).run()
+    assert res["rows_written"] == 6
+    # three objects were already waiting when the writer first looked: not counted as arrivals
+    assert _totals(tmp_path) == {
+        "rows_staged": 0,
+        "rows_committed": 6,
+        "rows_rejected": 0,
+        "pending_after": 0,
+        "mean_rows": 2.0,
+    }
+
+
+def test_objects_that_arrive_while_the_writer_is_behind_count_as_staged_rows(
+    lake, store, schemas, tmp_path
+):
+    # a run with a time budget leaves 4 of 6 objects staged (each holds 2 rows)
+    for i in range(1, 7):
+        stage(
+            store,
+            "dns_activity",
+            f"a{i}.jsonl",
+            [event("dns_activity", i * 10 + j) for j in (1, 2)],
+        )
+    w = make(lake, store, schemas, tmp_path, max_commit_rows=1, max_run_s=10, monotonic=_Ticker(4))
+    res = w.run()
+    assert res["batches"] == 2 and res["pending_after"] == 4
+    assert _totals(tmp_path)["rows_committed"] == 4 and _totals(tmp_path)["rows_staged"] == 0
+    # five more objects arrive; the next run again reads only two before its budget ends
+    for i in range(1, 6):
+        stage(
+            store,
+            "dns_activity",
+            f"c{i}.jsonl",
+            [event("dns_activity", 100 + i * 10 + j) for j in (1, 2)],
+        )
+    w = make(lake, store, schemas, tmp_path, max_commit_rows=1, max_run_s=10, monotonic=_Ticker(4))
+    res = w.run()
+    assert res["batches"] == 2 and res["pending_after"] == 7
+    t = _totals(tmp_path)
+    # arrivals = 2 deleted + 7 pending - 4 pending before = 5 objects, 2 rows each
+    assert t["rows_staged"] == 10 and t["rows_committed"] == 8 and t["pending_after"] == 7
+    # committing (4 rows this run) is slower than staging (10 rows): the gap a backlog is made of
+    assert t["rows_staged"] - 0 > t["rows_committed"] - 4
+
+
+def test_a_refused_row_is_counted_as_rejected_not_committed(lake, store, schemas, tmp_path):
+    stage(
+        store,
+        "dns_activity",
+        "b1.jsonl",
+        [event("dns_activity", 1), event("dns_activity", 2, tlp=None)],
+    )
+    make(lake, store, schemas, tmp_path).run()
+    t = _totals(tmp_path)
+    assert t["rows_committed"] == 1 and t["rows_rejected"] == 1
+
+
+def test_the_totals_survive_a_partial_record_and_a_failed_run(lake, store, schemas, tmp_path):
+    stage(store, "dns_activity", "b1.jsonl", [event("dns_activity", 1)])
+    make(lake, store, schemas, tmp_path).run()
+    assert _totals(tmp_path)["rows_committed"] == 1
+    stage(store, "dns_activity", "b2.jsonl", [event("dns_activity", 2)])
+    stage(store, "dns_activity", "b3.jsonl", [event("dns_activity", 3)])
+    w = make(lake, store, schemas, tmp_path, record_every=1, max_commit_rows=1)
+    real = w._progress
+    seen = []
+
+    def spy(res, mark):
+        real(res, mark)
+        seen.append(lw.last_run(tmp_path / "state", "dns_activity"))
+
+    w._progress = spy
+    w.run()
+    # the partial record written between the commits still carries the earlier run's totals
+    assert seen and seen[0].get("partial") and seen[0]["totals"]["rows_committed"] == 1
+    assert _totals(tmp_path)["rows_committed"] == 3
+    lake.write_batch = lambda *a, **k: (_ for _ in ()).throw(lw.LakeError("away"))
+    stage(store, "dns_activity", "b4.jsonl", [event("dns_activity", 4)])
+    res = make(lake, store, schemas, tmp_path).run()
+    assert res["error"] and _totals(tmp_path)["rows_committed"] == 3

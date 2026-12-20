@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# The exit copy, as a tree: each lane's out/ and state/ under <data root>/export/<stamp>/<lane>/,
+# built beside its final name and renamed into place, so a half-written export is never mistaken for
+# a finished one. cp -a never follows a link a lane user planted.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Name this export
+      ansible.builtin.set_fact:
+        cti_research_export_stamp: "{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
+    - name: Build the export beside its final name
+      ansible.builtin.file:
+        path: "{{ cti_research_export_dir }}/.{{ cti_research_export_stamp }}.incoming/{{ item }}"
+        state: directory
+        owner: "{{ cti_research_owner }}"
+        group: "{{ cti_research_owner_group }}"
+        mode: "0700"
+      loop: "{{ cti_research_lanes }}"
+    - name: Copy each lane's records and summaries into it
+      ansible.builtin.command:
+        argv: [cp, -a, "{{ cti_research_data_root }}/{{ item.0 }}/{{ item.1 }}", "{{ cti_research_export_dir }}/.{{ cti_research_export_stamp }}.incoming/{{ item.0 }}/"]
+      loop: "{{ cti_research_lanes | product(['out', 'state']) | list }}"
+      loop_control:
+        label: "{{ item.0 }}/{{ item.1 }}"
+      changed_when: true
+    - name: Rename it into place
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ cti_research_export_dir }}/.{{ cti_research_export_stamp }}.incoming", "{{ cti_research_export_dir }}/{{ cti_research_export_stamp }}"]
+      changed_when: true
+  tags: [export]

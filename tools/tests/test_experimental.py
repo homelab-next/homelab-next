@@ -121,7 +121,9 @@ def job_problems(ci_doc: dict) -> list[str]:
     out = []
     if job.get("continue-on-error") is not True:
         out.append(f"{JOB}: must be continue-on-error: true (it blocks no merge)")
-    if "if" in job:
+    if job.get("if", "needs.precheck.outputs.docs_only != 'true'") != (
+        "needs.precheck.outputs.docs_only != 'true'"
+    ):  # only the docs-only lane's skip (tools/docs_lane.py) is allowed
         out.append(f"{JOB}: a job-level if: lets it stop running")
     runs = [str(s.get("run", "")).strip() for s in job.get("steps") or []]
     if "make experimental PY=python" not in runs:
@@ -138,10 +140,13 @@ def job_problems(ci_doc: dict) -> list[str]:
 
 def test_the_list_is_valid_and_names_the_operator_s_cuts():
     components = {c.name: c for c in ex.load()}
-    assert {"code-mode", "strategy", "projects-store"} <= set(components)
-    # the playbook engine is the one experimental (built on) entry, the rest are frozen
-    assert sorted(c.status for c in components.values()).count("experimental") == 1
-    assert components["code-mode"].status == "frozen"
+    assert {"strategy", "projects-store"} <= set(components)
+    # the automation engine left the list on 2026-12-19; what remains is frozen
+    assert "automation-engine" not in components
+    assert sorted(c.status for c in components.values()).count("experimental") == 0
+    # Code Mode left the list on 2026-12-19, its gates and tests blocking again
+    assert "code-mode" not in components
+    assert components["strategy"].status == "frozen"
 
 
 @pytest.mark.static
@@ -220,14 +225,14 @@ def test_a_gate_put_back_into_make_check_or_a_required_job_is_caught():
     make = MAKEFILE.read_text(encoding="utf-8")
     ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
     assert blocking_problems(components, make + "\ncheck: strategy\n", ci)
-    gate = next(g for c in components for g in c.gates if "workflows" in g)
+    gate = next(g for c in components for g in c.gates if "strategy check" in g)
     put_back = make.replace(
         "\t$(PY) -m homelabnext.cli workflows validate\n",
         "\t$(PY) -m homelabnext.cli workflows validate\n\t$(PY) " + gate.split(" ", 1)[1] + "\n",
     )
     assert put_back != make and blocking_problems(components, put_back, ci)
     ci["jobs"]["precheck"]["steps"].append(
-        {"run": "python -m homelabnext.cli codemode gen --check"}
+        {"run": "python -m homelabnext.strategy check examples/strategy"}
     )
     assert blocking_problems(components, make, ci)
 
@@ -270,13 +275,10 @@ def test_the_conformance_harness_leaves_out_exactly_the_listed_capabilities():
     listed = ex.experimental_capabilities(ex.load())
     assert sorted(EXPERIMENTAL) == sorted(listed)
     assert set(listed) <= set(CAPABILITIES)
-    # the frozen components own them: Code Mode its two suites. The projects suite stays blocking
-    # although the home-built store is frozen, since it also checks the OpenProject adapter
+    # no component owns one since Code Mode left the list (2026-12-19). The projects suite stays
+    # blocking although the home-built store is frozen, since it also checks the OpenProject adapter
     owner = {cap: c.name for c in ex.load() for cap in c.conform}
-    assert owner == {
-        "codemode-executor": "code-mode",
-        "codemode-runner": "code-mode",
-    }
+    assert owner == {}
     assert "projects" not in listed
 
 
@@ -310,10 +312,9 @@ def test_no_test_is_marked_experimental_by_hand():
 def test_the_listed_tests_are_marked_and_others_are_not():
     # the plugin's own decision, on real node paths: a listed file is marked, its neighbour is not
     paths = ex.marked_paths(ex.load())
-    engine = next(p for p in paths if p.startswith("tests/workflows/"))
-    assert ex.is_experimental(engine, paths)
+    assert ex.is_experimental("tests/strategy/test_strategy.py", paths)
     assert not ex.is_experimental("tests/workflows/test_workflows_validate.py", paths)
-    assert ex.is_experimental("tests/codemode/test_runner.py", paths)
+    assert not ex.is_experimental("tests/codemode/test_runner.py", paths)
     assert not ex.is_experimental("tests/mcp/test_mcp_launch.py", paths)
 
 
@@ -341,7 +342,7 @@ def test_no_blocking_job_selects_an_experimental_test():
     ci = yaml.safe_load(CI.read_text(encoding="utf-8"))
     paths = ex.marked_paths(ex.load())
     assert blocking_selection_problems(ci, paths) == []
-    ci["jobs"]["precheck"]["steps"].append({"run": "python -m pytest -q tests/workflows"})
+    ci["jobs"]["precheck"]["steps"].append({"run": "python -m pytest -q tests/strategy"})
     assert blocking_selection_problems(ci, paths)
 
 

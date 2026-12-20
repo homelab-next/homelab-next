@@ -32,6 +32,6 @@ firewall_rules:
 capability: cap:inference
 capability_groups: [cap_inference]
 tags: [prod]
-backup: {policy: none}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}
 owners: {primary: platform-team}
 baseline: {names: [model-runtime]}

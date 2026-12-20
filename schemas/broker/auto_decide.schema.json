@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/broker/auto_decide/1.0",
+  "x-draft": "The plan to auto-decide validated vault proposals (rung 2): homelabnext.autodecide reads it; nothing acts on it until the broker's policy approver exists, so the format may still change.",
+  "title": "Vault auto-decide policy",
+  "description": "What the pure auto-decide evaluator does with one proposal and the validator's verdict on it: the mode, the classes of proposal, the rules (first match wins; no match leaves the proposal to a person), what is never decided automatically and the verdict's own conditions. Owned by the operator. It can ADD terms to the code's hard never-automatic list (hard_never.add) and can never remove one: a document that names a removal fails this schema. There are no caps or rate limits in it (operator, 2026-12-20): a runaway is stopped by the kill switches and the self-trip, never throttled.",
+  "type": "object",
+  "properties": {
+    "version": { "const": 1 },
+    "mode": {
+      "enum": ["off", "shadow", "enforce"],
+      "description": "off: every result is the person. shadow: results are logged, never enforceable. enforce: a result is enforceable when its rule's group is on in `enforce` and the rule is not shadow_only."
+    },
+    "enforce": {
+      "type": "object",
+      "description": "Group name -> whether rules of that group may act when the mode is enforce.",
+      "additionalProperties": { "type": "boolean" }
+    },
+    "applies_to": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "minLength": 1 },
+        "filed_by": { "type": "string", "minLength": 1 },
+        "header_version": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "verdict": {
+      "type": "object",
+      "properties": {
+        "lane": { "type": "string", "minLength": 1 },
+        "writer": { "type": "string", "minLength": 1 },
+        "require": {
+          "type": "array",
+          "items": { "enum": ["proposal_sha256", "written_at"] },
+          "uniqueItems": true,
+          "description": "Stamps the vault server writes; a verdict without one is an old verdict and is left to a person."
+        },
+        "label_must_match_card": { "type": "boolean" },
+        "max_age_days": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "classes": {
+      "type": "object",
+      "description": "Named classes of proposal. Every listed condition must hold.",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/class" }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "description": "First match wins. A rule that matches the label and class but misses its `require` leaves the proposal to a person; it never falls through to a later rule.",
+      "items": { "$ref": "#/$defs/rule" }
+    },
+    "hard_never": {
+      "description": "The code's base list is always on. `built-in` (or absent) keeps just that; `add` lists more phrases. Nothing here can shorten the base list.",
+      "oneOf": [
+        { "const": "built-in" },
+        {
+          "type": "object",
+          "properties": {
+            "add": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 2, "maxLength": 80 },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "never_auto": {
+      "type": "object",
+      "properties": {
+        "types": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "agents": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "verdict_flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": { "type": ["boolean", "string"] }
+          },
+          "description": "Verdict front matter that sends the proposal to a person, such as {escalate: true}."
+        },
+        "front_matter": {
+          "type": "array",
+          "items": { "enum": ["disagreeing-blocks", "missing-fields", "overrides-auto-decision"] },
+          "uniqueItems": true
+        },
+        "card_markers": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 2 },
+          "description": "Text in the proposal showing it was cut or screened."
+        },
+        "text_names": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 2 },
+          "description": "Substrings (case-insensitive) that make a proposal about the guard rails themselves."
+        },
+        "never_auto_approve_only": {
+          "type": "boolean",
+          "description": "true: `types` and `text_names` block approvals only; agents, verdict flags, front matter and card markers block both."
+        }
+      },
+      "additionalProperties": false
+    },
+    "note_max_chars": { "type": "integer", "minimum": 200, "maximum": 2000 }
+  },
+  "required": ["version", "mode", "rules"],
+  "additionalProperties": false,
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$(?!\\n)" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,63}$(?!\\n)" },
+    "severity": { "enum": ["info", "low", "medium", "high"] },
+    "label": { "type": "string", "pattern": "^[A-Z][A-Z-]{2,40}$(?!\\n)" },
+    "class": {
+      "type": "object",
+      "properties": {
+        "proposal_severity": { "type": "array", "items": { "$ref": "#/$defs/severity" }, "minItems": 1 },
+        "verdict_severity": {
+          "type": "array",
+          "items": { "enum": ["info", "low", "medium", "high", "absent"] },
+          "minItems": 1,
+          "description": "The validator's own severity; `absent` allows a verdict that carries none."
+        },
+        "type": { "type": "string", "minLength": 1 },
+        "agent": { "type": "string", "minLength": 1 }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "decision": { "enum": ["approve", "deny"] },
+        "verdicts": { "type": "array", "items": { "$ref": "#/$defs/label" }, "minItems": 1, "uniqueItems": true },
+        "class": { "$ref": "#/$defs/name" },
+        "require": { "enum": ["duplicate_of", "superseded_by"] },
+        "group": { "$ref": "#/$defs/name" },
+        "shadow_only": {
+          "const": true,
+          "description": "The rule can never return an enforceable decision, whatever `enforce` says. Promoting it means removing this key."
+        }
+      },
+      "required": ["id", "decision", "verdicts"],
+      "additionalProperties": false
+    }
+  }
+}

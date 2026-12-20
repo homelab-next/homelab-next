@@ -343,6 +343,34 @@ def changed_records(root: Path, base: str, swaps: str = SWAPS) -> list[str]:
     return sorted(r for r in rels if r.endswith(_RECORD_SUFFIXES) and (root / r).exists())
 
 
+def _extend_leaves_lab(record: Any, old: Any, head: Any, roles: str) -> list[str]:
+    """An ``extend`` leg carries no report of its own (the role's model is already evidenced), so
+    its new binding may not be one that leaves the lab: a cloud deployment is an add or a rebind,
+    with its live report."""
+    out: list[str] = []
+    legs = record.get("model_roles", []) if isinstance(record, dict) else []
+    before = (_json(old, roles) or {}).get("roles", {}) if old else {}
+    after = (_json(head, roles) or {}).get("roles", {}) if head else {}
+    for leg in legs if isinstance(legs, list) else ():
+        if not isinstance(leg, dict) or leg.get("change") != "extend":
+            continue
+        role = str(leg.get("role", "")).removeprefix("mdl:")
+        was = {
+            tuple(b.get(k) for k in _PIN_KEYS)
+            for b in (before.get(role) or {}).get("bindings", [])
+            if isinstance(b, dict)
+        }
+        for b in (after.get(role) or {}).get("bindings", []):
+            new = isinstance(b, dict) and tuple(b.get(k) for k in _PIN_KEYS) not in was
+            if new and b.get("leaves_lab") is True:
+                out.append(
+                    f"model_roles {leg.get('role')}: the extend leg's new binding"
+                    f" {b.get('backend')} leaves the lab; a deployment that leaves the lab is"
+                    " an add or a rebind, with its live report"
+                )
+    return out
+
+
 def _roles_changed(before: RoleTable, after: RoleTable) -> list[str]:
     b, a = before.pins(), after.pins()
     return sorted(r for r in set(b) | set(a) if b.get(r) != a.get(r))
@@ -579,6 +607,7 @@ def gate(
                 problems += [f"{rel}: record: {e}" for e in errs]
                 continue
             problems += [f"{rel}: {p}" for p in ms.model_role_problems(record, ev)]
+            problems += [f"{rel}: {p}" for p in _extend_leaves_lab(record, old, head, roles)]
             for alias in record.get("model_role_changes", []):
                 role = alias.removeprefix("mdl:")
                 if role in trust:

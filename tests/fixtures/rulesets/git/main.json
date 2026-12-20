@@ -1,0 +1,43 @@
+{
+  "name": "Main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "~DEFAULT_BRANCH"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "alpha",
+            "integration_id": 1234
+          },
+          {
+            "context": "beta",
+            "integration_id": 1234
+          },
+          {
+            "context": "gamma",
+            "integration_id": 1234
+          }
+        ]
+      }
+    }
+  ],
+  "bypass_actors": []
+}
