@@ -1,8 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
-- name: Write backup manifest (bind-mount sources from the spec, plus the data root)
+# The backup manifest (ADR-0042 decision 2, ADR-0040 step 3's clause): every host path the spec mounts,
+# with a ./relative source resolved against the compose directory, and every named volume by name, so
+# nothing the application persists is outside it. An anonymous volume (a container path alone) has no
+# host source and is not listed.
+- name: Work out what the spec mounts
+  ansible.builtin.set_fact:
+    compose_app_backup_sources: >-
+      {%- set binds = [compose_app_data_dir] -%}
+      {%- set named = [] -%}
+      {%- for svc in (compose_app_spec.services | default({}, true)).values() -%}
+      {%- for v in svc.volumes | default([]) | select('search', ':') -%}
+      {%- set src = v | regex_replace('(?s):.*', '') -%}
+      {%- if src is match('^/') -%}
+      {%- set _ = binds.append(src) -%}
+      {%- elif src is match('^\.(/|\Z)') -%}
+      {%- set rel = src | regex_replace('^\./*', '') | regex_replace('/+$', '') -%}
+      {%- set _ = binds.append(compose_app_dir ~ ('/' ~ rel if rel else '')) -%}
+      {%- else -%}
+      {%- set _ = named.append(src) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ {'paths': binds | unique | sort, 'named_volumes': named | unique | sort} }}
+  tags: [backup]
+
+- name: Write backup manifest (bind sources resolved, named volumes named, plus the data root)
   ansible.builtin.copy:
     dest: "{{ compose_app_dir }}/backup-manifest.json"
-    content: "{{ {'app': compose_app_name, 'paths': ([compose_app_data_dir] + (compose_app_spec.services.values() | map(attribute='volumes', default=[]) | flatten | select('search', ':') | map('regex_replace', ':.*$', '') | select('match', '^/') | list)) | unique | sort} | to_nice_json }}\n"
+    content: "{{ {'app': compose_app_name} | combine(compose_app_backup_sources) | to_nice_json }}\n"
     owner: "{{ compose_app_owner }}"
     group: "{{ compose_app_group }}"
     mode: "0640"

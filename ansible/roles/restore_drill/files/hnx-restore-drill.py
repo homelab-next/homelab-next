@@ -362,6 +362,14 @@ def check_export(manifest_rel, cfg, scratch, at, root):
         raise Drill(
             f"export of {app}: the last run failed for {', '.join(sorted(stale))} (stale dump)"
         )
+    # `dumps` (what wrote each dump: digest, engine version, fingerprint, owner) is newer than the
+    # manifest: an older one has none and is read as before; a present one must have its shape
+    for svc, job in (meta.get("jobs") or {}).items():
+        if "dumps" in job and not (
+            isinstance(job["dumps"], dict)
+            and all(isinstance(d, dict) for d in job["dumps"].values())
+        ):
+            raise Drill(f"export of {app}: the dump record of {svc} is malformed")
     entries = []
     for line in read_text(root, base_rel + "/listing.sha256").splitlines():
         digest, _, rel = line.partition("  ")

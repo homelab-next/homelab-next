@@ -1518,7 +1518,35 @@ def test_compose_app_backup_manifest_lists_bind_sources(first):
     r = run_role(tmp_path, "compose_app", "backup", v)
     assert r.returncode == 0, r.stdout + r.stderr
     m = json.loads((tmp_path / "app" / "backup-manifest.json").read_text())
-    assert m["paths"] == sorted({str(tmp_path / "app" / "data"), "/srv/shared"})
+    # ./data/web is a bind source too: resolved against the compose directory, no longer omitted
+    assert m["paths"] == sorted(
+        {str(tmp_path / "app" / "data"), str(tmp_path / "app" / "data" / "web"), "/srv/shared"}
+    )
+    assert m["named_volumes"] == []
+
+
+def test_compose_app_backup_manifest_resolves_relative_sources_and_names_every_named_volume(
+    tmp_path,
+):
+    s = spec()
+    s["services"]["web"]["volumes"] = [
+        "./data/web:/var/lib/web",
+        ".:/etc/app:ro",
+        "/srv/shared:/shared:ro",
+        "cache:/var/cache/web",
+        "/var/lib/anon",
+    ]
+    s["services"]["db"]["volumes"] = ["pgdata:/var/lib/postgresql/data", "cache:/c"]
+    v = app_vars(tmp_path, s)
+    (tmp_path / "app").mkdir()
+    r = run_role(tmp_path, "compose_app", "backup", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    m = json.loads((tmp_path / "app" / "backup-manifest.json").read_text())
+    app = tmp_path / "app"
+    assert m["paths"] == sorted(
+        {str(app), str(app / "data"), str(app / "data" / "web"), "/srv/shared"}
+    )
+    assert m["named_volumes"] == ["cache", "pgdata"]  # each once; an anonymous volume has no name
 
 
 def _first(tmp_path):
