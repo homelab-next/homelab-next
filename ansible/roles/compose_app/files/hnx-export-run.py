@@ -24,6 +24,11 @@ completion trailer) and only then renamed into place, so a failed or interrupted
 last good dump alone.  What the dump does not carry (bind-mounted files, uploads, a cache) is
 written into ``manifest.json`` (ADR-0008 decision 4); those travel in the guest's image backup.
 
+``manifest.json`` also says what wrote each dump (ADR-0042 decision 2): per file, the image digest that
+wrote it, the engine version, a fingerprint (row count per table, for the two SQL engines and SQLite) and
+the owner, group and mode a restore sets.  A manifest written before this carries none of it and still
+reads: every one of these fields is optional to a reader.
+
 Two more job kinds need no container: ``sqlite`` copies every file a glob matches through SQLite's
 online backup API (a consistent snapshot of a live database, read-only on the source), and checks
 the copy (``PRAGMA integrity_check`` is ``ok`` and it holds a table); ``tree`` writes a gzip tar of a
@@ -44,9 +49,11 @@ import contextlib
 import datetime
 import fnmatch
 import glob
+import grp
 import hashlib
 import json
 import os
+import pwd
 import re
 import secrets
 import shutil
@@ -60,6 +67,7 @@ import tempfile
 SCHEMA = "homelabnext.compose-app.export/1"
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 ENGINES = ("postgres", "mysql")
+TABLE = re.compile(r"^[A-Za-z0-9_$]{1,64}\Z")
 FILE_KINDS = ("sqlite", "tree")
 # Stage in a directory only root can reach: export_dir is bind-mounted into (and often owned by) the
 # database/app container, so anything root builds inside it can be swapped for a symlink (CWE-59/367).
@@ -70,6 +78,20 @@ NOT_CARRIED = (
 )
 
 
+PG_COUNTS = (
+    "select table_schema || '.' || table_name, (xpath('/row/c/text()', query_to_xml("
+    "format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text "
+    "from information_schema.tables where table_type = 'BASE TABLE' "
+    "and table_schema not in ('pg_catalog', 'information_schema') order by 1"
+)
+MY_TABLES = (
+    "select table_schema, table_name from information_schema.tables where table_type = 'BASE TABLE' "
+    "and table_schema not in ('mysql', 'information_schema', 'performance_schema', 'sys') order by 1, 2"
+)
+PG_SH = 'exec psql -U "${POSTGRES_USER:-postgres}" -d "$1" -At -c "$2"'
+MY_SH = 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec "$(command -v mariadb || command -v mysql)" -uroot -N -e "$1"'
+
+
 class Refused(Exception):
     pass
 
@@ -77,6 +99,53 @@ class Refused(Exception):
 def now():
     utc = datetime.timezone.utc  # noqa: UP017 - the guest's own Python 3
     return datetime.datetime.now(utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def principal(st):
+    """Owner, group and mode of a stat result: names where the host knows them, else the number."""
+    try:
+        owner = pwd.getpwuid(st.st_uid).pw_name
+    except KeyError:
+        owner = str(st.st_uid)
+    try:
+        group = grp.getgrgid(st.st_gid).gr_name
+    except KeyError:
+        group = str(st.st_gid)
+    return {"owner": owner, "group": group, "mode": format(stat.S_IMODE(st.st_mode), "04o")}
+
+
+def image_digest(doc, service):
+    """The sha256 digest of the image a service of the spec runs (manifest ``images``), or None."""
+    ref = str(doc.get("images", {}).get(service, ""))
+    return ref.split("@", 1)[1] if "@" in ref else None
+
+
+def sqlite_counts(path):
+    """Row count per table of a SQLite file, read-only: the fingerprint of a copy."""
+    con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)  # no -wal or -shm beside it
+    try:
+        names = [
+            r[0]
+            for r in con.execute(
+                "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name"
+            )
+        ]
+        return {
+            n: con.execute('select count(*) from "' + n.replace('"', '""') + '"').fetchone()[0]
+            for n in names
+        }
+    finally:
+        con.close()
+
+
+def parse_counts(text):
+    """``name|count`` or ``name<TAB>count`` lines to a {name: int} fingerprint; other lines are skipped."""
+    out = {}
+    for line in text.splitlines():
+        name, sep, num = line.replace("\t", "|").rpartition("|")
+        if sep and name.strip() and num.strip().isdigit():
+            out[name.strip()] = int(num)
+    return out
 
 
 def safe_export_dir(path):
@@ -261,7 +330,7 @@ def copy_sqlite(src, dest):
     os.replace(tmp, dest)
 
 
-def sqlite_job(job, out):
+def sqlite_job(job, out, info):
     pattern = job["glob"]
     base = os.path.dirname(pattern)  # the directory part; walk up past any wildcard in it
     while any(c in base for c in "*?["):
@@ -275,6 +344,7 @@ def sqlite_job(job, out):
         if not NAME.match(name):
             raise RuntimeError(f"{job['service']}: {src}: not a plain file name once flattened")
         copy_sqlite(src, os.path.join(out, name))
+        info[name] = principal(os.lstat(src))
         files.append(name)
     return files
 
@@ -290,7 +360,7 @@ def compose_project(doc, action):
         )
 
 
-def tree_job(job, out, doc):
+def tree_job(job, out, doc, info):
     root, exclude = job["path"].rstrip("/"), job.get("exclude", [])
     pre_exec, stop_service = job.get("pre_exec"), bool(job.get("stop_service"))
     if not os.path.isdir(root):
@@ -336,18 +406,20 @@ def tree_job(job, out, doc):
         os.unlink(tmp)
         raise RuntimeError(f"{job['service']}: {root} holds no file to keep")
     os.replace(tmp, os.path.join(out, name))
+    info[name] = principal(os.lstat(root))
     return [name]
 
 
-def run_job(doc, job, stage):
+def run_job(doc, job, stage, info):
+    """Dump one job into the stage; info collects {file: owner, group, mode} where the source has them."""
     service, engine = job["service"], job["engine"]
     out = os.path.join(stage, service)
     os.makedirs(out, mode=0o700, exist_ok=True)
     files = []
     if engine == "sqlite":
-        return sqlite_job(job, out)
+        return sqlite_job(job, out, info)
     if engine == "tree":
-        return tree_job(job, out, doc)
+        return tree_job(job, out, doc, info)
     if engine == "postgres":
         listing = compose_text(
             doc,
@@ -387,6 +459,67 @@ def run_job(doc, job, stage):
             dump_to(doc, service, ["sh", "-c", MY_DUMP], out, "all-databases.sql", "mysql-sql")
         )
     return files
+
+
+def engine_facts(doc, job, out, files):
+    """Per staged file: engine version and fingerprint (None when the engine would not say)."""
+    service, engine = job["service"], job["engine"]
+    facts = {name: {} for name in files}
+    try:
+        if engine == "sqlite":
+            for name in files:
+                facts[name] = {
+                    "engine_version": sqlite3.sqlite_version,
+                    "fingerprint": sqlite_counts(os.path.join(out, name)),
+                }
+        elif engine == "postgres":
+            version = compose_text(
+                doc, service, ["sh", "-c", PG_SH, "sh", "postgres", "show server_version"]
+            ).strip()
+            for name in files:
+                if name.endswith(".dump"):
+                    counts = compose_text(
+                        doc, service, ["sh", "-c", PG_SH, "sh", name[: -len(".dump")], PG_COUNTS]
+                    )
+                    facts[name] = {"engine_version": version, "fingerprint": parse_counts(counts)}
+                else:
+                    facts[name] = {"engine_version": version}
+        elif engine == "mysql":
+            version = compose_text(doc, service, ["sh", "-c", MY_SH, "sh", "select version()"])
+            tables = [
+                ln.split("\t")
+                for ln in compose_text(
+                    doc, service, ["sh", "-c", MY_SH, "sh", MY_TABLES]
+                ).splitlines()
+            ]
+            counts = {}
+            for schema, table in (t for t in tables if len(t) == 2):
+                if not (TABLE.match(schema) and TABLE.match(table)):
+                    continue
+                sql = f"select count(*) from `{schema}`.`{table}`"
+                num = compose_text(doc, service, ["sh", "-c", MY_SH, "sh", sql]).strip()
+                counts[f"{schema}.{table}"] = int(num)
+            for name in files:
+                facts[name] = {"engine_version": version.strip(), "fingerprint": counts}
+    except (RuntimeError, OSError, ValueError, sqlite3.Error) as exc:
+        # the dump is verified; what the engine would not say is left out, loudly, never invented
+        print(f"hnx-export-run: {service}: no fingerprint: {exc}", file=sys.stderr)
+    return facts
+
+
+def describe(doc, job, stage, files, info):
+    """What wrote each staged dump: image digest, engine version, fingerprint, owner, group, mode."""
+    out = os.path.join(stage, job["service"])
+    facts = engine_facts(doc, job, out, files)
+    digest = image_digest(doc, job["service"]) if job["engine"] in ENGINES else None
+    dumps = {}
+    for name in files:
+        entry = dict(info.get(name) or principal(os.lstat(os.path.join(out, name))))
+        if digest:
+            entry["image_digest"] = digest
+        entry.update(facts[name])
+        dumps[name] = entry
+    return dumps
 
 
 def sha256_of(name, dir_fd):
@@ -515,13 +648,15 @@ def main(argv=None):
     try:
         for job in doc["jobs"]:
             try:
-                files = run_job(doc, job, stage)
+                info = {}
+                files = run_job(doc, job, stage, info)
+                dumps = describe(doc, job, stage, files, info)
             except (RuntimeError, OSError, sqlite3.Error, tarfile.TarError) as exc:
                 failed.append(job["service"])
                 print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
                 continue
             publish(export_fd, stage, job["service"])
-            results[job["service"]] = {"engine": job["engine"], "files": files}
+            results[job["service"]] = {"engine": job["engine"], "files": files, "dumps": dumps}
             print(f"hnx-export-run: {job['service']}: {len(files)} dump(s) verified")
         if results:
             # a failed service keeps its last good dump, so it stays in the listing
