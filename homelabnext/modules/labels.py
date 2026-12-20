@@ -20,11 +20,13 @@ from dataclasses import dataclass
 from typing import Any
 
 __all__ = [
+    "BUILTIN",
     "CARRIERS",
     "DEFERRED_KINDS",
     "KEY_KINDS",
     "LABEL_KEYS",
     "NO_EXTERNAL_OBJECT_KEYS",
+    "OWNERS_NOT_MODULES",
     "RESERVED_CORE",
     "RESERVED_SITE",
     "Carrier",
@@ -36,6 +38,11 @@ __all__ = [
 #: the labels of objects the core's generators and the site's own files own
 RESERVED_CORE = "hnx:core"
 RESERVED_SITE = "hnx:site"
+#: the label of an object the provider's product ships (a default client, the zone's own record):
+#: read as such by the census, listed by the provider, owned by no module
+BUILTIN = "builtin"
+#: every label that names no module and is no problem
+OWNERS_NOT_MODULES = frozenset({RESERVED_CORE, RESERVED_SITE, BUILTIN})
 # ``core`` and ``site`` are already reserved module ids (homelabnext.schemas.module_manifest),
 # so ``hnx:<id>`` never collides with a reserved label
 
