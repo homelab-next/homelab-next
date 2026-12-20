@@ -12,7 +12,7 @@ host, address, VM id or secret value; those live only in the private overlay.
 |---|---|
 | Slot | `edge` (contract `conformance/protocols/edge.py`, extended suite), stateless, **privileged** (a trust root: always a conformance run and the human review tier) |
 | Adapter | the shared `homelabnext.conform.adapters.caddy:make` (a Caddy of its own on loopback, never the lab's) |
-| Product | Caddy 2.11.7, `docker.io/library/caddy:2.11.7-alpine` pinned by tag and digest |
+| Product | Caddy 2.11.9, `docker.io/library/caddy:2.11.9-alpine` pinned by tag and digest |
 | Also runs | oauth2-proxy 7.15.5 (its `-alpine` image from quay.io, pinned by tag and digest); lego 5.6.0 (sha256 per architecture), the ACME client |
 | Host role | `edge`: kind `vm`, guest capability `cap:edge`, baseline `base`, footprint 1 vCPU, 768 MB, 4 GB |
 | Roles | `caddy` and `caddy_auth_proxy` (role interface v1), each a wrapper of the core `compose_app` |
@@ -175,7 +175,7 @@ Fictional names below (`example.internal`, documentation addresses).
    requires it), and `grants.egress.caddy.edge: [internet]`.
 3. **The registry rows** (`lab/services.yml`):
    - the module's `edge` row as bound (`registry/services.yml`, `host: edge-01`,
-     `version: "2.11.7"`, plus at most `standing`, `backup_job`, `scope`); `hnx modules check`
+     `version: "2.11.9"`, plus at most `standing`, `backup_job`, `scope`); `hnx modules check`
      compares it field by field;
    - the lab's own `auth-proxy` row, on the same guest, dialled by the generated sites:
 

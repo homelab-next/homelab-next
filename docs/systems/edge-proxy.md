@@ -24,7 +24,7 @@ author: unknown
 <!-- hnx:gen:what -->
 - Capability: `edge-proxy`
 - Contract: none (`edge-proxy` is not one of the conformance capabilities)
-- Implementation: `caddy` 2.11.7
+- Implementation: `caddy` 2.11.9
 - Owner: platform-team
 - Tags: core, edge
 <!-- /hnx:gen -->

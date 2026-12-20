@@ -97,7 +97,7 @@ services:
     port: 443
     health: {kind: tcp}
     owner: platform-team
-    version: "2.11.7"
+    version: "2.11.9"
     tls: public
     # no public_hostname: this row is the front door itself, and a public_hostname here would
     # publish a site that proxies the edge to itself with no login (a public route needs auth);

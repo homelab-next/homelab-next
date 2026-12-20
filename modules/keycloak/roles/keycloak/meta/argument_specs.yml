@@ -31,7 +31,7 @@ argument_specs:
       keycloak_image: &image
         type: str
         description: "repository:tag@sha256:<digest> of the Keycloak image."
-        default: "quay.io/keycloak/keycloak:26.8.1@sha256:a78d6b79572168cb25886b80a8b5b8d4ed4390743e3eecb810538683e209dd6b"
+        default: "quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406"
       keycloak_postgres_image: &dbimage
         type: str
         description: "repository:tag@sha256:<digest> of the PostgreSQL image."
