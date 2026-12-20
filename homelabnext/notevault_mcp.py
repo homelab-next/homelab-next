@@ -580,6 +580,60 @@ def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80].strip("-") or "untitled"
 
 
+_LIST_MAX = 10
+_ITEM_MAX = 200
+_HUMAN = re.compile(r"human/[A-Za-z0-9._-]+/")
+
+
+def _str_list(value: Any, what: str) -> list[str]:
+    """An optional list of at most ``_LIST_MAX`` one-line strings (absent means empty)."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > _LIST_MAX:
+        raise ToolError(f"{what} is a list of at most {_LIST_MAX} short strings")
+    return [_line(v, f"each entry of {what}", _ITEM_MAX) for v in value]
+
+
+def _dir_names(snap: int, parts: Sequence[str]) -> list[str]:
+    try:
+        fd = _open_dir(snap, parts)
+    except (FileNotFoundError, NotADirectoryError, _Refused):
+        return []
+    try:
+        return sorted(os.listdir(fd))
+    finally:
+        os.close(fd)
+
+
+def _find_proposal_file(snap: int, ref: str, own: str) -> str | None:
+    """The vault path of the proposal file ``ref`` names, or None when no plain file is there.
+
+    ``ref`` is a bare file name (looked for in ``proposed/``, then in each folder under
+    ``human/``), ``proposed/<name>`` or ``human/<folder>/<name>``. The proposal being judged
+    is never its own duplicate.
+    """
+    if "/" not in ref:
+        if not _PROPOSAL.fullmatch(ref):
+            return None
+        where = ["proposed/"] + [f"human/{d}/" for d in _dir_names(snap, ["human"])]
+    else:
+        head, _, name = ref.rpartition("/")
+        head += "/"
+        if not _PROPOSAL.fullmatch(name) or not (head == "proposed/" or _HUMAN.fullmatch(head)):
+            return None
+        where = [head]
+    for head in where:
+        path = head + ref.rpartition("/")[2]
+        if path == "proposed/" + own:
+            continue
+        try:
+            os.close(_open_file(snap, path))
+        except (FileNotFoundError, NotADirectoryError, _Refused):
+            continue
+        return path
+    return None
+
+
 def _related(value: Any) -> list[str]:
     if not isinstance(value, list) or len(value) > 50:
         raise ToolError("related is a list of at most 50 relative paths")
@@ -840,6 +894,9 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                     "verdict": {"type": "string", "enum": list(VERDICTS)},
                     "body": {"type": "string"},
                     "severity": {"type": "string", "enum": list(SEVERITIES)},
+                    "duplicate_of": {"type": "array", "items": {"type": "string"}},
+                    "superseded_by": {"type": "array", "items": {"type": "string"}},
+                    "new_items": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["proposal", "verdict", "body"],
             },
@@ -1516,23 +1573,65 @@ class Vault(CallerAuth):
         if verdict not in VERDICTS:
             raise ToolError(f"verdict is one of {', '.join(VERDICTS)}")
         body, severity = _body(args.get("body")), _severity(args)
+        duplicate_of = _str_list(args.get("duplicate_of"), "duplicate_of")
+        superseded_by = _str_list(args.get("superseded_by"), "superseded_by")
+        new_items = _str_list(args.get("new_items"), "new_items")
+        if verdict == "DUPLICATE" and not duplicate_of:
+            raise ToolError(
+                "a DUPLICATE verdict must name duplicate_of: the proposal files it repeats"
+            )
+        if verdict == "SUPERSEDED" and not superseded_by:
+            raise ToolError(
+                "a SUPERSEDED verdict must name superseded_by: a proposal file, or 'event: <text>'"
+            )
         rel = prefix + name
         if not _allowed(lane, rel, write=True):
             raise ToolError("path is outside this caller's write scope")
         now = self._now().astimezone(UTC)
-        fm = (
-            f"type: finding\nagent: {_q(scope.agent)}\ndate: {now:%Y-%m-%d}\ntime: {now:%H%M}Z\n"
-            f"verdict: {verdict}\nstatus: {_q(verdict)}\nseverity: {severity}\n"
-            f"title: {_q(name)}\nproposal: {_q(name)}\n"
-        )
-        data = f"---\n{fm}---\n\n{body}\n".encode()
         with self._state_lock, _trees(self.s.root) as (snap, out):
             try:
-                os.close(_open_file(snap, "proposed/" + name))
+                # the server, not the model, says which text was judged
+                judged = hashlib.sha256(_read_whole(_open_file(snap, "proposed/" + name)))
             except (FileNotFoundError, NotADirectoryError):
                 raise ToolError("no such proposal in proposed/") from None
             except _Refused:
                 raise ToolError("the proposal is refused (a link or not a plain file)") from None
+            dup_paths = []
+            for ref in duplicate_of:
+                found = _find_proposal_file(snap, ref, name)
+                if found is None:
+                    raise ToolError(
+                        f"duplicate_of names a file that does not exist in proposed/ or "
+                        f"human/*: {ref!r}"
+                    )
+                dup_paths.append(found)
+            sup_paths = []
+            for ref in superseded_by:
+                if ref.startswith("event:") and ref[6:].strip():
+                    sup_paths.append(ref)
+                    continue
+                found = _find_proposal_file(snap, ref, name)
+                if found is None:
+                    raise ToolError(
+                        f"superseded_by names a file that does not exist in proposed/ or "
+                        f"human/*: {ref!r} (or write 'event: <text>')"
+                    )
+                sup_paths.append(found)
+            fm = (
+                f"type: finding\nagent: {_q(scope.agent)}\ndate: {now:%Y-%m-%d}\n"
+                f"time: {now:%H%M}Z\nverdict: {verdict}\nstatus: {_q(verdict)}\n"
+                f"severity: {severity}\ntitle: {_q(name)}\nproposal: {_q(name)}\n"
+                f"proposal_sha256: {_q(judged.hexdigest())}\n"
+                f"written_at: {_q(now.strftime('%Y-%m-%dT%H:%M:%SZ'))}\n"
+            )
+            for key, items in (
+                ("duplicate_of", dup_paths),
+                ("superseded_by", sup_paths),
+                ("new_items", new_items),
+            ):
+                if items:
+                    fm += f"{key}:\n" + "".join(f"  - {_q(i)}\n" for i in items)
+            data = f"---\n{fm}---\n\n{body}\n".encode()
             try:
                 os.close(_open_file(out, rel))
                 own = True
