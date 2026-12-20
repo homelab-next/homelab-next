@@ -43,18 +43,32 @@ class Clock:
         self.sleeps += 1
 
 
+@pytest.mark.static
+def test_the_guard_waits_for_exactly_the_shards_ci_runs():
+    """The count is written three times: ci.yml's matrix, its ``--shard "$SHARD/N"`` and here."""
+    import yaml
+
+    test = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test"]
+    matrix = test["strategy"]["matrix"]
+    assert matrix["shard"] == list(range(1, pg.SHARD_COUNT + 1))
+    assert [p["version"] for p in matrix["python"]] == [pg.SHARD_GROUP]
+    want = f"test (${{{{ matrix.python.version }}}}, ${{{{ matrix.shard }}}}/{pg.SHARD_COUNT})"
+    assert test["name"] == want
+    assert any(f'--shard "$SHARD/{pg.SHARD_COUNT}"' in s.get("run", "") for s in test["steps"])
+
+
 def test_all_shards_passed_is_a_pass():
     assert pg.judge_shards(runs("shards_passed.json"))[0] == "pass"
 
 
 def test_skipped_shards_are_a_failure_at_once():
     verdict, why = pg.judge_shards(runs("shards_skipped.json"))
-    assert verdict == "fail" and len(why) == 12 and "skipped" in why[0]
+    assert verdict == "fail" and len(why) == pg.SHARD_COUNT and "skipped" in why[0]
 
 
 def test_a_running_shard_is_waited_for():
     verdict, why = pg.judge_shards(runs("shards_running.json"))
-    assert verdict == "wait" and why == ["test (3.13, 12/12): in_progress"]
+    assert verdict == "wait" and why == ["test (3.13, 48/48): in_progress"]
 
 
 def test_the_newest_run_of_a_shard_decides():
@@ -91,7 +105,7 @@ def test_a_timeout_fails_and_names_the_shard():
         log=lambda m: None,
     )
     assert not ok and clock.sleeps == 5
-    assert "timed out" in why[0] and "12/12" in why[1]
+    assert "timed out" in why[0] and "48/48" in why[1]
 
 
 def test_an_unreadable_api_never_passes():

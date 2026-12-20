@@ -3,13 +3,13 @@
 # hnx-script:
 #   id: pr-guard
 #   kind: tool
-#   purpose: "Hold a pull request to the full suite unless its whole diff is documentation: wait for the twelve test shards on the head commit and require that they really ran and passed."
+#   purpose: "Hold a pull request to the full suite unless its whole diff is documentation: wait for the test shards on the head commit and require that they really ran and passed."
 #   owner: maintainers
 #   trigger: [ci:pr-guard/guard]
 #   inputs: the git diff between a base and a head commit, the labels on the pull request, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), main's tools/docs_lane.py
 #   outputs: one line per reason and a final verdict line on stdout
 #   exit:
-#     "0": the pull request is documentation only (and no guarded path changed), or all twelve shards ran and passed
+#     "0": the pull request is documentation only (and no guarded path changed), or every shard ran and passed
 #     "1": a shard was skipped, cancelled or failed, or the wait ran out
 #     "2": usage error
 """The required workflow's judge: can this pull request merge without anyone trusting its own ci.yml?
@@ -24,7 +24,7 @@ request they judge.  The steps:
 2. A diff that touches one of ``FULL_SUITE_PATHS`` (the workflows, the composite actions, the
    classifier and its reader list, this tool) turns the lane off: the full suite is required even
    if the classifier said yes.
-3. Unless documentation only, each of the twelve ``test (3.13, n/12)`` check runs on the head
+3. Unless documentation only, each of the ``test (3.13, n/48)`` check runs on the head
    commit must have completed with ``success``.  A skipped, cancelled or failed shard is a
    failure at once; one not finished yet is waited for, every ``POLL_SECONDS``, until
    ``WAIT_TIMEOUT_SECONDS``, then the guard fails and says which shard it was waiting for.
@@ -59,14 +59,17 @@ __all__ = [
     "wait_for_shards",
 ]
 
-#: how long the guard waits for the shards: ci's slowest shard is 45 minutes and runs queue behind
+#: how long the guard waits for the shards: a shard's timeout is 30 minutes and runs queue behind
 #: each other on a busy day, so two hours.  The workflow's timeout-minutes must stay above it.
 WAIT_TIMEOUT_SECONDS = 120 * 60
 #: the checks API is read this often
 POLL_SECONDS = 60
-#: the shards ci.yml's test job runs (name: ``test (<python>, <n>/<count>)``)
+#: the shards ci.yml's test job runs (name: ``test (<python>, <n>/<count>)``); the count is the
+#: matrix's and ``--shard``'s there (tools/tests/test_pr_guard.py holds the three equal).  The judge
+#: is main's copy, so the one pull request that changes the count is judged by the old one: its
+#: guard waits for names that never come, and is cancelled or left to time out
 SHARD_GROUP = "3.13"
-SHARD_COUNT = 12
+SHARD_COUNT = 48
 SHARD_NAMES = tuple(f"test ({SHARD_GROUP}, {n}/{SHARD_COUNT})" for n in range(1, SHARD_COUNT + 1))
 #: the app whose check runs count (GitHub Actions)
 ACTIONS_APP = "github-actions"

@@ -4,7 +4,7 @@ name: pr-guard
 # Meant to be an organization-required workflow (ADR-0046 decision 2): GitHub then runs main's
 # copy of this file, so a pull request cannot edit or delete it.  It holds a pull request to the
 # full suite: unless the whole diff is documentation (main's tools/docs_lane.py) and touches no
-# workflow, action or lane file, the twelve `test (3.13, n/12)` shards must have really run and
+# workflow, action or lane file, the `test (3.13, n/48)` shards must have really run and
 # passed on the head commit; skipped is not enough (tools/pr_guard.py decides; modules/ci-runner/README.md names
 # to check it).  The judge is main's copy of the tool too (a worktree of the base commit).
 #

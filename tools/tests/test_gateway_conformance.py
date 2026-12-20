@@ -36,7 +36,7 @@ def test_the_job_always_runs_and_ends_with_the_suite():
     job = CI["jobs"]["gateway-conformance"]
     # the docs-only lane (tools/docs_lane.py) may skip the whole job, never a step of it
     assert (
-        job.get("if") in (None, "needs.precheck.outputs.docs_only != 'true'")
+        job.get("if") in (None, "needs.lane.outputs.docs_only != 'true'")
         and "continue-on-error" not in job
     )
     assert not any("continue-on-error" in step or "if" in step for step in job["steps"])

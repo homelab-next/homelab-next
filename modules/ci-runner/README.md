@@ -117,10 +117,12 @@ and none is spooled (the feeder is not running).
 ## Putting the test shards on the pool
 
 Two repository variables steer `.github/workflows/ci.yml`. `HNX_CI_POOL` (the feeder's switch above) sends the light
-jobs to the pool. `HNX_CI_SHARDS_POOL` is a second, manual switch for the twelve test shards and `test-ok`: while it is
+jobs to the pool. `HNX_CI_SHARDS_POOL` is a second, manual switch for the 48 test shards and `test-ok`: while it is
 `on` **and** the pool conditions hold (a push, or a pull request from this repository, and `HNX_CI_POOL` `on`) they run
 on the pool; with it off or unset, or for a fork's pull request, they stay hosted. Use it when the hosted queue is
-deep (operator ruling 2026-12-19 18:40). The operator or lead flips it:
+deep (operator ruling 2026-12-19 18:40). The pool is two hosts with about 64 job slots: one run's 48 shards fit beside
+the pool's own jobs, and a second run at the same time queues behind them, so leave it off while the hosted runners
+start a job within seconds (500 at once since 2026-12-20). The operator or lead flips it:
 
     gh variable set HNX_CI_SHARDS_POOL --body on -R homelab-next/homelab-next
     gh variable set HNX_CI_SHARDS_POOL --body off -R homelab-next/homelab-next
@@ -139,7 +141,7 @@ Follow-up, not built:
 `.github/workflows/pr-guard.yml` is meant to be an organization-required workflow (ADR-0046 decision 2), so GitHub runs
 main's copy and a pull request cannot edit it. It runs main's `tools/pr_guard.py`, which holds a pull request to the full
 suite: unless the whole diff is documentation (main's `tools/docs_lane.py`, when main has it) and touches no workflow,
-composite action, `tools/docs_lane.py`, `tests/docs_readers.txt` or `tools/pr_guard.py`, the twelve `test (3.13, n/12)`
+composite action, `tools/docs_lane.py`, `tests/docs_readers.txt` or `tools/pr_guard.py`, the 48 `test (3.13, n/48)`
 check runs on the head commit must have completed with success. Skipped is a failure. The job starts together with `ci`,
 so it polls the checks API every minute for at most two hours (`WAIT_TIMEOUT_SECONDS`) and then fails, naming the shard.
 It is not required until the operator applies the organization ruleset.

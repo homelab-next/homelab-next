@@ -480,6 +480,7 @@ def test_discovery_gates_the_go_job_and_one_check_sums_it_up():
     ok = jobs["go-ok"]
     assert ok["needs"] == [
         "precheck",
+        "lane",
         "go-modules",
         "go",
         "gateway-conformance",
@@ -501,11 +502,12 @@ def test_the_gateway_conformance_job_is_pinned_unconditional_and_builds_like_the
 
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
     job = jobs["gateway-conformance"]
-    # it waits only for precheck (the static gates), which every job needs
-    # the docs-only lane (ci.yml, tools/docs_lane.py) may skip it, and go-ok then requires it skipped
+    # it waits only for the lane job (seconds), not for precheck: go-ok needs precheck and asks
+    # for its success.  The docs-only lane (ci.yml, tools/docs_lane.py) may skip it, and go-ok
+    # then requires it skipped
     assert (
-        job.get("if") in (None, "needs.precheck.outputs.docs_only != 'true'")
-        and job.get("needs") == "precheck"
+        job.get("if") in (None, "needs.lane.outputs.docs_only != 'true'")
+        and job.get("needs") == "lane"
     )
     assert "continue-on-error" not in job
     assert job["env"] == {"GOFLAGS": "-mod=readonly", "GOTOOLCHAIN": "local", "GOWORK": "off"}

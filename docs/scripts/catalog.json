@@ -835,7 +835,7 @@
       "purpose": "Fail when a security-critical unit drops below its line-coverage floor from its own tests.",
       "status": "active",
       "trigger": [
-        "ci:ci/coverage",
+        "ci:ci/coverage-part",
         "make:coverage"
       ]
     },
@@ -1027,7 +1027,7 @@
       "purpose": "Decide whether a pull request's diff is documentation only (the docs fast lane): print docs_only=true or docs_only=false.",
       "status": "active",
       "trigger": [
-        "ci:ci/precheck",
+        "ci:ci/lane",
         "ci:codeql/lane",
         "ci:pr-guard/guard",
         "script:pr-guard"
@@ -2672,7 +2672,7 @@
     },
     {
       "exit": {
-        "0": "the pull request is documentation only (and no guarded path changed), or all twelve shards ran and passed",
+        "0": "the pull request is documentation only (and no guarded path changed), or every shard ran and passed",
         "1": "a shard was skipped, cancelled or failed, or the wait ran out",
         "2": "usage error"
       },
@@ -2683,7 +2683,7 @@
       "outputs": "one line per reason and a final verdict line on stdout",
       "owner": "maintainers",
       "path": "tools/pr_guard.py",
-      "purpose": "Hold a pull request to the full suite unless its whole diff is documentation: wait for the twelve test shards on the head commit and require that they really ran and passed.",
+      "purpose": "Hold a pull request to the full suite unless its whole diff is documentation: wait for the test shards on the head commit and require that they really ran and passed.",
       "status": "active",
       "trigger": [
         "ci:pr-guard/guard"
