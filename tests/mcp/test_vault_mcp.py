@@ -1365,12 +1365,166 @@ def test_a_verdict_is_named_by_its_proposal_with_a_verdict_line(tmp_path, judge)
         srv.close()
 
 
+def _verdict_srv(tmp_path, judge):
+    return Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
+
+
+def test_a_verdict_is_stamped_with_the_sha_of_the_text_judged_and_the_time(tmp_path, judge):
+    import hashlib
+
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        err, out = tool(
+            srv, "write_verdict", {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+        )
+        assert not err
+        fm, _ = front(judge, out["path"])
+        assert fm["proposal_sha256"] == hashlib.sha256(b"proposal p1.md\n").hexdigest()
+        assert fm["written_at"] == "2027-01-10T09:30:15Z"
+        # the text changes, the stamp changes
+        (judge / "snapshot" / "proposed" / "p1.md").write_text("proposal p1.md, edited\n")
+        tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"})
+        fm2, _ = front(judge, out["path"])
+        assert fm2["proposal_sha256"] == hashlib.sha256(b"proposal p1.md, edited\n").hexdigest()
+        assert fm2["proposal_sha256"] != fm["proposal_sha256"]
+    finally:
+        srv.close()
+
+
+def test_the_model_cannot_set_the_stamp(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        for field, value in (("proposal_sha256", "0" * 64), ("written_at", "2001-01-01T00:00:00Z")):
+            err, _ = tool(
+                srv,
+                "write_verdict",
+                {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b", field: value},
+            )
+            fm = front(judge, "agents/findings/adjudication/p1.md")[0] if not err else None
+            assert err or (
+                fm["proposal_sha256"] != "0" * 64 and fm["written_at"].startswith("2027-")
+            )
+    finally:
+        srv.close()
+
+
+def test_a_verdict_without_the_new_fields_has_none_of_them(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        err, out = tool(
+            srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "b"}
+        )
+        assert not err
+        fm, _ = front(judge, out["path"])
+        assert not {"duplicate_of", "superseded_by", "new_items"} & set(fm)
+    finally:
+        srv.close()
+
+
+def test_a_duplicate_without_duplicate_of_is_refused(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        for extra in ({}, {"duplicate_of": []}):
+            err, text = tool(
+                srv,
+                "write_verdict",
+                {"proposal": "p1.md", "verdict": "DUPLICATE", "body": "b", **extra},
+            )
+            assert err and "duplicate_of" in text
+        assert not (judge / "outbox" / "agents").exists()
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["gone.md", "proposed/gone.md", "human/approved/gone.md", "p1.md", "../p2.md", "human/p2.md"],
+)
+def test_a_duplicate_naming_a_missing_file_or_itself_is_refused(tmp_path, judge, ref):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        err, text = tool(
+            srv,
+            "write_verdict",
+            {"proposal": "p1.md", "verdict": "DUPLICATE", "body": "b", "duplicate_of": [ref]},
+        )
+        assert err and "does not exist" in text
+        assert not (judge / "outbox" / "agents").exists()
+    finally:
+        srv.close()
+
+
+def test_a_valid_duplicate_round_trips(tmp_path, judge):
+    old = judge / "snapshot" / "human" / "approved"
+    old.mkdir(parents=True, exist_ok=True)
+    (old / "old-one.md").write_text("old\n")
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        err, out = tool(
+            srv,
+            "write_verdict",
+            {
+                "proposal": "p1.md",
+                "verdict": "DUPLICATE",
+                "body": "b",
+                "duplicate_of": ["old-one.md", "proposed/p2.md"],
+                "new_items": ["a rare case"],
+            },
+        )
+        assert not err
+        fm, _ = front(judge, out["path"])
+        assert fm["verdict"] == "DUPLICATE"
+        assert fm["duplicate_of"] == ["human/approved/old-one.md", "proposed/p2.md"]
+        assert fm["new_items"] == ["a rare case"]
+        assert "\nverdict: DUPLICATE\n" in (judge / "outbox" / out["path"]).read_text()
+    finally:
+        srv.close()
+
+
+def test_superseded_wants_a_file_or_an_event(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        base = {"proposal": "p1.md", "verdict": "SUPERSEDED", "body": "b"}
+        assert tool(srv, "write_verdict", base)[0]
+        assert tool(srv, "write_verdict", {**base, "superseded_by": ["missing.md"]})[0]
+        assert tool(srv, "write_verdict", {**base, "superseded_by": ["event:  "]})[0]
+        err, out = tool(
+            srv, "write_verdict", {**base, "superseded_by": ["event: the rule shipped"]}
+        )
+        assert not err
+        assert front(judge, out["path"])[0]["superseded_by"] == ["event: the rule shipped"]
+        err, out = tool(srv, "write_verdict", {**base, "superseded_by": ["p2.md"]})
+        assert not err and front(judge, out["path"])[0]["superseded_by"] == ["proposed/p2.md"]
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("field", ["duplicate_of", "superseded_by", "new_items"])
+@pytest.mark.parametrize("bad", ["p2.md", [5], ["a\nb"], ["x"] * 11])
+def test_the_list_fields_are_checked(tmp_path, judge, field, bad):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        err, _ = tool(
+            srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "b", field: bad}
+        )
+        assert err
+    finally:
+        srv.close()
+
+
 def test_a_second_verdict_replaces_the_first_whole(tmp_path, judge):
     srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
     try:
         tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "first"})
         err, out = tool(
-            srv, "write_verdict", {"proposal": "p1.md", "verdict": "DUPLICATE", "body": "second"}
+            srv,
+            "write_verdict",
+            {
+                "proposal": "p1.md",
+                "verdict": "DUPLICATE",
+                "body": "second",
+                "duplicate_of": ["p2.md"],
+            },
         )
         assert not err and out["replaced"] is True
         fm, body = front(judge, out["path"])
