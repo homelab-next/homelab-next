@@ -11,6 +11,6 @@ resources:
 image: {logical: debian-12-standard, kind: tarball, os_type: l26}
 network: {zone: data, ip: 192.0.2.12}
 capability: cap:dns
-backup: {policy: none}
+backup: {policy: none, reason: "Test guest with no data of its own; rebuilt from its configuration."}
 owners: {primary: platform-team}
 baseline: {names: [base]}

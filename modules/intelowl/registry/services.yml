@@ -21,5 +21,7 @@ services:
     tls: none
     auth: own
     public_hostname: enrichment.example.internal
+    recovery:
+      db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}
     tags: [enrichment]
     description: Observable enrichment aggregator with its own accounts and API tokens; keyless analyzers by default. Internal unless the site grants the edge route.

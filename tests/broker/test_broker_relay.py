@@ -323,7 +323,9 @@ def test_the_broker_decision_reaches_the_st2_bridge(tmp_path):
     ]
     while bridge.poll():
         pass
-    [fwd] = poster.events
+    # both reach StackStorm: the request (the proposal-validate rule, C-024) and the verdict
+    req, fwd = sorted(poster.events, key=lambda e: e["type"] != "homelabnext.decision.requested")
+    assert req["type"] == "homelabnext.decision.requested" and req["subject"] == rid
     assert fwd["type"] == "homelabnext.decision.returned" and fwd["subject"] == rid
     assert fwd["data"]["verdict"] == "accept" and fwd["source"] == BROKER_SOURCE
 

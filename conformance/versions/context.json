@@ -1,0 +1,692 @@
+{
+  "capability": "context",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "budget-respected",
+            "severity": "must",
+            "summary": "at most `budget` hits; a smaller budget is a prefix; bad budgets refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "content-fidelity",
+            "severity": "must",
+            "summary": "content is exactly what was indexed; digest is its sha256",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "delete-removes",
+            "severity": "must",
+            "summary": "a deleted document is never returned or related through; unknown is NotFound",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "deterministic-ranking",
+            "severity": "must",
+            "summary": "same documents and query give the same hits, order and scores; ties ordered by id",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "get-respects-scope",
+            "severity": "must",
+            "summary": "get outside the scope is NotFound, indistinguishable from an unknown id, without content",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "hidden-documents-do-not-influence",
+            "severity": "should",
+            "summary": "out-of-scope documents change neither which hits come back nor their scores",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "hostile-query-text",
+            "severity": "must",
+            "summary": "empty, control-character, injection-looking and oversized text: in-scope list or InvalidQuery, no echo",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "inactive-excluded",
+            "severity": "must",
+            "summary": "retired, superseded and incorporated records are neither returned nor related through unless include_inactive",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "kinds-filter",
+            "severity": "must",
+            "summary": "`kinds` limits the hits to those kinds; relations still pass through other kinds",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "more-terms-rank-higher",
+            "severity": "should",
+            "summary": "a document containing every query term ranks above one containing only some",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "no-relation-through-hidden",
+            "severity": "must",
+            "summary": "relations are followed only between documents in scope",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "reindex-replaces",
+            "severity": "must",
+            "summary": "re-indexing an id replaces it: new digest, no stale copy, old links dropped",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "relation-outranks-keyword",
+            "severity": "must",
+            "summary": "a document linked to a seed (either direction) ranks above an unrelated keyword match",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "scope-is-mandatory",
+            "severity": "must",
+            "summary": "an empty scope sees nothing; a bare string, empty entry or wildcard is InvalidQuery",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "scope-never-exceeded",
+            "severity": "must",
+            "summary": "nothing outside `allowed` comes back: exact ids are exact, namespaces end in ':' or '/'",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "semantic-recall",
+            "severity": "should",
+            "summary": "a query finds a document by meaning when no word is shared",
+            "requires": [
+              "semantic"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "ContextStore.delete",
+            "kind": "method",
+            "signature": "def delete(doc_id: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ContextStore.get",
+            "kind": "method",
+            "signature": "def get(doc_id: str, allowed: frozenset[str]) -> Hit",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ContextStore.index",
+            "kind": "method",
+            "signature": "def index(docs: Sequence[Document]) -> IndexReport",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ContextStore.query",
+            "kind": "method",
+            "signature": "def query(q: Query) -> list[Hit]",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "ContextError",
+            "kind": "exception",
+            "module": "homelabnext.context.model",
+            "base": "Exception"
+          },
+          {
+            "name": "Document",
+            "kind": "dataclass",
+            "module": "homelabnext.context.model",
+            "fields": [
+              {
+                "name": "id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "kind",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "content",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "title",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "path",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "status",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "links",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Hit",
+            "kind": "dataclass",
+            "module": "homelabnext.context.model",
+            "fields": [
+              {
+                "name": "id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "kind",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "title",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "path",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "score",
+                "type": "float",
+                "default": "required"
+              },
+              {
+                "name": "snippet",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "content",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "digest",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "IndexReport",
+            "kind": "dataclass",
+            "module": "homelabnext.context.model",
+            "fields": [
+              {
+                "name": "added",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "replaced",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "unchanged",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "InvalidDocument",
+            "kind": "exception",
+            "module": "homelabnext.context.model",
+            "base": "ContextError"
+          },
+          {
+            "name": "InvalidQuery",
+            "kind": "exception",
+            "module": "homelabnext.context.model",
+            "base": "ContextError"
+          },
+          {
+            "name": "NotFound",
+            "kind": "exception",
+            "module": "homelabnext.context.model",
+            "base": "ContextError"
+          },
+          {
+            "name": "Query",
+            "kind": "dataclass",
+            "module": "homelabnext.context.model",
+            "fields": [
+              {
+                "name": "allowed",
+                "type": "frozenset[str]",
+                "default": "required"
+              },
+              {
+                "name": "text",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "seeds",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "kinds",
+                "type": "frozenset[str] | None",
+                "default": "`None`"
+              },
+              {
+                "name": "budget",
+                "type": "int",
+                "default": "`10`"
+              },
+              {
+                "name": "include_inactive",
+                "type": "bool",
+                "default": "`False`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          }
+        ],
+        "constants": [
+          {
+            "name": "MAX_BUDGET",
+            "value": "200"
+          },
+          {
+            "name": "MAX_QUERY_CHARS",
+            "value": "16384"
+          },
+          {
+            "name": "SNIPPET_CHARS",
+            "value": "240"
+          }
+        ],
+        "features": [
+          "semantic"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "037804bd08a7f7e0cc9d7da8f6af63969a115fe9786ab32b4d90d3f9d4b46c1e",
+          "closure": [
+            "conformance.fakes.context_store",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.inference",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.context",
+            "homelabnext",
+            "homelabnext._generated",
+            "homelabnext._http",
+            "homelabnext._schema_text",
+            "homelabnext._sqlite",
+            "homelabnext._tempfile",
+            "homelabnext._version",
+            "homelabnext._yaml",
+            "homelabnext.agent",
+            "homelabnext.agent.access",
+            "homelabnext.agent.compiler",
+            "homelabnext.agent.deny",
+            "homelabnext.agent.digest",
+            "homelabnext.agent.errors",
+            "homelabnext.agent.handoff",
+            "homelabnext.agent.include",
+            "homelabnext.agent.keyring",
+            "homelabnext.agent.memory",
+            "homelabnext.agent.pack",
+            "homelabnext.agent.readers",
+            "homelabnext.agent.report",
+            "homelabnext.agent.resolved",
+            "homelabnext.agent.schemas",
+            "homelabnext.agent.screen",
+            "homelabnext.agent.template",
+            "homelabnext.agent.terms",
+            "homelabnext.allowlist",
+            "homelabnext.broker",
+            "homelabnext.broker.client",
+            "homelabnext.broker.execute",
+            "homelabnext.broker.lanes",
+            "homelabnext.broker.mcp_tools",
+            "homelabnext.broker.risk",
+            "homelabnext.broker.state",
+            "homelabnext.broker.tokens",
+            "homelabnext.broker.validation",
+            "homelabnext.capability_names",
+            "homelabnext.compute",
+            "homelabnext.compute.baselines",
+            "homelabnext.compute.gen",
+            "homelabnext.compute.gen._text",
+            "homelabnext.compute.gen.backup_jobs",
+            "homelabnext.compute.gen.baseline_playbook",
+            "homelabnext.compute.gen.cloudinit",
+            "homelabnext.compute.gen.firewall_rules",
+            "homelabnext.compute.gen.inventory",
+            "homelabnext.compute.gen.libvirt",
+            "homelabnext.compute.gen.node_mirror",
+            "homelabnext.compute.gen.node_notify",
+            "homelabnext.compute.gen.pve_host_firewall",
+            "homelabnext.compute.gen.registry_hosts",
+            "homelabnext.compute.gen.runtime_labels",
+            "homelabnext.compute.gen.tailscale_acl",
+            "homelabnext.compute.gen.terraform_proxmox",
+            "homelabnext.compute.loader",
+            "homelabnext.compute.model",
+            "homelabnext.compute.plan",
+            "homelabnext.compute.render",
+            "homelabnext.compute.validate",
+            "homelabnext.compute.zones",
+            "homelabnext.context",
+            "homelabnext.context.levels",
+            "homelabnext.context.model",
+            "homelabnext.context.repo",
+            "homelabnext.context.store",
+            "homelabnext.customization",
+            "homelabnext.customization.apply",
+            "homelabnext.customization.links",
+            "homelabnext.customization.lint",
+            "homelabnext.customization.loader",
+            "homelabnext.customization.model",
+            "homelabnext.customization.register",
+            "homelabnext.customization.resolve",
+            "homelabnext.customization.universe",
+            "homelabnext.decide",
+            "homelabnext.decide.adapter",
+            "homelabnext.decide.cascade",
+            "homelabnext.decide.faults",
+            "homelabnext.decide.grounded",
+            "homelabnext.decide.impact_scan",
+            "homelabnext.decide.lint",
+            "homelabnext.decide.replay",
+            "homelabnext.decide.spec",
+            "homelabnext.decide.tiers",
+            "homelabnext.detections",
+            "homelabnext.detections.engine",
+            "homelabnext.detections.fixtures",
+            "homelabnext.detections.lint",
+            "homelabnext.detections.native",
+            "homelabnext.detections.severity",
+            "homelabnext.detections.sigma",
+            "homelabnext.edge_identity",
+            "homelabnext.endpoints_scan",
+            "homelabnext.events",
+            "homelabnext.events.consumer",
+            "homelabnext.events.contract",
+            "homelabnext.events.envelope",
+            "homelabnext.events.forwarder",
+            "homelabnext.events.publisher",
+            "homelabnext.generators",
+            "homelabnext.generators.builtin",
+            "homelabnext.generators.core",
+            "homelabnext.generators.fleet_units",
+            "homelabnext.generators.realm_format",
+            "homelabnext.generators.safe",
+            "homelabnext.generators.templates",
+            "homelabnext.grants",
+            "homelabnext.graph",
+            "homelabnext.graph.build",
+            "homelabnext.graph.model",
+            "homelabnext.graph.query",
+            "homelabnext.graph.sources",
+            "homelabnext.graph.views",
+            "homelabnext.graph.vocab",
+            "homelabnext.grounding",
+            "homelabnext.identity",
+            "homelabnext.identity.aliases",
+            "homelabnext.identity.numbers",
+            "homelabnext.identity.types",
+            "homelabnext.identity.uid",
+            "homelabnext.ids",
+            "homelabnext.ids.grammar",
+            "homelabnext.ids.lint",
+            "homelabnext.ids.resolver",
+            "homelabnext.invariants",
+            "homelabnext.invariants.api",
+            "homelabnext.invariants.plugins",
+            "homelabnext.invariants.plugins.pillar_x",
+            "homelabnext.invariants.runner",
+            "homelabnext.lake",
+            "homelabnext.lake.base",
+            "homelabnext.lake.cassette",
+            "homelabnext.lake.checkpoint",
+            "homelabnext.lake.ddl",
+            "homelabnext.lake.duck",
+            "homelabnext.lake.endpoints",
+            "homelabnext.lake.errors",
+            "homelabnext.lake.fake",
+            "homelabnext.lake.iceberg",
+            "homelabnext.lake.protocol",
+            "homelabnext.lake.sqlparams",
+            "homelabnext.lake.tables",
+            "homelabnext.lake.trino",
+            "homelabnext.lake.validate",
+            "homelabnext.logpipeline",
+            "homelabnext.logpipeline.runtime_labels",
+            "homelabnext.logpipeline.tlp_labels",
+            "homelabnext.mcp",
+            "homelabnext.mcp.catalog",
+            "homelabnext.mcp.clients",
+            "homelabnext.mcp.credentials",
+            "homelabnext.mcp.scope",
+            "homelabnext.mcp.server",
+            "homelabnext.mcp.servers",
+            "homelabnext.modules",
+            "homelabnext.modules.apply",
+            "homelabnext.modules.authority",
+            "homelabnext.modules.egress",
+            "homelabnext.modules.lake_access",
+            "homelabnext.modules.limits",
+            "homelabnext.modules.rules",
+            "homelabnext.modules.scope",
+            "homelabnext.modules.supply",
+            "homelabnext.network",
+            "homelabnext.network.adapters",
+            "homelabnext.network.adapters.base",
+            "homelabnext.network.adapters.dnsmasq",
+            "homelabnext.network.adapters.linux",
+            "homelabnext.network.adapters.opnsense",
+            "homelabnext.network.adapters.unifi",
+            "homelabnext.network.adapters.zonefile",
+            "homelabnext.network.ir",
+            "homelabnext.network.loader",
+            "homelabnext.network.validate",
+            "homelabnext.notify",
+            "homelabnext.notify.ceiling",
+            "homelabnext.notify.core",
+            "homelabnext.notify.core_pairs",
+            "homelabnext.notify.senders",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.model",
+            "homelabnext.orchestration.store",
+            "homelabnext.parley",
+            "homelabnext.parley.indicators",
+            "homelabnext.paths",
+            "homelabnext.power",
+            "homelabnext.provenance",
+            "homelabnext.published_media",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.inbox",
+            "homelabnext.records.notes",
+            "homelabnext.registers",
+            "homelabnext.registers.due",
+            "homelabnext.registers.events",
+            "homelabnext.registers.ids",
+            "homelabnext.registers.records",
+            "homelabnext.registers.render",
+            "homelabnext.registers.schema",
+            "homelabnext.registers.transitions",
+            "homelabnext.registers.write",
+            "homelabnext.registry",
+            "homelabnext.registry.dns",
+            "homelabnext.registry.model",
+            "homelabnext.registry.model_tlp",
+            "homelabnext.registry.models",
+            "homelabnext.registry.resolver",
+            "homelabnext.registry.standing",
+            "homelabnext.reviews",
+            "homelabnext.risk",
+            "homelabnext.risk.tactics",
+            "homelabnext.schema_registry",
+            "homelabnext.scripts",
+            "homelabnext.scripts.catalog",
+            "homelabnext.scripts.header",
+            "homelabnext.scripts.reality",
+            "homelabnext.shapes",
+            "homelabnext.sop",
+            "homelabnext.sop.capabilities",
+            "homelabnext.sop.pages",
+            "homelabnext.sops",
+            "homelabnext.state",
+            "homelabnext.state.keyed",
+            "homelabnext.state.store",
+            "homelabnext.status",
+            "homelabnext.status.agents",
+            "homelabnext.status.agents.auth",
+            "homelabnext.status.agents.config",
+            "homelabnext.status.agents.model",
+            "homelabnext.status.agents.sources",
+            "homelabnext.status.agents.store",
+            "homelabnext.status.collectors",
+            "homelabnext.status.hub",
+            "homelabnext.status.mapping",
+            "homelabnext.status.maps",
+            "homelabnext.status.maps.architecture",
+            "homelabnext.status.maps.assets",
+            "homelabnext.status.maps.cadence",
+            "homelabnext.status.maps.dataflow",
+            "homelabnext.status.maps.lab",
+            "homelabnext.status.maps.links",
+            "homelabnext.status.maps.mcp",
+            "homelabnext.status.maps.mdtables",
+            "homelabnext.status.maps.pages",
+            "homelabnext.status.maps.roadmap",
+            "homelabnext.status.maps.roster",
+            "homelabnext.status.maps.schedule",
+            "homelabnext.status.maps.svg",
+            "homelabnext.status.maps.topology",
+            "homelabnext.status.model",
+            "homelabnext.status.nut",
+            "homelabnext.status.power",
+            "homelabnext.status.products",
+            "homelabnext.status.release",
+            "homelabnext.status.render",
+            "homelabnext.status.scheduler",
+            "homelabnext.status.views",
+            "homelabnext.strategy",
+            "homelabnext.strategy.doctrine",
+            "homelabnext.strategy.measure",
+            "homelabnext.strategy.records",
+            "homelabnext.strategy.rfis",
+            "homelabnext.strategy.rules",
+            "homelabnext.tailnet",
+            "homelabnext.tlp",
+            "homelabnext.tlp_egress",
+            "homelabnext.workflows",
+            "homelabnext.workflows.pack",
+            "homelabnext.workflows.runner",
+            "homelabnext.workflows.validate"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

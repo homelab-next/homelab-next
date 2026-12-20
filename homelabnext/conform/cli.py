@@ -2,13 +2,16 @@
 """``hnx conform``: list suites, run one against a target, export the coverage report.
 
     hnx conform list [--all] [--json]      (also: hnx conform --list)
-    hnx conform run CAPABILITY|all [--target NAME] [--check ID ...] [--strict] [--json] [--out FILE]
+    hnx conform run CAPABILITY|all [--target NAME] [--check ID ...] [--contract-version X.Y]
+                    [--strict] [--json] [--out FILE]
     hnx conform mutants [CAPABILITY|all] [--all] [--json]   (--all: the extended suites too)
+    hnx conform versions list [CAPABILITY] [--json]
+    hnx conform versions freeze CAPABILITY|--all
     hnx conform report [--target NAME] [--capability CAP ...] [--json] [--out FILE] [--no-mutants]
 
 Exit codes: 0 ok, 1 a check failed, too few checks executed (or a capability has no passing
-test), 2 misconfiguration (including an unknown ``--check`` id, or an adapter missing an endpoint
-or credential), 100 the run could not be measured (a subject could not be built).  When several
+test), 2 misconfiguration (including an unknown ``--check`` id, a ``--contract-version`` above the
+suite's or one no check names, or an adapter missing an endpoint or credential), 100 the run could not be measured (a subject could not be built).  When several
 capabilities run, the code is decided by their verdicts in that order of precedence: one failure
 gives 1 however many others could not be measured.
 """
@@ -18,12 +21,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .registry import CAPABILITIES, ConformError, load_suite, names
 from .report import build_report, exit_code, render_human
 from .runner import CapabilityRun, mutation_runs, run_capability
+from .surface import freeze, lock_summary
 
 __all__ = ["main"]
 
@@ -95,7 +101,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
             raise ConformError(f"unknown check id(s) for {args.capability}: {', '.join(unknown)}")
         selection = {c: [i for i in wanted if i in known[c]] for c in caps}
         selection = {c: ids for c, ids in selection.items() if ids}
-    runs = [run_capability(c, args.target, args.root, only=ids) for c, ids in selection.items()]
+    runs = [
+        run_capability(c, args.target, args.root, only=ids, contract_version=args.contract_version)
+        for c, ids in selection.items()
+    ]
     if args.json or args.out:
         doc = {"target": args.target, "runs": [r.to_dict() for r in runs]}
         if args.out:
@@ -153,6 +162,36 @@ def _cmd_mutants(args: argparse.Namespace) -> int:
     return 0 if all(m.detected for m in rows) else 1
 
 
+def _today(now: Callable[..., datetime] = datetime.now) -> str:
+    """The date of a new lock record: the one clock read of ``versions freeze``."""
+    return now(UTC).date().isoformat()
+
+
+def _cmd_versions(args: argparse.Namespace) -> int:
+    if args.versions_cmd == "list":
+        caps = names(True) if args.capability in (None, "all") else [args.capability]
+        rows = [lock_summary(c, args.root) for c in caps]
+        if args.json:
+            _print_json({"capabilities": rows})
+        else:
+            for r in rows:
+                held = ", ".join(
+                    f"{v['version']} {v['status']} (patch {v['patch']})" for v in r["versions"]
+                )
+                sync = "" if r["in_step"] else "  NOT IN STEP WITH Suite.version"
+                print(f"{r['capability']:<24} {r['suite_version']:<8} {held or 'no lock'}{sync}")
+        return 1 if any(r["locked"] and not r["in_step"] for r in rows) else 0
+    if args.all == (args.capability is not None):
+        raise ConformError("name one capability, or --all")
+    caps = names(True) if args.all else [args.capability]
+    today = _today()
+    for c in caps:
+        res = freeze(c, args.root, today=today)
+        what = "; ".join(res.actions) if res.changed else "unchanged"
+        print(f"{c}: {what}")
+    return 0
+
+
 def _cmd_report(args: argparse.Namespace) -> int:
     rep = build_report(
         args.root,
@@ -180,6 +219,12 @@ def _parser() -> argparse.ArgumentParser:
     rn.add_argument("capability", help="a capability name, or 'all'")
     rn.add_argument("--target", default="fake", help="fake | broken[:MUTANT] | file or name")
     rn.add_argument("--check", action="append", help="run only this check id (repeatable)")
+    rn.add_argument(
+        "--contract-version",
+        metavar="X.Y",
+        help="run the checks live at this contract version, each at its severity there "
+        "(default: the suite's newest)",
+    )
     rn.add_argument("--strict", action="store_true", help="a failing SHOULD check fails the run")
     rn.add_argument("--json", action="store_true")
     rn.add_argument("--out", help="also write the JSON result to this file")
@@ -190,6 +235,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     mu.add_argument("--all", action="store_true", help="the extended suites too")
     mu.add_argument("--json", action="store_true")
+    vs = sub.add_parser("versions", help="the lock of each suite's contract versions (ADR-0041)")
+    vsub = vs.add_subparsers(dest="versions_cmd", required=True)
+    vl = vsub.add_parser("list", help="the locked versions of one or every suite")
+    vl.add_argument("capability", nargs="?", help="a capability name (default: all, extended too)")
+    vl.add_argument("--json", action="store_true")
+    vf = vsub.add_parser(
+        "freeze",
+        help="write or extend conformance/versions/CAP.json from the code; append-only",
+    )
+    vf.add_argument("capability", nargs="?")
+    vf.add_argument("--all", action="store_true", help="every suite, extended too")
     rp = sub.add_parser("report", help="capabilities without a passing conformance test")
     rp.add_argument("--target", default="fake")
     rp.add_argument("--json", action="store_true")
@@ -209,7 +265,13 @@ def main(argv: list[str] | None = None) -> int:
     if raw[:1] == ["--list"]:  # the spelling used in docs/interfaces.md
         raw[0] = "list"
     args = _parser().parse_args(raw)
-    handler = {"list": _cmd_list, "run": _cmd_run, "mutants": _cmd_mutants, "report": _cmd_report}
+    handler = {
+        "list": _cmd_list,
+        "run": _cmd_run,
+        "mutants": _cmd_mutants,
+        "versions": _cmd_versions,
+        "report": _cmd_report,
+    }
     try:
         return handler[args.cmd](args)
     except ConformError as exc:

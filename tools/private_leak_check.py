@@ -1338,9 +1338,13 @@ def _parsed_findings(rel: str, text: str) -> list[Finding]:
                     stack.append((v, f"{path}.{k}", inside))
             elif isinstance(node, list):
                 stack += [(v, f"{path}[{i}]", under) for i, v in enumerate(node)]
-            elif under and not isinstance(node, bool) and node is not None:
-                if tok := _judge_scalar(str(node)):
-                    bad.setdefault(f"{fmt} {path}", tok)
+            elif (
+                under
+                and not isinstance(node, bool)
+                and node is not None
+                and (tok := _judge_scalar(str(node)))
+            ):
+                bad.setdefault(f"{fmt} {path}", tok)
 
     with contextlib.suppress(ValueError, RecursionError):
         judge_tree(json.loads(text, object_pairs_hook=_Pairs), "json")

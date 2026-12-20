@@ -1,0 +1,297 @@
+{
+  "capability": "object-store",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "binary-safe",
+            "severity": "must",
+            "summary": "all 256 byte values survive, including NUL and empty objects",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "buckets-are-namespaces",
+            "severity": "must",
+            "summary": "a bucket is its own namespace, not a prefix of one flat key space: no separator, '/' or '.', makes one bucket's key another bucket's",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "delete-is-idempotent",
+            "severity": "must",
+            "summary": "deleting a missing key is not an error; the key is gone",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "deleted-key-not-listed",
+            "severity": "must",
+            "summary": "list names existing objects only: a deleted key is gone",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "etag-tracks-content",
+            "severity": "must",
+            "summary": "equal content has an equal etag; different content differs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "get-missing-key-raises",
+            "severity": "must",
+            "summary": "get or head of a missing key raises NoSuchKey, not None, empty bytes or a zero-size object",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "keys-are-opaque",
+            "severity": "must",
+            "summary": "a key is stored as exactly that text: no path syntax ('//', './'), no URL or form decoding ('+', '%2F') and no case folding - each is its own object or refused, never an alias",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "keys-never-escape-the-bucket",
+            "severity": "must",
+            "summary": "'..' keys are stored verbatim or refused; buckets never see or delete each other's objects",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "list-pagination-complete",
+            "severity": "must",
+            "summary": "paging visits every key exactly once, in order",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "list-prefix-and-order",
+            "severity": "must",
+            "summary": "listing filters by prefix and is ordered by key",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "missing-bucket-raises",
+            "severity": "must",
+            "summary": "operations on a missing bucket raise NoSuchBucket",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "overwrite-last-writer-wins",
+            "severity": "must",
+            "summary": "a second put replaces the object",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "put-get-roundtrip",
+            "severity": "must",
+            "summary": "bytes written are the bytes read back",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unicode-and-slash-keys",
+            "severity": "must",
+            "summary": "keys are opaque text: unicode and '/' work",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "user-metadata-preserved",
+            "severity": "should",
+            "summary": "metadata supplied on put comes back from head",
+            "requires": [
+              "metadata"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "ObjectStore.create_bucket",
+            "kind": "method",
+            "signature": "def create_bucket(bucket: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ObjectStore.delete",
+            "kind": "method",
+            "signature": "def delete(bucket: str, key: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ObjectStore.get",
+            "kind": "method",
+            "signature": "def get(bucket: str, key: str) -> bytes",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ObjectStore.head",
+            "kind": "method",
+            "signature": "def head(bucket: str, key: str) -> ObjectInfo",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ObjectStore.list",
+            "kind": "method",
+            "signature": "def list(\n    bucket: str,\n    prefix: str = '',\n    *,\n    limit: int = 1000,\n    after: str | None = None,\n) -> ListPage",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ObjectStore.put",
+            "kind": "method",
+            "signature": "def put(\n    bucket: str,\n    key: str,\n    data: bytes,\n    *,\n    metadata: Mapping[str, str] | None = None,\n) -> ObjectInfo",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "ListPage",
+            "kind": "dataclass",
+            "module": "conformance.protocols.object_store",
+            "fields": [
+              {
+                "name": "keys",
+                "type": "tuple[str, ...]",
+                "default": "required"
+              },
+              {
+                "name": "next",
+                "type": "str | None",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "NoSuchBucket",
+            "kind": "exception",
+            "module": "conformance.protocols.object_store",
+            "base": "ObjectStoreError"
+          },
+          {
+            "name": "NoSuchKey",
+            "kind": "exception",
+            "module": "conformance.protocols.object_store",
+            "base": "ObjectStoreError"
+          },
+          {
+            "name": "ObjectInfo",
+            "kind": "dataclass",
+            "module": "conformance.protocols.object_store",
+            "fields": [
+              {
+                "name": "key",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "size",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "etag",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "metadata",
+                "type": "Mapping[str, str]",
+                "default": "`dict()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ObjectStoreError",
+            "kind": "exception",
+            "module": "conformance.protocols.object_store",
+            "base": "Exception"
+          }
+        ],
+        "constants": [],
+        "features": [
+          "metadata"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "7befb587a5ffeeff12a5a0add176c034fd079f544f223a77ce0fec6d43d0624b",
+          "closure": [
+            "conformance.fakes.object_store",
+            "conformance.protocols",
+            "conformance.protocols.object_store",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.object_store"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

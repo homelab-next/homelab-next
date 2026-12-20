@@ -12,6 +12,7 @@ approvals bound to the exact request. Reference evaluator: `homelabnext.broker`.
 | `approval` | an approver identity and the `request_digest` it approved; a changed request no longer matches. Single use: the broker consumes `approval_id` |
 | `audit` | one record per outcome of the broker service (`homelabnext.broker.service`): operation, outcome (`ok`, `denied`, `invalid`, `error`, `shadow`), machine reason (empty only for `ok`), request id and digest, arguments with secret ones redacted |
 | `risk_policy` | draft (ADR-0054): the risk gate's weights, thresholds, floors, overrides, hard-deny list, rate limit, emergency-switch exemptions and mode. Read by `homelabnext.broker.risk`; a broker configured with `risk_policy` applies it. Worked example: `examples/broker/risk/` |
+| `auto_decide` | draft (the auto-decide plan, rung 2): the policy of the vault auto-decide evaluator: mode (`off`, `shadow`, `enforce`), classes, rules (first match wins; `shadow_only` can never act), what is never decided automatically, the verdict's own conditions. It can only add to the code's hard never-automatic list, and it has no caps. Read by `homelabnext.autodecide`; worked example: `examples/vault-auto-decide/` |
 
 Manifest 1.2 adds `lanes` (write lanes for the built-in lane handler), an action's `lane` and
 `handler_docs`; handler 1.1 adds `argv`, `secrets` (names resolved at run time) and

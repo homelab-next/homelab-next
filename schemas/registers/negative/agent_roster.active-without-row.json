@@ -1,0 +1,5 @@
+{
+  "agents": [
+    {"key": "triage", "charter": "charters/triage.md", "profile": "profiles/triage.yml", "schedule": "on-alert"}
+  ]
+}

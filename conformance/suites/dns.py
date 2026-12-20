@@ -14,6 +14,7 @@ SUITE = Suite(
     "authoritative zone: records, case-insensitive names, NXDOMAIN vs NODATA, CNAME rules",
     "conformance.protocols.dns:DnsZone",
     tier="extended",
+    version="1.0.0",
 )
 
 

@@ -18,6 +18,8 @@ from .runner import (
     overall_exit,
     page_changes,
     run_criteria,
+    standing_body,
+    standing_rows,
 )
 
 __all__ = [
@@ -35,4 +37,6 @@ __all__ = [
     "overall_exit",
     "page_changes",
     "run_criteria",
+    "standing_body",
+    "standing_rows",
 ]

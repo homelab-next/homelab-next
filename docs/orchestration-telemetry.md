@@ -116,7 +116,7 @@ controller ── outbox ──▶ bus: homelabnext.agent.job.finished
                      telemetry store (SQLite) ◀── hnx orchestration turns ── turn source (the gateway's
                               │                    (jobs not yet settled,   per-call log, by adapter)
                               │                     joined by gateway_tag)
-                              ├──▶ hub page /orchestration      (hnx status serve --orchestration DB)
+                              ├──▶ hub page /orchestration      (hnx status serve --orchestration-source FILE)
                               └──▶ hnx orchestration report     (rollup JSON: the engine's input)
 ```
 
@@ -332,8 +332,19 @@ field (the turn record's `gateway_tag` pattern), never `x-litellm-tags`.
 
 ## The hub page
 
-`hnx status serve --orchestration DB` adds the Orchestration page (menu entry `panel:
-orchestration`, views schema 1.9):
+`hnx status serve --orchestration-source FILE` adds the Orchestration page (menu entry `panel:
+orchestration`, views schema 1.9). The hub does not open the telemetry store
+([ADR-0040](adr/0040-modules-are-replaceable-by-construction.md) decision 2): the store's owner
+writes a **status source**, one JSON file (`homelabnext.orchestration.status-source/1`: the job
+records and neutral turn records of the last 1 to 90 days, names and numbers only), with
+`hnx orchestration status-source --db DB --out FILE [--days N]` on a timer. The file is replaced
+whole, so the hub never reads half of it, and the hub re-reads it when it changes. A test fails if
+any status code path opens a SQLite file outside its own state directory.
+
+`--orchestration DB` (the store itself) stays for one release as a deprecated alias: it prints a
+deprecation note, opens the store read-only through the orchestration package (not the hub's own
+code), and goes with the store's journal-mode accommodation for a foreign reader. Giving both flags
+is refused.
 
 - **By profile and backend** (and lane): jobs, outcomes, p50/p95 wall time and queue wait, tokens
   in/out, cache-read share, cost, retries and auto-retries, cloud fallbacks, input vs output size

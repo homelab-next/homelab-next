@@ -23,6 +23,7 @@ SUITE = Suite(
     "records",
     "validated proposals in one agent lane; operator-only approve/deny/complete moves",
     "conformance.protocols.records:RecordsTarget",
+    version="1.0.0",
 )
 
 DECIDED = ("decided/approved", "decided/denied", "decided/completed")
