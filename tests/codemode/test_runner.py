@@ -226,9 +226,10 @@ def test_an_index_others_may_write_or_a_symlink_is_refused(tmp_path, monkeypatch
     real_fstat = os.fstat
     writable = (root / "triage" / "search.json").stat().st_ino
 
-    class Odd:  # the stat of a group-writable file, without making one
+    class Odd:  # the stat of a file writable by a group others are in, without making one
         def __init__(self, st):
             self.st_mode, self.st_uid = st.st_mode | stat_mod.S_IWGRP, st.st_uid
+            self.st_gid = 2**31 - 7  # no such group: never this user's private one
 
     def fstat(fd):
         st = real_fstat(fd)
@@ -681,3 +682,88 @@ def test_a_broker_that_cannot_be_reached_is_an_error_call(tmp_path, executor):
     assert res["calls"] == [
         {"step": 0, "action": "cm.a", "outcome": "error", "reason": "broker-unreachable"}
     ]
+
+
+def _accounts(monkeypatch, runner_mod, *, members=(), sharer=False):
+    """A user private group (gid 4242) for this user in fake account tables; ``members`` are
+    the group's listed members, ``sharer`` adds another account whose primary group it is."""
+    import types
+
+    me = os.geteuid()
+    owner = types.SimpleNamespace(pw_name="owner", pw_uid=me, pw_gid=4242)
+    accounts = [owner, types.SimpleNamespace(pw_name="else", pw_uid=me + 1, pw_gid=5000)]
+    if sharer:
+        accounts.append(types.SimpleNamespace(pw_name="sharer", pw_uid=me + 2, pw_gid=4242))
+    group = types.SimpleNamespace(gr_name="owner", gr_gid=4242, gr_mem=list(members))
+
+    def getgrgid(gid):
+        if gid != 4242:
+            raise KeyError(gid)
+        return group
+
+    monkeypatch.setattr(runner_mod.pwd, "getpwuid", lambda uid: owner if uid == me else accounts[1])
+    monkeypatch.setattr(runner_mod.pwd, "getpwall", lambda: accounts)
+    monkeypatch.setattr(runner_mod.grp, "getgrgid", getgrgid)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root has no private-group exception")
+@pytest.mark.parametrize(
+    ("members", "sharer", "accepted"),
+    [
+        ((), False, True),  # umask 0002 under user private groups: only the owner can write
+        (("owner",), False, True),
+        (("owner", "else"), False, False),  # another member could write the index
+        ((), True, False),  # another account's primary group
+    ],
+)
+def test_a_group_writable_index_is_read_only_through_the_owners_private_group(
+    tmp_path, monkeypatch, members, sharer, accepted
+):
+    import stat as stat_mod
+
+    from homelabnext.codemode import runner as runner_mod
+
+    root = _index_copy(tmp_path / "a")
+    for slug in ("reader", "triage"):  # only the faked stat may be writable by anyone else
+        (root / slug / "search.json").chmod(0o644)
+    real_fstat = os.fstat
+    target = (root / "triage" / "search.json").stat().st_ino
+
+    class GroupWritable:
+        def __init__(self, st):
+            self.st_mode, self.st_uid = st.st_mode | stat_mod.S_IWGRP, st.st_uid
+            self.st_gid = 4242
+
+    def fstat(fd):
+        st = real_fstat(fd)
+        return GroupWritable(st) if st.st_ino == target else st
+
+    _accounts(monkeypatch, runner_mod, members=members, sharer=sharer)
+    monkeypatch.setattr(runner_mod.os, "fstat", fstat)
+    expected = ["profile:reader", "profile:triage"] if accepted else ["profile:reader"]
+    assert sorted(load_index(root)) == expected
+
+
+def test_a_world_writable_index_is_refused_even_in_a_private_group(tmp_path, monkeypatch):
+    import stat as stat_mod
+
+    from homelabnext.codemode import runner as runner_mod
+
+    root = _index_copy(tmp_path / "a")
+    for slug in ("reader", "triage"):  # only the faked stat may be writable by anyone else
+        (root / slug / "search.json").chmod(0o644)
+    real_fstat = os.fstat
+    target = (root / "triage" / "search.json").stat().st_ino
+
+    class WorldWritable:
+        def __init__(self, st):
+            self.st_mode, self.st_uid = st.st_mode | stat_mod.S_IWOTH, st.st_uid
+            self.st_gid = 4242
+
+    def fstat(fd):
+        st = real_fstat(fd)
+        return WorldWritable(st) if st.st_ino == target else st
+
+    _accounts(monkeypatch, runner_mod)
+    monkeypatch.setattr(runner_mod.os, "fstat", fstat)
+    assert sorted(load_index(root)) == ["profile:reader"]
