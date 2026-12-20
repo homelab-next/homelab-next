@@ -38,6 +38,7 @@ from homelabnext.workflows import (
     triggered,
 )
 from homelabnext.workflows.st2 import evidence_tracked, render, render_repo
+from homelabnext.workflows.st2_runtime import encode
 from homelabnext.workflows.tables import TableError, read_table
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
@@ -391,7 +392,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 4 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 5 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -832,7 +833,7 @@ def test_shadow_logs_the_offline_request_and_submits_nothing(tmp_path):
         broker_factory=lambda _s: NoBroker(),
         pack=a01["pack"],
         step="submit",
-        event=st2_runtime.encode(fx["event"]),
+        event=encode(fx["event"]),
     )
     assert got["result"] == "shadow"
     [rec] = calls_of(got)
@@ -860,7 +861,7 @@ def test_live_calls_or_submits_through_the_broker_only(tmp_path):
     ev = a02["fixtures"][0]["event"]
     [st, *_] = workflow_steps("agent-job-retry")
     pdir = pinned_dir(tmp_path, _live_a02())
-    enc = st2_runtime.encode(ev)
+    enc = encode(ev)
     fb = FakeBroker()
     out = st2_runtime.step(
         {"broker_socket": "/s"},
@@ -1074,10 +1075,10 @@ def test_the_rendered_shims_delegate_to_the_runtime(monkeypatch, tmp_path):
     admit = _load_shim("admit", monkeypatch)(config=KV_CONFIG, action_service=service)
     ev = a02["fixtures"][0]["event"]
     assert co["window_s"] == 600
-    enc = st2_runtime.encode(ev)
+    enc = encode(ev)
     first = admit.run(pack=a02["pack"], event=enc)  # the committed pack's pinned/ directory
     second = admit.run(pack=a02["pack"], event=enc)  # a redelivery: the same id
-    third = admit.run(pack=a02["pack"], event=st2_runtime.encode(ev | {"id": "evt-other"}))
+    third = admit.run(pack=a02["pack"], event=encode(ev | {"id": "evt-other"}))
     assert (first["reason"], second["reason"], third["reason"]) == (
         "admitted",
         "duplicate",
@@ -1179,7 +1180,7 @@ def test_the_tree_check_refuses_raw_trigger_data_and_raw_task_expressions():
 
 def test_the_step_action_runs_only_a_pinned_step_in_its_pinned_mode(tmp_path):
     pdir = pinned_dir(tmp_path)  # shipped: shadow
-    ev = st2_runtime.encode(pack("agent-job-retry")["fixtures"][0]["event"])
+    ev = encode(pack("agent-job-retry")["fixtures"][0]["event"])
     kw = {"pack": "agent-job-retry", "pinned_dir": pdir, "broker_factory": lambda _s: NoBroker()}
     assert st2_runtime.step({}, step="resubmit", event=ev, **kw)["result"] == "shadow"
     with pytest.raises(TypeError):
@@ -1190,7 +1191,7 @@ def test_the_step_action_runs_only_a_pinned_step_in_its_pinned_mode(tmp_path):
         st2_runtime.step({}, step="isolate", event=ev, **kw)
     with pytest.raises(st2_runtime.PinError):
         st2_runtime.step({}, step="resubmit", event=ev, **(kw | {"pack": "../../etc"}))
-    other = st2_runtime.encode(pack("agent-job-retry")["fixtures"][1]["event"])  # resubmits: 1
+    other = encode(pack("agent-job-retry")["fixtures"][1]["event"])  # resubmits: 1
     with pytest.raises(ValueError, match="triggers on"):
         st2_runtime.step({}, step="resubmit", event=other, **kw)
     f = pdir / "agent_job_retry.json"
@@ -1226,7 +1227,13 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
         handlers=lambda m, h: st2.handler_problem(root, m, h),
     )
     assert {(p.rule, p.detail.split(":")[0]) for p in res.problems} == {
-        ("st2-handler", name) for name in ("agent-job-retry", "alert-diagnose", "proposal-validate")
+        ("st2-handler", name)
+        for name in (
+            "agent-job-retry",
+            "alert-diagnose",
+            "proposal-validate",
+            "proposal-validate-vault",
+        )
     }
 
 
@@ -1282,7 +1289,7 @@ def _held(svc, pdir, kv, i: int) -> str:
         broker_factory=lambda _s: ServiceAsClient(svc, "profile:triage"),
         pack="restart-queue",
         step="restart",
-        event=st2_runtime.encode(_job_failed(i)),
+        event=encode(_job_failed(i)),
     )
     [rec] = calls_of(out)
     assert (rec["result"], rec["recorded"]) == ("held", True)
@@ -1307,7 +1314,7 @@ def _run(pdir, kv, ev: dict, broker) -> dict:
         broker_factory=lambda _s: broker,
         pack="approved-run",
         step="run",
-        event=st2_runtime.encode(ev),
+        event=encode(ev),
     )
     [rec] = calls_of(out)
     assert out["result"] == rec["result"]
@@ -1383,11 +1390,11 @@ def test_an_approved_request_st2_submitted_runs_exactly_once(tmp_path):
     rid = _held(svc, pdir, kv, 1)
     svc.approve(rid, "sso:operator-one")
     bridge.poll()
-    [returned] = hook.events
+    [returned] = [e for e in hook.events if e["type"] == "homelabnext.decision.returned"]
     assert (returned["type"], returned["data"]["decision_id"]) == (st2_runtime.DECISION_EVENT, rid)
     assert st2_matches(rules_of()["homelabnext/rules/on_approved_run.yaml"], returned)
     admitted = st2_runtime.admit(
-        pack="approved-run", pinned_dir=pdir, event=st2_runtime.encode(returned), kv=kv
+        pack="approved-run", pinned_dir=pdir, event=encode(returned), kv=kv
     )
     assert admitted["admitted"]
     client = ServiceAsClient(svc, "profile:triage")
@@ -1395,9 +1402,7 @@ def test_an_approved_request_st2_submitted_runs_exactly_once(tmp_path):
     assert (rec["result"], rec["reason"], rec["pack"]) == ("executed", "approved", "restart-queue")
     assert svc.state.state_of(rid) == "done" and client.runs == 1
     # the same event again: admit drops it; a forged copy past admit runs nothing either
-    again = st2_runtime.admit(
-        pack="approved-run", pinned_dir=pdir, event=st2_runtime.encode(returned), kv=kv
-    )
+    again = st2_runtime.admit(pack="approved-run", pinned_dir=pdir, event=encode(returned), kv=kv)
     assert again["reason"] == "duplicate"
     rec = _run(pdir, kv, returned, client)
     assert (rec["result"], rec["reason"], client.runs) == ("refused", "not-pending", 1)
@@ -1432,10 +1437,10 @@ def test_a_forged_accept_runs_nothing_and_is_refused_with_a_reason(tmp_path, cap
     # a record whose request was changed since (not what was submitted) is refused
     rec_name = st2_runtime.submitted_name(pending)
     sub = st2_runtime.decode(kv.get(rec_name))
-    kv.set(rec_name, st2_runtime.encode(sub | {"fingerprint": "sha256:" + "0" * 64}), 60)
+    kv.set(rec_name, encode(sub | {"fingerprint": "sha256:" + "0" * 64}), 60)
     rec = _run(pdir, kv, _returned(pending), client)
     assert (rec["result"], rec["reason"]) == ("refused", "request-mismatch")
-    kv.set(rec_name, st2_runtime.encode(sub), 60)
+    kv.set(rec_name, encode(sub), 60)
     assert _run(pdir, kv, _returned(pending), client)["result"] == "executed"
 
 
@@ -1536,7 +1541,7 @@ def test_the_state_names_are_keyed_so_a_writer_cannot_forge_or_pre_seed_them(tmp
         "action": "service.restart",
         "fingerprint": st2_runtime.fingerprint(client.status(forged)["request"]),
     }
-    kv._write(st2_runtime.submitted_name(forged), st2_runtime.encode(record), 60)
+    kv._write(st2_runtime.submitted_name(forged), encode(record), 60)
     svc.approve(forged, "sso:operator-one")
     rec = _run(pdir, kv, _returned(forged), client)
     assert (rec["result"], rec["reason"]) == ("refused", "not-st2-submitted")
@@ -1591,9 +1596,7 @@ def test_the_approved_run_needs_a_live_bound_pack_and_shadow_never_opens_the_soc
     assert (rec["result"], rec["reason"]) == ("refused", "pack-not-bound")
     # a reject, or another producer, does not even reach the step
     for ev in (_returned(rid, verdict="reject"), _returned(rid) | {"source": "svc:decide"}):
-        got = st2_runtime.admit(
-            pack="approved-run", pinned_dir=pdir, event=st2_runtime.encode(ev), kv=kv
-        )
+        got = st2_runtime.admit(pack="approved-run", pinned_dir=pdir, event=encode(ev), kv=kv)
         assert got["reason"] == "not-triggered"
     assert svc.state.state_of(rid) == "pending"
 
@@ -1610,7 +1613,7 @@ def test_a_broker_run_step_runs_only_as_the_built_in_pack(tmp_path):
             broker_factory=lambda _s: NoBroker(),
             pack="sneaky",
             step="run",
-            event=st2_runtime.encode(_returned("restart-0001")),
+            event=encode(_returned("restart-0001")),
         )
 
 
@@ -2011,7 +2014,7 @@ def _watch_step(pdir, name: str, sid: str, ev: dict, state: str = "") -> dict:
         broker_factory=lambda _s: NoBroker(),
         pack=name,
         step=sid,
-        event=st2_runtime.encode(ev),
+        event=encode(ev),
         state=state,
     )
 

@@ -1803,7 +1803,7 @@
    "stackstorm": 27
   },
   "tests/workflows/test_workflows_st2.py": {
-   "stackstorm": 219
+   "stackstorm": 204
   },
   "tools/caddy_lint.py": {
    "caddy": 165
@@ -1840,7 +1840,7 @@
    "stackstorm": 1
   },
   "workflows/stackstorm/bridge.json": {
-   "stackstorm": 5
+   "stackstorm": 6
   },
   "workflows/stackstorm/configs/homelabnext.yaml": {
    "stackstorm": 1
@@ -1867,6 +1867,9 @@
    "stackstorm": 1
   },
   "workflows/stackstorm/homelabnext/rules/on_proposal_validate.yaml": {
+   "stackstorm": 1
+  },
+  "workflows/stackstorm/homelabnext/rules/on_proposal_validate_vault.yaml": {
    "stackstorm": 1
   }
  },
