@@ -1,0 +1,20 @@
+{
+  "zones": {"status": "ok", "response": {"zones": [{"name": "example.test", "type": "Primary"}]}},
+  "records": {"status": "ok", "response": {"records": [
+    {"name": "example.test", "type": "SOA", "rData": {"primaryNameServer": "ns1.example.test"}},
+    {"name": "example.test", "type": "NS", "rData": {"nameServer": "ns1.example.test"}},
+    {"name": "app-one.example.test", "type": "A", "comments": "hnx-module=external-collector",
+     "rData": {"cname": "target.example.test"}},
+    {"name": "portal.example.test", "type": "CNAME", "comments": "hnx-module=hnx:site",
+     "rData": {"cname": "app-one.example.test"}},
+    {"name": "old.example.test", "type": "A", "comments": "see hnx-module=other-object-store, kept",
+     "rData": {"cname": "target.example.test"}},
+    {"name": "hand.example.test", "type": "A", "comments": "added by hand",
+     "rData": {"cname": "target.example.test"}},
+    {"name": "multi.example.test", "type": "A", "comments": "hnx-module=external-collector",
+     "rData": {"cname": "target.example.test"}},
+    {"name": "multi.example.test", "type": "A", "rData": {"cname": "target.example.test"}},
+    {"name": "x.example.test", "type": "TXT", "comments": "xhnx-module=external-collector",
+     "rData": {"text": "SENTINEL-TXT-VALUE"}}
+  ]}}
+}

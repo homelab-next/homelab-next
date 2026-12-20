@@ -13,6 +13,14 @@ fleet_unit_specs:
   - "**/fleet_units/*.yml"
 # active scripts with no caller in the tree
 uncalled:
+  keycloak-read: >-
+    the IdP's half of the labelled census (ADR-0040 step 10), run by the operator by hand until
+    the role hook that writes its listing into the host's census answer lands (the next step;
+    docs/modules/census.md, "The provider read adapters")
+  dns-zone-read: >-
+    the DNS provider's half of the labelled census (ADR-0040 step 10), run by the operator by hand
+    until the role hook that writes its listing into the host's census answer lands (the next step;
+    docs/modules/census.md, "The provider read adapters")
   agent-runtime-hermes-adapter: >-
     it is imported, never run: the provider module's slot adapter (modules/agent-runtime-hermes/module.yml,
     provides.slots.agent-runtime.adapter), which a site's launcher configuration reads the runner body's
