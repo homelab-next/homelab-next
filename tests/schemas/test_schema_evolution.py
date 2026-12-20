@@ -23,6 +23,7 @@ SCHEMAS = [
 #: leaving this set is a reviewed change
 DRAFTS = {
     "broker/risk_policy.schema.json",  # ADR-0054: the broker does not serve it yet
+    "conform/contract_versions.schema.json",  # ADR-0041: the contract lock, draft until the gate (PR 5)
     "registers/cutover_row.schema.json",
     "registers/cutover_revocation.schema.json",
     "registers/agent_roster.schema.json",

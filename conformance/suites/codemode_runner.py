@@ -41,6 +41,7 @@ SUITE = Suite(
     "the codemode.execute handler: schema results, denials as values, a journal of every call, "
     "pause on submit, resume without replay, the broker's cap",
     "conformance.protocols.codemode_runner:CodemodeRunner",
+    version="1.0.0",
 )
 
 TOKENS = ["codemode-tokens"]

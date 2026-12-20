@@ -1,0 +1,333 @@
+{
+  "capability": "cases",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "close-requires-resolution",
+            "severity": "must",
+            "summary": "closing needs a non-empty resolution",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "closed-case-rejects-notes-until-reopened",
+            "severity": "must",
+            "summary": "no notes on a closed case; reopening allows them",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "dedup-key-collapses-open-alerts",
+            "severity": "must",
+            "summary": "same dedup_key while 'new' bumps count, not a new alert",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "dismiss-requires-reason",
+            "severity": "must",
+            "summary": "dismissing without a reason is refused and changes nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "dismissed-cannot-be-promoted",
+            "severity": "must",
+            "summary": "a dismissed alert stays dismissed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "illegal-transitions-rejected",
+            "severity": "must",
+            "summary": "the status machine is open -> in_progress -> closed -> open",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "list-filters-by-status",
+            "severity": "must",
+            "summary": "list_alerts(status) returns only that status",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "notes-append-in-order",
+            "severity": "must",
+            "summary": "notes are kept oldest first and never rewritten",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "promote-creates-linked-case",
+            "severity": "must",
+            "summary": "promotion creates an open case and links both ways",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "promote-is-idempotent",
+            "severity": "must",
+            "summary": "promoting twice returns the same case",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "severity-validated",
+            "severity": "must",
+            "summary": "an unknown severity is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-ids-raise-not-found",
+            "severity": "must",
+            "summary": "missing alerts and cases raise NotFound",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "CaseStore.add_note",
+            "kind": "method",
+            "signature": "def add_note(case_id: str, author: str, text: str) -> Case",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CaseStore.create_alert",
+            "kind": "method",
+            "signature": "def create_alert(\n    source: str,\n    title: str,\n    severity: str,\n    *,\n    dedup_key: str | None = None,\n) -> Alert",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CaseStore.dismiss",
+            "kind": "method",
+            "signature": "def dismiss(alert_id: str, reason: str) -> Alert",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CaseStore.get_alert",
+            "kind": "method",
+            "signature": "def get_alert(alert_id: str) -> Alert",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CaseStore.get_case",
+            "kind": "method",
+            "signature": "def get_case(case_id: str) -> Case",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CaseStore.list_alerts",
+            "kind": "method",
+            "signature": "def list_alerts(status: str | None = None) -> Sequence[Alert]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CaseStore.promote",
+            "kind": "method",
+            "signature": "def promote(alert_id: str, title: str | None = None) -> Case",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CaseStore.set_status",
+            "kind": "method",
+            "signature": "def set_status(case_id: str, status: str, *, resolution: str | None = None) -> Case",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Alert",
+            "kind": "dataclass",
+            "module": "conformance.protocols.cases",
+            "fields": [
+              {
+                "name": "id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "source",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "title",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "severity",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "status",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "count",
+                "type": "int",
+                "default": "`1`"
+              },
+              {
+                "name": "case_id",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "reason",
+                "type": "str | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Case",
+            "kind": "dataclass",
+            "module": "conformance.protocols.cases",
+            "fields": [
+              {
+                "name": "id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "title",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "status",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "alert_ids",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "notes",
+                "type": "tuple[tuple[str, str], ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "resolution",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "extra",
+                "type": "dict",
+                "default": "`dict()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "CaseClosed",
+            "kind": "exception",
+            "module": "conformance.protocols.cases",
+            "base": "CasesError"
+          },
+          {
+            "name": "CasesError",
+            "kind": "exception",
+            "module": "conformance.protocols.cases",
+            "base": "Exception"
+          },
+          {
+            "name": "InvalidTransition",
+            "kind": "exception",
+            "module": "conformance.protocols.cases",
+            "base": "CasesError"
+          },
+          {
+            "name": "NotFound",
+            "kind": "exception",
+            "module": "conformance.protocols.cases",
+            "base": "CasesError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "SEVERITIES",
+            "value": "('low', 'medium', 'high', 'critical')"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "86ca630254b373ca17cdab51f74cec59819f7b262b802cdbe42187c0fe43e9e2",
+          "closure": [
+            "conformance.fakes.case_store",
+            "conformance.protocols",
+            "conformance.protocols.cases",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.cases"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

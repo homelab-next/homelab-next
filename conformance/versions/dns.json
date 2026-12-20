@@ -1,0 +1,218 @@
+{
+  "capability": "dns",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "add-lookup-roundtrip",
+            "severity": "must",
+            "summary": "an added A record is returned with its value and ttl",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "bad-values-rejected",
+            "severity": "must",
+            "summary": "a malformed address, unknown type or ttl <= 0 is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "cname-excludes-other-data",
+            "severity": "must",
+            "summary": "a CNAME cannot share a name with other records",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "cname-is-followed",
+            "severity": "must",
+            "summary": "asking for A on a CNAME name answers from the target",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "cname-loop-detected",
+            "severity": "must",
+            "summary": "a CNAME cycle raises CnameLoop instead of hanging",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "identical-add-is-idempotent",
+            "severity": "must",
+            "summary": "adding the same record twice leaves one record",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "multiple-values-sorted",
+            "severity": "must",
+            "summary": "several A records come back sorted by value",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "names-are-case-insensitive",
+            "severity": "must",
+            "summary": "Host.Example and host.example are the same name",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "nxdomain-differs-from-nodata",
+            "severity": "must",
+            "summary": "a missing name raises NoSuchName; a missing type is an empty list",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "remove-by-value-and-by-type",
+            "severity": "must",
+            "summary": "remove deletes only what matches and reports the count",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "DnsZone.add",
+            "kind": "method",
+            "signature": "def add(name: str, rtype: str, value: str, ttl: int = 300) -> Record",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "DnsZone.lookup",
+            "kind": "method",
+            "signature": "def lookup(name: str, rtype: str) -> list[Record]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "DnsZone.remove",
+            "kind": "method",
+            "signature": "def remove(name: str, rtype: str, value: str | None = None) -> int",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "CnameLoop",
+            "kind": "exception",
+            "module": "conformance.protocols.dns",
+            "base": "DnsError"
+          },
+          {
+            "name": "ConflictingRecord",
+            "kind": "exception",
+            "module": "conformance.protocols.dns",
+            "base": "DnsError"
+          },
+          {
+            "name": "DnsError",
+            "kind": "exception",
+            "module": "conformance.protocols.dns",
+            "base": "Exception"
+          },
+          {
+            "name": "NoSuchName",
+            "kind": "exception",
+            "module": "conformance.protocols.dns",
+            "base": "DnsError"
+          },
+          {
+            "name": "Record",
+            "kind": "dataclass",
+            "module": "conformance.protocols.dns",
+            "fields": [
+              {
+                "name": "name",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "rtype",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "value",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "ttl",
+                "type": "int",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          }
+        ],
+        "constants": [
+          {
+            "name": "MAX_HOPS",
+            "value": "8"
+          },
+          {
+            "name": "TYPES",
+            "value": "('A', 'AAAA', 'CNAME', 'TXT')"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "78f16a1250705b7e34a615ecb70879d24bc95e02c26b9fc9375ad1e7d55ba3fc",
+          "closure": [
+            "conformance.fakes.dns_zone",
+            "conformance.protocols",
+            "conformance.protocols.dns",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.dns"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

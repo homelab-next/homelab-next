@@ -47,6 +47,7 @@ SUITE = Suite(
     "jobs and the run list",
     "conformance.protocols.orchestration:OrchestrationFeatures",
     tier="extended",
+    version="1.0.0",
 )
 
 
