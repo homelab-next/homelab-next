@@ -3,7 +3,7 @@
 # installed by hand and held: the toolkit packages are pinned and held, and the role refuses any
 # install that would install, upgrade or remove anything else. The pin was at least 14 days old
 # when it was set (tools/pin_freshness.py watches it).
-nvidia_container_toolkit_version: "1.20.1"
+nvidia_container_toolkit_version: "1.20.2"
 # The packaging revision of that upstream version; the apt version is <version>-<revision>, exact.
 nvidia_container_toolkit_package_revision: "1"
 # The vendor repository root; the role appends /<channel>/deb/<amd64|arm64> (a flat repository).

@@ -1,0 +1,258 @@
+{
+  "capability": "idp",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "alg-none-rejected",
+            "severity": "must",
+            "summary": "a JWT with alg 'none' (any spelling) or an empty signature is never accepted",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "altered-token-rejected",
+            "severity": "must",
+            "summary": "changing a character in the middle of a token invalidates it",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "expired-token-rejected",
+            "severity": "must",
+            "summary": "a token is invalid once its ttl has passed (clock hook if offered, else real time)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "expiry-matches-ttl",
+            "severity": "must",
+            "summary": "expires_at - issued_at equals the requested ttl",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "garbage-is-invalid-not-a-crash",
+            "severity": "must",
+            "summary": "empty and nonsense strings raise InvalidToken only",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "issue-validates-input",
+            "severity": "must",
+            "summary": "empty subject and a non-positive or non-finite ttl are refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "issue-verify-roundtrip",
+            "severity": "must",
+            "summary": "verify returns the subject and scopes that were issued",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "payload-splice-rejected",
+            "severity": "must",
+            "summary": "one token's payload with another's signature is forged",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "revoke-is-idempotent-and-total",
+            "severity": "must",
+            "summary": "revoking twice or revoking garbage is harmless",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "revoked-token-rejected",
+            "severity": "must",
+            "summary": "a revoked token fails verification, with or without a scope",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "scope-enforced",
+            "severity": "must",
+            "summary": "a valid token without the required scope is Forbidden, not invalid; scopes match exactly",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "scopes-are-opaque-tokens",
+            "severity": "must",
+            "summary": "issue refuses a scope that is not an RFC 6749 scope-token (empty, whitespace, non-ASCII) and a bare string for the scope list",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "signature-tamper-rejected",
+            "severity": "must",
+            "summary": "flipping a significant bit of the last signature character, or dropping it, invalidates",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tokens-are-unique",
+            "severity": "must",
+            "summary": "two tokens for the same subject differ",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unsigned-token-rejected",
+            "severity": "must",
+            "summary": "a token with its signature emptied or removed is invalid",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "IdentityProvider.issue",
+            "kind": "method",
+            "signature": "def issue(subject: str, scopes: Sequence[str], ttl: float) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "IdentityProvider.revoke",
+            "kind": "method",
+            "signature": "def revoke(token: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "IdentityProvider.verify",
+            "kind": "method",
+            "signature": "def verify(token: str, required_scope: str | None = None) -> Claims",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Claims",
+            "kind": "dataclass",
+            "module": "conformance.protocols.idp",
+            "fields": [
+              {
+                "name": "subject",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "scopes",
+                "type": "tuple[str, ...]",
+                "default": "required"
+              },
+              {
+                "name": "issued_at",
+                "type": "float",
+                "default": "required"
+              },
+              {
+                "name": "expires_at",
+                "type": "float",
+                "default": "required"
+              },
+              {
+                "name": "token_id",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Forbidden",
+            "kind": "exception",
+            "module": "conformance.protocols.idp",
+            "base": "IdpError"
+          },
+          {
+            "name": "IdpError",
+            "kind": "exception",
+            "module": "conformance.protocols.idp",
+            "base": "Exception"
+          },
+          {
+            "name": "InvalidToken",
+            "kind": "exception",
+            "module": "conformance.protocols.idp",
+            "base": "IdpError"
+          }
+        ],
+        "constants": [],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "7798cf0baf4c03e7e74327fec6945ad8e7f9bf068b8ace5751d3b48de54490ba",
+          "closure": [
+            "conformance.fakes.identity",
+            "conformance.protocols",
+            "conformance.protocols.idp",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.idp"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

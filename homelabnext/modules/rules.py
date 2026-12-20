@@ -694,6 +694,22 @@ def module_problems(
     return out
 
 
+def staging_proof_problems(doc: Doc, allowed: Mapping[str, str]) -> list[str]:
+    """ADR-0008 decision 3: a module that owns data is stateful, so each dataset declares its
+    export and import (the schema requires both) and a ``staging_proof``, the date and place the
+    round trip was shown on staging.  A module without one is accepted only when ``allowed``
+    (``tools/staging_proof.allow.yml``) names it with a reason."""
+    mid = doc["id"]
+    missing = [ds["id"] for ds in doc.get("data", []) if "staging_proof" not in ds]
+    if not missing or allowed.get(mid):
+        return []
+    return [
+        f"data.{i}: a stateful dataset records a staging_proof (ADR-0008 decision 3), "
+        "or the module is on tools/staging_proof.allow.yml with a reason"
+        for i in missing
+    ]
+
+
 def broker_rule_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
     """Actors act only through the broker (checklist G-13, ADR-0030), for what a module
     contributes.  A module contributes no authority (ADR-0027, "contributes (never authority)"):

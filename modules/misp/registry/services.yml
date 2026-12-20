@@ -17,5 +17,7 @@ services:
     owner: operator
     tls: internal
     auth: own
+    recovery:
+      db: {engine: sql, method: mysql-dump, schedule: 24h, retain: 14, rto: 12h, rpo: 24h}
     tags: [cti, feeds]
     description: The threat-intelligence platform with its own accounts, per-user API keys and scheduled feed jobs. No public route.

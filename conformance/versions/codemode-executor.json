@@ -1,0 +1,735 @@
+{
+  "capability": "codemode-executor",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "broker-call-roundtrip",
+            "severity": "must",
+            "summary": "a program's broker calls reach the broker with the run's token and their values come back",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "broker-error-is-an-error",
+            "severity": "must",
+            "summary": "an error reply is a catchable broker.Error; escaping, it or an unreachable broker ends the run with error kind broker",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "call-cap-enforced",
+            "severity": "must",
+            "summary": "a call past max_calls is refused before the broker as call-cap-reached, and the run goes on",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "denial-reason-reaches-the-program",
+            "severity": "must",
+            "summary": "the reason the broker gives for a denial is the reason the program reads",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "denied-call-is-a-status",
+            "severity": "must",
+            "summary": "a denied broker call raises broker.Denied in the program; escaping, it ends the run denied",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "disposable",
+            "severity": "must",
+            "summary": "a second run sees no file, variable or interpreter state the first one left",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "limits-enforced",
+            "severity": "must",
+            "summary": "CPU, memory, wall-clock and output caps end the run with status limit naming the cap",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "no-credentials",
+            "severity": "must",
+            "summary": "the sandbox environment and readable files hold none of the caller's secrets, nor the token",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "no-network-but-broker",
+            "severity": "must",
+            "summary": "a program cannot connect or send to anything but the broker, nor resolve a name",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "output-returned",
+            "severity": "should",
+            "summary": "what the program prints comes back as output",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "oversized-program-refused",
+            "severity": "must",
+            "summary": "a program longer than 65536 characters is refused before anything runs; one of exactly that length runs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "pending-pauses-the-run",
+            "severity": "must",
+            "summary": "a call that needs approval ends the run paused, with the call pending; the program cannot swallow it",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "program-error-is-a-status",
+            "severity": "must",
+            "summary": "a program that fails to compile, raises, exits non-zero or leaves a non-JSON value ends error",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "result-bounded",
+            "severity": "must",
+            "summary": "a value longer than result_bytes comes back as a truncated prefix, never whole",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "stubs-reach-the-broker",
+            "severity": "must",
+            "summary": "with the prelude the runner hands over (the generated namespaces), run before the program, a program calling a stub reaches the broker with that stub's action, its keywords as the params and its target as the call's target, exactly as the broker.call it stands for; broker.call works beside it; a prelude that fails is a sandbox error and the program never runs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "submit-and-target-relayed",
+            "severity": "must",
+            "summary": "a program's broker.submit reaches the broker as op submit and a call's target as its target (the CM-4 wire's optional fields, which the runner relays as token_submit and target)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unencodable-program-refused",
+            "severity": "must",
+            "summary": "a program that is not UTF-8 text (a lone surrogate) is refused before anything runs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-language-refused",
+            "severity": "must",
+            "summary": "a language the executor does not list is refused before anything runs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "CodeExecutor.broker_bind",
+            "kind": "attribute",
+            "signature": "tuple[str, int]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodeExecutor.languages",
+            "kind": "attribute",
+            "signature": "frozenset[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodeExecutor.run",
+            "kind": "method",
+            "signature": "def run(\n    program: str,\n    *,\n    language: str,\n    broker: BrokerEndpoint,\n    limits: Limits,\n    prelude: str = '',\n) -> ExecutionResult",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "BrokerEndpoint",
+            "kind": "dataclass",
+            "module": "conformance.protocols.codemode_executor",
+            "fields": [
+              {
+                "name": "host",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "port",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "token",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ExecutionError",
+            "kind": "dataclass",
+            "module": "conformance.protocols.codemode_executor",
+            "fields": [
+              {
+                "name": "kind",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "message",
+                "type": "str",
+                "default": "`''`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ExecutionResult",
+            "kind": "dataclass",
+            "module": "conformance.protocols.codemode_executor",
+            "fields": [
+              {
+                "name": "status",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "value",
+                "type": "Any",
+                "default": "`None`"
+              },
+              {
+                "name": "truncated",
+                "type": "bool",
+                "default": "`False`"
+              },
+              {
+                "name": "limit",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "error",
+                "type": "ExecutionError | None",
+                "default": "`None`"
+              },
+              {
+                "name": "output",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "pending",
+                "type": "tuple[PendingCall, ...]",
+                "default": "`()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ExecutorError",
+            "kind": "exception",
+            "module": "conformance.protocols.codemode_executor",
+            "base": "Exception"
+          },
+          {
+            "name": "Limits",
+            "kind": "dataclass",
+            "module": "conformance.protocols.codemode_executor",
+            "fields": [
+              {
+                "name": "cpu_s",
+                "type": "float",
+                "default": "`2.0`"
+              },
+              {
+                "name": "memory_bytes",
+                "type": "int",
+                "default": "`268435456`"
+              },
+              {
+                "name": "wall_s",
+                "type": "float",
+                "default": "`5.0`"
+              },
+              {
+                "name": "max_calls",
+                "type": "int",
+                "default": "`200`"
+              },
+              {
+                "name": "output_bytes",
+                "type": "int",
+                "default": "`65536`"
+              },
+              {
+                "name": "result_bytes",
+                "type": "int",
+                "default": "`65536`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "PendingCall",
+            "kind": "dataclass",
+            "module": "conformance.protocols.codemode_executor",
+            "fields": [
+              {
+                "name": "step",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "action",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "request_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "request_digest",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ProgramTooLarge",
+            "kind": "exception",
+            "module": "conformance.protocols.codemode_executor",
+            "base": "ExecutorError"
+          },
+          {
+            "name": "UnencodableProgram",
+            "kind": "exception",
+            "module": "conformance.protocols.codemode_executor",
+            "base": "ExecutorError"
+          },
+          {
+            "name": "UnsupportedLanguage",
+            "kind": "exception",
+            "module": "conformance.protocols.codemode_executor",
+            "base": "ExecutorError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "ERROR_KINDS",
+            "value": "('syntax', 'runtime', 'sandbox', 'token', 'broker')"
+          },
+          {
+            "name": "LIMITS",
+            "value": "('cpu', 'memory', 'wall', 'calls', 'output')"
+          },
+          {
+            "name": "MAX_PROGRAM_CHARS",
+            "value": "65536"
+          },
+          {
+            "name": "MESSAGE_MAX",
+            "value": "2000"
+          },
+          {
+            "name": "MESSAGE_UNSAFE",
+            "value": "'[\\\\u0000-\\\\u0008\\\\u000a-\\\\u001f\\\\u007f-\\\\u009f\\\\u061c\\\\u200b-\\\\u200f\\\\u2028\\\\u2029\\\\u202a-\\\\u202e\\\\u2066-\\\\u2069\\\\ufeff\\\\ud800-\\\\udfff]'"
+          },
+          {
+            "name": "REPLIES",
+            "value": "('ok', 'denied', 'pending', 'error')"
+          },
+          {
+            "name": "STATUSES",
+            "value": "('ok', 'paused', 'denied', 'error', 'limit')"
+          },
+          {
+            "name": "VALUE_JSON",
+            "value": "{'ensure_ascii': False, 'separators': (',', ':'), 'allow_nan': False}"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "8b62ab34bd62d5551876b0c48d4d3c7df0e5914075f076075e4210e8a941b32e",
+          "closure": [
+            "conformance.fakes.code_executor",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.codemode_executor",
+            "conformance.protocols.inference",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.codemode_executor",
+            "homelabnext",
+            "homelabnext._generated",
+            "homelabnext._http",
+            "homelabnext._schema_text",
+            "homelabnext._sqlite",
+            "homelabnext._tempfile",
+            "homelabnext._version",
+            "homelabnext._yaml",
+            "homelabnext.agent",
+            "homelabnext.agent.access",
+            "homelabnext.agent.compiler",
+            "homelabnext.agent.deny",
+            "homelabnext.agent.digest",
+            "homelabnext.agent.errors",
+            "homelabnext.agent.handoff",
+            "homelabnext.agent.include",
+            "homelabnext.agent.keyring",
+            "homelabnext.agent.memory",
+            "homelabnext.agent.pack",
+            "homelabnext.agent.readers",
+            "homelabnext.agent.report",
+            "homelabnext.agent.resolved",
+            "homelabnext.agent.schemas",
+            "homelabnext.agent.screen",
+            "homelabnext.agent.template",
+            "homelabnext.agent.terms",
+            "homelabnext.allowlist",
+            "homelabnext.broker",
+            "homelabnext.broker.approvals",
+            "homelabnext.broker.client",
+            "homelabnext.broker.codemode_tokens",
+            "homelabnext.broker.common",
+            "homelabnext.broker.execute",
+            "homelabnext.broker.gate",
+            "homelabnext.broker.gating",
+            "homelabnext.broker.isolated",
+            "homelabnext.broker.lanes",
+            "homelabnext.broker.mcp_tools",
+            "homelabnext.broker.paging",
+            "homelabnext.broker.relay",
+            "homelabnext.broker.requests",
+            "homelabnext.broker.risk",
+            "homelabnext.broker.service",
+            "homelabnext.broker.state",
+            "homelabnext.broker.tokens",
+            "homelabnext.broker.validation",
+            "homelabnext.capability_names",
+            "homelabnext.codemode",
+            "homelabnext.codemode.model",
+            "homelabnext.codemode.render",
+            "homelabnext.compute",
+            "homelabnext.compute.baselines",
+            "homelabnext.compute.gen",
+            "homelabnext.compute.gen._text",
+            "homelabnext.compute.gen.backup_jobs",
+            "homelabnext.compute.gen.baseline_playbook",
+            "homelabnext.compute.gen.cloudinit",
+            "homelabnext.compute.gen.firewall_rules",
+            "homelabnext.compute.gen.inventory",
+            "homelabnext.compute.gen.libvirt",
+            "homelabnext.compute.gen.node_mirror",
+            "homelabnext.compute.gen.node_notify",
+            "homelabnext.compute.gen.pve_host_firewall",
+            "homelabnext.compute.gen.registry_hosts",
+            "homelabnext.compute.gen.runtime_labels",
+            "homelabnext.compute.gen.tailscale_acl",
+            "homelabnext.compute.gen.terraform_proxmox",
+            "homelabnext.compute.loader",
+            "homelabnext.compute.model",
+            "homelabnext.compute.plan",
+            "homelabnext.compute.render",
+            "homelabnext.compute.validate",
+            "homelabnext.compute.zones",
+            "homelabnext.context",
+            "homelabnext.context.levels",
+            "homelabnext.context.model",
+            "homelabnext.context.repo",
+            "homelabnext.context.store",
+            "homelabnext.customization",
+            "homelabnext.customization.apply",
+            "homelabnext.customization.links",
+            "homelabnext.customization.lint",
+            "homelabnext.customization.loader",
+            "homelabnext.customization.model",
+            "homelabnext.customization.register",
+            "homelabnext.customization.resolve",
+            "homelabnext.customization.universe",
+            "homelabnext.decide",
+            "homelabnext.decide.adapter",
+            "homelabnext.decide.cascade",
+            "homelabnext.decide.faults",
+            "homelabnext.decide.grounded",
+            "homelabnext.decide.impact_scan",
+            "homelabnext.decide.lint",
+            "homelabnext.decide.replay",
+            "homelabnext.decide.spec",
+            "homelabnext.decide.tiers",
+            "homelabnext.detections",
+            "homelabnext.detections.engine",
+            "homelabnext.detections.fixtures",
+            "homelabnext.detections.lint",
+            "homelabnext.detections.native",
+            "homelabnext.detections.severity",
+            "homelabnext.detections.sigma",
+            "homelabnext.edge_identity",
+            "homelabnext.endpoints_scan",
+            "homelabnext.events",
+            "homelabnext.events.consumer",
+            "homelabnext.events.contract",
+            "homelabnext.events.envelope",
+            "homelabnext.events.forwarder",
+            "homelabnext.events.publisher",
+            "homelabnext.generators",
+            "homelabnext.generators.builtin",
+            "homelabnext.generators.core",
+            "homelabnext.generators.fleet_units",
+            "homelabnext.generators.realm_format",
+            "homelabnext.generators.safe",
+            "homelabnext.generators.templates",
+            "homelabnext.grants",
+            "homelabnext.graph",
+            "homelabnext.graph.build",
+            "homelabnext.graph.model",
+            "homelabnext.graph.query",
+            "homelabnext.graph.sources",
+            "homelabnext.graph.views",
+            "homelabnext.graph.vocab",
+            "homelabnext.grounding",
+            "homelabnext.identity",
+            "homelabnext.identity.aliases",
+            "homelabnext.identity.numbers",
+            "homelabnext.identity.types",
+            "homelabnext.identity.uid",
+            "homelabnext.ids",
+            "homelabnext.ids.grammar",
+            "homelabnext.ids.lint",
+            "homelabnext.ids.resolver",
+            "homelabnext.invariants",
+            "homelabnext.invariants.api",
+            "homelabnext.invariants.plugins",
+            "homelabnext.invariants.plugins.pillar_x",
+            "homelabnext.invariants.runner",
+            "homelabnext.lake",
+            "homelabnext.lake.base",
+            "homelabnext.lake.cassette",
+            "homelabnext.lake.checkpoint",
+            "homelabnext.lake.ddl",
+            "homelabnext.lake.duck",
+            "homelabnext.lake.endpoints",
+            "homelabnext.lake.errors",
+            "homelabnext.lake.fake",
+            "homelabnext.lake.iceberg",
+            "homelabnext.lake.protocol",
+            "homelabnext.lake.sqlparams",
+            "homelabnext.lake.tables",
+            "homelabnext.lake.trino",
+            "homelabnext.lake.validate",
+            "homelabnext.logpipeline",
+            "homelabnext.logpipeline.runtime_labels",
+            "homelabnext.logpipeline.tlp_labels",
+            "homelabnext.mcp",
+            "homelabnext.mcp.catalog",
+            "homelabnext.mcp.clients",
+            "homelabnext.mcp.credentials",
+            "homelabnext.mcp.scope",
+            "homelabnext.mcp.server",
+            "homelabnext.mcp.servers",
+            "homelabnext.modules",
+            "homelabnext.modules.apply",
+            "homelabnext.modules.authority",
+            "homelabnext.modules.egress",
+            "homelabnext.modules.lake_access",
+            "homelabnext.modules.limits",
+            "homelabnext.modules.rules",
+            "homelabnext.modules.scope",
+            "homelabnext.modules.supply",
+            "homelabnext.network",
+            "homelabnext.network.adapters",
+            "homelabnext.network.adapters.base",
+            "homelabnext.network.adapters.dnsmasq",
+            "homelabnext.network.adapters.linux",
+            "homelabnext.network.adapters.opnsense",
+            "homelabnext.network.adapters.unifi",
+            "homelabnext.network.adapters.zonefile",
+            "homelabnext.network.ir",
+            "homelabnext.network.loader",
+            "homelabnext.network.validate",
+            "homelabnext.notify",
+            "homelabnext.notify.ceiling",
+            "homelabnext.notify.core",
+            "homelabnext.notify.core_pairs",
+            "homelabnext.notify.senders",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.model",
+            "homelabnext.orchestration.store",
+            "homelabnext.parley",
+            "homelabnext.parley.indicators",
+            "homelabnext.paths",
+            "homelabnext.power",
+            "homelabnext.provenance",
+            "homelabnext.published_media",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.inbox",
+            "homelabnext.records.notes",
+            "homelabnext.registers",
+            "homelabnext.registers.due",
+            "homelabnext.registers.events",
+            "homelabnext.registers.ids",
+            "homelabnext.registers.records",
+            "homelabnext.registers.render",
+            "homelabnext.registers.schema",
+            "homelabnext.registers.transitions",
+            "homelabnext.registers.write",
+            "homelabnext.registry",
+            "homelabnext.registry.dns",
+            "homelabnext.registry.model",
+            "homelabnext.registry.model_tlp",
+            "homelabnext.registry.models",
+            "homelabnext.registry.resolver",
+            "homelabnext.registry.standing",
+            "homelabnext.reviews",
+            "homelabnext.risk",
+            "homelabnext.risk.tactics",
+            "homelabnext.runs",
+            "homelabnext.schema_registry",
+            "homelabnext.scripts",
+            "homelabnext.scripts.catalog",
+            "homelabnext.scripts.header",
+            "homelabnext.scripts.reality",
+            "homelabnext.shapes",
+            "homelabnext.sop",
+            "homelabnext.sop.capabilities",
+            "homelabnext.sop.pages",
+            "homelabnext.sops",
+            "homelabnext.state",
+            "homelabnext.state.keyed",
+            "homelabnext.state.store",
+            "homelabnext.status",
+            "homelabnext.status.agents",
+            "homelabnext.status.agents.auth",
+            "homelabnext.status.agents.config",
+            "homelabnext.status.agents.model",
+            "homelabnext.status.agents.sources",
+            "homelabnext.status.agents.store",
+            "homelabnext.status.collectors",
+            "homelabnext.status.hub",
+            "homelabnext.status.mapping",
+            "homelabnext.status.maps",
+            "homelabnext.status.maps.architecture",
+            "homelabnext.status.maps.assets",
+            "homelabnext.status.maps.cadence",
+            "homelabnext.status.maps.dataflow",
+            "homelabnext.status.maps.lab",
+            "homelabnext.status.maps.links",
+            "homelabnext.status.maps.mcp",
+            "homelabnext.status.maps.mdtables",
+            "homelabnext.status.maps.pages",
+            "homelabnext.status.maps.roadmap",
+            "homelabnext.status.maps.roster",
+            "homelabnext.status.maps.schedule",
+            "homelabnext.status.maps.svg",
+            "homelabnext.status.maps.topology",
+            "homelabnext.status.model",
+            "homelabnext.status.nut",
+            "homelabnext.status.power",
+            "homelabnext.status.products",
+            "homelabnext.status.release",
+            "homelabnext.status.render",
+            "homelabnext.status.scheduler",
+            "homelabnext.status.views",
+            "homelabnext.strategy",
+            "homelabnext.strategy.doctrine",
+            "homelabnext.strategy.measure",
+            "homelabnext.strategy.records",
+            "homelabnext.strategy.rfis",
+            "homelabnext.strategy.rules",
+            "homelabnext.tailnet",
+            "homelabnext.tlp",
+            "homelabnext.tlp_egress",
+            "homelabnext.workflows",
+            "homelabnext.workflows.pack",
+            "homelabnext.workflows.runner",
+            "homelabnext.workflows.validate"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

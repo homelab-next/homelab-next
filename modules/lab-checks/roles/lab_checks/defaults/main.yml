@@ -25,6 +25,9 @@ lab_checks_owner_group: root
 # group (a system group), the results directory becomes root:<group> 02750 (new files inherit the group),
 # the run's umask lets the group read (0027) and the document is root:<group> 0640. Nothing else is shared.
 lab_checks_results_group: ''
+# 0 = off.  N > 0: once a day also page every criterion that has stayed red for N hours or more, with its age
+# (a standing red is otherwise paged once, on turning red, and then never again)
+lab_checks_standing_after_h: 0
 # a calendar, never an interval (LL-041); hourly, off the hour so the checks do not all land with every other timer
 lab_checks_oncalendar: "*-*-* *:07:00 UTC"
 lab_checks_max_runtime_s: 900

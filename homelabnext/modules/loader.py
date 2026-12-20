@@ -455,6 +455,25 @@ def load_yaml(path: str | Path, *, follow: bool = True) -> Any:
     return parse_yaml(_text(path, follow))
 
 
+def _in_public_tree(mod_dir: Path) -> bool:
+    """Whether the module sits in this checkout's own ``modules/`` (never an example or overlay)."""
+    root = paths.checkout_root()
+    return root is not None and Path(mod_dir).resolve().parent == (root / "modules").resolve()
+
+
+STAGING_PROOF_ALLOW = "tools/staging_proof.allow.yml"
+
+
+def _staging_proof_allowed() -> dict[str, str]:
+    """Module id to reason, from the checkout's ``tools/staging_proof.allow.yml`` (ADR-0008
+    decision 3); empty outside a checkout."""
+    root = paths.checkout_root()
+    if root is None or not (root / STAGING_PROOF_ALLOW).is_file():
+        return {}
+    doc = load_yaml(root / STAGING_PROOF_ALLOW)
+    return {e["module"]: e["reason"] for e in doc.get("allow", [])}
+
+
 def parse_yaml(text: str) -> Any:
     """YAML text with duplicate keys and aliases refused and deep nesting refused."""
     from homelabnext._yaml import ExpansionRefused, NestedTooDeeply
@@ -1799,6 +1818,10 @@ def check(
             problems += [
                 Problem(n, p) for p in mr.module_problems(m, d, dict(slots), load, in_tree_roots)
             ]
+            if _in_public_tree(d):
+                problems += [
+                    Problem(n, p) for p in mr.staging_proof_problems(m, _staging_proof_allowed())
+                ]
         except Unreadable as exc:
             problems.append(Problem(n, str(exc)))
             continue

@@ -39,6 +39,10 @@ argument_specs:
         type: str
         description: "Opt-in: a host group that may read the results document (root:<group> 0640 in a 2750 directory, created as a system group). Empty: root's alone (0600)."
         default: ''
+      lab_checks_standing_after_h:
+        type: float
+        description: "0 turns it off. N > 0: once a day the run also pages every criterion red for N hours or more, with its age (a standing red is otherwise paged once, when it turns red)."
+        default: 0
       lab_checks_config_dir:
         type: path
         description: Where the register, the notify configuration and the token are written.

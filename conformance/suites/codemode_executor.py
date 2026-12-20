@@ -65,6 +65,7 @@ SUITE = Suite(
     "codemode-executor",
     "the sandbox for one Code Mode program: broker-only egress, no credentials, caps, disposable",
     "conformance.protocols.codemode_executor:CodeExecutor",
+    version="1.0.0",
 )
 
 #: the caps of a check's run unless it sets its own: small, so a check that hits one is quick

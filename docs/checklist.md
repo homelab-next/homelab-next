@@ -31,7 +31,7 @@ Platform-wide properties. Most need a running platform; the repository-level one
 | F-10 | Restores are proven | A full-system restore drill was completed <= 90 days ago and verified | SERVER |
 | F-11 | The monitoring is itself monitored | Stopping the alerting service raises an external dead-man alert within 15 minutes | SERVER |
 | F-12 | Changes go through staging first | Every production deploy in 30 days has a green staging run of the same version | SERVER |
-| F-13 | Break-glass access works | Each break-glass procedure was exercised <= 180 days ago | SERVER |
+| F-13 | Break-glass access works | Each break-glass procedure (`docs/recovery.md`) was exercised <= 180 days ago (a manual criterion) | SERVER |
 | F-14 | Recovery targets are defined and met | Every service records an RTO and RPO; the last drill met them | SERVER |
 | F-15 | Changes are versioned and visible | Components are released as tagged versions with changelogs; every deploy emits a what-changed event (`homelabnext.deploy.changed` event built from the changelog section and emitted by the release workflow) | PUBLIC-NOW |
 | F-16 | The fleet runs without the admin workstation | With the workstation off for 24 h, all canaries pass and 0 jobs fail because of it | SERVER |
@@ -304,7 +304,7 @@ Swap anything behind a contract. Checked by plugins in `homelabnext/invariants/p
 | ID | Must be true | Observable / pass criterion | Tag |
 |---|---|---|---|
 | X-01 | No raw endpoints outside the registry | `tools/no_raw_endpoints.py` exits 0 over the tree (plugin skips when the tool is absent) | PUBLIC-NOW |
-| X-02 | Registry rows match live listeners | Every registry row has health, metrics, backup, auth mode, and every live listener has a row | SERVER |
+| X-02 | Registry rows match live listeners | Every registry row has health, metrics, backup, auth mode, and every live listener has a row. Automated half: a row's `recovery` block (service schema 2.17) is valid and its dump schedule is no longer than its `rpo`, checked by `hnx registry validate`; the live half stays SERVER | SERVER |
 | X-03 | Schemas version-pinned, examples valid | `tools/schema_check.py --strict` passes: every schema (each `*.json` under `schemas/<dir>/`) has $schema and a versioned $id; examples validate; negatives are rejected; no example or negative is owned by no schema | PUBLIC-NOW |
 | X-04 | Every capability has a conformance test | Each capability has a `conformance/<cap>/test_*.py` | PUBLIC-NOW |
 | X-05 | Role linter clean | `tools/role_lint.py ansible/roles` exits 0 (a directory of roles is expanded), including RL011-RL014: `no_log` on secret use, no `shell` or templated free-form `command`, no `validate_certs: false`, no privileged container or docker socket | PUBLIC-NOW |

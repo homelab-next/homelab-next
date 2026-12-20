@@ -48,3 +48,6 @@ openproject_validate_with_docker: true
 openproject_health_timeout: 15
 # seconds main waits for the app to answer after a start (the first one migrates the database)
 openproject_ready_timeout: 600
+# how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
+openproject_recovery:
+  db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}

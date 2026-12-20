@@ -285,3 +285,68 @@ def test_leak_scan_reads_the_list_with_the_standard_library_only():
     r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert "No module named" not in r.stderr
+
+
+# --- the secret group and the deny-list still run on published media (operator 2026-12-19) -----
+
+#: a credential's own shape, built in pieces so this file holds no literal of its own
+AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP" + "\n"
+PEM = "-----BEGIN RSA PRIVATE " + "KEY-----\n"
+
+
+def run_leak_deny(root: Path, deny: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "leak_scan.py"), "--denylist", str(deny), *args],
+        cwd=root, capture_output=True, text=True,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("shape", [AWS_KEY, PEM])
+def test_a_credential_shape_in_published_media_is_still_a_hit(tmp_path, shape):
+    write(tmp_path, {INSIDE: shape})
+    listed(tmp_path)
+    for args in ((".",), ("--groups", "secret", "."), ("--walk", "."), (INSIDE,)):
+        r = run_leak(tmp_path, *args)
+        assert r.returncode == 1 and INSIDE in r.stdout, args
+
+
+def test_the_scrub_allow_marker_cannot_hide_a_credential_in_published_media(tmp_path):
+    write(tmp_path, {INSIDE: AWS_KEY.rstrip() + "  <!-- scrub-allow: where keys are kept -->\n"})
+    listed(tmp_path)
+    assert run_leak(tmp_path, ".").returncode == 1
+
+
+def test_prose_that_names_where_secrets_are_kept_is_not_a_hit_in_published_media(tmp_path):
+    write(
+        tmp_path, {INSIDE: "<code>secret:area/admin-api-key</code> and token_auth_enabled = yes\n"}
+    )
+    listed(tmp_path)
+    assert run_leak(tmp_path, ".").returncode == 0
+
+
+def test_the_deny_list_runs_on_published_media(tmp_path):
+    write(tmp_path, {INSIDE: "the lab is called zorbexample here\n"})
+    listed(tmp_path)
+    deny = tmp_path.with_name(tmp_path.name + "-deny.txt")  # outside the scanned root
+    deny.write_text("zorbexample\n")
+    r = run_leak_deny(tmp_path, deny, ".")
+    assert r.returncode == 1 and INSIDE in r.stdout and "denylist" in r.stdout
+    # a published binary (a video) has no text to read: it is not a finding and not unscanned
+    (tmp_path / "docs" / "video").mkdir(parents=True)
+    (tmp_path / "docs" / "video" / "a.mp4").write_bytes(b"\x00\x01zorbexample")
+    (tmp_path / INSIDE).write_text("fine\n")
+    r = run_leak_deny(tmp_path, deny, ".")
+    assert r.returncode == 0, r.stdout
+
+
+def test_history_holds_published_media_to_credential_shapes_and_the_deny_list(tmp_path):
+    write(tmp_path, {"README.md": "x\n"})
+    listed(tmp_path)
+    git(tmp_path, "init")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-m", "base")
+    write(tmp_path, {INSIDE: AWS_KEY})
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-m", "media")
+    r = run_leak(tmp_path, "--history", "HEAD~1..HEAD")  # the default groups: network, identity
+    assert r.returncode == 1 and INSIDE in r.stdout

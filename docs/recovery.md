@@ -1,0 +1,129 @@
+---
+summary: 'Break-glass procedures on paper: unseal, root token, rekey, snapshot restore, the break-glass SSH key, off-site credentials, and how F-13 is recorded.'
+summary_of: outline:sha256:3e7982f0d840287c
+---
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Recovery and break-glass procedures
+
+These are the steps a person follows when the lab cannot run itself: after a cold start, when
+the secret store needs a repair, or when the normal way in is gone. They are generic. Who holds
+what, and where, is written in your own overlay and never in this repository (ADR-0042
+decision 6).
+
+Two rules apply to every procedure here:
+
+- A person does each step, at a console. Shares, root tokens and break-glass keys are never
+  typed into an agent, the broker, a chat or a CI job, and no agent holds any of them.
+- Write down each exercise (the date, who, which procedure, the result). F-13 reads that record.
+
+## What you need before you start
+
+- The unseal shares: `N` shares exist and any `T` of them (the threshold, set at
+  initialisation) unseal the store. Each holder keeps a share offline, on paper and in a
+  password manager the lab does not host. At least `T` shares are kept away from the lab's
+  premises.
+- The break-glass SSH key and the password for the break-glass account's sudo.
+- The off-site encryption key and the off-site provider's admin credential.
+- The overlay's age identity.
+
+These all sit in the same custody. The overlay says who holds which and where.
+
+## 1. Unseal after a cold start
+
+The secret store starts sealed. It does not unseal itself, by design.
+
+1. Check the store is running and sealed: `bao status` shows `Sealed true`.
+2. Collect `T` holders, or their shares, at one console.
+3. Enter one share per command: `bao operator unseal`. The prompt hides the value.
+4. After the last one, `bao status` shows `Sealed false`. Stop; do not continue past `T` shares.
+5. If a share is refused, check it was typed whole and belongs to this store. A wrong share does
+   not harm the count; try the next holder.
+6. Clear the terminal history of the session and close it.
+
+Services that need secrets wait for this step; `hnx recovery order` shows it as a manual gate.
+
+## 2. A root token for a repair, and its revocation
+
+Use this only when no normal policy can do the repair. The initial root token was revoked
+after bootstrap, so a new one is made from the shares.
+
+1. Start a generation: `bao operator generate-root -init`. Note the nonce and the one-time
+   password it prints.
+2. Each of `T` holders runs `bao operator generate-root` with the nonce and enters a share.
+3. The last holder gets an encoded token. Decode it with the one-time password:
+   `bao operator generate-root -decode=ENCODED -otp=OTP`.
+4. Do the repair, nothing more. Use the token from the console only.
+5. Revoke it at once: `bao token revoke -self`. Then confirm: a call with the token fails
+   with `permission denied`.
+6. If you must abandon a generation, cancel it: `bao operator generate-root -cancel`.
+
+Never leave a root token in a file, a variable or shell history.
+
+## 3. Rekey
+
+Rekey when a holder leaves or loses a share, and at least once a year (the shares have a
+`max_age` of 365 days, ADR-0045 decision 11).
+
+1. Start: `bao operator rekey -init -key-shares=N -key-threshold=T`. Note the nonce.
+2. `T` holders each enter a current share: `bao operator rekey -nonce=NONCE`.
+3. The new shares print once. Hand each to its holder at the console; do not copy them anywhere
+   else.
+4. Test the new set: seal and unseal once with `T` of the new shares (procedure 1).
+5. Destroy the old shares, paper and password-manager entries. The old shares no longer work.
+6. Update the overlay's record of who holds which share, and record the exercise.
+
+## 4. Restore a snapshot
+
+A snapshot is a raft snapshot of the secret store, taken by the snapshot principal. That
+principal can read the snapshot path only.
+
+1. Restore into a new instance in the restore zone, never over the running store, unless the
+   running store is lost.
+2. Start the instance and initialise nothing. Run `bao operator raft snapshot restore -force
+   FILE`.
+3. Unseal with the shares that were current when the snapshot was taken (procedure 1). A
+   snapshot taken before a rekey needs the old shares; keep them until the newest snapshot is
+   newer than the rekey.
+4. Read back a few secrets you know. If they read, the restore worked.
+5. When this is only an exercise: destroy the instance, and revoke any root token made during
+   it, before teardown.
+
+## 5. The break-glass SSH key
+
+The key logs in to the break-glass account only, never the deploy account. The account's sudo
+needs a password held in the same custody.
+
+1. Fetch the key and the password from custody at the console you use.
+2. Log in: `ssh -i KEY breakglass@host.example.test`. Use only the one host you need.
+3. Do the repair. Use sudo with the password for the steps that need it.
+4. Log out. Return the key to custody and record the use.
+5. Once a year, make a new key: create it, put it in custody, replace the one public key the
+   hosts accept, check it logs in, and destroy the old one.
+
+## 6. Off-site credentials
+
+Off-site copies are encrypted before they leave the lab. To read one back you need the
+encryption key and the provider's credential.
+
+1. Fetch both from custody. Without the key, the copy is unreadable by design.
+2. Log in to the provider and fetch the newest object for the guest or store you need.
+3. Decrypt on a machine you trust. Check the digest the lab recorded for the object.
+4. Restore as in the restore drill for that service; then return the credential and record the use.
+
+## F-13: how the exercise is recorded
+
+F-13 asks that each procedure above was exercised at most 180 days ago. It is a manual
+criterion of the invariants register: no command can decide it, because the exercise is a
+person at a console. For each procedure the record holds a date, who did it, the procedure
+number here, and the result. The newest date of each procedure must be 180 days old or less.
+The overlay keeps the record; this repository holds the criterion only.
+
+The exercise on the real lab includes a restored snapshot unsealed in the restore zone with
+the real shares (procedure 4). That instance is destroyed afterwards.
+
+A rehearsal runs nightly in CI with throw-away shares. It proves the steps work, not that the
+people can do them; it does not replace the exercise.
+
+## What this page does not say
+
+It names no holder, place or host. Those go in the overlay.

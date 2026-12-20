@@ -90,6 +90,20 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
 
 ## Behaviour worth knowing
 
+- **Credentials are masked in every request, always.** After the body is read and before admission,
+  routing or any deployment sees it, every string in it except `model` (messages of every role, tool
+  results, `system`, embedding `input`, extra fields, on `/v1/chat/completions`, `/v1/messages`,
+  `/v1/embeddings` and `/v1/systemone` alike) goes through one pattern list
+  (`orchestrator/internal/credmask/credentials.json`): the value of a key named like `password`,
+  `secret`, `api_key`, `token`, `access_key`, `private_key` or `authorization` (JSON, YAML,
+  `key=value`, HTTP headers), secrets recognisable by shape (JWTs, private key blocks, AWS access key
+  ids, GitHub, Slack and provider keys, bearer tokens) and the password in `scheme://user:pass@host`
+  become `[redacted credential]`; keys and structure stay. There is no switch. A masked request is
+  logged as `credentials masked` with the request id, the caller's alias and the **count** only, never
+  a value. Replies are not masked. The Python reference is `homelabnext/credential_mask.py`, which
+  reads a byte-identical copy of the list (`homelabnext/credential_patterns.json`); both test suites
+  run the same vectors (`conformance/fixtures/credential_mask_vectors.json`). The count is not in the
+  usage record yet (PRJ-083 step 2).
 - **Keys.** Every `*_env` value is read once at start; a missing or empty one refuses the start.
   Every caller key (`keys[]`, telemetry and the admin key) must be at least 32 bytes and every
   caller key distinct. The values stay in the process environment for its lifetime; in the example

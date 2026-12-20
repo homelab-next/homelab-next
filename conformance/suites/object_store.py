@@ -27,6 +27,7 @@ SUITE = Suite(
     "object-store",
     "buckets of byte objects: put/get/head/delete and ordered, paginated listing",
     "conformance.protocols.object_store:ObjectStore",
+    version="1.0.0",
 )
 
 

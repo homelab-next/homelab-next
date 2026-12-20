@@ -513,6 +513,7 @@ change until its ADR is accepted):
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
 | `broker/audit` | 1.7 | `schemas/broker/audit.schema.json` | stable |
+| `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
 | `broker/manifest` | 1.12 | `schemas/broker/manifest.schema.json` | stable |
@@ -523,6 +524,7 @@ change until its ADR is accepted):
 | `codemode/journal_step` | 1.0 | `schemas/codemode/journal_step.schema.json` | draft |
 | `codemode/token` | 1.0 | `schemas/codemode/token.schema.json` | draft |
 | `conform/capabilities` | 1.0 | `schemas/conform/capabilities.schema.json` | stable |
+| `conform/contract_versions` | 1.0 | `schemas/conform/contract_versions.schema.json` | draft |
 | `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.2 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.job.failed` | 1.4 | `schemas/events/agent.job.failed.schema.json` | stable |
@@ -574,7 +576,7 @@ change until its ADR is accepted):
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
 | `platform/script_header` | 1.0 | `schemas/platform/script_header.schema.json` | stable |
-| `platform/service` | 2.16 | `schemas/platform/service.json` | stable |
+| `platform/service` | 2.17 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |

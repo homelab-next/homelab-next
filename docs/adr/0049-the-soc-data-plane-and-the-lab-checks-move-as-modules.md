@@ -1,10 +1,12 @@
 ---
 summary: The SIEM manager, log pipeline, lake writer, sensors and case and intel adapters become modules; native rules are tested; each lab check is an owned criterion.
-summary_of: outline:sha256:22e0606aa622a9b3
+summary_of: outline:sha256:b296e3c827281701
 ---
 # ADR-0049: The SOC data plane and the lab's checks move as modules
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-19; the modules are in and run in the lab;
+  decision 7's mechanism, the three intel contracts of step 11 and the port of step 14 are not
+  built yet: see "Status of the build")
 - **Date:** 2026-11-07
 - **Related:** ADR-0006 (detections as code), ADR-0008 (export hooks), ADR-0009 (the bus at the
   reaction seam), ADR-0011 (real detections stay private), ADR-0013 (the status hub), ADR-0017
@@ -21,7 +23,7 @@ summary_of: outline:sha256:22e0606aa622a9b3
   [slots](../modules/slots.md), `homelabnext/invariants/runner.py`,
   `homelabnext/generators/fleet_units.py`, `homelabnext/lake/checkpoint.py`,
   `homelabnext/detections/backends/wazuh.py`, `homelabnext/modules/review_tier.py`
-- **Depends-on:** ADR-0006, ADR-0027, ADR-0039, ADR-0040, ADR-0043
+- **Depends-on:** ADR-0027, ADR-0039
 - **Amends:** ADR-0006
 
 ## Context
@@ -606,6 +608,36 @@ review and a security audit. Overlay pull requests are merged by the operator.
 14. **Then, family by family in decision 8's order**, one pull request per family. Each pull
     request moves its checks into their owner module with a control. Each ledger row is promoted
     on ADR-0043's evidence: three runs and a seeded catch.
+
+### Status of the build (2026-12-19)
+
+Plan steps against the tree at acceptance. On 2026-12-19 the operator moved ADR-0006, ADR-0040
+and ADR-0043 from Depends-on to Related, since the built parts do not wait on them, and accepted
+this ADR with the parts below not built yet. "Built" means present in homelab-next.
+
+| Step | State |
+|---|---|
+| 1 ADR, index row, `Amended-by` on ADR-0006 | Built |
+| 2 `registers/invariant` 1.1 (cadence, runs_on, positive control, evidence TLP), `hnx scripts run`, `hnx invariants controls` | Not built: the invariant schema is still 1.0 |
+| 3 `hnx modules render` (one unit per module, cadence and host role) | Not built; built instead: `modules/lab-checks/` runs one site register hourly |
+| 4 Results transport (hub pull) | Built |
+| 5 Native rules, lint, baselines | Built (`homelabnext/detections/native.py`) |
+| 6 SIEM manager module | Built, with gaps: it contributes no criteria, and its agent role and backend are still in the core (step 6a not done) |
+| 7 Log pipeline and lake writer modules | Built |
+| 8 Source census and burst clusterer | Built |
+| 9 Alert intake and case adapter | Built |
+| 10 Sensor modules and the `network-sensor` slot | Built, with gaps: neither module contributes criteria; the enroll role is still in the core |
+| 11 Three intel contracts (slot, contract, fake, suite, adapter each) | Not built: the slots carry no contract yet |
+| 12 Endpoint forensics module and slot | Built; the slot is not marked `privileged` as decision text says (a privileged slot needs a contract first) |
+| 13 Overlay content (lab detections, lab invariants, aliases, a ledger row per old timer) | Partly: lab detections exist; the old timers are one ledger row |
+| 14 Family-by-family port of the old checks | Not done in this form |
+
+Decision 9: the two source-census checks are built and selected in the lab. The manager error
+burst check is half built: the clusterer and its fixtures exist, but no criterion runs it yet.
+
+What is not built is tracked in [follow-ups](../modules/follow-ups.md) and the build plan; the
+amendments the operator may make to decisions 1, 6, 7 and 8 (built slot names, the hourly site
+register, coverage by family) are not part of this acceptance.
 
 ## Alternatives
 

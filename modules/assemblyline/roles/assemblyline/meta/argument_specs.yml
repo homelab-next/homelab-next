@@ -4,6 +4,10 @@ argument_specs:
     short_description: Render and start upstream's compose appliance at pinned digests, configure the services, install the
       export timers.
     options: &id001
+      assemblyline_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {datastore: {engine: search, method: search-snapshot, schedule: 24h, retain: 14, rto: 8h, rpo: 24h}}
       assemblyline_logical_id: &id002
         type: str
         description: The instance's id (e.g. triage).
@@ -269,6 +273,10 @@ argument_specs:
   restore:
     short_description: Check an export snapshot and write the results summaries it holds that are missing.
     options:
+      assemblyline_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {datastore: {engine: search, method: search-snapshot, schedule: 24h, retain: 14, rto: 8h, rpo: 24h}}
       assemblyline_logical_id: *id002
       assemblyline_release: *id003
       assemblyline_core_image: *id004
@@ -329,6 +337,10 @@ argument_specs:
   upgrade:
     short_description: Validate a release bump (the target release and its five image pins) and record it as pending.
     options:
+      assemblyline_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {datastore: {engine: search, method: search-snapshot, schedule: 24h, retain: 14, rto: 8h, rpo: 24h}}
       assemblyline_logical_id: *id002
       assemblyline_release: *id003
       assemblyline_core_image: *id004

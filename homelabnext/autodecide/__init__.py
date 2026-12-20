@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Auto-decide validated vault proposals: the pure evaluator, its policy and the backtest.
+
+``hnx vault auto-decide eval`` judges one proposal; ``hnx vault auto-decide backtest`` replays the
+evaluator over a vault's old verdicts and scores it against what the operator decided.  Nothing
+here writes to a vault or calls the broker."""
+
+from .evaluate import POLICY_ID, Decision, evaluate, proposal_sha256
+from .policy import PolicyError, load_policy, parse_policy
+
+__all__ = [
+    "POLICY_ID",
+    "Decision",
+    "PolicyError",
+    "evaluate",
+    "load_policy",
+    "parse_policy",
+    "proposal_sha256",
+]

@@ -1,0 +1,379 @@
+{
+  "capability": "log-pipeline",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "batch-order-and-count",
+            "severity": "must",
+            "summary": "one event out per record in, in the same order",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "body-never-joined",
+            "severity": "must",
+            "summary": "the event's own source.ip is ignored: the observed address decides",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "case-variants-dropped",
+            "severity": "must",
+            "summary": "a label spelled in another case or with white space, nested or flat, is removed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "flat-key-dropped",
+            "severity": "must",
+            "summary": "a flat \"labels.hnx_runtime\" key the event arrived with is removed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "input-not-modified",
+            "severity": "must",
+            "summary": "the records passed in are not changed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "ipv4-mapped-is-ipv4",
+            "severity": "must",
+            "summary": "a dual-stack peer ::ffff:a.b.c.d is looked up as a.b.c.d",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "ipv6-spelling-folded",
+            "severity": "must",
+            "summary": "an IPv6 address written long or upper-case is the table's compressed key",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "known-label",
+            "severity": "must",
+            "summary": "the pipeline replaces event claims with true for table addresses and false otherwise",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "labels-known-non-runtime",
+            "severity": "must",
+            "summary": "an event observed from a known other guest is none",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "labels-model-runtime",
+            "severity": "must",
+            "summary": "an event observed from a model runtime is labelled model",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "missing-observed-unlabelled",
+            "severity": "must",
+            "summary": "with no observed address the event leaves unlabelled; its own host fields are not read",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "non-object-passes-through",
+            "severity": "must",
+            "summary": "a record that is not an object comes back unchanged and costs the batch nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "not-an-address-unlabelled",
+            "severity": "must",
+            "summary": "address:port, a zone id, a host name, a trailing dot or zero padding gives no label",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "other-fields-unchanged",
+            "severity": "must",
+            "summary": "every other field leaves exactly as it came alongside the two runtime labels",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "reload-replaces-table",
+            "severity": "must",
+            "summary": "a later table replaces the earlier: an address it drops is no longer labelled",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "self-set-model-overwritten",
+            "severity": "must",
+            "summary": "a known other guest's event that calls itself model is labelled none",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "self-set-none-overwritten",
+            "severity": "must",
+            "summary": "a model runtime's event that calls itself none is labelled model (evasion)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-declared-source",
+            "severity": "must",
+            "summary": "an event on a declared route that carries no label of its own takes the declaration",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-looser-claim-needs-honour",
+            "severity": "must",
+            "summary": "a looser item label is raised to the declaration, unless the dataset honours item labels",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-reload-replaces-sources",
+            "severity": "must",
+            "summary": "a later source table replaces the earlier: a route it drops is red",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-route-exact",
+            "severity": "must",
+            "summary": "a route is a table key exactly: another case, padding or a non-string is red",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-self-set-replaced",
+            "severity": "must",
+            "summary": "a TLP label the event arrived with, nested, flat or in another case, is replaced",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-stricter-claim-kept",
+            "severity": "must",
+            "summary": "an item label stricter than the declaration, in any field that carries one, is kept; one that is not a label is red",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-unknown-route-red",
+            "severity": "must",
+            "summary": "a route the table does not hold, none, or one the event names itself, gives red",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-source-unlabelled",
+            "severity": "must",
+            "summary": "an address the table does not hold gives no label, whatever the event said",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "LogPipeline.load_runtimes",
+            "kind": "method",
+            "signature": "def load_runtimes(table: RuntimeTable) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LogPipeline.load_sources",
+            "kind": "method",
+            "signature": "def load_sources(table: SourceTable) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LogPipeline.process",
+            "kind": "method",
+            "signature": "def process(records: Sequence[Observed]) -> list[Any]",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Observed",
+            "kind": "dataclass",
+            "module": "conformance.protocols.log_pipeline",
+            "fields": [
+              {
+                "name": "event",
+                "type": "Any",
+                "default": "required"
+              },
+              {
+                "name": "observed",
+                "type": "str | None",
+                "default": "required"
+              },
+              {
+                "name": "route",
+                "type": "str | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "RuntimeTable",
+            "kind": "dataclass",
+            "module": "homelabnext.logpipeline.runtime_labels",
+            "fields": [
+              {
+                "name": "values",
+                "type": "Mapping[str, str]",
+                "default": "`dict()`"
+              }
+            ],
+            "methods": [
+              {
+                "name": "lookup",
+                "signature": "def lookup(observed: Any) -> str | None"
+              }
+            ],
+            "frozen": true
+          },
+          {
+            "name": "SourceTable",
+            "kind": "dataclass",
+            "module": "homelabnext.logpipeline.tlp_labels",
+            "fields": [
+              {
+                "name": "sources",
+                "type": "Mapping[str, tuple[tlp.Label, bool]]",
+                "default": "`dict()`"
+              }
+            ],
+            "methods": [
+              {
+                "name": "lookup",
+                "signature": "def lookup(route: Any) -> tuple[tlp.Label, bool] | None"
+              }
+            ],
+            "frozen": true
+          }
+        ],
+        "constants": [
+          {
+            "name": "LABEL",
+            "value": "'hnx_runtime'"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "e4e02b65b56bdfb1ae1d2eba8ec443816c5a6c1d0c7ba22f670366d4e9e01dcb",
+          "closure": [
+            "conformance.fakes.log_pipeline",
+            "conformance.protocols",
+            "conformance.protocols.log_pipeline",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.log_pipeline",
+            "homelabnext",
+            "homelabnext._version",
+            "homelabnext.logpipeline",
+            "homelabnext.logpipeline.runtime_labels",
+            "homelabnext.logpipeline.tlp_labels",
+            "homelabnext.tlp"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}
