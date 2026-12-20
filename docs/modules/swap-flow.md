@@ -205,6 +205,8 @@ and `meaning_changes` is recorded, never checked.
   remove leg, not a name here. The module, site and migration rules are `swap-check`'s, which needs a site. A
   rebind within one provider module has no record type of its own, so for now any change to the
   example role table goes through a swap record.
+  **`change: extend`** adds one binding of a model (id, version, digest) the role already binds, on the moving instance, the
+  rest unchanged; no report (the model is evidenced), never `leaves_lab` (`swap.model_role_problems` has the rules).
 
   **What runs the gate.** The `--ci-base` rule is the package's (`homelabnext.gitbase.ci_base`;
   `tools/schema_check.py` re-exports it), so no CLI loads a file from the checkout to find its
