@@ -42,6 +42,13 @@
     shell: /usr/sbin/nologin
   loop: "{{ broker_client_users | difference(broker_remote_users) }}"
 
+# ---- remote peers: an SSH login whose only power is a stdio relay to the socket (docs/broker.md "Remote agents").
+# Before the manifest is installed and before any broker restart: a caller the manifest names must
+# have its account by the time the broker reads the manifest (LL-724).
+- name: Install the remote peers' logins
+  ansible.builtin.include_tasks: remote_peers.yml
+  when: broker_remote_peers | length > 0
+
 # ---- directories (docs/broker.md "State" and "Publishing events": the state root and the state
 # directory are the relay's group 0710, outbox/ is 2750 in that group, relay/ is the relay's 2750
 # in the broker's group; everything else the broker creates 0700/0600 itself)
@@ -223,8 +230,3 @@
     path: "{{ broker_socket }}"
     timeout: 30
   when: broker_start | bool
-
-# ---- remote peers: an SSH login whose only power is a stdio relay to the socket (docs/broker.md "Remote agents")
-- name: Install the remote peers' logins
-  ansible.builtin.include_tasks: remote_peers.yml
-  when: broker_remote_peers | length > 0
