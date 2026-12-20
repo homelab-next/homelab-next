@@ -348,6 +348,23 @@ criteria:
     In the repository settings, add a branch protection rule (or ruleset) for main that requires
     the ci.yml checks to pass before a merge; without it every gate in CI is advisory, because a
     red change can still be merged.
+- id: F-13
+  statement: Break-glass access works.
+  evidence: manual
+  deferred: true
+  why: >-
+    Each break-glass procedure (docs/recovery.md) is exercised by a person at a console with the
+    real shares and keys, so no command run on a checkout can decide it. The nightly rehearsal in
+    CI proves the steps work with throw-away shares, not that the lab's holders can do them.
+  observable: >-
+    the lab's record of exercises (kept in the overlay: date, person, procedure number, result)
+    shows each procedure of docs/recovery.md (unseal, root token and its revocation, rekey,
+    snapshot restore in the restore zone, break-glass SSH key, off-site credentials) with a
+    passing exercise whose date is at most 180 days old; a procedure missing or older is a fail
+  remediation: >-
+    Exercise the stale procedure at a console following docs/recovery.md, revoke any root token
+    made, destroy any restored instance, and add the record; a break-glass procedure nobody has
+    practised is found to be broken during the outage it was meant for.
 - id: F-15
   statement: Changes are versioned and visible.
   evidence: auto

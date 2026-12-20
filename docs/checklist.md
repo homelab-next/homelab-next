@@ -31,7 +31,7 @@ Platform-wide properties. Most need a running platform; the repository-level one
 | F-10 | Restores are proven | A full-system restore drill was completed <= 90 days ago and verified | SERVER |
 | F-11 | The monitoring is itself monitored | Stopping the alerting service raises an external dead-man alert within 15 minutes | SERVER |
 | F-12 | Changes go through staging first | Every production deploy in 30 days has a green staging run of the same version | SERVER |
-| F-13 | Break-glass access works | Each break-glass procedure was exercised <= 180 days ago | SERVER |
+| F-13 | Break-glass access works | Each break-glass procedure (`docs/recovery.md`) was exercised <= 180 days ago (a manual criterion) | SERVER |
 | F-14 | Recovery targets are defined and met | Every service records an RTO and RPO; the last drill met them | SERVER |
 | F-15 | Changes are versioned and visible | Components are released as tagged versions with changelogs; every deploy emits a what-changed event (`homelabnext.deploy.changed` event built from the changelog section and emitted by the release workflow) | PUBLIC-NOW |
 | F-16 | The fleet runs without the admin workstation | With the workstation off for 24 h, all canaries pass and 0 jobs fail because of it | SERVER |
