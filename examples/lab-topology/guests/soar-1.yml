@@ -14,3 +14,4 @@ capability: cap:automation
 capability_groups: [cap_automation]
 tags: [prod]
 owners: {primary: platform-team}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}

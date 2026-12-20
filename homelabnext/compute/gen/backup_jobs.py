@@ -20,6 +20,16 @@ from homelabnext.compute.model import Fleet, Guest
 from ._text import HEADER, q
 
 
+def opt_outs(fleet: Fleet) -> list[Guest]:
+    """Guests that say ``policy: none`` out loud (ADR-0042 decision 1), in guest-id order. A
+    retired guest is not listed: it is exempt from the rule and has nothing left to back up."""
+    return [
+        g
+        for g in fleet.sorted()
+        if g.backup_policy == "none" and g.raw.get("status") != "retired" and g.backup
+    ]
+
+
 def render(fleet: Fleet) -> dict[str, str]:
     by_policy: dict[str, list] = {}
     for g in fleet.sorted():
@@ -51,6 +61,12 @@ def render(fleet: Fleet) -> dict[str, str]:
                 "        retain: {" + ", ".join(f"{k}: {ret[k]}" for k in sorted(ret)) + "}",
                 f"        export_hook: {q(g.backup.get('export_hook'))}",
             ]
+    # The reasoned opt-outs, so the file lists the whole fleet: a guest in no job is named here
+    # with the sentence that says why, not left out silently.
+    out = opt_outs(fleet)
+    L.append("opt_outs: []" if not out else "opt_outs:")
+    for g in out:
+        L += [f"  - guest: {q(g.id)}", f"    reason: {q(g.backup.get('reason'))}"]
     return {"backup-jobs.yml": "\n".join(L) + "\n"}
 
 

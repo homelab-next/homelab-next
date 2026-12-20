@@ -228,7 +228,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.decommission.cli").main(a),
     ),
     "cutover": (
-        "the cutover ledger (ADR-0043): check|render|gate LEDGER_DIR",
+        "the cutover ledger (ADR-0043): check|render|gate LEDGER_DIR, revocations check, roster check",
         lambda a: importlib.import_module("homelabnext.cutover.cli").main(a),
     ),
     "docs": (
@@ -425,6 +425,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard)",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
+    ),
+    "governance": (
+        "GitHub's settings against git (read-only): check --rulesets (live rulesets against "
+        ".github/rulesets/; exit 1 on a difference or a bypass actor, 2 if unmeasurable)",
+        lambda a: importlib.import_module("homelabnext.governance.cli").main(a),
     ),
 }
 

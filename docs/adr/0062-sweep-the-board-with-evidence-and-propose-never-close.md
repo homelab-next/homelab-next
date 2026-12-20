@@ -4,8 +4,7 @@ summary_of: outline:sha256:6ef7057b1b9b835b
 ---
 # ADR-0062: Sweep the board with evidence and propose, never close
 
-- **Status:** proposed (approved by the operator 2026-12-19; accepted once ADR-0055, which it
-  depends on, is accepted): the sweep's code lives in the lab's
+- **Status:** accepted (by the operator, 2026-12-19): the sweep's code lives in the lab's
   private overlay, because it is lab-specific; ADR-0026 allows a later move of a generic part
   to the public repository. This ADR records the rule: propose with evidence, never close.
 - **Date:** 2026-12-18

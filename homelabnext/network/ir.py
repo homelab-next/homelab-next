@@ -35,7 +35,13 @@ import json
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-from .validate import EXCEPTION_TIERS, expand_ports, ref_id
+from .validate import (
+    EXCEPTION_TIERS,
+    RESTORE_PEER_CAPABILITY,
+    expand_ports,
+    ref_id,
+    restore_zones,
+)
 
 DEFAULT_LEASE_HOURS = 12
 DEFAULT_TTL = 60
@@ -113,6 +119,8 @@ class Policy:
     zones6: dict[str, str] = field(default_factory=dict)  # zone id -> subnet6, zones with one
     #: zones with ``egress.one_way``: nothing reaches them, the router's own resolver included
     one_way: tuple[str, ...] = ()
+    #: zones with ``purpose: restore``: no route and no egress, the router's resolver included
+    restore: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -184,6 +192,8 @@ class NetworkIR:
                     del r[side]["zone"]
         if not self.policy.one_way:
             del d["policy"]["one_way"]  # a site without one digests exactly as before
+        if not self.policy.restore:
+            del d["policy"]["restore"]  # a site without one digests exactly as before
         if not self.router.wan6:
             del d["router"]["wan6"]  # a site without one digests exactly as before site 1.6
         return d
@@ -423,6 +433,7 @@ def build_ir(doc: dict, reg: Any) -> NetworkIR:
             tuple(rules),
             nets6,
             tuple(sorted(z["id"] for z in zones if z["egress"].get("one_way"))),
+            tuple(sorted(restore_zones(doc))),
         ),
         switches=switches,
         router=RouterPlan(
@@ -439,11 +450,60 @@ def build_ir(doc: dict, reg: Any) -> NetworkIR:
     return replace(ir, digest=hashlib.sha256(blob.encode("utf-8")).hexdigest())
 
 
+#: the port the backup host reaches a restore zone on: it pushes the restore set and pulls the
+#: drill record over SSH
+RESTORE_PUSH_PORT = 22
+
+
+def restore_flows(
+    doc: dict, reg: Any, nets: dict[str, str], host_addr: dict[str, str]
+) -> list[Rule]:
+    """The only flows a restore zone has (ADR-0042 decision 3), first in the policy: exactly one
+    from the backup host into the zone and one from the zone to the backup service."""
+    zones = restore_zones(doc)
+    if not zones:
+        return []
+    peer = reg.by_capability(RESTORE_PEER_CAPABILITY)
+    if peer is None:
+        # validate() refuses it first; an unvalidated document must not reach a KeyError
+        raise ValueError(
+            f"a restore zone needs a primary {RESTORE_PEER_CAPABILITY} service (validate first)"
+        )
+    host = Selector("host", peer.host, (f"{host_addr[peer.host]}/32",), reg.hosts[peer.host].zone)
+    out: list[Rule] = []
+    for zid in zones:
+        zone = _zone_selector(zid, nets)
+        out.append(
+            Rule(
+                f"restore_zone[{zid}]:to-zone",
+                "allow",
+                host,
+                zone,
+                "tcp",
+                (RESTORE_PUSH_PORT,),
+                comment=f"backup host -> restore zone {zid}: the restore set and the drill record",
+            )
+        )
+        out.append(
+            Rule(
+                f"restore_zone[{zid}]:to-backup",
+                "allow",
+                zone,
+                host,
+                service_l4(peer.protocol)[0],
+                (peer.port,),
+                service=peer.name,
+                comment=f"restore zone {zid} -> svc:{peer.name}",
+            )
+        )
+    return out
+
+
 def firewall_rules(
     doc: dict, reg: Any, nets: dict[str, str], host_addr: dict[str, str]
 ) -> list[Rule]:
     fw = doc["firewall"]
-    out: list[Rule] = []
+    out: list[Rule] = restore_flows(doc, reg, nets, host_addr)
 
     for i, exc in enumerate(fw.get("service_exceptions", [])):
         froms = exc["from"] if isinstance(exc["from"], list) else [exc["from"]]

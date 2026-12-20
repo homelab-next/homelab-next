@@ -10,3 +10,4 @@ capability: cap:hypervisor
 power: {ups: ups-a}
 tags: [prod, hypervisor]
 owners: {primary: platform-team}
+backup: {policy: none, reason: "A hypervisor is rebuilt from its configuration, not restored from a backup."}

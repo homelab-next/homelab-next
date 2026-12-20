@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx decide``: eval (synthetic gold set), scan (impact keywords), lint (decision specs),
 safety (the required safety specs pass their cases), questions (the decision-question registry:
-check it, evaluate a question against an endpoint, or have a teacher label a set; ADR-0055)."""
+check it, evaluate a question against an endpoint, have a teacher label a set, or make, freeze and
+check its gold set; ADR-0055)."""
 
 from __future__ import annotations
 
@@ -30,10 +31,23 @@ def main(argv: list[str]) -> int:
     sf = sub.add_parser("safety", help="the required safety specs exist and pass their cases")
     sf.add_argument("--dir", type=Path, default=None, help="spec directory (default: built-in)")
     qs = sub.add_parser("questions", help="the decision-question registry (ADR-0055)")
-    qs.add_argument("action", choices=("check", "eval", "label"))
+    qs.add_argument(
+        "action",
+        choices=("check", "eval", "label", "sample", "sheet", "apply-sheet", "freeze"),
+        help="sample/sheet/apply-sheet/freeze make a gold set; eval grades only a frozen one",
+    )
     qs.add_argument("question", nargs="?", help="question id (eval, label)")
     qs.add_argument("--dir", type=Path, default=None, help="registry directory (default: built-in)")
-    qs.add_argument("--data", type=Path, help="eval or label set (JSONL)")
+    qs.add_argument(
+        "--data",
+        type=Path,
+        help="eval or label set (JSONL); eval defaults to $HNX_DECIDE_DATA/<eval_set.gold>",
+    )
+    qs.add_argument("--train-pool", type=Path, help="eval: refuse any overlap with this pool")
+    qs.add_argument("--sheet", type=Path, help="apply-sheet: the filled-in sheet (YAML)")
+    qs.add_argument("--by", default="label", help="sample: the field to stratify on")
+    qs.add_argument("--per-stratum", type=int, default=30, help="sample: items per value of --by")
+    qs.add_argument("--seed", type=int, default=7, help="sample: the seed of the hash ordering")
     qs.add_argument("--base-url", help="gateway (or backend) base URL, without /v1")
     qs.add_argument("--backend", choices=("systemone", "chat"), default="systemone")
     qs.add_argument("--model", help="model alias (default: the question's role for the backend)")
@@ -86,6 +100,7 @@ def _lint(paths: list[Path], root: Path | None) -> int:
 def _questions(args: argparse.Namespace) -> int:
     import os
 
+    from .goldset import GoldError, gold_path, overlap, verify
     from .question_eval import evaluate, label_items, load_items, make_asker
     from .questions import QUESTIONS_DIR, QuestionError, load_registry
 
@@ -99,9 +114,17 @@ def _questions(args: argparse.Namespace) -> int:
             print(f"{q.id}\tv{q.version}\t{q.status}\t{q.serving}\t{q.answer_type}")
         print(f"decide questions: {len(reg)} question(s), valid")
         return 0
-    if not args.question or args.question not in reg or not args.data or not args.base_url:
+    if args.action in ("sample", "sheet", "apply-sheet", "freeze"):
+        return _gold_action(args, reg)
+    needs_data = args.action == "label" or args.tier == "public-benchmark"
+    if (
+        not args.question
+        or args.question not in reg
+        or not args.base_url
+        or (needs_data and not args.data)
+    ):
         print(
-            "decide questions: eval/label need a known QUESTION, --data, --base-url",
+            "decide questions: eval/label need a known QUESTION, --base-url and --data",
             file=sys.stderr,
         )
         return 2
@@ -121,7 +144,26 @@ def _questions(args: argparse.Namespace) -> int:
         allow_plaintext=args.allow_plaintext,
         timeout=args.timeout,
     )
-    items = load_items(args.data)
+    gold_sha = None
+    data = args.data
+    if args.action == "eval" and args.tier == "gold":
+        try:
+            data = data or gold_path(q)
+            if not args.allow_silver:  # silver measures only; a gold run needs a frozen file
+                gold_sha = verify(data)
+            if args.train_pool:
+                shared = overlap(load_items(data), load_items(args.train_pool))
+                if shared:
+                    raise GoldError(
+                        f"{len(shared)} item(s) in both gold and the pool: {shared[:5]}"
+                    )
+        except (GoldError, OSError, ValueError) as exc:
+            print(f"decide questions: {exc}", file=sys.stderr)
+            return 1
+    elif not data:
+        print("decide questions: eval needs --data", file=sys.stderr)
+        return 2
+    items = load_items(data)
     if args.action == "label":
         source = f"{args.backend}:{args.model or ''}"
         rows = label_items(q, items, ask, source=source, workers=args.workers)
@@ -138,9 +180,60 @@ def _questions(args: argparse.Namespace) -> int:
         allow_silver=args.allow_silver,
         workers=args.workers,
         tier=args.tier.replace("-", "_"),
+        gold_sha256=gold_sha,
     )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["verdict"]["passed"] else 1
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def _gold_action(args: argparse.Namespace, reg: dict) -> int:
+    """sample, sheet, apply-sheet and freeze: make a gold set and freeze it (ADR-0055)."""
+    from . import goldset
+    from .question_eval import load_items
+
+    q = reg.get(args.question or "")
+    needs_out = args.action in ("sample", "sheet", "apply-sheet")
+    if q is None or (needs_out and not (args.out and args.data)):
+        print(
+            "decide questions: " + args.action + " needs a known QUESTION, --data, --out",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        if args.action == "freeze":
+            target = args.data or goldset.gold_path(q)
+            side = goldset.freeze(target)
+            print(json.dumps({"frozen": str(side), "gold_sha256": goldset.verify(target)}))
+            return 0
+        items = load_items(args.data)
+        if args.action == "sample":
+            rows = goldset.stratified_sample(items, args.by, args.per_stratum, args.seed)
+            _write_jsonl(args.out, rows)
+            print(json.dumps({"sampled": len(rows), "out": str(args.out)}))
+        elif args.action == "sheet":
+            args.out.write_text(goldset.to_sheet(q, items), encoding="utf-8")
+            print(json.dumps({"items": len(items), "out": str(args.out)}))
+        else:
+            if not args.sheet:
+                print("decide questions: apply-sheet needs --sheet", file=sys.stderr)
+                return 2
+            rows = goldset.apply_sheet(q, items, args.sheet.read_text(encoding="utf-8"))
+            _write_jsonl(args.out, rows)
+            print(
+                json.dumps(
+                    {"gold": len(rows), "unchecked": len(items) - len(rows), "out": str(args.out)}
+                )
+            )
+    except (goldset.GoldError, OSError, ValueError) as exc:
+        print(f"decide questions: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

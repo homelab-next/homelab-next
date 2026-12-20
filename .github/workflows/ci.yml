@@ -28,12 +28,22 @@ env:
   # may be no go.mod at all yet, so it is pinned here, exactly; Dependabot does not raise it: bump
   # it by hand to a supported release (https://go.dev/doc/devel/release).
   GO_VERSION: "1.27.5"
+  # Where the test shards ran, as the suite time budgets need it (tests/suite_policy.py, tests/shard_report.py): `1` when the
+  # shards' runs-on above chose the pool, the same condition as that expression; the pool's scale is in pyproject.toml
+  # (suite_budget_pool_scale), the one place
+  HNX_SHARDS_ON_POOL: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && '1' || '' }}
 
+# Where the test shards run (operator 2026-12-19 18:40, revising the ruling below for the shards only): the hosted queue
+# is the bottleneck (137 hosted jobs queued against the free plan's concurrency of about 20, 33 hosted jobs a ci run, the 20
+# self-hosted hnx-ci runners idle), so while the repository variable HNX_CI_SHARDS_POOL is `on` the twelve test shards and
+# test-ok run on the pool, under the same conditions as the other pool jobs (a push, or a pull request from this repository,
+# and HNX_CI_POOL `on`); the variable off or unset, they stay hosted.  The operator or lead sets it by hand (modules/ci-runner/README.md);
+# the suite time budgets are scaled for the pool's speed while it is on (HNX_SHARDS_ON_POOL below).
 # Where jobs run (operator 2026-11-22 22:41, "use both local and cloud"): the jobs whose runs-on is the POOL expression below
 # go to the lab's ephemeral pool (modules/ci-runner: one throwaway VM per job, public egress only) while the test shards,
 # their aggregators, go, lab-in-a-box (it must equal the nightly's), experimental, coverage and CodeQL stay hosted, so the
-# two run side by side. A pool job VM (nested virtualisation, a slower core) runs tests/roles ~27% slower, so the shards
-# stay hosted (12.7-13.5 min a shard on the pool against 6.5-7.7 hosted, 2026-11-23). The pool is used only for
+# two run side by side (the shards and test-ok: hosted unless HNX_CI_SHARDS_POOL is `on`, above). A pool job VM (nested
+# virtualisation, a slower core) runs tests/roles ~27% slower (12.7-13.5 min a shard on the pool against 6.5-7.7 hosted, 2026-11-23). The pool is used only for
 # a push to main or a pull request from a branch of THIS repository, and only while the repository variable HNX_CI_POOL is
 # `on` (the pool's feeder sets it off when the pool stops answering; the lead may set it off by hand); a fork's pull request,
 # or the variable anything but `on`, runs everything hosted. This is the one runs-on that may name a self-hosted runner
@@ -109,12 +119,12 @@ jobs:
   # nothing repeats.  The `static` tests run in precheck and the `perf` (wall-clock) ones nightly.
   test:
     name: test (${{ matrix.python.version }}, ${{ matrix.shard }}/12)
-    # A leg whose matrix entry says `pool: true` runs its twelve shards on the pool; both legs are hosted now (pytest-xdist
-    # made a hosted shard 6-8 min, and twelve shards of several runs at once outran the pool's cores); the expression is the pool one
-    # above with `matrix.python.pool &&` in front, word for word (tests/overlay/test_private_overlay_example.py)
+    # The twelve shards run hosted unless the repository variable HNX_CI_SHARDS_POOL is `on` (operator 2026-12-19 18:40, see the
+    # top of this file); then, and only while the pool conditions above hold, they run on the pool.  The expression is the pool one
+    # with `vars.HNX_CI_SHARDS_POOL == 'on' &&` in front, word for word (tests/overlay/test_private_overlay_example.py)
     needs: precheck
-    runs-on: ${{ matrix.python.pool && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
-    timeout-minutes: 45  # backstop: a twelfth of the suite takes 6-8 min hosted on xdist workers (13 on a busy pool), 8-14 serially
+    runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45  # backstop: a twelfth of the suite takes 6-8 min hosted on xdist workers, about 13 on the pool (45 holds for both)
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +140,6 @@ jobs:
           - version: "3.13"
             extras: "test,lake,mcp,ansible"
             go: true
-            pool: false  # hosted: 6.5-7.7 min a shard on xdist, against 12.7-13.5 on the pool (2026-11-23)
             require-modules: "duckdb,pyarrow,pyiceberg,sqlalchemy,mcp,ansible,xdist"
             require-tools: "ansible-playbook"
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  # --shard below names the 12: change both together
@@ -199,7 +208,7 @@ jobs:
   test-ok:
     needs: test
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}  # beside its shards
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

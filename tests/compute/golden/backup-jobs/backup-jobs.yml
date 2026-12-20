@@ -36,3 +36,8 @@ jobs:
         include_memory: false
         retain: {weekly: 2}
         export_hook: null
+opt_outs:
+  - guest: "guest:bus-core"
+    reason: "Test guest with no data of its own; rebuilt from its configuration."
+  - guest: "guest:hv-a"
+    reason: "Test guest with no data of its own; rebuilt from its configuration."

@@ -1,0 +1,83 @@
+{
+  "name": "Main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "~DEFAULT_BRANCH"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "precheck",
+            "integration_id": 15368
+          },
+          {
+            "context": "test-ok",
+            "integration_id": 15368
+          },
+          {
+            "context": "secret-scan",
+            "integration_id": 15368
+          },
+          {
+            "context": "leak-scan",
+            "integration_id": 15368
+          },
+          {
+            "context": "go-ok",
+            "integration_id": 15368
+          },
+          {
+            "context": "packaging",
+            "integration_id": 15368
+          },
+          {
+            "context": "regression-tests",
+            "integration_id": 15368
+          },
+          {
+            "context": "coverage",
+            "integration_id": 15368
+          },
+          {
+            "context": "external-tools",
+            "integration_id": 15368
+          },
+          {
+            "context": "pip-audit",
+            "integration_id": 15368
+          },
+          {
+            "context": "dependency-review",
+            "integration_id": 15368
+          },
+          {
+            "context": "analyze (actions)",
+            "integration_id": 15368
+          },
+          {
+            "context": "analyze (python)",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ],
+  "bypass_actors": []
+}

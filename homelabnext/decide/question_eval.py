@@ -304,8 +304,10 @@ def evaluate(
     allow_silver: bool = False,
     workers: int = 1,
     tier: str = "gold",
+    gold_sha256: str | None = None,
 ) -> tuple[dict, list[tuple[dict, Answer]]]:
-    """Ask about every graded item; return the report and the per-item answers."""
+    """Ask about every graded item; return the report and the per-item answers.  ``gold_sha256``
+    is the frozen gold set's hash; it is copied into the report (ADR-0055 decision 5)."""
     graded: list[tuple[dict, str, str]] = []
     skipped = 0
     for it in items:
@@ -325,6 +327,7 @@ def evaluate(
         graded_on = "gold" if kinds == {"gold"} else ("silver" if kinds else "none")
     report = score(q, [r for _, r, _ in graded], answers)
     report.update(question=q.id, version=q.version, graded_on=graded_on, skipped_unlabelled=skipped)
+    report["gold_sha256"] = gold_sha256
     report["verdict"] = verdict(q, report, graded_on)
     return report, [(g[0], a) for g, a in zip(graded, answers, strict=True)]
 

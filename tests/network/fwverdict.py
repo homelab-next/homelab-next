@@ -146,7 +146,7 @@ class Controller:
         known = {
             "name", "enabled", "ruleset", "rule_index", "action", "protocol", "protocol_v6",
             "logging", "description", "src_networkconf_type", "src_networkconf_id",
-            "dst_networkconf_type", "dst_networkconf_id", "dst_address", "dst_port",
+            "src_address", "dst_networkconf_type", "dst_networkconf_id", "dst_address", "dst_port",
             "dst_firewallgroup_ids", "state_established", "state_related", "state_invalid",
         }  # fmt: skip
         unknown = set(r) - known

@@ -1,0 +1,15 @@
+{
+  "uid": "01a15e4e-758c-7321-82ff-6357fd41e8c9",
+  "type": "cutover-revocation",
+  "name": "old-wiki-api-token",
+  "issuer": "saas",
+  "consumers": ["01a15e4e-758c-7311-82ff-6357fd41e8c9"],
+  "action": "reissue",
+  "as": "secret:wiki-api-token",
+  "verified_by": {
+    "source": "issuer-listing",
+    "subject": "old",
+    "captured_on": "2026-11-20",
+    "evidence": "evidence/revocations/old-wiki-api-token.listing.txt"
+  }
+}

@@ -8,6 +8,7 @@ import grp
 import importlib.util
 import json
 import os
+import pwd
 import stat
 import sys
 from pathlib import Path
@@ -34,7 +35,19 @@ cmd = " ".join(a[a.index("-T") + 2:])
 log = open(LOG, "a"); log.write(cmd + "\n"); log.close()
 if os.path.exists(FAIL + ".all"):
     sys.stderr.write("boom\n"); sys.exit(1)
-if "pg_database" in cmd:
+if "query_to_xml" in cmd:
+    if os.path.exists(FAIL + ".fp"):
+        sys.stderr.write("no counts\n"); sys.exit(1)
+    sys.stdout.write("public.orders|7\npublic.users|3\n")
+elif "show server_version" in cmd:
+    sys.stdout.write("16.4\n")
+elif "select version()" in cmd:
+    sys.stdout.write("10.11.6-MariaDB\n")
+elif "information_schema.tables" in cmd:
+    sys.stdout.write("app\tusers\napp\torders\n")
+elif "count(*)" in cmd:
+    sys.stdout.write("5\n")
+elif "pg_database" in cmd:
     sys.stdout.write("appdb\nother\n")
 elif "pg_dumpall" in cmd:
     sys.stdout.write("-- PostgreSQL database cluster dump complete\n")
@@ -94,6 +107,38 @@ def test_postgres_dumps_every_database_and_the_globals_and_lists_them(env):
         "PASSWORD" not in line.split("MYSQL_PWD")[0]
         for line in (env / "docker.log").read_text().splitlines()
     )
+
+
+def test_the_manifest_says_what_wrote_each_postgres_dump(env):
+    mod = load()
+    mf, export = manifest(env, [{"service": "db", "engine": "postgres"}])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    dumps = json.loads((export / "manifest.json").read_text())["jobs"]["db"]["dumps"]
+    assert sorted(dumps) == ["appdb.dump", "globals.sql", "other.dump"]
+    one = dumps["appdb.dump"]
+    assert one["image_digest"] == "sha256:" + "0" * 64 and one["engine_version"] == "16.4"
+    assert one["fingerprint"] == {"public.orders": 7, "public.users": 3}
+    assert {"owner", "group", "mode"} <= set(one) and one["mode"] == "0600"
+    assert "fingerprint" not in dumps["globals.sql"]  # the roles and grants have no rows to count
+
+
+def test_the_manifest_says_what_wrote_a_mysql_dump(env):
+    mod = load()
+    mf, export = manifest(env, [{"service": "db", "engine": "mysql"}])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    one = json.loads((export / "manifest.json").read_text())["jobs"]["db"]["dumps"]
+    one = one["all-databases.sql"]
+    assert one["engine_version"] == "10.11.6-MariaDB"
+    assert one["fingerprint"] == {"app.orders": 5, "app.users": 5}
+
+
+def test_a_fingerprint_the_engine_will_not_give_is_left_out_not_invented(env, capsys):
+    mod = load()
+    (env / "fail.fp").write_text("")
+    mf, export = manifest(env, [{"service": "db", "engine": "postgres"}])
+    assert mod.main(["--manifest", str(mf)]) == 0  # the verified dump still lands
+    one = json.loads((export / "manifest.json").read_text())["jobs"]["db"]["dumps"]["appdb.dump"]
+    assert "fingerprint" not in one and "no fingerprint" in capsys.readouterr().err
 
 
 def test_mysql_dump_is_a_single_transaction_dump_checked_for_its_trailer(env):
@@ -211,6 +256,24 @@ def test_a_sqlite_job_copies_every_matching_database_while_it_is_open_and_checks
         con.close()
 
 
+def test_a_sqlite_dump_records_its_row_counts_and_the_source_s_owner_and_mode(env):
+    mod = load()
+    src = env / "data" / "db.sqlite"
+    con = make_db(src, rows=4)
+    src.chmod(0o640)
+    mf, export = manifest(
+        env, [{"service": "feeds", "engine": "sqlite", "glob": str(env / "data/db.sqlite")}]
+    )
+    assert mod.main(["--manifest", str(mf)]) == 0
+    one = json.loads((export / "manifest.json").read_text())["jobs"]["feeds"]["dumps"]["db.sqlite"]
+    assert one["fingerprint"] == {"t": 4} and one["engine_version"]
+    assert one["mode"] == "0640"  # the source's, which a restore sets; the copy itself is 0600
+    assert one["owner"] == pwd.getpwuid(os.getuid()).pw_name
+    assert one["group"] == grp.getgrgid(os.getgid()).gr_name
+    assert "image_digest" not in one  # a file job runs no image
+    con.close()
+
+
 def test_a_glob_that_matches_nothing_fails_instead_of_passing_empty(env):
     mod = load()
     mf, export = manifest(
@@ -252,6 +315,9 @@ def test_a_tree_job_archives_the_directory_minus_the_exclusions(env):
     assert names == ["tree/keep.json"]
     assert stat.S_IMODE((export / "state" / "state.tar.gz").stat().st_mode) == 0o600
     meta = json.loads((export / "manifest.json").read_text())
+    tar_meta = meta["jobs"]["state"]["dumps"]["state.tar.gz"]
+    assert tar_meta["mode"] == format(stat.S_IMODE(src.stat().st_mode), "04o")
+    assert "fingerprint" not in tar_meta  # a tree is not a table store
     assert (
         meta["jobs"]["state"]["engine"] == "tree"
         and "not a quiesced dump" in meta["does_not_carry"]

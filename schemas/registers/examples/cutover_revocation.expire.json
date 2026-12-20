@@ -1,0 +1,10 @@
+{
+  "uid": "01a15e4e-758c-7322-93c9-0445ca755d11",
+  "type": "cutover-revocation",
+  "name": "guest-a-feed-key",
+  "issuer": "cloud",
+  "consumers": ["01a15e4e-758c-7311-82ff-6357fd41e8c9"],
+  "action": "expire",
+  "expires_on": "2027-01-31",
+  "note": "the issuer offers no revocation"
+}

@@ -60,5 +60,17 @@ Implemented as `tools/product_name_lint.py`, modelled on `tools/no_raw_endpoints
   there (a product, an alias, a provider's display name, a model id) may stop being linted unless
   `retired:` says why (each retirement is printed in the CI log). Neither file can be loosened by
   hand. Moving product code into a provider module is how it shrinks.
+- **Identifier mode** (`--identifiers`, ADR-0040 decision 4): the same vocabulary read in the
+  names a consumer resolves, so a swap needs no rename: a registry row's name (its DNS alias and
+  its OIDC client id) and `public_hostname`, a secret name (`secret:<namespace>/...`), an MCP tool
+  name (`tools[].name` of a file under `mcp/`), the namespace of a lake table (`table:<ns>.<name>`),
+  and a manifest's `identifiers:`. A provider module's own namespace is exempt (its
+  `secret:<id>/` names, its `table:<id with _>.` tables, an identifier named for the module): those
+  go when the module goes. Existing names are the entries of `tools/identifier_names.allow.yml`
+  (`path` glob, `kind`, `name`, `reason`); the allowlist ratchet counts it
+  (`identifier-names-allow` in `tools/allowlist_counts.yml`), so it grows only by a reviewed raise
+  of that count, and an entry that matches nothing fails. A human-facing public hostname may carry a
+  product name only through such an entry. It runs in `make gates`; run it in a private overlay with
+  `--identifiers --overlay . --vocab-root <this repository> .`. It takes no baseline mode.
 - **Exit**: 0 clean, 1 violations, 2 a bad input, 100 the lint itself failed (X-11 reports that
   as "could not measure", not as a failure).

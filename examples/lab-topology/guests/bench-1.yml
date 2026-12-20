@@ -12,3 +12,4 @@ power:
   reason: A bench machine; it is shut down, not kept up, when the power goes.
 tags: [bench]
 owners: {primary: platform-team}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}

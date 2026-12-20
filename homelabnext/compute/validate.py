@@ -502,9 +502,40 @@ def _check_guest(g: Guest, fleet: Fleet) -> list[Problem]:
         if grp not in ok_groups:
             out.append(Problem(g.id, f"capability_groups: {grp} is not a known inventory group"))
     out += _check_firewall(g, fleet)
+    out += _backup_problems(g, fleet)
+    return out
+
+
+def _backup_problems(g: Guest, fleet: Fleet) -> list[Problem]:
+    """Every guest and host says its backup policy out loud (ADR-0042 decision 1): a defined
+    policy, or ``none`` with a ``reason``. A retired guest is exempt; a planned one is not. A
+    hypervisor's ``none`` is accepted only while no stateful registry row is placed on it."""
+    if g.raw.get("status") == "retired":
+        return []
+    if not g.backup:
+        return [
+            Problem(
+                g.id,
+                "no backup block: name a backup policy, or {policy: none, reason: <why>}",
+            )
+        ]
     pol = g.backup.get("policy")
-    if pol and pol != "none" and pol not in fleet.policies:
-        out.append(Problem(g.id, f"backup.policy {pol!r} is not defined in the policy set"))
+    if pol != "none":
+        if pol and pol not in fleet.policies:
+            return [Problem(g.id, f"backup.policy {pol!r} is not defined in the policy set")]
+        return []
+    out: list[Problem] = []
+    if not str(g.backup.get("reason") or "").strip():
+        out.append(Problem(g.id, "backup.policy none needs a backup.reason (why it opts out)"))
+    rows = fleet.stateful.get(g.name, ())
+    if g.capability == "cap:hypervisor" and rows:
+        out.append(
+            Problem(
+                g.id,
+                f"backup.policy none on a hypervisor that holds stateful service row(s) "
+                f"{', '.join(rows)}: give it a policy (a dump does not replace the host's image)",
+            )
+        )
     return out
 
 
