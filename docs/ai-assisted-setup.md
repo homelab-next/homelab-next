@@ -53,3 +53,5 @@ real-looking addresses in the public one.
    there, never in this tree.
 4. Work one capability at a time, in the adoption order the [README](../README.md#how-it-is-meant-to-be-adopted)
    gives, reviewing each diff before you accept it.
+
+<!-- docs lane proof, not for merge -->
