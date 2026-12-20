@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# guest 1.11: a guest that opts out of backup says why
+id: guest:opt-out-vm
+kind: vm
+provisioning: terraform
+placement: {node: hv-a, vmid: 252}
+resources:
+  cpu: {cores: 2}
+  memory: {size_mb: 2048}
+  disks: [{name: scsi0, size_gb: 16, pool: fast}]
+image: {logical: debian-12-cloud, kind: template-clone, os_type: linux-6}
+
+network: {zone: mgmt, ip: 192.0.2.41}
+capability: cap:inference
+owners: {primary: ml-team}
+backup: {policy: none, reason: "Holds no data of its own; rebuilt from its configuration."}

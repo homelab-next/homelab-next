@@ -9,3 +9,4 @@ capability: cap:object-store
 power: {ups: [ups-1]}
 owners: {primary: platform-team}
 baseline: {names: [server]}
+backup: {policy: none, reason: "Test guest with no data of its own; rebuilt from its configuration."}

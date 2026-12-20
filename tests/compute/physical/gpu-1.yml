@@ -19,3 +19,4 @@ capability: cap:inference
 tags: [prod]
 owners: {primary: platform-team}
 baseline: {names: [model-runtime]}
+backup: {policy: none, reason: "Test guest with no data of its own; rebuilt from its configuration."}
