@@ -23,6 +23,12 @@ summary_of: outline:sha256:2fdd5ae7b30885dd
   -d` after it, in a `try/finally`), so the object store's metadata (the `/garage meta snapshot` command writes an LMDB snapshot
   the tar then captures) and the dataflow server's state (the stored flow, users, authorizations and state repositories, archived
   with the service stopped) are on the same timer.
+- **Status note (2026-12-19):** the open-format question is answered module by module in
+  `docs/modules/data.md` ("Exports that are not an open-format dump"): databases are dumped, five datasets
+  declare JSON, JSONL or a zone file, and the 37 `object-tree` datasets are recorded as accepted exceptions
+  (none holds STIX). Decision 3 now has a gate: a public module's dataset records a `staging_proof`, or the
+  module is on `tools/staging_proof.allow.yml` with a reason (loader rule, `staging_proof_problems`); all
+  existing modules are on the list, since none records a proof yet.
 - **Status note (2026-10-28):** decisions 1 and 2 are not yet met as written; the decision is unchanged. Today `ansible/roles/compose_app/tasks/export.yml` exports a tar.gz of the live data directory, not an open-format dump (JSON, STIX, SQL), and the `restore_drill` role runs the backup product's image-level drill (`restore_drill_cli`), not a restore from an export.
 - **Amended:** 2026-11-07 by ADR-0040 (decision 6): export and import become methods of each
   stateful slot's protocol, with a round-trip requirement; and by ADR-0042 (decision 2): a dump
