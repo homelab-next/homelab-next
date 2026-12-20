@@ -23,6 +23,7 @@ SCHEMAS = [
 #: leaving this set is a reviewed change
 DRAFTS = {
     "broker/risk_policy.schema.json",  # ADR-0054: the broker does not serve it yet
+    "broker/auto_decide.schema.json",  # the auto-decide plan, rung 2: nothing acts on it yet
     "registers/cutover_row.schema.json",
     "platform/module.schema.json",
     "platform/lake_table.schema.json",
