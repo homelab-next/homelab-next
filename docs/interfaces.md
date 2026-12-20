@@ -173,7 +173,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `golden`,
 `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
-`ssh-ca`, `lake`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `retro`, `exercise`.
+`ssh-ca`, `lake`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `retro`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
 check itself could not measure.
