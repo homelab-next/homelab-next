@@ -1,5 +1,6 @@
 ---
 summary: 'Rulesets kept in git and hnx governance check --rulesets: the files, what the check compares, its exit codes.'
+summary_of: outline:sha256:beef2d41e8db269c
 ---
 # Rulesets as code and the drift check
 
