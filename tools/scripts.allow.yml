@@ -13,6 +13,9 @@ fleet_unit_specs:
   - "**/fleet_units/*.yml"
 # active scripts with no caller in the tree
 uncalled:
+  broker-example-codemode-execute: >-
+    the broker runs it as codemode.execute's handler, pinned by examples/broker/handlers/codemode-execute.handler.json
+    and named in examples/broker/manifest.codemode.yml (a manifest handler, not a call in the tree)
   keycloak-read: >-
     the IdP's half of the labelled census (ADR-0040 step 10), run by the operator by hand until
     the role hook that writes its listing into the host's census answer lands (the next step;

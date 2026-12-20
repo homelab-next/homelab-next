@@ -290,7 +290,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "codemode": (
         "Code Mode (ADR-0031): gen (the per-profile stubs and search index; --check for drift)|"
-        "mcp (the codemode_search and codemode_describe tools)",
+        "mcp (the codemode_search and codemode_describe tools)|serve (the runner as a service)|execute-client (call a running runner)",
         lambda a: importlib.import_module("homelabnext.codemode.cli").main(a),
     ),
     "modules": (

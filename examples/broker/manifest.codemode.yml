@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Example Code Mode broker manifest (schemas/broker/manifest 1.12; ADR-0031 CM-8a): one agent that
+# may ask for codemode.execute, whose handler is the runner service's client, and one read action
+# a program may call.  The runner and the sandbox are peers of their own, by local user.  Not the
+# in-process walkthrough's manifest (a manifest that declares codemode.execute leaves no room for
+# an in-process runner).  Serving the runner: docs/codemode.md, "The runner as a service".
+#   hnx broker validate examples/broker/manifest.codemode.yml
+manifest_id: example-lab-broker-codemode
+default: deny
+mode: enforce
+dev_identity: false
+approval_ttl_s: 900
+approvers:
+  - {issuer: sso, subject: operator-one, kind: human}
+callers:
+  - {user: hnx-agent-triage, profile: profile:triage}
+handler_docs:
+  - handlers/service-status.handler.json
+  - handlers/codemode-execute.handler.json
+actions:
+  - {action: service.status, tier: read, handler: handlers/service-status.sh, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 0, reach: 0}}
+  # the handler is the runner service's client (hnx codemode execute-client); one runner, named
+  - {action: codemode.execute, tier: write, handler: handlers/codemode-execute.sh,
+     requires_approval: false, runner: "svc:codemode-runner",
+     risk: {reversibility: 1, blast_radius: 1, sensitivity: 1, reach: 1}}
+grants:
+  - profile: profile:triage
+    actions: [service.status, codemode.execute]
+    max_tier: write
+# the runner may issue and spend tokens; the sandbox may only call with one
+codemode:
+  runners:
+    - {user: hnx-codemode, service: "svc:codemode-runner"}
+  sandboxes:
+    - {user: hnx-sandbox}

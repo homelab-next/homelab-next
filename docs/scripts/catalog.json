@@ -309,6 +309,26 @@
     },
     {
       "exit": {
+        "0": "the runner answered with a result (its status says whether the program succeeded)",
+        "1": "the runner service refused the request",
+        "100": "the runner service could not be reached",
+        "2": "the request identity or the params are missing"
+      },
+      "id": "broker-example-codemode-execute",
+      "inputs": "the validated params as JSON on stdin; HNX_BROKER_REQUEST_ID and HNX_BROKER_ACTOR; the CODEMODE_RUNNER_SOCKET secret (the path of the runner service's listen socket)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the execution result (schemas/codemode/execution_result) as JSON on stdout",
+      "owner": "broker",
+      "path": "examples/broker/handlers/codemode-execute.sh",
+      "purpose": "Broker handler for codemode.execute; hands the execution request to the Code Mode runner service and prints its execution result.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "reported"
       },
       "id": "broker-example-dhcp-leases",
