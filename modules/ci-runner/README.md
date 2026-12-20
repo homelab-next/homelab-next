@@ -113,3 +113,23 @@ and none is spooled (the feeder is not running).
   image beside the old one. Old images are kept for the operator to delete.
 * **remove**: stops the slots and the table's unit, removes units, scripts, configuration and the
   feed key; the data root (the images) is kept. No data is owned, so nothing is exported.
+
+## Putting the test shards on the pool
+
+Two repository variables steer `.github/workflows/ci.yml`. `HNX_CI_POOL` (the feeder's switch above) sends the light
+jobs to the pool. `HNX_CI_SHARDS_POOL` is a second, manual switch for the twelve test shards and `test-ok`: while it is
+`on` **and** the pool conditions hold (a push, or a pull request from this repository, and `HNX_CI_POOL` `on`) they run
+on the pool; with it off or unset, or for a fork's pull request, they stay hosted. Use it when the hosted queue is
+deep (operator ruling 2026-12-19 18:40). The operator or lead flips it:
+
+    gh variable set HNX_CI_SHARDS_POOL --body on -R homelab-next/homelab-next
+    gh variable set HNX_CI_SHARDS_POOL --body off -R homelab-next/homelab-next
+
+A shard takes about 13 minutes on the pool against 7 hosted, so the suite time budgets are multiplied by
+`suite_budget_pool_scale` in `pyproject.toml` (the one place, with the measured ratio and its date) whenever the shards
+ran there; `HNX_SHARDS_ON_POOL`, set once at the top of `ci.yml`, tells the shards and `test-ok` which case applies.
+
+Follow-up, not built:
+
+* Switch `HNX_CI_SHARDS_POOL` automatically from the hosted queue's depth (the feeder or a scheduled job sets it, with a
+  hysteresis so it does not flap).

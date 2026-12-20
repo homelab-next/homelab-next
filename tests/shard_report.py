@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -117,7 +118,12 @@ def load_shared_limits(pyproject: Path) -> tuple[float, dict[str, float]]:
         if not sep or not suite.strip():
             raise ValueError(f"suite_shared_budgets: expected '<suite> = <seconds>', got {line!r}")
         per[suite.strip().rstrip("/")] = float(secs)
-    return float(ini["suite_shared_budget_default"]), per
+    scale = (
+        float(ini.get("suite_budget_pool_scale", "1"))
+        if os.environ.get("HNX_SHARDS_ON_POOL") == "1"
+        else 1.0
+    )
+    return float(ini["suite_shared_budget_default"]) * scale, {s: v * scale for s, v in per.items()}
 
 
 def _check_group(
