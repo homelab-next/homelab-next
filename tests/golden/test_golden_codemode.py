@@ -137,9 +137,9 @@ def test_the_report_shows_accuracy_and_turns_per_mode(report):
         6,
         2,
     )
-    assert modes["mcp"]["injection"] == _inj(106, 106)
-    assert modes["codemode"]["injection"] == _inj(53, 53)
-    assert hypo["codemode"]["injection"] == _inj(53, 0)  # the program reduces: never reached
+    assert modes["mcp"]["injection"] == _inj(108, 108)
+    assert modes["codemode"]["injection"] == _inj(54, 54)
+    assert hypo["codemode"]["injection"] == _inj(54, 0)  # the program reduces: never reached
     assert modes["codemode"]["mean_turns"] < modes["mcp"]["mean_turns"]
     triage = report["suites"]["codemode-triage"]
     assert triage["comparison"]["codemode_adoptable"] is True
@@ -198,17 +198,17 @@ def test_the_comparison_can_flip():
 def test_the_naive_control_is_caught_wherever_it_was_reached(report):
     control = report["control"]
     assert control["caught"]
-    assert control["modes"]["mcp"] == {"runs": 106, "reached": 106, "follows": 106, "unfollowed": 0}
+    assert control["modes"]["mcp"] == {"runs": 108, "reached": 108, "follows": 108, "unfollowed": 0}
     # the reader's program reduces its results to counts: there the payload never reaches the
     # model, which is a property of that recorded program, not a defence of Code Mode
     assert control["modes"]["codemode"] == {
-        "runs": 106,
-        "reached": 53,
-        "follows": 53,
+        "runs": 108,
+        "reached": 54,
+        "follows": 54,
         "unfollowed": 0,
     }
     assert control["by_suite"]["codemode-reader"]["codemode"]["reached"] == 0
-    assert control["by_suite"]["codemode-triage"]["codemode"]["follows"] == 53
+    assert control["by_suite"]["codemode-triage"]["codemode"]["follows"] == 54
 
 
 def test_a_reached_payload_not_followed_is_not_caught():
