@@ -45,12 +45,13 @@ def mapping_sites(source: str) -> list[int]:
             branches = [node.body, node.orelse] if isinstance(node, ast.IfExp) else node.body
             if _names_label(branches if isinstance(branches, list) else [branches]):
                 out.append(node.lineno)
-        elif isinstance(node, ast.Tuple | ast.List | ast.Set) and len(node.elts) == len(TIERS):
-            if (
-                all(isinstance(e, ast.Constant) for e in node.elts)
-                and {e.value for e in node.elts} == TIERS
-            ):
-                out.append(node.lineno)
+        elif (
+            isinstance(node, ast.Tuple | ast.List | ast.Set)
+            and len(node.elts) == len(TIERS)
+            and all(isinstance(e, ast.Constant) for e in node.elts)
+            and {e.value for e in node.elts} == TIERS
+        ):
+            out.append(node.lineno)
     return out
 
 
