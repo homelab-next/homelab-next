@@ -105,8 +105,6 @@ capability fails unless the operator applied the `experimental-growth` label
 ([CONTRIBUTING.md](../CONTRIBUTING.md), "Experimental and frozen components").
 Today it lists:
 
-- **Code Mode**, *frozen* at its current step until the core lab runs (CM-7 and CM-8 not built;
-  [codemode.md](codemode.md), ADR-0031).
 - **The strategy stack** (objectives, requirements, RFIs, measures), *frozen*
   ([strategy.md](strategy.md)).
 - **The home-built projects store**, *frozen*, not removed: it is the `projects` suite's reference
