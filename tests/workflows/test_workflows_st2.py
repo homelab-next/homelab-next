@@ -392,7 +392,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 5 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 6 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
