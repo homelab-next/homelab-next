@@ -22,6 +22,8 @@ import yaml
 
 from homelabnext._yaml import safe_load as _yaml_safe_load
 
+from . import severity
+
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 ATTACK_TECH_RE = re.compile(r"^attack\.t\d{4}(\.\d{3})?$")
 #: ``attack.gNNNN`` (a group) and ``attack.sNNNN`` (software): valid ATT&CK tags, never tactics
@@ -90,6 +92,11 @@ class Rule:
     @property
     def det_id(self) -> str:
         return f"det:{self.slug}"
+
+    @property
+    def severity_id(self) -> int:
+        """The OCSF ``severity_id`` of ``level`` (ADR-0006 decision 3)."""
+        return severity.from_sigma_level(self.level)
 
     @property
     def status(self) -> str:
