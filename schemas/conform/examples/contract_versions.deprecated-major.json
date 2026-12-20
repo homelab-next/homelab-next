@@ -1,0 +1,39 @@
+{
+  "capability": "dns",
+  "versions": {
+    "1.0": {
+      "status": "deprecated",
+      "deprecated_in": "0.2.0",
+      "surface": {"checks": [], "members": [], "types": [], "constants": [], "features": [], "schemas": {"platform/zone": 1}},
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "closure": ["example.suite"],
+          "date": "2026-12-20",
+          "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+          "closure": ["example.suite", "example.helper"],
+          "date": "2026-12-21",
+          "retroactive": ["refuses-open-transfer"]
+        }
+      ]
+    },
+    "2.0": {
+      "status": "live",
+      "surface": {"checks": [], "members": [], "types": [], "constants": [], "features": ["wildcards"], "schemas": {"platform/zone": 2}},
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+          "closure": ["example.suite"],
+          "date": "2026-12-22",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

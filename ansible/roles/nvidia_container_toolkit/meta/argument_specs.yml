@@ -10,7 +10,7 @@ argument_specs:
       nvidia_container_toolkit_version: &version
         type: str
         description: Pinned toolkit upstream version (x.y.z) for all four packages, installed and held.
-        default: 1.20.1
+        default: 1.20.2
       nvidia_container_toolkit_package_revision: &revision
         type: str
         description: The packaging revision of that version (digits); the apt version is <version>-<revision>, exact.

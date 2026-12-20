@@ -517,9 +517,19 @@ and a security audit. Overlay and old-repository pull requests are merged by the
    not to `verified`; an `expire` record before its date cannot be `verified`; a `reissue` with
    only the new credential's evidence cannot be `verified`; a refusal log from a non-issuer is
    refused as evidence; a non-empty inventory diff fails the archive gate.
+   *Built (2026-12-19):* `homelabnext/cutover/revocations.py`, the draft schema
+   `cutover_revocation.schema.json`, `hnx cutover revocations check REVOCATIONS_DIR [--ledger]
+   [--old-names FILE]`, and `hnx cutover gate --archive-gate [--revocations DIR] [--old-names FILE]
+   [--rows UID ...]`. Tests are in `tests/cutover/test_cutover_revocations.py`. Not built here: the
+   swap record's `credentials_revoked` move (it needs the decider, step 5) and a refusal-log
+   evidence check beyond the `verified_by.source` field.
 7. **The roster check**: `hnx cutover roster check`. Tests: a name that only one source has fails;
    a `dropped` name with a reason passes; a renamed key is refused when job-row fixtures cite the
    old one; a keyring name the roster of record lacks fails.
+   *Built (2026-12-19):* `homelabnext/cutover/roster.py`, the draft schema `agent_roster.schema.json`
+   and `hnx cutover roster check ROSTER [--charters|--profiles|--deployed|--hub|--keyring|--jobs
+   FILE] [--ledger DIR]`; `--jobs` names the keys that job rows cite, so a renamed key is refused.
+   Tests are in `tests/cutover/test_cutover_roster.py`.
 8. **Render and the status hub mapping**: `hnx cutover render`, schema
    `homelabnext.cutover.report/1`, and the `cutover-ledger` builtin mapping. The views check
    (`hnx status views check`, views schema unchanged) gains the rule that this source sits only on

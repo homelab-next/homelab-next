@@ -10,3 +10,4 @@ capability: cap:object-store
 power: {ups: ups-b}
 tags: [prod, storage]
 owners: {primary: data-team}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}

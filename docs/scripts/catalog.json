@@ -2593,6 +2593,25 @@
     },
     {
       "exit": {
+        "0": "the pull request is documentation only (and no guarded path changed), or all twelve shards ran and passed",
+        "1": "a shard was skipped, cancelled or failed, or the wait ran out",
+        "2": "usage error"
+      },
+      "id": "pr-guard",
+      "inputs": "the git diff between a base and a head commit, the labels on the pull request, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), main's tools/docs_lane.py",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line per reason and a final verdict line on stdout",
+      "owner": "maintainers",
+      "path": "tools/pr_guard.py",
+      "purpose": "Hold a pull request to the full suite unless its whole diff is documentation: wait for the twelve test shards on the head commit and require that they really ran and passed.",
+      "status": "active",
+      "trigger": [
+        "ci:pr-guard/guard"
+      ]
+    },
+    {
+      "exit": {
         "0": "every gate passed",
         "1": "some gate failed (the targets are named)",
         "2": "the base could not be decided in CI"
@@ -2640,13 +2659,13 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
-      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
+      "inputs": "the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
       ],
       "kind": "check",
       "language": "python",
-      "outputs": "one line per violation; --update rewrites the baseline when no product's total rises",
+      "outputs": "one line per violation (with --identifiers, a product in a consumer-facing name or a stale reviewed entry); --update rewrites the baseline when no product's total rises",
       "owner": "maintainers",
       "path": "tools/product_name_lint.py",
       "purpose": "Fail when a product name appears in the core outside its provider module, beyond the shrinking baseline.",

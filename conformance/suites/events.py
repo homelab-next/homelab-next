@@ -26,6 +26,7 @@ SUITE = Suite(
     "events",
     "publish/consume with acknowledgement, bounded redelivery and dead letters",
     "conformance.protocols.events:EventBus",
+    version="1.0.0",
 )
 
 

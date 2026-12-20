@@ -1,6 +1,6 @@
 ---
 summary: Each capability contract and suite carries a semver; providers declare the versions they meet, CI tests each claim, breaking changes get an overlap release.
-summary_of: outline:sha256:cd644884ec416538
+summary_of: outline:sha256:786224f667fe3270
 ---
 # ADR-0041: Version capability contracts and test every version claimed
 
@@ -408,6 +408,36 @@ matrix can exercise the first `1.1` claims in the conformance step, the lab-in-a
    the protocol check at each major; removal before a later release, before the window, or with a
    consumer left is refused, and succeeds when all three hold and deletes the `until`-tagged code;
    a removed version in a `requires` or `prefers` is refused by the loader.
+
+### Status of the build (2026-12-19)
+
+Plan steps against the tree on 2026-12-19. "Built" means present in homelab-next. Nothing of the
+versioning itself is built yet; the status line above is unchanged.
+
+| Step | State |
+|---|---|
+| 1 This ADR and its index row | Built |
+| 2 Versions in the harness | Not built. `Suite` has `name`, `summary`, `protocol` and `tier` only (`homelabnext/conform/core.py`); `hnx conform run` has no `--contract-version` (`homelabnext/conform/cli.py`) |
+| 3 The lock and its gate | Not built. There is no `conformance/versions/` and no `contract_check.py` under `tools/` (`tools/contract_coverage.py` is a different check). `schemas/conform/` holds only `capabilities` and `target` |
+| 3 Digest of the suite and its imports | Half. `suite_digest` hashes the suite file alone and `tree_digest` hashes all of `conformance/` (`homelabnext/conform/runner.py`); each result carries both. Neither is the import closure the decision asks for |
+| 4 Contract pages for the extended suites | Not built. The page generator loops over the eighteen core capabilities only (`homelabnext/sop/capabilities.py`, `collect`); `docs/capabilities/` has 18 pages |
+| 5 Claims, matching and evidence | Not built. `schemas/conform/target.schema.json` has `features` and no `versions`; the module manifest has `contract_version` for `requires` and no `contract_versions` for `provides` (`homelabnext/schemas/module_manifest.py`); `docs/modules/swap-flow.md` still says the provider's version is "not re-checked" |
+| 6 The CI matrix | Not built. `tests/conform/test_conform_suites.py` runs each fake once |
+| 7 Majors, deprecation and removal | Not built. `docs/interfaces.md` still says a check is never removed |
+
+Text that has moved on:
+
+- The ADR says seven extended suites. There are eight: `agent-runner` was added
+  (`homelabnext/capability_names.py`, `EXTENDED`).
+- Claims live in 34 files: 10 in `conformance/targets/`, 8 in `compose/lab-in-a-box/targets/` and
+  16 `modules/*/conformance/target.yml`.
+- `.github/review-tiers.yml` and `tools/ratchets.yml` do not exist. `.github/CODEOWNERS` already
+  puts `/conformance/` and `/tools/` under the operator; the ratchet that exists is
+  `tools/allowlist_ratchet.py` with `tools/allowlist_counts.yml`.
+- The harness has no protocol check of its own; the check that a fake satisfies its protocol is a
+  test (`tests/conform/test_conform_suites.py`).
+- There has been no release since 0.1.0 (`CHANGELOG.md`), so the removal conditions of decision 6
+  cannot be met yet.
 
 ## Alternatives
 

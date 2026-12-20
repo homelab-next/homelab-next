@@ -72,6 +72,7 @@
   "clients": [
     {
       "attributes": {
+        "hnx.module": "hnx:core",
         "pkce.code.challenge.method": "S256"
       },
       "clientAuthenticatorType": "client-secret",
@@ -158,6 +159,7 @@
     },
     {
       "attributes": {
+        "hnx.module": "hnx:site",
         "pkce.code.challenge.method": "S256"
       },
       "clientAuthenticatorType": "client-secret",
@@ -240,6 +242,7 @@
     },
     {
       "attributes": {
+        "hnx.module": "hnx:site",
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "https://status.lab.example/*"
       },

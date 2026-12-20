@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/guest/1.10",
+  "$id": "https://schemas.example.internal/homelabnext/platform/guest/1.11",
   "title": "Guest (compute) descriptor",
   "description": "One VM, container or physical host, described in vendor-neutral values. Zones are referenced by id (a site model owns them); capabilities by cap: id. Generators render Terraform, libvirt, cloud-init, an Ansible inventory, registry hosts and backup jobs from a directory of these files.",
   "type": "object",
@@ -343,6 +343,7 @@
       "required": ["policy"],
       "properties": {
         "policy": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$", "description": "Named policy; 'none' opts out."},
+        "reason": {"type": "string", "minLength": 10, "maxLength": 300, "description": "(1.11) Why the guest opts out of backup (policy none): the sentence a reviewer reads. hnx guests validate refuses a none without one (ADR-0042 decision 1)."},
         "include_memory": {"type": "boolean", "default": false},
         "retain": {
           "type": "object",

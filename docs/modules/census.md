@@ -163,6 +163,22 @@ is one way. Its limits:
   not answering;
 - a row nobody declared is never seen, and the core's own rows are not judged.
 
+**Labelled objects (ADR-0040 decision 3).** A module also creates objects in other systems: SSO
+clients, DNS records, firewall rules and secrets. A provider's read-only adapter lists them by name
+and label (never a value), and a host's answer carries them as `labelled`, per kind a list of
+`{name, label}`, `label` null for an object that carries none. A label is a module id (a firewall
+rule comment's `hnx:<id>` is read as `<id>`), `hnx:core`, `hnx:site` or `builtin`, the provider's
+own defaults (the manifest's `builtin` list and the adapters are a later step; the census reads the
+label the adapter reports). `gather` writes the inventory's `labelled` with every kind some host
+read, checks each name and label again, and fails the census when two hosts label one object
+differently. A kind no host read is named in `not_gathered` (`sso_clients`, `dns_records`,
+`firewall_rules`, `secrets`), and an inventory made before these kinds existed is read the same
+way: never as clean.
+
+`hnx modules check --running` fails on a labelled object whose module the site does not select (a
+leftover), and on one with no label at all; a selected module's, a reserved owner's and a
+`builtin` object do not fail.
+
 **Why the other kinds are not gathered.** The census lists only what a host, or a query the runner
 can make without new credentials, reports truthfully and in full; a kind it cannot measure stays in
 `not_gathered`, so the loader says it was not compared instead of judging the declarations against

@@ -1,6 +1,6 @@
 ---
 summary: "The scoped vault server: line, section and search reads, newest-first listing, verdicts, proposals waiting, a loopback listener and state writes."
-summary_of: outline:sha256:33a99d6d25610ed1
+summary_of: outline:sha256:d33e193f955ff910
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -53,7 +53,7 @@ the next page, `null` when done) and `truncated` (more entries follow). To reach
 page on `next_offset`; the newest are on the first page. Scope is the same as before: a prefix
 outside the caller's readable prefixes is refused, and pending outbox notes are listed.
 
-## Verdicts: `write_verdict(proposal, verdict, body, severity?)`
+## Verdicts: `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?)`
 
 For an adjudicator (a validator that fact-checks the proposals waiting for a person). The readers
 of an adjudication (the approvals console, the validator's own "already judged" test) find it by
@@ -80,6 +80,20 @@ lanes:
   `severity`, `title` and `proposal` (both the proposal's name). `LABEL` is one of `VALIDATED`,
   `VALIDATED-WITH-CAVEATS`, `STALE`, `SCOPE-MISMATCH`, `DUPLICATE`, `SUPERSEDED`, `NOT-URGENT`,
   `CONTRADICTED` (the set the validator uses; any other label is refused).
+* **Stamp (server-side).** The server adds `proposal_sha256` (sha256 of the proposal's bytes in
+  `proposed/` of the snapshot as it read them for this call) and `written_at` (UTC,
+  `YYYY-MM-DDTHH:MM:SSZ`), both double-quoted. A caller cannot set them; an argument of that name
+  is ignored. A reader that wants "this verdict judged this text" compares the sha with its own
+  sha of the proposal: an edit after the verdict shows as a mismatch.
+* **Structured fields (optional).** `duplicate_of`, `superseded_by` and `new_items` are lists of
+  at most 10 one-line strings (200 characters each), written as YAML block lists after the stamp.
+  `duplicate_of` entries are a file name (looked for in `proposed/`, then each folder under
+  `human/`), `proposed/<name>` or `human/<folder>/<name>`; the note keeps the resolved path. A
+  `DUPLICATE` verdict without a non-empty `duplicate_of` is refused, and so is any entry that
+  names no plain file there, or the proposal itself, so the model must name real files.
+  `SUPERSEDED` likewise needs `superseded_by`: files as above, or `event: <text>`. `new_items` is
+  what the proposal adds that the duplicates do not cover. Readers treat all of these fields, and
+  the stamp, as optional: verdicts filed before they existed have none.
 * **Replacing.** A second verdict on the same proposal replaces this lane's own earlier note: a
   hidden temporary file in the same directory, `fsync`, then a `rename`, so a reader sees the old
   note or the new one, never half. This is the only overwrite the server makes. A name that exists

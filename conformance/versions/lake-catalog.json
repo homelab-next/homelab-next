@@ -1,0 +1,685 @@
+{
+  "capability": "lake-catalog",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "bad-row-rejects-whole-batch",
+            "severity": "must",
+            "summary": "one invalid row writes nothing from the batch",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "batch-id-bound-to-its-source",
+            "severity": "must",
+            "summary": "a batch id committed by one source is refused, never replayed, for another",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "content-key-dedups-across-batches",
+            "severity": "must",
+            "summary": "same rows under a new key are skipped",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "describe-reports-key-and-columns",
+            "severity": "must",
+            "summary": "describe gives the content key and typed columns",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "describe-unknown-table-rejected",
+            "severity": "must",
+            "summary": "describe of a missing table is an error",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "duplicates-inside-batch-written-once",
+            "severity": "must",
+            "summary": "a repeated key within one batch counts once",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "lists-pinned-tables",
+            "severity": "must",
+            "summary": "list_tables is sorted and includes the OCSF tables",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "naive-timestamp-refused",
+            "severity": "must",
+            "summary": "a timestamp without a UTC offset is rejected",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "replay-judged-by-expect-source",
+            "severity": "must",
+            "summary": "a batch re-sent without its mark but with expect_source is judged as that source's",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "replay-writes-nothing",
+            "severity": "must",
+            "summary": "a repeated idempotency key commits nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "source-mark-recorded",
+            "severity": "must",
+            "summary": "source and high-water mark are committed with the batch",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-column-refused",
+            "severity": "must",
+            "summary": "a column outside the pinned schema is rejected",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "write-counts-rows",
+            "severity": "must",
+            "summary": "row_count grows by exactly rows_written",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "LakeClient.describe",
+            "kind": "method",
+            "signature": "def describe(table: str) -> TableInfo",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LakeClient.list_tables",
+            "kind": "method",
+            "signature": "def list_tables() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LakeClient.named",
+            "kind": "method",
+            "signature": "def named(name: str, params: Mapping[str, Any] | None = None) -> list[dict[str, Any]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LakeClient.query",
+            "kind": "method",
+            "signature": "def query(sql: str, params: Mapping[str, Any] | None = None) -> list[dict[str, Any]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LakeClient.write",
+            "kind": "method",
+            "signature": "def write(table: str, rows: Sequence[Mapping[str, Any]], *, batch_id: str) -> int",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LakeClient.write_batch",
+            "kind": "method",
+            "signature": "def write_batch(\n    table: str,\n    rows: Sequence[Mapping[str, Any]],\n    *,\n    idempotency_key: str,\n    source: str | None = None,\n    high_water: str | None = None,\n    expect_source: str | None = None,\n) -> WriteResult",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "BatchSourceMismatch",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "CassetteMiss",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "CheckpointError",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "Column",
+            "kind": "dataclass",
+            "module": "homelabnext.lake.tables",
+            "fields": [
+              {
+                "name": "name",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "type",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "required",
+                "type": "bool",
+                "default": "`False`"
+              },
+              {
+                "name": "fields",
+                "type": "tuple[Column, ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "enum",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              }
+            ],
+            "methods": [
+              {
+                "name": "render",
+                "signature": "def render() -> str"
+              }
+            ],
+            "frozen": true
+          },
+          {
+            "name": "EndpointNotConfigured",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "LakeError",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "Exception"
+          },
+          {
+            "name": "Mark",
+            "kind": "dataclass",
+            "module": "homelabnext.lake.protocol",
+            "fields": [
+              {
+                "name": "batch_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "high_water",
+                "type": "str | None",
+                "default": "required"
+              },
+              {
+                "name": "snapshot_id",
+                "type": "str | None",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "MissingExtra",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "RowRejected",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "SchemaMismatch",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "TableInfo",
+            "kind": "dataclass",
+            "module": "homelabnext.lake.protocol",
+            "fields": [
+              {
+                "name": "name",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "schema_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "columns",
+                "type": "tuple[Column, ...]",
+                "default": "required"
+              },
+              {
+                "name": "key",
+                "type": "tuple[str, ...]",
+                "default": "required"
+              },
+              {
+                "name": "row_count",
+                "type": "int | None",
+                "default": "`None`"
+              },
+              {
+                "name": "snapshot_id",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "committed",
+                "type": "Mapping[str, Mark]",
+                "default": "`dict()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "UnknownTable",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "WriteNotSupported",
+            "kind": "exception",
+            "module": "homelabnext.lake.errors",
+            "base": "LakeError"
+          },
+          {
+            "name": "WriteResult",
+            "kind": "dataclass",
+            "module": "homelabnext.lake.protocol",
+            "fields": [
+              {
+                "name": "rows_in",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "rows_written",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "rows_skipped",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "replayed",
+                "type": "bool",
+                "default": "required"
+              },
+              {
+                "name": "snapshot_id",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "counts_exact",
+                "type": "bool",
+                "default": "`True`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          }
+        ],
+        "constants": [],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "4ed4991216a832b369302525bb3234d09f5ad280bdf84518d84dfd0508fa9d01",
+          "closure": [
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.inference",
+            "conformance.suites",
+            "conformance.suites._lake",
+            "conformance.suites._util",
+            "conformance.suites.lake_catalog",
+            "homelabnext",
+            "homelabnext._generated",
+            "homelabnext._http",
+            "homelabnext._schema_text",
+            "homelabnext._sqlite",
+            "homelabnext._tempfile",
+            "homelabnext._version",
+            "homelabnext._yaml",
+            "homelabnext.agent",
+            "homelabnext.agent.access",
+            "homelabnext.agent.compiler",
+            "homelabnext.agent.deny",
+            "homelabnext.agent.digest",
+            "homelabnext.agent.errors",
+            "homelabnext.agent.handoff",
+            "homelabnext.agent.include",
+            "homelabnext.agent.keyring",
+            "homelabnext.agent.memory",
+            "homelabnext.agent.pack",
+            "homelabnext.agent.readers",
+            "homelabnext.agent.report",
+            "homelabnext.agent.resolved",
+            "homelabnext.agent.schemas",
+            "homelabnext.agent.screen",
+            "homelabnext.agent.template",
+            "homelabnext.agent.terms",
+            "homelabnext.allowlist",
+            "homelabnext.broker",
+            "homelabnext.broker.client",
+            "homelabnext.broker.execute",
+            "homelabnext.broker.lanes",
+            "homelabnext.broker.mcp_tools",
+            "homelabnext.broker.risk",
+            "homelabnext.broker.state",
+            "homelabnext.broker.tokens",
+            "homelabnext.broker.validation",
+            "homelabnext.capability_names",
+            "homelabnext.compute",
+            "homelabnext.compute.baselines",
+            "homelabnext.compute.gen",
+            "homelabnext.compute.gen._text",
+            "homelabnext.compute.gen.backup_jobs",
+            "homelabnext.compute.gen.baseline_playbook",
+            "homelabnext.compute.gen.cloudinit",
+            "homelabnext.compute.gen.firewall_rules",
+            "homelabnext.compute.gen.inventory",
+            "homelabnext.compute.gen.libvirt",
+            "homelabnext.compute.gen.node_mirror",
+            "homelabnext.compute.gen.node_notify",
+            "homelabnext.compute.gen.pve_host_firewall",
+            "homelabnext.compute.gen.registry_hosts",
+            "homelabnext.compute.gen.runtime_labels",
+            "homelabnext.compute.gen.tailscale_acl",
+            "homelabnext.compute.gen.terraform_proxmox",
+            "homelabnext.compute.loader",
+            "homelabnext.compute.model",
+            "homelabnext.compute.plan",
+            "homelabnext.compute.render",
+            "homelabnext.compute.validate",
+            "homelabnext.compute.zones",
+            "homelabnext.context",
+            "homelabnext.context.levels",
+            "homelabnext.context.model",
+            "homelabnext.context.repo",
+            "homelabnext.context.store",
+            "homelabnext.customization",
+            "homelabnext.customization.apply",
+            "homelabnext.customization.links",
+            "homelabnext.customization.lint",
+            "homelabnext.customization.loader",
+            "homelabnext.customization.model",
+            "homelabnext.customization.register",
+            "homelabnext.customization.resolve",
+            "homelabnext.customization.universe",
+            "homelabnext.decide",
+            "homelabnext.decide.adapter",
+            "homelabnext.decide.cascade",
+            "homelabnext.decide.faults",
+            "homelabnext.decide.grounded",
+            "homelabnext.decide.impact_scan",
+            "homelabnext.decide.lint",
+            "homelabnext.decide.replay",
+            "homelabnext.decide.spec",
+            "homelabnext.decide.tiers",
+            "homelabnext.detections",
+            "homelabnext.detections.engine",
+            "homelabnext.detections.fixtures",
+            "homelabnext.detections.lint",
+            "homelabnext.detections.native",
+            "homelabnext.detections.severity",
+            "homelabnext.detections.sigma",
+            "homelabnext.edge_identity",
+            "homelabnext.endpoints_scan",
+            "homelabnext.events",
+            "homelabnext.events.consumer",
+            "homelabnext.events.contract",
+            "homelabnext.events.envelope",
+            "homelabnext.events.forwarder",
+            "homelabnext.events.publisher",
+            "homelabnext.generators",
+            "homelabnext.generators.builtin",
+            "homelabnext.generators.core",
+            "homelabnext.generators.fleet_units",
+            "homelabnext.generators.realm_format",
+            "homelabnext.generators.safe",
+            "homelabnext.generators.templates",
+            "homelabnext.grants",
+            "homelabnext.graph",
+            "homelabnext.graph.build",
+            "homelabnext.graph.model",
+            "homelabnext.graph.query",
+            "homelabnext.graph.sources",
+            "homelabnext.graph.views",
+            "homelabnext.graph.vocab",
+            "homelabnext.grounding",
+            "homelabnext.identity",
+            "homelabnext.identity.aliases",
+            "homelabnext.identity.numbers",
+            "homelabnext.identity.types",
+            "homelabnext.identity.uid",
+            "homelabnext.ids",
+            "homelabnext.ids.grammar",
+            "homelabnext.ids.lint",
+            "homelabnext.ids.resolver",
+            "homelabnext.invariants",
+            "homelabnext.invariants.api",
+            "homelabnext.invariants.plugins",
+            "homelabnext.invariants.plugins.pillar_x",
+            "homelabnext.invariants.runner",
+            "homelabnext.lake",
+            "homelabnext.lake.base",
+            "homelabnext.lake.cassette",
+            "homelabnext.lake.checkpoint",
+            "homelabnext.lake.ddl",
+            "homelabnext.lake.duck",
+            "homelabnext.lake.endpoints",
+            "homelabnext.lake.errors",
+            "homelabnext.lake.fake",
+            "homelabnext.lake.iceberg",
+            "homelabnext.lake.protocol",
+            "homelabnext.lake.sqlparams",
+            "homelabnext.lake.tables",
+            "homelabnext.lake.trino",
+            "homelabnext.lake.validate",
+            "homelabnext.logpipeline",
+            "homelabnext.logpipeline.runtime_labels",
+            "homelabnext.logpipeline.tlp_labels",
+            "homelabnext.mcp",
+            "homelabnext.mcp.catalog",
+            "homelabnext.mcp.clients",
+            "homelabnext.mcp.credentials",
+            "homelabnext.mcp.scope",
+            "homelabnext.mcp.server",
+            "homelabnext.mcp.servers",
+            "homelabnext.modules",
+            "homelabnext.modules.apply",
+            "homelabnext.modules.authority",
+            "homelabnext.modules.egress",
+            "homelabnext.modules.lake_access",
+            "homelabnext.modules.limits",
+            "homelabnext.modules.rules",
+            "homelabnext.modules.scope",
+            "homelabnext.modules.supply",
+            "homelabnext.network",
+            "homelabnext.network.adapters",
+            "homelabnext.network.adapters.base",
+            "homelabnext.network.adapters.dnsmasq",
+            "homelabnext.network.adapters.linux",
+            "homelabnext.network.adapters.opnsense",
+            "homelabnext.network.adapters.unifi",
+            "homelabnext.network.adapters.zonefile",
+            "homelabnext.network.ir",
+            "homelabnext.network.loader",
+            "homelabnext.network.validate",
+            "homelabnext.notify",
+            "homelabnext.notify.ceiling",
+            "homelabnext.notify.core",
+            "homelabnext.notify.core_pairs",
+            "homelabnext.notify.senders",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.model",
+            "homelabnext.orchestration.store",
+            "homelabnext.parley",
+            "homelabnext.parley.indicators",
+            "homelabnext.paths",
+            "homelabnext.power",
+            "homelabnext.provenance",
+            "homelabnext.published_media",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.inbox",
+            "homelabnext.records.notes",
+            "homelabnext.registers",
+            "homelabnext.registers.due",
+            "homelabnext.registers.events",
+            "homelabnext.registers.ids",
+            "homelabnext.registers.records",
+            "homelabnext.registers.render",
+            "homelabnext.registers.schema",
+            "homelabnext.registers.transitions",
+            "homelabnext.registers.write",
+            "homelabnext.registry",
+            "homelabnext.registry.dns",
+            "homelabnext.registry.model",
+            "homelabnext.registry.model_tlp",
+            "homelabnext.registry.models",
+            "homelabnext.registry.resolver",
+            "homelabnext.registry.standing",
+            "homelabnext.reviews",
+            "homelabnext.risk",
+            "homelabnext.risk.tactics",
+            "homelabnext.schema_registry",
+            "homelabnext.scripts",
+            "homelabnext.scripts.catalog",
+            "homelabnext.scripts.header",
+            "homelabnext.scripts.reality",
+            "homelabnext.shapes",
+            "homelabnext.sop",
+            "homelabnext.sop.capabilities",
+            "homelabnext.sop.pages",
+            "homelabnext.sops",
+            "homelabnext.state",
+            "homelabnext.state.keyed",
+            "homelabnext.state.store",
+            "homelabnext.status",
+            "homelabnext.status.agents",
+            "homelabnext.status.agents.auth",
+            "homelabnext.status.agents.config",
+            "homelabnext.status.agents.model",
+            "homelabnext.status.agents.sources",
+            "homelabnext.status.agents.store",
+            "homelabnext.status.collectors",
+            "homelabnext.status.hub",
+            "homelabnext.status.mapping",
+            "homelabnext.status.maps",
+            "homelabnext.status.maps.architecture",
+            "homelabnext.status.maps.assets",
+            "homelabnext.status.maps.cadence",
+            "homelabnext.status.maps.dataflow",
+            "homelabnext.status.maps.lab",
+            "homelabnext.status.maps.links",
+            "homelabnext.status.maps.mcp",
+            "homelabnext.status.maps.mdtables",
+            "homelabnext.status.maps.pages",
+            "homelabnext.status.maps.roadmap",
+            "homelabnext.status.maps.roster",
+            "homelabnext.status.maps.schedule",
+            "homelabnext.status.maps.svg",
+            "homelabnext.status.maps.topology",
+            "homelabnext.status.model",
+            "homelabnext.status.nut",
+            "homelabnext.status.power",
+            "homelabnext.status.products",
+            "homelabnext.status.release",
+            "homelabnext.status.render",
+            "homelabnext.status.scheduler",
+            "homelabnext.status.views",
+            "homelabnext.strategy",
+            "homelabnext.strategy.doctrine",
+            "homelabnext.strategy.measure",
+            "homelabnext.strategy.records",
+            "homelabnext.strategy.rfis",
+            "homelabnext.strategy.rules",
+            "homelabnext.tailnet",
+            "homelabnext.tlp",
+            "homelabnext.tlp_egress",
+            "homelabnext.workflows",
+            "homelabnext.workflows.pack",
+            "homelabnext.workflows.runner",
+            "homelabnext.workflows.validate"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

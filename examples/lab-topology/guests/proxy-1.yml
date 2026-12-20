@@ -21,3 +21,4 @@ capability: cap:edge-proxy
 capability_groups: [cap_edge]
 tags: [prod]
 owners: {primary: platform-team}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}

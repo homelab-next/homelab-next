@@ -11,6 +11,8 @@
 ``enrich-coverage``  the share of events in a JSON-lines file carrying asset owner and
                      criticality (T-04); ``--registry``/``--guests`` enrich them first.
                      Exit 0 at or above ``--min``, 1 below, 100 when there is nothing to measure.
+``health``           the bus's dead-letter depth, consumer lag and forwarder liveness as textfile
+                     metrics (ADR-0009 decision 5, :mod:`homelabnext.events.health`).
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -152,6 +156,39 @@ def _add_auth(p: argparse.ArgumentParser) -> None:
     p.add_argument("--secrets-dir", help="files named after secret references (else env)")
 
 
+def _health(a: argparse.Namespace, clock: Callable[[], float] = time.time) -> int:
+    """0 when written; 100 when the bus could not be reached (a file with only the timestamp and
+    the liveness is still written, so the absent series read as fails)."""
+    from . import health, intake
+
+    try:
+        consumers = health.parse_consumers(a.consumer)
+        factory = intake.events_bus(
+            a.events_target, stream=a.stream, subject_prefix=a.subject_prefix
+        )
+    except (OSError, ValueError) as exc:
+        print(f"health: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    probe = (lambda: health.probe_forwarder(a.healthz_url)) if a.healthz_url else None
+    try:
+        bus = factory()
+    except Exception as exc:
+        print(f"health: the bus did not open ({type(exc).__name__})", file=sys.stderr)
+        bus = None
+    result = (
+        health.measure(bus, consumers, forwarder_up=probe)
+        if bus
+        else {
+            "dead": {},
+            "lag": {},
+            "at": clock(),
+            **({"forwarder": int(probe())} if probe else {}),
+        }
+    )
+    health.write_textfile(a.textfile, health.render(result))
+    return 0 if bus else 100
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hnx events")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -192,10 +229,19 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--registry")
     c.add_argument("--guests")
     c.add_argument("--min", type=float, default=DEFAULT_THRESHOLD)
+    h = sub.add_parser("health", help="write the bus's dead-letter, lag and forwarder metrics")
+    h.add_argument("--events-target", required=True, help="the target file binding `events`")
+    h.add_argument("--stream", required=True)
+    h.add_argument("--subject-prefix", required=True)
+    h.add_argument("--consumer", action="append", default=[], metavar="NAME=SUBJECT")
+    h.add_argument("--healthz-url", help="the forwarder's health URL (omitted: no liveness series)")
+    h.add_argument("--textfile", required=True, help="the .prom file to write (by rename)")
     from . import intake
 
     intake.add_parser(sub)
     a = ap.parse_args(argv)
+    if a.cmd == "health":
+        return _health(a)
     if a.cmd == "intake":
         return intake.main(a)
     if a.cmd == "deploy-changed":

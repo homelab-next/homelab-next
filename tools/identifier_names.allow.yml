@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+# Reviewed exemptions from `tools/product_name_lint.py --identifiers` (ADR-0040 decision 4): the
+# names a consumer resolves (registry rows and their aliases and client ids, secret names outside a
+# provider's own namespace, MCP tool names, lake namespaces, declared identifiers) that carry a
+# product name today.  Each entry names the file (a glob), the kind, the exact name and why.  The
+# list is counted by `tools/allowlist_ratchet.py` (list `identifier-names-allow`), so it only
+# shrinks without a reviewed change; an entry that matches nothing fails the lint.  A human-facing
+# public hostname may carry a product name only through an entry here.
+allow:
+  - path: examples/llm-orchestrator-gateway/gateway.yml
+    kind: secret-name
+    name: secret:llm-gateway/key-home-vllm-a
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: examples/llm-orchestrator-gateway/gateway.yml
+    kind: secret-name
+    name: secret:llm-gateway/key-home-vllm-b
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: examples/mcp/ntfy.yml
+    kind: secret-name
+    name: secret:mcp/ntfy-token
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: examples/services.yml
+    kind: secret-name
+    name: secret:agentmetry/api-token
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: examples/services.yml
+    kind: secret-name
+    name: secret:lake/trino-scraper-password
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: examples/services.yml
+    kind: secret-name
+    name: secret:nifi/status-token
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: examples/services.yml
+    kind: secret-name
+    name: secret:stackstorm/status-token
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: examples/services.yml
+    kind: service-row
+    name: agentmetry
+    reason: a row name that existed when the identifier lint was adopted; a rename carries a one-release DNS and client alias (ADR-0040 decision 4)
+  - path: modules/garage/module.yml
+    kind: identifier:bucket
+    name: iceberg-warehouse
+    reason: a name that existed when the identifier lint was adopted (ADR-0040 decision 4); a rename follows the overlap-release rule
+  - path: modules/iceberg-rest/module.yml
+    kind: identifier:lake-namespace
+    name: iceberg
+    reason: a name that existed when the identifier lint was adopted (ADR-0040 decision 4); a rename follows the overlap-release rule
+  - path: modules/media-automation/registry/services.yml
+    kind: public-hostname
+    name: seerr.example.internal
+    reason: a human-facing public hostname that carries a product name on purpose (the name is what people type)
+  - path: modules/openwebui/roles/openwebui/defaults/main.yml
+    kind: secret-name
+    name: secret:context/openwebui-token
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: modules/openwebui/roles/openwebui/defaults/main.yml
+    kind: secret-name
+    name: secret:gateway/key-openwebui
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: modules/openwebui/roles/openwebui/meta/argument_specs.yml
+    kind: secret-name
+    name: secret:context/openwebui-token
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: modules/openwebui/roles/openwebui/meta/argument_specs.yml
+    kind: secret-name
+    name: secret:gateway/key-openwebui
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: schemas/platform/examples/service.valid.yml
+    kind: secret-name
+    name: secret:agentmetry/api-token
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: schemas/platform/examples/service.valid.yml
+    kind: secret-name
+    name: secret:lake/trino-scraper-password
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: schemas/platform/examples/service.valid.yml
+    kind: secret-name
+    name: secret:nifi/status-token
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: schemas/platform/examples/service.valid.yml
+    kind: secret-name
+    name: secret:stackstorm/status-token
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: schemas/platform/examples/service.valid.yml
+    kind: service-row
+    name: agentmetry
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: schemas/workflows/examples/stackstorm.lab.yml
+    kind: secret-name
+    name: secret:stackstorm/webhook-key
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: schemas/workflows/negative/stackstorm.mode-unknown.yml
+    kind: secret-name
+    name: secret:stackstorm/webhook-key
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: schemas/workflows/negative/stackstorm.secret-literal.yml
+    kind: secret-name
+    name: secret:stackstorm/webhook-key
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: tests/generators/golden/prometheus/credentials.json
+    kind: secret-name
+    name: secret:lake/trino-scraper-password
+    reason: a fixture or schema example that carries a secret name as it was when the lint was adopted; it renames with the rows it mirrors (renames ride the overlap-release rule)
+  - path: workflows/stackstorm.yml
+    kind: secret-name
+    name: secret:stackstorm/webhook-key
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed
+  - path: workflows/stackstorm/bridge.json
+    kind: secret-name
+    name: secret:stackstorm/webhook-key
+    reason: a secret name that existed when the identifier lint was adopted (ADR-0040 decision 4); renaming costs a re-seed of the secret, so it stays until the module's secrets are re-keyed

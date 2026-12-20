@@ -1,6 +1,6 @@
 ---
 summary: 'A worked four-machine lab (hypervisor, physical sensor, detonation box, secondary DNS) that validates and renders end to end, and how to make it yours.'
-summary_of: outline:sha256:0727cbe8c10da361
+summary_of: outline:sha256:694199fce9e4d5a1
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # A four-box lab, end to end
@@ -177,3 +177,29 @@ gap.
 - **The secondary DNS** shares the UPS with the switch, so names resolve for as long as the
   network is up. A single-board computer with 512 MB of memory should keep Technitium's cache
   small and its logging low.
+
+## A restore zone for drills
+
+A zone with `purpose: restore` is where a restore drill runs (ADR-0042 decision 3). The lab above
+has none; add one when you want drills:
+
+```yaml
+- id: restore
+  purpose: restore
+  vlan_id: 60
+  subnet: <a free subnet>
+  gateway: <its first address>
+  egress: {internet: deny, inter_zone: {default: deny}}
+```
+
+The zone also needs a registry zone with the same CIDR, a tagged VLAN on the trunk ports, and a
+primary `backup` service on a host outside it. Then:
+
+- The zone has no route to any other zone and no internet. `hnx site validate` refuses
+  `egress.internet` other than `deny`, any `zone_to_zone` allow from or to the zone, an allow to
+  `any`, and any service exception from the zone or into it.
+- Its only flows are two the renderers write. The backup host reaches the zone on SSH (22) to push
+  the restore set and pull the drill record, and the zone reaches the backup service on its own
+  port. Both are IPv4 host rules written first in the policy; nothing else crosses in either
+  direction.
+- The router answers the zone no DNS, as for the one-way zone. A drill brings its own resolver.

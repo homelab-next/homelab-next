@@ -238,7 +238,7 @@ def test_module_census_writes_each_hosts_answer_and_gather_reads_it(first):
         "agents": ["core-staff-scorecard", "external-collector-analyst"],
         "mcp_servers": ["hnx-broker"],
         "tables": ["table:lab_own.x", "table:ocsf.authentication"],
-        "not_gathered": ["rows"],
+        "not_gathered": ["rows", "sso_clients", "dns_records", "firewall_rules", "secrets"],
         "notify_pairs": [PAIR],
         "listening": [{"host": "localhost", "sockets": ["tcp/8443", "tcp/9000", "udp/53"]}],
     }

@@ -142,6 +142,7 @@ CODEMODE_GOLDEN := homelabnext/golden/examples/codemode/report.json
 gates:
 	$(PY) $(ENDPOINT_GATE) .
 	$(PY) tools/product_name_lint.py .
+	$(PY) tools/product_name_lint.py --identifiers .
 	$(PY) tools/yaml_loader_lint.py .
 	$(PY) tools/table_name_lint.py .
 	$(PY) tools/allowlist_ratchet.py .

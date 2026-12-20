@@ -45,6 +45,7 @@ def test_expected_schema_set():
                 "approval",
                 "audit",
                 "risk_policy",
+                "auto_decide",
             )
         ),
     }

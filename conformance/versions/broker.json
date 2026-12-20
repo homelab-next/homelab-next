@@ -1,0 +1,483 @@
+{
+  "capability": "broker",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "allowed-call-returns-result",
+            "severity": "must",
+            "summary": "an allowlisted caller gets the handler's result",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "allowlist-is-per-command",
+            "severity": "must",
+            "summary": "a caller allowed one command is denied another, called or submitted; that handler never runs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "audit-redacts-secret-args",
+            "severity": "must",
+            "summary": "arguments the schema marks secret never appear in the audit trail or an error, any outcome, called or deferred",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "audit-trail-is-append-only",
+            "severity": "should",
+            "summary": "editing the returned audit list does not change the trail",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "caller-outside-allowlist-denied",
+            "severity": "must",
+            "summary": "a registered command is refused to a caller not allowed it, called or submitted",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "cancelled-request-never-runs",
+            "severity": "must",
+            "summary": "the owner's cancel stops a pending request for good",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "every-call-audited",
+            "severity": "must",
+            "summary": "ok, denied, invalid and error calls each leave one record",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "every-submit-audited",
+            "severity": "must",
+            "summary": "ok, denied and invalid submits each leave one submit record, as calls do",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "foreign-request-access-audited",
+            "severity": "must",
+            "summary": "each refused read, run or cancel of another's request leaves one denied record with a reason",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "foreign-request-looks-unknown",
+            "severity": "should",
+            "summary": "refusing another caller's request answers exactly as for an id that does not exist",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "handler-error-contained",
+            "severity": "must",
+            "summary": "a failing handler surfaces as BrokerError carrying none of the handler's internal detail, called or run later",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "invalid-args-never-reach-handler",
+            "severity": "must",
+            "summary": "missing, unexpected and mistyped arguments are rejected first, called or submitted",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "requests-bound-to-caller",
+            "severity": "must",
+            "summary": "another caller - even one allowed the same command - cannot read, run or cancel a request",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "results-are-isolated",
+            "severity": "should",
+            "summary": "mutating a returned result does not change later results",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "run-audited-once",
+            "severity": "must",
+            "summary": "running a request leaves exactly one record of its outcome, operation run, with its id",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "submit-keeps-its-own-copy",
+            "severity": "must",
+            "summary": "changing the mapping given to submit afterwards changes nothing that runs",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "submitted-request-runs-for-its-owner",
+            "severity": "must",
+            "summary": "submit defers; the owner reads it pending, runs it once, and reads it done",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-arguments-redacted",
+            "severity": "must",
+            "summary": "an argument the schema does not name - misspelt, or of an unknown command - shows its value in no audit record and no error, called or submitted, whatever its name looks like",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-command-denied",
+            "severity": "must",
+            "summary": "a command nobody registered is Denied, called or submitted",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "Broker.allow",
+            "kind": "method",
+            "signature": "def allow(caller: str, commands: Sequence[str]) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.audit",
+            "kind": "method",
+            "signature": "def audit() -> Sequence[AuditRecord]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.call",
+            "kind": "method",
+            "signature": "def call(caller: str, command: str, args: Mapping[str, Any]) -> Any",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.cancel",
+            "kind": "method",
+            "signature": "def cancel(caller: str, request_id: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.register",
+            "kind": "method",
+            "signature": "def register(command: str, handler: Callable[..., Any], args: Mapping[str, ArgSpec]) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.run",
+            "kind": "method",
+            "signature": "def run(caller: str, request_id: str) -> Any",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.status",
+            "kind": "method",
+            "signature": "def status(caller: str, request_id: str) -> RequestStatus",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Broker.submit",
+            "kind": "method",
+            "signature": "def submit(caller: str, command: str, args: Mapping[str, Any]) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.issue_token",
+            "kind": "method",
+            "signature": "def issue_token(\n    runner: str,\n    request_id: str,\n    *,\n    sandbox_id: str,\n    actions: Sequence[str],\n    max_calls: int | None = None,\n    ttl_s: int | None = None,\n) -> IssuedToken",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.register_runner",
+            "kind": "method",
+            "signature": "def register_runner(runner: str, handler: Callable[[Mapping[str, Any]], Any]) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.spend_token",
+            "kind": "method",
+            "signature": "def spend_token(runner: str, token_id: str, outcome: str = 'finished') -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.token_call",
+            "kind": "method",
+            "signature": "def token_call(\n    token: str,\n    command: str,\n    args: Mapping[str, Any],\n    *,\n    target: str | None = None,\n    sandbox_id: str | None = None,\n) -> Mapping[str, Any]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.token_run",
+            "kind": "method",
+            "signature": "def token_run(\n    token: str,\n    request_id: str,\n    *,\n    sandbox_id: str | None = None,\n) -> Mapping[str, Any]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.token_status",
+            "kind": "method",
+            "signature": "def token_status(runner: str, token_id: str) -> Mapping[str, Any]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CodemodeTokens.token_submit",
+            "kind": "method",
+            "signature": "def token_submit(\n    token: str,\n    command: str,\n    args: Mapping[str, Any],\n    *,\n    target: str | None = None,\n    sandbox_id: str | None = None,\n) -> Mapping[str, Any]",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "ArgSpec",
+            "kind": "dataclass",
+            "module": "conformance.protocols.broker",
+            "fields": [
+              {
+                "name": "type",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "required",
+                "type": "bool",
+                "default": "`True`"
+              },
+              {
+                "name": "secret",
+                "type": "bool",
+                "default": "`False`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "AuditRecord",
+            "kind": "dataclass",
+            "module": "conformance.protocols.broker",
+            "fields": [
+              {
+                "name": "caller",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "command",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "outcome",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "args",
+                "type": "Mapping[str, Any]",
+                "default": "required"
+              },
+              {
+                "name": "operation",
+                "type": "str",
+                "default": "`'call'`"
+              },
+              {
+                "name": "request_id",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "reason",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "token_id",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "execution_id",
+                "type": "str | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "BrokerError",
+            "kind": "exception",
+            "module": "conformance.protocols.broker",
+            "base": "Exception"
+          },
+          {
+            "name": "Denied",
+            "kind": "exception",
+            "module": "conformance.protocols.broker",
+            "base": "BrokerError"
+          },
+          {
+            "name": "InvalidArguments",
+            "kind": "exception",
+            "module": "conformance.protocols.broker",
+            "base": "BrokerError"
+          },
+          {
+            "name": "IssuedToken",
+            "kind": "dataclass",
+            "module": "conformance.protocols.broker",
+            "fields": [
+              {
+                "name": "secret",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "claims",
+                "type": "Mapping[str, Any]",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "RequestStatus",
+            "kind": "dataclass",
+            "module": "conformance.protocols.broker",
+            "fields": [
+              {
+                "name": "request_id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "caller",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "command",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "state",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          }
+        ],
+        "constants": [
+          {
+            "name": "CODEMODE_EXECUTE",
+            "value": "'codemode.execute'"
+          },
+          {
+            "name": "TOKEN_REFUSALS",
+            "value": "('token-invalid', 'token-sandbox-mismatch', 'token-expired', 'token-spent', 'token-paused', 'token-action-not-allowed', 'call-cap-reached', 'token-request-not-paused', 'request-not-approved')"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "3a898694d12f59c299e59cf6ba51170da7f931a7cf636c988cd88daf971ad483",
+          "closure": [
+            "conformance.fakes.command_broker",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.broker"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

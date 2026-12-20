@@ -13,6 +13,7 @@ SUITE = Suite(
     "lake-catalog",
     "tables, schemas and commit-then-checkpoint idempotent writes",
     "conformance.protocols.lake:LakeClient",
+    version="1.0.0",
 )
 
 
