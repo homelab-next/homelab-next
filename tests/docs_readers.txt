@@ -48,6 +48,7 @@ tests/modules/test_retro_hunt_module.py
 tests/modules/test_review_tier.py
 tests/modules/test_siem_scripts.py
 tests/modules/test_source_census_module.py
+tests/modules/test_staging_proof.py
 tests/novelty/test_engine.py
 tests/overlay/test_private_overlay_example.py
 tests/packaging/test_artifacts.py
@@ -82,6 +83,7 @@ tools/tests/test_go_modules.py
 tools/tests/test_lab_paths.py
 tools/tests/test_licence_policy.py
 tools/tests/test_pin_consistency.py
+tools/tests/test_pr_guard.py
 tools/tests/test_private_leak_check.py
 tools/tests/test_product_name_lint.py
 tools/tests/test_published_media.py
