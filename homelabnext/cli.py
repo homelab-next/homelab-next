@@ -263,7 +263,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.scripts.cli").main(a),
     ),
     "events": (
-        "event seam: deploy-changed (what-changed event, F-15)|flush|requeue|enrich-coverage (T-04)|intake (controller job events to the bus)",
+        "event seam: deploy-changed (what-changed event, F-15)|flush|requeue|enrich-coverage (T-04)|intake (controller job events to the bus)|health (bus health measurements)",
         lambda a: importlib.import_module("homelabnext.events.cli").main(a),
     ),
     "status": (

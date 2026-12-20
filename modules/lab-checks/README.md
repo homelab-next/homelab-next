@@ -89,6 +89,59 @@ timestamp must be fresh (a stopped writer leaves frozen ages in its textfile), a
 
 The level is the webhook's threshold (`wazuh_alert_forward_level`): set it to 12 or lower for the statement to hold.
 
+## The event bus criteria (ADR-0009 decision 5)
+
+A site with an event bus declares these three before any rule goes live (checklist T-03). They read the textfile
+metrics `hnx events health` writes (dead-letter depth and lag per consumer, the forwarder's liveness, and the
+check's own timestamp), which a timer on the bus guest refreshes. **An unmeasured result is a fail**: a stale
+timestamp (a stopped writer) and an absent series (`--empty fail`) are red. The thresholds are settings of the
+runner's environment, with these defaults: `EVENTS_METRICS_MAX_AGE_S` (300), `EVENTS_LAG_MAX` (100 messages).
+
+<!-- criterion: bus-dead-letters -->
+```yaml
+- id: N-46
+  owner: events
+  statement: No consumer of the event bus holds a dead letter (an unmeasured result is a fail).
+  evidence: auto
+  observable: >-
+    hnx-lab-probe prom "$METRICS_URL" 'max(time() - events_health_check_timestamp_seconds)' --max "${EVENTS_METRICS_MAX_AGE_S:-300}" --empty fail &&
+    hnx-lab-probe prom "$METRICS_URL" 'max(events_dead_letter_depth)' --max 0 --empty fail
+  expected: the bus was measured within 5 minutes and every consumer's dead-letter list is empty
+  remediation: >-
+    a dead letter is an event no rule saw. Read it (the consumer's dead letters), fix the cause, then replay or discard it
+    by decision; never let the list grow unreviewed.
+```
+
+<!-- criterion: bus-consumer-lag -->
+```yaml
+- id: N-47
+  owner: events
+  statement: No consumer of the event bus is behind by more than the lag bound (an unmeasured result is a fail).
+  evidence: auto
+  observable: >-
+    hnx-lab-probe prom "$METRICS_URL" 'max(time() - events_health_check_timestamp_seconds)' --max "${EVENTS_METRICS_MAX_AGE_S:-300}" --empty fail &&
+    hnx-lab-probe prom "$METRICS_URL" 'max(events_consumer_lag)' --max "${EVENTS_LAG_MAX:-100}" --empty fail
+  expected: the bus was measured within 5 minutes and no consumer has more unsettled messages than the bound
+  remediation: >-
+    find the consumer whose `events_consumer_lag` is high and check that its process runs and settles its deliveries;
+    a stuck handler holds messages in flight until the lease lapses.
+```
+
+<!-- criterion: bus-forwarder-liveness -->
+```yaml
+- id: N-48
+  owner: events
+  statement: The event forwarder answers and its bus is up (an unmeasured result is a fail).
+  evidence: auto
+  observable: >-
+    hnx-lab-probe prom "$METRICS_URL" 'max(time() - events_health_check_timestamp_seconds)' --max "${EVENTS_METRICS_MAX_AGE_S:-300}" --empty fail &&
+    hnx-lab-probe prom "$METRICS_URL" 'min(events_forwarder_up)' --min 1 --empty fail
+  expected: the forwarder's health answer was read within 5 minutes and reported its bus as not down
+  remediation: >-
+    on the bus guest check the forwarder's unit and its health URL; a producer's publisher keeps its events in its state
+    file and resends them, so nothing is lost while it is down, but no rule sees them.
+```
+
 ## Proving it pages
 
 Add a criterion whose observable fails (for example `exit 1`), run `systemctl start hnx-<id>.service`: one page
