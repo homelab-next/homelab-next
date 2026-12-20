@@ -426,6 +426,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "the attack-the-lab loop: check-targets (who would pass the target guard)",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
     ),
+    "governance": (
+        "GitHub's settings against git (read-only): check --rulesets (live rulesets against "
+        ".github/rulesets/; exit 1 on a difference or a bypass actor, 2 if unmeasurable)",
+        lambda a: importlib.import_module("homelabnext.governance.cli").main(a),
+    ),
 }
 
 
