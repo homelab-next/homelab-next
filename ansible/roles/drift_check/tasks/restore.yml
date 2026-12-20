@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Fail unless the source is a drift results document
+      ansible.builtin.assert:
+        that: "(lookup('ansible.builtin.file', drift_check_restore_source) | from_json).roles is mapping"
+        fail_msg: "drift_check: {{ drift_check_restore_source }} holds no drift results"
+    - name: Ensure the results directory exists
+      ansible.builtin.file:
+        path: "{{ drift_check_results_file | dirname }}"
+        state: directory
+        mode: "0750"
+    - name: Put the results back
+      ansible.builtin.copy:
+        src: "{{ drift_check_restore_source }}"
+        dest: "{{ drift_check_results_file }}"
+        mode: "0640"
+  tags: [restore]
