@@ -144,9 +144,15 @@ def _num(value: Any) -> float:
 
 
 def check(
-    fetch: Fetch, org: str, *, included: float, warn_at: float, month: str | None = None
+    fetch: Fetch,
+    org: str,
+    *,
+    included: float,
+    warn_at: float,
+    month: str | None = None,
+    now: datetime | None = None,
 ) -> Report:
-    now = datetime.now(UTC)
+    now = now or datetime.now(UTC)
     month = month or f"{now.year:04d}-{now.month:02d}"
     year, mon = month.split("-")
     report = Report(org=org, month=month, included=included)
