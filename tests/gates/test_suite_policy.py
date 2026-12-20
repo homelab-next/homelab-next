@@ -909,7 +909,9 @@ def test_a_suite_can_have_its_own_shared_setup_budget(tmp_path):
 
 
 @pytest.mark.static
-def test_this_repos_shared_setup_budgets_are_per_suite():
+def test_this_repos_shared_setup_budgets_are_per_suite(monkeypatch):
+    # the configured limits, as written: ci.yml sets HNX_SHARDS_ON_POOL for the whole run, precheck included
+    monkeypatch.delenv("HNX_SHARDS_ON_POOL", raising=False)
     default, per = shard_report.load_shared_limits(Path(ROOT) / "pyproject.toml")
     assert (
         default == 15.0 and per["tests/roles"] == 60.0
