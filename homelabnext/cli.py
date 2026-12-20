@@ -434,6 +434,12 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "exit 0 clean or warning, 1 high finding, 2 could not measure)",
         lambda a: importlib.import_module("homelabnext.github_usage").main(a),
     ),
+    "drift": (
+        "role drift (ADR-0004 decision 5): check (run service playbooks in check mode, write per-role "
+        "unchanged/changed/failed; exit 0, 1 changed, 100 not checked)|verdict (the same exits over the "
+        "last results, for a lab criterion)",
+        lambda a: importlib.import_module("homelabnext.drift.cli").main(a),
+    ),
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard)",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),

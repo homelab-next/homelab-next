@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: A daily check-mode run of the service playbooks on the controller, one results document, and a last-run record (ADR-0004 decision 5).
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

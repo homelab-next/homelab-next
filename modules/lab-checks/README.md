@@ -148,6 +148,27 @@ runner's environment, with these defaults: `EVENTS_METRICS_MAX_AGE_S` (300), `EV
     file and resends them, so nothing is lost while it is down, but no rule sees them.
 ```
 
+## The role drift criterion (ADR-0004 decision 5)
+
+A site that runs role `drift_check` on its controller (a daily `hnx drift check` of the service playbooks in
+`--check --diff` mode) declares this one. It is red when any role's playbook would change something, and **an
+unmeasured result is not a pass**: a missing or stale results document, or a playbook that could not be checked,
+exits 100.
+
+<!-- criterion: role-drift -->
+```yaml
+- id: N-45
+  owner: platform
+  statement: No service role's check-mode run would change anything (an unchecked role is a fail).
+  evidence: auto
+  observable: hnx drift verdict /var/lib/homelabnext/drift-check/results.json --max-age-s 129600
+  expected: every service playbook ran in check mode within 36 hours and reported no change
+  remediation: >-
+    read the roles named in the output and the tasks the document lists under changed_tasks
+    (`hnx drift verdict` on the controller; the diff itself is not stored: rerun that playbook with
+    `--check --diff`). Either the host drifted (apply the playbook) or the role is not idempotent (fix the role).
+```
+
 ## Proving it pages
 
 Add a criterion whose observable fails (for example `exit 1`), run `systemctl start hnx-<id>.service`: one page

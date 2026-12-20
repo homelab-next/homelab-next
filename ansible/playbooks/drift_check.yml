@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Role drift (ADR-0004 decision 5) on the controller: a daily check-mode run of the service
+# playbooks. The overlay's inventory sets drift_check_playbooks and drift_check_inventory.
+- name: The role drift check
+  hosts: cap_orchestration
+  become: true
+  roles:
+    - role: drift_check

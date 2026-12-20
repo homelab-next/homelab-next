@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Role drift (ADR-0004 decision 5), on the controller host: a daily `hnx drift check` that runs the
+# listed service playbooks in --check --diff mode against the inventory and writes one results
+# document (per playbook: unchanged, changed or failed). The lab's criterion reads it with
+# `hnx drift verdict`. Nothing is installed on the hosts the playbooks target.
+# The service playbooks to check (absolute paths on the controller) and the inventory to check them against.
+drift_check_playbooks: []
+drift_check_inventory: ""
+drift_check_limit: ""
+drift_check_ansible_cli: ansible-playbook
+drift_check_hnx_cli: /opt/hnx/bin/hnx
+drift_check_results_file: /var/lib/homelabnext/drift-check/results.json
+drift_check_max_age_h: 36
+drift_check_timer_calendar: "*-*-* 04:30:00 UTC"
+drift_check_max_runtime_s: 7200
+drift_check_playbook_timeout_s: 3600
+drift_check_run_user: root
+drift_check_unit_dir: /etc/systemd/system
+drift_check_systemctl_cli: systemctl
+drift_check_last_run_dir: /var/lib/homelabnext/last-run
+drift_check_last_run_group: root
+drift_check_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
