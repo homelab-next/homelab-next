@@ -2640,13 +2640,13 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
-      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
+      "inputs": "the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
       ],
       "kind": "check",
       "language": "python",
-      "outputs": "one line per violation; --update rewrites the baseline when no product's total rises",
+      "outputs": "one line per violation (with --identifiers, a product in a consumer-facing name or a stale reviewed entry); --update rewrites the baseline when no product's total rises",
       "owner": "maintainers",
       "path": "tools/product_name_lint.py",
       "purpose": "Fail when a product name appears in the core outside its provider module, beyond the shrinking baseline.",

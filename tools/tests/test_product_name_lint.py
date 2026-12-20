@@ -659,3 +659,135 @@ def test_an_unknown_name_is_an_error_even_in_a_grandfathered_entry(tmp_path):
         tmp_path, ["zorbix"], {}, ["zorbix"], {}, ["zorbix", "ghost"], then_allow=["zorbix"]
     )
     assert run(root, "--base", "HEAD") == 1
+
+
+# ----------------------------------------------------------------------------- identifiers
+
+
+def ident_tree(tmp_path: Path, files: dict[str, str], allow: list[dict] | None = None) -> Path:
+    root = tree(tmp_path, files)
+    (root / pl.IDENTIFIER_ALLOW).write_text(yaml.safe_dump({"allow": allow or []}))
+    return root
+
+
+def ident_run(root: Path, *args: str) -> int:
+    return pl.main([str(root), "--identifiers", *args])
+
+
+ROW = {"services": {"zorbix": {"capability": "edge", "public_hostname": "zorbix.example.com"}}}
+
+
+def test_a_product_named_row_secret_and_alias_are_refused(tmp_path, capsys):
+    root = ident_tree(
+        tmp_path,
+        {
+            "site/services.yml": yaml.safe_dump(ROW),
+            "site/other.yml": yaml.safe_dump({"token": "secret:zorbix/api-token"}),
+        },
+    )
+    assert ident_run(root) == 1
+    out = capsys.readouterr().out
+    assert "service-row 'zorbix'" in out  # the row name, so its DNS alias and client id
+    assert "public-hostname 'zorbix.example.com'" in out
+    assert "secret-name 'secret:zorbix/api-token'" in out
+
+
+def test_a_product_named_mcp_tool_and_lake_namespace_are_refused(tmp_path, capsys):
+    root = ident_tree(
+        tmp_path,
+        {
+            "examples/mcp/probe.yml": yaml.safe_dump({"tools": [{"name": "zorbix_query"}]}),
+            "feature/lake/t.table.yml": yaml.safe_dump({"id": "table:zorbix.events"}),
+        },
+    )
+    assert ident_run(root) == 1
+    out = capsys.readouterr().out
+    assert "mcp-tool 'zorbix_query'" in out
+    assert "lake-namespace 'zorbix'" in out
+
+
+def test_a_slot_named_identifier_is_clean(tmp_path):
+    root = ident_tree(
+        tmp_path,
+        {
+            "site/services.yml": yaml.safe_dump(
+                {"services": {"edge": {"capability": "edge", "public_hostname": "www.example.com"}}}
+            ),
+            "site/other.yml": yaml.safe_dump({"token": "secret:edge/api-token"}),
+        },
+    )
+    assert ident_run(root) == 0
+
+
+def test_a_provider_modules_own_namespace_is_not_read(tmp_path):
+    own = {"id": "zorbix", "kind": "provider", "product": {"name": "zorbix"}}
+    own["identifiers"] = [{"kind": "secret-name", "name": "zorbix", "on_remove": "keep"}]
+    own["data"] = [{"id": "d", "kind": "lake-table", "table": "table:zorbix.events"}]
+    root = ident_tree(
+        tmp_path,
+        {
+            "modules/zorbix/module.yml": yaml.safe_dump(own),
+            "modules/zorbix/roles/r/defaults.yml": yaml.safe_dump({"t": "secret:zorbix/api-token"}),
+            "modules/zorbix/roles/r/other.yml": yaml.safe_dump({"t": "secret:feature/zorbix-key"}),
+        },
+    )
+    # the provider's own secret:<id>/ path, identifier and table are exempt; another namespace's name is not
+    assert ident_run(root) == 1
+    assert pl.identifier_problems(root, pl.vocabulary(root, None, None), [])[0] == [
+        "modules/zorbix/roles/r/other.yml: secret-name 'secret:feature/zorbix-key' names zorbix: "
+        "name the slot, not the product, or add a reviewed entry with a reason"
+    ]
+
+
+def test_another_modules_use_of_a_providers_namespace_is_refused(tmp_path):
+    root = ident_tree(
+        tmp_path,
+        {
+            "modules/feat/module.yml": yaml.safe_dump(
+                {"id": "feat", "kind": "feature", "token": "secret:zorbix/api-token"}
+            )
+        },
+    )
+    assert ident_run(root) == 1
+
+
+def test_a_reviewed_entry_allows_one_name_and_a_stale_entry_fails(tmp_path, capsys):
+    entry = {
+        "path": "site/services.yml",
+        "kind": "service-row",
+        "name": "zorbix",
+        "reason": "adopted debt",
+    }
+    host = {**entry, "kind": "public-hostname", "name": "zorbix.example.com"}
+    root = ident_tree(tmp_path, {"site/services.yml": yaml.safe_dump(ROW)}, [entry, host])
+    assert ident_run(root) == 0
+    gone = {**entry, "name": "gone"}
+    (root / pl.IDENTIFIER_ALLOW).write_text(yaml.safe_dump({"allow": [entry, host, gone]}))
+    assert ident_run(root) == 1
+    assert "matches no identifier" in capsys.readouterr().out
+
+
+def test_an_entry_without_a_reason_or_a_name_is_a_bad_allowlist(tmp_path):
+    bad = {"path": "x.yml", "kind": "service-row", "name": "zorbix"}
+    root = ident_tree(tmp_path, {}, [bad])
+    assert ident_run(root) == 2
+    (root / pl.IDENTIFIER_ALLOW).write_text(
+        yaml.safe_dump({"allow": [{"path": "x.yml", "kind": "service-row", "reason": "r"}]})
+    )
+    assert ident_run(root) == 2
+
+
+def test_identifiers_take_no_baseline_mode(tmp_path):
+    assert ident_run(ident_tree(tmp_path, {}), "--update") == 2
+
+
+def test_the_tree_has_no_product_named_identifier_beyond_its_reviewed_list():
+    import allowlist_ratchet as ar
+
+    assert pl.main([str(ROOT), "--identifiers"]) == 0
+    reviewed = len(pl.identifier_allow(ROOT / pl.IDENTIFIER_ALLOW))
+    counts, _ = ar.load_counts(ROOT / "tools/allowlist_counts.yml")
+    # the list is counted: growing it changes the counts file (and so its code owner's review)
+    assert (
+        counts["identifier-names-allow"] == reviewed == ar.measure(ROOT)["identifier-names-allow"]
+    )
