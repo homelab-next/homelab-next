@@ -282,6 +282,7 @@ def test_an_ipv4_mapped_zone_or_host_address_is_refused():
 
 def _row(base, **over):
     row = copy.deepcopy(base)
+    row.pop("start_without", None)  # a second row does not inherit the first one's declared edges
     row.update(over)
     return row
 

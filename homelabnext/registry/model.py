@@ -24,6 +24,7 @@ from homelabnext import paths, sops, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import ExpansionRefused, UniqueKeyLoader
 from homelabnext.capability_names import platform_capabilities as _platform_capabilities
+from homelabnext.recovery.drills import parse_duration
 
 
 class RegistryError(Exception):
@@ -112,6 +113,10 @@ class Service:
     #: with the upstream gap that makes it necessary (``oidc.why``)
     oidc_pkce: bool = True
     oidc_why: str = ""
+    #: 2.17: the datastores' recovery entries (ADR-0042 decision 2), name -> entry, or None
+    recovery: dict | None = None
+    #: 2.17: the edges the row declares it can start without (ADR-0042 decision 7)
+    start_without: tuple[dict, ...] = ()
 
     @property
     def is_primary(self) -> bool:
@@ -399,6 +404,7 @@ def semantic_problems(doc: dict) -> list[str]:
             )
         problems += edge_tls_problems(sname, s)
         problems += oidc_problems(sname, s, doc["lab"])
+        problems += recovery_problems(sname, s)
     problems += upstream_problems(services)
     problems += edge_tls_key_reuse(services)
     # a primary answers by its capability, an eval or retiring row by its row name (ADR-0039
@@ -433,6 +439,53 @@ def semantic_problems(doc: dict) -> list[str]:
     problems += secret_ref_problems(service_secret_refs(services))
     problems += listener_clashes(doc)
     return problems
+
+
+#: the edges every row has without declaring them (ADR-0042 decision 7): a start_without may name
+#: one of these as well as one of the row's own upstreams
+IMPLICIT_EDGES = frozenset({"secrets", "idp", "auth-proxy", "dns"})
+
+
+def recovery_problems(sname: str, s: Mapping[str, Any]) -> list[str]:
+    """A row's ``recovery`` block and ``start_without`` (2.17, ADR-0042 decisions 2 and 7) against
+    the row itself: a dump schedule longer than its ``rpo`` loses more than the row allows; an edge
+    named in ``start_without`` must be one the row has; and a row that gates a sign-in (``auth:
+    idp``, the auth proxy) or reads the secret store may only refuse until the edge is ready, bar a
+    resolver (a ``dns`` row) serving its zone from what it holds."""
+    out: list[str] = []
+    for name, entry in sorted((s.get("recovery") or {}).items()):
+        try:
+            interval, rpo = parse_duration(entry["schedule"]), parse_duration(entry["rpo"])
+            parse_duration(entry["rto"])
+        except ValueError as exc:
+            out.append(f"service {sname}: recovery {name}: {exc}")
+            continue
+        if interval > rpo:
+            out.append(
+                f"service {sname}: recovery {name}: schedule {entry['schedule']} is longer than "
+                f"rpo {entry['rpo']} (a dump every {entry['schedule']} can lose more than that)"
+            )
+    own = set(s.get("upstreams", ())) | IMPLICIT_EDGES
+    seen: set[str] = set()
+    for edge in s.get("start_without") or ():
+        cap, how = edge["capability"], edge["degraded"]
+        if cap in seen:
+            out.append(f"service {sname}: start_without names {cap!r} twice")
+        seen.add(cap)
+        if cap not in own:
+            out.append(
+                f"service {sname}: start_without {cap!r} is not an edge of the row "
+                f"(its upstreams or {', '.join(sorted(IMPLICIT_EDGES))})"
+            )
+        gated = s.get("auth") == "idp" or s["capability"] == "auth-proxy"
+        secrets_edge = cap == "secrets" and s["capability"] != "dns"
+        if how != "refuses-until-ready" and (gated or secrets_edge):
+            why = "a row with auth: idp or the auth proxy" if gated else "an edge to secrets"
+            out.append(
+                f"service {sname}: start_without {cap!r}: {why} may declare only "
+                f"refuses-until-ready, not {how}"
+            )
+    return out
 
 
 def edge_tls_problems(sname: str, s: Mapping[str, Any]) -> list[str]:
@@ -908,8 +961,10 @@ def _strings(value: Any) -> list[str]:
 
 
 #: per-service keys the digest leaves out: read only by the status hub (ADR-0013), never by a
-#: generator, so registering a status source changes no generated file and no golden
-_UNDIGESTED_SERVICE_KEYS = ("status_sources",)
+#: generator, so registering a status source changes no generated file and no golden. The same for
+#: the 2.17 recovery block and start_without: no generator reads them yet (the boot-order generator
+#: of ADR-0042 decision 7 will, and takes start_without off this list when it does)
+_UNDIGESTED_SERVICE_KEYS = ("status_sources", "recovery", "start_without")
 
 
 def canonical_digest(doc: dict) -> str:
@@ -982,6 +1037,8 @@ def build_registry(doc: dict) -> Registry:
             oidc_redirect_uris=tuple((s.get("oidc") or {}).get("redirect_uris", ())),
             oidc_pkce=(s.get("oidc") or {}).get("pkce", True) is not False,
             oidc_why=(s.get("oidc") or {}).get("why", ""),
+            recovery=s.get("recovery"),
+            start_without=tuple(s.get("start_without", ())),
         )
     return Registry(
         lab_name=lab["name"],

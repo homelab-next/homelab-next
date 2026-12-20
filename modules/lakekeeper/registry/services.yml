@@ -20,5 +20,7 @@ services:
     owner: operator
     tls: none
     auth: none
+    recovery:
+      catalog-db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}
     tags: [data, catalog]
     description: The Iceberg REST catalog on Lakekeeper over PostgreSQL; clients use /catalog and the warehouse name. No sign-in, no public route.

@@ -51,3 +51,6 @@ keycloak_validate_with_docker: true
 keycloak_health_timeout: 15
 # seconds main waits for the IdP to answer after a start (it builds itself on the first one)
 keycloak_ready_timeout: 300
+# how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
+keycloak_recovery:
+  db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}
