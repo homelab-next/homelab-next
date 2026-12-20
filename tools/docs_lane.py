@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # hnx-script:
 #   id: docs-lane
-#   kind: check
+#   kind: tool
 #   purpose: "Decide whether a pull request's diff is documentation only (the docs fast lane): print docs_only=true or docs_only=false."
 #   owner: maintainers
 #   trigger: [ci:ci/precheck, ci:codeql/lane]

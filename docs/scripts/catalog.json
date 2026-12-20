@@ -980,7 +980,7 @@
       },
       "id": "docs-lane",
       "inputs": "the git diff between a base commit and HEAD (--base, --head); the event name; the labels on the pull request",
-      "kind": "check",
+      "kind": "tool",
       "language": "python",
       "outputs": "one line, docs_only=true or docs_only=false",
       "owner": "maintainers",
