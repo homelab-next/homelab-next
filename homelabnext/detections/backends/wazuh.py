@@ -17,6 +17,11 @@ value the decoder keeps only in a static field the engine will not match by patt
 logsource no binding names is not expressible for that target. This is what the deploy compiles
 and loads; the engine's own rule tester proves it (``run --engine``).
 
+The engine's Windows decoder stores ``win.eventdata.*`` escaped (every backslash doubled, a double
+quote as backslash-quote), so on those fields a literal backslash compiles to ``\\\\{1,2}`` (a run
+of n > 1, as in a UNC path, to ``\\\\{2n}``) and a quote to ``\\\\?"``, in every modifier and in
+exclusions. Other fields compile as written.
+
 Case-insensitivity is a scoped group, ``(?i:...)``, never a bare ``(?i)``: an alternation of
 bare-flag patterns is refused by Python's ``re`` and only works in PCRE2 by its looser rule.
 :meth:`WazuhStubBackend.evaluate` runs a compiled rule against an event, as the engine reads
@@ -45,18 +50,112 @@ from ..sigma import Matcher, Rule, _lookup
 
 _LEVEL = {"informational": 3, "low": 5, "medium": 8, "high": 12, "critical": 15}
 
+#: the engine's Windows event decoder keeps these fields escaped: a backslash of the source value
+#: is stored as two, a double quote as backslash-quote
+STORED_PREFIX = "win.eventdata."
+_QUOTE = r'\\?"'
 
-def _rx(m: Matcher, value) -> str:
-    v = re.escape(str(value))
+
+def _backslashes(n: int, exact: bool) -> str:
+    """``n`` literal backslashes in a row on a stored field. One also takes the written form. A
+    longer run (a UNC path) on a field known to be stored takes the stored form only: one source
+    backslash is stored as two, so ``{n,2n}`` would match a local path. ``exact`` is False where
+    the engine's name for the field is not known, and both forms are taken."""
+    if n == 1:
+        return r"\\{1,2}"
+    return rf"\\{{{2 * n}}}" if exact else rf"\\{{{n},{2 * n}}}"
+
+
+def _class_end(pattern: str, start: int) -> int:
+    """The index after the character class that opens at ``start``."""
+    i = start + 1
+    if pattern[i : i + 1] == "^":
+        i += 1
+    if pattern[i : i + 1] == "]":
+        i += 1
+    while i < len(pattern) and pattern[i] != "]":
+        i += 2 if pattern[i] == "\\" else 1
+    return i + 1
+
+
+def _stored_re(pattern: str, exact: bool) -> str:
+    """A rule's own ``|re`` value rewritten for a stored field: each literal backslash or double
+    quote, alone or in a character class, also matches its stored form. The groups are atomic, so
+    a quantified one cannot split a run of backslashes in exponentially many ways. Other
+    spellings of a backslash (``\\x5c``, ``.``) are not rewritten: the stored-form fixture run
+    catches them."""
+    out: list[str] = []
+    i = 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\":
+            nxt = pattern[i + 1 : i + 2]
+            if nxt == "\\":
+                n = 1
+                while pattern[i + 2 * n : i + 2 * n + 2] == r"\\":
+                    n += 1
+                # a quantifier belongs to the last one of the run
+                if n > 1 and pattern[i + 2 * n : i + 2 * n + 1] in ("*", "+", "?", "{"):
+                    n -= 1
+                out.append(f"(?>{_backslashes(n, exact)})")
+                i += 2 * n
+                continue
+            out.append(f"(?>{_QUOTE})" if nxt == '"' else c + nxt)
+            i += 2
+        elif c == '"':
+            out.append(f"(?>{_QUOTE})")
+            i += 1
+        elif c == "[":
+            end = _class_end(pattern, i)
+            body = pattern[i:end]
+            # the class's own escapes, so ``\\s`` is not read as a backslash
+            tokens = re.findall(r"\\.|.", body[1:-1], re.DOTALL)
+            pairs = []
+            if not body.startswith("[^"):
+                if r"\\" in tokens:
+                    pairs.append(r"\\{2}")
+                if '"' in tokens or r"\"" in tokens:
+                    pairs.append(r'\\"')
+            out.append(f"(?>{'|'.join([*pairs, body])})" if pairs else body)
+            i = end
+        else:
+            out.append(c)
+            i += 1
+    rewritten = "".join(out)
+    try:
+        re.compile(rewritten)
+    except re.error as exc:
+        raise UnsupportedConstruct(
+            f"'re' value {pattern!r} cannot be rewritten for a stored Windows field: {exc}"
+        ) from exc
+    return rewritten
+
+
+def _literal(text: str, stored: str | None, wild: dict[str, str]) -> str:
+    """A plain value as a pattern; ``stored`` is None, ``exact`` or ``lenient``."""
+    out = []
+    for run in re.findall(r"\\+|.", text, re.DOTALL):
+        if stored and run[0] == "\\":
+            out.append(_backslashes(len(run), stored == "exact"))
+        elif stored and run == '"':
+            out.append(_QUOTE)
+        else:
+            out.append("".join(wild.get(c) or re.escape(c) for c in run))
+    return "".join(out)
+
+
+def _rx(m: Matcher, value, stored: str | None = None) -> str:
+    text = str(value)
+    if m.op == "re":
+        return _stored_re(text, stored == "exact") if stored else text
+    v = _literal(text, stored, {"*": ".*", "?": "."} if m.op == "equals" else {})
     if m.op == "equals":
-        return f"(?i:^{v.replace(chr(92) + '*', '.*').replace(chr(92) + '?', '.')}$)"
+        return f"(?i:^{v}$)"
     if m.op == "contains":
         return f"(?i:{v})"
     if m.op == "startswith":
         return f"(?i:^{v})"
-    if m.op == "endswith":
-        return f"(?i:{v}$)"
-    return str(value)  # re
+    return f"(?i:{v}$)"  # endswith
 
 
 _PARENTS = {
@@ -107,7 +206,7 @@ def _raw_elem(m: Matcher, template: str, negate: bool) -> str:
 
 
 def _field_elems(
-    m: Matcher, tgt: Target, negate: bool, binding: Binding | None = None
+    m: Matcher, tgt: Target, negate: bool, binding: Binding | None = None, windows: bool = False
 ) -> list[str]:
     if m.field is None or m.op == "null":
         raise UnsupportedConstruct("keyword / null matchers need a native rule")
@@ -122,7 +221,11 @@ def _field_elems(
     else:
         name = tgt.field_mapping.get(m.field, m.field)
     neg = ' negate="yes"' if negate else ""
-    pats = [_rx(m, v) for v in m.values]
+    # without a binding the engine's name is not known: a Windows rule takes both forms
+    stored = "lenient" if binding is None and windows else None
+    if name.startswith(STORED_PREFIX):
+        stored = "exact"
+    pats = [_rx(m, v, stored) for v in m.values]
     if m.match_all and len(pats) > 1:
         if negate:
             raise UnsupportedConstruct("negated 'all' needs a native rule")
@@ -195,6 +298,7 @@ class WazuhStubBackend:
                 raise UnsupportedConstruct(
                     f"no engine binding for logsource {dict(sorted(rule.logsource.items()))}"
                 )
+        windows = str(rule.logsource.get("product", "")).lower() == "windows"
         fields: list[str] = []
         for sel, neg in _terms(rule.condition):
             alts = rule.selections[sel]
@@ -203,7 +307,7 @@ class WazuhStubBackend:
             if neg and len(alts[0]) != 1:
                 raise UnsupportedConstruct(f"negated selection {sel!r} has several fields")
             for m in alts[0]:
-                fields += _field_elems(m, target, neg, binding)
+                fields += _field_elems(m, target, neg, binding, windows)
         if sum(f.startswith("<regex") for f in fields) > 1:
             # the engine keeps one <regex> per rule: a second would silently replace the first
             raise UnsupportedConstruct("more than one raw-line condition in one rule")

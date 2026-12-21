@@ -6,6 +6,10 @@ evaluate its own artefact (an ``evaluate(artifact, event)`` method, as the Wazuh
 also driven through what it compiled, by :func:`run_compiled`: a must_fire or must_not_fire
 fixture whose compiled result differs from the reference one is a failure, since a rule that
 fires in the evaluator and not in the engine's form is coverage on paper only (ADR-0006).
+
+A Windows rule's fixtures also go through it in the form the engine stores (see
+:func:`stored_form`), compiled with the engine's own bindings where the tree has them: a rule that
+matches only the text as written fails.
 """
 
 from __future__ import annotations
@@ -14,9 +18,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from .adapters import Artifact, Target, UnsupportedConstruct, get_backend, registered
+from homelabnext._yaml import safe_load as _yaml_safe_load
+
+from .adapters import (
+    Artifact,
+    Binding,
+    Target,
+    UnsupportedConstruct,
+    get_backend,
+    load_bindings,
+    registered,
+    select_binding,
+)
 from .fixtures import Fixture, load_fixtures
-from .sigma import Rule, load_mapping, load_rules, rule_matches
+from .sigma import Rule, _lookup, load_mapping, load_rules, rule_matches
 
 
 class Engine(Protocol):
@@ -125,14 +140,27 @@ def run_all(
     return RunReport([run_rule(r, root, engine) for r in load_rules(root)])
 
 
+def stored_form(value):
+    """``value`` as the engine's Windows event decoder stores it: every backslash doubled and
+    every double quote escaped, in each string."""
+    if isinstance(value, str):
+        return value.replace("\\", "\\\\").replace('"', '\\"')
+    if isinstance(value, dict):
+        return {k: stored_form(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [stored_form(v) for v in value]
+    return value
+
+
 class CompiledEngine:
     """A backend's compiled artefact as the engine: each rule is compiled once, with the
     fixtures' field map (so the artefact names the fields the fixture events carry) and a
     placeholder engine number (the artefact is evaluated here, never shipped)."""
 
-    def __init__(self, backend, mapping: dict[str, str]):
+    def __init__(self, backend, mapping: dict[str, str], bindings: tuple[Binding, ...] = ()):
         self.backend = backend
         self.mapping = mapping
+        self.bindings = bindings
         self._arts: dict[str, Artifact] = {}
 
     def compile(self, rule: Rule) -> Artifact:
@@ -143,6 +171,27 @@ class CompiledEngine:
 
     def matches(self, rule: Rule, event: dict) -> bool:
         return self.backend.evaluate(self.compile(rule), event)
+
+    def matches_stored(self, rule: Rule, event: dict) -> bool:
+        """A Windows rule on the stored form of ``event``: what ships (compiled with the engine's
+        binding, the event under the decoder's names) where the tree binds its logsource, else the
+        generic compiled form on the event with every string escaped."""
+        binding = select_binding(self.bindings, rule.logsource)
+        if binding is not None:
+            target = Target(
+                self.backend.name, self.mapping, {rule.det_id: 0}, logsources=self.bindings
+            )
+            shaped = {}
+            for sigma_name, engine_name in binding.fields.items():
+                values = _lookup(event, self.mapping.get(sigma_name, sigma_name))
+                if values:
+                    stored = engine_name.startswith("win.eventdata.")
+                    shaped[engine_name] = stored_form(values) if stored else values
+            try:
+                return self.backend.evaluate(self.backend.compile(rule, target), shaped)
+            except UnsupportedConstruct:
+                pass  # ``compile`` names what the binding cannot carry
+        return self.backend.evaluate(self.compile(rule), stored_form(event))
 
 
 @dataclass
@@ -155,6 +204,8 @@ class BackendRun:
     not_expressible: dict[str, str] = field(default_factory=dict)
     #: fixtures whose compiled result is not the reference one
     divergent: list[str] = field(default_factory=list)
+    #: det id -> why its compiled form is not the reference one on the stored form
+    stored_failed: dict[str, str] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -186,7 +237,11 @@ def run_compiled(
     day the source is enrolled) through ``backend``'s compiled artefact, compared with
     ``reference`` (the :func:`run_all` report) fixture by fixture."""
     root = Path(root)
-    engine = CompiledEngine(get_backend(backend), _fixture_mapping(root, mapping_path))
+    own = root / "mappings" / f"{backend}.yml"
+    doc = _yaml_safe_load(own.read_text(encoding="utf-8")) if own.exists() else None
+    engine = CompiledEngine(
+        get_backend(backend), _fixture_mapping(root, mapping_path), load_bindings(doc)
+    )
     ref = {(rr.det_id, r.fixture.path): r.fired for rr in reference.rules for r in rr.results}
     out = BackendRun(backend, RunReport([]))
     for rule in load_rules(root):
@@ -199,6 +254,7 @@ def run_compiled(
             continue
         rr = run_rule(rule, root, engine)
         out.report.rules.append(rr)
+        windows = str(rule.logsource.get("product", "")).lower() == "windows"
         for r in rr.results:
             want = ref.get((rule.det_id, r.fixture.path))
             if r.fixture.kind != "evasion" and want is not None and want != r.fired:
@@ -207,4 +263,14 @@ def run_compiled(
                     f"{'fires' if want else 'silent'} in the reference evaluator, "
                     f"{'fires' if r.fired else 'silent'} compiled"
                 )
+            if not windows or r.fixture.kind == "evasion" or want is None:
+                continue
+            if engine.matches_stored(rule, r.fixture.event) != want:
+                why = (
+                    f"{r.fixture.kind}/{r.fixture.path.name}: "
+                    f"{'fires' if want else 'silent'} in the reference evaluator, "
+                    f"{'silent' if want else 'fires'} on the stored (doubled-backslash) form"
+                )
+                out.divergent.append(f"{rule.det_id} {why}")
+                out.stored_failed[rule.det_id] = why
     return out
