@@ -9,6 +9,11 @@ on:
     # let tools/experimental.yml grow (the label approves the head it was applied to; any later
     # push or label event checks again without it), and removing it runs CI again
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  # GitHub's merge queue: a run on the queue's temporary branch is the FULL suite (the lane and
+  # selection steps act on pull_request only, so every other event runs everything); the base
+  # for the gates is the group's base_sha (HNX_PR_BASE below, homelabnext.gitbase)
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -102,7 +107,7 @@ jobs:
         # the push's previous tip; the experimental-growth label is the one run that may grow
         # tools/experimental.yml
         env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
           HNX_EXPERIMENTAL_GROWTH: ${{ github.event_name == 'push' && 'push' || (github.event.action == 'labeled' && github.event.label.name == 'experimental-growth' && 'label' || 'none') }}
           HNX_CADDY_REQUIRED: "1"  # the semantic check must run here; a local run may skip it
@@ -148,7 +153,7 @@ jobs:
       - name: docs-only lane (does the pull request change documentation only?)
         id: lane
         env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           set -uo pipefail
@@ -178,7 +183,7 @@ jobs:
       - name: change-aware selection (which role and module tests, key-order shards and coverage parts can this change affect?)
         id: select
         env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           TEST_SHARDS: "96"
           KEYORDER_SHARDS: "40"
@@ -669,7 +674,7 @@ jobs:
       - name: decide whether the change touches the runner, a runtime provider or polkit
         id: decide
         env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
           # the runner (the controller's launcher and its render), a runtime provider, polkit, and
           # what the suite and this job read; tests/conform/test_agent_runner_parts.py holds it
@@ -770,7 +775,7 @@ jobs:
       - name: decide whether the change touches the runtime provider, the runner or the unit launcher
         id: decide
         env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
           HERMES_UNIT_PATHS: '^(modules/agent-runtime-hermes/|tools/agent_runtime_hermes\.py$|orchestrator/internal/runner/|orchestrator/cmd/controller/|orchestrator/go\.(mod|sum)$|conformance/(fakes/(agent_runner|runner_)|suites/agent_runner|protocols/agent_runner\.py|agent-runner/)|ansible/roles/agent_users/|schemas/runner/|\.github/workflows/ci\.yml$)'
         run: |
@@ -1478,7 +1483,7 @@ jobs:
       - name: decide whether the change can affect the lab-in-a-box
         id: decide
         env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
         run: |
           base=$(python -m homelabnext.gitbase)
@@ -1691,7 +1696,7 @@ jobs:
         run: python tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
       - name: scan the commits of this push or pull request (messages, added lines, identities)
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
@@ -1741,7 +1746,7 @@ jobs:
         # the base rule is homelabnext.gitbase's, the one copy (a root commit has no base and
         # nothing to prove); the base used is printed
         env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |

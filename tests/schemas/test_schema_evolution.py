@@ -526,8 +526,11 @@ def test_ci_base_is_the_pr_base_or_the_push_tip_or_head_parent(tmp_path):
         one,
         f"HEAD^ (the push's previous tip {'f' * 40} is not fetchable (a force-push))",
     )
-    for event in ("merge_group", "workflow_dispatch", "schedule", "pull_request_target", ""):
-        with pytest.raises(ValueError, match="only push and pull_request have a base rule"):
+    assert sc.ci_base(tmp_path, "merge_group", one, "") == (one, "the pull request's base")
+    for event in ("workflow_dispatch", "schedule", "pull_request_target", ""):
+        with pytest.raises(
+            ValueError, match="only push, pull_request and merge_group have a base rule"
+        ):
             sc.ci_base(tmp_path, event, one, one)
 
 

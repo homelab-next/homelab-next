@@ -144,7 +144,10 @@ def test_the_callers_that_run_without_a_base_on_a_root_commit_say_so_and_call_th
     step = _step(job, needle)
     run = text() if text else step["run"]
     assert "-m homelabnext.gitbase --allow-root)" in run
-    assert step["env"]["HNX_PR_BASE"] == "${{ github.event.pull_request.base.sha }}"
+    assert (
+        step["env"]["HNX_PR_BASE"]
+        == "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+    )
     assert step["env"]["HNX_PUSH_BEFORE"] == "${{ github.event.before }}"
 
 
