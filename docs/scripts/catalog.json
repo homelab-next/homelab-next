@@ -3637,6 +3637,24 @@
     },
     {
       "exit": {
+        "0": "the check was judged and, when allowed, run; the status field says ok, problem, not-measured, usage-error, error or refused",
+        "1": "the handler cannot work (no allowlist, an action it does not serve)"
+      },
+      "id": "workflow-broker-checks-run",
+      "inputs": "the validated params as JSON on stdin (check, args); HNX_BROKER_ACTION; the site's allowlist file",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "one JSON document on stdout (check, status, exit, result, stderr, truncated)",
+      "owner": "broker",
+      "path": "workflows/handlers/checks-run.sh",
+      "purpose": "Broker handler for checks.run and checks.probe; runs one allowlisted read-only check of the site's bin/checks and prints its JSON.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the host was read; verdicts is empty when no container loops",
         "1": "docker could not be read, or the collector is not installed"
       },

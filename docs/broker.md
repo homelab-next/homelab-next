@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:54ceb1050de2e581
+summary_of: outline:sha256:b5d8e38f6c89ed08
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -773,6 +773,8 @@ The workflow decision table, `workflows/broker.manifest.json`:
 | `notify.post` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a message to the operator: exempt class `notify`, so paging keeps working |
 | `dns.block-domains` | execute | 1 | 3 | 2 | 1 | 7 | `needs_approval` | `needs_approval` | `needs_approval` | the resolver serves the fleet |
 | `host.isolate` | privileged | 1 | 1 | 2 | 1 | 5 | `auto_notify` | `needs_approval` | `needs_approval` | never automatic: the override and the `privileged` floor |
+| `checks.run` | read | 0 | 0 | 2 | 0 | 2 | `auto` | `auto` | `auto` | the worst of its checks: a firewall file or a client table is read; nothing changes |
+| `checks.probe` | read | 1 | 1 | 0 | 0 | 2 | `auto` | `auto` | `needs_approval` | `port-probe` sends one connection attempt or ping from a guest; held while the emergency switch is on |
 
 The built-in lane writes, `examples/broker/risk/manifest.lanes.yml` (a lane write changes no live
 system, so the switch does not raise it; `requires_approval` still holds):
@@ -792,6 +794,83 @@ The walkthrough's read and restart actions, `examples/broker/manifest.yml`:
 | `service.status`, `dns.lookup` | read | 0 | 0 | 0 | 0 | 0 | `auto` | `auto` | `auto` | read only |
 | `dhcp.leases`, `hypervisor.guests` | read | 0 | 0 | 1 | 0 | 1 | `auto` | `auto` | `auto` | read only, shows how the site is laid out |
 | `service.restart` | execute | 1 | 1 | 1 | 1 | 4 | `auto_notify` | `needs_approval` | `needs_approval` | not `relaxable`, so `requires_approval` holds it |
+
+### Read-only checks (`checks.run`, `checks.probe`)
+
+An agent that must look at the lab (a unit, a disk, a pull request, a DNS answer) asks the broker
+for a **check**: one of the site's own `bin/checks` scripts, each of which reads one thing and
+changes nothing. The agent never writes a command line. It names a `check` and gives `args`, a
+typed object; the handler (`workflows/handlers/checks-run.sh`, code in `homelabnext/checks_run.py`)
+builds the argument list and runs the script with `--json` and **no shell**. The agent reaches it
+through the broker's own MCP tools (`broker_actions`, `broker_call`): they are the path every
+agent already has, and the only one that audits each call, scores it against the risk gate and
+applies the per-agent rate limit. A separate MCP read server would bypass all three.
+
+Two actions share one handler program and one table (`CHECKS` in `checks_run.py`). The manifest
+scores an action, not a request, so the one check that sends traffic has an action of its own and
+the reads keep a score of 2 or less:
+
+| Action | Checks | R | B | S | X |
+|---|---|---|---|---|---|
+| `checks.run` | `pr-state`, `ci-failed-log`, `unit-state`, `gpu-state`, `register-grep`, `docker-state`, `host-health`, `pve-vm`, `http-health`, `deploy-lock-status`, `dns-lookup`, `storage-state`, `agent-state`, `hostkey-check`, `client-table`, `switch-port` | 0 | 0 | 0 to 2 | 0 |
+| `checks.probe` | `port-probe` | 1 | 1 | 0 | 0 |
+
+Each check's own scores are `Check.risk` in `CHECKS`; the action declares the worst of each
+attribute over its checks, and a test fails when a check scores above its action or a check's
+total passes 2. No check reads a BMC and none writes.
+
+**Two layers judge a request.** The broker checks `params` against the handler document's
+`params_schema`, generated from `CHECKS`: one `oneOf` branch per check, every argument an enum, a
+bounded number or a pattern that starts with a letter or digit and holds no shell metacharacter
+and no quote; lists are bounded. Then the handler checks every value that names something of the
+site (host, URL, repository, resolver, DNS suffix, switch) against **the site's allowlist**, a
+file the site owns (`HNX_CHECKS_ALLOWLIST`, default `/etc/hnx-checks/allowlist.yml`), because a
+pinned handler document cannot hold one site's host names:
+
+```yaml
+version: 1
+checks_dir: /opt/hnx-checks/bin/checks     # the site's bin/checks, where the handler's unit can read it
+hosts: [host-a-01]                          # guests; never `local`
+pve_hosts: [hv-1]                           # hypervisors (pve-vm, storage-state)
+targets: [target-c-03]                      # extra port-probe targets
+urls: ["http://host-a-01/ready"]            # the internal health URLs http-health may GET
+repos: [example/repo]
+resolvers: [resolver-a]
+dns_suffixes: [lab.example.test]
+switches: [sw-core]
+fixed: {register-grep: ["--root", "/opt/example-overlay"]}   # arguments the site always adds
+scripts: {client-table: example-clients.py}                 # a script whose file name is not <check>.py
+env_pass: {client-table: [EXAMPLE_API_KEY_FILE]}            # the only variables a script is handed
+runners:
+  local: [http-health, register-grep]       # run on the broker host
+  seat:                                     # run on a seat that reaches the hypervisors
+    target: checks@seat-1.test
+    identity: /etc/hnx-checks/seat_key
+    known_hosts: /etc/hnx-checks/seat_known_hosts
+    checks: [unit-state, host-health, pve-vm]
+```
+
+**Where a check runs.** The broker host has no route to the hypervisors and holds no key to the
+guests: a check that opens SSH from it would measure nothing, and a key that let it would give a
+read-only action the keys to the fleet. A check listed under `runners.seat` goes over SSH to a
+seat with a key whose login is a forced command. The request travels as JSON on that command's
+stdin (`{"check", "argv"}`), so no remote shell ever sees an argument, and the seat's wrapper
+re-checks the script name and runs it with an argument list. A check in neither list is refused.
+
+**The answer** is one JSON document: `check`, `status`, `exit`, `result` (the script's own JSON,
+or `{"text": ...}` for a script with no `--json`), `stderr` (at most 2000 characters) and
+`truncated`. `status` is `ok` (exit 0), `problem` (1), `usage-error` (2), `not-measured` (3: ssh or
+`sudo -n` refused, no token, a seat that cannot be reached; a verdict about the check, never about
+the system), `error` (any other exit) or `refused` (the allowlist said no, with `problems`). The
+handler exits 0 for all of them so the caller gets the document; the document stays under 60,000
+bytes, below the handler document's 64 KiB cap, and a longer answer is cut and marked `truncated`.
+
+**Adding a check.** Add a `Check` to `CHECKS` with every argument typed (a pattern, an enum or a
+range, never free text) and a risk score; run `python -m homelabnext.checks_run --write-docs
+workflows/handlers` to regenerate the handler documents and their digest; list the check under a
+runner in the site's allowlist. The handler passes a script only the environment variables the
+allowlist's `env_pass` names for it, and a secret reaches the handler only when its document declares it. The change
+touches `workflows/broker.manifest.json` and the scores, so the operator merges it.
 
 ## Running the service
 
