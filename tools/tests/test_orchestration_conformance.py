@@ -163,10 +163,24 @@ def test_the_runner_body_keeps_the_process_contract(tmp_path):
         assert not (out / "usage.jsonl").exists()
 
 
+def _wait_until(condition, *, timeout=60.0, what="condition"):
+    """Poll ``condition`` until true, within a bounded wait that has nothing to do with the
+    lifetime of the processes under test (a failure names what never became true)."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, f"{what} not met within {timeout}s"
+        time.sleep(0.02)
+
+
 def test_process_faults_kill_the_recorded_session(tmp_path, caplog):
-    proc = subprocess.Popen(["sleep", "30"], env=dict(os.environ, HNX_RUN_ID=RUN))
-    other = subprocess.Popen(["sleep", "30"])  # a reused pid: not the run's session
+    # the targets live far longer than any wait here, so a wait that times out means the kill did
+    # not happen, never that the target ran out first; teardown kills both whatever happens
+    proc = subprocess.Popen(["sleep", "600"], env=dict(os.environ, HNX_RUN_ID=RUN))
+    other = subprocess.Popen(["sleep", "600"])  # a reused pid: not the run's session
     try:
+        # ready: the target is the exec'd session whose environment carries the run id (what
+        # kill() checks), not a half-started child still showing its parent's environment
+        _wait_until(lambda: harness.is_session(proc.pid, RUN), what="the session's environment")
         faults = adapter.ProcessFaults(tmp_path, ["true"], lambda: True)
         other_run = "c" * 32
         (tmp_path / f"{other_run}.pid").write_text(f"{other.pid}\n")
@@ -178,7 +192,9 @@ def test_process_faults_kill_the_recorded_session(tmp_path, caplog):
         assert "no longer that run's session" in said and "refused pid 1" in said, said
         (tmp_path / f"{RUN}.pid").write_text(f"{proc.pid}\n")
         faults.kill(RUN)
-        assert proc.wait(timeout=30) == -signal.SIGKILL
+        _wait_until(lambda: proc.poll() is not None, what="the recorded session's exit")
+        assert proc.returncode == -signal.SIGKILL, f"{proc.returncode}\n{caplog.text}"
+        assert other.poll() is None, "a process that is not the run's session was killed"
         with pytest.raises(ValueError):
             faults.kill("../../etc")
     finally:
