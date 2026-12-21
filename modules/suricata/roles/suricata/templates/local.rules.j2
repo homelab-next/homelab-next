@@ -1,0 +1,6 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by Ansible (module suricata, var suricata_local_rules); do not edit. Loaded by suricata
+# alongside the suricata-update ruleset. The deploy gate (`suricata -T`) parses every rule here.
+{% for rule in suricata_local_rules %}
+{{ rule }}
+{% endfor %}

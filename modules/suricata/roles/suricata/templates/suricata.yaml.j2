@@ -116,6 +116,9 @@ detect:
 default-rule-path: {{ suricata_lib_dir }}/rules
 rule-files:
   - suricata.rules
+{% if suricata_local_rules | length > 0 %}
+  - local.rules
+{% endif %}
 
 classification-file: /etc/suricata/classification.config
 reference-config-file: /etc/suricata/reference.config
