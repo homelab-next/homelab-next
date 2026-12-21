@@ -730,6 +730,66 @@ def test_the_goldens():
     assert got == json.loads(path.read_text())
 
 
+# Columns the lake has and this pipeline never fills, each with why.  A column missing here and in the
+# goldens fails the test below: it would be empty on every row, and a hunt on it would find nothing.
+NOT_FILLED = {
+    "*": {
+        "tlp": "the lake writer sets it from labels.hnx_tlp",
+        "src_endpoint.hostname": "no source sends one: names come from dns_activity",
+        "dst_endpoint.hostname": "no source sends one: names come from dns_activity",
+    },
+    "authentication": {
+        "dst_endpoint.port": "the login events name no port on the host",
+        "is_mfa": "no source says it",
+    },
+    "compliance_finding": {
+        "compliance_status_id": "compliance_status holds the word",
+        "control_id": "finding_uid holds the check's id",
+        "remediation": "left in raw",
+        "resource_name": "host_name holds it",
+    },
+    "detection_finding": {"confidence_id": "the manager's rules carry none"},
+    "dns_activity": {"message": "the other columns say it all"},
+    "file_activity": {
+        "actor_process": "only a whodata event names one, and no host sends those",
+        "actor_user": "only a whodata event names one, and no host sends those",
+    },
+    "http_activity": {"message": "the other columns say it all"},
+    "raw_archive": {"source": "route, source_kind and location hold it"},
+    "vulnerability_finding": {
+        "fix_available": "the vulnerability scanner's own feed fills it, not this pipeline",
+        "fixed_version": "the vulnerability scanner's own feed fills it, not this pipeline",
+        "image": "the vulnerability scanner's own feed fills it, not this pipeline",
+        "severity": "the vulnerability scanner's own feed fills it; severity_id here",
+    },
+}
+
+
+def _columns(props):
+    ends = {k: v.get("properties", {}) for k, v in props.items() if k.endswith("_endpoint")}
+    return set(props) | {f"{k}.{x}" for k, inner in ends.items() for x in inner}
+
+
+def test_every_lake_column_is_filled_by_the_goldens_or_listed_with_a_reason():
+    filled = {}
+    for group in _golden_run().values():
+        for made in (made for rows in group for made in rows):
+            row = made["row"]
+            seen = filled.setdefault(made["table"], set())
+            seen |= set(row) | {
+                f"{k}.{x}" for k, v in row.items() if k.endswith("_endpoint") for x in v
+            }
+    for table, seen in sorted(filled.items()):
+        path = LAKE_WRITER_SCHEMAS / f"{table}.v1.json"
+        if not path.is_file():
+            path = ROOT / "schemas" / "ocsf" / f"{table}.v1.json"
+        empty = _columns(json.loads(path.read_text())["properties"]) - seen
+        known = set(NOT_FILLED.get(table, {}))
+        assert empty - set(NOT_FILLED["*"]) == known, (
+            f"{table}: map the column in ocsf.py with a golden for it, or say in NOT_FILLED why it stays empty"
+        )
+
+
 def rows_of(group, idx, table):
     return [
         r["row"]

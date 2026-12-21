@@ -193,6 +193,12 @@ def _int(value: Any) -> int | None:
         return None
 
 
+def _win_address(value: Any) -> str | None:
+    """A Windows logon's ``ipAddress`` or ``ipPort``: ``-`` and port 0 mean there is none."""
+    text = _s(value)
+    return None if text in ("-", "0") else text
+
+
 def _rule_level(value: Any) -> int | None:
     """The manager's rule level, 0 to 16; anything else is left out (the lake refuses the whole raw
     row for a value outside it, and ``raw`` still holds what was sent)."""
@@ -623,11 +629,9 @@ def siem(
         "authentication_failures",
         "invalid_login",
     } or decoder in {"sshd", "pam"}:
-        user = _first(
-            data.get("dstuser"),
-            data.get("srcuser"),
-            _get(data, "win", "eventdata", "targetUserName"),
-        )
+        logon = _get(data, "win", "eventdata")  # a Windows logon (Security 4624, 4625)
+        logon = logon if isinstance(logon, Mapping) else {}
+        user = _first(data.get("dstuser"), data.get("srcuser"), logon.get("targetUserName"))
         ok = "authentication_success" in gset or "accepted" in (full or "").lower()
         fail = bool(gset & {"authentication_failed", "authentication_failures", "invalid_login"})
         if _s(user):
@@ -645,8 +649,12 @@ def siem(
             )
             row.update(
                 user_name=_s(user, 128),
-                src_endpoint=_endpoint(data.get("srcip"), data.get("srcport")),
+                src_endpoint=_endpoint(
+                    _first(data.get("srcip"), _win_address(logon.get("ipAddress"))),
+                    _first(data.get("srcport"), _win_address(logon.get("ipPort"))),
+                ),
                 auth_protocol=decoder or None,
+                logon_type_id=_int(logon.get("logonType")),
             )
             out.append(("authentication", _drop_none(row)))
 
