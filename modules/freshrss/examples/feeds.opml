@@ -1,0 +1,539 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml xmlns:frss="https://freshrss.org/opml" version="2.0">
+  <head>
+    <title>FreshRSS</title>
+    <dateCreated>Fri, 20 Nov 2026 00:00:00 +0000</dateCreated>
+  </head>
+  <body>
+    <outline text="A Little Sunshine"/>
+    <outline text="Advertorial">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/advertorial/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Advisories">
+      <outline text="Center for Internet Security" type="rss" xmlUrl="https://www.cisecurity.org/feed/advisories" htmlUrl="https://www.cisecurity.org/feed/advisories" description="The latest MS-ISAC cyber security advisories. Feed provided by Center for Internet Security."/>
+      <outline text="CERT EU" type="rss" xmlUrl="https://cert.europa.eu/publications/security-advisories-rss" htmlUrl="https://cert.europa.eu/publications/security-advisories/" description="RSS feed for the latest 10 publications of type Security Advisories."/>
+    </outline>
+    <outline text="Africa"/>
+    <outline text="Alerts">
+      <outline text="US-Cert National Cyber Awareness System" type="rss" xmlUrl="https://www.cisa.gov/cybersecurity-advisories/cybersecurity-advisories.xml" htmlUrl="https://us-cert.cisa.gov/ncas/alerts.xml"/>
+    </outline>
+    <outline text="All posts">
+      <outline text="Abstract Security" type="rss" xmlUrl="https://www.abstract.security/blog/rss.xml" htmlUrl="https://www.abstract.security/blog/rss.xml"/>
+      <outline text="AhnLab Security Intelligence Center" type="rss" xmlUrl="https://asec.ahnlab.com/en/feed/" htmlUrl="https://asec.ahnlab.com/en/" description="AhnLab"/>
+      <outline text="Aryaka" type="rss" xmlUrl="https://www.aryaka.com/blog/feed/" htmlUrl="https://www.aryaka.com/" description="The Cloud-First WAN."/>
+      <outline text="bellingcat" type="rss" xmlUrl="https://www.bellingcat.com/category/resources/feed/" htmlUrl="https://www.bellingcat.com/category/resources/" description="the home of online investigations"/>
+      <outline text="BforeAI" type="rss" xmlUrl="https://bfore.ai/feed/" htmlUrl="https://bfore.ai/" description="Fighting cyberthreats with intelligence"/>
+      <outline text="Bitdefender Labs" type="rss" xmlUrl="https://www.bitdefender.com/nuxt/api/en-us/rss/labs/" htmlUrl="https://www.bitdefender.com/blog/api/rss/labs/" description="Daily source of cyber-threat information. Established 2001."/>
+      <outline text="Black Hills" type="rss" xmlUrl="https://www.blackhillsinfosec.com/feed/" htmlUrl="https://www.blackhillsinfosec.com/" description="Latest posts from Black Hills Information Security"/>
+      <outline text="Blaze's Security Blog" type="rss" xmlUrl="https://bartblaze.blogspot.com/feeds/posts/default" htmlUrl="https://bartblaze.blogspot.com/" description="Personal blog about internet &amp; malware threats."/>
+      <outline text="BRANDEFENSE Blog" type="rss" xmlUrl="https://brandefense.io/feed/" htmlUrl="https://brandefense.io/" description="Digital Risk Protection Services Platform"/>
+      <outline text="BushidoToken Threat Intel" type="rss" xmlUrl="https://blog.bushidotoken.net/feeds/posts/default" htmlUrl="https://blog.bushidotoken.net/"/>
+      <outline text="Canary Trap" type="rss" xmlUrl="https://canarytrap.com/feed/" htmlUrl="https://canarytrap.com/" description="Vulnerability &amp; Penetration Testing"/>
+      <outline text="Center for Internet Security" type="rss" xmlUrl="https://www.cisecurity.org/feed/blog" htmlUrl="https://www.cisecurity.org/feed/blog" description="Industry news, product updates, videos, infographics, and more from CIS."/>
+      <outline text="Cert Polska" type="rss" xmlUrl="https://cert.pl/en/atom.xml" htmlUrl="https://cert.pl/en/" description="CERT.PL"/>
+      <outline text="Chainalysis" type="rss" xmlUrl="https://www.chainalysis.com/blog/feed/" htmlUrl="https://www.chainalysis.com/blog/" description="The Blockchain Data Platform"/>
+      <outline text="Checkmarx" type="rss" xmlUrl="https://checkmarx.com/feed/?post_type=zero-post" htmlUrl="https://checkmarx.com/" description="The world runs on code. We secure it."/>
+      <outline text="Checkpoint" type="rss" xmlUrl="https://research.checkpoint.com/feed/" htmlUrl="https://research.checkpoint.com/" description="Latest Research by our Team"/>
+      <outline text="Cisco Talos Intelligence Group" type="rss" xmlUrl="https://feeds.feedburner.com/feedburner/Talos" htmlUrl="https://blog.talosintelligence.com/" description="Talos intelligence and world-class threat research team better protects you and your organization against known and emerging cybersecurity threats."/>
+      <outline text="Citizen Lab" type="rss" xmlUrl="https://citizenlab.ca/feed/" htmlUrl="https://citizenlab.ca/" description="University of Toronto"/>
+      <outline text="Clearsky Security" type="rss" xmlUrl="https://www.clearskysec.com/blog/feed/" htmlUrl="https://www.clearskysec.com/" description="ClearSky Cyber Security"/>
+      <outline text="Cloudflare" type="rss" xmlUrl="https://blog.cloudflare.com/rss" htmlUrl="https://blog.cloudflare.com/" description="Technical deep dives, product updates, and insights from the teams that are helping to build a better Internet."/>
+      <outline text="CloudSEK" type="rss" xmlUrl="https://www.cloudsek.com/blog/rss.xml" htmlUrl="https://www.cloudsek.com/" description="Brief blog entries by the CloudSEK Team about new and emerging cyber threats, vulnerabilities, and attack vectors so that organizations can stay ahead of the latest threats."/>
+      <outline text="Cofense Intelligence" type="rss" xmlUrl="https://cofense.com/feed" htmlUrl="https://cofense.com/cofense.com" description="Cofense"/>
+      <outline text="Connof McGarr" type="rss" xmlUrl="https://connormcgarr.github.io/feed" htmlUrl="https://connormcgarr.github.io/" description="Software Engineering and Security Research"/>
+      <outline text="CosmicBytez" type="rss" xmlUrl="https://labs.cosmicbytez.ca/api/rss" htmlUrl="https://labs.cosmicbytez.ca/" description="IT &amp; Cybersecurity Intelligence - News, Security Alerts, HOWTOs, and Project Guides"/>
+      <outline text="Ctrl-Alt-Int3l" type="rss" xmlUrl="https://ctrlaltintel.com/feed" htmlUrl="http://ctrlaltintel.com/" description="Threat Research"/>
+      <outline text="Cyber Intelligence Insights" type="rss" xmlUrl="https://intelinsights.substack.com/feed" htmlUrl="https://intelinsights.substack.com/" description="Welcome to Cyber Intelligence Insights. Exploring adversarial infrastructure, cyber threats and hacker tactics."/>
+      <outline text="Cyber Press" type="rss" xmlUrl="https://cyberpress.org/feed/" htmlUrl="https://cyberpress.org/" description="Latest Cyber Security News &amp; Analysis"/>
+      <outline text="Cyber Security News" type="rss" xmlUrl="https://cybersecuritynews.com/feed/" htmlUrl="https://cybersecuritynews.com/" description="World's #1 Premier Cybersecurity and Hacking News Portal"/>
+      <outline text="Cybercrime Diaries" type="rss" xmlUrl="https://www.cybercrimediaries.com/blog-feed.xml" htmlUrl="https://www.cybercrimediaries.com/home" description="Cybercrime Diaries"/>
+      <outline text="Cybereason" type="rss" xmlUrl="https://www.cybereason.com/blog/rss.xml" htmlUrl="https://www.cybereason.com/blog" description="Get the latest research, expert insights, and security industry news."/>
+      <outline text="Cyberscoop" type="rss" xmlUrl="https://cyberscoop.com/feed/" htmlUrl="https://cyberscoop.com/"/>
+      <outline text="Cyera" type="rss" xmlUrl="https://www.cyera.com/blog/rss.xml" htmlUrl="https://www.cyera.com/" description="Learn more about Data Security with educational content and cybersecurity industry news from leading industry experts in Cyera’s resource library."/>
+      <outline text="DataBreaches" type="rss" xmlUrl="https://databreaches.net/feed/" htmlUrl="https://www.databreaches.net/feed/" description="The Office of Inadequate Security"/>
+      <outline text="Datadog Security Labs" type="rss" xmlUrl="https://securitylabs.datadoghq.com/rss/feed.xml" htmlUrl="https://securitylabs.datadoghq.com/rss/feed.xml" description="Datadog Security Labs is the place to read blog content about security research and tooling published by Datadog for the community."/>
+      <outline text="Deep Instinct" type="rss" xmlUrl="https://www.deepinstinct.com/blog/feed" htmlUrl="https://www.deepinstinct.com/" description="Deep Instinct prevents more advanced threats than any EPP or EDR in the world."/>
+      <outline text="deepdarkCTI" type="rss" xmlUrl="https://deepdarkcti.com/feed/" htmlUrl="https://deepdarkcti.com/"/>
+      <outline text="defend.network Daily Briefings" type="rss" xmlUrl="https://defend.network/feed.xml" htmlUrl="https://defend.network/" description="AI-powered cybersecurity threat intelligence. Daily briefings, vulnerability analysis, and security tool directory."/>
+      <outline text="Detect FYI" type="rss" xmlUrl="https://detect.fyi/feed" htmlUrl="https://detect.fyi/?source=rss----d5fd8f494f6a---4" description="Threat Detection Engineering and DFIR Insights - Medium"/>
+      <outline text="Doctor Web" type="rss" xmlUrl="https://news.drweb.com/rss/get/?c=5" htmlUrl="https://news.drweb.com/news/" description="Doctor Web news - All the news"/>
+      <outline text="DomainTools" type="rss" xmlUrl="https://rss.app/feeds/_22lRQJMKndkBEjVr.xml" htmlUrl="https://rss.app/" description="DomainTools"/>
+      <outline text="EclecticIQ" type="rss" xmlUrl="https://blog.eclecticiq.com/rss.xml" htmlUrl="https://blog.eclecticiq.com/" description="Latest on Vulnerability Trends, STIX / TAXII, Beyond the IOC, Ransomware Snapshots, and Threat Analyst enablement"/>
+      <outline text="eCrime.ch" type="rss" xmlUrl="https://ecrime.ch/app/intel-news.php?rss" htmlUrl="https://ecrime.ch/" description="eCrime.ch RSS"/>
+      <outline text="FalconForce" type="rss" xmlUrl="https://medium.com/feed/falconforce" htmlUrl="https://medium.com/falconforce?source=rss----a249c8f00490---4" description="A team of highly specialized security professionals - Medium"/>
+      <outline text="Fortinet" type="rss" xmlUrl="https://feeds.fortinet.com/fortinet/blogs&amp;x=1" htmlUrl="https://www.fortinet.com/bin/fortinet/allblogsrss" description="Explore the latest cybersecurity trends and innovations, leading edge threat intelligence from FortiGuard Labs, Fortinet executive insights, and customer perspectives."/>
+      <outline text="Fox-IT International blog" type="rss" xmlUrl="https://blog.fox-it.com/feed/" htmlUrl="https://blog.fox-it.com/" description="News and opinions from Fox-IT"/>
+      <outline text="GBHackers" type="rss" xmlUrl="https://gbhackers.com/feed/" htmlUrl="https://gbhackers.com/" description="GBhackers Offering Exclusive Cyber Security News Coverage, New Research papers &amp; Technology Updates."/>
+      <outline text="GitHub Security Lab Archives" type="rss" xmlUrl="https://github.blog/tag/github-security-lab/feed/" htmlUrl="https://github.blog/tag/github-security-lab/" description="Updates, ideas, and inspiration from GitHub to help developers build and design software."/>
+      <outline text="Google Cloud Threat Intelligence Blog" type="rss" xmlUrl="https://feeds.feedburner.com/threatintelligence/pvexyqv7v0v" htmlUrl="https://cloud.google.com/blog/topics/threat-intelligence/" description="Threat Intelligence"/>
+      <outline text="Google Project Zero (Legacy)" type="rss" xmlUrl="https://googleprojectzero.blogspot.com/feeds/posts/default" htmlUrl="https://projectzero.google/" description="Make zeroday hard"/>
+      <outline text="Government of Canada Alerts and Advisories" type="rss" xmlUrl="https://www.cyber.gc.ca/api/cccs/atom/v1/get?feed=alerts_advisories"/>
+      <outline text="GreyNoise Labs" type="rss" xmlUrl="https://www.labs.greynoise.io/grimoire/index.xml" htmlUrl="https://www.labs.greynoise.io/grimoire/index.xml"/>
+      <outline text="Group IB" type="rss" xmlUrl="https://www.group-ib.com/feed/blogfeed/" htmlUrl="https://blog.group-ib.com/rss.xml" description="Exponentiate your cybersecurity expertise and stay up to date with the latest cyber threat trends covered in our blog."/>
+      <outline text="HACKMAGEDDON" type="rss" xmlUrl="https://www.hackmageddon.com/feed/" htmlUrl="https://www.hackmageddon.com/" description="Information Security Timelines and Statistics"/>
+      <outline text="Heimdal" type="rss" xmlUrl="https://heimdalsecurity.com/blog/posts/feed/" htmlUrl="https://heimdalsecurity.com/blog/posts/feed/" description="A blog about all things internet security"/>
+      <outline text="Huntress" type="rss" xmlUrl="https://www.huntress.com/blog/rss.xml" htmlUrl="https://www.huntress.com/blog"/>
+      <outline text="IIJ Security Diary" type="rss" xmlUrl="https://sect.iij.ad.jp/feed/" htmlUrl="https://sect.iij.ad.jp/" description="IIJ-SECT"/>
+      <outline text="Infoblox" type="rss" xmlUrl="https://www.infoblox.com/blog/feed/" htmlUrl="https://www.infoblox.com/blog/"/>
+      <outline text="InfoRiskToday" type="rss" xmlUrl="https://www.inforisktoday.com/rss-feeds" htmlUrl="https://www.inforisktoday.com/rssFeeds.php?type=main" description="InfoRiskToday.com RSS News Feeds on info risk today news, regulations, blogs and education"/>
+      <outline text="Infosecurity Magazine" type="rss" xmlUrl="https://www.infosecurity-magazine.com/rss/news/" htmlUrl="https://www.infosecurity-magazine.com/news/"/>
+      <outline text="Infostealers by HudsonRock" type="rss" xmlUrl="https://www.infostealers.com/learn-info-stealers/feed/" htmlUrl="https://www.infostealers.com/learn-info-stealers/" description="InfoStealers"/>
+      <outline text="Intezer" type="rss" xmlUrl="https://intezer.com/feed/" htmlUrl="https://intezer.com/"/>
+      <outline text="Intrinsec" type="rss" xmlUrl="https://www.intrinsec.com/blog/feed/" htmlUrl="https://www.intrinsec.com/blog/" description="Notre métier , Protéger le vôtre"/>
+      <outline text="IRONSCALES" type="rss" xmlUrl="https://ironscales.com/threat-intelligence/rss.xml" htmlUrl="https://www.ironscales.com/threat-intelligence/rss.xml" description="Real-world email attack teardowns from IRONSCALES. See how phishing, BEC, and impersonation slip past filters, and the signals that catch them."/>
+      <outline text="ISC Handler's Diary" type="rss" xmlUrl="https://isc.sans.edu/rssfeed_full.xml" htmlUrl="https://isc.sans.edu/" description="SANS Internet Storm Center - Cooperative Cyber Security Monitor"/>
+      <outline text="JAMF" type="rss" xmlUrl="https://www.jamf.com/blog/rss/" htmlUrl="https://www.jamf.com/blog/" description="The latest blog posts from Jamf"/>
+      <outline text="JPCERT" type="rss" xmlUrl="https://blogs.jpcert.or.jp/en/atom.xml" htmlUrl="https://blogs.jpcert.or.jp/en/" description="JPCERT Coordination Center official Blog"/>
+      <outline text="JumpSec Blog" type="rss" xmlUrl="https://www.jumpsec.com/feed/" htmlUrl="https://www.jumpsec.com/" description="Enabling Effective Cyber Security."/>
+      <outline text="JumpSec Labs" type="rss" xmlUrl="https://labs.jumpsec.com/feed.xml" htmlUrl="https://labs.jumpsec.com/" description="Labs by JUMPSEC featuring cybersecurity research, threat intelligence, penetration testing insights, and deep-dives into security vulnerabilities and defenses."/>
+      <outline text="KM Sec" type="rss" xmlUrl="https://kmsec.uk/rss.xml" htmlUrl="https://kmsec.uk/" description="(mainly) a security blog"/>
+      <outline text="KnowBe4" type="rss" xmlUrl="https://blog.knowbe4.com/rss.xml" htmlUrl="https://blog.knowbe4.com/" description="KnowBe4's blog keeps you informed about the latest in human and agent security including social and prompt engineering, ransomware and phishing attacks."/>
+      <outline text="Lab52" type="rss" xmlUrl="https://lab52.io/blog/feed/" htmlUrl="https://lab52.io/blog" description="The threat intelligence division of S2 Grupo"/>
+      <outline text="LevelBlue SpiderLabs Blog" type="rss" xmlUrl="https://www.levelblue.com/blogs/spiderlabs-blog/rss.xml" htmlUrl="https://levelblue.com/blogs/spiderlabs-blog/rss.xml" description="The security community's go-to destination for technical breakdowns of the latest threats, critical vulnerability disclosures and cutting-edge research."/>
+      <outline text="Maze Security" type="rss" xmlUrl="https://mazehq.com/blog/feed" htmlUrl="https://mazehq.com/blog" description="AI agents that secure your code and cloud"/>
+      <outline text="Morphisec Breach Prevention Blog" type="rss" xmlUrl="https://www.morphisec.com/feed/?post_type=blog" htmlUrl="https://www.morphisec.com/blog/" description="Stop Ransomware."/>
+      <outline text="MSRC Update Guide" type="rss" xmlUrl="https://api.msrc.microsoft.com/update-guide/rss" htmlUrl="https://msrc.microsoft.com/update-guide/" frss:unicityCriteria="sha1:link_published"/>
+      <outline text="NCSC (UK)" type="rss" xmlUrl="https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml" htmlUrl="https://www.ncsc.gov.uk/" description="This includes feeds from report, guidance and blog-post"/>
+      <outline text="Nextron" type="rss" xmlUrl="https://www.nextron-systems.com/feed/" htmlUrl="https://www.nextron-systems.com/" description="We Detect Hackers"/>
+      <outline text="NVISO" type="rss" xmlUrl="https://blog.nviso.eu/feed/" htmlUrl="https://blog.nviso.eu/" description="Cyber security research, straight from the lab! 🐀"/>
+      <outline text="On the Hunt (Newton Paul)" type="rss" xmlUrl="https://newtonpaul.com/rss.xml" htmlUrl="https://newtonpaul.com/" description="Technical cybersecurity research covering malware analysis, threat hunting, blue team defense strategies, and red team techniques by Paul Newton."/>
+      <outline text="Open Source Malware" type="rss" xmlUrl="https://opensourcemalware.com/rss.xml" htmlUrl="https://opensourcemalware.com/blog" description="Security research and threat intelligence from OpenSourceMalware"/>
+      <outline text="Outpost24" type="rss" xmlUrl="https://outpost24.com/blog/feed/" htmlUrl="https://outpost24.com/blog/" description="Cyber risk management with enhanced threat intelligence"/>
+      <outline text="PaloAlto Networks Unit 42" type="rss" xmlUrl="https://feeds.feedburner.com/Unit42" htmlUrl="https://unit42.paloaltonetworks.com/" description="Palo Alto Networks"/>
+      <outline text="Predictive Defense Blog" type="rss" xmlUrl="https://blog.predictivedefense.io/feed" htmlUrl="https://blog.predictivedefense.io/" description="Predictive Defense Blog"/>
+      <outline text="Pulsedive" type="rss" xmlUrl="https://blog.pulsedive.com/rss/" htmlUrl="https://blog.pulsedive.com/" description="Read. Learn. Defend."/>
+      <outline text="QiAnXin XLab" type="rss" xmlUrl="https://blog.xlab.qianxin.com/rss/" htmlUrl="https://blog.xlab.qianxin.com/" description="奇安信 X 实验室"/>
+      <outline text="Raghavti Research" type="rss" xmlUrl="https://medium.com/@raghavtiresearch/feed" htmlUrl="https://medium.com/@raghavtiresearch?source=rss-2f156a402f32------2" description="Stories by BeGoodToAll on Medium"/>
+      <outline text="Ransom-ISAC" type="rss" xmlUrl="https://ransom-isac.org/feed.xml" htmlUrl="https://ransom-isac.org/blog" description="Threat intelligence, DFIR analysis, and cybersecurity research from Ransom-ISAC"/>
+      <outline text="Recorded Future" type="rss" xmlUrl="https://www.recordedfuture.com/feed" htmlUrl="https://www.recordedfuture.com/" description="Strengthen Your Defenses with Threat Intelligence"/>
+      <outline text="Red Canary" type="rss" xmlUrl="https://redcanary.com/feed/" htmlUrl="https://redcanary.com/"/>
+      <outline text="ReversingLabs" type="rss" xmlUrl="https://www.reversinglabs.com/blog/rss.xml" htmlUrl="https://www.reversinglabs.com/blog" description="Latest blog posts from ReversingLabs"/>
+      <outline text="RST Cloud" type="rss" xmlUrl="https://medium.com/@rst_cloud/feed" htmlUrl="https://medium.com/@rst_cloud?source=rss-1535934fa2f2------2" description="Stories by RST Cloud on Medium"/>
+      <outline text="RunZero" type="rss" xmlUrl="https://www.runzero.com/blog/index.xml" htmlUrl="https://www.runzero.com/"/>
+      <outline text="Security Affairs" type="rss" xmlUrl="https://securityaffairs.com/feed" htmlUrl="https://securityaffairs.co/feed" description="Read, think, share … Security is everyone's responsibility"/>
+      <outline text="Security Boulevard" type="rss" xmlUrl="https://securityboulevard.com/feed/" htmlUrl="https://securityboulevard.com/" description="The Home of the Security Bloggers Network" frss:unicityCriteria="sha1:link_published"/>
+      <outline text="Security Online" type="rss" xmlUrl="https://securityonline.info/feed/" htmlUrl="https://securityonline.info/" description="Zero-hour alerts. Unmatched analysis."/>
+      <outline text="security.com" type="rss" xmlUrl="https://www.security.com/rss/v1/blogs/rss.xml" htmlUrl="https://www.security.com/" description="SECURITY.COM Blogs"/>
+      <outline text="SecurityBreak" type="rss" xmlUrl="https://blog.securitybreak.io/feed" htmlUrl="https://blog.securitybreak.io/?source=rss----77db2cb82174---4" description="Adversarial AI. Agent Security. Threat Intelligence. - Medium"/>
+      <outline text="Sekoia" type="rss" xmlUrl="https://www.sekoia.com/blog/rss.xml" htmlUrl="https://blog.sekoia.io/feed/" description="Threat research, detection engineering and cybersecurity insights from the Sekoia TDR team and experts."/>
+      <outline text="SensePost by Orange Cyberdefense" type="rss" xmlUrl="https://sensepost.com/rss.xml" htmlUrl="https://sensepost.com/" description="Recent content in :: Orange Cyberdefense :: on Orange Cyberdefense"/>
+      <outline text="SentinelOne" type="rss" xmlUrl="https://www.sentinelone.com/blog/feed/" htmlUrl="https://www.sentinelone.com/blog/" description="Next Generation Endpoint Security"/>
+      <outline text="seqrite" type="rss" xmlUrl="https://www.seqrite.com/blog/feed/" htmlUrl="https://www.seqrite.com/blog/" description="Cybersecurity Research &amp; Threat Intelligence"/>
+      <outline text="SOC Prime" type="rss" xmlUrl="https://socprime.com/blog/feed/" htmlUrl="https://socprime.com/blog/feed/"/>
+      <outline text="SOC Radar" type="rss" xmlUrl="https://socradar.io/feed/" htmlUrl="https://socradar.io/" description="SOCRadar® Cyber Intelligence Inc."/>
+      <outline text="Socket" type="rss" xmlUrl="https://socket.dev/api/blog/feed.atom" htmlUrl="https://socket.dev/api/blog/feed.json" description="Socket fights vulnerabilities and provides visibility, defense-in-depth, and proactive supply chain protection for JavaScript, Python, and Go dependencies."/>
+      <outline text="Sophos" type="rss" xmlUrl="https://www.sophos.com/en-us/blog/feed" htmlUrl="https://www.sophos.com/en-us/blog" description="Latest blog posts and insights from Sophos"/>
+      <outline text="SpamHaus" type="rss" xmlUrl="https://www.spamhaus.org/rss.xml" htmlUrl="https://www.spamhaus.org/" description="The Spamhaus Project"/>
+      <outline text="Sysdig" type="rss" xmlUrl="https://www.sysdig.com/blog/rss.xml" htmlUrl="https://webflow.sysdig.com/"/>
+      <outline text="Tal Be'ery" type="rss" xmlUrl="https://medium.com/@TalBeerySec/feed" htmlUrl="https://medium.com/@TalBeerySec?source=rss-aca00f3d57dc------2" description="Stories by Tal Be'ery on Medium"/>
+      <outline text="TeamT5" type="rss" xmlUrl="https://teamt5.org/en/posts/rss.xml" htmlUrl="https://teamt5.org/en/blog" description="TeamT5 Blog"/>
+      <outline text="Tenable" type="rss" xmlUrl="https://www.tenable.com/blog/feed" htmlUrl="https://www.tenable.com/"/>
+      <outline text="The Cyber Express" type="rss" xmlUrl="https://thecyberexpress.com/feed/" htmlUrl="https://thecyberexpress.com/" description="Trending Cybersecurity News, Updates, Magazine and More."/>
+      <outline text="The Cyber Wire" type="rss" xmlUrl="https://thecyberwire.com/feeds/rss.xml" htmlUrl="https://thecyberwire.com/index.html" description="The CyberWire is an independent voice delivering concise, accessible, and relevant cyber security news to people all across the globe. We separate the signal from the noise."/>
+      <outline text="The DFIR Report" type="rss" xmlUrl="https://thedfirreport.com/feed/" htmlUrl="https://thedfirreport.com/home/" description="Actionable Cyber Threat Intelligence"/>
+      <outline text="The Raven File" type="rss" xmlUrl="https://theravenfile.com/feed/" htmlUrl="https://theravenfile.com/" description="Cyber Threat Intelligence: Zooming into the Unnoticed!"/>
+      <outline text="ThreatLocker" type="rss" xmlUrl="https://www.threatlocker.com/blog/rss.xml" htmlUrl="https://www.threatlocker.com/" description="Read the latest cybersecurity blogs and news."/>
+      <outline text="Threatmon" type="rss" xmlUrl="https://threatmon.io/feed/" htmlUrl="https://threatmon.io/" description="One Platform for all intelligence needs"/>
+      <outline text="Trinity Cyber" type="rss" xmlUrl="https://www.trinitycyber.com/blog/rss.xml" htmlUrl="https://www.trinitycyber.com/blog" description="Stay updated with Trinity Cyber's blog—featuring expert analysis, cybersecurity trends, and practical insights on proactive threat prevention."/>
+      <outline text="Vectra" type="rss" xmlUrl="https://www.vectra.ai/blog/rss.xml" htmlUrl="https://www.vectra.ai/" description="Welcome to the Vectra AI Blog!"/>
+      <outline text="Virus Bulletin" type="rss" xmlUrl="https://virusbulletin.com/rss" htmlUrl="https://www.virusbulletin.com/rss" description="The latest Blog posts from the VB team"/>
+      <outline text="VirusTotal Blog" type="rss" xmlUrl="https://blog.virustotal.com/feeds/posts/default" htmlUrl="https://blog.virustotal.com/"/>
+      <outline text="We Live Security by ESET" type="rss" xmlUrl="https://www.welivesecurity.com/en/rss/feed/" htmlUrl="https://www.welivesecurity.com/" description="WeLiveSecurity"/>
+      <outline text="WIZ Cloud Threat Landscape" type="rss" xmlUrl="https://www.wiz.io/api/feed/cloud-threat-landscape/rss.xml" htmlUrl="https://threats.wiz.io/" description="A comprehensive threat intelligence database of cloud security incidents, actors, tools and techniques. Powered by Wiz Research."/>
+      <outline text="Zero Day Initiative" type="rss" xmlUrl="https://www.zerodayinitiative.com/blog/?format=rss" htmlUrl="https://www.thezdi.com/blog/"/>
+      <outline text="Zynap" type="rss" xmlUrl="https://www.zynap.com/feed/" htmlUrl="https://www.zynap.com/"/>
+    </outline>
+    <outline text="All Posts">
+      <outline text="Helpnet Security" type="rss" xmlUrl="https://www.helpnetsecurity.com/feed/" htmlUrl="https://www.helpnetsecurity.com/" description="Daily information security news with a focus on enterprise security."/>
+    </outline>
+    <outline text="All posts About Skimmers"/>
+    <outline text="America"/>
+    <outline text="Anonymous"/>
+    <outline text="Apple">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/apple-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Application Security"/>
+    <outline text="APT"/>
+    <outline text="Artificial Intelligence"/>
+    <outline text="Ashley Madison breach"/>
+    <outline text="Automation"/>
+    <outline text="Big Data"/>
+    <outline text="Blockchain"/>
+    <outline text="Blue Team"/>
+    <outline text="Breadcrumbs"/>
+    <outline text="Business Continuity"/>
+    <outline text="Censorship"/>
+    <outline text="Cloud Security"/>
+    <outline text="Compliance"/>
+    <outline text="Countermeasures">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/countermeasures/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Cryptocurrency"/>
+    <outline text="Cryptography">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/cryptography/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Cyber AI"/>
+    <outline text="Cyber Attack"/>
+    <outline text="Cyber Attacks"/>
+    <outline text="Cyber Crime"/>
+    <outline text="Cyber Insurance"/>
+    <outline text="Cyber Security"/>
+    <outline text="Cyber Threat Intelligence">
+      <outline text="Infoblox Threat Intel" type="rss" xmlUrl="https://blogs.infoblox.com/category/cyber-threat-intelligence/feed/" htmlUrl="https://blogs.infoblox.com/category/cyber-threat-intelligence/feed/"/>
+    </outline>
+    <outline text="Cyber warfare"/>
+    <outline text="Cybercrime"/>
+    <outline text="Cybersecurity">
+      <outline text="NextGov" type="rss" xmlUrl="https://www.nextgov.com/rss/cybersecurity/" htmlUrl="https://www.nextgov.com/cybersecurity/"/>
+    </outline>
+    <outline text="Cyberwarfare"/>
+    <outline text="Dark Web News"/>
+    <outline text="Data and computer security">
+      <outline text="The Guardian" type="rss" xmlUrl="https://www.theguardian.com/technology/data-computer-security/rss" htmlUrl="https://www.theguardian.com/technology/data-computer-security" description="Latest news and features from theguardian.com, the world's leading liberal voice"/>
+    </outline>
+    <outline text="Data Breach"/>
+    <outline text="Data Breaches"/>
+    <outline text="Data Breaches News"/>
+    <outline text="Data Leak"/>
+    <outline text="Data Loss"/>
+    <outline text="Data Protection"/>
+    <outline text="Database Hacking">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/database-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="DDoS-for-Hire"/>
+    <outline text="Deep Web"/>
+    <outline text="Detection"/>
+    <outline text="Digital Forensics"/>
+    <outline text="Digital ID"/>
+    <outline text="Drones"/>
+    <outline text="Elections"/>
+    <outline text="Employment Fraud"/>
+    <outline text="Encryption"/>
+    <outline text="Endpoint Security"/>
+    <outline text="Expert Intel">
+      <outline text="Stripe OLT (Expert Intel)" type="rss" xmlUrl="https://stripeolt.com/knowledge-hub/expert-intel/feed/" htmlUrl="https://stripeolt.com/" description="Leading managed IT &amp; cyber security services, support and consultancy"/>
+    </outline>
+    <outline text="Exploitation"/>
+    <outline text="Exploits/Vulnerabilities">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/exploitsvulnerabilities/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Firewall Daily"/>
+    <outline text="Forensics">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/forensics/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Fraud &amp; Identity Theft"/>
+    <outline text="Hacker Culture">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/hacker-culture/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Hacker News"/>
+    <outline text="Hacking"/>
+    <outline text="Hacking News">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/hacking-news/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Hacking Tools">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/hacking-tools/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Hacktivism"/>
+    <outline text="Hardware Hacking">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/hardware-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="History"/>
+    <outline text="Human Factor"/>
+    <outline text="ICS-SCADA"/>
+    <outline text="ICS/OT"/>
+    <outline text="Identity &amp; Access"/>
+    <outline text="Identity Access Management"/>
+    <outline text="Incident Response"/>
+    <outline text="Industry Announcements"/>
+    <outline text="Information Gathering"/>
+    <outline text="Infostealers">
+      <outline text="Infostealers by HudsonRock" type="rss" xmlUrl="https://www.infostealers.com/topic/infostealers/feed/" htmlUrl="https://www.infostealers.com/topic/infostealers/" description="InfoStealers"/>
+    </outline>
+    <outline text="Intelligence"/>
+    <outline text="Internet of Things"/>
+    <outline text="Internet of Things (IoT)"/>
+    <outline text="Internet Security"/>
+    <outline text="Investigations"/>
+    <outline text="IoT Security"/>
+    <outline text="Labs">
+      <outline text="McAfee Labs" type="rss" xmlUrl="https://www.mcafee.com/blogs/other-blogs/mcafee-labs/feed/" htmlUrl="https://www.mcafee.com/blogs/other-blogs/mcafee-labs/feed/" description="Internet Security News"/>
+    </outline>
+    <outline text="Latest Breaches">
+      <outline text="Have I Been Pwned" type="rss" xmlUrl="https://feeds.feedburner.com/HaveIBeenPwnedLatestBreaches" htmlUrl="https://haveibeenpwned.com/" description="The latest publicly leaked data breaches to hit Have I Been Pwned"/>
+    </outline>
+    <outline text="Latest Warnings"/>
+    <outline text="Law &amp; Order"/>
+    <outline text="Laws and regulations"/>
+    <outline text="Leadership"/>
+    <outline text="Leaks"/>
+    <outline text="Legal Issues">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/legal-issues/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Linux Hacking">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/linux-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Machine Learning"/>
+    <outline text="Maintaining Access"/>
+    <outline text="Malware">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/virustrojanswormsrootkits/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+      <outline text="Infostealers by HudsonRock" type="rss" xmlUrl="https://www.infostealers.com/topic/malware/feed/" htmlUrl="https://www.infostealers.com/topic/malware/" description="InfoStealers"/>
+    </outline>
+    <outline text="Malware &amp; Threats"/>
+    <outline text="Malware Analysis"/>
+    <outline text="Malware Attack"/>
+    <outline text="Managed Services"/>
+    <outline text="Metasploit"/>
+    <outline text="Middle East &amp; North Africa"/>
+    <outline text="Mobile"/>
+    <outline text="Mobile &amp; Wireless"/>
+    <outline text="Mobile Security"/>
+    <outline text="Mobile Threats">
+      <outline text="Doctor Web" type="rss" xmlUrl="https://news.drweb.com/rss/get/?c=38" htmlUrl="https://news.drweb.com/news/" description="Doctor Web news - Threats to mobile devices"/>
+    </outline>
+    <outline text="Nation State"/>
+    <outline text="Nation-State"/>
+    <outline text="Ne'er-Do-Well News"/>
+    <outline text="Network PenTest"/>
+    <outline text="Network Security"/>
+    <outline text="Networking Hacking Tools">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/networking-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="News">
+      <outline text="NCSC (UK)" type="rss" xmlUrl="https://www.ncsc.gov.uk/api/1/services/v1/news-rss-feed.xml" htmlUrl="https://www.ncsc.gov.uk/" description="This includes feeds from news"/>
+    </outline>
+    <outline text="NSA"/>
+    <outline text="Other"/>
+    <outline text="Password Attacks"/>
+    <outline text="Password Cracking Tools">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/password-cracking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Payment Security"/>
+    <outline text="Pharma Wars"/>
+    <outline text="Phishing">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/phishing/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Phishing Scam"/>
+    <outline text="Physical and Information Security Convergence"/>
+    <outline text="Post Exploitation"/>
+    <outline text="Privacy">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/privacy/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Privacy &amp; Compliance"/>
+    <outline text="Ransomware"/>
+    <outline text="Ransomware News"/>
+    <outline text="Real-time Threat News">
+      <outline text="Doctor Web" type="rss" xmlUrl="https://news.drweb.com/rss/get/?c=23" htmlUrl="https://news.drweb.com/news/" description="Doctor Web news - Real-time threat news"/>
+    </outline>
+    <outline text="Recent Entries">
+      <outline text="VulDB" type="rss" xmlUrl="https://vuldb.com/rss/recent" htmlUrl="https://vuldb.com/" description="Recent Entries"/>
+    </outline>
+    <outline text="Reporting"/>
+    <outline text="Reports">
+      <outline text="NCSC (UK)" type="rss" xmlUrl="https://www.ncsc.gov.uk/api/1/services/v1/report-rss-feed.xml" htmlUrl="https://www.ncsc.gov.uk/" description="This includes feeds from report"/>
+    </outline>
+    <outline text="Research"/>
+    <outline text="Research &amp; Threat Intelligence"/>
+    <outline text="Rest of World"/>
+    <outline text="Reverse Engineering"/>
+    <outline text="Risk Management"/>
+    <outline text="Russia's War on Ukraine"/>
+    <outline text="Scam"/>
+    <outline text="Scams and Fraud"/>
+    <outline text="Secplicity">
+      <outline text="WatchGuard Seplicity" type="rss" xmlUrl="https://www.watchguard.com/wgrd-security-hub/secplicity-blog/feed" htmlUrl="https://www.watchguard.com/" description="Secplicity provides daily video and editorial content about IT security for today’s busy professional."/>
+    </outline>
+    <outline text="Secure Coding">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/secure-coding/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Security">
+      <outline text="Ars Technica" type="rss" xmlUrl="https://arstechnica.com/tag/security/feed/" htmlUrl="https://arstechnica.com/" description="Serving the Technologist since 1998. News, reviews, and analysis."/>
+      <outline text="CIO Magazine" type="rss" xmlUrl="https://www.cio.com/security/feed/" htmlUrl="https://www.cio.com/"/>
+      <outline text="Elastic" type="rss" xmlUrl="https://www.elastic.co/security-labs/rss/feed.xml" htmlUrl="https://www.elastic.co/security-labs" description="Trusted security news &amp; research from the team at Elastic."/>
+      <outline text="TechCrunch" type="rss" xmlUrl="https://techcrunch.com/category/security/feed/" htmlUrl="https://techcrunch.com/category/security/" description="Startup and Technology News"/>
+      <outline text="TechRepublic" type="rss" xmlUrl="https://www.techrepublic.com/rssfeeds/topic/security/?feedType=rssfeeds" htmlUrl="https://www.techrepublic.com/topic/security/" description="News, Tips, and Advice for Technology Professionals"/>
+      <outline text="WIRED" type="rss" xmlUrl="https://www.wired.com/feed/category/security/latest/rss" htmlUrl="https://www.wired.com/" description="Channel Description"/>
+      <outline text="ZDNet" type="rss" xmlUrl="https://www.zdnet.com/rss/news/" htmlUrl="https://www.zdnet.com/topic/security/rss.xml" description="Most recent news"/>
+    </outline>
+    <outline text="Security Blog"/>
+    <outline text="Security Software">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/security-software/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Security Tools"/>
+    <outline text="SIM Swapping"/>
+    <outline text="Smartphone PenTest"/>
+    <outline text="Sniffing &amp; Spoofing"/>
+    <outline text="Social Engineering">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/social-engineering/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Social Networks"/>
+    <outline text="Spam"/>
+    <outline text="Spam Nation"/>
+    <outline text="Spammers &amp; Scammers">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/spammers-scammers/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Stupid E-mails">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/stupid-emails/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Supply Chain Security"/>
+    <outline text="Surveillance"/>
+    <outline text="Target: SmAll posts Businesses"/>
+    <outline text="Tax Refund Fraud"/>
+    <outline text="Technology"/>
+    <outline text="Telecomms Hacking">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/telecomms-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Terrorism"/>
+    <outline text="The Coming Storm"/>
+    <outline text="The Internet of Things"/>
+    <outline text="Threat and Incidents">
+      <outline text="CERT-FR MENACES ET INCIDENTS" type="rss" xmlUrl="https://cert.cyber.gouv.fr/cti/feed/" htmlUrl="https://www.cert.ssi.gouv.fr/feed/" description="Centre gouvernemental de veille, d'alerte et de réponse aux attaques informatiques."/>
+    </outline>
+    <outline text="Threat Center"/>
+    <outline text="Threat Intel">
+      <outline text="CERT EU" type="rss" xmlUrl="https://cert.europa.eu/publications/threat-intelligence-rss" htmlUrl="https://cert.europa.eu/publications/threat-intelligence/" description="RSS feed for the latest 10 publications of type Threat Intelligence."/>
+    </outline>
+    <outline text="Threat Intel Research"/>
+    <outline text="Threat Intelligence">
+      <outline text="Okta" type="rss" xmlUrl="https://www.okta.com/blog/threat-intelligence.rss" htmlUrl="https://www.okta.com/blog/threat-intelligence" description="Okta&amp;apos;s Threat Intelligence and Cyber Defense teams provide timely threat intelligence, compromise indicators, and technical countermeasures to identity-based attacks."/>
+    </outline>
+    <outline text="Threat Labs">
+      <outline text="NetSkope" type="rss" xmlUrl="https://www.netskope.com/blog/category/netskope-threat-labs/feed" htmlUrl="https://www.netskope.com/blog/category/netskope-threat-labs/feed"/>
+    </outline>
+    <outline text="Threat Research">
+      <outline text="Crowdstrike" type="rss" xmlUrl="https://www.crowdstrike.com/blog/category/threat-intel-research/feed" htmlUrl="https://www.crowdstrike.com/blog/category/threat-intel-research/feed"/>
+      <outline text="Google Threat Analysis Group" type="rss" xmlUrl="https://blog.google/threat-analysis-group/rss/" htmlUrl="https://blog.google/threat-analysis-group/rss/"/>
+      <outline text="Qualys Blog" type="rss" xmlUrl="https://blog.qualys.com/vulnerabilities-threat-research/feed" htmlUrl="https://blog.qualys.com/" description="Expert network security guidance and news"/>
+      <outline text="Stripe OLT (Threat Research)" type="rss" xmlUrl="https://stripeolt.com/knowledge-hub/threat-research/feed/" htmlUrl="https://stripeolt.com/" description="Leading managed IT &amp; cyber security services, support and consultancy"/>
+    </outline>
+    <outline text="Threats"/>
+    <outline text="Tier 1 - Highest value for IOCs and artifacts">
+      <outline text="ANY.RUN" type="rss" xmlUrl="https://any.run/cybersecurity-blog/feed/" htmlUrl="https://any.run/cybersecurity-blog/feed/" description="Cybersecurity Blog covers topics for experienced professionals as well as for those new to it."/>
+      <outline text="Cisco Talos Blog" type="rss" xmlUrl="https://blog.talosintelligence.com/rss/" htmlUrl="https://blog.talosintelligence.com/" description="Talos intelligence and world-class threat research team better protects you and your organization against known and emerging cybersecurity threats."/>
+      <outline text="Crowdstrike" type="rss" xmlUrl="https://www.crowdstrike.com/en-us/blog/feed" htmlUrl="https://www.crowdstrike.com/en-us/blog/"/>
+      <outline text="Didier Stevens Blog" type="rss" xmlUrl="https://blog.didierstevens.com/feed/" htmlUrl="https://blog.didierstevens.com/" description="(blog 'DidierStevens)"/>
+      <outline text="DoublePulsar (Kevin Beaumont)" type="rss" xmlUrl="https://doublepulsar.com/feed" htmlUrl="https://doublepulsar.com/?source=rss----8343faddf0ec---4" description="Cybersecurity from the trenches, written by Kevin Beaumont. Opinions are of the author alone, not their employer. - Medium"/>
+      <outline text="Google Project Zero" type="rss" xmlUrl="https://projectzero.google/feed.xml" htmlUrl="https://projectzero.google/" description="Make zeroday hard"/>
+      <outline text="Hexacorn" type="rss" xmlUrl="https://www.hexacorn.com/blog/feed/" htmlUrl="https://www.hexacorn.com/blog/" description="Hexacorn"/>
+      <outline text="Malwarebytes Labs" type="rss" xmlUrl="https://www.malwarebytes.com/blog/feed/index.xml" htmlUrl="https://www.malwarebytes.com/" description="Cyber Security Software &amp; Anti-Malware"/>
+      <outline text="MalwareTech" type="rss" xmlUrl="https://www.malwaretech.com/feed" htmlUrl="https://malwaretech.com/" description="A mix of in-depth nuanced takes on current events and highly technical original research by Marcus Hutchins. I cover a wide array of topics such as vulnerability research, threat intelligence, national security, reverse engineering, and Windows internals."/>
+      <outline text="Microsoft Security Blog" type="rss" xmlUrl="https://www.microsoft.com/en-us/security/blog/feed/" htmlUrl="https://www.microsoft.com/en-us/security/blog/" description="Expert coverage of cybersecurity topics"/>
+      <outline text="Palo Alto Networks Unit 42" type="rss" xmlUrl="https://unit42.paloaltonetworks.com/feed/" htmlUrl="https://unit42.paloaltonetworks.com/" description="Palo Alto Networks"/>
+      <outline text="Rapid7 Blog" type="rss" xmlUrl="https://www.rapid7.com/rss.xml" htmlUrl="https://www.rapid7.com/blog/" description="Rapid7 transforms data into insight, empowering security professionals to progress and protect their organizations."/>
+      <outline text="SANS Internet Storm Center" type="rss" xmlUrl="https://isc.sans.edu/rssfeed.xml" htmlUrl="https://isc.sans.edu/" description="SANS Internet Storm Center - Cooperative Cyber Security Monitor"/>
+      <outline text="SecureList by Kaspersky" type="rss" xmlUrl="https://securelist.com/feed/" htmlUrl="https://securelist.com/"/>
+      <outline text="SentinelOne Labs" type="rss" xmlUrl="https://www.sentinelone.com/labs/feed/" htmlUrl="https://www.sentinelone.com/labs/" description="Next Generation Endpoint Security"/>
+      <outline text="Zero Day Initiative Blog" type="rss" xmlUrl="https://www.thezdi.com/blog?format=rss" htmlUrl="https://www.zerodayinitiative.com/blog/"/>
+    </outline>
+    <outline text="Tier 2 - Trend analysis occasional IOCs">
+      <outline text="BleepingComputer" type="rss" xmlUrl="https://www.bleepingcomputer.com/feed/" htmlUrl="https://www.bleepingcomputer.com/" description="BleepingComputer - All Stories"/>
+      <outline text="CSO Online" type="rss" xmlUrl="https://www.csoonline.com/feed/" htmlUrl="https://www.csoonline.com/in/" description="Security at the speed of business"/>
+      <outline text="Dark Reading" type="rss" xmlUrl="https://www.darkreading.com/rss.xml" htmlUrl="https://www.darkreading.com/" description="Public RSS feed"/>
+      <outline text="Krebs on Security" type="rss" xmlUrl="https://krebsonsecurity.com/feed/" htmlUrl="https://krebsonsecurity.com/" description="In-depth security news and investigation"/>
+      <outline text="Mandiant" type="rss" xmlUrl="https://www.mandiant.com/resources/blog/rss.xml" htmlUrl="https://www.mandiant.com/"/>
+      <outline text="SecurityWeek" type="rss" xmlUrl="https://www.securityweek.com/feed/" htmlUrl="https://www.securityweek.com/" description="Cybersecurity News, Insights &amp; Analysis"/>
+      <outline text="The Hacker News" type="rss" xmlUrl="https://feeds.feedburner.com/TheHackersNews?format=xml" htmlUrl="https://thehackernews.com/"/>
+      <outline text="The Record from Recorded Future News" type="rss" xmlUrl="https://therecord.media/feed" htmlUrl="https://therecord.media/" description="The Record by Recorded Future News gives exclusive, behind-the-scenes access to leaders, policymakers, researchers, and the shadows of the cyber underground."/>
+      <outline text="The Register" type="rss" xmlUrl="https://www.theregister.com/security/headlines.atom" htmlUrl="https://www.theregister.com/" description="Articles from www.theregister.com"/>
+    </outline>
+    <outline text="Tier 3 - Vulnerability management and CVE">
+      <outline text="Acunetix Blog" type="rss" xmlUrl="https://www.acunetix.com/blog/feed/" htmlUrl="https://www.acunetix.com/blog/" description="Is Your Website Hackable?"/>
+      <outline text="ImmuniWeb Blog" type="rss" xmlUrl="https://www.immuniweb.com/rssblog.rss" htmlUrl="https://www.immuniweb.com/blog/" description="Cybercrime Investigations Weekly"/>
+      <outline text="Invicti Blog" type="rss" xmlUrl="https://www.invicti.com/blog/web-security/rss.xml" htmlUrl="https://www.invicti.com/blog/"/>
+      <outline text="PortSwigger Research" type="rss" xmlUrl="https://portswigger.net/research/rss" htmlUrl="https://portswigger.net/research/"/>
+      <outline text="Qualys Blog" type="rss" xmlUrl="https://blog.qualys.com/feed" htmlUrl="https://blog.qualys.com/" description="Expert network security guidance and news"/>
+      <outline text="SecPod Blog" type="rss" xmlUrl="https://www.secpod.com/blog/rss.xml" htmlUrl="https://www.secpod.com/blog/"/>
+      <outline text="Tenable Blog" type="rss" xmlUrl="https://feeds.feedburner.com/tenable/qaXL" htmlUrl="https://www.tenable.com/blog/"/>
+    </outline>
+    <outline text="Tier 4 - Offensive security and red team">
+      <outline text="Hack the Box" type="rss" xmlUrl="https://www.hackthebox.com/rss/blog/all" htmlUrl="https://www.hackthebox.com/rss/blog/all" description="All the latest news and insights about cybersecurity from Hack The Box. Hacking trends, insights, interviews, stories, and much more"/>
+      <outline text="Intigriti Blog" type="rss" xmlUrl="https://www.intigriti.com/blog/feed" htmlUrl="https://www.intigriti.com/blog/" description="Bug Bounty &amp; Agile Pentesting Platform"/>
+      <outline text="Outflank Blog" type="rss" xmlUrl="https://www.outflank.nl/blog/feed/" htmlUrl="https://www.outflank.nl/blog/" description="Clear advice with a hacker mindset"/>
+      <outline text="ProjectDiscovery Blog" type="rss" xmlUrl="https://projectdiscovery.io/rss.xml" htmlUrl="https://projectdiscovery.io/blog/" description="Latest stories, research, and updates from the ProjectDiscovery team"/>
+      <outline text="TrustedSec Blog" type="rss" xmlUrl="https://www.trustedsec.com/feed.rss" htmlUrl="https://trustedsec.com/blog/" description="The latest blog and podcast posts from TrustedSec."/>
+    </outline>
+    <outline text="Tier 5 - Cloud and container security">
+      <outline text="Aqua Cloud Native Blog" type="rss" xmlUrl="https://blog.aquasec.com/rss.xml" htmlUrl="https://www.aquasec.com/blog/" description="The cloud native security blog: container security, Kubernetes Security, Docker Security, DevOps Tools, DevSecOps, image scanning, Continuous integration, Runtime protection and more."/>
+      <outline text="AWS Security" type="rss" xmlUrl="https://aws.amazon.com/blogs/security/feed/" htmlUrl="https://aws.amazon.com/blogs/security/" description="The latest AWS security, identity, and compliance launches, announcements, and how-to posts."/>
+      <outline text="WIZ Blog" type="rss" xmlUrl="https://www.wiz.io/feed/rss.xml" htmlUrl="https://www.wiz.io/" description="Guides, announcements, and articles about Cloud Security and the Wiz platform."/>
+    </outline>
+    <outline text="Tier 6 - Application and API security">
+      <outline text="Imperva Blog" type="rss" xmlUrl="https://www.imperva.com/blog/feed/" htmlUrl="https://www.imperva.com/blog/" description="Imperva Cybersecurity Blog"/>
+      <outline text="Salt Security Blog" type="rss" xmlUrl="https://salt.security/blog/rss.xml" htmlUrl="https://salt.security/blog/" description="API Security Blog. Get all the latest information on API security including industry news, API vulnerabilities, and API attack protection strategies."/>
+      <outline text="Semgrep Blog" type="rss" xmlUrl="https://semgrep.dev/blog/rss/" htmlUrl="https://semgrep.dev/blog/" description="We are a startup passionate about improving software security and reliability."/>
+      <outline text="Wallarm Blog" type="rss" xmlUrl="https://lab.wallarm.com/feed/" htmlUrl="https://lab.wallarm.com/" description="Advanced API Security"/>
+    </outline>
+    <outline text="Tier 7 - Identity access and zero trust">
+      <outline text="Identity Defined Security Alliance Blog" type="rss" xmlUrl="https://www.idsalliance.org/feed/" htmlUrl="https://www.idsalliance.org/blog/"/>
+      <outline text="NetSkope" type="rss" xmlUrl="https://www.netskope.com/feed" htmlUrl="https://www.netskope.com/"/>
+      <outline text="Okta Security" type="rss" xmlUrl="https://sec.okta.com/rss.xml" htmlUrl="https://sec.okta.com/articles/" description="The Okta security team's goal is to provide practical web security tools, solutions, and education to help make all applications safer. Read our security research and find our Github projects."/>
+    </outline>
+    <outline text="Tier 8 - OT ICS critical infrastructure">
+      <outline text="Industrial Cyber" type="rss" xmlUrl="https://industrialcyber.co/feed/" htmlUrl="https://industrialcyber.co/" description="Industrial and OT Cybersecurity News, Analysis, and Resources for Manufacturing and Critical Infrastructure"/>
+    </outline>
+    <outline text="Tier 9 - Personal researcher and practitioner blogs">
+      <outline text="Graham Cluley" type="rss" xmlUrl="https://grahamcluley.com/feed/" htmlUrl="https://grahamcluley.com/writing/" description="Cybersecurity keynote speaker"/>
+      <outline text="IT Security Expert" type="rss" xmlUrl="https://blog.itsecurityexpert.co.uk/feeds/posts/default?alt=atom" htmlUrl="https://blog.itsecurityexpert.co.uk/" description="Independent cybersecurity analysis focused on AI security, operational resilience, control assurance and proving what really works."/>
+      <outline text="Lohrmann on Cybersecurity" type="rss" xmlUrl="https://feeds.feedburner.com/govtech/blogs/lohrmann_on_infrastructure" htmlUrl="https://www.govtech.com/blogs/lohrmann-on-cybersecurity" description="Lohrmann on Cybersecurity"/>
+      <outline text="Marco Ramilli Blog" type="rss" xmlUrl="https://marcoramilli.com/feed/" htmlUrl="https://marcoramilli.com/blog/"/>
+      <outline text="Palmer on Cyber" type="rss" xmlUrl="https://feeds.feedburner.com/mattpalmeroncybersecurity" htmlUrl="https://mattpalmer.net/palmeroncyber" description="Comment from Matt Palmer on cyber security and resilience"/>
+      <outline text="Schneier on Security" type="rss" xmlUrl="https://www.schneier.com/feed/" htmlUrl="https://www.schneier.com/"/>
+      <outline text="Scott Helme" type="rss" xmlUrl="https://scotthelme.co.uk/rss/" htmlUrl="https://scotthelme.co.uk/" description="Hi, I'm Scott Helme, a Security Researcher, Entrepreneur and International Speaker. I'm the creator of Report URI and Security Headers, and I deliver world renowned training on Hacking and Encryption."/>
+      <outline text="Tao Security" type="rss" xmlUrl="https://taosecurity.blogspot.com/feeds/posts/default?alt=rss" htmlUrl="https://taosecurity.blogspot.com/" description="Richard Bejtlich's blog on digital security, strategic thought, and military history."/>
+      <outline text="The Last Watchdog" type="rss" xmlUrl="https://www.lastwatchdog.com/feed/" htmlUrl="https://www.lastwatchdog.com/" description="on Internet security by Byron Acohido"/>
+      <outline text="Troy Hunt" type="rss" xmlUrl="https://www.troyhunt.com/rss/" htmlUrl="https://www.troyhunt.com/" description="Hi, I'm Troy Hunt, I write this blog, run &quot;Have I Been Pwned&quot; and am a Microsoft Regional Director and MVP who travels the world speaking at events and training technology professionals"/>
+    </outline>
+    <outline text="Tier 10 - Newsletters and community">
+      <outline text="CISO Series" type="rss" xmlUrl="https://cisoseries.com/feed/" htmlUrl="https://cisoseries.com/" description="Security Podcasts for Cybersecurity Professionals"/>
+      <outline text="Cyber Builders" type="rss" xmlUrl="https://cyberbuilders.substack.com/feed" htmlUrl="https://cyberbuilders.substack.com/" description="Future of Cybersecurity: A Collaborative Sharing Community of Entrepreneurs, Security Practitioners &amp; Industry Leaders. &#10;&#10;Be Part of the Community - Join Cyber Builders Today!"/>
+      <outline text="Google Online Security Blog" type="rss" xmlUrl="http://feeds.feedburner.com/GoogleOnlineSecurityBlog" htmlUrl="https://security.googleblog.com/" description="The latest news and insights from Google on security and safety on the Internet."/>
+      <outline text="tldr sec" type="rss" xmlUrl="https://rss.beehiiv.com/feeds/xgTKUmMmUm.xml" htmlUrl="https://tldrsec.com/" description="The best way to keep up with cybersecurity research. Join &gt;90,000 security professionals getting the best tools, talks, and resources right in their inbox for free."/>
+      <outline text="Unsupervised Learning Daniel Miessler" type="rss" xmlUrl="https://danielmiessler.com/feed.rss" htmlUrl="https://danielmiessler.com/blog/" description="SECURITY | AI | PURPOSE :: Building AI that upgrades humans."/>
+      <outline text="Venture in Security" type="rss" xmlUrl="https://ventureinsecurity.net/feed" htmlUrl="https://ventureinsecurity.net/" description="Helping security practitioners, entrepreneurs, investors and executives build the future of cybersecurity"/>
+    </outline>
+    <outline text="Tier 11 - MSSP SOC and consulting blogs">
+      <outline text="Fidelis Security" type="rss" xmlUrl="https://fidelissecurity.com/feed/" htmlUrl="https://fidelissecurity.com/" description="Unified Threat Detection and Response Platform"/>
+      <outline text="MazeBolt Security Blog" type="rss" xmlUrl="https://mazebolt.com/feed" htmlUrl="https://mazebolt.com/blog/"/>
+      <outline text="Proofpoint" type="rss" xmlUrl="https://www.proofpoint.com/us/rss.xml"/>
+      <outline text="SOC Prime Blog" type="rss" xmlUrl="https://socprime.com/feed/" htmlUrl="https://socprime.com/blog/"/>
+      <outline text="Tripwire Blog" type="rss" xmlUrl="https://www.tripwire.com/state-of-security/feed/" htmlUrl="https://www.tripwire.com/state-of-security"/>
+      <outline text="UpGuard Blog" type="rss" xmlUrl="https://www.upguard.com/blog/rss.xml" htmlUrl="https://origin.upguard.com/" description="UpGuard's blog covers third-party risk management, attack surface management, cybersecurity, compliance and regulations, data breaches, and DevOps."/>
+    </outline>
+    <outline text="Time to Patch"/>
+    <outline text="Tracking &amp; Law Enforcement"/>
+    <outline text="UK &amp; Europe"/>
+    <outline text="Uncategorized">
+      <outline text="CISA ICS Advisories" type="rss" xmlUrl="https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml" htmlUrl="https://www.cisa.gov/"/>
+      <outline text="FreshRSS releases" type="rss" xmlUrl="https://github.com/FreshRSS/FreshRSS/releases.atom" htmlUrl="https://github.com/FreshRSS/FreshRSS/" description="FreshRSS releases @ GitHub"/>
+    </outline>
+    <outline text="UNIX Hacking">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/unix-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Virology">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/virology/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Virus Reviews">
+      <outline text="Doctor Web" type="rss" xmlUrl="https://news.drweb.com/rss/get/?c=10" htmlUrl="https://news.drweb.com/news/" description="Doctor Web news - Virus reviews"/>
+    </outline>
+    <outline text="Vulnerabilities"/>
+    <outline text="Vulnerability"/>
+    <outline text="Vulnerability Analysis"/>
+    <outline text="Web Exploitation"/>
+    <outline text="Web Fraud 2.0"/>
+    <outline text="Web Hacking">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/web-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Web Information Gathering"/>
+    <outline text="Web Maintaining Access"/>
+    <outline text="Web PenTest"/>
+    <outline text="Web Vulnerability Analysis"/>
+    <outline text="WikiLeaks"/>
+    <outline text="Windows Hacking">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/windows-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Wireless"/>
+    <outline text="Wireless Hacking">
+      <outline text="Darknet" type="rss" xmlUrl="https://www.darknet.org.uk/category/wireless-hacking/feed/" htmlUrl="https://www.darknet.org.uk/" description="Darknet is your best source for the latest hacking tools, hacker news, cyber security best practices, ethical hacking &amp; pen-testing."/>
+    </outline>
+    <outline text="Zero-Day"/>
+  </body>
+</opml>
