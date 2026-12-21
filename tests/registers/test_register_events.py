@@ -953,10 +953,23 @@ def test_an_intent_rewritten_after_the_decision_files_the_bytes_decided_on(lab, 
     assert (inbox / "decided" / "completed" / name).read_bytes() == original
 
 
-def _open_fds():
+def _open_fds(under=None):
+    """The process's open descriptors, or with ``under`` only those whose file is below that
+    directory: a count of the whole process also moves when an earlier test's leftover object is
+    collected mid-test and closes its descriptor (14 == 15 on a CI shard, 2026-12-21)."""
     for d in ("/proc/self/fd", "/dev/fd"):
         if os.path.isdir(d):
-            return len(os.listdir(d))
+            if under is None:
+                return len(os.listdir(d))
+            root = str(pathlib.Path(under).resolve()) + os.sep
+            n = 0
+            for fd in os.listdir(d):
+                try:
+                    target = os.readlink(os.path.join(d, fd))
+                except OSError:
+                    continue  # closed between listing and reading it
+                n += target.startswith(root)
+            return n
     pytest.skip("no /proc/self/fd or /dev/fd to count descriptors with")
 
 
@@ -967,8 +980,8 @@ def test_a_run_releases_the_descriptors_of_intents_it_does_not_move(lab, inbox):
     for i in range(12):
         _intent(inbox, f"promote-{i}", record=U["LL-003"], **{"from": "open", "to": "partial"}, reason="x")  # fmt: skip
     d = _decider(lab, inbox)
-    before = _open_fds()
+    before = _open_fds(inbox)
     out = d.decide_all(dry_run=True)
     assert len(out) == 12
-    assert _open_fds() == before
+    assert _open_fds(inbox) == before
     assert d.movers._held == {}
