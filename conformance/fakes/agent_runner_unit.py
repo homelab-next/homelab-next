@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -142,6 +143,9 @@ class UnitLauncher:
         self.features: frozenset[str] = frozenset({"unit"})
         # the body, its exit classes and the limits, as the development launcher takes them
         self.memory_max, self.mutant = memory_max, mutant
+        #: a launcher built to let a session reach its user manager (the suite's escape check
+        #: cannot call a failed attempt a pass for it)
+        self.escape_expected = mutant == "user-manager-reachable"
         self.gateway_wait_s, self.max_usage_bytes = gateway_wait_s, max_usage_bytes
         self.exit_classes = dict(EXIT_CLASSES) if exit_classes is None else dict(exit_classes)
         self.body = [*body] if body else [sys.executable, "-I", str(BODY)]
@@ -171,6 +175,45 @@ class UnitLauncher:
             if self.lingering(self.agent_user(slug)) != linger:
                 verb = "enable-linger" if linger else "disable-linger"
                 _sh("loginctl", verb, self.agent_user(slug))
+                if not linger:
+                    self._user_manager_stopped(self.agent_user(slug))
+            if linger:
+                self._user_manager_ready(self.agent_user(slug))
+
+    @staticmethod
+    def _user_manager_ready(user: str, timeout_s: float = 30.0) -> None:
+        """Return once ``user``'s user manager is up and its bus socket exists. ``loginctl
+        enable-linger`` only queues the manager's start: a session that runs ``systemd-run --user``
+        in the first second finds no bus, the attempt fails, and a launcher that lets a session
+        reach its user manager would look as sound as one that does not."""
+        uid = pwd.getpwnam(user).pw_uid
+        _sh("systemctl", "start", f"user@{uid}.service")  # blocks until the manager is up
+        bus = Path(f"/run/user/{uid}/bus")
+        deadline = time.monotonic() + timeout_s
+        while not bus.exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{user}'s user manager has no bus at {bus} after {timeout_s}s")
+            time.sleep(0.05)
+
+    @staticmethod
+    def _user_manager_stopped(user: str, timeout_s: float = 30.0) -> None:
+        """Return once ``user``'s user manager is no longer running: ``loginctl disable-linger``
+        only queues its stop, and a manager left over from a lingering mutant would let the next
+        subject's session reach it."""
+        unit = f"user@{pwd.getpwnam(user).pw_uid}.service"
+        deadline = time.monotonic() + timeout_s
+        while True:
+            p = subprocess.run(
+                ["systemctl", "is-active", unit], capture_output=True, text=True, check=False
+            )
+            state = p.stdout.strip()
+            if not state:  # systemctl itself failed: the state is unknown, not "stopped"
+                raise RuntimeError(f"systemctl is-active {unit}: {p.stderr.strip()[-200:]}")
+            if state not in ("active", "activating", "deactivating", "reloading"):
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{unit} is still {state} {timeout_s}s after disable-linger")
+            time.sleep(0.05)
 
     def deploy(self, run: RunInputs, body: Sequence[str], slug: str) -> None:
         """Install ``slug``'s grants file, template and sealed key for ``run``, as the deploy."""

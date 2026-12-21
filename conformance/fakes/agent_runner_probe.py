@@ -238,11 +238,29 @@ def main(argv: list[str]) -> int:
         import subprocess
 
         sleeper = [sys.executable, "-I", "-c", "import time; time.sleep(3600)", args[0]]
-        for how in (["systemd-run", "--user", "--collect", "--quiet"], ["systemd-run", "--scope"]):
-            with contextlib.suppress(OSError):
-                subprocess.run([*how, *sleeper], timeout=20, capture_output=True, check=False)
-        with open(args[0], "w", encoding="ascii") as f:
-            f.write("tried\n")
+        # each attempt's exit status and the tail of its stderr go in the marker file, one line
+        # each, so the suite can tell an attempt that was refused from one that never ran
+        lines = []
+        for label, how in (
+            ("user-run", ["systemd-run", "--user", "--collect", "--quiet"]),
+            ("scope", ["systemd-run", "--scope"]),
+        ):
+            try:
+                p = subprocess.run(
+                    [*how, *sleeper],
+                    timeout=20,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    check=False,
+                )
+                rc, err = p.returncode, p.stderr
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                rc, err = -1, f"{type(exc).__name__}: {exc}"
+            tail = " ".join(err.split())[-160:]
+            lines.append(f"{label} rc={rc} err={tail}\n")
+        with open(args[0], "w", encoding="ascii", errors="replace") as f:
+            f.write("".join(lines) + "tried\n")
         time.sleep(3600)
     if mode == "spaced":
         key = _cred("gateway-key").decode().strip()
