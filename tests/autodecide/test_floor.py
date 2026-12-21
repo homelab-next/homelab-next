@@ -206,3 +206,91 @@ def test_the_result_serialises():
     assert d["severity_floor"] == "high" and d["floor_detail"]["answers"]["deletes_existing"] == {
         "filer": "no", "validator": "yes", "clef": "no",
     }  # fmt: skip
+
+
+# ---- findings of the pre-push review --------------------------------------------------------
+@pytest.mark.parametrize("p", [-1, -0.5, 1.5, 2, float("nan"), float("inf"), -float("inf")])
+def test_a_probability_outside_zero_one_is_unsure_never_no(p):
+    assert floor.answer_from_probability(p) == "unsure"
+    assert floor.clef_answers({"modifies_access": p})["modifies_access"] == "unsure"
+
+
+def test_a_later_block_cannot_hide_a_yes_even_if_the_policy_drops_the_block_check():
+    p = detection()
+    two = p.replace("---\n\n", "---\n---\nmodifies_access: yes\n---\n\n", 1)
+    pol = policy()
+    pol["never_auto"] = {"front_matter": []}  # the policy switches its own block checks off
+    d = run(two, verdict(p), pol=pol, name=DET_NAME)
+    assert d.decision == "person" and d.severity_floor == "high"
+    v = verdict(p)
+    v2 = v.replace("---\n\n", "---\n---\ndeletes_existing: yes\n---\n\n", 1)
+    d = run(p, v2, pol=pol, name=DET_NAME)
+    assert d.severity_floor == "high" and d.decision == "person"
+
+
+def test_a_waived_floor_is_never_enforceable():
+    p = detection()
+    d = run(p, verdict(p), name=DET_NAME, clef=None, floor="waive")
+    assert (d.decision, d.enforceable) == ("approve", False)
+    assert run(p, verdict(p, "CONTRADICTED"), name=DET_NAME, floor="waive").decision == "person"
+
+
+# ---- findings of the test-coverage review -----------------------------------------------------
+@pytest.mark.parametrize("bad", [[], "yes", 5, None])
+def test_a_clef_value_that_is_not_an_object_answers_nothing_so_it_is_unsure(bad):
+    assert floor.clef_answers(bad) == {}
+    p = detection()
+    d = run(p, verdict(p), name=DET_NAME, clef=bad)
+    assert (d.decision, d.code) == ("person", "floor-high")
+
+
+@pytest.mark.parametrize(
+    "blocks, q, expected",
+    [
+        ([{"modifies_access": "no"}, {"modifies_access": "yes"}], "modifies_access", "yes"),
+        ([{"modifies_access": "yes"}, {"modifies_access": "no"}], "modifies_access", "yes"),
+        ([{"modifies_access": "no"}, {}], "modifies_access", "unsure"),
+        ([{}, {}], "modifies_access", "unsure"),
+        ([], "modifies_access", "unsure"),
+        ([{"modifies_access": ""}], "modifies_access", "unsure"),
+        ([{"modifies_access": 0}], "modifies_access", "unsure"),
+        ([{"modifies_access": "no"}, {"modifies_access": False}], "modifies_access", "no"),
+        ([{"modifies_access": "no"}, {"modifies_access": "false"}], "modifies_access", "no"),
+        ([{"modifies_access": "unsure"}, {"modifies_access": "yes"}], "modifies_access", "unsure"),
+    ],
+)
+def test_merge_blocks_never_turns_a_non_no_into_no(blocks, q, expected):
+    assert floor.normalize(floor.merge_blocks(blocks)[q]) == expected
+
+
+def test_a_second_block_without_the_fields_holds_a_note_for_a_person():
+    # intended: two blocks that differ are never decided automatically (also a body that opens with ---)
+    p = detection()
+    two = p.replace("---\n\n", "---\n---\ntitle: other\n---\n\n", 1)
+    assert run(two, verdict(p), name=DET_NAME).decision == "person"
+
+
+def test_unreadable_front_matter_is_hard_never_and_carries_the_floor():
+    bad = "---\n: : [\n---\n\nbody\n"
+    d = run(bad, verdict(bad), name=DET_NAME)
+    assert (d.code, d.hard_never, d.severity_floor) == ("hard-never", "<unreadable>", "high")
+    assert d.floor_detail is not None
+    w = run(bad, verdict(bad), name=DET_NAME, floor="waive")
+    assert (w.code, w.severity_floor, w.floor_detail) == ("hard-never", None, None)
+
+
+def test_waived_results_are_marked_and_a_person_keeps_its_own_code():
+    p = detection()
+    deny = run(proposal(), verdict(proposal(), "STALE"), floor="waive")
+    assert (deny.decision, deny.enforceable, deny.code) == ("deny", False, "floor-waived")
+    approve = run(p, verdict(p), pol=policy(), name=DET_NAME, floor="waive")
+    assert (approve.decision, approve.enforceable) == ("approve", False)
+    person = run(p, verdict(p, "CONTRADICTED"), name=DET_NAME, floor="waive")
+    assert person.code == "no-rule"
+
+
+@pytest.mark.parametrize("prob, held", [(0.1, False), (0.3, False), (0.5, True), (0.7, True)])
+def test_clef_probabilities_are_banded_through_the_evaluator(prob, held):
+    p = detection()
+    d = run(p, verdict(p), name=DET_NAME, clef=dict(CLEF_NO, modifies_access=prob))
+    assert (d.decision == "person") is held

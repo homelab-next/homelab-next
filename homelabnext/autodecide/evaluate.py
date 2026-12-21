@@ -167,8 +167,12 @@ def evaluate(
         extra.get("add", ()),
     )
     unreadable = problem or vproblem
+    # the floor reads EVERY block of each note (a later block cannot hide a yes), and it is not
+    # one of the policy's switchable front matter checks
+    ffront = floor_mod.merge_blocks(pblocks) if pblocks else front
+    fvfront = floor_mod.merge_blocks(vblocks) if vblocks else vfront
     fa = (
-        floor_mod.assess(front, vfront, floor_mod.clef_answers(clef))
+        floor_mod.assess(ffront, fvfront, floor_mod.clef_answers(clef))
         if floor == "require"
         else None
     )
@@ -222,8 +226,10 @@ def evaluate(
 
 def _with_floor(d: Decision, fa: floor_mod.FloorAssessment | None) -> Decision:
     """``d`` with the floor's detail; an approval or denial that the floor holds becomes a person."""
-    if fa is None:
-        return d
+    if fa is None:  # a replay of old verdicts (floor="waive"): reported, never enforceable
+        if d.decision == "person":
+            return d
+        return replace(d, enforceable=False, code=d.code or "floor-waived")
     d = replace(d, severity_floor=fa.floor, floor_detail=fa.to_dict())
     if d.decision == "person" or fa.auto_ok:
         return d

@@ -261,3 +261,26 @@ def test_cli_refuses_a_bad_policy_and_a_missing_vault(tmp_path, capsys):
 def test_the_mcp_command_still_reaches_the_vault_server(capsys):
     assert hnx(["vault", "mcp"]) == 2
     assert "usage: hnx vault mcp" in capsys.readouterr().err
+
+
+def test_cli_refuses_a_bad_clef_file(vault, capsys):
+    text = note("low")
+    prop = vault / "c-note.md"
+    prop.write_text(text, encoding="utf-8")
+    ver = vault / "c-verdict.md"
+    ver.write_text(verdict("VALIDATED", text=text, written_at="2026-12-20T10:00:00Z"))
+    base = ["vault", "auto-decide", "eval", str(prop), str(ver), "--policy", str(SAMPLE)]
+    for name, body in (("list.json", "[]"), ("bad.json", "{bad")):
+        (vault / name).write_text(body)
+        assert hnx([*base, "--clef", str(vault / name)]) == 2, name
+    assert hnx([*base, "--clef", str(vault / "missing.json")]) == 2
+    capsys.readouterr()
+    for form in ({"modifies_access": {"noul": 0.9}}, {"modifies_access": "yes"}):
+        (vault / "ok.json").write_text(json.dumps(form))
+        assert hnx([*base, "--clef", str(vault / "ok.json")]) == 0
+        assert (
+            json.loads(capsys.readouterr().out)["floor_detail"]["answers"]["modifies_access"][
+                "clef"
+            ]
+            == "yes"
+        )

@@ -41,6 +41,7 @@ __all__ = [
     "assess",
     "clef_answers",
     "clef_questions",
+    "merge_blocks",
     "normalize",
 ]
 
@@ -118,9 +119,29 @@ def normalize(value: Any) -> str:
 
 def answer_from_probability(p: Any) -> str:
     """Clef-2's probability of true as yes (at least 0.7), no (at most 0.3) or unsure."""
-    if isinstance(p, bool) or not isinstance(p, int | float):
-        return "unsure"
+    if isinstance(p, bool) or not isinstance(p, int | float) or not 0 <= p <= 1:
+        return "unsure"  # also NaN and anything outside [0, 1]: a broken caller cannot vote no
     return "yes" if p >= YES_AT else ("no" if p <= NO_AT else "unsure")
+
+
+def merge_blocks(blocks: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """One mapping from every front matter block of a note, for the floor.
+
+    A question answered ``no`` in every block stays ``no``.  If any block lacks it or the blocks do
+    not all say ``no``, the result is the first non-``no`` answer, or ``unsure`` when none is given:
+    a second block cannot hide a ``yes`` and a policy edit cannot switch that off."""
+    out: dict[str, Any] = {}
+    for q in FLOOR_FIELDS:
+        vals = [b.get(q) for b in blocks] or [None]
+        bad = [v for v in vals if v is None or v == "" or normalize(v) != "no"]
+        if not bad:
+            out[q] = vals[0]
+        elif all(v is None or v == "" for v in vals):
+            out[q] = None  # absent everywhere: assess() reports it as missing
+        else:
+            first = next((v for v in bad if v is not None and v != ""), None)
+            out[q] = first if first is not None else "unsure"
+    return out
 
 
 def clef_answers(raw: Mapping[str, Any] | None) -> dict[str, str]:
@@ -129,8 +150,10 @@ def clef_answers(raw: Mapping[str, Any] | None) -> dict[str, str]:
     ``raw`` maps a question id to a probability, to a Clef-2 answer object (``{"noul": p}``) or to
     a word; a question not in it is not answered (absent from the result)."""
     out: dict[str, str] = {}
+    if not isinstance(raw, Mapping):
+        return out  # not an object (a list, a string): nothing answered, so every answer is unsure
     for q in FLOOR_FIELDS:
-        v = (raw or {}).get(q)
+        v = raw.get(q)
         if isinstance(v, Mapping):
             v = v.get("noul")
         if v is None or v == "":

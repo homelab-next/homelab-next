@@ -1988,3 +1988,46 @@ def test_the_verdict_carries_the_three_answers_and_refuses_a_bad_one(tmp_path, j
         assert tool(srv, "write_verdict", {**base, "unknown_field": "no"})[0]
     finally:
         srv.close()
+
+
+def test_notes_written_by_the_tools_are_read_correctly_by_the_evaluator(tmp_path, vault, judge):
+    import shutil
+
+    from homelabnext.autodecide import evaluate, load_policy, parse_policy
+
+    sample = (
+        Path(__file__).resolve().parents[2] / "examples" / "vault-auto-decide" / "auto-decide.yml"
+    )
+    doc = load_policy(sample)
+    doc["mode"] = "enforce"
+    doc["enforce"] = {"deny": True, "approve_detection": True, "approve_low": True}
+    pol = parse_policy(doc)
+    clef = {"modifies_access": 0.02, "deletes_existing": 0.1, "affects_other_systems": 0.1}
+    no3 = dict.fromkeys(FLOOR3, "no")
+
+    def judged(filer, valid):
+        srv = Srv(*make_vault(tmp_path, judge))
+        try:
+            args = {"type": "proposal", "status": "pending", "title": "Count spool files",
+                    "body": "Count the spool files nightly.", "severity": "low"}  # fmt: skip
+            path = tool(srv, "write_proposal", {**args, **filer})[1]["path"]
+        finally:
+            srv.close()
+        name = Path(path).name
+        shutil.copy(judge / "outbox" / path, judge / "snapshot" / "proposed" / name)
+        vsrv = _verdict_srv(tmp_path, judge)
+        try:
+            out = tool(vsrv, "write_verdict", {"proposal": name, "verdict": "VALIDATED",
+                                               "body": "ok", "severity": "low", **valid})[1]  # fmt: skip
+        finally:
+            vsrv.close()
+        ptext = (judge / "snapshot" / "proposed" / name).read_text()
+        vtext = (judge / "outbox" / out["path"]).read_text()
+        return evaluate(pol, ptext, vtext, proposal_name=name, clef=clef)
+
+    ok = judged(no3, no3)
+    assert (ok.decision, ok.rule, ok.floor_detail["missing"]) == ("approve", "approve-low", [])
+    held = judged(no3, {**no3, "affects_other_systems": "unsure"})
+    assert (held.decision, held.code) == ("person", "floor-high")
+    omitted = judged({}, {})
+    assert (omitted.code, len(omitted.floor_detail["missing"])) == ("floor-high", 6)

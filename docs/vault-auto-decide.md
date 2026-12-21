@@ -62,8 +62,11 @@ files; without it a DUPLICATE is left to a person.
    `floor-high`. A missing field, an unreadable value or a source that did not answer counts as
    `unsure`, so **an old verdict without the fields is HIGH** and goes to a person. Only nine `no`
    answers (3 questions x 3 sources) leave the decision to the rules; the JSON carries `severity_floor`
-   and `floor_detail` (the answers, the missing ones, where the sources disagree). The backtest passes
-   `floor="waive"` (old verdicts carry no answers; it never acts) and says so; a live caller never does.
+   and `floor_detail` (the answers, the missing ones, where the sources disagree). The floor reads every front matter block of a note, so a later block cannot hide a `yes`, and a
+   probability outside 0 to 1 counts as `unsure`. The backtest passes `floor="waive"` (old verdicts carry
+   no answers) and `eval --waive-floor` does the same for a replay; a waived result is never
+   `enforceable`. A live caller never waives. Until the filer, the validator and the Clef-2 caller all
+   emit the three fields, every proposal floors HIGH.
 
 `enforceable` is true only when the mode is `enforce`, the rule is not `shadow_only` and its group is
 switched on in the policy's `enforce` block. A `shadow_only` rule (medium and high severity) can never
