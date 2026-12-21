@@ -554,6 +554,9 @@ def make_server(
         except ReleaseError:
             return None
 
+    if hud is not None:
+        hud.docs_base = docs_base  # the named view (/hud/panels) links its items like /index.html
+
     limiter = RefusalLimiter()
     refusal_log = next(
         (lg for lg in (getattr(s, "access_log", None) for s in (approvals, agents)) if lg), None
