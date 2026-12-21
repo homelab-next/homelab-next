@@ -33,6 +33,12 @@ suricata_capture_bpf_filter: ""
 # ruleset: sources are enabled once (suricata-update lists none by default; LL: a rule feed that was
 # never enabled loads only the bundled decoder rules), fetched at install
 suricata_rule_sources: [et/open]
+# local rules the sensor loads alongside suricata.rules. Each entry is one Suricata rule on a single
+# line (no newlines; the role refuses them). Written to {{ suricata_lib_dir }}/rules/local.rules and
+# listed in rule-files only when the list is non-empty; the deploy gate (`suricata -T`) parses every
+# rule and fails the run on any syntax error. Use a sid in the user range (>= 9000000) and treat
+# address literals (CIDR, $HOME_NET) and the dns keyword as owned by this role's upstream engine.
+suricata_local_rules: []
 suricata_update_cli: suricata-update
 suricata_logrotate_dir: /etc/logrotate.d
 suricata_logrotate_max_size: 2G

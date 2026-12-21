@@ -123,6 +123,13 @@
     - name: Enable the rule sources and fetch the rules
       ansible.builtin.include_tasks: rules.yml
 
+    - name: Write the local rules file
+      ansible.builtin.template:
+        src: local.rules.j2
+        dest: "{{ suricata_lib_dir }}/rules/local.rules"
+        mode: "0644"
+      when: suricata_local_rules | length > 0
+
     - name: Generate HOME_NET from the enrolled guests (tested with the whole configuration)
       ansible.builtin.include_role:
         name: suricata_enroll
