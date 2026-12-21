@@ -249,8 +249,8 @@ dispatches.
 ## Agent profile
 
 IRTEX adds two things that do work: an analyst and a rule-audit job. Each gets the same eight
-items. The overlay's `lab/agent-docs/facts/` folder does not exist yet, so every fact atom below is
-new; the acceptance tables follow the reachability-table shape (one row per check: `pass`, `fail`
+items. The overlay's `lab/agent-docs/facts/` folder exists (one folder per system, one file per
+fact); item 4 names the existing folders to read and the new atoms to add. The acceptance tables follow the reachability-table shape (one row per check: `pass`, `fail`
 or `not-measured`, with evidence and the failing layer, then one `VERDICT` line). The net-diagnose
 plan that shape comes from was not found in either repository under that name, so it is mirrored
 from its description (open question 10).
@@ -274,12 +274,17 @@ from its description (open question 10).
      API or its rule files; `human/` zones of the vault; `blue.case*` for writing; the `cti`
      namespace's private collection; any model endpoint outside the lab gateway; the internet
      except the relay's install-time allow-list.
-4. **Fact atoms** (for `lab/agent-docs/facts/`): `irtex` (what it is, where its units and spool
-   live, its verdict vocabulary); `redteam-range` (how a run record names targets, the `kind:
-   exercise` marking); `wazuh` (level-0 matches are absent from the lake archive, LL-236; the alert
-   API's read scope); `lake` (the `purple` and `blue` table list and their freshness);
-   `defence-graph` (rebuild times, what `blind` means); `sigma` (fixture layout, the lint command);
-   `hermes-vault` (proposal file naming, the shadow lane).
+4. **Fact atoms** (overlay `lab/agent-docs/facts/`, one folder per system). Existing folders to read:
+   `siem/` (alert tuning rules, the logtest and test-alert habits, the assessment-guest exception);
+   `lake/` (`reachability-lake-tables.md` and the lake's recovery and backup facts); `endpoint-forensics/`
+   (what the endpoint-evidence tool can reach); `redteam/` (scope and wording for lab-owned targets,
+   the rule never to patch intentionally vulnerable ones, how findings are handled);
+   `hermes-vault/` (proposal lane and naming); `networking/` (the net-diagnose rulings, whose
+   verdict shape the acceptance tables mirror). New atoms to add there: `irtex` (what it is, where
+   its units and spool live, its verdict vocabulary), `redteam-range` (how a run record names targets,
+   the `kind: exercise` marking), `wazuh` (level-0 matches are absent from the lake archive, LL-236;
+   the alert API's read scope) under `siem/`, `defence-graph` (rebuild times, what `blind` means),
+   and `sigma` (fixture layout, the lint command).
 5. **Runbooks with a checklist.** Existing: the rule author-validate-deploy runbook (RB-001), the
    vault propose-approve-complete lifecycle (RB-009), onboarding a session to the read-only lake
    (RB-078). New, to write with the module: `RB-NEW` "IRTEX: analyse one run by hand, read the
