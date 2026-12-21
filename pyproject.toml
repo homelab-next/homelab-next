@@ -313,6 +313,11 @@ suite_budgets = [
   # user. 204.9 s on its first hosted run (2026-12-09, ubuntu-26.04, systemd 259), all 12 passing;
   # it skips everywhere else
   "conformance/agent-runner = 300",  # 1.4x 205 s
+  # tests/workflows ran on the 90 s default (180 s under the coverage floor's 2x scale) until 2026-12-21: the workflow packs
+  # (#918, #1122) took coverage part 7 to 185.2 s and 187.6 s on main, "suite time budget exceeded", every test green; the five
+  # green runs before measured 145-169 s (169.1 s is 1.06x headroom).  140 x 2 = 280 s is 1.49x 187.9 s, the 2026-11-23 rule.
+  # GATE EDIT for the operator to approve
+  "tests/workflows = 140",
 ]
 skip_reasons = [
   "^could not import '[A-Za-z0-9_.]+'",  # pytest.importorskip: an optional extra is not installed

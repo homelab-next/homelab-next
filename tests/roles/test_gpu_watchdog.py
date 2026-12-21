@@ -107,11 +107,17 @@ def _closed_port_url():
     (the tests may not resolve names, so the failure is a refused connection, not an unresolvable name)."""
     import socket
 
-    with socket.socket() as sock:
-        sock.bind(("localhost", 0))
-        return f"http://localhost:{sock.getsockname()[1]}"
+    # The socket stays bound (never listening, never closed) for the life of the process: a port that was
+    # only bound and released is handed to another xdist worker's test server, and the "dead" address then
+    # answers HTTP 404 (main run 50804476045, shard 23 of the key-order rerun).  Connecting to a bound
+    # socket that does not listen is refused, as to a closed port.
+    sock = socket.socket()
+    sock.bind(("localhost", 0))
+    _HELD.append(sock)
+    return f"http://localhost:{sock.getsockname()[1]}"
 
 
+_HELD: list = []
 DEAD = _closed_port_url()
 
 
