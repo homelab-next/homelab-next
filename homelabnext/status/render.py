@@ -121,6 +121,8 @@ font-size:.75rem;font-weight:600}
 .kind-sup{color:var(--ap-sup);background:rgba(34,211,238,.14);border-color:rgba(34,211,238,.4)}
 .kind-act{color:var(--ap-act);background:rgba(165,180,252,.15);border-color:rgba(165,180,252,.4)}
 .agent{color:var(--ink);background:rgba(161,161,170,.12);border-color:var(--line)}
+.gr-ok{color:var(--ap-low);background:rgba(74,222,128,.15);border-color:rgba(74,222,128,.4)}
+.gr-bad{color:var(--ap-high);background:rgba(251,146,60,.18);border-color:rgba(251,146,60,.45)}
 .vd-ok{color:var(--ap-low);background:rgba(74,222,128,.28);border-color:rgba(74,222,128,.7)}
 .vd-caveat{color:var(--vd-lite);background:rgba(190,242,100,.1);border-color:rgba(190,242,100,.45)}
 .vd-bad{color:var(--ap-crit);background:rgba(248,113,113,.2);border-color:rgba(248,113,113,.5)}
