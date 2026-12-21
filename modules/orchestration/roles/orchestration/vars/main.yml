@@ -19,6 +19,8 @@ orchestration_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
 # 32 or more of the characters a bearer token may hold: no space, no control character, none of
 # the quote characters a header or a file could trip on
 orchestration_bearer_pattern: '^[A-Za-z0-9._~+/=-]{32,256}\Z'
+# an absolute path the service can read: no .. component, and none the sandbox hides (ProtectHome, PrivateTmp)
+orchestration_readable_path_pattern: '^(?!/(home|root|tmp|run/user)(/|\Z))(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 orchestration_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){3,}\Z'
 orchestration_env_name_pattern: '^[A-Z][A-Z0-9_]{0,63}\Z'
 # an address or a workstation path in a value the role renders: a model or an engine is reached by

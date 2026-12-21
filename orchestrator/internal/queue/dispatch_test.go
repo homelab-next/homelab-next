@@ -326,3 +326,30 @@ func TestPrepare_SuppliedTaskIsAddedUnderTheCharter(t *testing.T) {
 		})
 	}
 }
+
+// The scheduler hands the prompt builder its key-ring directory, so the block reaches the session
+// after the task; a profile with no key-ring file still runs.
+func TestScheduler_PromptCarriesTheKeyRing(t *testing.T) {
+	dir := t.TempDir()
+	body := "schema_version: 1\nagent_key: " + defaultProfile + "\nlane: real\nprofile_id: p-v1\ntoolset: t\nlocal_only: true\nmcp_servers: []\n" +
+		"lake: {schemas: [], tables: [], max_rows: 0, timeout_s: 0}\nvault: {findings_prefix: '', readable: [], writable: []}\n" +
+		"repo: {files: [], prefixes: []}\ncannot: [x]\nsystems: []\nhuman_text: |-\n  KEY RING for the test agent.\n"
+	if err := os.WriteFile(filepath.Join(dir, defaultProfile+".real.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := runnertest.New()
+	r := newRig(t, rigOptions{runner: run, tweak: func(c *Config) { c.KeyringDir = dir }})
+	r.submit("run-1", defaultProfile)
+	r.tick()
+	s := run.Sessions()
+	if len(s) != 1 || !strings.Contains(s[0].Prompt, "[key-ring] KEY RING for the test agent.") {
+		t.Fatalf("prompt = %+v", s)
+	}
+	run2 := runnertest.New()
+	r2 := newRig(t, rigOptions{runner: run2, tweak: func(c *Config) { c.KeyringDir = t.TempDir() }})
+	r2.submit("run-1", defaultProfile)
+	r2.tick()
+	if j := r2.job("run-1"); len(run2.Sessions()) != 1 || strings.Contains(run2.Sessions()[0].Prompt, "[key-ring]") || j.State == store.StateFailed {
+		t.Fatalf("a missing key-ring file must not fail the job: %s", j.State)
+	}
+}

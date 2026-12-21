@@ -493,3 +493,31 @@ func TestRunner_KindProfile(t *testing.T) {
 		}
 	}
 }
+
+// TestRegisterPromptKeys: the keys that tune what the register block carries are bounded, and
+// unset they leave today's behaviour (every active lesson, no systems bonus, no key-ring block,
+// two full runbooks).
+func TestRegisterPromptKeys(t *testing.T) {
+	cfg := mustParse(t, scopeYAML+"lessons_path: /notes/lessons\n")
+	if cfg.RunbooksFullCount() != DefaultRunbooksFull || cfg.LessonsUnfixedStatuses != nil || cfg.KeyringDir != "" || cfg.ProfileSystemsFile != "" {
+		t.Errorf("defaults: %+v", cfg)
+	}
+	ok := mustParse(t, scopeYAML+"lessons_path: /notes/lessons\nlessons_unfixed_statuses: [open, partial]\nrunbooks_full: 0\nkeyring_dir: keyring\nprofile_systems_file: ps.yml\n")
+	if ok.RunbooksFullCount() != 0 || len(ok.LessonsUnfixedStatuses) != 2 || ok.KeyringDir != "keyring" || ok.ProfileSystemsFile != "ps.yml" {
+		t.Errorf("parsed: %+v", ok)
+	}
+	for name, body := range map[string]string{
+		"empty statuses":     "lessons_path: /l\nlessons_unfixed_statuses: []\n",
+		"bad status":         "lessons_path: /l\nlessons_unfixed_statuses: [Open]\n",
+		"repeated status":    "lessons_path: /l\nlessons_unfixed_statuses: [open, open]\n",
+		"negative full":      "lessons_path: /l\nrunbooks_full: -1\n",
+		"too many full":      "lessons_path: /l\nrunbooks_full: 5\n",
+		"disabled+statuses":  "lessons_disabled: true\nlessons_unfixed_statuses: [open]\n",
+		"disabled+systems":   "lessons_disabled: true\nprofile_systems_file: ps.yml\n",
+		"statuses not a map": "lessons_path: /l\nlessons_unfixed_statuses: open\n",
+	} {
+		if _, err := Parse([]byte(scopeYAML + body)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

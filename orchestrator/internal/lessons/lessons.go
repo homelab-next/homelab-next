@@ -40,6 +40,12 @@ const (
 	wSpan    = 3
 	wTag     = 2
 	wToken   = 1
+	// wSystem is the bonus for each system a record shares with the job's profile (the profile
+	// systems file, Query.Systems), at most maxSystemOverlaps of them counted. One overlap equals
+	// minScore, so a record that declares a match and shares a system with the profile qualifies
+	// with no keyword or path hit at all; keyword and path hits still outrank it.
+	wSystem           = 3
+	maxSystemOverlaps = 2
 )
 
 // Match bounds (the `match` field of the lesson and runbook schemas, which a test holds equal).
@@ -194,6 +200,8 @@ type Runbook struct {
 	Match        *MatchDef `yaml:"match"`
 	SupersededBy string    `yaml:"superseded_by"`
 	Purpose      string    `yaml:"-"`
+	// Steps are the numbered steps of the body's "## Steps" section, each with its verify line.
+	Steps []Step `yaml:"-"`
 }
 
 // inactiveLesson are the lesson statuses of a record that has graduated or been replaced.
@@ -204,6 +212,8 @@ type Hit struct {
 	UID   string
 	Score int
 	Why   []string
+	// BySystem is true when the profile-systems bonus is part of the score.
+	BySystem bool
 }
 
 type entry struct {
@@ -221,7 +231,8 @@ type Index struct {
 	runbooks  []entry
 	lessonOf  map[string]Lesson
 	runbookOf map[string]Runbook
-	nLessons  int // records read, matchable or not
+	unfixed   map[string]bool // nil: every active lesson status; else only these statuses
+	nLessons  int             // records read, matchable or not
 	nRunbooks int
 	skipped   int // records without a match, or inactive
 }
@@ -229,7 +240,25 @@ type Index struct {
 // LoadIndex reads the lessons register directory and, when runbooksDir is not "", the runbooks
 // register directory.
 func LoadIndex(lessonsDir, runbooksDir string) (*Index, error) {
+	return LoadIndexWith(lessonsDir, runbooksDir, Options{})
+}
+
+// Options are what the controller's configuration adds to loading the registers.
+type Options struct {
+	// UnfixedStatuses, when non-empty, limits the lessons to those whose status is listed
+	// (lessons_unfixed_statuses: [open, partial]); empty keeps every active lesson.
+	UnfixedStatuses []string
+}
+
+// LoadIndexWith is LoadIndex with Options.
+func LoadIndexWith(lessonsDir, runbooksDir string, opts Options) (*Index, error) {
 	ix := &Index{lessonOf: map[string]Lesson{}, runbookOf: map[string]Runbook{}}
+	if len(opts.UnfixedStatuses) > 0 {
+		ix.unfixed = map[string]bool{}
+		for _, st := range opts.UnfixedStatuses {
+			ix.unfixed[strings.TrimSpace(st)] = true
+		}
+	}
 	if err := ix.readDir(lessonsDir, "lessons"); err != nil {
 		return nil, err
 	}
@@ -246,13 +275,18 @@ func LoadIndex(lessonsDir, runbooksDir string) (*Index, error) {
 // runbooks_path without a lessons_path, and a register that holds no record (a wrong path, an
 // empty directory): every prompt would silently lose its register context.
 func LoadConfigured(lessonsDir, runbooksDir string) (*Index, error) {
+	return LoadConfiguredWith(lessonsDir, runbooksDir, Options{})
+}
+
+// LoadConfiguredWith is LoadConfigured with Options.
+func LoadConfiguredWith(lessonsDir, runbooksDir string, opts Options) (*Index, error) {
 	if lessonsDir == "" {
 		if runbooksDir != "" {
 			return nil, fmt.Errorf("runbooks_path %s is set but lessons_path is empty", runbooksDir)
 		}
 		return nil, nil
 	}
-	ix, err := LoadIndex(lessonsDir, runbooksDir)
+	ix, err := LoadIndexWith(lessonsDir, runbooksDir, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +348,8 @@ func (ix *Index) add(data []byte, uid, kind string, evs []transition) error {
 				return err
 			}
 		}
-		if l.Match == nil || inactiveLesson[strings.TrimSpace(l.Status)] {
+		status := strings.TrimSpace(l.Status)
+		if l.Match == nil || inactiveLesson[status] || (ix.unfixed != nil && !ix.unfixed[status]) {
 			ix.skipped++
 			return nil
 		}
@@ -330,6 +365,7 @@ func (ix *Index) add(data []byte, uid, kind string, evs []transition) error {
 		return err
 	}
 	r.Purpose = rec.fields["purpose"]
+	r.Steps = parseSteps(rec.fields["steps"])
 	ix.nRunbooks++
 	if r.Match != nil {
 		if err := r.Match.check(); err != nil {
@@ -434,7 +470,7 @@ func pathScore(paths, entryPaths []string) (int, []string) {
 }
 
 // score is one entry's score against a task, and why; Why's order is fixed for one input.
-func (e entry) score(textL string, toks map[string]bool, paths []string) (int, []string) {
+func (e entry) score(textL string, toks map[string]bool, paths, systems []string) (int, []string, bool) {
 	score := 0
 	var why []string
 	for _, kw := range e.keywords {
@@ -446,9 +482,20 @@ func (e entry) score(textL string, toks map[string]bool, paths []string) (int, [
 	ps, pwhy := pathScore(paths, e.paths)
 	score += ps
 	why = append(why, pwhy...)
+	bySystem := false
+	overlap := 0
+	for _, sy := range systems {
+		if e.tags[sy] && overlap < maxSystemOverlaps {
+			overlap++
+			score += wSystem
+			why = append(why, "system:"+sy)
+			bySystem = true
+		}
+	}
 	if score == 0 {
-		// the record's match decides whether it applies; the other signals only rank
-		return 0, nil
+		// the record's match (or a system it shares with the profile) decides whether it applies;
+		// the other signals only rank
+		return 0, nil, false
 	}
 	for _, sp := range e.spans {
 		if strings.Contains(textL, sp) {
@@ -474,7 +521,7 @@ func (e entry) score(textL string, toks map[string]bool, paths []string) (int, [
 	sort.Strings(hits)
 	score += wToken * len(hits)
 	why = append(why, hits...)
-	return score, why
+	return score, why, bySystem
 }
 
 // containsWord reports whether kw occurs in text as whole words: not inside a longer word ("disk
@@ -497,13 +544,14 @@ func containsWord(text, kw string) bool {
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
 
-func best(entries []entry, text string, paths []string) []Hit {
+func best(entries []entry, text string, paths, systems []string) []Hit {
 	textL := strings.ToLower(text)
 	toks := tokens(textL)
+	sys := normSystems(systems)
 	var out []Hit
 	for _, e := range entries {
-		if s, why := e.score(textL, toks, paths); s >= minScore {
-			out = append(out, Hit{UID: e.uid, Score: s, Why: why})
+		if s, why, by := e.score(textL, toks, paths, sys); s >= minScore {
+			out = append(out, Hit{UID: e.uid, Score: s, Why: why, BySystem: by})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -520,12 +568,36 @@ func best(entries []entry, text string, paths []string) []Hit {
 
 // MatchLessons returns the best lessons for a task and the paths it names.
 func (ix *Index) MatchLessons(text string, paths []string) []Hit {
-	return best(ix.lessons, text, paths)
+	return best(ix.lessons, text, paths, nil)
+}
+
+// MatchLessonsFor is MatchLessons for a profile that works on the given canonical systems.
+func (ix *Index) MatchLessonsFor(text string, paths, systems []string) []Hit {
+	return best(ix.lessons, text, paths, systems)
 }
 
 // MatchRunbooks returns the best runbooks for a task and the paths it names.
 func (ix *Index) MatchRunbooks(text string, paths []string) []Hit {
-	return best(ix.runbooks, text, paths)
+	return best(ix.runbooks, text, paths, nil)
+}
+
+// MatchRunbooksFor is MatchRunbooks for a profile that works on the given canonical systems.
+func (ix *Index) MatchRunbooksFor(text string, paths, systems []string) []Hit {
+	return best(ix.runbooks, text, paths, systems)
+}
+
+// normSystems lowercases and de-duplicates a profile's systems, in order.
+func normSystems(systems []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range systems {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // LessonByUID returns a matchable lesson by its uid.

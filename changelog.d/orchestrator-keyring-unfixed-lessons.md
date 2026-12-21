@@ -1,0 +1,4 @@
+---
+group: Added
+---
+Orchestrator: a job's prompt can carry a `[key-ring]` block (`keyring_dir`: the `human_text` of `<agent_key>.<lane>.yaml`, read strictly, left out with a notice when missing); lessons can be limited to unfixed statuses (`lessons_unfixed_statuses`); the best `runbooks_full` (default 2) matched runbooks render as numbered steps with their `- verify:` lines, dropping back to summaries before a prompt is refused for size; and `profile_systems_file` gives records that share a system with the profile a matcher bonus. Module `orchestration` can now turn the registers on (`orchestration_lessons_disabled: false` with `orchestration_lessons_path`) and takes `orchestration_runbooks_path`, `orchestration_lessons_unfixed_statuses`, `orchestration_runbooks_full`, `orchestration_profile_systems_file` and `orchestration_keyring_dir`, all off by default.

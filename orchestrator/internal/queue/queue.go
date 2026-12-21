@@ -74,6 +74,14 @@ type Config struct {
 	Profiles *profile.Registry
 	// Lessons is the registers index the prompt's dispatch context is matched from; nil = none.
 	Lessons *lessons.Index
+	// KeyringDir is the directory of the key-ring files a prompt's [key-ring] block is read from
+	// (prompt.Input.KeyringDir); "" = no block.
+	KeyringDir string
+	// ProfileSystems maps an agent key to the canonical systems it works on; a record sharing one
+	// scores a bonus in the matcher. nil = none.
+	ProfileSystems map[string][]string
+	// RunbooksFull is how many matched runbooks a prompt renders in full; 0 = none.
+	RunbooksFull int
 	// Contracts are the contracts every prompt carries: nil is prompt.DefaultContracts(), an
 	// empty, non-nil slice none (config.Config.PromptContractTexts gives the site's list, loaded
 	// once at start).

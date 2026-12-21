@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -390,6 +391,21 @@ type Config struct {
 	LessonsPath     string `yaml:"lessons_path"`
 	RunbooksPath    string `yaml:"runbooks_path"`
 	LessonsDisabled bool   `yaml:"lessons_disabled"`
+	// LessonsUnfixedStatuses, when set, limits the lessons a prompt can carry to those whose status
+	// is listed (the lab sets [open, partial]: a lesson not yet fixed). Unset: every active lesson.
+	LessonsUnfixedStatuses []string `yaml:"lessons_unfixed_statuses"`
+	// RunbooksFull is how many of the best matched runbooks a prompt renders in full, as numbered
+	// steps with their verify lines; the others keep title and summary. Unset: DefaultRunbooksFull;
+	// 0: none.
+	RunbooksFull *int `yaml:"runbooks_full"`
+	// ProfileSystemsFile is the sidecar mapping each agent key to the canonical systems it works
+	// on (`profiles:`): a lesson or runbook sharing a system with the job's profile scores a bonus
+	// in the matcher. Relative to the config's directory. Unset: no bonus.
+	ProfileSystemsFile string `yaml:"profile_systems_file"`
+	// KeyringDir holds the generated key-ring files (<agent_key>.<lane>.yaml); a prompt carries
+	// the human_text of its agent's file as a [key-ring] block. Relative to the config's
+	// directory. Unset: no block. A missing file leaves one prompt's block out and logs a notice.
+	KeyringDir string `yaml:"keyring_dir"`
 	// PromptContracts replace the built-in contracts every dispatch prompt carries (package
 	// prompt's DefaultContracts) with these files' texts, in order. Unset: the built-in ones.
 	// An explicit empty list is none: the site's opt-out, for a runner with no output tool to name
@@ -575,7 +591,51 @@ func checkScopePresent(doc *yaml.Node) error {
 }
 
 // check holds the decoded configuration to the rules decoding cannot state.
+// DefaultRunbooksFull is the number of matched runbooks rendered in full when runbooks_full is unset.
+const DefaultRunbooksFull = 2
+
+// maxRunbooksFull bounds runbooks_full (the matcher returns at most four runbooks anyway).
+const maxRunbooksFull = 4
+
+var unfixedStatusRe = regexp.MustCompile(`^[a-z][a-z_-]{0,31}$`)
+
+// RunbooksFullCount is runbooks_full, or DefaultRunbooksFull when unset.
+func (c Config) RunbooksFullCount() int {
+	if c.RunbooksFull == nil {
+		return DefaultRunbooksFull
+	}
+	return *c.RunbooksFull
+}
+
+// checkRegisterPrompt holds lessons_unfixed_statuses, runbooks_full and the paths that go with
+// them to their bounds.
+func (c Config) checkRegisterPrompt() error {
+	if c.RunbooksFull != nil && (*c.RunbooksFull < 0 || *c.RunbooksFull > maxRunbooksFull) {
+		return fmt.Errorf("runbooks_full %d: want 0 to %d", *c.RunbooksFull, maxRunbooksFull)
+	}
+	if c.LessonsUnfixedStatuses != nil && len(c.LessonsUnfixedStatuses) == 0 {
+		return errors.New("lessons_unfixed_statuses: an empty list would keep no lesson (leave the key out for every active lesson)")
+	}
+	seen := map[string]bool{}
+	for _, st := range c.LessonsUnfixedStatuses {
+		if !unfixedStatusRe.MatchString(st) {
+			return fmt.Errorf("lessons_unfixed_statuses: %q is not a lesson status (a lower-case word)", st)
+		}
+		if seen[st] {
+			return fmt.Errorf("lessons_unfixed_statuses: %q is listed twice", st)
+		}
+		seen[st] = true
+	}
+	if c.LessonsDisabled && (len(c.LessonsUnfixedStatuses) > 0 || c.ProfileSystemsFile != "") {
+		return errors.New("lessons_disabled: true cannot be combined with lessons_unfixed_statuses / profile_systems_file")
+	}
+	return nil
+}
+
 func (c Config) check() error {
+	if err := c.checkRegisterPrompt(); err != nil {
+		return err
+	}
 	if c.APIPprof && !c.APIAuth.On() {
 		return errors.New("api_pprof: profiling needs authentication on (it would open the process's profiles to every local user)")
 	}

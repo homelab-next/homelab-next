@@ -179,6 +179,11 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 		Task:      task,
 		Lane:      lane,
 		Contracts: sch.cfg.Contracts,
+
+		KeyringDir:   sch.cfg.KeyringDir,
+		Systems:      sch.cfg.ProfileSystems[prof.AgentKey],
+		FullRunbooks: sch.cfg.RunbooksFull,
+		Logf:         sch.logf,
 	})
 	if err != nil {
 		return nil, fmt.Sprintf("the prompt cannot be built: %v", err)
