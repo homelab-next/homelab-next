@@ -181,11 +181,18 @@ def test_a_guest_with_its_own_namespace_is_read_from_it_and_the_others_from_the_
     assert drill(lab, "guest:app-b", "app-b")[0] == 0
     assert drill(lab, "guest:app-a", "app-a")[0] == 0
     calls = (lab / "client.log").read_text().splitlines()
+    # the VM id comes from the restore's own "vm/<id>/" argument: a substring test on the whole line also matched the
+    # scratch path (random suffix, pytest temp dir) and counted the id-less "snapshot list" lines as 130 (flaked on main 2026-12-21)
     ns_by_vm = {
-        ("131" if "131" in c else "130"): c.split("--ns ")[1].split()[0]
+        re.search(r"\bvm/(\d+)/", c).group(1): c.split("--ns ")[1].split()[0]
         for c in calls
-        if "--ns " in c
+        if c.startswith("restore ") and "--ns " in c
     }
+    # and each snapshot listing names the namespace of the guest listed just before its restore
+    assert [c.split("--ns ")[1].split()[0] for c in calls if c.startswith("snapshot list")] == [
+        "node-b",
+        "node-a",
+    ]
     assert ns_by_vm == {"131": "node-b", "130": "node-a"}
 
 
