@@ -8,7 +8,7 @@
 #   trigger: [role:ci_runner]
 #   inputs: "the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF and the event payload at GITHUB_EVENT_PATH"
 #   outputs: one line on stderr naming why a job was refused, or one line on stdout naming the accepted workflow
-#   installs_to: /usr/local/libexec/hnx-ci/job-started
+#   installs_to: /usr/local/libexec/hnx-ci/job-started.sh
 #   exit:
 #     "0": the job is a push to main or a same-repository pull request, from ci.yml; it may run
 #     "1": any other job; the runner fails it before its first step

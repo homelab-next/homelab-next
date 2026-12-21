@@ -1,0 +1,1 @@
+ci-runner: the job-started hook installs as `/usr/local/libexec/hnx-ci/job-started.sh`. The runner agent refuses a hook path without a `.sh`, `.ps1` or `.js` extension and failed every job at "Set up runner" on the first image that carried the hook (2026-12-21). A test now checks every hook path's extension. Rebuild both pool images after this lands.

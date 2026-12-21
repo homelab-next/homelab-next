@@ -40,7 +40,7 @@
           - "{{ item }}"
           - "{{ ci_runner_build_dir }}/user-data"
       loop:
-        - "ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/hnx-ci/job-started"
+        - "ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/hnx-ci/job-started.sh"
         - "hnx-ci runner: refusing this job"
       changed_when: false
       when: not ansible_check_mode

@@ -314,10 +314,19 @@ def test_the_golden_image_installs_the_job_started_hook_root_owned_and_names_it_
            "ci_runner_toolcache_pythons": [], "ci_runner_base_image_sha256": "0" * 64}  # fmt: skip
     doc = yaml.safe_load(env.from_string(text).render(**ctx))
     files = {f["path"]: f for f in doc["write_files"]}
-    hook = files["/usr/local/libexec/hnx-ci/job-started"]
+    hook = files["/usr/local/libexec/hnx-ci/job-started.sh"]
     assert hook["content"] == script and hook["owner"] == "root:root"
     assert hook["permissions"] == "0755"
     build = files["/usr/local/sbin/hnx-ci-build"]["content"]
-    assert "ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/hnx-ci/job-started" in build
+    assert "ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/hnx-ci/job-started.sh" in build
     assert "chown root:root /home/runner/actions-runner/.env" in build
+    # the runner agent refuses a hook whose path does not end in .sh, .ps1 or .js, and then fails
+    # every job at "Set up runner" (2026-12-21: the first image to carry the hook broke the pool)
+    import re
+
+    for m in re.findall(
+        r"ACTIONS_RUNNER_HOOK_JOB_\w+=(\S+?)['\"\s]",
+        build + (ROLE / "tasks" / "image.yml").read_text(),
+    ):
+        assert m.endswith((".sh", ".ps1", ".js")), m
     assert "chown runner:runner /home/runner/actions-runner/.env" not in build
