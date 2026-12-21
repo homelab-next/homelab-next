@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 import jinja2
+import pytest
 import yaml
 
 from homelabnext.modules import cli as mcli
@@ -143,7 +144,16 @@ def test_the_settings_unit_and_timer_render_from_the_defaults():
     assert settings["commit"] == DEFAULTS[var("upstream_commit")]
     assert settings["src"].endswith("/src") and settings["runs"].endswith("/runs")
     unit = _render("run.service.j2")
-    assert "RestrictAddressFamilies=AF_UNIX AF_NETLINK" in unit  # no network for the runs
+    # the discovery commands read interface state through inet sockets; nothing may be sent or received
+    assert "RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6" in unit
+    assert "IPAddressDeny=any" in unit
+    assert (
+        "ExecStopPost=+" in unit and "ExecStopPost=-" not in unit
+    )  # a failed finish fails the unit
+    n, to = len(DEFAULTS[var("techniques")]), DEFAULTS[var("test_timeout_s")]
+    assert (
+        f"TimeoutStartSec={n * to * 5 + 120}" in unit
+    )  # (3 prerequisite checks + command + cleanup)
     assert "NoNewPrivileges=yes" in unit and "ProtectSystem=strict" in unit
     rw = [ln for ln in unit.splitlines() if ln.startswith("ReadWritePaths=")]
     assert rw == [f"ReadWritePaths={settings['runs']}"]
@@ -211,12 +221,28 @@ def _checkout(tmp: Path) -> dict:
         {"technique": "T9999", "test": f"00000000-0000-4000-8000-00000000000{i}"}
         for i in (1, 2, 3, 4)
     ]
-    reviewed.append({"technique": "T9999", "test": "00000000-0000-4000-8000-0000000000ff"})
-    cfg = {"src": str(tmp / "src"), "runs": str(tmp / "runs"), "timeout": 20,
-           "commit": "0" * 40, "techniques": reviewed}  # fmt: skip
+    return _seal(tmp, reviewed)
+
+
+def _git(src: Path, *argv: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(src), *argv],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()  # fmt: skip
+
+
+def _seal(tmp: Path, reviewed: list, timeout: int = 20, commit: str | None = None) -> dict:
+    """Commit the fictional checkout (the runner reads the checkout's HEAD) and write the settings."""
+    src = tmp / "src"
+    if not (src / ".git").exists():
+        _git(src, "init", "--quiet")
+    _git(src, "add", "-A")
+    _git(src, "commit", "--quiet", "--allow-empty", "-m", "fixture")
+    cfg = {"src": str(src), "runs": str(tmp / "runs"), "timeout": timeout,
+           "commit": commit or _git(src, "rev-parse", "HEAD"), "techniques": reviewed}  # fmt: skip
     path = tmp / "run.json"
     path.write_text(json.dumps(cfg))
-    return {"settings": path, "runs": tmp / "runs"}
+    return {"settings": path, "runs": tmp / "runs", "src": src}
 
 
 def test_the_runner_runs_only_the_reviewed_safe_test_and_records_every_refusal(tmp_path):
@@ -224,13 +250,12 @@ def test_the_runner_runs_only_the_reviewed_safe_test_and_records_every_refusal(t
     code = _runner().main(["--settings", str(env["settings"])])
     doc = json.loads((env["runs"] / "last-run.json").read_text())
     by = {t["test"][-1]: t for t in doc["tests"]}
-    assert code == 0 and doc["ok"] is True
+    assert code == 0 and doc["ok"] is True and doc["status"] == "ok"
     assert by["1"]["status"] == "ok" and by["1"]["exit_code"] == 0 and by["1"]["output_bytes"] == 6
     assert by["2"]["status"] == "skipped" and "elevation" in by["2"]["reason"]
     assert by["3"]["status"] == "skipped" and "sudo" in by["3"]["reason"]
     assert by["4"]["status"] == "prereq-missing"
     assert not (env["runs"] / "NEVER").exists()  # the prerequisite's install command is never run
-    assert by["f"]["status"] == "skipped" and "not in the pinned file" in by["f"]["reason"]
     assert "unlisted" not in " ".join(t.get("name", "") for t in doc["tests"])
     assert sorted(p.name for p in env["runs"].glob("*.json")) == sorted(
         ["last-run.json", doc["run_id"] + ".json"]
@@ -245,6 +270,198 @@ def test_a_run_where_nothing_ran_is_not_a_success(tmp_path):
     cfg["techniques"] = cfg["techniques"][1:4]
     env["settings"].write_text(json.dumps(cfg))
     assert _runner().main(["--settings", str(env["settings"])]) == 1
+    assert json.loads((env["runs"] / "last-run.json").read_text())["status"] == "nothing-ran"
+
+
+# ----------------------------------------------------------------------------- runner: failure paths
+
+G = "00000000-0000-4000-8000-0000000000{:02d}"
+
+
+def _one(tmp: Path, tests: list, timeout: int = 20, raw: str | None = None, commit=None) -> dict:
+    """A checkout of technique T9999 holding `tests` (or the raw YAML text), all of them reviewed."""
+    d = tmp / "src" / "atomics" / "T9999"
+    d.mkdir(parents=True, exist_ok=True)
+    full = [
+        {
+            "name": f"t{i}",
+            "auto_generated_guid": G.format(i),
+            "supported_platforms": ["linux"],
+            **t,
+            "executor": {"name": "sh", **t["executor"]},
+        }
+        for i, t in enumerate(tests, 1)
+    ]
+    (d / "T9999.yaml").write_text(
+        raw if raw is not None else yaml.safe_dump({"atomic_tests": full})
+    )
+    reviewed = [{"technique": "T9999", "test": G.format(i)} for i in range(1, len(tests) + 1)]
+    return _seal(tmp, reviewed, timeout, commit)
+
+
+def _go(env) -> tuple[int, dict]:
+    code = _runner().main(["--settings", str(env["settings"])])
+    return code, json.loads((env["runs"] / "last-run.json").read_text())
+
+
+def test_a_defect_skip_beside_a_pass_is_degraded_not_ok(tmp_path):
+    env = _one(tmp_path, [{"executor": {"command": "echo hi"}}])
+    cfg = json.loads(env["settings"].read_text())
+    cfg["techniques"].append({"technique": "T9999", "test": G.format(99)})  # not in the file
+    env["settings"].write_text(json.dumps(cfg))
+    code, doc = _go(env)
+    assert code == 1 and doc["ok"] is False and doc["status"] == "degraded"
+    by = {t["test"]: t for t in doc["tests"]}
+    assert by[G.format(1)]["status"] == "ok"
+    assert by[G.format(99)]["reason_code"] == "guid-not-in-file"
+    assert "not in the pinned file" in by[G.format(99)]["reason"]
+
+
+def test_a_failing_test_is_failed_and_a_slow_one_times_out_and_both_leave_a_record(tmp_path):
+    env = _one(tmp_path / "a", [{"executor": {"command": "echo out; exit 3"}}])
+    code, doc = _go(env)
+    t = doc["tests"][0]
+    assert code == 1 and doc["ok"] is False and doc["status"] == "failed"
+    assert t["status"] == "failed" and t["exit_code"] == 3
+    env = _one(tmp_path / "b", [{"executor": {"command": "echo partial; sleep 5"}}], timeout=1)
+    code, doc = _go(env)
+    t = doc["tests"][0]
+    assert code == 1 and doc["ok"] is False and t["status"] == "timeout"
+    assert (env["runs"] / "last-run.json").is_file()
+    assert "partial" in (env["runs"] / (doc["run_id"] + ".output.txt")).read_text()
+
+
+def test_a_timeout_kills_the_grandchildren_too(tmp_path):
+    marker = tmp_path / "late"
+    cmd = f"(sleep 2; touch {marker}) & wait"
+    env = _one(tmp_path, [{"executor": {"command": cmd}}], timeout=1)
+    code, doc = _go(env)
+    assert code == 1 and doc["tests"][0]["status"] == "timeout"
+    import time
+
+    time.sleep(2.5)
+    assert not marker.exists()
+
+
+def test_output_that_is_not_utf8_is_recorded_not_a_crash(tmp_path):
+    env = _one(tmp_path, [{"executor": {"command": "printf '\\377\\376ok'"}}])
+    code, doc = _go(env)
+    assert code == 0 and doc["tests"][0]["status"] == "ok" and doc["tests"][0]["output_bytes"] > 0
+
+
+def test_a_missing_malformed_or_empty_scenario_file_is_a_defect_skip_with_a_record(tmp_path):
+    cases = {
+        "missing": (None, "scenario-file-unreadable"),
+        "malformed": (": [", "yaml-parse-error"),
+        "empty": ("", "yaml-parse-error"),
+    }
+    for name, (raw, code_) in cases.items():
+        tmp = tmp_path / name
+        if raw is None:
+            (tmp / "src" / "atomics").mkdir(parents=True)
+            env = _seal(tmp, [{"technique": "T9999", "test": G.format(1)}])
+        else:
+            env = _one(tmp, [{"executor": {"command": "true"}}], raw=raw)
+        code, doc = _go(env)
+        (t,) = doc["tests"]
+        assert code == 1 and doc["ok"] is False, name
+        assert t["status"] == "skipped" and t["reason_code"] == code_, name
+        assert (env["runs"] / (doc["run_id"] + ".json")).is_file(), name
+
+
+def test_a_prerequisite_that_calls_sudo_skips_the_test_and_never_runs(tmp_path):
+    marker = tmp_path / "prereq_ran_marker"
+    dep = {"prereq_command": f"touch {marker}; sudo true", "get_prereq_command": "true"}
+    env = _one(tmp_path, [{"executor": {"command": "echo hi"}, "dependencies": [dep]}])
+    _code, doc = _go(env)
+    t = doc["tests"][0]
+    assert t["status"] == "skipped" and t["reason_code"] == "prereq-needs-sudo"
+    assert not marker.exists()
+    assert doc["ok"] is False  # nothing ran at all
+
+
+def test_a_prerequisite_install_command_is_never_run(tmp_path):
+    never = tmp_path / "get_prereq_ran"
+    dep = {"prereq_command": "exit 1", "get_prereq_command": f"touch {never}"}
+    env = _one(tmp_path, [{"executor": {"command": "echo hi"}, "dependencies": [dep]}])
+    _, doc = _go(env)
+    assert doc["tests"][0]["status"] == "prereq-missing"
+    assert not never.exists()  # an absolute path: the run's working directory is not where it looks
+
+
+def test_a_prerequisite_check_that_hangs_is_recorded_as_a_timeout(tmp_path):
+    dep = {"prereq_command": "sleep 5", "get_prereq_command": "true"}
+    env = _one(tmp_path, [{"executor": {"command": "echo hi"}, "dependencies": [dep]}], timeout=1)
+    code, doc = _go(env)
+    assert code == 1 and doc["tests"][0]["status"] == "prereq-timeout" and doc["status"] == "failed"
+
+
+def test_a_failing_cleanup_fails_the_run_and_keeps_its_output(tmp_path):
+    env = _one(
+        tmp_path, [{"executor": {"command": "echo ran", "cleanup_command": "echo broken; exit 1"}}]
+    )
+    code, doc = _go(env)
+    t = doc["tests"][0]
+    assert code == 1 and doc["ok"] is False and doc["status"] == "failed"
+    assert t["status"] == "cleanup-failed" and t["cleanup_exit_code"] == 1
+    assert "broken" in (env["runs"] / (doc["run_id"] + ".output.txt")).read_text()
+
+
+def test_a_checkout_that_is_not_the_pinned_commit_runs_nothing(tmp_path):
+    marker = tmp_path / "ran"
+    env = _one(tmp_path, [{"executor": {"command": f"touch {marker}"}}], commit="deadbeef")
+    code, doc = _go(env)
+    assert code == 1 and doc["ok"] is False and doc["status"] == "commit-mismatch"
+    assert doc["pinned_commit"] == "deadbeef" and doc["checkout_commit"] == _git(
+        env["src"], "rev-parse", "HEAD"
+    )
+    assert doc["tests"] == [] and not marker.exists()
+
+
+def test_a_crash_still_writes_a_minimal_record_and_reraises(tmp_path, monkeypatch):
+    env = _one(tmp_path, [{"executor": {"command": "true"}}])
+    runner = _runner()
+
+    def boom(*_a):
+        raise PermissionError("scan refused")
+
+    monkeypatch.setattr(runner, "run_one", boom)
+    with pytest.raises(PermissionError):
+        runner.main(["--settings", str(env["settings"])])
+    doc = json.loads((env["runs"] / "last-run.json").read_text())
+    assert doc["ok"] is False and doc["status"] == "crashed"
+    assert doc["error_type"] == "PermissionError" and "scan refused" in doc["error"]
+
+
+def test_the_runner_reads_the_upstream_shapes(tmp_path):
+    """Trimmed copies of three upstream scenario files: a block-scalar command with typed arguments, a
+    dependency block, several commands in one block."""
+    lib = FIXTURES / "scenario_library"
+    reviewed = []
+    for f in sorted(lib.glob("T*.yaml")):
+        d = tmp_path / "src" / "atomics" / f.stem
+        d.mkdir(parents=True)
+        shutil.copy(f, d / f.name)
+        guid = yaml.safe_load(f.read_text())["atomic_tests"][0]["auto_generated_guid"]
+        reviewed.append({"technique": f.stem, "test": guid})
+    env = _seal(tmp_path, reviewed)
+    _, doc = _go(env)
+    by = {t["technique"]: t for t in doc["tests"]}
+    assert by["T1082"]["status"] == "ok" and by["T1033"]["status"] == "ok", by
+    assert by["T1016"]["status"] in ("ok", "prereq-missing")  # arp may be absent here
+    assert doc["status"] in ("ok", "failed")  # never degraded: every guid was found and parsed
+    assert "linux" in (env["runs"] / (doc["run_id"] + ".output.txt")).read_text().lower()
+
+
+def test_the_role_checks_what_it_installs_and_what_it_restores():
+    t = ROLE_DIR / "tasks"
+    assert "sparse-checkout" in (t / "source.yml").read_text()
+    assert "reapply" in (t / "source.yml").read_text()
+    assert "auto_generated_guid" in (t / "source.yml").read_text()
+    assert "import yaml" in (t / "readiness.yml").read_text()
+    assert "is-failed" in (t / "health.yml").read_text()
+    assert "length > 0" in (t / "validate.yml").read_text()
+    assert "*.json" in (t / "restore.yml").read_text()
 
 
 def _dump(doc) -> str:

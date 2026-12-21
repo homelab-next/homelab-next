@@ -6,6 +6,10 @@
 - name: Remove the scheduled self-audit
   hosts: mod_atomic_red_team_assessor
   become: true
+  pre_tasks:
+    - name: Name the instance (the id the install used, when the inventory does not say)
+      ansible.builtin.set_fact:
+        atomic_red_team_logical_id: "{{ atomic_red_team_logical_id | default('atomic-red-team') }}"
   tasks:
     - name: Export the run records first
       ansible.builtin.include_role:
@@ -16,7 +20,9 @@
         name: "hnx-{{ atomic_red_team_logical_id }}-run.timer"
         state: stopped
         enabled: false
-      failed_when: false
+      register: atomic_red_team_timer_stop
+      # only a unit that is already gone is fine; any other failure (including an undefined name) surfaces
+      failed_when: atomic_red_team_timer_stop.failed and 'Could not find' not in (atomic_red_team_timer_stop.msg | default(''))
     - name: Remove the units, the settings and the runner
       ansible.builtin.file:
         path: "{{ item }}"

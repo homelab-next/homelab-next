@@ -8,6 +8,7 @@
       - atomic_red_team_repo_url is match('^(https://|/)[A-Za-z0-9._:/@%+~-]{3,200}\Z')
       - atomic_red_team_upstream_commit is match('^[0-9a-f]{40}\Z')
       - atomic_red_team_techniques is sequence and atomic_red_team_techniques is not string
+      - atomic_red_team_techniques | length > 0
       - atomic_red_team_test_timeout_s | int >= 5
       - atomic_red_team_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
       - atomic_red_team_memory_max is match('^[0-9]+[KMG]\Z')
@@ -43,4 +44,10 @@
   ansible.builtin.assert:
     that: (atomic_red_team_techniques | map(attribute='test') | list | unique | length) == (atomic_red_team_techniques | length)
     fail_msg: "atomic-red-team: atomic_red_team_techniques lists one test guid twice"
+  tags: [readiness, health, backup, export, restore, upgrade]
+
+- name: Say when the freshness check is off
+  ansible.builtin.debug:
+    msg: "atomic-red-team: atomic_red_team_run_max_age_h is 0, so health does not judge how old the last run is"
+  when: atomic_red_team_run_max_age_h | int == 0
   tags: [readiness, health, backup, export, restore, upgrade]

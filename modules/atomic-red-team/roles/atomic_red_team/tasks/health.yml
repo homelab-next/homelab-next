@@ -19,6 +19,10 @@
       register: atomic_red_team_head
       changed_when: false
       failed_when: false
+    - name: The checkout is a readable repository
+      ansible.builtin.assert:
+        that: atomic_red_team_head.rc == 0
+        fail_msg: "atomic-red-team: cannot read the checkout's commit (repo missing or corrupt: run the install): {{ atomic_red_team_head.stderr | default('') }}"
     - name: It is the pinned commit
       ansible.builtin.assert:
         that: atomic_red_team_head.stdout | default('') == atomic_red_team_upstream_commit
@@ -60,4 +64,16 @@
           atomic-red-team: no successful run in {{ atomic_red_team_run_max_age_h }} h (the run failed or
           never ran: journalctl -u {{ atomic_red_team_run_unit }})
       when: atomic_red_team_held_reason == '' and atomic_red_team_run_max_age_h | int > 0
+    - name: Ask systemd whether the last run's unit failed
+      ansible.builtin.command:
+        argv: [systemctl, is-failed, "{{ atomic_red_team_run_unit }}"]
+      register: atomic_red_team_run_is_failed
+      changed_when: false
+      failed_when: false
+      when: atomic_red_team_held_reason == ''
+    - name: The run unit is not in the failed state
+      ansible.builtin.assert:
+        that: atomic_red_team_run_is_failed.stdout | default('') != 'failed'
+        fail_msg: "atomic-red-team: {{ atomic_red_team_run_unit }} is failed (journalctl -u {{ atomic_red_team_run_unit }})"
+      when: atomic_red_team_held_reason == ''
   tags: [health]

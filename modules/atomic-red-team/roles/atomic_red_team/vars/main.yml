@@ -13,3 +13,5 @@ atomic_red_team_run_timer: "hnx-{{ atomic_red_team_logical_id }}-run.timer"
 atomic_red_team_last_run_job: timer:atomic_red_team/run
 atomic_red_team_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 atomic_red_team_guid_form: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z'
+# the most prerequisite checks one reviewed test may run (sizes the unit's start timeout)
+atomic_red_team_max_prereq_deps: 3

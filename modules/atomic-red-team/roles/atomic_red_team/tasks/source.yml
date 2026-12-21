@@ -43,6 +43,11 @@
       ansible.builtin.command:
         argv: [git, -C, "{{ atomic_red_team_src_dir }}", checkout, --quiet, --force, "{{ atomic_red_team_upstream_commit }}"]
       changed_when: true
+    # a changed technique list on a checkout already at the pin: populate the new folders, drop the removed
+    - name: Apply the sparse set to the working tree
+      ansible.builtin.command:
+        argv: [git, -C, "{{ atomic_red_team_src_dir }}", sparse-checkout, reapply]
+      changed_when: true
 
 - name: Read the commit that is checked out
   ansible.builtin.command:
@@ -54,3 +59,22 @@
   ansible.builtin.assert:
     that: atomic_red_team_head_after.stdout == atomic_red_team_upstream_commit
     fail_msg: "atomic-red-team: the checkout is at {{ atomic_red_team_head_after.stdout }}, not the pinned commit; refusing to run tests from it"
+
+# Each reviewed guid must be in its technique's file at this commit: a pin bump that drops or renames a test
+# fails the install here, not as a skipped test at 04:00 on Sunday.
+- name: Read each reviewed technique's scenario file
+  ansible.builtin.slurp:
+    src: "{{ atomic_red_team_src_dir }}/atomics/{{ item.technique }}/{{ item.technique }}.yaml"
+  register: atomic_red_team_scenarios
+  loop: "{{ atomic_red_team_techniques }}"
+  loop_control:
+    label: "{{ item.technique }}"
+
+- name: Every reviewed guid is in its file
+  ansible.builtin.assert:
+    that: >-
+      (item.content | b64decode) is search('(?m)^\s*auto_generated_guid:\s*' ~ (item.item.test | regex_escape) ~ '\s*$')
+    fail_msg: "atomic-red-team: test {{ item.item.test }} is not in {{ item.item.technique }}.yaml at the pinned commit (review the list or the pin)"
+  loop: "{{ atomic_red_team_scenarios.results }}"
+  loop_control:
+    label: "{{ item.item.technique }}"

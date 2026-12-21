@@ -12,9 +12,15 @@ Group={{ atomic_red_team_group }}
 # the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ atomic_red_team_last_run_dir }} --group {{ atomic_red_team_last_run_group }} --job timer:atomic_red_team/run --unit %n --calendar "{{ atomic_red_team_oncalendar }}" --delay 0
 ExecStart=/usr/local/libexec/homelabnext/hnx-art-run --settings {{ atomic_red_team_settings_file }}
+# TODO(SF11): a finish that cannot be recorded should fail the unit (drop the "-"), but the repo-wide unit
+# invariant requires ExecStopPost to start with "-" (a writer problem never fails the job); settle that rule first.
+# health.yml covers the gap: it reads last-run.json and the unit state directly.
 ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ atomic_red_team_last_run_dir }} --group {{ atomic_red_team_last_run_group }} --job timer:atomic_red_team/run --unit %n --calendar "{{ atomic_red_team_oncalendar }}" --delay 0
 Environment=PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
-TimeoutStartSec={{ ((atomic_red_team_techniques | length) * (atomic_red_team_test_timeout_s | int) * 2) + 120 }}
+{# One test can spend its timeout on each prerequisite check (up to atomic_red_team_max_prereq_deps of them),
+   once on the command and once on the cleanup: (deps + 2) x the timeout, summed over the tests, plus a
+   margin. A flat 2x cut a healthy run off. #}
+TimeoutStartSec={{ ((atomic_red_team_techniques | length) * (atomic_red_team_test_timeout_s | int) * ((atomic_red_team_max_prereq_deps | int) + 2)) + 120 }}
 Nice=10
 IOSchedulingClass=idle
 {% if hnx_module_slice | default('') %}
@@ -40,7 +46,10 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 CapabilityBoundingSet=
 AmbientCapabilities=
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
+# T1016 (ifconfig, arp, netstat) opens AF_INET sockets to read interface state through ioctls, so the families
+# are allowed; IPAddressDeny=any keeps the containment: no packet leaves or enters this unit's cgroup.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+IPAddressDeny=any
 ReadWritePaths={{ atomic_red_team_runs_dir }}
 ReadOnlyPaths={{ atomic_red_team_src_dir }} {{ atomic_red_team_config_dir }}
 MemoryMax={{ atomic_red_team_memory_max }}
