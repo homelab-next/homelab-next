@@ -9,6 +9,10 @@ REST API's own format, and a read-only check compares it with what GitHub holds.
 
 - `.github/rulesets/main.json`: exported from the live ruleset "Main" (name, target, enforcement,
   conditions, rules, bypass_actors). It has no bypass actor, and nobody is to be added.
+- `.github/rulesets/merge-queue.json`: the repository's "Merge queue" ruleset (the queue rule only: squash,
+  at most 2 entries built at once, 5 merged together, all-green grouping, 60 minute check timeout), recorded
+  from the live API on 2026-12-21. The check reads every `*.json` here except `org-*`, so it covers it
+  with no code change; a changed queue value is one line of output.
 - `.github/rulesets/org-required-workflows.json`: the desired organisation ruleset that requires
   `pr-guard.yml` from `main`. A file only, never applied by the check. It is unverified whether the
   organisation's plan offers the "require workflows" rule; the file says so in its `_comment`.
