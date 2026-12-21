@@ -265,7 +265,7 @@ def test_lab_paths_takes_the_base_by_the_one_rule_and_feeds_the_stack_job():
     call = 'tools/lab_paths.py --changed-since "$base" --github-output "$GITHUB_OUTPUT"'
     assert call in step["run"]
     assert step["env"] == {
-        "HNX_PR_BASE": "${{ github.event.pull_request.base.sha }}",
+        "HNX_PR_BASE": "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
         "HNX_PUSH_BEFORE": "${{ github.event.before }}",
     }
     assert job["outputs"] == {"affected": "${{ steps.decide.outputs.affected }}"}
