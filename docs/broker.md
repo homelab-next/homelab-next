@@ -855,7 +855,16 @@ guests: a check that opens SSH from it would measure nothing, and a key that let
 read-only action the keys to the fleet. A check listed under `runners.seat` goes over SSH to a
 seat with a key whose login is a forced command. The request travels as JSON on that command's
 stdin (`{"check", "argv"}`), so no remote shell ever sees an argument, and the seat's wrapper
-re-checks the script name and runs it with an argument list. A check in neither list is refused.
+re-checks the request against its own table (exact host list, unit, port and name patterns, the
+check's own flags) and runs the script with an argument list. A check in neither list is refused.
+
+**What this grants.** The seat's scripts reach the fleet with the seat account's own SSH identity
+(for the lab's scripts, `ssh ansible@HOST` then `sudo -n`). If that account holds the fleet key,
+the broker is in effect using a fleet-wide credential, limited by software (the gate, the allowlist,
+the wrapper's table) and not by the key. The narrower design gives a `checks` account a separate key
+that each target accepts only with a forced read-only command (`command=` and `restrict`), so the key
+can never open a shell; it costs one account, one dispatcher script and a few exact `sudoers` lines
+per target. A site chooses between the two and writes the choice down.
 
 **The answer** is one JSON document: `check`, `status`, `exit`, `result` (the script's own JSON,
 or `{"text": ...}` for a script with no `--json`), `stderr` (at most 2000 characters) and
