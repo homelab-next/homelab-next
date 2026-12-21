@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import heapq
 import json
 import os
 import sys
@@ -40,6 +41,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 FORMAT = 1
+TIMINGS_FORMAT = 1
+TIMINGS_FILE = Path(__file__).with_name("shard_timings.json")
 
 
 def parse_shard(text: str) -> tuple[int, int]:
@@ -59,9 +62,64 @@ def shard_of(nodeid: str, count: int) -> int:
     return int(hashlib.sha256(nodeid.encode()).hexdigest(), 16) % count + 1
 
 
-def select(nodeids: list[str], index: int, count: int) -> list[bool]:
-    """Which of the collected tests shard ``index`` of ``count`` keeps."""
-    return [shard_of(n, count) == index for n in nodeids]
+def select(
+    keys: list[str], index: int, count: int, weights: list[float] | None = None
+) -> list[bool]:
+    """Which of the collected tests shard ``index`` of ``count`` keeps.
+
+    Without ``weights`` (one per test: its recorded seconds) a test goes to the shard its key hashes
+    to.  With them the keys are dealt out longest first, each to the shard with the least work so far
+    (a key repeats for a module marked ``shard_by_module``, and its weights add up), so the shards
+    come out near equal in seconds, not only in test count.  Every shard computes the same deal from
+    the same collected tests, so together they still run each test exactly once."""
+    if weights is None:
+        return [shard_of(k, count) == index for k in keys]
+    load: dict[str, float] = {}
+    for k, w in zip(keys, weights, strict=True):
+        load[k] = load.get(k, 0.0) + w
+    bins = [(0.0, i) for i in range(1, count + 1)]
+    heapq.heapify(bins)
+    mine: set[str] = set()
+    for k in sorted(load, key=lambda k: (-load[k], k)):
+        total, i = heapq.heappop(bins)
+        heapq.heappush(bins, (total + load[k], i))
+        if i == index:
+            mine.add(k)
+    return [k in mine for k in keys]
+
+
+def timing_key(nodeid: str) -> str:
+    """How the timings file names a test: a short digest of its node id (the file stays small, and
+    the repository's text lints, which read every node id in it as prose, have nothing to flag)."""
+    return hashlib.sha256(nodeid.encode()).hexdigest()[:12]
+
+
+def load_timings(path: Path) -> tuple[dict[str, float], float] | None:
+    """``(seconds per :func:`timing_key`, the weight of a test with no entry)`` from the recorded timings file,
+    or None when there is none (the split then hashes node ids).  A test the file does not know
+    (new, renamed, or too quick to be recorded) weighs the file's ``default``."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("format") != TIMINGS_FORMAT:
+        return None
+    return {k: float(v) for k, v in data["seconds"].items()}, float(data["default"])
+
+
+def timings_from(reports: list[dict], floor: float = 1.0) -> dict:
+    """The timings file's content from shard reports that carry ``durations``: every test that took
+    at least ``floor`` seconds, by :func:`timing_key` (the rest weigh ``default``, the mean of those that did not)."""
+    seconds: dict[str, float] = {}
+    quick: list[float] = []
+    for r in reports:
+        for node, secs in (r.get("durations") or {}).items():
+            if secs >= floor:
+                seconds[timing_key(node)] = round(secs, 1)
+            else:
+                quick.append(secs)
+    default = round(sum(quick) / len(quick), 3) if quick else 0.1
+    return {"format": TIMINGS_FORMAT, "default": default, "seconds": dict(sorted(seconds.items()))}
 
 
 def digest(nodeids: Iterable[str]) -> str:
@@ -84,6 +142,7 @@ def report(
     budgets: dict[str, float],
     default_budget: float,
     exitstatus: int,
+    durations: dict[str, float] | None = None,
 ) -> dict:
     """One shard's report; ``collected`` is None when the session never got as far."""
     return {
@@ -103,6 +162,7 @@ def report(
         "budgets": dict(sorted(budgets.items())),
         "default_budget": default_budget,
         "exitstatus": exitstatus,
+        "durations": {k: round(v, 2) for k, v in sorted((durations or {}).items())},
     }
 
 
@@ -259,6 +319,11 @@ def main(argv: list[str] | None = None) -> int:
         default=str(Path(__file__).resolve().parents[1] / "pyproject.toml"),
         help="where the shared-fixture setup budgets are read from (not from the reports)",
     )
+    ap.add_argument(
+        "--write-timings",
+        metavar="FILE",
+        help="write the per-test seconds these reports recorded to FILE (tests/shard_timings.json) and stop",
+    )
     ap.add_argument("--groups", help="the groups (Python versions) that must all report, a,b")
     args = ap.parse_args(argv)
     try:
@@ -269,6 +334,10 @@ def main(argv: list[str] | None = None) -> int:
     if not reports:
         print("shard_report: no shard report found", file=sys.stderr)
         return 2
+    if args.write_timings:
+        content = json.dumps(timings_from(reports), indent=0)
+        Path(args.write_timings).write_text(content + "\n", encoding="utf-8")
+        return 0
     groups = [g.strip() for g in args.groups.split(",") if g.strip()] if args.groups else None
     try:
         problems = merge(reports, groups, load_shared_limits(Path(args.pyproject)))

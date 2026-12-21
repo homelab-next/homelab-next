@@ -209,8 +209,10 @@ jobs:
   # nothing repeats.  The `static` tests run in precheck and the `perf` (wall-clock) ones nightly.
   # Why 48 (2026-12-20): twelve shards took 11.5-19 min each (run 50683302059), and the spread was
   # the runners, not the split: over three runs the same shard, with the same tests, summed 2113 s
-  # and 3540 s of tests/roles.  So a split by recorded durations would not even them out; more
-  # shards make each one short, and a slow runner then costs a minute, not eight.  A shard has a
+  # and 3540 s of tests/roles.  More shards make each one short, and a slow runner then costs a
+  # minute, not eight.  The hash split left a spread too (2026-12-21, run 50736865962: the 48 shards'
+  # test seconds ran 400-1183, mean 737, and a shard's pytest step followed them, r = 0.97), so the
+  # tests are dealt out by recorded seconds (tests/shard_timings.json, tests/shard_report.py).  A shard has a
   # floor that more shards cannot cut: about a minute of setup, and the collection of the whole
   # suite in each of its xdist workers.
   # A selected run (the lane job's select step) has fewer tests, so fewer shards have work: shard n
