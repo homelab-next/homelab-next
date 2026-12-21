@@ -10,6 +10,7 @@ clamav_known_files: []
 clamav_private_mirror: ""
 clamav_max_signature_age_days: 3
 clamav_freshclam_config: /etc/clamav/freshclam.conf
+clamav_clamd_config: /etc/clamav/clamd.conf
 clamav_database_dir: /var/lib/clamav
 clamav_cli: clamscan
 clamav_schedule: "Sun *-*-* 02:50:00 UTC"

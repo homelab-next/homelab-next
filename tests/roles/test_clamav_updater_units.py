@@ -31,3 +31,22 @@ def _masked_units(tasks):
 def test_both_one_shot_updater_units_are_masked():
     tasks = yaml.safe_load(TASKS.read_text(encoding="utf-8"))
     assert _masked_units(tasks) >= UNITS, f"not masked: {sorted(UNITS - _masked_units(tasks))}"
+
+
+@pytest.mark.static
+def test_failed_state_is_cleared_for_both_units_and_only_when_failed():
+    tasks = yaml.safe_load(TASKS.read_text(encoding="utf-8"))
+    ask = [t for t in tasks if "is-failed" in str(t.get("ansible.builtin.command", ""))]
+    reset = [t for t in tasks if "reset-failed" in str(t.get("ansible.builtin.command", ""))]
+    assert len(ask) == 1 and len(reset) == 1
+    assert set(ask[0]["loop"]) == UNITS
+    assert reset[0]["changed_when"] is True and "failed" in reset[0]["when"]
+
+
+@pytest.mark.static
+def test_notifyclamd_dropped_unless_clamd_config_exists():
+    cfg = ROOT / "ansible" / "roles" / "clamav" / "tasks" / "config.yml"
+    tasks = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    (task,) = [t for t in tasks if "NotifyClamd" in str(t.get("ansible.builtin.lineinfile", ""))]
+    assert task["ansible.builtin.lineinfile"]["state"] == "absent"
+    assert "not clamav_clamd_stat.stat.exists" in task["when"]

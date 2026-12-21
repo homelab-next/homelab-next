@@ -16,6 +16,21 @@
   when: clamav_private_mirror | length > 0 or clamav_freshclam_stat.stat.exists
   notify: Restart freshclam
 
+# The package's freshclam.conf says NotifyClamd /etc/clamav/clamd.conf; this role installs no clamd, so the line only logs
+# "Can't find or parse configuration file" after every update. Drop it unless the host has a clamd configuration.
+- name: Look for a clamd configuration
+  ansible.builtin.stat:
+    path: "{{ clamav_clamd_config }}"
+  register: clamav_clamd_stat
+
+- name: Do not notify a clamd that is not installed
+  ansible.builtin.lineinfile:
+    path: "{{ clamav_freshclam_config }}"
+    regexp: '^NotifyClamd\s'
+    state: absent
+  when: clamav_freshclam_stat.stat.exists and not clamav_clamd_stat.stat.exists
+  notify: Restart freshclam
+
 - name: Write the known files (an exact copy of one is not reported)
   ansible.builtin.copy:
     dest: "{{ clamav_known_files_db }}"
