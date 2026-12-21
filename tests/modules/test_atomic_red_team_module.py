@@ -120,13 +120,22 @@ def _render(template: str, **over) -> str:
     variables.update(yaml.safe_load((ROLE_DIR / "vars" / "main.yml").read_text()))
     variables[var("logical_id")] = MID
     variables.update(over)
+    # select_autoescape with default_for_string=False: the templates are systemd
+    # units and json, not html, so from_string calls stay unescaped and CodeQL
+    # sees that autoescape was considered
     for _ in range(4):  # resolve the variables' references to each other, as the role does
-        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env = jinja2.Environment(
+            undefined=jinja2.StrictUndefined,
+            autoescape=jinja2.select_autoescape(default_for_string=False),
+        )
         variables = {
             k: env.from_string(v).render(variables) if isinstance(v, str) else v
             for k, v in variables.items()
         }
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env = jinja2.Environment(
+        undefined=jinja2.StrictUndefined,
+        autoescape=jinja2.select_autoescape(default_for_string=False),
+    )
     env.filters["to_nice_json"] = lambda v: json.dumps(
         v, indent=4, sort_keys=True
     )  # the role's filter
@@ -147,9 +156,10 @@ def test_the_settings_unit_and_timer_render_from_the_defaults():
     # the discovery commands read interface state through inet sockets; nothing may be sent or received
     assert "RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6" in unit
     assert "IPAddressDeny=any" in unit
-    assert (
-        "ExecStopPost=+" in unit and "ExecStopPost=-" not in unit
-    )  # a failed finish fails the unit
+    # dash prefix required by the repo-wide ExecStopPost invariant (so a bad
+    # hnx-last-run finish can't fail the unit); health.yml's is-failed check
+    # catches a failed finish separately
+    assert "ExecStopPost=-+" in unit
     n, to = len(DEFAULTS[var("techniques")]), DEFAULTS[var("test_timeout_s")]
     assert (
         f"TimeoutStartSec={n * to * 5 + 120}" in unit
