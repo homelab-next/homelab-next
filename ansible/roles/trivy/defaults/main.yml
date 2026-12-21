@@ -12,10 +12,13 @@
 trivy_version: "0.77.0"
 # The release download root; a lab mirror with the same layout may stand in for it.
 trivy_release_url: "https://github.com/aquasecurity/trivy/releases/download"
-# An http(s) forward proxy for the release-package fetch only (the scans do not leave the host); empty
-# = direct. Set it on a guest whose firewall forbids direct egress but allows a lab relay (e.g. the
+# An http(s) forward proxy for the install-time release-package fetch only, not for scan-time traffic;
+# empty = direct. Set it on a guest whose firewall forbids direct egress but allows a lab relay (e.g. the
 # update-relay Squid). The pinned .deb is still checked against its sha256, so a proxy that corrupts
 # or swaps the download fails the install -- the fetch is not weaker through a proxy.
+# The scan unit runs with no proxy env, and `trivy rootfs` / `trivy image` fetch the vulnerability DB
+# from the registry at scan time: a restricted-egress guest needs those registry hosts in its outbound
+# allow-list (or a lab-hosted DB mirror).
 trivy_http_proxy: ""
 # The version the sums below belong to (a version moved without them is refused).
 trivy_checksums_release: "0.77.0"
