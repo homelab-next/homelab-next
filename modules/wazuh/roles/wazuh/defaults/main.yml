@@ -7,9 +7,9 @@
 # generates once under the data root (create-only, so a re-run never rotates it).
 # Required, with no default (the site's): wazuh_logical_id (the instance's registry id).
 # The three images are one release: the same tag (the product's version), each pinned by digest.
-wazuh_manager_image: "docker.io/wazuh/wazuh-manager:4.14.9@sha256:9d07740f780024600101d759ddab9a4413bdcb3412ccb81dccc143b3cdc702a2"
-wazuh_indexer_image: "docker.io/wazuh/wazuh-indexer:4.14.9@sha256:08a8d5a0f0416bdd97ca421b1b72fae97224c8fd99a143500b28b536ff6ac98c"
-wazuh_dashboard_image: "docker.io/wazuh/wazuh-dashboard:4.14.9@sha256:8c003c6e08151d962e2ed541a6a1a86ac723f01b5d5678fc53dcbe544e739e7a"
+wazuh_manager_image: "docker.io/wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2"
+wazuh_indexer_image: "docker.io/wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea"
+wazuh_dashboard_image: "docker.io/wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces
 wazuh_bind: "{{ ansible_host }}"
 wazuh_agent_port: 1514

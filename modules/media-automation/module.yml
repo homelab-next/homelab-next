@@ -23,7 +23,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: seerr
-  version: 3.5.1
+  version: 3.5.2
 licence:
   kind: open-source
   spdx: MIT

@@ -29,7 +29,7 @@ hypervisor's per-VM firewall is the control that decides who reaches them.
 name in the module's own namespace). A request without it is answered `Invalid password` and no
 agent is created. Re-enrolment after the manager lost its keys is a deadlock the old lab recorded
 (LL-113): the module's restore brings the keys back (`manager-state.tar`), so restore before
-re-enrolling anyone. Agents of this release (4.14.9) and older may connect; a newer agent may not.
+re-enrolling anyone. Agents of this release (4.14.11) and older may connect; a newer agent may not.
 
 **The agent verifies the manager.** The enrolment service presents a certificate the role issues once
 (create-only, under `certs/enrollment.pem`) from the stack's private CA, carrying the names in

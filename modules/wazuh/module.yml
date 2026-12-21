@@ -28,7 +28,7 @@ origin: {kind: in-tree}
 product:
   name: wazuh
   display: Wazuh
-  version: 4.14.9
+  version: 4.14.11
 licence:
   kind: open-source
   spdx: GPL-2.0-only

@@ -20,7 +20,7 @@ media_automation_radarr_image: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha2
 # repository:tag@sha256:<digest> of the lidarr image.
 media_automation_lidarr_image: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
 # repository:tag@sha256:<digest> of the seerr image.
-media_automation_seerr_image: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+media_automation_seerr_image: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
 # repository:tag@sha256:<digest> of the tdarr image.
 media_automation_tdarr_image: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
 # The guest's own IPv4 address every port is published on (never all interfaces).
