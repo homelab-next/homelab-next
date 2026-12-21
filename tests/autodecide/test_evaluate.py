@@ -28,6 +28,8 @@ DET_NAME = "2026-12-19-detection-engineering-siem-rule-example-spawn-t1218.md"
 OLD = "human/approved/2026-12-01-example-agent-first-note.md"
 OLD2 = "proposed/2026-12-02-example-agent-second-note.md"
 KNOWN = {OLD: "approved", OLD2: "pending"}
+NO3 = {"modifies_access": "no", "deletes_existing": "no", "affects_other_systems": "no"}
+CLEF_NO = {"modifies_access": 0.04, "deletes_existing": 0.1, "affects_other_systems": 0.2}
 
 
 def policy(**top):
@@ -48,22 +50,30 @@ def proposal(
     body="Count the spool files nightly and report a growing backlog.\n",
     **extra,
 ):
-    fields = {"type": type, "agent": agent, "severity": severity, "title": f'"{title}"', **extra}
-    head = "".join(f"{k}: {v}\n" for k, v in fields.items())
+    fields = {
+        "type": type,
+        "agent": agent,
+        "severity": severity,
+        "title": f'"{title}"',
+        **NO3,
+        **extra,
+    }
+    head = "".join(f"{k}: {v}\n" for k, v in fields.items() if v is not None)
     return f"---\n{head}---\n\n{body}"
 
 
 def verdict(prop, label="VALIDATED", *, stamp=True, **extra):
-    fields = {"verdict": label, "written_at": "2026-12-20T10:00:00Z", **extra}
+    fields = {"verdict": label, "written_at": "2026-12-20T10:00:00Z", **NO3, **extra}
     if stamp is True:
         fields["proposal_sha256"] = proposal_sha256(prop)
     elif stamp:
         fields["proposal_sha256"] = stamp
-    head = "".join(f"{k}: {v}\n" for k, v in fields.items())
+    head = "".join(f"{k}: {v}\n" for k, v in fields.items() if v is not None)
     return f"---\n{head}---\n\n# Verdict\n\nEvery measured claim holds.\n"
 
 
 def run(prop, ver, pol=None, name="2026-12-20-example-agent-a-routine-note.md", **kw):
+    kw.setdefault("clef", CLEF_NO)
     return evaluate(pol or policy(), prop, ver, proposal_name=name, **kw)
 
 

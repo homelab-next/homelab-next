@@ -1934,3 +1934,57 @@ def test_write_finding_items_use_the_shape_the_acceptance_verifier_reads(vault, 
     meta, _ = front(vault, out["path"])
     assert meta["guests"] == rows
     assert tool(served(), "write_finding", {**_BASE, "items": [{"name": "\ud800"}]})[0]
+
+
+# ------------------------------------------------ the severity-floor answers (question set v4)
+FLOOR3 = ("modifies_access", "deletes_existing", "affects_other_systems")
+
+
+def test_the_floor_fields_match_the_evaluator_and_the_tool_schemas_list_them(tmp_path, judge):
+    from homelabnext.autodecide import floor
+
+    assert notevault_mcp.FLOOR_FIELDS == floor.FLOOR_FIELDS == FLOOR3
+    s = settings_for(tmp_path, judge, callers=verdict_doc()["callers"])
+    verdict_tool = notevault_mcp.tools_for(s.callers[0].lanes["real"])["write_verdict"]
+    plain = settings_for(tmp_path, judge)
+    proposal_tool = notevault_mcp.tools_for(plain.callers[0].lanes["real"])["write_proposal"]
+    for t in (verdict_tool, proposal_tool):
+        for k in FLOOR3:
+            assert t["inputSchema"]["properties"][k]["enum"] == ["yes", "no", "unsure"]
+            assert k in t["description"]
+        assert "required" in t["inputSchema"] and not set(FLOOR3) & set(
+            t["inputSchema"]["required"]
+        )
+
+
+def test_the_filer_template_carries_the_three_answers(vault, served):
+    srv = served()
+    args = {"type": "t", "status": "s", "title": "Template", "body": "b"}
+    out = tool(srv, "write_proposal", {**args, "modifies_access": "no", "deletes_existing": "yes",
+                                       "affects_other_systems": "unsure"})[1]  # fmt: skip
+    meta, _ = front(vault, out["path"])
+    assert (meta["modifies_access"], meta["deletes_existing"], meta["affects_other_systems"]) == (
+        "no", "yes", "unsure",
+    )  # fmt: skip
+    bare = tool(srv, "write_proposal", args)[1]["path"]  # left out: the evaluator reads unsure
+    assert not set(FLOOR3) & set(front(vault, bare)[0])
+    for bad in ("maybe", True, "", 0):
+        assert tool(srv, "write_proposal", {**args, "modifies_access": bad})[0], bad
+
+
+def test_the_verdict_carries_the_three_answers_and_refuses_a_bad_one(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        base = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+        err, out = tool(srv, "write_verdict", {**base, "modifies_access": "no",
+                                               "deletes_existing": "no",
+                                               "affects_other_systems": "unsure"})  # fmt: skip
+        assert not err
+        fm, _ = front(judge, out["path"])
+        assert (fm["modifies_access"], fm["deletes_existing"], fm["affects_other_systems"]) == (
+            "no", "no", "unsure",
+        )  # fmt: skip
+        assert tool(srv, "write_verdict", {**base, "deletes_existing": "perhaps"})[0]
+        assert tool(srv, "write_verdict", {**base, "unknown_field": "no"})[0]
+    finally:
+        srv.close()
