@@ -18,8 +18,13 @@ SAMPLE = Path(__file__).resolve().parents[2] / "examples" / "vault-auto-decide" 
 BANNER = "\n<!-- APPROVED via dashboard 2026-12-01T00:00:00Z - reason: approver ok -->\n"
 
 
+NO3 = "modifies_access: no\ndeletes_existing: no\naffects_other_systems: no\n"
+
+
 def note(severity="low", agent="example-agent", type="proposal", body="Count the spool files.\n"):
-    return f'---\ntype: {type}\nagent: {agent}\nseverity: {severity}\ntitle: "t"\n---\n\n{body}'
+    return (
+        f'---\ntype: {type}\nagent: {agent}\nseverity: {severity}\ntitle: "t"\n{NO3}---\n\n{body}'
+    )
 
 
 def verdict(label, *, text=None, **extra):
@@ -155,10 +160,26 @@ def test_cli_eval_prints_one_decision(vault, capsys):
     prop = vault / "fresh-note.md"
     prop.write_text(text, encoding="utf-8")
     ver = vault / "fresh-verdict.md"
-    ver.write_text(verdict("VALIDATED", text=text, written_at="2026-12-20T10:00:00Z"))
+    ver.write_text(
+        verdict("VALIDATED", text=text, written_at="2026-12-20T10:00:00Z").replace(
+            "---\n\n#", NO3 + "---\n\n#", 1
+        )
+    )
     args = ["vault", "auto-decide", "eval", str(prop), str(ver), "--policy", str(SAMPLE)]
     assert hnx(args) == 0
     d = json.loads(capsys.readouterr().out)
+    # Clef-2 did not answer: a missing answer is unsure, so the floor holds it for a person
+    assert (d["decision"], d["code"], d["severity_floor"]) == ("person", "floor-high", "high")
+    assert d["underlying"] == "approve"
+    clef = vault / "clef.json"
+    clef.write_text(
+        json.dumps(
+            {"modifies_access": 0.02, "deletes_existing": 0.1, "affects_other_systems": 0.05}
+        )
+    )
+    assert hnx([*args, "--clef", str(clef)]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d["floor_detail"]["auto_ok"] is True
     # the sample policy is shadow: the decision is approve but may not act
     assert (d["decision"], d["rule"], d["enforceable"], d["code"]) == (
         "approve",
@@ -191,6 +212,7 @@ def test_cli_eval_prints_one_decision(vault, capsys):
                 "--policy",
                 str(SAMPLE),
                 "--waive-stamps",
+                "--waive-floor",
             ]
         )
         == 0
@@ -239,3 +261,26 @@ def test_cli_refuses_a_bad_policy_and_a_missing_vault(tmp_path, capsys):
 def test_the_mcp_command_still_reaches_the_vault_server(capsys):
     assert hnx(["vault", "mcp"]) == 2
     assert "usage: hnx vault mcp" in capsys.readouterr().err
+
+
+def test_cli_refuses_a_bad_clef_file(vault, capsys):
+    text = note("low")
+    prop = vault / "c-note.md"
+    prop.write_text(text, encoding="utf-8")
+    ver = vault / "c-verdict.md"
+    ver.write_text(verdict("VALIDATED", text=text, written_at="2026-12-20T10:00:00Z"))
+    base = ["vault", "auto-decide", "eval", str(prop), str(ver), "--policy", str(SAMPLE)]
+    for name, body in (("list.json", "[]"), ("bad.json", "{bad")):
+        (vault / name).write_text(body)
+        assert hnx([*base, "--clef", str(vault / name)]) == 2, name
+    assert hnx([*base, "--clef", str(vault / "missing.json")]) == 2
+    capsys.readouterr()
+    for form in ({"modifies_access": {"noul": 0.9}}, {"modifies_access": "yes"}):
+        (vault / "ok.json").write_text(json.dumps(form))
+        assert hnx([*base, "--clef", str(vault / "ok.json")]) == 0
+        assert (
+            json.loads(capsys.readouterr().out)["floor_detail"]["answers"]["modifies_access"][
+                "clef"
+            ]
+            == "yes"
+        )

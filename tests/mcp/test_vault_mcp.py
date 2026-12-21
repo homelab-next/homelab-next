@@ -1934,3 +1934,100 @@ def test_write_finding_items_use_the_shape_the_acceptance_verifier_reads(vault, 
     meta, _ = front(vault, out["path"])
     assert meta["guests"] == rows
     assert tool(served(), "write_finding", {**_BASE, "items": [{"name": "\ud800"}]})[0]
+
+
+# ------------------------------------------------ the severity-floor answers (question set v4)
+FLOOR3 = ("modifies_access", "deletes_existing", "affects_other_systems")
+
+
+def test_the_floor_fields_match_the_evaluator_and_the_tool_schemas_list_them(tmp_path, judge):
+    from homelabnext.autodecide import floor
+
+    assert notevault_mcp.FLOOR_FIELDS == floor.FLOOR_FIELDS == FLOOR3
+    s = settings_for(tmp_path, judge, callers=verdict_doc()["callers"])
+    verdict_tool = notevault_mcp.tools_for(s.callers[0].lanes["real"])["write_verdict"]
+    plain = settings_for(tmp_path, judge)
+    proposal_tool = notevault_mcp.tools_for(plain.callers[0].lanes["real"])["write_proposal"]
+    for t in (verdict_tool, proposal_tool):
+        for k in FLOOR3:
+            assert t["inputSchema"]["properties"][k]["enum"] == ["yes", "no", "unsure"]
+            assert k in t["description"]
+        assert "required" in t["inputSchema"] and not set(FLOOR3) & set(
+            t["inputSchema"]["required"]
+        )
+
+
+def test_the_filer_template_carries_the_three_answers(vault, served):
+    srv = served()
+    args = {"type": "t", "status": "s", "title": "Template", "body": "b"}
+    out = tool(srv, "write_proposal", {**args, "modifies_access": "no", "deletes_existing": "yes",
+                                       "affects_other_systems": "unsure"})[1]  # fmt: skip
+    meta, _ = front(vault, out["path"])
+    assert (meta["modifies_access"], meta["deletes_existing"], meta["affects_other_systems"]) == (
+        "no", "yes", "unsure",
+    )  # fmt: skip
+    bare = tool(srv, "write_proposal", args)[1]["path"]  # left out: the evaluator reads unsure
+    assert not set(FLOOR3) & set(front(vault, bare)[0])
+    for bad in ("maybe", True, "", 0):
+        assert tool(srv, "write_proposal", {**args, "modifies_access": bad})[0], bad
+
+
+def test_the_verdict_carries_the_three_answers_and_refuses_a_bad_one(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        base = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+        err, out = tool(srv, "write_verdict", {**base, "modifies_access": "no",
+                                               "deletes_existing": "no",
+                                               "affects_other_systems": "unsure"})  # fmt: skip
+        assert not err
+        fm, _ = front(judge, out["path"])
+        assert (fm["modifies_access"], fm["deletes_existing"], fm["affects_other_systems"]) == (
+            "no", "no", "unsure",
+        )  # fmt: skip
+        assert tool(srv, "write_verdict", {**base, "deletes_existing": "perhaps"})[0]
+        assert tool(srv, "write_verdict", {**base, "unknown_field": "no"})[0]
+    finally:
+        srv.close()
+
+
+def test_notes_written_by_the_tools_are_read_correctly_by_the_evaluator(tmp_path, vault, judge):
+    import shutil
+
+    from homelabnext.autodecide import evaluate, load_policy, parse_policy
+
+    sample = (
+        Path(__file__).resolve().parents[2] / "examples" / "vault-auto-decide" / "auto-decide.yml"
+    )
+    doc = load_policy(sample)
+    doc["mode"] = "enforce"
+    doc["enforce"] = {"deny": True, "approve_detection": True, "approve_low": True}
+    pol = parse_policy(doc)
+    clef = {"modifies_access": 0.02, "deletes_existing": 0.1, "affects_other_systems": 0.1}
+    no3 = dict.fromkeys(FLOOR3, "no")
+
+    def judged(filer, valid):
+        srv = Srv(*make_vault(tmp_path, judge))
+        try:
+            args = {"type": "proposal", "status": "pending", "title": "Count spool files",
+                    "body": "Count the spool files nightly.", "severity": "low"}  # fmt: skip
+            path = tool(srv, "write_proposal", {**args, **filer})[1]["path"]
+        finally:
+            srv.close()
+        name = Path(path).name
+        shutil.copy(judge / "outbox" / path, judge / "snapshot" / "proposed" / name)
+        vsrv = _verdict_srv(tmp_path, judge)
+        try:
+            out = tool(vsrv, "write_verdict", {"proposal": name, "verdict": "VALIDATED",
+                                               "body": "ok", "severity": "low", **valid})[1]  # fmt: skip
+        finally:
+            vsrv.close()
+        ptext = (judge / "snapshot" / "proposed" / name).read_text()
+        vtext = (judge / "outbox" / out["path"]).read_text()
+        return evaluate(pol, ptext, vtext, proposal_name=name, clef=clef)
+
+    ok = judged(no3, no3)
+    assert (ok.decision, ok.rule, ok.floor_detail["missing"]) == ("approve", "approve-low", [])
+    held = judged(no3, {**no3, "affects_other_systems": "unsure"})
+    assert (held.decision, held.code) == ("person", "floor-high")
+    omitted = judged({}, {})
+    assert (omitted.code, len(omitted.floor_detail["missing"])) == ("floor-high", 6)

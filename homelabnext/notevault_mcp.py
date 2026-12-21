@@ -21,12 +21,12 @@ and lane (a write tool is not even listed to a lane that may not use it):
   lane's ``readable`` entries (:meth:`Vault.list_proposals_waiting`).
 * ``write_finding(title, status, body, severity?, escalate?)``: a new note under the lane's
   ``findings_prefix``.
-* ``write_verdict(proposal, verdict, body, severity?)``: only for a lane with ``verdicts: true``
+* ``write_verdict(proposal, verdict, body, severity?, floor answers?)``: only for a lane with ``verdicts: true``
   (which also has no ``write_finding``); files the verdict on one proposal under the name of the
   proposal itself, ``<findings_prefix><proposal>``, with a ``verdict:`` front-matter line, the
   contract the approvals console and the adjudication readers key on. The one write that may
   replace its own earlier note (:meth:`Vault.write_verdict`; docs/mcp-vault.md).
-* ``write_proposal(type, status, title, body, severity?, related?)``: a new note under
+* ``write_proposal(type, status, title, body, severity?, related?, floor answers?)``: a new note under
   ``proposed/``, only for a lane that may write there.
 * ``write_state_file(path, body, expected_revision)``: only for a lane with ``state_files: true``;
   replaces a whole file under the lane's ``writable`` paths by compare-and-swap, as a new
@@ -141,6 +141,11 @@ PATTERN_MAX = 200
 HITS_MAX = 100
 TITLE_MAX = 200
 SEVERITIES = ("info", "low", "medium", "high", "critical")
+#: The three severity-floor questions the filer and the validator answer (autodecide/floor.py
+#: holds the rule; a test keeps this tuple equal to its FLOOR_FIELDS).  Optional here: a note
+#: without them is read as ``unsure`` downstream, which holds it for a person.
+FLOOR_FIELDS = ("modifies_access", "deletes_existing", "affects_other_systems")
+FLOOR_ANSWERS = ("yes", "no", "unsure")
 #: the labels of a verdict note: the validator's closed set (the approvals console reads the label
 #: with ``[A-Z][A-Z-]+``); BUILT and CORROBORATED are not here, the adjudicator no longer files them
 VERDICTS = (
@@ -677,6 +682,23 @@ def _severity(args: Mapping[str, Any]) -> str:
     return sev
 
 
+def _floor_fm(args: Mapping[str, Any]) -> str:
+    """The floor answers given in ``args`` as front matter lines (``""`` when none is given)."""
+    out = ""
+    for key in FLOOR_FIELDS:
+        value = args.get(key)
+        if value is None:
+            continue
+        if value not in FLOOR_ANSWERS:
+            raise ToolError(f"{key} is one of {', '.join(FLOOR_ANSWERS)}")
+        out += f"{key}: {_q(value)}\n"  # quoted: bare `no` is YAML false
+    return out
+
+
+def _floor_props() -> dict[str, Any]:
+    return {k: {"type": "string", "enum": list(FLOOR_ANSWERS)} for k in FLOOR_FIELDS}
+
+
 def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80].strip("-") or "untitled"
 
@@ -985,7 +1007,13 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                 "a note under proposed/); verdict is one of " + ", ".join(VERDICTS) + ". The "
                 "note is named after the proposal, so a reader finds it by that name; a second "
                 f"verdict on the same proposal replaces your first. body at most {BODY_MAX} "
-                "bytes. Returns the path."
+                "bytes. Also answer the three floor questions, each yes, no or unsure: "
+                "modifies_access (changes current access: grants, ACLs, firewall, accounts, keys, "
+                "tokens, permissions), deletes_existing (deletes existing files or data; the "
+                "proposal's own temporary files excluded), affects_other_systems (could cause an "
+                "outage, lost capability, broken consumer or removed monitoring elsewhere in the "
+                "lab). A yes or unsure, or an answer left out, holds the proposal for the "
+                "operator. Returns the path."
             ),
             "annotations": {**write, "idempotentHint": True},
             "inputSchema": {
@@ -998,6 +1026,7 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                     "duplicate_of": {"type": "array", "items": {"type": "string"}},
                     "superseded_by": {"type": "array", "items": {"type": "string"}},
                     "new_items": {"type": "array", "items": {"type": "string"}},
+                    **_floor_props(),
                 },
                 "required": ["proposal", "verdict", "body"],
             },
@@ -1049,7 +1078,13 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
         tools["write_proposal"] = {
             "description": (
                 "Create a new proposal note under proposed/ (create-only; a taken name gets "
-                "-2, -3). Returns the path. related lists up to 50 relative paths."
+                "-2, -3). Returns the path. related lists up to 50 relative paths. Also answer the "
+                "three floor questions, each yes, no or unsure: modifies_access (changes current "
+                "access: grants, ACLs, firewall, accounts, keys, tokens, permissions), "
+                "deletes_existing (deletes existing files or data; your own temporary files "
+                "excluded), affects_other_systems (could cause an outage, lost capability, broken "
+                "consumer or removed monitoring elsewhere in the lab). A yes or unsure, or an "
+                "answer left out, holds the proposal for the operator."
             ),
             "annotations": write,
             "inputSchema": {
@@ -1061,6 +1096,7 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                     "body": {"type": "string"},
                     "severity": {"type": "string", "enum": list(SEVERITIES)},
                     "related": {"type": "array", "items": {"type": "string"}, "maxItems": 50},
+                    **_floor_props(),
                 },
                 "required": ["type", "status", "title", "body"],
             },
@@ -1700,6 +1736,7 @@ class Vault(CallerAuth):
         duplicate_of = _str_list(args.get("duplicate_of"), "duplicate_of")
         superseded_by = _str_list(args.get("superseded_by"), "superseded_by")
         new_items = _str_list(args.get("new_items"), "new_items")
+        floor_fm = _floor_fm(args)
         if verdict == "DUPLICATE" and not duplicate_of:
             raise ToolError(
                 "a DUPLICATE verdict must name duplicate_of: the proposal files it repeats"
@@ -1747,6 +1784,7 @@ class Vault(CallerAuth):
                 f"severity: {severity}\ntitle: {_q(name)}\nproposal: {_q(name)}\n"
                 f"proposal_sha256: {_q(judged.hexdigest())}\n"
                 f"written_at: {_q(now.strftime('%Y-%m-%dT%H:%M:%SZ'))}\n"
+                f"{floor_fm}"
             )
             for key, items in (
                 ("duplicate_of", dup_paths),
@@ -1800,7 +1838,7 @@ class Vault(CallerAuth):
         fm = (
             f"type: {_q(kind)}\nproducer_tier: local\nstatus: {_q(status)}\nagent: {_q(scope.agent)}\n"
             f"date: {now:%Y-%m-%d}\ntime: {now:%H%M}Z\nseverity: {severity}\ntitle: {_q(title)}\n"
-            f"{rel_yaml}\n"
+            f"{_floor_fm(args)}{rel_yaml}\n"
         )
         stem = f"{now:%Y-%m-%d}-{scope.agent}-{_slug(title)}"
         rel = self._create(scope, "proposed/", stem, ".md", f"---\n{fm}---\n\n{body}\n")

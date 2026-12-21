@@ -16,7 +16,7 @@ are later rungs. See [the vault server](mcp-vault.md) for the notes themselves a
 
 ```
 hnx vault auto-decide eval PROPOSAL VERDICT --policy FILE [--vault DIR] [--card-label L]
-                           [--now T] [--waive-stamps]
+                           [--now T] [--waive-stamps] [--clef JSON] [--waive-floor]
 ```
 
 It prints one JSON decision: `decision` (`approve`, `deny` or `person`), the `rule` that matched,
@@ -50,6 +50,23 @@ files; without it a DUPLICATE is left to a person.
 7. **The note**, built from fields by a template, never by a model. A DUPLICATE names the files it
    duplicates, which must exist in the vault listing, and what is new; at most 2,000 characters (a
    longer note is shortened, keeping the first two paths).
+
+8. **The severity floor** (question set v4, operator rule 2026-12-21), in code
+   (`homelabnext/autodecide/floor.py`), so no policy file can weaken it. Three questions are answered
+   three times, by the filer (the proposal's front matter), the validator (its verdict's front matter)
+   and Clef-2 (`--clef`): `modifies_access` (grants, ACLs, firewall, accounts, keys, tokens,
+   permissions), `deletes_existing` (existing files or data; the proposal's own temporary files
+   excluded) and `affects_other_systems` (an outage, a lost capability, a broken consumer, removed
+   monitoring). A `yes` or `unsure` from any source on any question sets the severity floor to HIGH,
+   and HIGH is never decided automatically: an approval or a denial becomes `person` with code
+   `floor-high`. A missing field, an unreadable value or a source that did not answer counts as
+   `unsure`, so **an old verdict without the fields is HIGH** and goes to a person. Only nine `no`
+   answers (3 questions x 3 sources) leave the decision to the rules; the JSON carries `severity_floor`
+   and `floor_detail` (the answers, the missing ones, where the sources disagree). The floor reads every front matter block of a note, so a later block cannot hide a `yes`, and a
+   probability outside 0 to 1 counts as `unsure`. The backtest passes `floor="waive"` (old verdicts carry
+   no answers) and `eval --waive-floor` does the same for a replay; a waived result is never
+   `enforceable`. A live caller never waives. Until the filer, the validator and the Clef-2 caller all
+   emit the three fields, every proposal floors HIGH.
 
 `enforceable` is true only when the mode is `enforce`, the rule is not `shadow_only` and its group is
 switched on in the policy's `enforce` block. A `shadow_only` rule (medium and high severity) can never

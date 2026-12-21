@@ -15,7 +15,11 @@ Order of judgement (first to speak wins):
    to a person; no match is a person;
 6. what is never *approved* automatically (types, names of the guard rails);
 7. the note, built from fields by a template (a DUPLICATE names the files it duplicates, which
-   must exist, or it is left to a person).
+   must exist, or it is left to a person);
+8. the severity floor (:mod:`.floor`): any ``yes`` or ``unsure`` (a missing answer counts as
+   ``unsure``) from the filer, the validator or Clef-2 on the three access / deletion / other-system
+   questions sets the floor to HIGH, and an approval or a denial then goes to a person
+   (``floor-high``).  It is code, not policy, so a policy file cannot weaken it.
 
 A result of ``person`` always carries a ``code`` saying why.  ``enforceable`` is true only when the
 mode is ``enforce``, the rule is not ``shadow_only`` and its group is on in the policy's ``enforce``.
@@ -30,6 +34,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from . import floor as floor_mod
 from . import hardnever
 from .frontmatter import FrontMatterError, parse_blocks
 from .policy import DEFAULT_NOTE_MAX
@@ -65,6 +70,8 @@ class Decision:
     label: str | None = None
     klass: str | None = None
     stamp: str = "n/a"
+    severity_floor: str | None = None
+    floor_detail: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -79,6 +86,8 @@ class Decision:
             "label": self.label,
             "class": self.klass,
             "stamp": self.stamp,
+            "severity_floor": self.severity_floor,
+            "floor_detail": self.floor_detail,
         }
 
 
@@ -114,6 +123,8 @@ def evaluate(
     known_paths: Mapping[str, str] | None = None,
     now: datetime | None = None,
     stamps: str = "require",
+    clef: Mapping[str, Any] | None = None,
+    floor: str = "require",
 ) -> Decision:
     """Judge one proposal.  ``policy`` is a validated policy (:func:`.policy.parse_policy`).
 
@@ -123,9 +134,15 @@ def evaluate(
     ``known_paths`` maps a vault path (``human/approved/x.md``) to where it is (``approved``,
     ``denied``, ``completed``, ``pending``); a DUPLICATE can only be denied against paths it lists.
     ``now`` switches on the verdict's age check.  ``stamps`` is ``require`` (live) or ``waive``
-    (a backtest of old verdicts that carry no stamp; a stamp that is present must still match)."""
+    (a backtest of old verdicts that carry no stamp; a stamp that is present must still match).
+    ``clef`` is Clef-2's answers to the three floor questions (a probability, a ``{"noul": p}``
+    object or yes/no/unsure per question id); ``None`` means it did not answer.  ``floor`` is
+    ``require`` (live: a missing answer is unsure, so HIGH, so a person) or ``waive`` (a backtest of
+    old verdicts only; it reports the rules without the floor and never acts)."""
     if stamps not in ("require", "waive"):
         raise ValueError(f"stamps must be require or waive, not {stamps!r}")
+    if floor not in ("require", "waive"):
+        raise ValueError(f"floor must be require or waive, not {floor!r}")
     try:
         pblocks, _ = parse_blocks(proposal_text) if proposal_front is None else ([], "")
         problem = None
@@ -150,6 +167,15 @@ def evaluate(
         extra.get("add", ()),
     )
     unreadable = problem or vproblem
+    # the floor reads EVERY block of each note (a later block cannot hide a yes), and it is not
+    # one of the policy's switchable front matter checks
+    ffront = floor_mod.merge_blocks(pblocks) if pblocks else front
+    fvfront = floor_mod.merge_blocks(vblocks) if vblocks else vfront
+    fa = (
+        floor_mod.assess(ffront, fvfront, floor_mod.clef_answers(clef))
+        if floor == "require"
+        else None
+    )
     state = _stamp_state(vfront, proposal_text)
     base = _judge(
         policy,
@@ -167,29 +193,55 @@ def evaluate(
     )
     if hit is not None:
         why = f"hard never-automatic list: `{hit.term}` ({hit.group}) in the {hit.where}"
-        return Decision(
-            "person",
-            rule="hard-never",
-            code="hard-never",
-            reasons=(why,),
-            hard_never=hit.term,
-            underlying=_would(base),
-            label=base.label,
-            klass=base.klass,
-            stamp=state,
+        return _with_floor(
+            Decision(
+                "person",
+                rule="hard-never",
+                code="hard-never",
+                reasons=(why,),
+                hard_never=hit.term,
+                underlying=_would(base),
+                label=base.label,
+                klass=base.klass,
+                stamp=state,
+            ),
+            fa,
         )
     if unreadable:
         why = f"unreadable, so held like a hard never-automatic hit: {unreadable}"
-        return Decision(
-            "person",
-            rule="hard-never",
-            code="hard-never",
-            reasons=(why,),
-            hard_never="<unreadable>",
-            label=base.label,
-            stamp=state,
+        return _with_floor(
+            Decision(
+                "person",
+                rule="hard-never",
+                code="hard-never",
+                reasons=(why,),
+                hard_never="<unreadable>",
+                label=base.label,
+                stamp=state,
+            ),
+            fa,
         )
-    return replace(base, stamp=state)
+    return _with_floor(replace(base, stamp=state), fa)
+
+
+def _with_floor(d: Decision, fa: floor_mod.FloorAssessment | None) -> Decision:
+    """``d`` with the floor's detail; an approval or denial that the floor holds becomes a person."""
+    if fa is None:  # a replay of old verdicts (floor="waive"): reported, never enforceable
+        if d.decision == "person":
+            return d
+        return replace(d, enforceable=False, code=d.code or "floor-waived")
+    d = replace(d, severity_floor=fa.floor, floor_detail=fa.to_dict())
+    if d.decision == "person" or fa.auto_ok:
+        return d
+    return replace(
+        d,
+        decision="person",
+        code="floor-high",
+        reasons=(*d.reasons, *fa.reasons),
+        enforceable=False,
+        underlying=d.underlying or _would(d),
+        note="",
+    )
 
 
 def _stamp_state(vfront: Mapping[str, Any], ptext: str) -> str:

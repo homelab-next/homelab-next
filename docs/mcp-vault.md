@@ -1,6 +1,6 @@
 ---
 summary: "The scoped vault server: line, section and search reads, newest-first listing, verdicts, proposals waiting, a loopback listener and state writes."
-summary_of: outline:sha256:d33e193f955ff910
+summary_of: outline:sha256:178e348aaf13e230
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -53,7 +53,7 @@ the next page, `null` when done) and `truncated` (more entries follow). To reach
 page on `next_offset`; the newest are on the first page. Scope is the same as before: a prefix
 outside the caller's readable prefixes is refused, and pending outbox notes are listed.
 
-## Verdicts: `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?)`
+## Verdicts: `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?, modifies_access?, deletes_existing?, affects_other_systems?)`
 
 For an adjudicator (a validator that fact-checks the proposals waiting for a person). The readers
 of an adjudication (the approvals console, the validator's own "already judged" test) find it by
@@ -71,6 +71,11 @@ lanes:
     verdicts: true
 ```
 
+* **Floor answers.** `modifies_access`, `deletes_existing` and `affects_other_systems` (each `yes`,
+  `no` or `unsure`) go into the verdict's front matter, and `write_proposal` takes the same three for
+  the filer. They are optional for the tool and mandatory for the auto-decide evaluator: a missing one
+  is read as `unsure`, which sets the severity floor to HIGH and leaves the proposal to a person
+  (`docs/vault-auto-decide.md`, step 8). Verdicts written before them are therefore HIGH.
 * **Name.** The note is `<findings_prefix><proposal>`. `proposal` is a plain file name (no `/`,
   no leading dot, at most 200 characters, ending `.md`) of a note that is in `proposed/` of the
   snapshot at that moment; anything else is refused and nothing is written. A proposal decided

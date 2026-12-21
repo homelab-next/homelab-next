@@ -199,7 +199,13 @@ def run_backtest(vault: Path | str, policy: Mapping[str, Any]) -> Result:
         except (FrontMatterError, IndexError):
             front = {}
         d: Decision = evaluate(
-            policy, ptext, vtext, proposal_name=name, known_paths=known, stamps="waive"
+            policy,
+            ptext,
+            vtext,
+            proposal_name=name,
+            known_paths=known,
+            stamps="waive",
+            floor="waive",  # old verdicts carry no floor answers; this replay never acts
         )
         res.outcomes[outcome] += 1
         res.rows.append(

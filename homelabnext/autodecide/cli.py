@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx vault auto-decide``: judge one proposal, or replay the evaluator over a vault.
 
-``eval PROPOSAL VERDICT --policy FILE [--vault DIR] [--card-label L] [--now T] [--waive-stamps]``
+``eval PROPOSAL VERDICT --policy FILE [--vault DIR] [--card-label L] [--now T] [--waive-stamps]
+[--clef JSON] [--waive-floor]``
     one decision as JSON.  ``--vault`` lists the vault's files so a DUPLICATE can be checked.
 ``backtest --vault DIR --policy FILE [--json]``
     every verdict with a known operator outcome, compared with the evaluator's decision; the table
@@ -36,6 +37,14 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("--card-label", help="the verdict label shown on the request's card")
     e.add_argument("--now", help="ISO time: switches on the verdict age check")
     e.add_argument("--waive-stamps", action="store_true", help="treat a missing stamp as old")
+    e.add_argument(
+        "--clef",
+        type=Path,
+        help="JSON: Clef-2's answers to the three floor questions (id -> probability or yes/no/unsure)",
+    )
+    e.add_argument(
+        "--waive-floor", action="store_true", help="a backtest of old verdicts: skip the floor"
+    )
     b = sub.add_parser("backtest", help="score the evaluator against the operator's decisions")
     b.add_argument("--vault", type=Path, required=True)
     b.add_argument("--policy", type=Path, required=True)
@@ -69,6 +78,9 @@ def main(argv: Sequence[str]) -> int:
         ptext = args.proposal.read_text(encoding="utf-8")
         vtext = args.verdict.read_text(encoding="utf-8")
         now = datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now else None
+        clef = json.loads(args.clef.read_text(encoding="utf-8")) if args.clef else None
+        if clef is not None and not isinstance(clef, dict):
+            raise ValueError("the --clef file must hold a JSON object")
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         print(f"hnx vault auto-decide: {exc}", file=sys.stderr)
         return 2
@@ -81,6 +93,8 @@ def main(argv: Sequence[str]) -> int:
         known_paths=_listing(args.vault) if args.vault else None,
         now=now,
         stamps="waive" if args.waive_stamps else "require",
+        clef=clef,
+        floor="waive" if args.waive_floor else "require",
     )
     print(json.dumps(d.to_dict(), indent=2, sort_keys=True))
     return 0

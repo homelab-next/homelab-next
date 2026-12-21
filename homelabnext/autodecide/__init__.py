@@ -5,6 +5,7 @@
 evaluator over a vault's old verdicts and scores it against what the operator decided.  Nothing
 here writes to a vault or calls the broker."""
 
+from . import floor
 from .evaluate import POLICY_ID, Decision, evaluate, proposal_sha256
 from .policy import PolicyError, load_policy, parse_policy
 
@@ -13,6 +14,7 @@ __all__ = [
     "Decision",
     "PolicyError",
     "evaluate",
+    "floor",
     "load_policy",
     "parse_policy",
     "proposal_sha256",
