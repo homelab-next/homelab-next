@@ -81,6 +81,27 @@ def _strip_docs(tree: ast.AST) -> None:
             body[:] = body[1:] or [ast.Pass()]
 
 
+def _dump(node: Any) -> str:
+    """The text of a syntax tree that ``ast.dump(tree, include_attributes=False)`` gives on Python 3.13,
+    on every Python the package runs on.  The stock dump differs by version (3.13 leaves out a field
+    that is empty or ``None``; 3.11 and 3.12 print each), so a lock frozen on one Python would never
+    match the digest of another's (the nightly's 3.11 floor failed ``versions freeze`` on a lock
+    written by 3.13).  A field is left out when it is ``None`` or an empty list, except the value of
+    a constant, as 3.13 does."""
+    if isinstance(node, ast.AST):
+        keep = isinstance(node, ast.Constant | ast.MatchSingleton)
+        parts = []
+        for name in node._fields:
+            value = getattr(node, name, None)
+            if (value is None and not (keep and name == "value")) or value == []:
+                continue
+            parts.append(f"{name}={_dump(value)}")
+        return f"{type(node).__name__}({', '.join(parts)})"
+    if isinstance(node, list):
+        return "[" + ", ".join(_dump(x) for x in node) + "]"
+    return repr(node)
+
+
 @lru_cache(maxsize=4096)
 def _scan(source: bytes) -> tuple[str, tuple[tuple[int, str | None, tuple[str, ...]], ...]]:
     """``(sha256 of the syntax tree without documentation, imports)`` of one module's bytes.
@@ -97,7 +118,7 @@ def _scan(source: bytes) -> tuple[str, tuple[tuple[int, str | None, tuple[str, .
         elif isinstance(node, ast.Import):
             imports.extend((0, a.name, ()) for a in node.names)
     _strip_docs(tree)
-    digest = hashlib.sha256(ast.dump(tree, include_attributes=False).encode()).hexdigest()
+    digest = hashlib.sha256(_dump(tree).encode()).hexdigest()
     return digest, tuple(imports)
 
 
