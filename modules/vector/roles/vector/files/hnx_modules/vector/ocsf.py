@@ -409,6 +409,18 @@ def _monitor_ids(rec: Mapping[str, Any]) -> tuple[Any, Any, Any, Any]:
     return rec.get("id.orig_h"), rec.get("id.orig_p"), rec.get("id.resp_h"), rec.get("id.resp_p")
 
 
+def _monitor_row(
+    kind: str, table: str, rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime,
+    activity: int, status: int, message: Any, log_source: Any,
+) -> dict[str, Any]:  # fmt: skip
+    """The common part of a row made of one Zeek record: its time is the record's own ``ts`` and its
+    seed the record alone, never the pipeline's own keys, so every copy of a record is one row."""
+    own = {k: v for k, v in rec.items() if k not in ("_time", "labels")}
+    seed = f"monitor-{kind}\0" + json.dumps(own, sort_keys=True, separators=(",", ":"), default=str)
+    ev = {"_time": parse_time(rec.get("ts"), now), "labels": event.get("labels")}
+    return _row(table, ev, seed, now, activity, 1, status, message, log_source, "network-monitor")
+
+
 def monitor_dns(
     rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime, log_source: Any
 ) -> dict[str, Any] | None:
@@ -437,13 +449,9 @@ def monitor_dns(
         ][:DNS_MAX_ANSWERS] or None
     else:
         answers = None
-    # the seed is Zeek's record only, never the pipeline's own keys
-    own = {k: v for k, v in rec.items() if k not in ("_time", "labels")}
-    seed = "monitor-dns\0" + json.dumps(own, sort_keys=True, separators=(",", ":"), default=str)
-    ev = {"_time": parse_time(rec.get("ts"), now), "labels": event.get("labels")}
-    row = _row(
-        "dns_activity", ev, seed, now, 1 if rcode is None else 6, 1,
-        0 if rcode is None else (1 if rcode == 0 else 2), None, log_source, "network-monitor",
+    row = _monitor_row(
+        "dns", "dns_activity", rec, event, now, 1 if rcode is None else 6,
+        0 if rcode is None else (1 if rcode == 0 else 2), None, log_source,
     )  # fmt: skip
     src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
     row.update(
@@ -454,19 +462,113 @@ def monitor_dns(
     return _drop_none(row)
 
 
-def _siem_monitor_dns(event: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """The Zeek ``dns.log`` record a SIEM event carries, or None.  The sensor's agent ships Zeek's
-    JSON logs to the SIEM, so the record is the event's ``full_log`` verbatim (whichever decoder the
-    manager chose: ``zeek-dns`` keeps only a few fields in ``data``, ``json`` keeps them all as
-    strings, so the line itself is the one complete, typed copy)."""
+# Zeek's conn_state: an established connection, one that never was, and (OTH, or none) not known
+_CONN_UP = frozenset({"SF", "S1", "S2", "S3", "RSTO", "RSTR"})
+_CONN_FAILED = frozenset({"S0", "REJ", "RSTOS0", "RSTRH", "SH", "SHR"})
+
+
+def _is_monitor_conn(rec: Any) -> bool:
+    """A Zeek ``conn.log`` record: a protocol and a connection's own fields."""
+    return (
+        isinstance(rec, Mapping)
+        and "proto" in rec
+        and any(k in rec for k in ("conn_state", "orig_bytes", "duration"))
+    )
+
+
+def _is_monitor_http(rec: Any) -> bool:
+    """A Zeek ``http.log`` record: a method and what was asked for."""
+    return (
+        isinstance(rec, Mapping)
+        and _s(rec.get("method"), 16) is not None
+        and ("uri" in rec or "host" in rec)
+    )
+
+
+def _monitor_direction(rec: Mapping[str, Any]) -> int:
+    """1 inbound, 2 outbound, 3 lateral (both ends in the site's own networks), else 0."""
+    ends = (rec.get("local_orig"), rec.get("local_resp"))
+    return {(False, True): 1, (True, False): 2, (True, True): 3}.get(ends, 0)
+
+
+def monitor_conn(
+    rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime, log_source: Any
+) -> dict[str, Any] | None:
+    """One Zeek ``conn.log`` record as an OCSF Network Activity (4001) row, or None without two
+    addresses.  The source is the side that opened the connection, ``bytes_out`` what it sent and
+    ``bytes_in`` what it got back.  ``status_id`` is 1 for an established connection, 2 for one that
+    was refused or never answered; the state itself, the service and the duration are in ``message``."""
+    orig, oport, resp, rport = _monitor_ids(rec)
+    if not _s(orig) or not _s(resp):
+        return None
+    src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
+    state = _s(rec.get("conn_state"), 16)
+    took = rec.get("duration")
+    if isinstance(took, float):
+        took = round(took, 3)
+    parts = (("service", _s(rec.get("service"), 128)), ("state", state), ("duration", took))
+    row = _monitor_row(
+        "conn", "network_activity", rec, event, now, 6,
+        1 if state in _CONN_UP else (2 if state in _CONN_FAILED else 0),
+        " ".join(f"{k}={v}" for k, v in parts if v not in (None, "")) or None, log_source,
+    )  # fmt: skip
+    row.update(
+        src_endpoint=src, dst_endpoint=dst, protocol_name=_s(rec.get("proto"), 32),
+        connection_uid=_s(rec.get("uid"), 128), direction_id=_monitor_direction(rec),
+        bytes_out=_int(rec.get("orig_bytes")), bytes_in=_int(rec.get("resp_bytes")),
+    )  # fmt: skip
+    return _drop_none(row)
+
+
+def monitor_http(
+    rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime, log_source: Any
+) -> dict[str, Any] | None:
+    """One Zeek ``http.log`` record as an OCSF HTTP Activity (4002) row, or None without two
+    addresses.  As in the edge's rows, ``bytes_out`` is the response's body."""
+    orig, oport, resp, rport = _monitor_ids(rec)
+    if not _s(orig) or not _s(resp):
+        return None
+    src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
+    status = _int(rec.get("status_code"))
+    row = _monitor_row("http", "http_activity", rec, event, now, 0, 0, None, log_source)
+    row.update(
+        http_method=_s(rec.get("method"), 16), url=_s(rec.get("uri"), 2048),
+        http_status=status if status and 100 <= status <= 599 else None,
+        user_agent=_s(rec.get("user_agent"), 512), src_endpoint=src, dst_endpoint=dst,
+        host_name=_s(rec.get("host"), 253),
+        bytes_in=_int(rec.get("request_body_len")), bytes_out=_int(rec.get("response_body_len")),
+    )  # fmt: skip
+    return _drop_none(row)
+
+
+def monitor_record(
+    rec: Any, event: Mapping[str, Any], now: datetime, log_source: Any
+) -> tuple[str, dict[str, Any]] | None:
+    """(table, row) of one Zeek record of a kind the lake has a table for, or None."""
+    for test, table, build in (
+        (_is_monitor_dns, "dns_activity", monitor_dns),
+        (_is_monitor_http, "http_activity", monitor_http),
+        (_is_monitor_conn, "network_activity", monitor_conn),
+    ):
+        if test(rec):
+            row = build(rec, event, now, log_source)
+            return (table, row) if row else None
+    return None
+
+
+def _siem_monitor_record(event: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The Zeek record a SIEM event carries, or None.  The sensor's agent ships Zeek's JSON logs to
+    the SIEM, so the record is the event's ``full_log`` verbatim (whichever decoder the manager
+    chose: ``zeek-dns`` keeps only a few fields in ``data``, ``json`` keeps them all as strings, so
+    the line itself is the one complete, typed copy)."""
     line = event.get("full_log")
-    if not isinstance(line, str) or not line.startswith("{") or '"query"' not in line:
+    if not isinstance(line, str) or not line.startswith("{") or '"id.orig_h"' not in line:
         return None
     try:
         rec = json.loads(line)
     except ValueError:
         return None
-    return rec if _is_monitor_dns(rec) and _monitor_ids(rec)[0] is not None else None
+    return rec if isinstance(rec, Mapping) and _monitor_ids(rec)[0] is not None else None
 
 
 def siem(
@@ -656,13 +758,13 @@ def siem(
     if access:
         out.append(("http_activity", access))
 
-    # Zeek's dns.log reaches the lake through the SIEM (the sensor's agent ships it), not through the
-    # sensor stream; before this nothing mapped it and soc.dns_activity stayed empty.
-    mon = _siem_monitor_dns(event)
+    # Zeek's logs reach the lake through the SIEM (the sensor's agent ships them), not through the
+    # sensor stream; a record nothing maps here leaves its table empty.
+    mon = _siem_monitor_record(event)
     if mon is not None:
-        dns = monitor_dns(mon, event, now, _first(agent_name, "network-monitor"))
-        if dns:
-            out.append(("dns_activity", dns))
+        made = monitor_record(mon, event, now, _first(agent_name, "network-monitor"))
+        if made:
+            out.append(made)
 
     if (
         decoder in {"web-accesslog", "json"}
@@ -847,46 +949,8 @@ def sensor(
             return [("network_activity", _drop_none(row))]
         return []
     # Zeek (JSON logs)
-    orig, resp = event.get("id.orig_h"), event.get("id.resp_h")
-    if orig is None and isinstance(event.get("id"), Mapping):
-        orig, resp = _get(event, "id", "orig_h"), _get(event, "id", "resp_h")
-        oport, rport = _get(event, "id", "orig_p"), _get(event, "id", "resp_p")
-    else:
-        oport, rport = event.get("id.orig_p"), event.get("id.resp_p")
-    if _is_monitor_dns(event):
-        row = monitor_dns(event, event, now, "network-monitor")
-        return [("dns_activity", row)] if row else []
-    src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
-    if not src or not dst:
-        return []
-    if "method" in event and ("uri" in event or "host" in event):
-        row = _row(
-            "http_activity", event, seed, now, 0, 1, 0, None, "network-monitor", "network-monitor"
-        )
-        row.update(
-            http_method=_s(event.get("method"), 16), url=_s(event.get("uri"), 2048), http_status=_int(event.get("status_code")),
-            user_agent=_s(event.get("user_agent"), 512), src_endpoint=src, dst_endpoint=dst, host_name=_s(event.get("host")),
-        )  # fmt: skip
-        return [("http_activity", _drop_none(row))]
-    if "proto" in event and ("conn_state" in event or "orig_bytes" in event or "duration" in event):
-        row = _row(
-            "network_activity",
-            event,
-            seed,
-            now,
-            6,
-            1,
-            1,
-            None,
-            "network-monitor",
-            "network-monitor",
-        )
-        row.update(
-            src_endpoint=src, dst_endpoint=dst, protocol_name=_s(event.get("proto"), 32), connection_uid=_s(event.get("uid"), 128),
-            direction_id=0, bytes_out=_int(event.get("orig_bytes")), bytes_in=_int(event.get("resp_bytes")),
-        )  # fmt: skip
-        return [("network_activity", _drop_none(row))]
-    return []
+    made = monitor_record(event, event, now, "network-monitor")
+    return [made] if made else []
 
 
 MAPPERS = {"siem": siem, "syslog": syslog, "sensor": sensor}

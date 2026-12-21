@@ -1244,6 +1244,7 @@
       "hnx_runtime": "model",
       "hnx_tlp": "red"
      },
+     "message": "state=SF duration=1.5",
      "metadata": {
       "log_source": "network-monitor",
       "product": "network-monitor",
@@ -1258,7 +1259,7 @@
      "status_id": 1,
      "time": "2026-11-22T23:40:03.000000Z",
      "type_uid": 400106,
-     "uid": "c3b71a694757d674a39d102a3a723f8ece6b2c8b"
+     "uid": "5cc55335831ac6881b04c4dcc379736865a18c73"
     },
     "table": "network_activity"
    }
@@ -1308,7 +1309,7 @@
      "status_id": 0,
      "time": "2026-11-22T23:40:04.000000Z",
      "type_uid": 400200,
-     "uid": "3091b1f2cfab0c301a8190f828ecfe2994caae7b",
+     "uid": "d94ea53e5198423b7fec52157187ab202d214cbb",
      "url": "/index",
      "user_agent": "example-agent"
     },
