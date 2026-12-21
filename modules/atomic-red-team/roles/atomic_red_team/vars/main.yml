@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable: the names every task and template shares.
+atomic_red_team_marker: "managed by homelab-next (modules/atomic-red-team)"
+atomic_red_team_bin_dir: /usr/local/libexec/homelabnext
+atomic_red_team_runner: "{{ atomic_red_team_bin_dir }}/hnx-art-run"
+atomic_red_team_settings_file: "{{ atomic_red_team_config_dir }}/run.json"
+atomic_red_team_src_dir: "{{ atomic_red_team_data_root }}/src"
+atomic_red_team_runs_dir: "{{ atomic_red_team_data_root }}/runs"
+atomic_red_team_export_dir: "{{ atomic_red_team_data_root }}/export"
+atomic_red_team_unit_dir: /etc/systemd/system
+atomic_red_team_run_unit: "hnx-{{ atomic_red_team_logical_id }}-run.service"
+atomic_red_team_run_timer: "hnx-{{ atomic_red_team_logical_id }}-run.timer"
+atomic_red_team_last_run_job: timer:atomic_red_team/run
+atomic_red_team_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+atomic_red_team_guid_form: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z'

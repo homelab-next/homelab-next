@@ -66,6 +66,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [stratus](stratus/README.md) | cloud attack-technique validation |
 | [raptor](raptor/README.md) | self-assessment framework |
 | [prowler](prowler/README.md) | weekly read-only cloud-posture audit |
+| [atomic-red-team](atomic-red-team/README.md) | scheduled self-audit with a reviewed set of scenario tests |
 | [vulnerability-scanner](vulnerability-scanner/README.md) | exposure management (Greenbone) |
 
 ## Models and agents

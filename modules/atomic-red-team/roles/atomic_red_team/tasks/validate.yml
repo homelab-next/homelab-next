@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Refuse a bad input before anything is read or written: the names that end up in paths, unit names and the
+# sparse-checkout list are checked here, so no later task has to trust them.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - atomic_red_team_logical_id is match('^[a-z][a-z0-9-]{0,30}\Z')
+      - atomic_red_team_repo_url is match('^(https://|/)[A-Za-z0-9._:/@%+~-]{3,200}\Z')
+      - atomic_red_team_upstream_commit is match('^[0-9a-f]{40}\Z')
+      - atomic_red_team_techniques is sequence and atomic_red_team_techniques is not string
+      - atomic_red_team_test_timeout_s | int >= 5
+      - atomic_red_team_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
+      - atomic_red_team_memory_max is match('^[0-9]+[KMG]\Z')
+      - atomic_red_team_held_reason == '' or atomic_red_team_held_reason is match('^[ -~]{1,200}\Z')
+      - atomic_red_team_emit_table == ''
+      - atomic_red_team_run_max_age_h | int >= 0
+      - >-
+        [atomic_red_team_config_dir, atomic_red_team_data_root]
+        | reject('match', '^/[^/.][^/]*(/[^/.][^/]*)+\Z') | list | length == 0
+    fail_msg: >-
+      atomic-red-team: an input is invalid (the instance id, the 40-hex pinned commit, the repository
+      location, the calendar, the memory cap and absolute paths of at least two components are checked;
+      the emitter is a stub and its table must stay empty)
+  tags: [readiness, health, backup, export, restore, upgrade]
+
+# Every test is reviewed one by one: a technique, one guid and the reason it is safe.
+- name: Every reviewed test names a technique, one test guid and a reason
+  ansible.builtin.assert:
+    that:
+      - item.technique | default('') is match('^T[0-9]{4}(\.[0-9]{3})?\Z')
+      - item.test | default('') is match(atomic_red_team_guid_form)
+      - item.why | default('') is match('^[^\n\r"\\\\]{10,200}\Z')
+    fail_msg: >-
+      atomic-red-team: a atomic_red_team_techniques entry is not valid ({{ item.technique | default('?') }}):
+      it needs a technique id (T1234 or T1234.001), exactly one test guid (lower-case) and a reason of at
+      least ten characters saying why the test is safe to run here. No quotes, backslashes or line breaks.
+  loop: "{{ atomic_red_team_techniques }}"
+  loop_control:
+    label: "{{ item.technique | default('?') }}"
+  tags: [readiness, health, backup, export, restore, upgrade]
+
+- name: No test is listed twice
+  ansible.builtin.assert:
+    that: (atomic_red_team_techniques | map(attribute='test') | list | unique | length) == (atomic_red_team_techniques | length)
+    fail_msg: "atomic-red-team: atomic_red_team_techniques lists one test guid twice"
+  tags: [readiness, health, backup, export, restore, upgrade]

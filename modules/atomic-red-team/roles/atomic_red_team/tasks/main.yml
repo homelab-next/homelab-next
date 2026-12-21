@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Create the accounts and the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Fetch the pinned scenario checkout
+  ansible.builtin.include_tasks: source.yml
+
+- name: Write the runner, the settings and the units
+  ansible.builtin.include_tasks: config.yml

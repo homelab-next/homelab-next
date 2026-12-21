@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the self-audit on the guest the site placed the module's `assessor` role on. The
+# apply path (docs/modules/apply.md) renders its own modules.yml from the selection and does not import this
+# file; it is the module's own entry point, for a lab that runs one module by hand:
+#   ansible-playbook -i <inventory with --selection> modules/atomic-red-team/playbooks/install.yml
+- name: Install the scheduled self-audit
+  hosts: mod_atomic_red_team_assessor
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: atomic_red_team
+        tasks_from: readiness
+      tags: [mod_atomic_red_team]
+  roles:
+    - role: atomic_red_team
+      tags: [mod_atomic_red_team]

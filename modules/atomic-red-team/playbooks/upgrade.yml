@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the library is pinned (atomic_red_team_upstream_commit), so an upgrade is raising that pin and
+# converging. Review the new commit's listed tests first; the run records are exported before the converge.
+#   ansible-playbook -i <inventory> modules/atomic-red-team/playbooks/upgrade.yml
+- name: Upgrade the scheduled self-audit
+  hosts: mod_atomic_red_team_assessor
+  become: true
+  tasks:
+    - name: Validate the upgrade
+      ansible.builtin.include_role:
+        name: atomic_red_team
+        tasks_from: upgrade
+    - name: Export the run records first
+      ansible.builtin.include_role:
+        name: atomic_red_team
+        tasks_from: export
+    - name: Converge on the new pin
+      ansible.builtin.include_role:
+        name: atomic_red_team

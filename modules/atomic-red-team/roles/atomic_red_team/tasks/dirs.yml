@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# The account, then the directories, one owner each: the data root and the checkout are root's (the run
+# cannot alter the tests it runs); runs/ is the module user's; export/ is root's.
+- name: Create the module's group
+  ansible.builtin.group:
+    name: "{{ atomic_red_team_group }}"
+    system: true
+  when: atomic_red_team_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the module's user (no home, no shell)
+  ansible.builtin.user:
+    name: "{{ atomic_red_team_user }}"
+    group: "{{ atomic_red_team_group }}"
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+  when: atomic_red_team_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the data root and the export directory (root's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ atomic_red_team_owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ atomic_red_team_data_root }}", group: "{{ atomic_red_team_group }}", mode: "0750"}
+    - {path: "{{ atomic_red_team_export_dir }}", group: root, mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the run records directory (the module user's)
+  ansible.builtin.file:
+    path: "{{ atomic_red_team_runs_dir }}"
+    state: directory
+    owner: "{{ atomic_red_team_user }}"
+    group: "{{ atomic_red_team_group }}"
+    mode: "0750"
+  tags: [backup, export, restore, upgrade]

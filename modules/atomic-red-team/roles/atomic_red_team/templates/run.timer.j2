@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ atomic_red_team_marker }}, instance {{ atomic_red_team_logical_id }}); local changes are overwritten.
+# On the calendar, never an interval: OnBootSec plus OnUnitActiveSec can stop firing for good after a reboot
+# at the wrong moment.
+[Unit]
+Description=atomic-red-team {{ atomic_red_team_logical_id }}: weekly reviewed self-audit run
+
+[Timer]
+OnCalendar={{ atomic_red_team_oncalendar }}
+Persistent=true
+Unit={{ atomic_red_team_run_unit }}
+
+[Install]
+WantedBy=timers.target
