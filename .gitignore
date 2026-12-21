@@ -42,3 +42,4 @@ secrets/
 
 # the knowledge graph is a local build (hnx graph build): any change would make a committed copy stale
 docs/graph/
+.venv-ci/

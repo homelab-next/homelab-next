@@ -5,7 +5,7 @@
 #   kind: check
 #   purpose: Fail when the tree, a commit range or stdin carries a private identifier or a secret shape.
 #   owner: maintainers
-#   trigger: [ci:ci/leak-scan, ci:ci/packaging, ci:release/build, make:leak-scan, make:leak-scan-history, make:ratchets, make:secret-scan, pre-commit:leak-scan, pre-commit:secret-scan, script:allowlist-ratchet, script:coverage-floor, script:private-leak-check]
+#   trigger: [ci:ci/leak-scan, ci:ci/packaging, ci:release/build, make:leak-scan, make:leak-scan-history, make:ratchets, make:secret-scan, pre-commit:leak-scan, pre-commit:secret-scan, script:allowlist-ratchet, script:ci-local, script:coverage-floor, script:private-leak-check]
 #   invariant: [F-05, F-18, Q-06]
 #   inputs: paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json
 #   outputs: one line per hit
@@ -104,7 +104,7 @@ SKIP_DIRS_ANYWHERE = {
 }
 # Build output and environments: skipped only directly under the scanned directory, so a source
 # directory that happens to be called ``build`` deeper in the tree is still scanned.
-SKIP_DIRS_AT_ROOT = {".venv", "venv", "dist", "build", ".tox"}
+SKIP_DIRS_AT_ROOT = {".venv", ".venv-ci", "venv", "dist", "build", ".tox"}
 MAX_BYTES = 5 * 1024 * 1024
 SPECIAL_FILE = "special file (socket, FIFO or device)"
 # A control character in a printed path could start a forged output line, so it is escaped.

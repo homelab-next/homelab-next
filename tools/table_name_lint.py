@@ -46,7 +46,16 @@ from homelabnext.allowlist import run_count_gate  # noqa: E402
 
 DEFAULT_ALLOWLIST = "tools/table_name.allow.yml"
 CORE_NAMESPACE = "ocsf"
-SKIP_DIRS = {".git", "schemas", "docs", "changelog.d", "node_modules", "__pycache__", ".venv"}
+SKIP_DIRS = {
+    ".git",
+    "schemas",
+    "docs",
+    "changelog.d",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    ".venv-ci",
+}
 SUFFIXES = {".py", ".sql", ".yml", ".yaml", ".j2", ".sh", ".json", ".toml", ".cfg", ".txt", ".tpl"}
 
 

@@ -54,7 +54,17 @@ CATALOG_SUMMARY = (
 )
 CATALOG_SCHEMA = "homelabnext.scripts.catalog/1"
 SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".py.j2", ".sh.j2")
-SKIP_DIRS = {".git", "build", "dist", "node_modules", "__pycache__", ".venv", "venv", ".tox"}
+SKIP_DIRS = {
+    ".git",
+    "build",
+    "dist",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    ".venv-ci",
+    "venv",
+    ".tox",
+}
 
 #: (path prefix, a file name when it has no slash, or a glob when it has a ``*``) -> why files
 #: there are not scripts

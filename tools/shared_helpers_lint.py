@@ -98,6 +98,7 @@ SKIP_DIRS = {
     "node_modules",
     "__pycache__",
     ".venv",
+    ".venv-ci",
     "venv",
     "build",
     "dist",

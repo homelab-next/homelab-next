@@ -798,7 +798,16 @@ def _shown(who: str) -> str:
 
 
 # ---------------------------------------------------------------- repository lint
-_SKIP_PARTS = {"negative", "_frozen", ".git", "node_modules", "__pycache__", ".venv", "venv"}
+_SKIP_PARTS = {
+    "negative",
+    "_frozen",
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    ".venv-ci",
+    "venv",
+}
 _SUFFIXES = {".json", ".yml", ".yaml"}
 
 
