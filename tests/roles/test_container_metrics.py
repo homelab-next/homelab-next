@@ -386,10 +386,32 @@ def test_the_container_rules_are_declared_with_their_severities_and_variable_dur
     assert re.search(r"for: \{\{ \w+_alert_container_down_for \}\}", text)
     assert re.search(r"for: \{\{ \w+_alert_container_unhealthy_for \}\}", text)
     assert _rule_expr("ContainerNotRunning") == (
-        "hw_container_should_run == 1 and on (instance, container) hw_container_running == 0"
+        '(hw_container_should_run{project!=""} unless on (instance, container)'
+        ' hw_container_should_run{app="assemblyline", privilege="service"}) == 1'
+        " and on (instance, container) hw_container_running == 0"
     )
-    assert _rule_expr("ContainerUnhealthy") == "hw_container_healthy == 0"
+    assert _rule_expr("ContainerUnhealthy") == (
+        'hw_container_healthy{project!=""} == 0 unless on (instance, container)'
+        ' hw_container_should_run{app="assemblyline", privilege="service"}'
+    )
     crash = text.split("- alert: ContainerCrashLooping\n")[1].split("- alert:")[0]
     assert "OOMKilled" in crash and "log" in crash
     # the vector rule is left alone
     assert "expr: delta(vector_pipeline_container_restarts[15m]) >= 3" in text
+
+
+def test_the_collector_labels_a_scaler_started_container_with_app_and_privilege_but_no_project():
+    """LL-770: AssemblyLine's scaler starts cape and badlist outside Compose (labels app=assemblyline,
+    privilege=service, no compose project); the rules tell those apart from a Compose service."""
+    mod = _load()
+    o = mod.Out()
+    scaler_made = {"Name": "/al_cape_1", "RestartCount": 0, "State": {"Running": False, "ExitCode": 0,
+                   "StartedAt": "2026-12-19T00:00:00Z"}, "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}},
+                   "Config": {"Labels": {"app": "assemblyline", "privilege": "service", "component": "CAPE"}}}  # fmt: skip
+    mod.container_metrics([scaler_made], 1_766_400_000, o)
+    prom = o.text()
+    assert (
+        'hw_container_running{container="al_cape_1",app="assemblyline",privilege="service"} 0'
+        in prom
+    )
+    assert "project=" not in prom and "component" not in prom  # only the short, fixed vocabulary

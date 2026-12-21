@@ -38,7 +38,8 @@ Families (the metrics service's hardware rules read them):
            hw_gpu_energy_joules_total, hw_gpu_utilization_percent, hw_gpu_idle_residency_seconds_total{gt},
            hw_gpu_memory_{used,total}_bytes, hw_gpu_fan_percent, hw_gpu_fan_rpm  (labels gpu, bus, driver)
   guests:  hw_guest_running{vmid,name,type}, hw_guest_onboot{vmid,name,type}
-  containers (labels container, and project/service when the container carries the compose labels):
+  containers (labels container, and project/service/app/privilege when the container carries those
+           Docker labels):
            hw_container_restarts_total (the runtime's restart count), hw_container_running,
            hw_container_restarting, hw_container_oom_killed, hw_container_exit_code (of the last run),
            hw_container_healthy (1 healthy, 0 unhealthy; absent without a healthcheck or while it is
@@ -764,7 +765,16 @@ CONTAINER_FORMAT = (
     '"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},'
     '"Config":{"Labels":{{json .Config.Labels}}}}'
 )
-COMPOSE_LABELS = {"project": "com.docker.compose.project", "service": "com.docker.compose.service"}
+# Docker labels that become metric labels (each a short, fixed vocabulary: low cardinality). `app` and
+# `privilege` are the lab's own labels; AssemblyLine's scaler starts its service containers (cape,
+# badlist ...) outside Compose with app=assemblyline, privilege=service and no compose project, and
+# stops them when idle, so the alert rules tell them apart by these (LL-770).
+COMPOSE_LABELS = {
+    "project": "com.docker.compose.project",
+    "service": "com.docker.compose.service",
+    "app": "app",
+    "privilege": "privilege",
+}
 # one inspect call per this many containers (each call is bounded by TIMEOUT)
 CONTAINER_BATCH = 50
 

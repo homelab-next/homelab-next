@@ -522,8 +522,11 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} container {{ $labels.container }} restarted {{ $value | printf \"%.0f\" }} times in 3 hours (a slow crash loop: OutOfMemoryError, a failing dependency); look at OOMKilled and ExitCode in docker inspect {{ $labels.container }} and grep its log for OutOfMemoryError"
 {% endraw %}
+      # Only Compose containers, and not AssemblyLine's scaler-managed service containers (app=assemblyline,
+      # privilege=service; the scaler stops them when idle). A container without a Compose project is
+      # skipped too; the scaler container itself is a Compose service and still pages (LL-770).
       - alert: ContainerNotRunning
-        expr: hw_container_should_run == 1 and on (instance, container) hw_container_running == 0
+        expr: (hw_container_should_run{project!=""} unless on (instance, container) hw_container_should_run{app="assemblyline", privilege="service"}) == 1 and on (instance, container) hw_container_running == 0
         for: {{ prometheus_alert_container_down_for }}
         labels:
           severity: critical
@@ -531,8 +534,9 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} container {{ $labels.container }} is not running although its restart policy keeps it up (docker ps -a, State and ExitCode in docker inspect {{ $labels.container }}, its log); stopped on purpose? remove it (docker compose down)"
 {% endraw %}
+      # same scope as ContainerNotRunning (LL-770)
       - alert: ContainerUnhealthy
-        expr: hw_container_healthy == 0
+        expr: hw_container_healthy{project!=""} == 0 unless on (instance, container) hw_container_should_run{app="assemblyline", privilege="service"}
         for: {{ prometheus_alert_container_unhealthy_for }}
         labels:
           severity: warning

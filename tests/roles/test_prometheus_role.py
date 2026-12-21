@@ -1335,6 +1335,68 @@ tests:
 """
 
 
+CONTAINER_RULE_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a scaler-stopped AssemblyLine service container (no compose project) raises neither alert, for a day
+    interval: 1h
+    input_series:
+      - {series: 'hw_container_should_run{instance="a", container="al_cape_1", app="assemblyline", privilege="service"}', values: '1x30'}
+      - {series: 'hw_container_running{instance="a", container="al_cape_1", app="assemblyline", privilege="service"}', values: '0x30'}
+      - {series: 'hw_container_healthy{instance="a", container="al_cape_1", app="assemblyline", privilege="service"}', values: '0x30'}
+    alert_rule_test:
+      - {eval_time: 25h, alertname: ContainerNotRunning, exp_alerts: []}
+      - {eval_time: 25h, alertname: ContainerUnhealthy, exp_alerts: []}
+  - name: a Compose container of AssemblyLine's labelled app and privilege is skipped too (the scope is the labels)
+    interval: 1m
+    input_series:
+      - {series: 'hw_container_should_run{instance="a", container="al_x", project="assemblyline", service="x", app="assemblyline", privilege="service"}', values: '1x30'}
+      - {series: 'hw_container_running{instance="a", container="al_x", project="assemblyline", service="x", app="assemblyline", privilege="service"}', values: '0x30'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: ContainerNotRunning, exp_alerts: []}
+  - name: a stopped scaler (a Compose service) and an ordinary stopped Compose container page; an unhealthy Compose container warns
+    interval: 1m
+    input_series:
+      - {series: 'hw_container_should_run{instance="a", container="assemblyline-scaler-1", project="assemblyline", service="scaler"}', values: '1x30'}
+      - {series: 'hw_container_running{instance="a", container="assemblyline-scaler-1", project="assemblyline", service="scaler"}', values: '0x30'}
+      - {series: 'hw_container_should_run{instance="a", container="web-1", project="shop", service="web"}', values: '1x30'}
+      - {series: 'hw_container_running{instance="a", container="web-1", project="shop", service="web"}', values: '0x30'}
+      - {series: 'hw_container_should_run{instance="a", container="db-1", project="shop", service="db"}', values: '1x30'}
+      - {series: 'hw_container_running{instance="a", container="db-1", project="shop", service="db"}', values: '1x30'}
+      - {series: 'hw_container_healthy{instance="a", container="db-1", project="shop", service="db"}', values: '0x30'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ContainerNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a, container: assemblyline-scaler-1, project: assemblyline, service: scaler}
+            exp_annotations: {summary: "a container assemblyline-scaler-1 is not running although its restart policy keeps it up (docker ps -a, State and ExitCode in docker inspect assemblyline-scaler-1, its log); stopped on purpose? remove it (docker compose down)"}
+          - exp_labels: {severity: critical, instance: a, container: web-1, project: shop, service: web}
+            exp_annotations: {summary: "a container web-1 is not running although its restart policy keeps it up (docker ps -a, State and ExitCode in docker inspect web-1, its log); stopped on purpose? remove it (docker compose down)"}
+      - eval_time: 20m
+        alertname: ContainerUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, container: db-1, project: shop, service: db}
+            exp_annotations: {summary: "a container db-1 fails its healthcheck (State.Health in docker inspect db-1, and its log)"}
+"""
+
+
+def test_the_container_rules_skip_scaler_managed_containers_and_still_page_the_scaler(tmp_path):
+    """LL-770: al_cape_1 exited (0) for a day raises no alert; a stopped assemblyline-scaler-1 does."""
+    require_tool("docker")
+    assert render(tmp_path).returncode == 0
+    work = tmp_path / "rules"
+    work.mkdir()
+    shutil.copy(tmp_path / "data/config/rules.yml", work / "rules.yml")
+    (work / "tests.yml").write_text(CONTAINER_RULE_TESTS)
+    for p in (work, work / "rules.yml", work / "tests.yml"):
+        p.chmod(0o755 if p.is_dir() else 0o644)
+    r = _promtool(
+        tmp_path, "test", "rules", "/etc/prometheus/tests.yml", mounts={work: "/etc/prometheus"}
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_the_scheduled_job_rules_fire_on_a_failed_and_an_overdue_job_only(tmp_path):
     require_tool("docker")
     assert render(tmp_path).returncode == 0
@@ -1974,9 +2036,15 @@ def test_the_container_rules_page_on_a_crash_loop_a_slow_one_a_stopped_and_an_un
     assert slow["expr"] == "increase(hw_container_restarts_total[3h]) >= 3"
     assert slow["labels"]["severity"] == "warning"
     down, sick = by["ContainerNotRunning"], by["ContainerUnhealthy"]
-    assert down["expr"].startswith("hw_container_should_run == 1 and on (instance, container)")
+    assert down["expr"].startswith(
+        '(hw_container_should_run{project!=""} unless on (instance, container)'
+    )
+    assert 'app="assemblyline", privilege="service"' in down["expr"]
     assert down["for"] == "7m" and down["labels"]["severity"] == "critical"
-    assert sick["expr"] == "hw_container_healthy == 0" and sick["for"] == "3m"
+    assert sick["expr"].startswith(
+        'hw_container_healthy{project!=""} == 0 unless on (instance, container)'
+    )
+    assert 'app="assemblyline", privilege="service"' in sick["expr"] and sick["for"] == "3m"
     assert sick["labels"]["severity"] == "warning"
     for name in (
         "ContainerCrashLooping",
