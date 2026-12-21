@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# (measurement only, not for merge: one role file changed to time the change-aware selection)
 # Control siem-agent (ADR-0016 decision 7): the vendor's pinned agent from its signed apt
 # repository. The installer's deployment variables (the manager, the password, ...) take effect
 # on the first install only: moving the agent to another manager later is a reinstall
