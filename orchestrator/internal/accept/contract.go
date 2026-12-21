@@ -92,9 +92,66 @@ type Check struct {
 	ItemTypes    map[string]string `yaml:"item_types"`
 	VerdictOneOf []string          `yaml:"verdict_one_of"`
 	Consistency  []string          `yaml:"consistency"`
+	RowRules     []*RowRule        `yaml:"row_rules"`
 
 	// consistency
 	Rules []*Rule `yaml:"rules"`
+}
+
+// RowRule is one per-row rule of a front_matter list. Either When + Require (every row whose When
+// field holds one of the listed values must meet Require; no When: every row), or IffNull (the two
+// named fields are null together or not at all). A field absent from a row reads as null. Message
+// is the rule's optional authored text, documentation only: a failure names the row's index and the
+// rule's id, never row text.
+type RowRule struct {
+	ID      string      `yaml:"id"`
+	Message string      `yaml:"message"`
+	When    *RowWhen    `yaml:"when"`
+	Require *RowRequire `yaml:"require"`
+	IffNull []string    `yaml:"iff_null"`
+}
+
+// RowWhen selects the rows a rule applies to: the field's value is one of In.
+type RowWhen struct {
+	Field string `yaml:"field"`
+	In    []any  `yaml:"in"`
+}
+
+// RowRequire is what a selected row must meet: exactly one of NotNull (the field is not null),
+// Null (the field is null) or NotIn (the field's value is none of the listed ones).
+type RowRequire struct {
+	Field   string
+	NotNull bool
+	Null    bool
+	NotIn   []any
+}
+
+// UnmarshalYAML reads the mapping by its keys' text, so the bare key `null: true` (which YAML
+// resolves as a null key, not the string) is the field it names. Any other key is refused.
+func (q *RowRequire) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		return errors.New("require is a mapping")
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		var err error
+		switch k.Value {
+		case "field":
+			err = v.Decode(&q.Field)
+		case "not_null":
+			err = v.Decode(&q.NotNull)
+		case "null":
+			err = v.Decode(&q.Null)
+		case "not_in":
+			err = v.Decode(&q.NotIn)
+		default:
+			return fmt.Errorf("line %d: unknown key %q in require", k.Line, k.Value)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Rule is one consistency rule: when the answer's last line is exactly When.AnswerLastLine, every
@@ -208,14 +265,14 @@ func (ck *Check) set() map[string]bool {
 		"of": ck.Of != "", "required": ck.Required != nil, "list": ck.List != "",
 		"min_items": ck.MinItems != nil, "item_fields": ck.ItemFields != nil,
 		"item_types": ck.ItemTypes != nil, "verdict_one_of": ck.VerdictOneOf != nil,
-		"consistency": ck.Consistency != nil, "rules": ck.Rules != nil,
+		"consistency": ck.Consistency != nil, "rules": ck.Rules != nil, "row_rules": ck.RowRules != nil,
 	}
 }
 
 var kindFields = map[string][]string{
 	KindFinding:        {"min", "max", "count", "path_prefix", "required_front_matter", "values"},
 	KindAnswerLastLine: {"in", "one_of"},
-	KindFrontMatter:    {"of", "required", "list", "min_items", "item_fields", "item_types", "verdict_one_of", "consistency"},
+	KindFrontMatter:    {"of", "required", "list", "min_items", "item_fields", "item_types", "verdict_one_of", "consistency", "row_rules"},
 	KindConsistency:    {"rules"},
 }
 
@@ -337,9 +394,9 @@ func (ck *Check) validateFrontMatter() error {
 		if ck.Of != "finding" || len(ck.Required) == 0 {
 			return errors.New("of is finding, and required lists the fields")
 		}
-		for _, f := range []bool{ck.MinItems != nil, ck.ItemTypes != nil, ck.VerdictOneOf != nil, ck.Consistency != nil} {
+		for _, f := range []bool{ck.MinItems != nil, ck.ItemTypes != nil, ck.VerdictOneOf != nil, ck.Consistency != nil, ck.RowRules != nil} {
 			if f {
-				return errors.New("min_items, item_types, verdict_one_of and consistency belong to the list form")
+				return errors.New("min_items, item_types, verdict_one_of, consistency and row_rules belong to the list form")
 			}
 		}
 		return checkKeys(ck.Required)
@@ -372,6 +429,65 @@ func (ck *Check) validateFrontMatter() error {
 	}
 	if len(ck.Consistency) > maxListItems {
 		return errors.New("consistency: too many lines")
+	}
+	return ck.validateRowRules()
+}
+
+func (ck *Check) validateRowRules() error {
+	if len(ck.RowRules) > maxListItems {
+		return fmt.Errorf("row_rules: at most %d", maxListItems)
+	}
+	seen := map[string]bool{}
+	for i, r := range ck.RowRules {
+		if r == nil || !idPattern.MatchString(r.ID) || seen[r.ID] {
+			return fmt.Errorf("row_rules[%d]: needs a slug id, used once", i)
+		}
+		seen[r.ID] = true
+		if len(r.Message) > 240 || strings.ContainsAny(r.Message, "\r\n") {
+			return fmt.Errorf("row_rules %s: the message is one line of at most 240 bytes", r.ID)
+		}
+		switch {
+		case r.IffNull != nil:
+			if r.When != nil || r.Require != nil || len(r.IffNull) != 2 || checkKeys(r.IffNull) != nil || r.IffNull[0] == r.IffNull[1] {
+				return fmt.Errorf("row_rules %s: iff_null names two different fields and takes no when or require", r.ID)
+			}
+		case r.Require != nil:
+			q := r.Require
+			n := 0
+			for _, on := range []bool{q.NotNull, q.Null, q.NotIn != nil} {
+				if on {
+					n++
+				}
+			}
+			if !keyPattern.MatchString(q.Field) || n != 1 {
+				return fmt.Errorf("row_rules %s: require names a field and exactly one of not_null, null, not_in", r.ID)
+			}
+			if err := checkScalars(q.NotIn); err != nil {
+				return fmt.Errorf("row_rules %s: not_in: %w", r.ID, err)
+			}
+			if r.When != nil {
+				if !keyPattern.MatchString(r.When.Field) || len(r.When.In) == 0 {
+					return fmt.Errorf("row_rules %s: when names a field and a non-empty in", r.ID)
+				}
+				if err := checkScalars(r.When.In); err != nil {
+					return fmt.Errorf("row_rules %s: when.in: %w", r.ID, err)
+				}
+			}
+		default:
+			return fmt.Errorf("row_rules %s: set iff_null, or require (with an optional when)", r.ID)
+		}
+	}
+	return nil
+}
+
+func checkScalars(vs []any) error {
+	if len(vs) > maxListItems {
+		return errors.New("too many values")
+	}
+	for _, v := range vs {
+		if !scalar(v) {
+			return errors.New("every value is a string, number or boolean")
+		}
 	}
 	return nil
 }

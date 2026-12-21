@@ -1126,8 +1126,14 @@ minutes before, 1.0 s now).
   front-matter list of rows) with `min_items`, `item_fields` (each row has the keys, null allowed) and
   `verdict_one_of` (the rows' `verdict` is one of a set). `consistency`: `rules`, each
   `{when: {answer_last_line: <line>}, require: {<key>: <scalar>}}`: when the answer ends on that
-  line, every finding's front matter holds those values. `item_types` and the list form's
-  `consistency` (prose) are documentation: nothing runs them. Each check may carry a fixed authored
+  line, every finding's front matter holds those values. The list form also takes `row_rules`, per-row consistency: each rule is
+  `{id, message?, when?: {field, in: [...]}, require: {field, not_null: true | null: true | not_in: [...]}}`,
+  or `{id, iff_null: [A, B]}` (A is null exactly when B is). A rule applies to every row, or to the
+  rows whose `when` field holds one of the listed values; a field a row lacks reads as null. A row
+  that breaks a rule fails the check, and the job's failure reason names the row index (from 0) and
+  the rule id (`rows (<message>) [row 2 age-with-last-ok]`, at most five), never row text; a rule's
+  `message` is documentation only. `item_types` and the list form's
+  `consistency` (prose) are documentation: nothing runs them, `row_rules` is how they are written to run. Each check may carry a fixed authored
   `message` (alias `what`, one line of at most 240 bytes), else a default per kind; it is the only
   text of the job's failure reason (`rejected: <id> (<message>); ...`), never text from the run.
   `system`, `shadow_from` and `path_prefix` are recorded for the reader: the check reads the

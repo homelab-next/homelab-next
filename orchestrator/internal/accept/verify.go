@@ -65,6 +65,8 @@ type CheckResult struct {
 	ID      string
 	Outcome string // pass, fail or unchecked
 	Code    string
+	// Detail names where a failed check failed: row indexes (from 0) and rule ids, never row text.
+	Detail string
 }
 
 // Result is the outcome of a contract.
@@ -116,9 +118,17 @@ func (c *Contract) FailureReason(r Result) string {
 	for _, ck := range c.Checks {
 		byID[ck.ID] = ck
 	}
+	detail := map[string]string{}
+	for _, c := range r.Checks {
+		detail[c.ID] = c.Detail
+	}
 	var parts []string
 	for _, id := range r.Failed {
-		parts = append(parts, id+" ("+byID[id].Text()+")")
+		p := id + " (" + byID[id].Text() + ")"
+		if d := detail[id]; d != "" {
+			p += " [" + d + "]"
+		}
+		parts = append(parts, p)
 	}
 	return "rejected: " + strings.Join(parts, "; ")
 }
@@ -245,8 +255,8 @@ func (c *Contract) Evaluate(in Input) Result {
 	fnd := readFindings(in)
 	last := lastLine(in.Answer)
 	for _, ck := range c.Checks {
-		out, code := ck.evaluate(fnd, last)
-		r.Checks = append(r.Checks, CheckResult{ID: ck.ID, Outcome: out, Code: code})
+		out, code, detail := ck.evaluate(fnd, last)
+		r.Checks = append(r.Checks, CheckResult{ID: ck.ID, Outcome: out, Code: code, Detail: detail})
 		switch out {
 		case "fail":
 			r.Failed = append(r.Failed, ck.ID)
@@ -265,30 +275,32 @@ func (c *Contract) Evaluate(in Input) Result {
 	return r
 }
 
-func (ck *Check) evaluate(f findings, last string) (outcome, code string) {
+func (ck *Check) evaluate(f findings, last string) (outcome, code, detail string) {
 	switch ck.Kind {
 	case KindAnswerLastLine:
 		for _, l := range ck.lines() {
 			if l == last {
-				return "pass", ""
+				return "pass", "", ""
 			}
 		}
-		return "fail", "answer-line"
+		return "fail", "answer-line", ""
 	case KindFinding:
 		if !f.applicable {
-			return "unchecked", "findings-unreadable"
+			return "unchecked", "findings-unreadable", ""
 		}
-		return ck.evalFinding(f)
+		o, c := ck.evalFinding(f)
+		return o, c, ""
 	case KindFrontMatter:
 		if !f.applicable {
-			return "unchecked", "findings-unreadable"
+			return "unchecked", "findings-unreadable", ""
 		}
 		return ck.evalFrontMatter(f)
 	default:
 		if !f.applicable {
-			return "unchecked", "findings-unreadable"
+			return "unchecked", "findings-unreadable", ""
 		}
-		return ck.evalConsistency(f, last)
+		o, c := ck.evalConsistency(f, last)
+		return o, c, ""
 	}
 }
 
@@ -340,37 +352,38 @@ func anyEqual(allowed []any, v any) bool {
 	return false
 }
 
-func (ck *Check) evalFrontMatter(f findings) (string, string) {
+func (ck *Check) evalFrontMatter(f findings) (string, string, string) {
 	if len(f.files) == 0 {
-		return "fail", "no-finding"
+		return "fail", "no-finding", ""
 	}
+	var broken []string
 	for _, fi := range f.files {
 		if fi.fmErr {
-			return "fail", "front-matter"
+			return "fail", "front-matter", ""
 		}
 		if ck.List == "" {
 			for _, k := range ck.Required {
 				if fi.fm[k] == nil {
-					return "fail", "missing-field"
+					return "fail", "missing-field", ""
 				}
 			}
 			continue
 		}
 		rows, ok := fi.fm[ck.List].([]any)
 		if !ok {
-			return "fail", "missing-list"
+			return "fail", "missing-list", ""
 		}
 		if ck.MinItems != nil && len(rows) < *ck.MinItems {
-			return "fail", "too-few-items"
+			return "fail", "too-few-items", ""
 		}
-		for _, row := range rows {
+		for i, row := range rows {
 			m, ok := row.(map[string]any)
 			if !ok {
-				return "fail", "bad-item"
+				return "fail", "bad-item", ""
 			}
 			for _, k := range ck.ItemFields {
 				if _, has := m[k]; !has {
-					return "fail", "missing-field"
+					return "fail", "missing-field", ""
 				}
 			}
 			if ck.VerdictOneOf != nil {
@@ -379,12 +392,44 @@ func (ck *Check) evalFrontMatter(f findings) (string, string) {
 					ok = ok || v == str(m["verdict"])
 				}
 				if !ok {
-					return "fail", "value"
+					return "fail", "value", ""
+				}
+			}
+			for _, r := range ck.RowRules {
+				if !r.holds(m) && len(broken) < maxDetail {
+					broken = append(broken, fmt.Sprintf("row %d %s", i, r.ID))
 				}
 			}
 		}
 	}
-	return "pass", ""
+	if len(broken) > 0 {
+		return "fail", "row-rule", strings.Join(broken, ", ")
+	}
+	return "pass", "", ""
+}
+
+// maxDetail bounds how many broken rows a failure names.
+const maxDetail = 5
+
+func isNull(m map[string]any, k string) bool { v, ok := m[k]; return !ok || v == nil }
+
+// holds reports whether the row meets the rule; a row the rule does not select meets it.
+func (r *RowRule) holds(m map[string]any) bool {
+	if r.IffNull != nil {
+		return isNull(m, r.IffNull[0]) == isNull(m, r.IffNull[1])
+	}
+	if r.When != nil && (isNull(m, r.When.Field) || !anyEqual(r.When.In, m[r.When.Field])) {
+		return true
+	}
+	q := r.Require
+	switch {
+	case q.NotNull:
+		return !isNull(m, q.Field)
+	case q.Null:
+		return isNull(m, q.Field)
+	default:
+		return isNull(m, q.Field) || !anyEqual(q.NotIn, m[q.Field])
+	}
 }
 
 func (ck *Check) evalConsistency(f findings, last string) (string, string) {

@@ -308,3 +308,93 @@ func TestLongShapeContract(t *testing.T) {
 		t.Fatalf("disagreeing run = %+v", r)
 	}
 }
+
+const rowRuleContract = `
+agent_key: demo-rows
+mode: enforce
+checks:
+  - id: rows
+    kind: front_matter
+    list: rows
+    min_items: 1
+    item_fields: [state, verdict, measured_at, last_ok, age_h]
+    row_rules:
+      - {id: measured-when-ok-or-bad, when: {field: state, in: [ok, bad]}, require: {field: measured_at, not_null: true}}
+      - {id: not-measured-never-ok, when: {field: state, in: [not_measured]}, require: {field: verdict, not_in: [pass, ok]}, message: "not measured cannot pass"}
+      - {id: age-with-last-ok, iff_null: [age_h, last_ok]}
+      - {id: ok-has-last-ok, when: {field: state, in: [ok]}, require: {field: last_ok, not_null: true}}
+      - {id: never-has-no-last-ok, when: {field: state, in: [never, unprotected]}, require: {field: last_ok, null: true}}
+`
+
+func rowEval(t *testing.T, rows string) Result {
+	t.Helper()
+	c, err := Parse([]byte(rowRuleContract))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "findings", "demo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f.md"), []byte("---\nrows:\n"+rows+"---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return c.Evaluate(Input{TreeRoot: root, Prefix: "findings/demo/", Start: time.Now().Add(-time.Minute), Answer: "x"})
+}
+
+func TestRowRules(t *testing.T) {
+	const good = "  - {state: ok, verdict: pass, measured_at: \"2026-01-01T00:00:00Z\", last_ok: \"2026-01-01T00:00:00Z\", age_h: 2}\n" +
+		"  - {state: never, verdict: fail, measured_at: null, last_ok: null, age_h: null}\n" +
+		"  - {state: not_measured, verdict: unknown, measured_at: null, last_ok: null, age_h: null}\n"
+	if r := rowEval(t, good); r.State != StateAccepted {
+		t.Fatalf("good rows = %+v", r)
+	}
+	for name, tc := range map[string]struct{ rows, want string }{
+		"ok without measured_at":   {"  - {state: ok, verdict: pass, measured_at: null, last_ok: x, age_h: 1}\n", "row 0 measured-when-ok-or-bad"},
+		"bad without measured_at":  {good + "  - {state: bad, verdict: fail, measured_at: null, last_ok: null, age_h: null}\n", "row 3 measured-when-ok-or-bad"},
+		"not measured but ok":      {"  - {state: not_measured, verdict: ok, measured_at: null, last_ok: null, age_h: null}\n", "row 0 not-measured-never-ok"},
+		"age without last_ok":      {"  - {state: bad, verdict: fail, measured_at: t, last_ok: null, age_h: 4}\n", "row 0 age-with-last-ok"},
+		"last_ok without age":      {"  - {state: bad, verdict: fail, measured_at: t, last_ok: t, age_h: null}\n", "row 0 age-with-last-ok"},
+		"ok without last_ok":       {"  - {state: ok, verdict: pass, measured_at: t, last_ok: null, age_h: null}\n", "row 0 ok-has-last-ok"},
+		"never with last_ok":       {"  - {state: never, verdict: fail, measured_at: t, last_ok: t, age_h: 1}\n", "row 0 never-has-no-last-ok"},
+		"unprotected with last_ok": {"  - {state: unprotected, verdict: fail, measured_at: t, last_ok: t, age_h: 1}\n", "row 0 never-has-no-last-ok"},
+	} {
+		r := rowEval(t, tc.rows)
+		if r.State != StateRejected || r.Checks[0].Code != "row-rule" || !strings.Contains(r.Checks[0].Detail, tc.want) {
+			t.Errorf("%s: %+v", name, r.Checks)
+		}
+	}
+	// the reason names rows and rule ids and quotes no row text
+	c, _ := Parse([]byte(rowRuleContract))
+	r := rowEval(t, "  - {state: ok, verdict: SECRET-ROW-TEXT, measured_at: null, last_ok: x, age_h: 1}\n")
+	reason := c.FailureReason(r)
+	if !strings.Contains(reason, "[row 0 measured-when-ok-or-bad]") || strings.Contains(reason, "SECRET") {
+		t.Fatalf("reason = %q", reason)
+	}
+}
+
+func TestRowRulesAreClosed(t *testing.T) {
+	head := "agent_key: a\nmode: shadow\nchecks:\n  - id: r\n    kind: front_matter\n    list: rows\n    item_fields: [a]\n    row_rules:\n"
+	for name, rule := range map[string]string{
+		"no id":              "      - {iff_null: [a, b]}\n",
+		"duplicate id":       "      - {id: x, iff_null: [a, b]}\n      - {id: x, iff_null: [a, c]}\n",
+		"iff_null of one":    "      - {id: x, iff_null: [a]}\n",
+		"iff_null same":      "      - {id: x, iff_null: [a, a]}\n",
+		"iff_null with when": "      - {id: x, iff_null: [a, b], when: {field: a, in: [1]}}\n",
+		"nothing":            "      - {id: x}\n",
+		"two requires":       "      - {id: x, require: {field: a, not_null: true, null: true}}\n",
+		"no require kind":    "      - {id: x, require: {field: a}}\n",
+		"unknown key":        "      - {id: x, iff_null: [a, b], bogus: 1}\n",
+		"when without in":    "      - {id: x, when: {field: a, in: []}, require: {field: b, not_null: true}}\n",
+		"non-scalar not_in":  "      - {id: x, require: {field: b, not_in: [[1]]}}\n",
+		"multi-line message": "      - {id: x, iff_null: [a, b], message: \"a\\nb\"}\n",
+	} {
+		if _, err := Parse([]byte(head + rule)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := Parse([]byte("agent_key: a\nmode: shadow\nchecks:\n  - {id: r, kind: front_matter, of: finding, required: [a], row_rules: [{id: x, iff_null: [a, b]}]}\n")); err == nil {
+		t.Error("row_rules on the finding's own fields accepted")
+	}
+}
