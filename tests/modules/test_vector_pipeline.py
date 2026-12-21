@@ -1132,6 +1132,83 @@ def test_process_activity_redacts_command_line_secrets_at_write(command, expecte
     assert rows[0]["process_cmd_line"] == expected
 
 
+@pytest.mark.parametrize(
+    ("level", "want"), [(12, 12), ("3", 3), (0, 0), (None, None), (99, None), ("high", None)]
+)
+def test_the_raw_row_carries_the_rule_level_and_the_agent_address(level, want):
+    # both were empty on every row until 2026-12-21; a value the lake refuses must not cost the row
+    event = {
+        "timestamp": "2026-12-21T03:00:00.000+0000",
+        "agent": {"id": "007", "name": "sensor-host", "ip": "198.51.100.7"},
+        "rule": {"id": "80792", "level": level},
+        "full_log": "x",
+        "labels": {"hnx_tlp": "amber"},
+    }
+    table, row = ocsf.map_event(event, "siem", "agent-stream", NOW)[0]
+    assert table == "raw_archive"
+    assert (row.get("rule_level"), row["agent_ip"]) == (want, "198.51.100.7")
+    schema = lake_tables.schema_from_json(
+        json.loads((LAKE_WRITER_SCHEMAS / "raw_archive.v1.json").read_text())
+    )
+    lake_validate.normalize_rows(schema, [lake_rows.row_from_event(row, schema)])
+
+
+@pytest.mark.parametrize(
+    ("path", "name"),
+    [
+        ("/etc/pam.d/sshd", "sshd"),
+        ("C:\\Users\\Public\\Downloads\\setup.iso", "setup.iso"),
+        ("HKEY_LOCAL_MACHINE\\Software\\Run", "Run"),
+    ],
+)
+def test_a_file_event_carries_the_file_name_and_size(path, name):
+    event = {
+        "timestamp": "2026-12-21T03:00:00.000+0000",
+        "agent": {"id": "007", "name": "sensor-host"},
+        "rule": {"id": "550", "level": 7},
+        "syscheck": {"event": "modified", "path": path, "size_after": "6903"},
+        "labels": {"hnx_tlp": "amber"},
+    }
+    rows = [
+        r for t, r in ocsf.map_event(event, "siem", "agent-stream", NOW) if t == "file_activity"
+    ]
+    assert [(r["file_name"], r["file_size"]) for r in rows] == [(name, 6903)]
+
+
+@pytest.mark.parametrize(
+    ("data", "name", "pid"),
+    [
+        (  # Sysmon event 1: the parent's path and pid
+            {
+                "win": {
+                    "eventdata": {
+                        "image": "C:\\Windows\\System32\\powershell.exe",
+                        "processId": "60304",
+                        "parentImage": "C:\\Program Files\\Chat App\\chat.exe",
+                        "parentProcessId": "42192",
+                    }
+                }
+            },
+            "chat.exe",
+            42192,
+        ),
+        (  # auditd: a pid only, never a guessed name
+            {"audit": {"exe": "/usr/bin/id", "pid": "812", "ppid": "811"}},
+            None,
+            811,
+        ),
+        ({"audit": {"exe": "/usr/bin/id", "pid": "812"}}, None, None),
+    ],
+)
+def test_process_activity_names_the_parent_process(data, name, pid):
+    # both columns were empty on every row until 2026-12-21: the schema had them, the remap did not
+    row = _process_rows(data)[0]
+    assert row.get("parent_process_name") == name
+    assert row.get("parent_process_pid") == pid
+    schema = _process_schema()
+    lake_validate.normalize_rows(schema, [lake_rows.row_from_event(row, schema)])
+
+
 def test_process_activity_keeps_safe_command_lines_and_redaction_is_idempotent():
     command = "tool --mode inspect /tmp/example.txt"
     rows = _process_rows(

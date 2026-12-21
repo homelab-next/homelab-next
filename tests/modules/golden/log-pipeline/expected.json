@@ -4,6 +4,7 @@
    {
     "row": {
      "agent_id": "001",
+     "agent_ip": "198.51.100.130",
      "agent_name": "infer-core",
      "decoder_name": "sshd",
      "full_log": "Failed password for root from 203.0.113.9 port 4022",
@@ -15,6 +16,7 @@
      "raw": "{\"agent\":{\"id\":\"001\",\"ip\":\"198.51.100.130\",\"name\":\"infer-core\"},\"data\":{\"dstuser\":\"root\",\"srcip\":\"203.0.113.9\"},\"decoder\":{\"name\":\"sshd\"},\"full_log\":\"Failed password for root from 203.0.113.9 port 4022\",\"location\":\"/var/log/auth.log\",\"rule\":{\"description\":\"Multiple failed logins\",\"groups\":[\"syslog\",\"sshd\",\"authentication_failed\"],\"id\":\"5712\",\"level\":12,\"mitre\":{\"id\":[\"T1110\"]}},\"timestamp\":\"2026-11-22T10:00:00.000+0000\"}",
      "route": "vector/siem-alerts",
      "rule_id": "5712",
+     "rule_level": 12,
      "source_kind": "siem",
      "time": "2026-11-22T10:00:00.000000Z",
      "uid": "d5cc2cfd4ef11042f4750a7346b0baa1b97e77ff"
@@ -85,6 +87,7 @@
    {
     "row": {
      "agent_id": "002",
+     "agent_ip": "198.51.100.40",
      "agent_name": "lake-core",
      "decoder_name": "json",
      "labels": {
@@ -95,6 +98,7 @@
      "raw": "{\"agent\":{\"id\":\"002\",\"ip\":\"198.51.100.40\",\"name\":\"lake-core\"},\"data\":{\"vulnerability\":{\"cve\":\"CVE-2026-0001\",\"cvss\":{\"cvss3\":{\"base_score\":7.5}},\"package\":{\"name\":\"libexample\",\"version\":\"1.2.3\"},\"severity\":\"High\",\"title\":\"Example flaw\"}},\"decoder\":{\"name\":\"json\"},\"location\":\"vulnerability-detector\",\"rule\":{\"description\":\"Package vulnerable\",\"groups\":[\"vulnerability-detector\"],\"id\":\"23504\",\"level\":7},\"timestamp\":\"2026-11-22T10:01:00.000+0000\"}",
      "route": "vector/siem-alerts",
      "rule_id": "23504",
+     "rule_level": 7,
      "source_kind": "siem",
      "time": "2026-11-22T10:01:00.000000Z",
      "uid": "b40daffbe0dbc462d4982eb1436642be5b57a99c"
@@ -163,6 +167,7 @@
    {
     "row": {
      "agent_id": "002",
+     "agent_ip": "198.51.100.40",
      "agent_name": "lake-core",
      "decoder_name": "sca",
      "labels": {
@@ -173,6 +178,7 @@
      "raw": "{\"agent\":{\"id\":\"002\",\"ip\":\"198.51.100.40\",\"name\":\"lake-core\"},\"data\":{\"sca\":{\"check\":{\"id\":\"1001\",\"result\":\"failed\",\"title\":\"Ensure example is set\"},\"policy\":\"Example hardening\"}},\"decoder\":{\"name\":\"sca\"},\"location\":\"sca\",\"rule\":{\"description\":\"Policy check failed\",\"groups\":[\"sca\"],\"id\":\"19007\",\"level\":3},\"timestamp\":\"2026-11-22T10:02:00.000+0000\"}",
      "route": "vector/siem-alerts",
      "rule_id": "19007",
+     "rule_level": 3,
      "source_kind": "siem",
      "time": "2026-11-22T10:02:00.000000Z",
      "uid": "173202c95b57700d421496d473ba1a0ed92b1ed8"
@@ -240,6 +246,7 @@
    {
     "row": {
      "agent_id": "002",
+     "agent_ip": "198.51.100.40",
      "agent_name": "lake-core",
      "decoder_name": "syscheck_integrity_changed",
      "labels": {
@@ -250,6 +257,7 @@
      "raw": "{\"agent\":{\"id\":\"002\",\"ip\":\"198.51.100.40\",\"name\":\"lake-core\"},\"decoder\":{\"name\":\"syscheck_integrity_changed\"},\"location\":\"syscheck\",\"rule\":{\"description\":\"Integrity checksum changed\",\"groups\":[\"syscheck\",\"syscheck_entry_modified\"],\"id\":\"550\",\"level\":7},\"syscheck\":{\"event\":\"modified\",\"path\":\"/etc/pam.d/example\",\"sha256_after\":\"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"uname_after\":\"root\"},\"timestamp\":\"2026-11-22T10:03:00.000+0000\"}",
      "route": "vector/siem-alerts",
      "rule_id": "550",
+     "rule_level": 7,
      "source_kind": "siem",
      "time": "2026-11-22T10:03:00.000000Z",
      "uid": "47de7f995be9ebc00eccc0b3510a12dc21d7f13e"
@@ -290,6 +298,7 @@
      "category_uid": 1,
      "class_uid": 1001,
      "file_hash_sha256": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+     "file_name": "example",
      "file_path": "/etc/pam.d/example",
      "host_name": "lake-core",
      "labels": {
@@ -316,6 +325,7 @@
    {
     "row": {
      "agent_id": "002",
+     "agent_ip": "198.51.100.40",
      "agent_name": "lake-core",
      "decoder_name": "auditd",
      "labels": {
@@ -326,6 +336,7 @@
      "raw": "{\"agent\":{\"id\":\"002\",\"ip\":\"198.51.100.40\",\"name\":\"lake-core\"},\"data\":{\"audit\":{\"auid\":\"1000\",\"exe\":\"/usr/bin/curl\",\"execve\":{\"a0\":\"curl\",\"a1\":\"-s\",\"a2\":\"http://example.invalid/\",\"argc\":\"3\"},\"pid\":\"4242\"}},\"decoder\":{\"name\":\"auditd\"},\"location\":\"/var/log/audit/audit.log\",\"rule\":{\"description\":\"Audit: command executed\",\"groups\":[\"audit\"],\"id\":\"80792\",\"level\":3},\"timestamp\":\"2026-11-22T10:04:00.000+0000\"}",
      "route": "vector/siem-alerts",
      "rule_id": "80792",
+     "rule_level": 3,
      "source_kind": "siem",
      "time": "2026-11-22T10:04:00.000000Z",
      "uid": "d04db942a61fc6781815d15937c0c08a9366dec1"
@@ -394,6 +405,7 @@
    {
     "row": {
      "agent_id": "001",
+     "agent_ip": "198.51.100.130",
      "agent_name": "infer-core",
      "decoder_name": "sshd",
      "full_log": "Accepted publickey for alice from 203.0.113.9 port 4023",
@@ -443,6 +455,7 @@
    {
     "row": {
      "agent_id": "009",
+     "agent_ip": "198.51.100.250",
      "agent_name": "unlisted",
      "decoder_name": "json",
      "labels": {
@@ -452,6 +465,7 @@
      "raw": "{\"agent\":{\"id\":\"009\",\"ip\":\"198.51.100.250\",\"name\":\"unlisted\"},\"data\":{},\"decoder\":{\"name\":\"json\"},\"location\":\"x\",\"rule\":{\"description\":\"Critical thing\",\"groups\":[\"local\"],\"id\":\"5901\",\"level\":15},\"timestamp\":\"2026-11-22T10:06:00.000+0000\"}",
      "route": "vector/siem-alerts",
      "rule_id": "5901",
+     "rule_level": 15,
      "source_kind": "siem",
      "time": "2026-11-22T10:06:00.000000Z",
      "uid": "0e8125121459a6b35997054591621e799a129df1"
@@ -490,6 +504,7 @@
    {
     "row": {
      "agent_id": "001",
+     "agent_ip": "198.51.100.130",
      "agent_name": "infer-core",
      "decoder_name": "json",
      "labels": {
@@ -500,6 +515,7 @@
      "raw": "{\"agent\":{\"id\":\"001\",\"ip\":\"198.51.100.130\",\"name\":\"infer-core\"},\"data\":{},\"decoder\":{\"name\":\"json\"},\"location\":\"x\",\"rule\":{\"description\":\"Self-labelled\",\"groups\":[\"local\"],\"id\":\"5902\",\"level\":2},\"timestamp\":\"2026-11-22T10:07:00.000+0000\",\"tlp\":\"clear\"}",
      "route": "vector/siem-alerts",
      "rule_id": "5902",
+     "rule_level": 2,
      "source_kind": "siem",
      "time": "2026-11-22T10:07:00.000000Z",
      "uid": "1b5ec6183d3ada1ef3b8384b99ed58b81d5a634a"
@@ -539,6 +555,7 @@
    {
     "row": {
      "agent_id": "020",
+     "agent_ip": "192.0.2.131",
      "agent_name": "edge-host",
      "decoder_name": "json",
      "full_log": "{\"level\":\"info\",\"ts\":1795628767.8,\"logger\":\"http.log.access.hnx_access\",\"msg\":\"handled request\",\"request\":{\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"client_ip\":\"203.0.113.50\",\"proto\":\"HTTP/2.0\",\"method\":\"GET\",\"host\":\"hub.example.internal\",\"uri\":\"/status.json\",\"headers\":{\"User-Agent\":[\"curl/8.9.0\"],\"Cookie\":[\"REDACTED\"]}},\"bytes_read\":0,\"user_id\":\"\",\"duration\":0.012,\"size\":1534,\"status\":200,\"resp_headers\":{\"Content-Type\":[\"application/json\"]}}",
@@ -593,6 +610,7 @@
    {
     "row": {
      "agent_id": "020",
+     "agent_ip": "192.0.2.131",
      "agent_name": "edge-host",
      "decoder_name": "json",
      "full_log": "{\"level\":\"info\",\"ts\":1795628768.1,\"logger\":\"http.log.access.hnx_access\",\"msg\":\"handled request\",\"request\":{\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"client_ip\":\"203.0.113.50\",\"proto\":\"HTTP/2.0\",\"method\":\"GET\",\"host\":\"no-such.example.internal\",\"uri\":\"/.env\",\"headers\":{\"User-Agent\":[\"curl/8.9.0\"],\"Cookie\":[\"REDACTED\"]}},\"bytes_read\":0,\"user_id\":\"\",\"duration\":0.0004,\"size\":12,\"status\":404}",
@@ -647,6 +665,7 @@
    {
     "row": {
      "agent_id": "020",
+     "agent_ip": "192.0.2.131",
      "agent_name": "edge-host",
      "decoder_name": "json",
      "full_log": "{\"level\":\"error\",\"ts\":1795628769.0,\"logger\":\"http.log.error\",\"msg\":\"dial tcp: lookup status-hub.svc.example.internal: i/o timeout\",\"request\":{\"remote_ip\":\"203.0.113.50\",\"remote_port\":\"51234\",\"client_ip\":\"203.0.113.50\",\"proto\":\"HTTP/2.0\",\"method\":\"GET\",\"host\":\"hub.example.internal\",\"uri\":\"/status.json\",\"headers\":{\"User-Agent\":[\"curl/8.9.0\"],\"Cookie\":[\"REDACTED\"]}},\"duration\":3.0,\"status\":502}",
@@ -667,6 +686,7 @@
    {
     "row": {
      "agent_id": "018",
+     "agent_ip": "198.51.100.113",
      "agent_name": "ids-sensor",
      "decoder_name": "monitor-dns",
      "full_log": "{\"ts\":1795390802.5,\"uid\":\"CDnsOk0001\",\"id.orig_h\":\"198.51.100.150\",\"id.orig_p\":46130,\"id.resp_h\":\"198.51.100.253\",\"id.resp_p\":53,\"proto\":\"udp\",\"trans_id\":20050,\"rtt\":0.0009,\"query\":\"www.example.com\",\"qclass\":1,\"qclass_name\":\"C_INTERNET\",\"qtype\":1,\"qtype_name\":\"A\",\"rcode\":0,\"rcode_name\":\"NOERROR\",\"AA\":false,\"TC\":false,\"RD\":true,\"RA\":true,\"Z\":0,\"answers\":[\"203.0.113.80\",\"203.0.113.81\"],\"TTLs\":[53,53],\"rejected\":false}",
@@ -724,6 +744,7 @@
    {
     "row": {
      "agent_id": "018",
+     "agent_ip": "198.51.100.113",
      "agent_name": "ids-sensor",
      "decoder_name": "json",
      "full_log": "{\"ts\":1795390803.25,\"uid\":\"CDnsNx0002\",\"id.orig_h\":\"198.51.100.74\",\"id.orig_p\":63841,\"id.resp_h\":\"198.51.100.254\",\"id.resp_p\":53,\"proto\":\"udp\",\"trans_id\":33948,\"rtt\":0.012,\"query\":\"qxkzvbnmwe.example.net\",\"qclass\":1,\"qclass_name\":\"C_INTERNET\",\"qtype\":1,\"qtype_name\":\"A\",\"rcode\":3,\"rcode_name\":\"NXDOMAIN\",\"AA\":false,\"TC\":false,\"RD\":true,\"RA\":true,\"Z\":0,\"rejected\":false}",
@@ -734,6 +755,7 @@
      "raw": "{\"agent\":{\"id\":\"018\",\"ip\":\"198.51.100.113\",\"name\":\"ids-sensor\"},\"data\":{\"id\":{\"orig_h\":\"198.51.100.74\",\"orig_p\":\"63841\",\"resp_h\":\"198.51.100.254\",\"resp_p\":\"53\"},\"query\":\"qxkzvbnmwe.example.net\",\"rcode\":\"3\",\"rcode_name\":\"NXDOMAIN\",\"uid\":\"CDnsNx0002\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"ts\\\":1795390803.25,\\\"uid\\\":\\\"CDnsNx0002\\\",\\\"id.orig_h\\\":\\\"198.51.100.74\\\",\\\"id.orig_p\\\":63841,\\\"id.resp_h\\\":\\\"198.51.100.254\\\",\\\"id.resp_p\\\":53,\\\"proto\\\":\\\"udp\\\",\\\"trans_id\\\":33948,\\\"rtt\\\":0.012,\\\"query\\\":\\\"qxkzvbnmwe.example.net\\\",\\\"qclass\\\":1,\\\"qclass_name\\\":\\\"C_INTERNET\\\",\\\"qtype\\\":1,\\\"qtype_name\\\":\\\"A\\\",\\\"rcode\\\":3,\\\"rcode_name\\\":\\\"NXDOMAIN\\\",\\\"AA\\\":false,\\\"TC\\\":false,\\\"RD\\\":true,\\\"RA\\\":true,\\\"Z\\\":0,\\\"rejected\\\":false}\",\"location\":\"/var/log/network-monitor/mirror/dns.log\",\"rule\":{\"description\":\"Unknown problem somewhere in the system.\",\"groups\":[\"syslog\",\"errors\"],\"id\":\"1002\",\"level\":2},\"timestamp\":\"2026-11-22T10:20:11.000+0000\"}",
      "route": "vector/siem-alerts",
      "rule_id": "1002",
+     "rule_level": 2,
      "source_kind": "siem",
      "time": "2026-11-22T10:20:11.000000Z",
      "uid": "933e600e16ad909acf2346560bca9ad7424c2f32"
@@ -805,6 +827,7 @@
    {
     "row": {
      "agent_id": "018",
+     "agent_ip": "198.51.100.113",
      "agent_name": "ids-sensor",
      "decoder_name": "json",
      "full_log": "{\"ts\":1795390804.0,\"uid\":\"CDnsMd0003\",\"id.orig_h\":\"198.51.100.251\",\"id.orig_p\":5353,\"id.resp_h\":\"203.0.113.251\",\"id.resp_p\":5353,\"proto\":\"udp\",\"trans_id\":0,\"query\":\"printer-1.example\",\"rcode\":0,\"rcode_name\":\"NOERROR\",\"AA\":true,\"TC\":false,\"RD\":false,\"RA\":false,\"Z\":0,\"answers\":[\"198.51.100.40\",\"TXT 3 a=0 TXT 24 n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"],\"TTLs\":[3600,3600],\"rejected\":false}",

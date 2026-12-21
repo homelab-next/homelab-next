@@ -193,6 +193,13 @@ def _int(value: Any) -> int | None:
         return None
 
 
+def _rule_level(value: Any) -> int | None:
+    """The manager's rule level, 0 to 16; anything else is left out (the lake refuses the whole raw
+    row for a value outside it, and ``raw`` still holds what was sent)."""
+    n = _int(value)
+    return n if n is not None and 0 <= n <= 16 else None
+
+
 def _first(*values: Any) -> Any:
     return next((v for v in values if v not in (None, "")), None)
 
@@ -200,8 +207,8 @@ def _first(*values: Any) -> Any:
 _EXECVE_KEY = re.compile(r"a(\d+)(?:\[(\d+)\])?")
 
 
-def _process_name(path: Any) -> str | None:
-    """The base name of an executable path (POSIX or Windows separators), or None."""
+def _base_name(path: Any) -> str | None:
+    """The base name of a path (POSIX or Windows separators), or None."""
     text = _s(path, 4096)
     if not text:
         return None
@@ -603,7 +610,8 @@ def siem(
             "siem",
         )
         row.update(
-            file_path=_s(sc.get("path"), 1024), file_hash_sha256=_s(sc.get("sha256_after")),
+            file_path=_s(sc.get("path"), 1024), file_name=_base_name(sc.get("path")),
+            file_hash_sha256=_s(sc.get("sha256_after")), file_size=_int(sc.get("size_after")),
             user_name=_s(sc.get("uname_after")), host_name=_s(agent_name),
         )  # fmt: skip
         out.append(("file_activity", _drop_none(row)))
@@ -617,9 +625,7 @@ def siem(
     exe = _first(_get(audit, "exe"), _get(win, "image"))
     # the lake requires process_name: the executable's base name, else the command line's argv[0]
     # (an auditd EXECVE record without its SYSCALL half carries a0..aN and no exe)
-    name = _process_name(exe) or _process_name(
-        _first(_get(audit, "execve", "a0"), _argv0(_s(cmd, 4096)))
-    )
+    name = _base_name(exe) or _base_name(_first(_get(audit, "execve", "a0"), _argv0(_s(cmd, 4096))))
     if name:
         row = _row(
             "process_activity",
@@ -637,6 +643,11 @@ def siem(
             process_name=name,
             process_path=_s(exe, 1024), process_cmd_line=redact_command_line(_s(cmd, 4096)),
             process_pid=_int(_first(_get(audit, "pid"), _get(win, "processId"))),
+            # auditd carries only the parent's pid; Sysmon (parentImage) and Security 4688 also its path
+            parent_process_name=_base_name(
+                _first(_get(win, "parentImage"), _get(win, "parentProcessName"))
+            ),
+            parent_process_pid=_int(_first(_get(audit, "ppid"), _get(win, "parentProcessId"))),
             user_name=_s(_first(_get(audit, "auid"), _get(win, "user"))), host_name=_s(agent_name),
         )  # fmt: skip
         out.append(("process_activity", _drop_none(row)))
@@ -917,7 +928,9 @@ def map_event(
         "decoder_name": _s(_get(event, "decoder", "name"), 128),
         "agent_id": _s(_get(event, "agent", "id"), 64),
         "agent_name": _s(_get(event, "agent", "name"), 256),
+        "agent_ip": _s(_get(event, "agent", "ip"), 45),
         "rule_id": _s(_get(event, "rule", "id"), 64),
+        "rule_level": _rule_level(_get(event, "rule", "level")),
         "full_log": _s(event.get("full_log"), 8192),
         "raw": json.dumps({k: v for k, v in event.items() if k != "labels"}, sort_keys=True, separators=(",", ":"), default=str)[:65536],
         "labels": _labels(event),
