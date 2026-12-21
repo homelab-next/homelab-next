@@ -1275,6 +1275,20 @@ only, never green):
 | `SCOPE-MISMATCH`, `DUPLICATE`, `SUPERSEDED` | orange | the request does not fit as filed: wrong scope, already asked, or replaced |
 | `CONTRADICTED` | red | the facts disagree with it |
 
+Beside the verdict badge, when the validator's response is shown, a **grounding badge** says how
+many of the indicators that response cites (addresses, hashes, hosts, accounts, CVE and ATT&CK ids)
+are in the proposal text it was given (`hnx grounding check`, plain code, no model;
+[ADR-0061](adr/0061-ai-answers-are-grounded-checked-before-they-leave-and-name-their-source.md)):
+`grounding 3 of 3` (green), or `grounding 2 of 3, not in the proposal: cve` (orange; hover for the
+values). A response that cites nothing checkable, or a response with no proposal text to check against, or a failed
+check, shows dashed grey (`cites nothing checkable`, `grounding not measured`), never a score or a
+pass. Observe only: it does not change the verdict, the buttons or the decision, and a person can
+overrule it. The proposal text is the body only: a hash or file name the validator quotes from the
+bridge's header block shows as not in the proposal. A technique id outside the pinned ATT&CK
+table shows as `unknown technique id`, even when the proposal has it. Above 20,000 characters of
+response and proposal together the badge is `grounding not measured`. A card with no validator
+response has no badge.
+
 Bulk approve is not offered (the
 broker has no edit-then-approve and decides one digest at a time). Its menu
 entry is `panel: approvals` in `group: private` (views 1.4): it is listed only when `approvals:`

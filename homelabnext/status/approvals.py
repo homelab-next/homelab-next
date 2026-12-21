@@ -88,6 +88,7 @@ approval to the request digest as filed **and** to that sha256 (``docs/broker.md
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import hmac
 import json
@@ -99,6 +100,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from homelabnext import grounding
 from homelabnext._http import content_length
 from homelabnext.broker import (
     approval_note_max,
@@ -571,6 +573,75 @@ def verdict_badge(verdict: str) -> str:
     return (
         f'<span class="unval" title="no recognised proposal-validator verdict; advisory only, '
         f'the request is decidable as normal">{_e(label[:40])}</span>'
+    )
+
+
+#: characters of response plus proposal above which the badge is not computed: the check's time
+#: grows with the square of an indicator-dense text, and the page must not wait on a badge
+GROUNDING_MAX_CHARS = 20_000
+
+
+@functools.lru_cache(maxsize=256)
+def _grounding_check(review: str, evidence: str) -> grounding.Result:
+    """``grounding.check``, once per pair of texts: the page is rendered again on every refresh."""
+    return grounding.check(review, evidence)
+
+
+def grounding_note(review: str, evidence: str | None) -> str:
+    """The grounding badge of a validator response (ADR-0061, observe mode): how many of the
+    indicators the response cites are in the proposal text the validator was given
+    (``homelabnext.grounding.check``, plain code, no model).  Display only: it never changes,
+    hides or blocks the verdict or the decision.  No response gives no badge (there is no answer to
+    measure).  A response with no proposal text to check against, or a check that failed, is shown
+    as "not measured", never as a score and never as a pass; a response that cites nothing
+    checkable is "cites nothing checkable" (not a pass either)."""
+    if not review.strip():
+        return ""
+    try:
+        if len(review) + len(evidence or "") > GROUNDING_MAX_CHARS:
+            res = grounding.Result("error", reason="too large to check on this page")
+        else:
+            res = _grounding_check(review, evidence or "")
+        out, cited, ok, reason = res.outcome, res.cited, res.grounded, res.reason
+        # an id outside the pinned ATT&CK table is never grounded, even when the proposal has it:
+        # it is listed on its own, never as "not in the proposal"
+        absent: dict[str, list[str]] = {}
+        unknown: list[str] = []
+        for i in res.indicators:
+            if i.status == "unknown-technique":
+                unknown.append(i.value)
+            elif i.status != "grounded":
+                absent.setdefault(i.kind, []).append(i.value)
+    except Exception as exc:  # the badge must never break the card or read as a pass
+        out, cited, ok, reason = "error", 0, 0, f"check failed: {type(exc).__name__}"
+        absent, unknown = {}, []
+    if out == "grounded":
+        return (
+            f'<span class="bd gr-ok" title="every indicator the validator response cites is in '
+            f'the proposal text (observe only)">grounding {ok} of {cited}</span>'
+        )
+    if out == "review":
+        shown, listed = [], []
+        if absent:
+            shown.append(f"not in the proposal: {', '.join(sorted(absent)[:4])}")
+            listed += [f"{k}: {', '.join(v[:5])}" for k, v in sorted(absent.items())]
+        if unknown:
+            shown.append("unknown technique id")
+            listed.append(f"unknown technique id: {', '.join(unknown[:5])}")
+        return (
+            f'<span class="bd gr-bad" title="cited by the validator response and not grounded '
+            f'in the proposal text (observe only; a person decides): {_e("; ".join(listed))}">'
+            f"grounding {ok} of {cited}, {_e('; '.join(shown))}</span>"
+        )
+    if out == "no-claims":
+        return (
+            '<span class="unval" title="the validator response cites no address, hash, host, '
+            'account, CVE or technique id; nothing was checked (not a pass)">'
+            "grounding: cites nothing checkable</span>"
+        )
+    return (
+        f'<span class="unval" title="grounding not measured: {_e(reason[:120])} '
+        f'(not a pass; the verdict is unchanged)">grounding not measured</span>'
     )
 
 
@@ -1145,6 +1216,7 @@ class ApprovalsSite:
             )
             + f'<span class="bd {_kind_class(f["kind"])}" title="request type">{_e(f["kind"])}</span>'
             + verdict_badge(f.get("verdict", ""))
+            + grounding_note(review, primary[1] if primary else None)
             + sev
             + f'<span class="{agecls.strip()}" title="{_e(r.get("created") or "")}">'
             f"{_e(_age(str(r.get('created', '')), now)) or '?'} old</span>"
