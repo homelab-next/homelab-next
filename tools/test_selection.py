@@ -5,7 +5,7 @@
 #   kind: tool
 #   purpose: Decide what a pull request's change can affect, so CI runs the role and module tests, the key-order rerun and the coverage floor for exactly that, and all of them for anything it cannot place.
 #   owner: maintainers
-#   trigger: [ci:ci/lane, script:pr-guard]
+#   trigger: [ci:ci/lane, script:pr-guard, script:ci-local]
 #   inputs: git diff --no-renames --name-only of --base against --head (or the paths given); the role and module trees, the role and module tests and tools/coverage_floor.py of --repo
 #   outputs: a summary, one line per decision; with --github-output, the lines mode, shards, keyorder_shards, ignore and coverage_parts
 #   exit:

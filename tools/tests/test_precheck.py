@@ -160,7 +160,7 @@ def test_the_hook_runs_make_precheck_and_keeps_a_foreign_hook(tmp_path):
     hook = hooks / "pre-push"
     assert os.access(hook, os.X_OK)
     text = hook.read_text()
-    assert "exec make precheck" in text and 'pre-push.saved" "$@"' in text
+    assert "exec tools/ci-local --verify-stamp" in text and 'pre-push.saved" "$@"' in text
     assert (hooks / "pre-push.saved").read_text() == "#!/bin/sh\necho mine\n"
     # a second install refreshes its own hook and leaves the kept one alone
     again = subprocess.run(

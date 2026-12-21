@@ -488,7 +488,16 @@ class Site:
     def _repo_markdown(self) -> dict[str, list[str]]:
         if self._by_stem is None:
             self._by_stem = {}
-            skip = {".git", ".venv", "venv", "node_modules", "build", "dist", "__pycache__"}
+            skip = {
+                ".git",
+                ".venv",
+                ".venv-ci",
+                "venv",
+                "node_modules",
+                "build",
+                "dist",
+                "__pycache__",
+            }
             stack = [self.root]
             while stack:
                 d = stack.pop()

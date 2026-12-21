@@ -64,7 +64,17 @@ def pins(root: Path) -> set[str]:
 
 
 #: the directories never searched for a go.mod: version control, build output, caches, test data
-_GO_SKIP = {".git", "build", "dist", "node_modules", ".venv", "venv", "__pycache__", "testdata"}
+_GO_SKIP = {
+    ".git",
+    "build",
+    "dist",
+    "node_modules",
+    ".venv",
+    ".venv-ci",
+    "venv",
+    "__pycache__",
+    "testdata",
+}
 #: this repository's own modules: a requirement on one is first-party, never a licence entry
 _OWN_MODULE = "github.com/homelab-next/homelab-next/"
 

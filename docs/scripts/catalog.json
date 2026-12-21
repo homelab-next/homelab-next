@@ -620,6 +620,48 @@
     },
     {
       "exit": {
+        "0": "PASS (or INCOMPLETE with --hook, unless HNX_CI_LOCAL_STRICT is 1)",
+        "1": "FAIL",
+        "3": "INCOMPLETE, a selected job could not run here (SKIPPED-job in the verdict)"
+      },
+      "id": "ci-local",
+      "inputs": "--base, --head, the working tree; CI's own selection (tools/test_selection.py and tools/docs_lane.py of the BASE commit); .github/workflows/ci.yml for the shard counts and the required modules",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a status line per job, the tail of a failed job's log, logs under build/ci-local/, and the verdict line (PASS, FAIL or INCOMPLETE, the jobs, the seconds)",
+      "owner": "maintainers",
+      "path": "tools/ci_local.py",
+      "purpose": "Run, on this host, the CI jobs the pull request's diff selects (precheck, the selected tests with their time budgets, the coverage parts, the key-order rerun, the orchestration conformance) and print one verdict line.",
+      "status": "active",
+      "trigger": [
+        "manual",
+        "script:ci-local-run",
+        "script:ci-venv"
+      ]
+    },
+    {
+      "exit": {
+        "0": "PASS",
+        "1": "FAIL",
+        "3": "INCOMPLETE"
+      },
+      "id": "ci-local-run",
+      "inputs": "PY and the arguments of tools/ci_local.py",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "what tools/ci_local.py prints",
+      "owner": "maintainers",
+      "path": "tools/ci-local",
+      "purpose": "Start tools/ci_local.py with python3 (PY, when set, names the interpreter; default .venv-ci).",
+      "status": "active",
+      "trigger": [
+        "manual",
+        "script:install-prepush-hook",
+        "script:ci-local"
+      ]
+    },
+    {
+      "exit": {
         "0": "decided (and applied when asked)",
         "1": "the queue could not be read or the variable could not be set",
         "2": "usage error"
@@ -712,6 +754,25 @@
       "status": "active",
       "trigger": [
         "ci:ci-unowned-red/alert"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the venv passes the check",
+        "1": "it could not be made or does not pass"
+      },
+      "id": "ci-venv",
+      "inputs": "the checkout; uv; the network for a first install",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "<checkout>/.venv-ci and its python path on stdout",
+      "owner": "maintainers",
+      "path": "tools/ci-venv",
+      "purpose": "Make or repair the checkout's .venv-ci (editable install of this checkout, CI's extras, the pinned ruff) that tools/ci-local and the pre-push hook use.",
+      "status": "active",
+      "trigger": [
+        "manual",
+        "script:ci-local"
       ]
     },
     {
@@ -894,7 +955,8 @@
       "trigger": [
         "ci:ci/coverage-part",
         "make:coverage",
-        "script:test-selection"
+        "script:test-selection",
+        "script:ci-local"
       ]
     },
     {
@@ -1089,7 +1151,8 @@
         "ci:codeql/lane",
         "ci:pr-guard/guard",
         "script:pr-guard",
-        "script:test-selection"
+        "script:test-selection",
+        "script:ci-local"
       ]
     },
     {
@@ -1630,7 +1693,7 @@
       "outputs": "<hooks>/pre-push (an existing foreign hook moved to pre-push.saved)",
       "owner": "maintainers",
       "path": "tools/install-prepush-hook.sh",
-      "purpose": "Install `make precheck` as the git pre-push hook of the clone or worktree it runs in.",
+      "purpose": "Install the pre-push hook that passes only on a fresh tools/ci-local verdict for the tree being pushed of the clone or worktree it runs in.",
       "status": "active",
       "trigger": [
         "make:prepush-hook",
@@ -2133,6 +2196,7 @@
         "pre-commit:leak-scan",
         "pre-commit:secret-scan",
         "script:allowlist-ratchet",
+        "script:ci-local",
         "script:coverage-floor",
         "script:private-leak-check"
       ]
@@ -2649,7 +2713,8 @@
       "trigger": [
         "make:orchestration-conformance",
         "make:orchestration-conformance-kinds",
-        "ci:ci/orchestration-conformance"
+        "ci:ci/orchestration-conformance",
+        "script:ci-local"
       ]
     },
     {
@@ -3288,7 +3353,8 @@
       "status": "active",
       "trigger": [
         "ci:ci/lane",
-        "script:pr-guard"
+        "script:pr-guard",
+        "script:ci-local"
       ]
     },
     {

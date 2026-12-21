@@ -42,7 +42,7 @@ from pathlib import Path
 HEADER = "SPDX-License-Identifier: Apache-2.0"
 ANY_HEADER = re.compile(r"SPDX-License-Identifier:\s*\S")
 SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".toml", ".go", ".j2"}
-SKIP_DIRS = {".git", ".venv", "venv", "build", "dist", "__pycache__", "node_modules"}
+SKIP_DIRS = {".git", ".venv", ".venv-ci", "venv", "build", "dist", "__pycache__", "node_modules"}
 #: expected outputs compared byte for byte; code under a golden/ directory (the homelabnext.golden
 #: package, the tests/golden suite: Python or Go) is not one, and needs its header like any code
 GOLDEN = ("*/golden/*",)

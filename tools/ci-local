@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# `tools/ci-local`: run the CI jobs this diff selects, here (tools/ci_local.py has the details).
+# hnx-script:
+#   id: ci-local-run
+#   kind: tool
+#   purpose: Start tools/ci_local.py with python3 (PY, when set, names the interpreter; default .venv-ci).
+#   owner: maintainers
+#   trigger: [manual, script:install-prepush-hook, script:ci-local]
+#   inputs: PY and the arguments of tools/ci_local.py
+#   outputs: what tools/ci_local.py prints
+#   exit:
+#     "0": PASS
+#     "1": FAIL
+#     "3": INCOMPLETE
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# the interpreter: PY if set, else this checkout's .venv-ci (tools/ci-venv makes it); a hook's shell has no venv on its PATH
+exec "${PY:-python3}" "$here/ci_local.py" ${PY:+--py "$PY"} "$@"
