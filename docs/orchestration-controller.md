@@ -1054,7 +1054,9 @@ minutes before, 1.0 s now).
   10; never resubmittable, and published as `agent.job.failed` 1.4's `reason`), `budget` (a spent
   budget: an attempt's ceiling, or `BudgetExhausted`), then `stall`, `backend-down` (no cloud leg ran and `IsBackendDown`), `capacity` (nothing
   attemptable, or the controller's own context ended the session: a shutdown), `timeout`, else
-  `handler-error` (a failed turn and a signal the controller did not send included). The stored
+  `handler-error` (a failed turn and a signal the controller did not send included). `rejected` is not
+  from `Call` at all: an enforce-mode acceptance contract rejected a run that exited cleanly (never
+  resubmittable; `agent.job.failed` 1.5's `reason`). The stored
   reason is the class, `: `, then the pool's bounded `LocalFailedReason`; neither the log nor the
   row ever carries `err.Error()` of a `Call`, which can quote whole sessions.
 - **Requeues.** A local-only job failing with `IsBackendDown` (every eligible backend found down)
@@ -1098,8 +1100,59 @@ minutes before, 1.0 s now).
   sibling's file counts), so a site gives each profile its own findings directory; the private
   controller's match on one agent's task wording, which attributed a file to one run, is lab
   policy and not ported.
+- **Acceptance** (`acceptance_dir`, package `orchestrator/internal/accept`): a profile may have a
+  contract, `<acceptance_dir>/<agent_key>.yml`, saying what a run must have produced before the
+  controller calls it accepted. It is checked after the turn exits 0 and before the findings check and
+  the move to `done`. The checks are deterministic code over the run's own output, no model judges
+  another model, and a contract is loaded once at start: a file that breaks the closed schema, whose
+  `agent_key` is not its file name or names no registered profile, is a configuration problem (`check`
+  reports it, `serve` refuses to start). The contract:
+
+  ```yaml
+  schema_version: 1            # optional, 1
+  agent_key: demo-monitor      # the file's name, and a registered profile
+  mode: shadow                 # shadow | enforce
+  checks:
+    - {id: finding-written, kind: finding, min: 1, max: 1}
+    - {id: verdict-line, kind: answer_last_line, in: ["VERDICT: PAGE", "VERDICT: NO PAGE", "VERDICT: COULD NOT MEASURE"]}
+    - {id: finding-fields, kind: front_matter, of: finding, required: [name, last_ok, age_h, verdict]}
+  ```
+
+  Four kinds. `finding`: the number of files newer than the dispatch directly in the profile's
+  findings prefix for the lane (`min`/`max`, or `count` for exactly n), and optionally on each of
+  them `required_front_matter` (keys present) and `values` (a key's value is one of a set).
+  `answer_last_line`: the last non-empty line of the answer, trailing blanks aside, is exactly one of
+  `in` (alias `one_of`). `front_matter`: either `of: finding` with `required` keys, or `list` (a
+  front-matter list of rows) with `min_items`, `item_fields` (each row has the keys, null allowed) and
+  `verdict_one_of` (the rows' `verdict` is one of a set). `consistency`: `rules`, each
+  `{when: {answer_last_line: <line>}, require: {<key>: <scalar>}}`: when the answer ends on that
+  line, every finding's front matter holds those values. The list form also takes `row_rules`, per-row consistency: each rule is
+  `{id, message?, when?: {field, in: [...]}, require: {field, not_null: true | null: true | not_in: [...]}}`,
+  or `{id, iff_null: [A, B]}` (A is null exactly when B is). A rule applies to every row, or to the
+  rows whose `when` field holds one of the listed values; a field a row lacks reads as null. A row
+  that breaks a rule fails the check, and the job's failure reason names the row index (from 0) and
+  the rule id (`rows (<message>) [row 2 age-with-last-ok]`, at most five), never row text; a rule's
+  `message` is documentation only. `item_types` and the list form's
+  `consistency` (prose) are documentation: nothing runs them, `row_rules` is how they are written to run. Each check may carry a fixed authored
+  `message` (alias `what`, one line of at most 240 bytes), else a default per kind; it is the only
+  text of the job's failure reason (`rejected: <id> (<message>); ...`), never text from the run.
+  `system`, `shadow_from` and `path_prefix` are recorded for the reader: the check reads the
+  profile's own prefix.
+
+  A check that cannot be measured because of a fault of the environment (no `tree_root`, a profile
+  with no findings prefix, an unreadable directory or file) is `unchecked`, never a reject; a
+  missing findings directory is a real zero, as in the findings check. A contract is `accepted` when
+  every check passed, `rejected` when any failed (even with others unchecked) and `unchecked`
+  otherwise. In `mode: shadow` the result is recorded on the job (`acceptance`, closed JSON) and
+  published and the job's state is unchanged. In `mode: enforce` a reject fails the job with the new
+  failure class `rejected` (the answer is kept; never resubmittable by A02: it is the contract's
+  decision, and retrying a reject is a later step). A failed run is never verified.
 - **Events.** `Scheduler.EventBuilder(source)` (or `queue.OutboxEventBuilder(source, prefix)`) is the store's event builder: started,
-  failed and finished, built from the row in the transaction of its transition. Every value the
+  failed and finished, built from the row in the transaction of its transition, then, for a run with
+  an acceptance result of `accepted` or `rejected`, `agent.job.accepted` or `agent.job.rejected`
+  (`run_id`, `agent_key`, `profile_revision`, `shadow` (the lane), `mode` (the contract's), `checks_failed`
+  (check ids), `verdict` (`page`, `no-page`, `could-not-measure` or `none`, parsed from the answer's last
+  line) and `resubmits`: names, counts and codes only; an `unchecked` run publishes neither). Every value the
   controller does not control is checked against the schema's rule (written by hand: the package
   imports no `regexp`) and sent as null when it does not fit; the model rule is stricter than the
   schema's (no `@`, no dotted quad anywhere, ASCII only). The finished record's `gateway_tag` is

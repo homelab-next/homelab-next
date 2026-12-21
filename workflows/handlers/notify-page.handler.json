@@ -66,6 +66,17 @@
           "pattern": "\\{\\{|\\{%|<%|%>"
         },
         "description": "why a resubmit was refused, when the controller said"
+      },
+      "checks_failed": {
+        "type": "array",
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "maxLength": 64
+        },
+        "description": "the ids of the acceptance checks a rejected agent run failed (ids only, never a check's text)"
       }
     },
     "required": [

@@ -117,6 +117,16 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		sch.fail(ctx, d, res, err, class, attempt)
 		return
 	}
+	if reason := sch.verifyAcceptance(job, prof, res, d.start); reason != "" {
+		sch.logf("queue: run=%s agent=%s %s", runID, job.AgentKey, reason)
+		if uerr := sch.cfg.Store.UpdateExecutionResult(runID, res.UsedCloud, res.LocalAttempts, reason, boundText(res.Response, MaxResponseBytes)); uerr != nil {
+			sch.logf("queue: run=%s cannot record the result: %v", runID, uerr)
+		}
+		if uerr := sch.cfg.Store.UpdateStateClass(runID, store.StateRunning, store.StateFailed, store.FailureRejected); uerr != nil {
+			sch.logf("queue: run=%s cannot mark failed: %v", runID, uerr)
+		}
+		return
+	}
 	if ok, checked := sch.findingWritten(prof, job.Shadow, d.start); checked && !ok {
 		reason := store.FailureHandlerError + ": the run ended cleanly but wrote nothing under its findings prefix " + prof.FindingsPrefix(job.Shadow)
 		sch.logf("queue: run=%s agent=%s %s", runID, job.AgentKey, reason)

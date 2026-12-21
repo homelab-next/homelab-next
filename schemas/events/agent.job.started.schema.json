@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/events/agent.job.started/1.0",
+  "title": "Event homelabnext.agent.job.started",
+  "description": "An agent job (one run in the orchestration controller's queue) started: admitted and moved to running. Published by the controller through its durable outbox in the transaction of the transition, once per run (the id derives from the run id). Names, numbers and flags only, never a task, a prompt or any text. attempt is 1 on started; the retry lineage fields appear only when they hold.",
+  "allOf": [
+    {
+      "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "homelabnext.agent.job.started"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "agent_key": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+            },
+            "attempt": {
+              "const": 1
+            },
+            "priority": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "shadow": {
+              "type": "boolean",
+              "description": "the run is on the shadow lane"
+            },
+            "queue_wait_seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "local_attempts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cloud_fallback_used": {
+              "type": "boolean"
+            },
+            "local_backend_used": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}$"
+            },
+            "retry_of_run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "retried_by_run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "auto_retry_scheduled": {
+              "const": true
+            },
+            "resubmits": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "profile_revision_drift": {
+              "const": true
+            }
+          },
+          "required": [
+            "run_id",
+            "agent_key",
+            "attempt",
+            "priority",
+            "shadow",
+            "queue_wait_seconds",
+            "cloud_fallback_used",
+            "resubmits"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ]
+    }
+  ]
+}

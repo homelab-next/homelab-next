@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Synthetic contract in the long shape a site authors (every kind, the alias spellings).
+agent_key: demo-backup-monitor
+system: backup
+mode: shadow
+shadow_from: "2026-12-21"
+checks:
+  - id: one-finding
+    kind: finding
+    what: exactly one finding is written per run, even when clean
+    path_prefix: agents/findings/backup/
+    count: 1
+    required_front_matter: [title, status, severity, escalate]
+    values:
+      status: [clean, findings]
+      severity: [info, low, medium, high, critical]
+      escalate: [true, false]
+  - id: verdict-line
+    kind: answer_last_line
+    what: the last line of the answer is exactly one verdict from the fixed set and nothing else on it
+    one_of:
+      - "VERDICT: PAGE"
+      - "VERDICT: NO PAGE"
+      - "VERDICT: COULD NOT MEASURE"
+  - id: verdict-matches-finding
+    kind: consistency
+    what: PAGE only with escalate true and severity critical; NO PAGE only with escalate false
+    rules:
+      - {when: {answer_last_line: "VERDICT: PAGE"}, require: {escalate: true, severity: critical}}
+      - {when: {answer_last_line: "VERDICT: NO PAGE"}, require: {escalate: false}}
+  - id: guest-rows
+    kind: front_matter
+    what: the finding's front matter carries one row per guest or job, each with the four fields a script can verify
+    list: guests
+    min_items: 1
+    item_fields: [name, last_ok, age_h, verdict]
+    item_types:
+      name: string
+      last_ok: "timestamp (UTC, ISO 8601) or null when no recovery point exists"
+      age_h: "number of hours since last_ok, or null when last_ok is null"
+      verdict: string
+    verdict_one_of: [ok, stale, never, unprotected, ignored, not_measured, unknown]
+    consistency:
+      - "age_h is null exactly when last_ok is null"
+      - "a verdict of ok has a non-null last_ok"
+      - "a verdict of never or unprotected has a null last_ok"

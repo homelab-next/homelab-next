@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/events/agent.job.accepted/1.0",
+  "title": "Event homelabnext.agent.job.accepted",
+  "description": "An agent job exited cleanly and every check of its profile's acceptance contract (a closed, deterministic contract the controller measures from the run's findings and answer) passed. Published by the controller through its durable outbox in the transaction of the terminal transition, once per run. Names, counts and codes only: no finding text, no answer text, no check message. A run whose checks could not all be measured (a fault of the environment) is neither accepted nor rejected and publishes neither event. StackStorm's N02 (docs/stackstorm.md) pages on verdict page.",
+  "allOf": [
+    {
+      "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "homelabnext.agent.job.accepted"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "agent_key": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+            },
+            "profile_revision": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?!\\n)",
+              "description": "the agent profile's revision the run was admitted under; null when unknown"
+            },
+            "shadow": {
+              "type": "boolean",
+              "description": "the run is on the shadow lane"
+            },
+            "mode": {
+              "enum": [
+                "shadow",
+                "enforce"
+              ],
+              "description": "the acceptance contract's mode: shadow records and publishes the result and changes no job; enforce fails a rejected job (failure class rejected)"
+            },
+            "checks_failed": {
+              "type": "array",
+              "items": {
+                "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+              },
+              "uniqueItems": true,
+              "maxItems": 0,
+              "description": "the ids of the contract's failed checks, never their messages or any text from the run"
+            },
+            "verdict": {
+              "enum": [
+                "page",
+                "no-page",
+                "could-not-measure",
+                "none"
+              ],
+              "description": "the token parsed from the answer's last VERDICT line; none when the line is none of the three fixed ones"
+            },
+            "resubmits": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "how many whole-job resubmits precede this run in its retry lineage"
+            }
+          },
+          "required": [
+            "run_id",
+            "agent_key",
+            "profile_revision",
+            "shadow",
+            "mode",
+            "checks_failed",
+            "verdict",
+            "resubmits"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ]
+    }
+  ]
+}

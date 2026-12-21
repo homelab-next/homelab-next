@@ -246,7 +246,7 @@ func TestJobFinished_HostileInputsFitTheSchema(t *testing.T) {
 // The started and failed events fit their schemas, and failed carries the class and lineage.
 func TestJobEvents_StartedAndFailedFitTheSchema(t *testing.T) {
 	j := doneJob()
-	assertFits(t, JobEvent(events.DefaultSource, EventJobStarted, j, t1))
+	assertFits(t, JobEvent(events.DefaultSource, EventJobStarted, j, t1), "agent.job.started")
 	j.State, j.FailureClass, j.RetryOfRunID, j.Resubmits = store.StateFailed, store.FailureStall, "parent-1", 1
 	e := JobEvent(events.DefaultSource, EventJobFailed, j, t2)
 	assertFits(t, e, "agent.job.failed")
@@ -296,7 +296,7 @@ func TestOutbox_StartedThenFinishedWithTheSessionsTag(t *testing.T) {
 	if len(evs) != 2 {
 		t.Fatalf("events = %v", evs)
 	}
-	assertFits(t, evs[EventJobStarted])
+	assertFits(t, evs[EventJobStarted], "agent.job.started")
 	assertFits(t, evs[EventJobFinished], "agent.job.finished")
 	tag := evs[EventJobFinished]["data"].(map[string]any)["gateway_tag"]
 	if s := run.Sessions(); tag != s[0].GatewayTag || tag != "hnx/run-1" {

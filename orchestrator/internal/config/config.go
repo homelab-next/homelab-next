@@ -383,6 +383,11 @@ type Config struct {
 	// TreeRoot is the shared tree's root; when set, a job that ends cleanly but wrote nothing
 	// under its profile's findings prefix is marked failed. Empty disables the check.
 	TreeRoot string `yaml:"tree_root"`
+	// AcceptanceDir holds the per-profile acceptance contracts, one <agent_key>.yml each (package
+	// accept); relative to the config's directory when not absolute. Empty: no profile has one and
+	// no run is verified. A contract in shadow mode records and publishes its verdict and changes
+	// no job; one in enforce mode fails a rejected job with the failure class rejected.
+	AcceptanceDir string `yaml:"acceptance_dir"`
 	// BackendStatusCommand is run (argv, no shell) for GET /admin/backend-status, its stdout
 	// returned as is. Empty: the route answers 501.
 	BackendStatusCommand []string `yaml:"backend_status_command"`

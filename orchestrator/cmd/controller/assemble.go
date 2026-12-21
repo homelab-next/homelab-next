@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/accept"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/grants"
@@ -41,8 +42,10 @@ type site struct {
 	profileSystems map[string][]string
 	// contracts are the dispatch prompt's contracts, loaded once (Config.PromptContractTexts).
 	contracts []string
-	runner    runner.Runner
-	notes     []string
+	// acceptance are the profiles' acceptance contracts by agent key (acceptance_dir).
+	acceptance map[string]*accept.Contract
+	runner     runner.Runner
+	notes      []string
 }
 
 // path is p read relative to the configuration's directory; "" stays "".
@@ -141,6 +144,20 @@ func loadSite(path string) (*site, []error) {
 		problems = append(problems, fmt.Errorf("prompt contracts: %w", err))
 	} else {
 		s.contracts = c
+	}
+	if cfg.AcceptanceDir != "" {
+		if m, err := accept.Load(s.path(cfg.AcceptanceDir)); err != nil {
+			problems = append(problems, err)
+		} else {
+			s.acceptance = m
+			if s.profiles != nil {
+				for _, key := range slices.Sorted(maps.Keys(m)) {
+					if _, err := s.profiles.Resolve(key); err != nil {
+						problems = append(problems, fmt.Errorf("acceptance_dir: %s.yml names no registered profile", key))
+					}
+				}
+			}
+		}
 	}
 	if cfg.APIAuth.On() {
 		if err := checkSecretFile(s.path(cfg.APIAuth.TokensFile)); err != nil {

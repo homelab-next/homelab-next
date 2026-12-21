@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/accept"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/grants"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/inference"
@@ -52,6 +53,7 @@ type Store interface {
 	UpdateTelemetry(runID, localBackendUsed string, c store.TokenCounts) error
 	UpdateUsageFields(runID string, u store.UsageFields) error
 	UpdateCallSizing(runID string, c store.CallSizing) error
+	UpdateAcceptance(runID, record string) error
 	UpdatePromptProvenance(runID string, lessonIDs, runbookIDs []string, promptSHA256 string, promptBytes int) error
 	UpdateProfileRevision(runID, revision string) error
 	UpdateAttempts(runID string, attempts int) error
@@ -86,6 +88,9 @@ type Config struct {
 	// empty, non-nil slice none (config.Config.PromptContractTexts gives the site's list, loaded
 	// once at start).
 	Contracts []string
+	// Acceptance are the profiles' acceptance contracts by agent key; nil or no entry for a key:
+	// that profile's runs are not verified. Read-only once the scheduler runs.
+	Acceptance map[string]*accept.Contract
 	// Grants is the MCP grants catalog. A profile with a grants block needs it: such a job fails
 	// when it is nil. A profile with no grants block runs with the runner's own server set.
 	Grants *grants.Catalog

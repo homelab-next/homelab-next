@@ -528,8 +528,11 @@ change until its ADR is accepted):
 | `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.2 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.handoff.requested` | 1.2 | `schemas/events/agent.handoff.requested.schema.json` | draft |
-| `events/agent.job.failed` | 1.4 | `schemas/events/agent.job.failed.schema.json` | stable |
+| `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |
+| `events/agent.job.failed` | 1.5 | `schemas/events/agent.job.failed.schema.json` | stable |
 | `events/agent.job.finished` | 1.2 | `schemas/events/agent.job.finished.schema.json` | stable |
+| `events/agent.job.rejected` | 1.0 | `schemas/events/agent.job.rejected.schema.json` | stable |
+| `events/agent.job.started` | 1.0 | `schemas/events/agent.job.started.schema.json` | stable |
 | `events/alert.created` | 1.3 | `schemas/events/alert.created.schema.json` | stable |
 | `events/case.opened` | 1.2 | `schemas/events/case.opened.schema.json` | stable |
 | `events/decision.requested` | 1.2 | `schemas/events/decision.requested.schema.json` | stable |

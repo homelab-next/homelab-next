@@ -1,0 +1,22 @@
+{
+  "specversion": "1.0",
+  "id": "evt-0011",
+  "source": "svc:orchestrator",
+  "type": "homelabnext.agent.job.started",
+  "time": "2026-01-01T00:00:00Z",
+  "subject": "run-0004",
+  "data": {
+    "run_id": "run-0004",
+    "agent_key": "demo-monitor",
+    "attempt": 1,
+    "priority": 50,
+    "shadow": true,
+    "queue_wait_seconds": 0,
+    "local_attempts": 1,
+    "cloud_fallback_used": false,
+    "local_backend_used": "engine-a",
+    "retry_of_run_id": "run-0003",
+    "resubmits": 1,
+    "profile_revision_drift": true
+  }
+}

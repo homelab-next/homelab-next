@@ -84,6 +84,7 @@ NEWER_THAN_1_0 = {
     "decision.returned.agent-approved.json": "events/decision.returned 1.1: tier_used agent",
     "agent.job.failed.auto-retried.json": "events/agent.job.failed 1.1: auto_retry_scheduled",
     "agent.job.failed.resource-limit.json": "events/agent.job.failed 1.4: reason resource-limit",
+    "agent.job.failed.rejected.json": "events/agent.job.failed 1.5: reason rejected",
     "mcp_server.broker.yml": "platform/mcp_server 1.1: acts_via",
     "mcp_server.direct.yml": "platform/mcp_server 1.1: acts_via, direct_reason",
     "mcp_server.codemode.yml": "platform/mcp_server 1.2: class codemode",

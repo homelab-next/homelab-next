@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -901,5 +902,35 @@ func TestCheck_UnreadableRegisterPromptPaths(t *testing.T) {
 		if code == exitOK || !strings.Contains(out+errs, want) {
 			t.Errorf("%s: check = %d\n%s%s", key, code, out, errs)
 		}
+	}
+}
+
+// acceptance_dir: a contract naming a registered profile loads; one naming none, one that breaks the
+// closed schema and a directory that is not there are each a problem of the configuration.
+func TestCheck_AcceptanceDir(t *testing.T) {
+	const body = "agent_key: %s\nmode: shadow\nchecks:\n  - {id: verdict-line, kind: answer_last_line, in: [\"VERDICT: PAGE\"]}\n"
+	for name, c := range map[string]struct {
+		file, text string
+		code       int
+		want       string
+	}{
+		"registered profile": {"collector.yml", fmt.Sprintf(body, "collector"), exitOK, ""},
+		"no such profile":    {"nobody.yml", fmt.Sprintf(body, "nobody"), exitProblem, "names no registered profile"},
+		"closed schema":      {"collector.yml", fmt.Sprintf(body, "collector") + "bogus: 1\n", exitProblem, "acceptance_dir"},
+		"name differs":       {"other.yml", fmt.Sprintf(body, "collector"), exitProblem, "does not match the file name"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			acc := t.TempDir()
+			writeFile(t, filepath.Join(acc, c.file), c.text, 0o600)
+			cfg, _ := siteConfig(t, func(s string) string { return s + "acceptance_dir: " + acc + "\n" })
+			code, out, errs := runCmd(t, "check", "--config", cfg)
+			if code != c.code || !strings.Contains(out+errs, c.want) {
+				t.Fatalf("check = %d, want %d naming %q\n%s%s", code, c.code, c.want, out, errs)
+			}
+		})
+	}
+	cfg, _ := siteConfig(t, func(s string) string { return s + "acceptance_dir: /nonexistent-acceptance\n" })
+	if code, out, errs := runCmd(t, "check", "--config", cfg); code != exitUsage || !strings.Contains(out+errs, "acceptance_dir") {
+		t.Fatalf("a missing directory = %d\n%s%s", code, out, errs)
 	}
 }
