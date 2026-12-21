@@ -409,7 +409,7 @@ def test_runbook_gotchas_are_shown(regs):
 
 def test_invariants_merge_live_results_and_collapse_the_reds(regs):
     html = _get(_site(regs), "/invariants")
-    assert "2 INVARIANT(S) NOT HOLDING" in html and "of 4 live criteria" in html
+    assert "1 failing</b>, 1 not yet tested, 2 holding, of 4 live criteria" in html
     assert "drift=2" in html and "ok=1" in html
     assert "2 pass, 1 fail, 0 error, 1 untested, 0 deferred" in html
     assert "auto checks last run 2026-11-22" in html
@@ -424,7 +424,7 @@ def test_invariants_merge_live_results_and_collapse_the_reds(regs):
 def test_invariants_grid_has_one_row_per_pillar_and_one_cell_per_criterion(regs):
     html = _get(_site(regs), "/invariants")
     assert html.count('<div class="prow ') == 1 and 'class="prow fail"' in html
-    assert "2/4 hold" in html and "<b>A</b> Foundation" in html
+    assert "2/4 hold" in html and "<b>A</b> &mdash; Foundation" in html
     cells = re.findall(r'<a class="cell (\w+)" href="([^"]+)"', html)
     assert [c for c, _ in cells] == ["pass", "fail", "untested", "pass"]
     assert cells[1][1] == "/invariants?id=A-02#A-02"
@@ -971,3 +971,83 @@ def test_runbooks_list_current_scope_lessons_first_and_dim_the_rest(tmp_path):
     part = html.split("Lessons that apply here")[1]
     assert part.index("LL-002") < part.index("LL-001")
     assert 'class="dim"><a href="/lessons?id=LL-001"' in part
+
+
+# ---------------------------------------------------------------- live-shaped register
+def _live_shaped(root, n: int = 12) -> None:
+    """Pillars as ``{letter, title}``, criteria with no ``pillar``, written out of order."""
+    root.mkdir(exist_ok=True)
+    ids = [27, 28, 58, 37, 2, 10, 1, 3, 4, 5, 6, 7][:n]
+    crit = [{"id": f"N-{i:02d}", "statement": f"s{i}", "observable": "o", "expected": "e",
+             "evidence": "auto"} for i in ids]  # fmt: skip
+    crit.append({"id": "N-x", "statement": "odd", "observable": "o", "expected": "e",
+                 "evidence": "manual", "status": "deferred"})  # fmt: skip
+    _dump(root / "invariants.yml", {
+        "pillars": [{"letter": "N", "title": "New lab (pm205)"}], "criteria": crit})  # fmt: skip
+    res = {"N-27": "fail", "N-28": "fail", "N-58": "pass", "N-37": "pass", "N-02": "pass"}
+    (root / "invariants.results.json").write_text(json.dumps({
+        "schema_version": 1, "last_run": "2026-11-22",
+        "results": {k: {"status": v, "evidence": "x", "checked_at": "t"} for k, v in res.items()},
+    }))  # fmt: skip
+    (root / "meta.json").write_text(
+        json.dumps({"commit": "abc123def4567890", "fetched_at": iso(T0 - 600)})
+    )
+
+
+def test_letter_title_pillars_and_prefix_derivation_give_one_card(tmp_path):
+    root = tmp_path / "r"
+    _live_shaped(root)
+    html = _get(_site(root), "/invariants")
+    assert html.count('<div class="prow ') == 1
+    assert "<b>N</b> &mdash; New lab (pm205)" in html and "<b>?</b>" not in html
+    assert "0/0 hold" not in html and "3/12 hold" in html
+    assert "Worst pillar" in html and "pillar=?" not in html
+    assert "pillar=N" in html
+
+
+def test_criteria_sort_numerically_by_id_within_a_pillar(tmp_path):
+    root = tmp_path / "r"
+    _live_shaped(root)
+    html = _get(_site(root), "/invariants")
+    cells = re.findall(r'<a class="cell \w+" href="/invariants\?id=([^#"]+)#', html)
+    assert cells == ["N-01", "N-02", "N-03", "N-04", "N-05", "N-06", "N-07", "N-10", "N-27",
+                     "N-28", "N-37", "N-58", "N-x"]  # fmt: skip
+    listing = re.findall(r'<div class="pane" id="(N-[^"]+)"', html)
+    fails = [c for c in listing if c in ("N-27", "N-28")]
+    assert listing[:2] == fails == ["N-27", "N-28"]  # reds first, then by id
+    untested = [c for c in listing if c not in ("N-27", "N-28", "N-37", "N-58", "N-02", "N-x")]
+    assert untested == sorted(untested, key=lambda c: int(c[2:]))
+
+
+def test_status_chips_filter_the_tiles_and_all_clears(tmp_path):
+    root = tmp_path / "r"
+    _live_shaped(root)
+    html = _get(_site(root), "/invariants")
+    for label in ("pass (3)", "fail (2)", "error (0)", "untested (7)", "deferred (1)"):
+        assert label in html, label
+    assert 'href="/invariants?status=fail"' in html
+    only = _get(_site(root), "/invariants", "status=fail")
+    assert re.findall(r'<div class="pane" id="([^"]+)"', only) == ["N-27", "N-28"]
+    assert "<b>fail (2)</b>" in only and 'href="/invariants"' in only  # "all" clears
+    assert "<script" not in only
+
+
+def test_headline_states_the_parts_not_one_contradictory_total(tmp_path):
+    root = tmp_path / "r"
+    _live_shaped(root)
+    html = _get(_site(root), "/invariants")
+    assert "NOT HOLDING" not in html
+    assert (
+        '<b class="s fail">2 failing</b>, 7 not yet tested, 3 holding, of 12 live criteria' in html
+    )
+    assert "N &mdash; New lab (pm205)</a>: 2 failing, 7 not yet tested, 3 holding." in html
+    assert "3 pass, 2 fail, 0 error, 7 untested, 1 deferred" in html
+
+
+def test_a_zero_failing_count_is_not_red(tmp_path):
+    root = tmp_path / "r"
+    _live_shaped(root)
+    (root / "invariants.results.json").write_text(json.dumps({"results": {}}))
+    html = _get(_site(root), "/invariants")
+    assert "0 failing, 12 not yet tested, 0 holding, of 12 live criteria" in html
+    assert '<b class="s fail">0 failing' not in html

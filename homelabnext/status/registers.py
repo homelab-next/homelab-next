@@ -233,8 +233,19 @@ def _href(route: str, params: Mapping[str, str], **change: str | None) -> str:
     return f"{route}?{q}" if q else route
 
 
+def _id_key(cid: str) -> tuple[int, str, int, str]:
+    """Sort key for ids like ``N-2`` < ``N-10``; an id without a number sorts after, by string."""
+    m = re.fullmatch(r"(.*?)-?(\d+)", cid)
+    return (0, m.group(1), int(m.group(2)), cid) if m else (1, cid, 0, cid)
+
+
 def _chips(
-    route: str, params: Mapping[str, str], key: str, counts: Mapping[str, int], limit: int = 40
+    route: str,
+    params: Mapping[str, str],
+    key: str,
+    counts: Mapping[str, int],
+    limit: int = 40,
+    order: Sequence[str] = (),
 ) -> str:
     """Filter links for ``key``: ``all`` and one per value (most frequent first), the active
     one in bold."""
@@ -242,7 +253,7 @@ def _chips(
         return ""
     cur = params.get(key, "")
     parts = [f'<span class="muted">{_e(key)}:</span> ']
-    shown = [v for v, _ in Counter(counts).most_common(limit)]
+    shown = list(order) or [v for v, _ in Counter(counts).most_common(limit)]
     if cur and cur not in shown:
         shown.append(cur)
     for v in ("", *shown):
@@ -491,7 +502,20 @@ def _load_runbooks(path: Path) -> _Loaded:
 def _load_invariants(path: Path) -> _Loaded:
     doc = _parse_yaml(path)
     rows = _records(doc, path.name, "criteria")
-    pillars = [p for p in _list(doc.get("pillars")) if isinstance(p, Mapping)]
+    pillars = []
+    for p in _list(doc.get("pillars")):
+        if isinstance(p, Mapping):
+            # two schemas: {id, name} and {letter, title}; a card needs a key to hold criteria
+            pid = _t(p.get("id")) or _t(p.get("letter"), 20)
+            if pid:
+                pillars.append({**p, "id": pid, "name": _t(p.get("name")) or _t(p.get("title"))})
+    # a criterion without a pillar belongs to the one named by its id prefix (N-01 -> N)
+    rows = tuple(
+        r
+        if _t(r.d.get("pillar")) or "-" not in _t(r.d.get("id"))
+        else _Row({**r.d, "pillar": _t(r.d.get("id")).split("-", 1)[0]}, r.hay)
+        for r in rows
+    )
     keep = ("version", "definition", "how_to_run", "how_to_read_a_red", "declared_on")
     return _Loaded(rows, {"pillars": pillars, **{k: doc.get(k) for k in keep}})
 
@@ -1117,7 +1141,13 @@ class RegistersSite:
         broken = [m for m in live if m["status"] != "pass"]
         names = {_t(p.get("id")): _t(p.get("name"), 120) for p in loaded.extra["pillars"]}
         order = [*names, *(p for p in pillars if p not in names)]
-        by_pillar = {p: [m for m, _ in merged if (_t(m.get("pillar")) or "?") == p] for p in order}
+        by_pillar = {
+            p: sorted(
+                (m for m, _ in merged if (_t(m.get("pillar")) or "?") == p),
+                key=lambda m: _id_key(_t(m.get("id"))),
+            )
+            for p in order
+        }
         out = []
         if problem:
             out.append(
@@ -1127,15 +1157,17 @@ class RegistersSite:
         if live and not broken:
             now = '<b class="s ok">ALL INVARIANTS HOLD</b>'
         else:
-            now = (
-                f'<b class="s fail">{len(broken)} INVARIANT(S) NOT HOLDING</b> '
-                f"of {len(live)} live criteria"
-            )
+            now = f"{_parts(live)}, of {len(live)} live criteria" if live else "no live criteria"
         worst = max(
-            ((sum(1 for m in ms if m["status"] not in ("pass", "deferred")), p)
-             for p, ms in by_pillar.items()),
+            (
+                (sum(1 for m in ms if m["status"] not in ("pass", "deferred")), p)
+                for p, ms in by_pillar.items()
+            ),
             default=(0, ""),
-            key=lambda t: t[0],
+            key=lambda t: (
+                sum(1 for m in by_pillar[t[1]] if m["status"] == "fail") if t[1] else 0,
+                t[0],
+            ),
         )  # fmt: skip
         counts = ", ".join(f"{tally.get(s, 0)} {s}" for s in INVARIANT_STATUSES)
         lines = [
@@ -1151,8 +1183,8 @@ class RegistersSite:
             lines.append(
                 (
                     "Worst pillar",
-                    f'<a href="{_e(_href(route, {}, pillar=wp))}">{_e(wp)} '
-                    f"{_e(names.get(wp, ''))}</a>: {worst[0]} not holding.",
+                    f'<a href="{_e(_href(route, {}, pillar=wp))}">{_e(wp)}'
+                    f"{' &mdash; ' + _e(names[wp]) if names.get(wp) else ''}</a>: {_parts(by_pillar[wp], bold=False)}.",
                 )
             )
         out.append(_answer(lines))
@@ -1173,11 +1205,24 @@ class RegistersSite:
             and ("pillar" not in params or _t(r.d.get("pillar")) == params["pillar"])
         ]
         rank = {s: i for i, s in enumerate(("fail", "error", "untested", "pass", "deferred"))}
-        rows.sort(key=lambda t: rank[t[0]["status"]])
+        pos = {p: i for i, p in enumerate(order)}
+        rows.sort(
+            key=lambda t: (
+                rank[t[0]["status"]],
+                pos.get(_t(t[0].get("pillar")) or "?", len(pos)),
+                _id_key(_t(t[0].get("id"))),
+            )
+        )
         page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
         out += [
             _search(route, params, "Search criteria"),
-            _chips(route, params, "status", {s: tally[s] for s in INVARIANT_STATUSES if tally[s]}),
+            _chips(
+                route,
+                params,
+                "status",
+                {s: tally.get(s, 0) for s in INVARIANT_STATUSES},
+                order=INVARIANT_STATUSES,
+            ),
             _chips(route, params, "pillar", pillars),
             _filter_note(route, params),
             _pager(route, params, page, pages, len(rows), PAGE_SIZE),
@@ -1614,6 +1659,21 @@ def _merge(d: Mapping[str, Any], results: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _parts(ms: Sequence[Mapping[str, Any]], *, bold: bool = True) -> str:
+    """The parts of a set of criteria in one phrase, counted here and never summed by hand:
+    failing (red when above 0), erroring (only when any), not yet tested, holding.  Deferred
+    criteria are not counted."""
+    n = Counter(m["status"] for m in ms)
+    fail = f"{n['fail']} failing"
+    if n["fail"] and bold:
+        fail = f'<b class="s fail">{fail}</b>'
+    out = [fail]
+    if n["error"]:
+        out.append(f"{n['error']} erroring")
+    out += [f"{n['untested']} not yet tested", f"{n['pass']} holding"]
+    return ", ".join(out)
+
+
 def _pillar_state(ms: Sequence[Mapping[str, Any]]) -> str:
     """``fail`` if any live criterion fails, ``warn`` if any is errored or untested, ``ok`` if
     all hold, ``unknown`` when none is live.  Deferred criteria do not count."""
@@ -1656,8 +1716,8 @@ def _pillar_grid(
             )
         rows.append(
             f'<div class="prow {_pillar_state(ms)}"><div>'
-            f'<a href="{_e(_href(route, {}, pillar=p))}"><b>{_e(p)}</b> '
-            f"{_e(names.get(p, ''))}</a><br>"
+            f'<a href="{_e(_href(route, {}, pillar=p))}"><b>{_e(p)}</b>'
+            f"{' &mdash; ' + _e(names[p]) if names.get(p) else ''}</a><br>"
             f'<span class="muted">{held}/{len(live)} hold</span></div>'
             f'<div class="cells">{"".join(cells)}</div></div>'
         )
