@@ -320,6 +320,51 @@ def test_a_changed_file_of_the_pack_is_a_new_release_and_the_old_one_is_kept(tmp
     assert f"{staged(tmp_path)}:{DEFAULTS_PACK_MOUNT}:ro" in mounted
 
 
+def _releases(tmp_path: Path) -> list[str]:
+    return sorted(p.name for p in (tmp_path / "data" / "pack-releases").iterdir())
+
+
+def test_check_mode_passes_for_an_unchanged_and_a_new_release_and_writes_neither(tmp_path):
+    """--check creates no release directory, so it has no rule files to set or read back: it must
+    say the release would be staged and pass, not fail on the files it only pretended to copy.
+    The new release comes with a new wheel of the same name, which --check does not copy either."""
+    src = tmp_path / "pack"
+    shutil.copytree(PACK_SRC, src)
+    kw = {v("pack_src"): str(src)}
+    args = pv(tmp_path, **kw)
+    assert run_role(tmp_path, ROLE, "main", args, env=SECRETS).returncode == 0
+    before, releases = staged(tmp_path), _releases(tmp_path)
+    same = run_role(tmp_path, ROLE, "main", args, env=SECRETS, check=True)
+    assert same.returncode == 0, same.stdout + same.stderr
+    assert "would be staged" not in same.stdout
+
+    pack = src / "homelabnext" / "pack.yaml"
+    pack.write_text(pack.read_text() + "# edited\n")
+    wheel = Path(args[v("hnx_wheel")])
+    wheel.write_bytes(b"not a real wheel either")
+    args[v("hnx_wheel_sha256")] = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    new = run_role(tmp_path, ROLE, "main", args, env=SECRETS, check=True)
+    assert new.returncode == 0, new.stdout + new.stderr
+    assert "would be staged" in new.stdout
+    assert staged(tmp_path) == before and _releases(tmp_path) == releases
+
+    # the pin is still judged when the wheel is only pretended to be copied
+    args[v("hnx_wheel_sha256")] = "0" * 64
+    wrong = run_role(tmp_path, ROLE, "main", args, env=SECRETS, check=True)
+    assert wrong.returncode != 0 and "the pin is" in wrong.stdout + wrong.stderr
+
+
+def test_a_rule_without_exactly_one_enabled_line_still_fails_the_run(tmp_path):
+    src = tmp_path / "pack"
+    shutil.copytree(PACK_SRC, src)
+    rule = sorted((src / "homelabnext" / "rules").glob("*.yaml"))[0]
+    rule.write_text(rule.read_text() + "enabled: true\n")
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **{v("pack_src"): str(src)}), env=SECRETS)
+    assert r.returncode != 0 and "Read the rules back" in r.stdout
+    assert not list((tmp_path / "data" / "pack-releases").glob("*/.complete"))
+    assert not (tmp_path / "data" / "pack-release.current").exists()
+
+
 def _first_the_rbac_definitions_bound_who_may_do_what(tmp_path):
     kw = {v("operator_users"): ["pete"]}
     return {"role": ROLE, "tasks_from": "main", "extra_vars": pv(tmp_path, **kw), "env": SECRETS}
