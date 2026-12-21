@@ -12,20 +12,17 @@ guest. It is not a container: a capture needs the host's NICs and raw sockets, w
 | `suricata.yaml` | `af-packet` on every capture interface; two eve logs; HOME_NET included from the generated file. |
 | HOME_NET | The existing `suricata_enroll` role (called by this role) renders every address of every enrolled guest, extra addresses and IPv6 included, and tests it with the whole configuration before it goes live. |
 | Deploy gate | A full `suricata -T` of the live configuration and ruleset before any restart (LL-281). A failed gate restores the previous configuration and stops the run; the running sensor is untouched. |
-| Rules | `suricata-update enable-source` for each configured source (it ships with none enabled, so a never-enabled feed loads only the decoder rules and nothing says so), one fetch at install (a scheduled update is not in this module yet, see below). |
+| Rules | `suricata-update enable-source` for each configured source (it ships with none enabled, so a never-enabled feed loads only the decoder rules and nothing says so), one fetch at install, then daily: the timer `hnx-suricata-rules` runs `suricata-update` (which loads the result with `suricata -T` and keeps the previous rules if that fails) and `suricatasc -c reload-rules`. A source that cannot be downloaded fails the run. A converge fetches at once when the file is past `suricata_rules_max_age_hours` (72). |
 | Thresholds | `threshold.config` rendered from `suricata_thresholds` and tested by the gate; a change alone is applied with `reload-rules` (no restart). The default bounds the per-packet TCP stream-event rules (invalid ack, out of window, retransmission: 2210020/21/29/44/45/46/50/51/53/56/61) to one alert per source per minute (`type limit, track by_src`): once the engine loses one fast flow's sequence state (capture drops, a reassembly memcap) these fire on every packet, ~1,400/s for hours from one SMB backup flow on 2026-12-06. They still alert, bounded, and the `tcp.*` stats still count every event. Handshake and injection events are not bounded. |
 | Capture filter | `suricata_capture_bpf_filter` (empty by default) is a tcpdump-syntax BPF filter put on every af-packet interface. It keeps known bulk flows off the capture path, named by host pair and port: a backup host writing to a NAS across the mirrored uplink is a long, fast flow the capture cannot keep up with, so its dropped segments desynchronise the engine and the thresholds above only bound the alerts it then raises. **Excluded traffic is not inspected at all**, so name only flows you would not alert on, as narrowly as you can. Quotes, `;`, backslashes and newlines are refused. |
-| Logs | `eve.json` (pipeline) and `eve-alert.json` (alerts only, SIEM agent). Both rotate through the distribution's daily logrotate with a `maxsize` bound (LL-145: an unbounded eve log reached 131 GB; an hourly check needs a catalogued fleet unit, below). |
-| Metrics | A catalogued timer (`hnx-suricata-metrics`, every 5 minutes) writes `hnx_suricata.prom` (packets, kernel drops, `tcp.insert_data_normal_fail`) into `suricata_textfile_dir` for the node exporter; the metrics service alerts on a drop ratio over 5 %, reassembly insert failures and a blind export. The host must run the metrics agent. |
-| Health | Service active, **capture running** (kernel packets > 0), **kernel drops under a bound** (default 5 % of captured), **eve output growing** (a stats heartbeat is written every `suricata_stats_interval`, so a quiet network still writes); `tcp.insert_data_normal_fail` is read and reported, and fails health above `suricata_max_insert_data_fail` when that is 0 or more. |
+| Logs | `eve.json` (pipeline) and `eve-alert.json` (alerts only, SIEM agent). One rotation file owns the module's logs and every `*.log` (the package's own is removed: two files naming one log make logrotate fail every run). They rotate through the distribution's daily logrotate with a `maxsize` bound (LL-145: an unbounded eve log reached 131 GB; an hourly check needs a catalogued fleet unit, below). |
+| Metrics | A catalogued timer (`hnx-suricata-metrics`, every 5 minutes) writes `hnx_suricata.prom` (packets, kernel drops, `tcp.insert_data_normal_fail`) into `suricata_textfile_dir` for the node exporter; the metrics service alerts on a drop ratio over 5 %, reassembly insert failures and a blind export. `hnx_network_sensor_rules_timestamp_seconds` says when the rules were last fetched. The host must run the metrics agent, or nothing reads any of this and a failed rule update reaches nobody. |
+| Health | Service active, **capture running** (kernel packets > 0), **kernel drops under a bound** (default 5 % of captured), **rules fetched within the bound**, **eve output growing** (a stats heartbeat is written every `suricata_stats_interval`, so a quiet network still writes); `tcp.insert_data_normal_fail` is read and reported, and fails health above `suricata_max_insert_data_fail` when that is 0 or more. |
 
 ## Not in this module yet
 
-* **Scheduled rule update and hourly rotation check.** A timer in this repo must be a catalogued fleet
-  unit (script header, last-run records; CI's `scripts reality` refuses a bare timer). Until that is
-  added, rules are fetched at install and each time the module is first applied to a host; run
-  `suricata-update` then `suricatasc -c reload-rules` by hand or by the site's own job. Tracked as the
-  follow-up to this module.
+* **Hourly rotation check.** Rotation runs with the distribution's daily logrotate; a tighter check
+  would need its own catalogued fleet unit.
 * **Absorbing `suricata_enroll`** (moving the role and clearing its product-name baseline entries): this
   module calls the existing role.
 
@@ -76,7 +73,10 @@ buffer).
 5. **Verify** with the role's `health` hook (capture, drops, growth), then confirm alerts arrive: an
    ET test signature from a guest through the mirror produces a line in `eve-alert.json` and, once
    the pipeline modules are live, an alert in the SIEM.
-6. **Rollback:** `systemctl disable --now suricata`, and start the old
+6. **Remove the old stack's own jobs** once health is green: its timers (rule update, log rotation,
+   scans) keep running against the stopped containers and fail, or download rules nothing reads.
+   Do it in a play, so a redeploy cannot bring them back.
+7. **Rollback:** `systemctl disable --now suricata`, and start the old
    container again (`docker compose up -d` in its project directory, untouched). The module keeps the
    previous `suricata.yaml` beside the live one (`.hnx-prev`).
 

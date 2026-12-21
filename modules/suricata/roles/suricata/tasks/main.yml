@@ -329,3 +329,23 @@
     - suricata_threshold_pending.stat.exists
     - (suricata_was_active.rc | default(1)) == 0
     - not ((suricata_service_manage | bool) and (suricata_reload | bool))
+
+# A new timer's first run is up to a day away, so a ruleset already past its bound is fetched now
+# (through the unit, so it leaves the same record). Last, so a publisher that is down fails the run
+# only after the configuration is applied and the sensor started.
+- name: Look at the age of the ruleset
+  ansible.builtin.stat:
+    path: "{{ suricata_lib_dir }}/rules/suricata.rules"
+  register: suricata_rules_age
+
+- name: Fetch the rules now when they are older than the bound
+  ansible.builtin.command:
+    argv: ["{{ suricata_systemctl_cli }}", start, hnx-suricata-rules.service]
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - suricata_service_manage | bool
+    - suricata_rules_update | bool
+    - >-
+      not suricata_rules_age.stat.exists
+      or (now().timestamp() | int) - (suricata_rules_age.stat.mtime | int) > (suricata_rules_max_age_hours | int) * 3600

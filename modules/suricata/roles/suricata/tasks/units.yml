@@ -1,13 +1,88 @@
 # SPDX-License-Identifier: Apache-2.0
 # Rotation by size through the distribution's own logrotate timer (daily; `maxsize` rotates a log
-# that outgrew its bound at that check; LL-145). The scheduled rule update is owed as a catalogued
-# fleet unit (README, "Not in this module yet"); until then rules are fetched at install and on
-# every converge.
+# that outgrew its bound at that check; LL-145). One file owns every log in the log directory.
 - name: Install the rotation rule
   ansible.builtin.template:
     src: logrotate.j2
     dest: "{{ suricata_logrotate_dir }}/hnx-suricata"
     mode: "0644"
+
+- name: Remove the package's own rotation rule, which claims the same logs
+  ansible.builtin.file:
+    path: "{{ suricata_logrotate_dir }}/suricata"
+    state: absent
+
+# The daily rule fetch (a catalogued fleet unit: script header, last-run record).
+- name: Scheduled rule update (timer)
+  when: suricata_rules_update | bool
+  block:
+    - name: Install the shared last-run writer and the record directory for the rule update (role last_run)
+      ansible.builtin.include_role:
+        name: last_run
+      vars:
+        last_run_dir: "{{ suricata_last_run_dir }}"
+        last_run_group: "{{ suricata_last_run_group }}"
+        last_run_writer: "{{ suricata_last_run_writer }}"
+
+    - name: Install the rule update script
+      ansible.builtin.copy:
+        src: hnx-suricata-rules.py
+        dest: "{{ suricata_rules_script }}"
+        mode: "0755"
+
+    - name: Install the rule update service and timer
+      ansible.builtin.template:
+        src: "hnx-suricata-rules.{{ item }}.j2"
+        dest: "{{ suricata_systemd_dir }}/hnx-suricata-rules.{{ item }}"
+        mode: "0644"
+      loop: [service, timer]
+      register: suricata_rules_units
+
+    - name: Reload systemd when a rule update unit changed
+      ansible.builtin.command:
+        argv: ["{{ suricata_systemctl_cli }}", daemon-reload]
+      when:
+        - suricata_service_manage | bool
+        - suricata_rules_units is changed
+      changed_when: true
+
+    - name: Read whether the rule update timer is enabled and active
+      ansible.builtin.command:
+        argv: ["{{ suricata_systemctl_cli }}", "{{ item }}", hnx-suricata-rules.timer]
+      loop: [is-enabled, is-active]
+      register: suricata_rules_timer_state
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: suricata_service_manage | bool
+
+    - name: Enable and start the rule update timer
+      ansible.builtin.command:
+        argv: ["{{ suricata_systemctl_cli }}", enable, --now, hnx-suricata-rules.timer]
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - suricata_service_manage | bool
+        - suricata_rules_timer_state.results[0].stdout | trim != 'enabled' or suricata_rules_timer_state.results[1].stdout | trim != 'active'
+
+- name: Stop an earlier run's rule update timer when the update is turned off
+  when: not (suricata_rules_update | bool) and (suricata_service_manage | bool)
+  block:
+    - name: Is a rule update timer installed
+      ansible.builtin.stat:
+        path: "{{ suricata_systemd_dir }}/hnx-suricata-rules.timer"
+      register: suricata_rules_old_timer
+
+    - name: Disable the rule update timer
+      ansible.builtin.command:
+        argv: ["{{ suricata_systemctl_cli }}", disable, --now, hnx-suricata-rules.timer]
+      changed_when: true
+      when: suricata_rules_old_timer.stat.exists and not ansible_check_mode
+
+    - name: Remove the rule update timer
+      ansible.builtin.file:
+        path: "{{ suricata_systemd_dir }}/hnx-suricata-rules.timer"
+        state: absent
 
 # Capture counters as textfile metrics (a catalogued fleet unit: script header, last-run record), so the
 # metrics service alerts on the drop ratio and on stream reassembly failures. An empty

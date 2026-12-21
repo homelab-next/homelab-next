@@ -112,6 +112,22 @@ argument_specs:
         type: int
         description: Logrotate keep.
         default: 3
+      suricata_rules_update: &idru
+        type: bool
+        description: Install the daily rule update timer and fetch at once when the rules are past the bound.
+        default: true
+      suricata_rules_oncalendar: &idrc
+        type: str
+        description: 'systemd calendar for the rule update timer.'
+        default: '*-*-* 11:00:00 UTC'
+      suricata_rules_max_age_hours: &idra
+        type: int
+        description: 'Health: the oldest the rules file may be (at least 24).'
+        default: 72
+      suricata_rules_script: &idrs
+        type: path
+        description: 'Where the rule update script is copied (the unit runs the default path; tests point it elsewhere).'
+        default: /usr/local/libexec/homelabnext/hnx-suricata-rules
       suricata_systemctl_cli: &id020
         type: str
         description: Systemctl cli.
@@ -230,6 +246,10 @@ argument_specs:
       suricata_capture_bpf_filter: *idbpf
       suricata_logrotate_max_size: *id013
       suricata_logrotate_keep: *id014
+      suricata_rules_update: *idru
+      suricata_rules_oncalendar: *idrc
+      suricata_rules_max_age_hours: *idra
+      suricata_rules_script: *idrs
       suricata_config_dir: *id015
       suricata_log_dir: *id016
       suricata_lib_dir: *id017
@@ -264,6 +284,10 @@ argument_specs:
       suricata_capture_bpf_filter: *idbpf
       suricata_logrotate_max_size: *id013
       suricata_logrotate_keep: *id014
+      suricata_rules_update: *idru
+      suricata_rules_oncalendar: *idrc
+      suricata_rules_max_age_hours: *idra
+      suricata_rules_script: *idrs
       suricata_config_dir: *id015
       suricata_log_dir: *id016
       suricata_lib_dir: *id017
@@ -296,6 +320,10 @@ argument_specs:
       suricata_capture_bpf_filter: *idbpf
       suricata_logrotate_max_size: *id013
       suricata_logrotate_keep: *id014
+      suricata_rules_update: *idru
+      suricata_rules_oncalendar: *idrc
+      suricata_rules_max_age_hours: *idra
+      suricata_rules_script: *idrs
       suricata_config_dir: *id015
       suricata_log_dir: *id016
       suricata_lib_dir: *id017

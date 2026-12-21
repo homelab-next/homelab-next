@@ -33,6 +33,13 @@ suricata_capture_bpf_filter: ""
 # ruleset: sources are enabled once (suricata-update lists none by default; LL: a rule feed that was
 # never enabled loads only the bundled decoder rules), fetched at install
 suricata_rule_sources: [et/open]
+# the daily fetch (timer hnx-suricata-rules): suricata-update, its own suricata -T, then reload-rules.
+# Health and the metrics service read the rules file's age against the bound (the fetch rewrites
+# the file on every good run, so the age is that of the last good fetch).
+suricata_rules_update: true
+suricata_rules_oncalendar: "*-*-* 11:00:00 UTC"
+suricata_rules_max_age_hours: 72
+suricata_rules_script: /usr/local/libexec/homelabnext/hnx-suricata-rules
 # local rules the sensor loads alongside suricata.rules. Each entry is one Suricata rule on a single
 # line (no newlines; the role refuses them). Written to {{ suricata_lib_dir }}/rules/local.rules and
 # listed in rule-files only when the list is non-empty; the deploy gate (`suricata -T`) parses every

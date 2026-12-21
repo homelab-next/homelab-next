@@ -6,7 +6,7 @@ Description=suricata {{ suricata_logical_id }}: capture counters as textfile met
 [Service]
 Type=oneshot
 ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ suricata_last_run_dir }} --group {{ suricata_last_run_group }} --job timer:suricata/hnx-suricata-metrics --unit %n --calendar "{{ suricata_metrics_oncalendar }}" --delay 0
-ExecStart=/usr/local/libexec/homelabnext/hnx-suricata-metrics --out {{ suricata_textfile_dir }}/hnx_suricata.prom --suricatasc {{ suricata_suricatasc_cli }}
+ExecStart=/usr/local/libexec/homelabnext/hnx-suricata-metrics --out {{ suricata_textfile_dir }}/hnx_suricata.prom --suricatasc {{ suricata_suricatasc_cli }} --rules {{ suricata_lib_dir }}/rules/suricata.rules
 ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ suricata_last_run_dir }} --group {{ suricata_last_run_group }} --job timer:suricata/hnx-suricata-metrics --unit %n --calendar "{{ suricata_metrics_oncalendar }}" --delay 0
 Nice=10
 # The node exporter reads the .prom file as its own user: the default umask leaves it 0644.
