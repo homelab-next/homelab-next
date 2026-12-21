@@ -600,6 +600,25 @@
     },
     {
       "exit": {
+        "0": "decided (and applied when asked)",
+        "1": "the queue could not be read or the variable could not be set",
+        "2": "usage error"
+      },
+      "id": "ci-pool-switch",
+      "inputs": "the repository queued and in-progress workflow runs and their jobs (read through gh with HNX_VARS_TOKEN), the variables HNX_CI_SHARDS_POOL and HNX_POOL_LOW_SINCE",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line saying the queue depth and the decision; with --apply, the variables set through gh (needs HNX_VARS_TOKEN with Variables read and write, and Actions read)",
+      "owner": "maintainers",
+      "path": "tools/ci_pool_switch.py",
+      "purpose": "Decide, from the hosted queue depth, whether the test shards should run on the lab's runner pool (HNX_CI_SHARDS_POOL on) or hosted, with a hold time so it does not flap.",
+      "status": "active",
+      "trigger": [
+        "ci:ci-pool-switch/switch"
+      ]
+    },
+    {
+      "exit": {
         "0": "stopped, or with --once one round done",
         "1": "a round failed and --once was given",
         "2": "usage error"

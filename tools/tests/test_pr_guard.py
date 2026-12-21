@@ -45,46 +45,52 @@ class Clock:
 
 @pytest.mark.static
 def test_the_guard_waits_for_exactly_the_shards_ci_runs():
-    """The count is written three times: ci.yml's matrix, its select step's TEST_SHARDS and here."""
+    """The count is a repository variable (HNX_TEST_SHARDS) with one default, written in ci.yml's select step, in pr-guard.yml and here."""
     import yaml
 
     test = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test"]
     matrix = test["strategy"]["matrix"]
-    assert matrix["shard"] == list(range(1, pg.SHARD_COUNT + 1))
+    assert matrix["shard"] == "${{ fromJSON(needs.lane.outputs.shard_matrix) }}"
     assert [p["version"] for p in matrix["python"]] == [pg.SHARD_GROUP]
-    want = f"test (${{{{ matrix.python.version }}}}, ${{{{ matrix.shard }}}}/{pg.SHARD_COUNT})"
+    want = "test (${{ matrix.python.version }}, ${{ matrix.shard }}/${{ needs.lane.outputs.shard_total }})"
     assert test["name"] == want
     lane = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["lane"]
-    (select,) = [s for s in lane["steps"] if s.get("id") == "select"]
-    assert select["env"]["TEST_SHARDS"] == str(pg.SHARD_COUNT)
+    (select,) = [s for s in lane["steps"] if s.get("id") == "budget"]
+    assert (
+        select["env"]["HNX_TEST_SHARDS"] == f"${{{{ vars.HNX_TEST_SHARDS || '{pg.SHARD_COUNT}' }}}}"
+    )
+    guard = yaml.safe_load((ROOT / ".github/workflows/pr-guard.yml").read_text())["jobs"]["guard"]
+    (step,) = [s for s in guard["steps"] if "pr_guard" in s.get("run", "")]
+    assert step["env"]["SHARDS"] == f"${{{{ vars.HNX_TEST_SHARDS || '{pg.SHARD_COUNT}' }}}}"
+    assert '--shard-count "$SHARDS"' in step["run"]
 
 
 def test_all_shards_passed_is_a_pass():
-    assert pg.judge_shards(runs("shards_passed.json"))[0] == "pass"
+    assert pg.judge_shards(runs("shards_passed.json"), 96)[0] == "pass"
 
 
 def test_skipped_shards_are_a_failure_at_once():
-    verdict, why = pg.judge_shards(runs("shards_skipped.json"))
-    assert verdict == "fail" and len(why) == pg.SHARD_COUNT and "skipped" in why[0]
+    verdict, why = pg.judge_shards(runs("shards_skipped.json"), 96)
+    assert verdict == "fail" and len(why) == 96 and "skipped" in why[0]
 
 
 def test_a_running_shard_is_waited_for():
-    verdict, why = pg.judge_shards(runs("shards_running.json"))
+    verdict, why = pg.judge_shards(runs("shards_running.json"), 96)
     assert verdict == "wait" and why == ["test (3.13, 96/96): in_progress"]
 
 
 def test_the_newest_run_of_a_shard_decides():
-    assert pg.judge_shards(runs("shard_rerun.json"))[0] == "pass"
+    assert pg.judge_shards(runs("shard_rerun.json"), 96)[0] == "pass"
 
 
 def test_a_run_by_another_app_is_not_a_shard():
     rs = runs("shards_passed.json")
     rs[1]["app"] = {"slug": "someone-else"}
-    assert pg.judge_shards(rs)[0] == "wait"
+    assert pg.judge_shards(rs, 96)[0] == "wait"
 
 
 def test_no_runs_at_all_waits():
-    assert pg.judge_shards([])[0] == "wait"
+    assert pg.judge_shards([], 96)[0] == "wait"
 
 
 def test_wait_ends_when_the_shards_finish():
@@ -92,7 +98,7 @@ def test_wait_ends_when_the_shards_finish():
     seen = iter(
         [runs("shards_running.json"), runs("shards_running.json"), runs("shards_passed.json")]
     )
-    ok, _ = pg.wait_for_shards(lambda: next(seen), clock, clock.sleep, log=lambda m: None)
+    ok, _ = pg.wait_for_shards(lambda: next(seen), clock, clock.sleep, log=lambda m: None, count=96)
     assert ok and clock.sleeps == 2
 
 
@@ -105,6 +111,7 @@ def test_a_timeout_fails_and_names_the_shard():
         timeout=300,
         poll=60,
         log=lambda m: None,
+        count=96,
     )
     assert not ok and clock.sleeps == 5
     assert "timed out" in why[0] and "96/96" in why[1]
@@ -186,6 +193,7 @@ def decide(repo: Path, rel: str, fixture: str, lane: bool = True, **wait):
         head=head,
         lane_tool=str(repo / "lane.py") if lane else "",
         labels="",
+        shard_count=96,  # the fixtures are runs of 96 shards
     )
     clock = Clock()
     return pg.decide(
@@ -228,3 +236,75 @@ def test_a_missing_lane_tool_means_not_docs_only(repo):
     assert not pg.lane_says_docs_only(
         str(repo / "none.py"), str(repo), "pull_request", base, head, ""
     )
+
+
+def test_the_count_is_a_parameter_and_other_counts_are_not_the_shards():
+    names = pg.shard_names(2)
+    assert names == ("test (3.13, 1/2)", "test (3.13, 2/2)")
+    one = {
+        "name": names[0],
+        "status": "completed",
+        "conclusion": "success",
+        "app": {"slug": "github-actions"},
+    }
+    old = {
+        "name": "test (3.13, 2/96)",
+        "status": "completed",
+        "conclusion": "success",
+        "app": {"slug": "github-actions"},
+    }
+    assert pg.judge_shards([one, old], 2)[0] == "wait"
+    two = dict(one, name=names[1], id=2)
+    assert pg.judge_shards([one, two], 2)[0] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        ("", 48),
+        ("12", 12),
+        ("048", 48),
+        ("0", 48),
+        ("257", 48),
+        ("256", 256),
+        ("x", 48),
+        ("99999999999999999999", 48),
+    ],
+)
+def test_ci_and_the_guard_read_the_budget_variable_the_same_way(value, want, tmp_path):
+    """Both workflows validate HNX_TEST_SHARDS with the same shell lines; a different count would
+    make the guard wait for check names that never come."""
+    import yaml
+
+    def script(path: str, picker) -> str:
+        doc = yaml.safe_load((ROOT / path).read_text())
+        return picker(doc)
+
+    ci = script(
+        ".github/workflows/ci.yml",
+        lambda d: next(s["run"] for s in d["jobs"]["lane"]["steps"] if s.get("id") == "budget"),
+    )
+    guard = script(
+        ".github/workflows/pr-guard.yml",
+        lambda d: d["jobs"]["guard"]["steps"][1]["run"],
+    )
+    out = tmp_path / "out"
+    r = subprocess.run(
+        ["bash", "-c", ci],
+        env={"HNX_TEST_SHARDS": value or "48", "GITHUB_OUTPUT": str(out), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert f"shard_total={want}\n" in out.read_text(), r.stderr
+    lines = [ln for ln in guard.splitlines() if "SHARDS" in ln and "python3" not in ln][:6]
+    probe = "\n".join(lines) + '\necho "$SHARDS"'
+    probe = probe.replace("--shard-count", "")
+    r = subprocess.run(
+        ["bash", "-c", probe],
+        env={"SHARDS": value or "48", "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert r.stdout.strip().splitlines()[-1] == str(want)

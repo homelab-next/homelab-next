@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+name: ci-pool-switch
+
+# Every five minutes: read the hosted queue depth and turn the test shards onto the lab's runner pool
+# (repository variable HNX_CI_SHARDS_POOL) when it is deep, back to hosted after it stays shallow
+# (tools/ci_pool_switch.py has the thresholds and the hold).  DISABLED until the operator adds what
+# it needs: a repository secret HNX_VARS_TOKEN, a fine-grained personal access token (or GitHub App
+# token) for this repository with "Variables: read and write" and "Actions: read", and the repository
+# variable HNX_POOL_SWITCH set to `on`.  The workflow's own GITHUB_TOKEN cannot write variables.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-pool-switch
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    name: switch
+    if: vars.HNX_POOL_SWITCH == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: queue depth, then the variables
+        env:
+          GH_TOKEN: ${{ secrets.HNX_VARS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: python3 -I tools/ci_pool_switch.py --repository "$REPOSITORY" --apply

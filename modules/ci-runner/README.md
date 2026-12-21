@@ -141,8 +141,8 @@ Follow-up, not built:
 `.github/workflows/pr-guard.yml` is meant to be an organization-required workflow (ADR-0046 decision 2), so GitHub runs
 main's copy and a pull request cannot edit it. It runs main's `tools/pr_guard.py`, which holds a pull request to the full
 suite: unless the whole diff is documentation (main's `tools/docs_lane.py`, when main has it) and touches no workflow,
-composite action, `tools/docs_lane.py`, `tests/docs_readers.txt`, `tools/pr_guard.py` or `tools/test_selection.py`, the 48
-`test (3.13, n/48)` check runs on the head commit must have completed with success. Skipped is a failure. A shard that
+composite action, `tools/docs_lane.py`, `tests/docs_readers.txt`, `tools/pr_guard.py` or `tools/test_selection.py`, the
+`test (3.13, n/N)` check runs (N is the repository variable `HNX_TEST_SHARDS`, 48 unless set) on the head commit must have completed with success. Skipped is a failure. A shard that
 passed ran what ci selected for it: on a pull request that changes only roles, modules, test files or docs-lane files,
 `tools/test_selection.py` (main's copy) leaves out the role and module tests that name other roles, and the guard cannot
 tell that from a full run. The job starts together with `ci`,

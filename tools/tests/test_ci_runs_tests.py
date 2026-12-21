@@ -87,6 +87,8 @@ SHARD = "$SHARD/$SHARDS"
 #: one condition a step of the test, key-order and coverage matrices carries, so that a job with
 #: no work skips its steps and still reports under its name
 SHARD_IF = "matrix.shard <= fromJSON(needs.lane.outputs.shards)"
+TEST_SHARDS_EXPR = "${{ vars.HNX_TEST_SHARDS || '48' }}"
+SHARD_MATRIX_EXPR = "${{ fromJSON(needs.lane.outputs.shard_matrix) }}"
 KEYORDER_IF = "matrix.shard <= fromJSON(needs.lane.outputs.keyorder_shards)"
 PART_IF = "contains(fromJSON(needs.lane.outputs.coverage_parts), matrix.part)"
 #: what the test job's full run starts with: the suite runs as the runner user in a network
@@ -201,10 +203,18 @@ def shard_problems(doc, run: str) -> list[str]:
     jobs = doc.get("jobs") or {}
     test = jobs.get("test") or {}
     out = select_problems(doc)
-    n = _select_env(doc).get("TEST_SHARDS", "")
-    n = int(n) if str(n).isdigit() else 0
-    if (test.get("strategy") or {}).get("matrix", {}).get("shard") != list(range(1, n + 1)):
-        out.append(f"test: the matrix must run shards 1..{n}, the select step's TEST_SHARDS")
+    # the count is a budget, the repository variable HNX_TEST_SHARDS (default 48): the lane job lists
+    # 1..N from the select step's validated TEST_SHARDS, and the matrix is that list
+    if _select_env(doc).get("TEST_SHARDS") != "${{ steps.budget.outputs.shard_total }}":
+        out.append("test: the select step's TEST_SHARDS must be the budget step's validated count")
+    budget = next((s for s in _lane_steps(doc) if s.get("id") == "budget"), {})
+    if (budget.get("env") or {}).get("HNX_TEST_SHARDS") != TEST_SHARDS_EXPR:
+        out.append(f"test: the budget step's HNX_TEST_SHARDS must be {TEST_SHARDS_EXPR}")
+    if (test.get("strategy") or {}).get("matrix", {}).get("shard") != SHARD_MATRIX_EXPR:
+        out.append(f"test: the matrix must run shards 1..N: shard: {SHARD_MATRIX_EXPR}")
+    lane_out = (jobs.get(LANE_JOB) or {}).get("outputs") or {}
+    if lane_out.get("shard_matrix") != "${{ steps.budget.outputs.shard_matrix }}":
+        out.append("lane: shard_matrix must be the select step's list 1..TEST_SHARDS")
     (step,) = [s for s in test.get("steps") or [] if without_network(s.get("run", "")) == run]
     if not step.get("run", "").startswith(NO_NETWORK_SHARDS):
         out.append(
@@ -271,6 +281,10 @@ def shard_problems(doc, run: str) -> list[str]:
     if lines != want:
         out.append(f"test-ok: the merge step must run exactly {want} (any echo aside)")
     return out
+
+
+def _lane_steps(doc) -> list:
+    return ((doc.get("jobs") or {}).get(LANE_JOB) or {}).get("steps") or []
 
 
 def _select_env(doc) -> dict:
@@ -729,7 +743,6 @@ def _sharded_step(doc):
 @pytest.mark.parametrize(
     "edit",
     [
-        lambda d: d["jobs"]["test"]["strategy"]["matrix"].update(shard=[1, 2, 3]),
         lambda d: d["jobs"]["test"]["strategy"]["matrix"].update(shard=[1, 2, 3, 4, 5]),
         lambda d: d["jobs"]["test"]["strategy"]["matrix"].update(shard=[1, 2, 3, 4, 5, 6, 7]),
         lambda d: d["jobs"]["test"]["strategy"]["matrix"].pop("shard"),
