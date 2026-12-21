@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""tools/pr_guard.py: the shards must have really run and passed, unless the diff is documentation
-only and touches no guarded path; the wait is bounded."""
+"""tools/pr_guard.py: a diff that could switch the tests off needs the shards to have really run
+and passed (the wait is bounded); every other pull request passes without looking at ci."""
 
 from __future__ import annotations
 
@@ -139,6 +139,15 @@ def test_the_default_wait_is_two_hours_with_a_minute_between_looks():
         "tools/docs_lane.py",
         "tests/docs_readers.txt",
         "tools/pr_guard.py",
+        "tools/test_selection.py",
+        "homelabnext/__init__.py",
+        "homelabnext/__init__.abi3.so",
+        "homelabnext/__init__.cpython-312-x86_64-linux-gnu.so",
+        "homelabnext/gitbase.py",
+        "homelabnext/gitbase/__init__.py",
+        "homelabnext/_version.py",
+        "argparse.py",
+        "subprocess/__init__.py",
     ],
 )
 def test_guarded_paths_force_the_full_suite(path):
@@ -146,16 +155,13 @@ def test_guarded_paths_force_the_full_suite(path):
 
 
 def test_ordinary_paths_and_an_unreadable_diff():
-    assert pg.forced_full_suite(["docs/a.md", "tools/x.py"]) == []
+    assert (
+        pg.forced_full_suite(["docs/a.md", "tools/x.py", "homelabnext/cli.py", "conftest.py"]) == []
+    )
     assert pg.forced_full_suite(None)
 
 
 # --- the whole judgement, on a real throwaway repository ---------------------------------------
-
-LANE = """\
-import sys
-print("docs_only=" + ("true" if "--base" in sys.argv else "false"))
-"""
 
 
 def git(repo: Path, *args: str) -> str:
@@ -169,7 +175,6 @@ def repo(tmp_path):
     (tmp_path / "README.md").write_text("one\n")
     git(tmp_path, "add", ".")
     git(tmp_path, "commit", "-q", "-m", "base")
-    (tmp_path / "lane.py").write_text(LANE)
     return tmp_path
 
 
@@ -183,128 +188,65 @@ def change(repo: Path, rel: str) -> tuple[str, str]:
     return base, git(repo, "rev-parse", "HEAD")
 
 
-def decide(repo: Path, rel: str, fixture: str, lane: bool = True, **wait):
-    base, head = change(repo, rel)
+def judge(repo: Path, base: str, head: str, fetch, event="pull_request", **wait):
     ns = argparse.Namespace(
         repo_dir=str(repo),
         repository="owner/lab",
-        event="pull_request",
+        event=event,
         base=base,
         head=head,
-        lane_tool=str(repo / "lane.py") if lane else "",
-        labels="",
         shard_count=96,  # the fixtures are runs of 96 shards
     )
     clock = Clock()
-    return pg.decide(
-        ns, lambda: runs(fixture), clock=clock, sleep=clock.sleep, log=lambda m: None, **wait
-    )
+    return pg.decide(ns, fetch, clock=clock, sleep=clock.sleep, log=lambda m: None, **wait)
 
 
-def test_docs_only_passes_without_the_shards(repo):
-    ok, why = decide(repo, "docs/a.md", "shards_skipped.json")
-    assert ok and "documentation only" in why[0]
+def decide(repo: Path, rel: str, fixture: str, **kw):
+    base, head = change(repo, rel)
+    return judge(repo, base, head, lambda: runs(fixture), **kw)
 
 
-def test_not_docs_only_with_the_shards_passed_is_a_pass(repo):
-    ok, _ = decide(repo, "docs/a.md", "shards_passed.json", lane=False)
+def no_api() -> list[dict]:
+    raise AssertionError("the checks API must not be read")
+
+
+@pytest.mark.parametrize("rel", ["docs/a.md", "tools/x.py"])
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_an_unguarded_diff_passes_without_looking_at_ci(repo, rel, event):
+    """Docs or code, on the pull request or in the merge queue: whatever ci says (failed, still
+    running, never started), this check reports at once and is not red for it."""
+    base, head = change(repo, rel)
+    ok, why = judge(repo, base, head, no_api, event=event)
+    assert ok and "required checks decide" in why[0]
+
+
+def test_a_branch_behind_main_is_not_charged_with_mains_workflow_change(repo):
+    git(repo, "checkout", "-q", "-b", "topic")
+    _, head = change(repo, "tools/x.py")
+    git(repo, "checkout", "-q", "main")
+    _, tip = change(repo, ".github/workflows/ci.yml")
+    ok, _ = judge(repo, tip, head, no_api)
     assert ok
 
 
-def test_not_docs_only_with_the_shards_skipped_is_a_failure(repo):
-    ok, why = decide(repo, "docs/a.md", "shards_skipped.json", lane=False)
-    assert not ok and any("skipped" in w for w in why)
-
-
-def test_a_ci_edit_forces_the_full_suite_even_when_the_lane_says_docs(repo):
-    ok, why = decide(repo, ".github/workflows/ci.yml", "shards_skipped.json")
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_a_ci_edit_with_the_shards_skipped_is_a_failure(repo, event):
+    ok, why = decide(repo, ".github/workflows/ci.yml", "shards_skipped.json", event=event)
     assert not ok and "full suite is required" in why[0] and ".github/workflows/ci.yml" in why[0]
+    assert any("skipped" in w for w in why)
 
 
-def test_a_ci_edit_with_the_shards_passed_is_a_pass(repo):
-    ok, _ = decide(repo, ".github/workflows/ci.yml", "shards_passed.json")
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_a_ci_edit_with_the_shards_passed_is_a_pass(repo, event):
+    ok, _ = decide(repo, ".github/workflows/ci.yml", "shards_passed.json", event=event)
     assert ok
 
 
 def test_a_timeout_fails_the_whole_judgement(repo):
-    ok, why = decide(repo, "code.py", "shards_running.json", lane=False, timeout=120, poll=60)
+    ok, why = decide(repo, ".github/workflows/ci.yml", "shards_running.json", timeout=120, poll=60)
     assert not ok and any("timed out" in w for w in why)
 
 
-def test_a_missing_lane_tool_means_not_docs_only(repo):
-    base, head = change(repo, "docs/a.md")
-    assert not pg.lane_says_docs_only(
-        str(repo / "none.py"), str(repo), "pull_request", base, head, ""
-    )
-
-
-def test_the_count_is_a_parameter_and_other_counts_are_not_the_shards():
-    names = pg.shard_names(2)
-    assert names == ("test (3.13, 1/2)", "test (3.13, 2/2)")
-    one = {
-        "name": names[0],
-        "status": "completed",
-        "conclusion": "success",
-        "app": {"slug": "github-actions"},
-    }
-    old = {
-        "name": "test (3.13, 2/96)",
-        "status": "completed",
-        "conclusion": "success",
-        "app": {"slug": "github-actions"},
-    }
-    assert pg.judge_shards([one, old], 2)[0] == "wait"
-    two = dict(one, name=names[1], id=2)
-    assert pg.judge_shards([one, two], 2)[0] == "pass"
-
-
-@pytest.mark.parametrize(
-    ("value", "want"),
-    [
-        ("", 48),
-        ("12", 12),
-        ("048", 48),
-        ("0", 48),
-        ("257", 48),
-        ("256", 256),
-        ("x", 48),
-        ("99999999999999999999", 48),
-    ],
-)
-def test_ci_and_the_guard_read_the_budget_variable_the_same_way(value, want, tmp_path):
-    """Both workflows validate HNX_TEST_SHARDS with the same shell lines; a different count would
-    make the guard wait for check names that never come."""
-    import yaml
-
-    def script(path: str, picker) -> str:
-        doc = yaml.safe_load((ROOT / path).read_text())
-        return picker(doc)
-
-    ci = script(
-        ".github/workflows/ci.yml",
-        lambda d: next(s["run"] for s in d["jobs"]["lane"]["steps"] if s.get("id") == "budget"),
-    )
-    guard = script(
-        ".github/workflows/pr-guard.yml",
-        lambda d: d["jobs"]["guard"]["steps"][1]["run"],
-    )
-    out = tmp_path / "out"
-    r = subprocess.run(
-        ["bash", "-c", ci],
-        env={"HNX_TEST_SHARDS": value or "48", "GITHUB_OUTPUT": str(out), "PATH": "/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert f"shard_total={want}\n" in out.read_text(), r.stderr
-    lines = [ln for ln in guard.splitlines() if "SHARDS" in ln and "python3" not in ln][:6]
-    probe = "\n".join(lines) + '\necho "$SHARDS"'
-    probe = probe.replace("--shard-count", "")
-    r = subprocess.run(
-        ["bash", "-c", probe],
-        env={"SHARDS": value or "48", "PATH": "/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert r.stdout.strip().splitlines()[-1] == str(want)
+def test_an_unreadable_diff_needs_the_shards(repo):
+    ok, why = judge(repo, "0" * 40, "1" * 40, lambda: runs("shards_skipped.json"))
+    assert not ok and "could not be read" in why[0]
