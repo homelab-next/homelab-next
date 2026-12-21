@@ -80,6 +80,7 @@ import errno
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import posixpath
 import pwd
@@ -561,6 +562,106 @@ def _q(value: str) -> str:
     return json.dumps(value, ensure_ascii=True)
 
 
+def _qy(value: str) -> str:
+    """A YAML double-quoted scalar that every YAML 1.2 loader reads the same.
+
+    Like ``_q`` but a character outside the BMP is written as one ``\\UXXXXXXXX`` escape, not as a
+    JSON surrogate pair (a YAML loader may refuse, or keep, the two halves).
+    """
+    return re.sub(
+        r"[^\x00-\x7f]",
+        lambda m: f"\\U{ord(m[0]):08x}" if ord(m[0]) > 0xFFFF else f"\\u{ord(m[0]):04x}",
+        json.dumps(value, ensure_ascii=False),
+    )
+
+
+ITEMS_MAX = 200
+ITEMS_BYTES_MAX = 64000
+ITEMS_KEYS = ("items", "guests")
+_ITEM_FIELDS = (
+    "name",
+    "measured_at",
+    "last_ok",
+    "age_h",
+    "state",
+    "verdict",
+    "not_measured_reason",
+)
+_ITEM_TEXT_MAX = 240
+_ITEM_VERDICT = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+_ITEM_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)")
+_ITEM_TIMES = ("measured_at", "last_ok")
+
+
+def _item_value(key: str, i: int, v: Any) -> str:
+    """One row value as a YAML scalar: strings double-quoted, nothing nested."""
+    where = f"items[{i}].{key}"
+    if v is None and key not in ("name", "verdict"):
+        return "null"
+    if key in _ITEM_TIMES:
+        if not isinstance(v, str) or not _ITEM_UTC.fullmatch(v):
+            raise ToolError(f"{where} is an ISO-8601 UTC timestamp (…Z) or null")
+        try:
+            datetime.fromisoformat(v)
+        except ValueError:
+            raise ToolError(f"{where} is an ISO-8601 UTC timestamp (…Z) or null") from None
+        return _qy(v)
+    if key == "verdict":
+        if not isinstance(v, str) or not _ITEM_VERDICT.fullmatch(v):
+            raise ToolError(f"{where} is a lowercase slug (a-z, 0-9, _ or -)")
+        return v
+    if isinstance(v, bool):
+        return str(v).lower()
+    if isinstance(v, int):
+        if abs(v) > 10**12:
+            raise ToolError(f"{where} is out of range")
+        return str(v)
+    if isinstance(v, float):
+        if not math.isfinite(v) or abs(v) > 1e12:
+            raise ToolError(f"{where} is a finite number")
+        return repr(v)
+    if isinstance(v, str):
+        if (
+            len(v) > _ITEM_TEXT_MAX
+            or _NO_CTRL.search(v)
+            or re.search("[\x85\u2028\u2029\ud800-\udfff]", v)
+        ):
+            raise ToolError(
+                f"{where} is one line of at most {_ITEM_TEXT_MAX} characters, no control characters"
+            )
+        if key == "name" and not v.strip():
+            raise ToolError(f"{where} is not empty")
+        return _qy(v)
+    raise ToolError(f"{where} is a string, number, true, false or null (no nested values)")
+
+
+def _items_yaml(args: Mapping[str, Any]) -> str:
+    """The front-matter block of the per-item rows (``items:`` or ``guests:``), or ''."""
+    items = args.get("items")
+    key = args.get("items_key", "items")
+    if key not in ITEMS_KEYS:
+        raise ToolError(f"items_key is one of {', '.join(ITEMS_KEYS)}")
+    if items is None:
+        return ""
+    if not isinstance(items, list) or len(items) > ITEMS_MAX:
+        raise ToolError(f"items is a list of at most {ITEMS_MAX} objects")
+    if not items:
+        return f"{key}: []\n"
+    out = [f"{key}:\n"]
+    for i, row in enumerate(items):
+        if not isinstance(row, dict) or not row:
+            raise ToolError(f"items[{i}] is an object with some of: {', '.join(_ITEM_FIELDS)}")
+        bad = [k for k in row if k not in _ITEM_FIELDS]
+        if bad:
+            raise ToolError(f"items[{i}] has an unknown key; allowed: {', '.join(_ITEM_FIELDS)}")
+        for n, k in enumerate(f for f in _ITEM_FIELDS if f in row):
+            out.append(f"{'  - ' if n == 0 else '    '}{k}: {_item_value(k, i, row[k])}\n")
+    text = "".join(out)
+    if len(text.encode()) > ITEMS_BYTES_MAX:
+        raise ToolError(f"items render to at most {ITEMS_BYTES_MAX} bytes")
+    return text
+
+
 def _body(value: Any) -> str:
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         raise ToolError("body is non-empty text")
@@ -906,7 +1007,12 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
             "description": (
                 "Create a new finding note (create-only; a taken name gets -2, -3). Returns the "
                 f"path. title is at most {TITLE_MAX} characters on one line; body at most "
-                f"{BODY_MAX} bytes."
+                f"{BODY_MAX} bytes. Optional items (at most {ITEMS_MAX} objects) become a "
+                "per-item list in the front matter under items_key (items or guests); each "
+                f"object has only these keys: {', '.join(_ITEM_FIELDS)}; values are strings "
+                f"(one line, at most {_ITEM_TEXT_MAX} characters), numbers, booleans or null; "
+                "measured_at and last_ok are ISO-8601 UTC (…Z) or null; verdict is a "
+                "lowercase slug."
             ),
             "annotations": write,
             "inputSchema": {
@@ -917,6 +1023,24 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                     "body": {"type": "string"},
                     "severity": {"type": "string", "enum": list(SEVERITIES)},
                     "escalate": {"type": "boolean"},
+                    "items_key": {"type": "string", "enum": list(ITEMS_KEYS), "default": "items"},
+                    "items": {
+                        "type": "array",
+                        "maxItems": ITEMS_MAX,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "name": {"type": "string", "maxLength": _ITEM_TEXT_MAX},
+                                "measured_at": {"type": ["string", "null"]},
+                                "last_ok": {"type": ["string", "null"]},
+                                "age_h": {"type": ["number", "null"]},
+                                "state": {"type": ["string", "number", "boolean", "null"]},
+                                "verdict": {"type": "string"},
+                                "not_measured_reason": {"type": ["string", "null"]},
+                            },
+                        },
+                    },
                 },
                 "required": ["title", "status", "body"],
             },
@@ -1545,7 +1669,7 @@ class Vault(CallerAuth):
             f"type: finding\nagent: {_q(scope.agent)}\ndate: {now:%Y-%m-%d}\ntime: {now:%H%M}Z\n"
             f"status: {_q(status)}\nseverity: {severity}\nescalate: {str(escalate).lower()}\n"
             f"title: {_q(title)}\n"
-        )
+        ) + _items_yaml(args)
         stem = f"{now:%Y-%m-%d-%H%M}-{scope.agent}"
         rel = self._create(scope, prefix, stem, ".md", f"---\n{fm}---\n\n{body}\n")
         return {"path": rel}
