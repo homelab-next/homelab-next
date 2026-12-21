@@ -70,7 +70,7 @@ def test_skipped_shards_are_a_failure_at_once():
 
 def test_a_running_shard_is_waited_for():
     verdict, why = pg.judge_shards(runs("shards_running.json"))
-    assert verdict == "wait" and why == ["test (3.13, 48/48): in_progress"]
+    assert verdict == "wait" and why == ["test (3.13, 96/96): in_progress"]
 
 
 def test_the_newest_run_of_a_shard_decides():
@@ -107,7 +107,7 @@ def test_a_timeout_fails_and_names_the_shard():
         log=lambda m: None,
     )
     assert not ok and clock.sleeps == 5
-    assert "timed out" in why[0] and "48/48" in why[1]
+    assert "timed out" in why[0] and "96/96" in why[1]
 
 
 def test_an_unreadable_api_never_passes():
