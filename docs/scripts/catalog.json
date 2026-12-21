@@ -2432,6 +2432,24 @@
     },
     {
       "exit": {
+        "0": "done (the keys that differ are listed; \"no settings file\" when there is none yet)",
+        "1": "refused, a bad value or a settings file that is a link"
+      },
+      "id": "media-qbittorrent-settings",
+      "inputs": "the settings file, the values as one JSON object",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the settings file (only with --apply), and the names of the keys that differ",
+      "owner": "operator",
+      "path": "modules/media-automation/roles/media_automation/files/qbittorrent-settings.py",
+      "purpose": "Set the declared speed and queue keys in the [BitTorrent] section of qBittorrent.conf, or say which of them differ.",
+      "status": "active",
+      "trigger": [
+        "role:media_automation"
+      ]
+    },
+    {
+      "exit": {
         "0": "ran",
         "1": "a manager could not be asked (the renames of the other are not attempted)"
       },
@@ -2456,14 +2474,14 @@
         "2": "the torrent client could not be reached"
       },
       "id": "media-stalled-repair",
-      "inputs": "the torrent client and the two library managers over their web interfaces (their API keys read from each config.xml), the state file",
+      "inputs": "the torrent client and the three library managers over their web interfaces (their API keys read from each config.xml), the completed-downloads folder, the state file",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-media-stalled-repair",
       "kind": "job",
       "language": "python",
       "outputs": "removals and re-searches through those interfaces, the state file, and journal lines",
       "owner": "operator",
       "path": "modules/media-automation/roles/media_automation/files/stalled-torrent-repair.py",
-      "purpose": "Remove and re-search a torrent whose progress has not moved for the stall window, and clear already-imported or unimportable queue items.",
+      "purpose": "Remove and re-search a torrent whose progress has not moved for the stall window, and clear already-imported torrents and queue items that can never be imported.",
       "status": "active",
       "trigger": [
         "timer:media_automation/stalled-repair",

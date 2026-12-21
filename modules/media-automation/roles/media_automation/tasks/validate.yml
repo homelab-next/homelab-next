@@ -53,6 +53,11 @@
         [media_automation_helpers_enabled, media_automation_helper_cleanup_enabled,
          media_automation_helper_stalled_enabled, media_automation_helper_rename_enabled,
          media_automation_start, media_automation_validate_with_docker] | map('type_debug') | unique | list == ['bool']
+      - media_automation_helper_queue_max_removals | int >= 0 and media_automation_helper_stalled_dry_run | type_debug == 'bool'
+      - media_automation_qbittorrent_settings is mapping
+      - >-
+        media_automation_qbittorrent_settings | list | difference(['download_limit_kib', 'upload_limit_kib', 'queueing_enabled', 'max_active_downloads',
+        'max_active_torrents', 'max_active_uploads', 'alternative_speed_limit_enabled']) | length == 0
       - media_automation_helper_stall_hours | int >= 1 and media_automation_helper_min_age_hours | int >= 1
       - media_automation_systemctl_cli is match('^[A-Za-z0-9_/.-]+\Z')
       - media_automation_unit_dir is match(media_automation_path_pattern)
