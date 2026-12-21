@@ -295,11 +295,11 @@ and an entry that no longer excuses anything fails the lint.
   `tools/`, a `conftest.py` or test helper, `pyproject.toml`, the workflows, a path nobody
   placed) runs everything, and so do the `full-ci` label, every push to main and the nightly.
   `tools/test_selection.py` holds the rules and their limits; CI runs main's copy
-  (`python tools/test_selection.py --repo . --shards 48 --keyorder-shards 40 --coverage-parts 17 PATH...`
+  (`python tools/test_selection.py --repo . --shards 96 --keyorder-shards 40 --coverage-parts 17 PATH...`
   shows what a change would select). What a selection wrongly leaves out is found by the full
   run on main after the merge.
-- **Shards.** CI runs the suite as 48 jobs: `pytest --shard I/48
-  --shard-report FILE` runs the I-th of the 48 parts and writes what it
+- **Shards.** CI runs the suite as 96 jobs: `pytest --shard I/96
+  --shard-report FILE` runs the I-th of the 96 parts and writes what it
   collected, ran and timed (and what each test took). The parts are dealt out from the recorded seconds in
   `tests/shard_timings.json` (longest test first, to the shard with the least work so far), so they take about
   equally long; a test the file does not know weighs its `default`, and with no file the split is the node id
