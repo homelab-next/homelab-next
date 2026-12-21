@@ -296,12 +296,16 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.lane.outputs.shards }}
           HNX_TEST_IGNORE: ${{ needs.lane.outputs.ignore }}
-        # HNX_TEST_IGNORE is handed to env by name: the hosted image's sudo ignores -E ("preserving
-        # the entire environment is not supported"), and run 50704027062 measured a selected run
-        # that left nothing out because the list never reached pytest
+        # Every HNX_ variable is handed to env by name: the hosted image's sudo ignores -E ("preserving
+        # the entire environment is not supported"). Run 50704027062 measured a selected run that left
+        # nothing out because HNX_TEST_IGNORE never reached pytest, and the HNX_REQUIRE_* lists were lost
+        # the same way, so a broken extra, tool or Go build skipped instead of failing (2026-12-21)
         run: >-
           sudo -E env "PATH=$PATH" "HOME=$HOME" "USER=$(id -un)" "LOGNAME=$(id -un)"
-          "HNX_TEST_IGNORE=$HNX_TEST_IGNORE" unshare --net --
+          "HNX_TEST_IGNORE=$HNX_TEST_IGNORE"
+          "HNX_REQUIRE_GO=$HNX_REQUIRE_GO" "HNX_CONTROLLER_BIN=$HNX_CONTROLLER_BIN"
+          "HNX_REQUIRE_MODULES=$HNX_REQUIRE_MODULES" "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS"
+          unshare --net --
           sh -c 'ip link set lo up && u=$1 g=$2 && shift 2 &&
           exec setpriv --no-new-privs --reuid="$u" --regid="$g" --init-groups -- "$@"'
           sh "$(id -u)" "$(id -g)"
@@ -583,7 +587,8 @@ jobs:
           set -euo pipefail
           read -ra real_tool_tests <<< "$REAL_TOOL_TESTS"
           python -m pytest -q -rs -m "not live and not experimental" "${real_tool_tests[@]}"
-          sudo -E env "PATH=$PATH" "HOME=$HOME" python -m pytest -q -rs -m "not experimental" "$ROOT_TESTS"
+          # the hosted sudo ignores -E: HNX_REQUIRE_TOOLS is handed to env by name, or a missing tool skips here
+          sudo -E env "PATH=$PATH" "HOME=$HOME" "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" python -m pytest -q -rs -m "not experimental" "$ROOT_TESTS"
 
   # The broker role's handler units, for real (ADR-0054 step 8): accounts, root-owned units and a
   # probe handler that runs as its own user under the hardened units.  Hosted only: the job
