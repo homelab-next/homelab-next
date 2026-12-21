@@ -28,9 +28,11 @@ import contextlib
 import ctypes
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
+import time
 
 PR_SET_CHILD_SUBREAPER = 36
 
@@ -67,20 +69,33 @@ def _ppid(pid: int) -> int | None:
         return None
 
 
-def _kill(pid: int, ours: set[int]) -> None:
+def _kill(pid: int, ours: set[int]) -> int | None:
     """SIGKILL ``pid`` through a pidfd, after checking through it that ``pid`` is still one of
     ours (its parent is this supervisor or another of its descendants): a pid freed and reused
-    between the scan and the signal is never signalled."""
+    between the scan and the signal is never signalled. The open pidfd (the caller closes it and
+    may wait on it: it becomes readable when the process has exited), or None when nothing was
+    signalled."""
     try:
         fd = os.pidfd_open(pid)
     except (ProcessLookupError, OSError):
-        return
+        return None
+    sent = False
     try:
         if _ppid(pid) in ours:
-            with contextlib.suppress(ProcessLookupError):
-                signal.pidfd_send_signal(fd, signal.SIGKILL)
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+            sent = True
+    except ProcessLookupError:
+        pass
     finally:
-        os.close(fd)
+        if not sent:
+            os.close(fd)
+    return fd if sent else None
+
+
+#: the longest a sweep waits for killed processes to exit: SIGKILL is delivered asynchronously,
+#: and a loaded host can take a while to run the dying process (a process stuck in the kernel
+#: past this is reported as a survivor)
+SWEEP_TIMEOUT_S = 10.0
 
 
 def _sweep(body: subprocess.Popen, group_only: bool) -> list[int]:
@@ -91,13 +106,31 @@ def _sweep(body: subprocess.Popen, group_only: bool) -> list[int]:
         _reap()
         return []
     me = os.getpid()
-    for _ in range(50):  # a fork racing the sweep is caught by the next pass
+    deadline = time.monotonic() + SWEEP_TIMEOUT_S
+    while time.monotonic() < deadline:  # a fork racing the sweep is caught by the next pass
         pids = _descendants(me)
         if not pids:
             break
         ours = {me, *pids}
-        for pid in pids:
-            _kill(pid, ours)
+        fds: list[int] = []
+        try:
+            for pid in pids:
+                if (fd := _kill(pid, ours)) is not None:
+                    fds.append(fd)
+            if not fds:
+                break  # nothing could be signalled: the final scan reports what is left
+            # wait on the explicit condition, each killed process having exited, not on a delay
+            poller = select.poll()
+            for fd in fds:
+                poller.register(fd, select.POLLIN)
+            waiting = len(fds)
+            while waiting and (left := deadline - time.monotonic()) > 0:
+                for fd, _ in poller.poll(left * 1000):
+                    poller.unregister(fd)
+                    waiting -= 1
+        finally:
+            for fd in fds:
+                os.close(fd)
         _reap()
     _reap()
     return [p for p in _descendants(me) if _alive(p)]
