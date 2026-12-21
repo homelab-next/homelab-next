@@ -4,7 +4,9 @@
     that:
       - freshrss_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
       - freshrss_image is match(freshrss_pinned_ref_pattern)
-      - freshrss_tag is match(freshrss_version_tag_pattern)
+      - freshrss_tag is match(freshrss_derived_tag_pattern if freshrss_repository in freshrss_build_repositories else freshrss_version_tag_pattern)
+      - freshrss_build_repositories is sequence and freshrss_build_repositories is not string and freshrss_build_repositories is not mapping
+      - freshrss_image_archive == '' and freshrss_image_archive_sha256 == '' or (freshrss_image_archive is match(freshrss_path_pattern) and freshrss_image_archive_sha256 is match('^[0-9a-f]{64}\Z'))
       # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
       - freshrss_bind is match(freshrss_ipv4_pattern)
       - freshrss_bind != '0.0.0.0'

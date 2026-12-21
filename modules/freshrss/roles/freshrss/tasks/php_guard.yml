@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+# Never replace a container by an image with an older PHP: a fix that is in the container (by an
+# earlier image, or an upgrade inside it) would be lost. Judged whenever the application's container
+# exists, running or stopped, whether or not this run starts anything (a later `up` uses what this run
+# wrote). A running one: `php -v` in it against `php -v` of the image freshrss_image pins. One whose
+# PHP cannot be read (stopped, restarting): refused, unless that image is the lab's own, which carries
+# the fix. No container (a first install): nothing to compare. freshrss_allow_older_php true: not judged.
+- name: Find the application container, running or stopped
+  ansible.builtin.command:
+    argv: [docker, ps, --all, --filter, label=com.docker.compose.project=freshrss, --filter, label=com.docker.compose.service=app,
+           --filter, label=com.docker.compose.oneoff=False, --format, "{{ '{{.ID}} {{.State}}' }}"]
+  register: freshrss_container
+  changed_when: false
+  check_mode: false
+  # no docker command at all (a first install's dry run): there is no container either. Any other
+  # failure (the daemon is down, no permission) stops the run: what is there is not known
+  failed_when: >-
+    freshrss_container.rc != 0 and not (freshrss_container.rc == 2 and freshrss_container.stderr | default('') == '')
+
+- name: Compare the PHP of the container with the target image's
+  when: freshrss_container.stdout_lines | default([]) | length > 0 and not (freshrss_allow_older_php | bool)
+  vars:
+    freshrss_container_id: "{{ (freshrss_container.stdout_lines | first).split() | first }}"
+    freshrss_container_state: "{{ (freshrss_container.stdout_lines | first).split() | last }}"
+    freshrss_php_readable: >-
+      {{ freshrss_php_running.rc | default(1) == 0 and freshrss_php_running.stdout | default('') is match(freshrss_php_pattern) }}
+  block:
+    - name: Read the PHP of the running container
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ freshrss_container_id }}", php, -v]
+      register: freshrss_php_running
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: freshrss_container_state == 'running'
+    - name: Refuse to replace a container whose PHP cannot be read by an image that is not the lab's own
+      ansible.builtin.fail:
+        msg: >-
+          freshrss: refused to replace the container: it is {{ freshrss_container_state }} and its PHP could not be
+          read, so an upgrade made inside it may be lost to {{ freshrss_repository }}:{{ freshrss_tag }}. Pin the
+          lab's own image (README, "Own image with a newer PHP"), get the container running, or set
+          freshrss_allow_older_php=true to replace it without the comparison.
+      when: not (freshrss_php_readable | bool) and freshrss_repository not in freshrss_build_repositories
+    - name: Say that the lab's own image replaces a container whose PHP cannot be read
+      ansible.builtin.debug:
+        msg: >-
+          freshrss: the container is {{ freshrss_container_state }} and its PHP could not be read; going on, since
+          {{ freshrss_repository }}:{{ freshrss_tag }} is the lab's own image
+      when: not (freshrss_php_readable | bool) and freshrss_repository in freshrss_build_repositories
+    - name: Compare with the target image
+      when: freshrss_php_readable | bool
+      block:
+        - name: Ask whether the target image is on the guest (a dry run pulls nothing)
+          ansible.builtin.command:
+            argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ freshrss_repository }}@{{ freshrss_digest }}"]
+          register: freshrss_target_present
+          changed_when: false
+          failed_when: false
+          check_mode: false
+          when: ansible_check_mode
+        - name: Say the PHP of an image that is not on the guest yet is not judged (--check)
+          ansible.builtin.debug:
+            msg: "freshrss: the target image is not on the guest, so this dry run does not compare PHP versions"
+          when: ansible_check_mode and freshrss_target_present.rc != 0
+        - name: Read the PHP of the target image and refuse an older one
+          when: not ansible_check_mode or freshrss_target_present.rc == 0
+          block:
+            - name: Read the PHP of the target image
+              ansible.builtin.command:
+                argv: [docker, run, --rm, --network, none, --entrypoint, php, "{{ freshrss_repository }}@{{ freshrss_digest }}", -v]
+              register: freshrss_php_target
+              changed_when: false
+              check_mode: false
+            - name: Refuse an image whose PHP is older than the running one
+              ansible.builtin.assert:
+                that:
+                  - freshrss_php_target.stdout is match(freshrss_php_pattern)
+                  - >-
+                    freshrss_php_target.stdout.split()[1] | regex_replace('[^0-9.].*', '')
+                    is version(freshrss_php_running.stdout.split()[1] | regex_replace('[^0-9.].*', ''), '>=')
+                fail_msg: >-
+                  freshrss: refused to replace the running container: it runs
+                  {{ freshrss_php_running.stdout_lines | first }} and the image
+                  {{ freshrss_repository }}:{{ freshrss_tag }} has {{ freshrss_php_target.stdout_lines | default(['an unreadable PHP']) | first }}.
+                  Pin an image with a PHP at least as new (README, "Own image with a newer PHP"), or set
+                  freshrss_allow_older_php=true to go back on purpose.

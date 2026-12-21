@@ -18,5 +18,5 @@
   ansible.builtin.assert:
     that:
       - misp_version.rc == 0
-      - (misp_version.stdout | from_json).version | default('') == misp_core_tag[1:]
-    fail_msg: "misp: account {{ misp_i }}'s key is refused, or the platform reports another version than {{ misp_core_tag[1:] }} (the key in the secret store is not the one the application holds)"
+      - (misp_version.stdout | from_json).version | default('') == misp_core_version_tag[1:]
+    fail_msg: "misp: account {{ misp_i }}'s key is refused, or the platform reports another version than {{ misp_core_version_tag[1:] }} (the key in the secret store is not the one the application holds)"

@@ -7,17 +7,38 @@
       ansible.builtin.assert:
         that:
           - freshrss_target_image is match(freshrss_pinned_ref_pattern)
-          - freshrss_target_image.split('@')[0].rsplit(':', 1)[0] == freshrss_repository
-          - freshrss_target_image.split('@')[0].rsplit(':', 1)[1] is match(freshrss_version_tag_pattern)
           - >-
-            freshrss_target_image.split('@')[0].rsplit(':', 1)[1].split('.') | map('int') | list
-            >= freshrss_tag.split('.') | map('int') | list
+            freshrss_target_image.split('@')[0].rsplit(':', 1)[0] == freshrss_repository
+            or freshrss_target_image.split('@')[0].rsplit(':', 1)[0] in freshrss_build_repositories
+            or (freshrss_repository in freshrss_build_repositories and freshrss_target_image.split('@')[0].rsplit(':', 1)[0] == freshrss_upstream_repository)
+          - >-
+            freshrss_target_image.split('@')[0].rsplit(':', 1)[1]
+            is match(freshrss_derived_tag_pattern if freshrss_target_image.split('@')[0].rsplit(':', 1)[0] in freshrss_build_repositories else freshrss_version_tag_pattern)
+          - >-
+            freshrss_target_image.split('@')[0].rsplit(':', 1)[1].split('-php')[0].split('.') | map('int') | list
+            >= freshrss_version.split('.') | map('int') | list
         fail_msg: >-
-          freshrss: the target must be {{ freshrss_repository }}:<version>@sha256:<64 hex>, a version
-          equal to or newer than {{ freshrss_tag }} (the database is migrated forward on first start
+          freshrss: the target must be {{ freshrss_repository }}:<version>@sha256:<64 hex> (or the lab's own
+          image, <repository>:<version>-php<php version>@sha256:<64 hex>), a version
+          equal to or newer than {{ freshrss_version }} (the database is migrated forward on first start
           and cannot go back)
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
+    - name: Load the target image when it is the lab's own and the daemon lacks it
+      ansible.builtin.include_tasks:
+        file: image.yml
+        apply:
+          tags: [upgrade]
+      vars:
+        freshrss_image: "{{ freshrss_target_image }}"
+      when: freshrss_image_archive != '' and freshrss_target_image.split('@')[0].rsplit(':', 1)[0] in freshrss_build_repositories
+    - name: Refuse a target with an older PHP than the application's container (before anything is recorded)
+      ansible.builtin.include_tasks:
+        file: php_guard.yml
+        apply:
+          tags: [upgrade]
+      vars:
+        freshrss_image: "{{ freshrss_target_image }}"
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
     - name: Validate and record the bump (compose_app upgrade)

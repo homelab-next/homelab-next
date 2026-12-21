@@ -26,6 +26,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. v2.5.44).
         default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+      misp_core_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-misp-core]
+      misp_core_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_core_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -275,6 +292,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. v2.5.44).
         default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+      misp_core_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-misp-core]
+      misp_core_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_core_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -523,6 +557,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. v2.5.44).
         default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+      misp_core_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-misp-core]
+      misp_core_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_core_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -770,6 +821,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. v2.5.44).
         default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+      misp_core_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-misp-core]
+      misp_core_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_core_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -1018,6 +1086,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. v2.5.44).
         default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+      misp_core_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-misp-core]
+      misp_core_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_core_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -1266,6 +1351,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. v2.5.44).
         default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+      misp_core_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-misp-core]
+      misp_core_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_core_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -1514,6 +1616,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. v2.5.44).
         default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+      misp_core_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-misp-core]
+      misp_core_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_core_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -1769,6 +1888,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. v2.5.44).
         default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+      misp_core_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-misp-core]
+      misp_core_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_core_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).

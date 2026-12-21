@@ -163,6 +163,53 @@ account: nothing secret is on the host or a command line) and appends each new r
 - **Metrics** (`hnx_misp_audit_export_{last_success_timestamp_seconds,last_id,ids_remaining,rows_last_run}`)
   go to `misp_audit_export_textfile_dir` (empty: none); the run is also in the shared last-run record.
 
+## Own image with a newer PHP
+
+The upstream image's PHP is older than the fix for CVE-2026-109618. `image/Dockerfile` builds the
+same upstream image (same reference and digest) with only Debian's `php8.4` packages upgraded to one
+exact version. The application, user, entrypoint, command and ports are the upstream's. Using it is
+optional: with the upstream pin the role works as before.
+
+**Build** (a checkout of this repository, on a machine with the network and the containerd image store):
+
+```bash
+docker build --provenance=false --sbom=false -t localhost/hnx-misp-core:v2.5.44-php8.4.29 modules/misp/image
+docker run --rm --network none --entrypoint php localhost/hnx-misp-core:v2.5.44-php8.4.29 -v
+docker image inspect --format '{{.Id}}' localhost/hnx-misp-core:v2.5.44-php8.4.29      # sha256:<digest>, the pin
+docker save -o hnx-misp-core-v2.5.44-php8.4.29.tar localhost/hnx-misp-core:v2.5.44-php8.4.29
+sha256sum hnx-misp-core-v2.5.44-php8.4.29.tar
+```
+
+The build stops if a PHP package or `php -v` ends up older than wanted, or if any other package
+changes. The Debian security archive keeps only its newest version: when `ARG PHP_VERSION` is gone
+from it, set the version it then holds. A rebuild need not give the same digest; the pin is the one
+you built and saved.
+
+**Pin** (copy the archive to the guest first):
+
+```yaml
+misp_core_image: localhost/hnx-misp-core:v2.5.44-php8.4.29@sha256:<digest>
+misp_core_image_archive: /var/lib/hnx-images/hnx-misp-core-v2.5.44-php8.4.29.tar
+misp_core_image_archive_sha256: <sha256>
+```
+
+The role takes the `<version>-php<php version>` tag only from `misp_core_build_repositories`. It loads the
+archive when the daemon lacks the digest, after checking the sha256.
+
+**Roll out:** converge the module as usual (or run the upgrade playbook with the reference as its
+target). Before it writes the new pin the role compares `php -v` in the application's container with
+`php -v` of the pinned image and refuses an older one, also with `misp_start=false`, since a later
+start uses what was written. This refuses a converge on the upstream pin when PHP was upgraded by
+hand inside the container, since recreating it would undo that. A first install has no container and
+nothing to compare. A container whose PHP cannot be read (stopped, restarting) is not guessed at:
+the role refuses the upstream pin and says which state it is in (`-e misp_allow_older_php=true` goes
+on). It lets the lab's own image replace it and says the PHP could not be read, so a PHP upgraded
+inside that container beyond the image's would be lost.
+
+**Go back:** pin the previous reference and converge. If its PHP is older (the upstream image), the
+role refuses; `-e misp_allow_older_php=true` for that one run accepts it, and brings the old PHP's
+holes back with it.
+
 ## Importing the old instance
 
 The source is a zstd `mysqldump` of the `misp` database without `audit_logs` (the form `export`
