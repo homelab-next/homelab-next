@@ -10,7 +10,7 @@ argument_specs:
       wazuh_agent_version: &version
         type: str
         description: Pinned agent version (x.y.z); the vendor repository is <major>.x.
-        default: 4.14.9
+        default: 4.14.11
       wazuh_agent_package_revision:
         type: str
         description: Debian package revision appended to the version (wazuh-agent=<version>-<revision>).

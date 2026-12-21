@@ -43,7 +43,7 @@ argument_specs:
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
-        default: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+        default: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
@@ -292,7 +292,7 @@ argument_specs:
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
-        default: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+        default: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
@@ -541,7 +541,7 @@ argument_specs:
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
-        default: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+        default: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
@@ -790,7 +790,7 @@ argument_specs:
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
-        default: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+        default: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
@@ -1039,7 +1039,7 @@ argument_specs:
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
-        default: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+        default: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
@@ -1288,7 +1288,7 @@ argument_specs:
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
-        default: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+        default: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
@@ -1541,7 +1541,7 @@ argument_specs:
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
-        default: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+        default: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
@@ -1790,7 +1790,7 @@ argument_specs:
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
-        default: ghcr.io/seerr-team/seerr:v3.5.1@sha256:d8fab675b55ad293ded98fd71efcfd46054cbad9746534ae1cc4794a88c0b3be
+        default: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
