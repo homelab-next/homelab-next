@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Trimmed upstream shape: several commands in one block-scalar and no input arguments.
+attack_technique: T1033
+display_name: System Owner/User Discovery
+atomic_tests:
+- name: System Owner/User Discovery
+  auto_generated_guid: 2a9b677d-a230-44f4-ad86-782df1ef108c
+  description: |
+    Identify System owner or users on an endpoint.
+  supported_platforms:
+  - linux
+  - macos
+  executor:
+    command: |
+      users
+      w
+      who
+    name: sh

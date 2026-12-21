@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore the run records from an export (atomic_red_team_restore_source: an <export>/ directory of the
+# JSON records). Existing records are never overwritten; last-run.json is only restored when none exists.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: A restore source is named, and is an absolute directory of its own
+      ansible.builtin.assert:
+        that:
+          - atomic_red_team_restore_source is match('^/[^/.][^/]*(/[^/.][^/]*)+\Z')
+          - atomic_red_team_restore_source is not match('^' ~ (atomic_red_team_runs_dir | regex_escape) ~ '(/|\Z)')
+        fail_msg: "atomic-red-team: atomic_red_team_restore_source must be an absolute path of at least two components, outside the live runs directory"
+    - name: Look for JSON records in the restore source
+      ansible.builtin.find:
+        paths: "{{ atomic_red_team_restore_source }}"
+        patterns: ["*.json"]
+      register: atomic_red_team_restore_found
+    - name: The source holds records
+      ansible.builtin.assert:
+        that: atomic_red_team_restore_found.matched | int > 0
+        fail_msg: "atomic-red-team: {{ atomic_red_team_restore_source }} holds no *.json record to restore"
+    # prints how many files the copy added (none are replaced), so a re-run reports no change
+    - name: Copy the records in without replacing any
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - 'b=$(find "$2" -type f | wc -l); cp -a -n "$1/." "$2/"; a=$(find "$2" -type f | wc -l); echo $((a - b))'
+          - sh
+          - "{{ atomic_red_team_restore_source }}"
+          - "{{ atomic_red_team_runs_dir }}"
+      register: atomic_red_team_restore_copy
+      changed_when: atomic_red_team_restore_copy.stdout | trim | int > 0
+    - name: Hand the records to the module's user
+      ansible.builtin.file:
+        path: "{{ atomic_red_team_runs_dir }}"
+        state: directory
+        recurse: true
+        follow: false
+        owner: "{{ atomic_red_team_user }}"
+        group: "{{ atomic_red_team_group }}"
+  tags: [restore]

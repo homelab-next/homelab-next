@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# The library is pinned to one commit (atomic_red_team_upstream_commit), so an upgrade is raising that pin
+# and converging: this hook validates the inputs, and the converge fetches and checks out the new commit.
+# The reviewed test list does not change with the pin: a guid the new commit lacks is recorded as skipped.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+  tags: [upgrade]

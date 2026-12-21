@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# The scheduled self-audit as one module role (modules/atomic-red-team): a pinned scenario checkout and a
+# runner started by a timer. Nothing here is a lab value: no address, no host name, no secret.
+# atomic_red_team_logical_id (required): the instance id, e.g. atomic-red-team
+
+atomic_red_team_config_dir: "/etc/hnx/{{ atomic_red_team_logical_id }}"
+# the module's data root (docs/modules/data.md): src/ (the checkout), runs/ (the records) and export/
+atomic_red_team_data_root: "/var/lib/hnx-modules/{{ atomic_red_team_logical_id }}"
+atomic_red_team_owner: root
+atomic_red_team_user: "hnx-{{ atomic_red_team_logical_id }}"
+atomic_red_team_group: "hnx-{{ atomic_red_team_logical_id }}"
+atomic_red_team_manage_accounts: true
+
+# --- the scenario library ---------------------------------------------------------------------------
+# fetched at exactly this commit (never a branch or "latest"); a site-local mirror replaces the URL
+atomic_red_team_repo_url: https://github.com/redcanaryco/atomic-red-team.git
+atomic_red_team_upstream_commit: a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6
+
+# --- the reviewed tests -----------------------------------------------------------------------------
+# Only these run. Each entry names one technique and ONE test by its guid, so a new test the library
+# adds to a technique never runs unreviewed. All three are Linux, unelevated, read-only discovery.
+atomic_red_team_techniques:
+  - {technique: T1082, test: cccb070c-df86-4216-a5bc-9fb60c74e27c, why: "System Information Discovery: list OS information (uname and release files)"}
+  - {technique: T1016, test: c141bbdb-7fca-4254-9fd6-f47e79447e17, why: "System Network Configuration Discovery: netstat, arp and ifconfig listings"}
+  - {technique: T1033, test: 2a9b677d-a230-44f4-ad86-782df1ef108c, why: "System Owner/User Discovery: users, w and who"}
+atomic_red_team_test_timeout_s: 120
+
+# --- the schedule -----------------------------------------------------------------------------------
+# Calendar, never an interval (a timer built from OnBootSec and OnUnitActiveSec can stop firing for good
+# after one reboot at the wrong moment)
+atomic_red_team_oncalendar: "Sun *-*-* 04:00:00 UTC"
+atomic_red_team_memory_max: 512M
+# An owner hold keeps the install in place while stopping runs and suppressing stale-run alerts.
+atomic_red_team_held_reason: ""
+
+# --- the lake emitter (stub) ------------------------------------------------------------------------
+# TODO: post each run's summary to the lake's assessment-run table once that table's writer contract is
+# settled; today the runner only writes the JSON record. Empty: no emitter.
+atomic_red_team_emit_table: ""
+
+# the shared last-run record directory (role last_run) and the group that may read it
+atomic_red_team_last_run_dir: /var/lib/homelabnext/last-run
+atomic_red_team_last_run_group: root
+# restore: the directory a prior export wrote
+atomic_red_team_restore_source: ""
+
+# --- health -----------------------------------------------------------------------------------------
+# fail when the last successful run is older than this many hours (0: do not judge): a week and a day
+atomic_red_team_run_max_age_h: 192

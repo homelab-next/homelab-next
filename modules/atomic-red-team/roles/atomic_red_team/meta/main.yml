@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "A pinned sparse checkout of a scenario library and a small runner that a weekly timer starts to run a reviewed allowlist of read-only tests against the guest itself, one JSON record per run."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

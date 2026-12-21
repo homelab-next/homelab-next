@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the runner, the settings and the checkout at the pinned commit are in place, the timer is
+# armed, and the last run succeeded lately. Nothing is written.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for the runner and the settings
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: atomic_red_team_files
+      loop: ["{{ atomic_red_team_runner }}", "{{ atomic_red_team_settings_file }}"]
+    - name: They are there
+      ansible.builtin.assert:
+        that: atomic_red_team_files.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: "atomic-red-team: missing {{ atomic_red_team_files.results | rejectattr('stat.exists') | map(attribute='item') | list }} (run the install)"
+    - name: Read the checkout's commit
+      ansible.builtin.command:
+        argv: [git, -C, "{{ atomic_red_team_src_dir }}", rev-parse, HEAD]
+      register: atomic_red_team_head
+      changed_when: false
+      failed_when: false
+    - name: The checkout is a readable repository
+      ansible.builtin.assert:
+        that: atomic_red_team_head.rc == 0
+        fail_msg: "atomic-red-team: cannot read the checkout's commit (repo missing or corrupt: run the install): {{ atomic_red_team_head.stderr | default('') }}"
+    - name: It is the pinned commit
+      ansible.builtin.assert:
+        that: atomic_red_team_head.stdout | default('') == atomic_red_team_upstream_commit
+        fail_msg: "atomic-red-team: the checkout is not at the pinned commit: run the upgrade"
+    - name: Ask systemd about the timer
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ atomic_red_team_run_timer }}"]
+      register: atomic_red_team_active
+      changed_when: false
+      failed_when: false
+    - name: The timer is armed
+      ansible.builtin.assert:
+        that: atomic_red_team_active.rc == 0
+        fail_msg: "atomic-red-team: the run timer is not active ({{ atomic_red_team_active.stdout | default('') }})"
+      when: atomic_red_team_held_reason == ''
+    - name: Report the owner hold
+      ansible.builtin.debug:
+        msg: "atomic-red-team held: {{ atomic_red_team_held_reason }}"
+      when: atomic_red_team_held_reason | length > 0
+    - name: Read the last run's record and its age
+      ansible.builtin.slurp:
+        src: "{{ atomic_red_team_runs_dir }}/last-run.json"
+      register: atomic_red_team_last
+      failed_when: false
+      when: atomic_red_team_held_reason == ''
+    - name: Look at the last run's age
+      ansible.builtin.stat:
+        path: "{{ atomic_red_team_runs_dir }}/last-run.json"
+      register: atomic_red_team_age
+      when: atomic_red_team_held_reason == ''
+    - name: The last run succeeded, lately
+      ansible.builtin.assert:
+        that:
+          - atomic_red_team_age.stat.exists
+          - atomic_red_team_last.content is defined
+          - (atomic_red_team_last.content | b64decode | from_json).ok | default(false)
+          - (now().timestamp() | int) - (atomic_red_team_age.stat.mtime | int) <= (atomic_red_team_run_max_age_h | int) * 3600
+        fail_msg: >-
+          atomic-red-team: no successful run in {{ atomic_red_team_run_max_age_h }} h (the run failed or
+          never ran: journalctl -u {{ atomic_red_team_run_unit }})
+      when: atomic_red_team_held_reason == '' and atomic_red_team_run_max_age_h | int > 0
+    - name: Ask systemd whether the last run's unit failed
+      ansible.builtin.command:
+        argv: [systemctl, is-failed, "{{ atomic_red_team_run_unit }}"]
+      register: atomic_red_team_run_is_failed
+      changed_when: false
+      failed_when: false
+      when: atomic_red_team_held_reason == ''
+    - name: The run unit is not in the failed state
+      ansible.builtin.assert:
+        that: atomic_red_team_run_is_failed.stdout | default('') != 'failed'
+        fail_msg: "atomic-red-team: {{ atomic_red_team_run_unit }} is failed (journalctl -u {{ atomic_red_team_run_unit }})"
+      when: atomic_red_team_held_reason == ''
+  tags: [health]

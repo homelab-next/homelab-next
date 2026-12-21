@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the pinned scenario checkout, the runner, the reviewed test list and the weekly timer.
+    options: &opts
+      atomic_red_team_logical_id:
+        type: str
+        description: The instance's id (the unit set's name), e.g. atomic-red-team.
+        required: true
+      atomic_red_team_config_dir:
+        type: path
+        description: Where the run settings are written.
+        default: /etc/hnx/{{ atomic_red_team_logical_id }}
+      atomic_red_team_data_root:
+        type: path
+        description: 'The module''s data root on the host: src/, runs/, export/.'
+        default: /var/lib/hnx-modules/{{ atomic_red_team_logical_id }}
+      atomic_red_team_owner:
+        type: str
+        description: Owner of the install and config directories.
+        default: root
+      atomic_red_team_user:
+        type: str
+        description: The unprivileged account the run executes as.
+        default: hnx-{{ atomic_red_team_logical_id }}
+      atomic_red_team_group:
+        type: str
+        description: The group of that account.
+        default: hnx-{{ atomic_red_team_logical_id }}
+      atomic_red_team_manage_accounts:
+        type: bool
+        description: 'Create the user and group (false: the site provides them).'
+        default: true
+      atomic_red_team_repo_url:
+        type: str
+        description: Where the pinned commit is fetched from; a site-local mirror needs no internet egress.
+        default: https://github.com/redcanaryco/atomic-red-team.git
+      atomic_red_team_upstream_commit:
+        type: str
+        description: The full 40-hex upstream commit the library is pinned to. Never a branch or a tag.
+        default: a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6
+      atomic_red_team_techniques:
+        type: list
+        elements: dict
+        description: 'The reviewed tests, each {technique, test, why}: a technique id (T followed by digits, optional .NNN), one test guid and the reason it is safe to run. Only these run.'
+        default:
+          - {technique: T1082, test: cccb070c-df86-4216-a5bc-9fb60c74e27c, why: "System Information Discovery: list OS information (uname and release files)"}
+          - {technique: T1016, test: c141bbdb-7fca-4254-9fd6-f47e79447e17, why: "System Network Configuration Discovery: netstat, arp and ifconfig listings"}
+          - {technique: T1033, test: 2a9b677d-a230-44f4-ad86-782df1ef108c, why: "System Owner/User Discovery: users, w and who"}
+      atomic_red_team_test_timeout_s:
+        type: int
+        description: The runner's limit on one test, in seconds.
+        default: 120
+      atomic_red_team_oncalendar:
+        type: str
+        description: The run's systemd calendar (never an interval).
+        default: "Sun *-*-* 04:00:00 UTC"
+      atomic_red_team_memory_max:
+        type: str
+        description: The run unit's MemoryMax (a systemd size).
+        default: 512M
+      atomic_red_team_held_reason:
+        type: str
+        description: 'Pause runs and their health age check while an owner hold is active; empty lifts the hold.'
+        default: ""
+      atomic_red_team_emit_table:
+        type: str
+        description: 'Stub: the lake table a run summary would be posted to. Empty (the only supported value today): no emitter.'
+        default: ""
+      atomic_red_team_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      atomic_red_team_last_run_group:
+        type: str
+        description: The group that may read the shared last-run records.
+        default: root
+      atomic_red_team_restore_source:
+        type: path
+        description: 'Restore only: the directory a prior export wrote (the JSON run records).'
+        default: ""
+      atomic_red_team_run_max_age_h:
+        type: int
+        description: Health fails when the last successful run is older than this many hours (0 does not judge).
+        default: 192
+  health:
+    short_description: Judge the checkout, the runner, the timer and the last run's age.
+    options: *opts
+  readiness:
+    short_description: Fail unless systemd, git and python3 with yaml are on the host.
+    options: *opts
+  backup:
+    short_description: Export the run records and write the backup manifest of the data root.
+    options: *opts
+  restore:
+    short_description: Restore the run records from an export, replacing none.
+    options: *opts
+  upgrade:
+    short_description: Validate a raise of the pinned commit before the converge.
+    options: *opts
+  export:
+    short_description: Write the open-format exit copy of the run records.
+    options: *opts

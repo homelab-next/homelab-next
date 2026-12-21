@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+# The scenario library at ONE commit, as a blobless sparse checkout of only the listed techniques' folders
+# (a full checkout is hundreds of megabytes). The commit is fetched by its hash and HEAD is checked against
+# the pin afterwards: a mirror serving something else is refused before any test is read.
+- name: Install git and the YAML reader the runner needs
+  ansible.builtin.package:
+    name: [git, python3-yaml]
+    state: present
+
+- name: Create the checkout (empty, root's)
+  ansible.builtin.command:
+    argv: [git, init, --quiet, "{{ atomic_red_team_src_dir }}"]
+    creates: "{{ atomic_red_team_src_dir }}/.git"
+
+- name: Name the sparse set (only the reviewed techniques' folders)
+  ansible.builtin.copy:
+    dest: "{{ atomic_red_team_src_dir }}/.git/info/sparse-checkout"
+    content: "{% for t in atomic_red_team_techniques | map(attribute='technique') | unique | sort %}/atomics/{{ t }}/\n{% endfor %}"
+    owner: "{{ atomic_red_team_owner }}"
+    group: root
+    mode: "0644"
+  register: atomic_red_team_sparse
+
+- name: Read the checkout's current commit
+  ansible.builtin.command:
+    argv: [git, -C, "{{ atomic_red_team_src_dir }}", rev-parse, --verify, "HEAD^{commit}"]
+  register: atomic_red_team_head
+  changed_when: false
+  failed_when: false
+
+- name: Fetch and check out the pinned commit
+  when: atomic_red_team_head.stdout | default('') != atomic_red_team_upstream_commit or atomic_red_team_sparse.changed
+  block:
+    - name: Fetch the commit by its hash (depth 1, no file contents yet)
+      ansible.builtin.command:
+        argv: [git, -C, "{{ atomic_red_team_src_dir }}", fetch, --quiet, --depth, "1", --filter=blob:none, "{{ atomic_red_team_repo_url }}", "{{ atomic_red_team_upstream_commit }}"]
+      changed_when: true
+    - name: Turn on the sparse set
+      ansible.builtin.command:
+        argv: [git, -C, "{{ atomic_red_team_src_dir }}", config, core.sparseCheckout, "true"]
+      changed_when: true
+    - name: Check the pinned commit out
+      ansible.builtin.command:
+        argv: [git, -C, "{{ atomic_red_team_src_dir }}", checkout, --quiet, --force, "{{ atomic_red_team_upstream_commit }}"]
+      changed_when: true
+    # a changed technique list on a checkout already at the pin: populate the new folders, drop the removed
+    - name: Apply the sparse set to the working tree
+      ansible.builtin.command:
+        argv: [git, -C, "{{ atomic_red_team_src_dir }}", sparse-checkout, reapply]
+      changed_when: true
+
+- name: Read the commit that is checked out
+  ansible.builtin.command:
+    argv: [git, -C, "{{ atomic_red_team_src_dir }}", rev-parse, "HEAD"]
+  register: atomic_red_team_head_after
+  changed_when: false
+
+- name: HEAD is the pinned commit
+  ansible.builtin.assert:
+    that: atomic_red_team_head_after.stdout == atomic_red_team_upstream_commit
+    fail_msg: "atomic-red-team: the checkout is at {{ atomic_red_team_head_after.stdout }}, not the pinned commit; refusing to run tests from it"
+
+# Each reviewed guid must be in its technique's file at this commit: a pin bump that drops or renames a test
+# fails the install here, not as a skipped test at 04:00 on Sunday.
+- name: Read each reviewed technique's scenario file
+  ansible.builtin.slurp:
+    src: "{{ atomic_red_team_src_dir }}/atomics/{{ item.technique }}/{{ item.technique }}.yaml"
+  register: atomic_red_team_scenarios
+  loop: "{{ atomic_red_team_techniques }}"
+  loop_control:
+    label: "{{ item.technique }}"
+
+- name: Every reviewed guid is in its file
+  ansible.builtin.assert:
+    that: >-
+      (item.content | b64decode) is search('(?m)^\s*auto_generated_guid:\s*' ~ (item.item.test | regex_escape) ~ '\s*$')
+    fail_msg: "atomic-red-team: test {{ item.item.test }} is not in {{ item.item.technique }}.yaml at the pinned commit (review the list or the pin)"
+  loop: "{{ atomic_red_team_scenarios.results }}"
+  loop_control:
+    label: "{{ item.item.technique }}"

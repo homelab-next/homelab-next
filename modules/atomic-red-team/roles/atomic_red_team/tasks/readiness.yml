@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the host can run the install and the runs: systemd, and a python3 with yaml and git (the
+# install adds them from the package index when they are missing, so a missing one is only reported).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for systemd on the host
+      ansible.builtin.stat:
+        path: /run/systemd/system
+      register: atomic_red_team_systemd_stat
+    - name: The host runs systemd
+      ansible.builtin.assert:
+        that: atomic_red_team_systemd_stat.stat.isdir | default(false)
+        fail_msg: "atomic-red-team: the host does not run systemd (the run is a timer and a unit)"
+    - name: Python 3, its yaml module and git are there
+      ansible.builtin.command:
+        argv: [python3, -I, -c, "import yaml, subprocess; subprocess.check_call(['git', '--version'], stdout=subprocess.DEVNULL)"]
+      register: atomic_red_team_py_probe
+      changed_when: false
+      failed_when: false
+    - name: They are
+      ansible.builtin.assert:
+        that: atomic_red_team_py_probe.rc == 0
+        fail_msg: "atomic-red-team: python3 with yaml and git is not usable on the host (exit {{ atomic_red_team_py_probe.rc }})"
+  tags: [readiness]

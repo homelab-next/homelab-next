@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# The exit copy, in an open format: every run record (JSON) and its output file under
+# <data root>/export/<stamp>/, built beside and renamed into place so a half-written export is never
+# mistaken for a finished one.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Name this export
+      ansible.builtin.set_fact:
+        atomic_red_team_export_stamp: "{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
+    - name: Copy the run records into a directory beside the final name
+      ansible.builtin.command:
+        argv: [cp, -a, "{{ atomic_red_team_runs_dir }}", "{{ atomic_red_team_export_dir }}/.{{ atomic_red_team_export_stamp }}.incoming"]
+      changed_when: true
+    - name: Rename it into place
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ atomic_red_team_export_dir }}/.{{ atomic_red_team_export_stamp }}.incoming", "{{ atomic_red_team_export_dir }}/{{ atomic_red_team_export_stamp }}"]
+      changed_when: true
+  tags: [export]

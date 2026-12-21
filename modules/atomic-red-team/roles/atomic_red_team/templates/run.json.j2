@@ -1,0 +1,6 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+{% set ns = namespace(tests=[]) %}
+{% for t in atomic_red_team_techniques %}
+{% set ns.tests = ns.tests + [{'technique': t.technique, 'test': t.test}] %}
+{% endfor %}
+{{ {'src': atomic_red_team_src_dir, 'runs': atomic_red_team_runs_dir, 'timeout': atomic_red_team_test_timeout_s | int, 'commit': atomic_red_team_upstream_commit, 'techniques': ns.tests} | to_nice_json }}

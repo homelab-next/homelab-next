@@ -10,6 +10,7 @@
 #     - timer:aide/scan
 #     - timer:assemblyline/hnx-assemblyline-handoff
 #     - timer:assemblyline/hnx-assemblyline-results
+#     - timer:atomic_red_team/run
 #     - timer:caddy/acme-renew
 #     - timer:cape/cape-results
 #     - timer:clamav/scan

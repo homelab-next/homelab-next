@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: export the run records first (lifecycle.remove.export_first), stop and disable the timer, then
+# remove the units, the settings and the runner, and reload systemd. The data root (the checkout, the run
+# records, the exports) is kept for the operator to archive or delete; nothing else on the guest was
+# changed by the runs (the reviewed tests only read).
+- name: Remove the scheduled self-audit
+  hosts: mod_atomic_red_team_assessor
+  become: true
+  pre_tasks:
+    - name: Name the instance (the id the install used, when the inventory does not say)
+      ansible.builtin.set_fact:
+        atomic_red_team_logical_id: "{{ atomic_red_team_logical_id | default('atomic-red-team') }}"
+  tasks:
+    - name: Export the run records first
+      ansible.builtin.include_role:
+        name: atomic_red_team
+        tasks_from: export
+    - name: Stop and disable the timer (a no-op when it is not there)
+      ansible.builtin.systemd_service:
+        name: "hnx-{{ atomic_red_team_logical_id }}-run.timer"
+        state: stopped
+        enabled: false
+      register: atomic_red_team_timer_stop
+      # only a unit that is already gone is fine; any other failure (including an undefined name) surfaces
+      failed_when: atomic_red_team_timer_stop.failed and 'Could not find' not in (atomic_red_team_timer_stop.msg | default(''))
+    - name: Remove the units, the settings and the runner
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/hnx-{{ atomic_red_team_logical_id }}-run.service"
+        - "/etc/systemd/system/hnx-{{ atomic_red_team_logical_id }}-run.timer"
+        - "{{ atomic_red_team_config_dir | default('/etc/hnx/' ~ atomic_red_team_logical_id) }}/run.json"
+        - /usr/local/libexec/homelabnext/hnx-art-run
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true

@@ -232,6 +232,26 @@
     },
     {
       "exit": {
+        "0": "ran, at least one test ok and none failed",
+        "1": "a test failed or timed out, or nothing ran"
+      },
+      "id": "art-run",
+      "inputs": "--settings, the JSON run settings (the pinned checkout, the runs directory, the timeout, the reviewed tests)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-art-run",
+      "kind": "job",
+      "language": "python",
+      "outputs": "<runs>/<stamp>.json, <stamp>.output.txt and last-run.json, one line on stdout",
+      "owner": "platform",
+      "path": "modules/atomic-red-team/roles/atomic_red_team/files/hnx_art_run.py",
+      "purpose": "Run the reviewed scenario tests against this guest only and write one JSON record per run.",
+      "status": "active",
+      "trigger": [
+        "timer:atomic_red_team/run",
+        "role:atomic_red_team"
+      ]
+    },
+    {
+      "exit": {
         "0": "done",
         "3": "the CAPE service is not installed yet and a backend is configured (the role retries)"
       },
@@ -2012,6 +2032,7 @@
         "timer:aide/scan",
         "timer:assemblyline/hnx-assemblyline-handoff",
         "timer:assemblyline/hnx-assemblyline-results",
+        "timer:atomic_red_team/run",
         "timer:caddy/acme-renew",
         "timer:cape/cape-results",
         "timer:clamav/scan",

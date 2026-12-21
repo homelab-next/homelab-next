@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# Lab-internal self-audit as a feature module (docs/modules.md; README.md beside this file): a pinned,
+# sparse checkout of the Atomic Red Team scenario library and a small stdlib-only runner that a systemd
+# timer starts, running ONLY the reviewed list of read-only tests on the guest it is installed on. It is
+# not a slot provider, has no registry row and listens on nothing. Which guest, which tests beyond the
+# three defaults and the lake emitter's target are the site's: the overlay's lab/modules.yml.
+manifest_version: "1.0"
+id: atomic-red-team
+kind: feature
+title: Scheduled self-audit of a guest with a reviewed set of scenario tests
+description: Lab-internal audit and research module (external or third-party use needs explicit permission from the operator). Pins the upstream scenario library to one commit (sparse checkout of only the listed techniques), runs a reviewed allowlist of read-only, unelevated tests against the guest it is installed on from a weekly timer, and writes one JSON run record per run; a test outside the allowlist, one that needs elevation or whose prerequisite is missing is skipped and recorded, never run.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  hosts:
+    - role: assessor
+      kind: vm
+      exposure: isolated
+      footprint: {cpu: 1, memory_mb: 512, disk_gb: 2}
+      guest:
+        baselines: [base]
+      roles: [role:atomic_red_team]
+      purpose: holds the pinned scenario checkout, the runner and the run records, and runs the reviewed tests against itself only; lands only on a host the site marks isolated, never on a decoy
+egress:
+  - host: assessor
+    to: [internet]
+    purpose: install and upgrade only, the package index and the one pinned commit from the library's public repository (a site mirror needs none); the timer's runs open no connection
+    optional: true
+contributes:
+  roles:
+    - file: roles/atomic_red_team
+  preflight:
+    - {role: role:atomic_red_team, hook: readiness}
+  docs:
+    - file: README.md
+# data: deliberately none declared yet. A declared stateful dataset needs a recorded staging round trip
+# (ADR-0008 decision 3) or an allowlist row, and a new module may not join that list; the run records
+# are still exported by the role's export hook and by the remove playbook, and the dataset is declared
+# once a round trip on staging is shown.
+config:
+  upstream_commit:
+    type: string
+    description: the one upstream commit the scenario library is pinned to (atomic_red_team_upstream_commit); a checkout whose HEAD differs is refused
+    default: a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6
+    overlay: optional
+  oncalendar:
+    type: string
+    description: the run's systemd calendar (atomic_red_team_oncalendar)
+    default: "Sun *-*-* 04:00:00 UTC"
+    overlay: optional
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "the readiness hook refuses to go on without systemd or python3; git and python3-yaml are installed from the package index; nothing runs at install, the first run is the calendar's"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "raise atomic_red_team_upstream_commit and converge: the new commit is fetched and checked out, the run records are exported first; review the new commit's tests before the raise"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the run records are reproducible audit output of read-only tests, and remove.yml exports them first anyway; no dataset is declared yet
+    audit: [inventory, playbooks, live-refs, monitoring, secret-names, dns, contributions]

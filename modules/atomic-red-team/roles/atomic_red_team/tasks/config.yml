@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Create the runner and configuration directories (root's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ atomic_red_team_owner }}"
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ atomic_red_team_bin_dir }}", mode: "0755"}
+    - {path: "{{ atomic_red_team_config_dir }}", mode: "0755"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Install the runner
+  ansible.builtin.copy:
+    src: hnx_art_run.py
+    dest: "{{ atomic_red_team_runner }}"
+    owner: "{{ atomic_red_team_owner }}"
+    group: root
+    mode: "0755"
+
+- name: Write the run settings (the reviewed tests; no secret in it)
+  ansible.builtin.template:
+    src: run.json.j2
+    dest: "{{ atomic_red_team_settings_file }}"
+    owner: "{{ atomic_red_team_owner }}"
+    group: root
+    mode: "0644"
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ atomic_red_team_last_run_dir }}"
+    last_run_group: "{{ atomic_red_team_last_run_group }}"
+    last_run_writer: "{{ atomic_red_team_last_run_writer }}"
+
+- name: Write the units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ atomic_red_team_unit_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: run.service.j2, dest: "{{ atomic_red_team_run_unit }}"}
+    - {src: run.timer.j2, dest: "{{ atomic_red_team_run_timer }}"}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: atomic_red_team_units
+  notify: Reload systemd for the art units
+
+- name: Reload systemd now, before the timer is enabled
+  ansible.builtin.meta: flush_handlers
+
+- name: Stop and disable the timer for an owner hold
+  ansible.builtin.systemd_service:
+    name: "{{ atomic_red_team_run_timer }}"
+    enabled: false
+    state: stopped
+  when: atomic_red_team_held_reason | length > 0 and not ansible_check_mode
+
+- name: Enable the timer (a changed timer is restarted so its schedule takes)
+  ansible.builtin.systemd_service:
+    name: "{{ atomic_red_team_run_timer }}"
+    enabled: true
+    state: "{{ 'restarted' if atomic_red_team_units.changed else 'started' }}"
+  when: not ansible_check_mode and atomic_red_team_held_reason == ''

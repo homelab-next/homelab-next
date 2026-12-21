@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# The backup takes the data root whole: the run records are small, the checkout is re-fetched by the
+# install at the pinned commit. The export runs first.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Export the run records
+      ansible.builtin.include_tasks: export.yml
+    - name: Write the backup manifest
+      ansible.builtin.copy:
+        dest: "{{ atomic_red_team_data_root }}/backup-manifest.json"
+        content: "{{ {'service': atomic_red_team_logical_id,
+                      'paths': [atomic_red_team_data_root],
+                      'restore_from': atomic_red_team_export_dir,
+                      'note': 'the checkout (src/) is re-fetched by the install at the pinned commit; export/ holds a copy of the run records'} | to_nice_json }}\n"
+        owner: "{{ atomic_red_team_owner }}"
+        group: "{{ atomic_red_team_group }}"
+        mode: "0640"
+  tags: [backup]

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# A trimmed copy of the upstream scenario shape (only the fields the runner reads), kept so a test runs
+# against the real layout: a block-scalar command, typed input arguments, a cleanup command.
+attack_technique: T1082
+display_name: System Information Discovery
+atomic_tests:
+- name: List OS Information
+  auto_generated_guid: cccb070c-df86-4216-a5bc-9fb60c74e27c
+  description: |
+    Identify System Info.
+  supported_platforms:
+  - linux
+  - macos
+  input_arguments:
+    output_file:
+      description: Output file used to store the results.
+      type: path
+      default: /tmp/T1082.txt
+  executor:
+    command: |
+      uname -a >> #{output_file}
+      if [ -f /etc/lsb-release ]; then cat /etc/lsb-release >> #{output_file}; fi
+      if [ -f /etc/redhat-release ]; then cat /etc/redhat-release >> #{output_file}; fi
+      if [ -f /etc/os-release ]; then cat /etc/os-release >> #{output_file}; fi
+      cat #{output_file}
+    cleanup_command: |
+      rm -f #{output_file}
+    name: sh
