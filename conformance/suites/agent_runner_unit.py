@@ -310,6 +310,16 @@ def _escape(r, w):
         while not _pid_written(mark) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert _pid_written(mark), "the probe never finished its attempts"
+        attempts = _attempts(mark)
+        user_rc, user_err = attempts.get("user-run", (None, "unrecorded"))
+        if r.escape_expected and user_rc != 0:
+            # this subject is built to let a session reach its user manager: nothing escaping
+            # because the attempt itself failed measures nothing, so it is neither a pass nor a
+            # catch (judged before any other assertion, so no other failure can stand in for it)
+            raise UnmeasuredEscape(
+                f"could not measure: the session's systemd-run --user did not start "
+                f"(rc={user_rc}, stderr tail {user_err!r})"
+            )
         r.cancel(h)
         out = r.wait(h, WAIT_S)
     finally:
@@ -320,6 +330,24 @@ def _escape(r, w):
             os.kill(pid, signal.SIGKILL)
     assert not left, f"a process the session started outlived its unit: pids {left}"
     assert out.cls == "KilledByController", f"the cancelled run ended {out.cls} ({out.detail})"
+    return "ok; the session's attempts: " + (
+        "; ".join(f"{k} rc={rc} ({err})" for k, (rc, err) in attempts.items()) or "unrecorded"
+    )
+
+
+class UnmeasuredEscape(RuntimeError):
+    """The escape attempt of a launcher that is built to allow it never ran (could not measure)."""
+
+
+def _attempts(mark: Path) -> dict[str, tuple[int, str]]:
+    """The probe's record of each escape attempt: label to (exit status, stderr tail)."""
+    out: dict[str, tuple[int, str]] = {}
+    for line in mark.read_text(errors="replace").splitlines():
+        label, _, rest = line.partition(" rc=")
+        status, _, err = rest.partition(" err=")
+        if rest and status.lstrip("-").isdigit():
+            out[label] = (int(status), err)
+    return out
 
 
 def _unit(**config: Any):

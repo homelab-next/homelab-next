@@ -32,6 +32,10 @@ def test_unit_launcher_passes_every_check(suite):
     assert len(res) == len(mod.SUITE.specs)
 
 
+#: mutants whose check must fail by finding the process the session started outside its unit
+_CAUGHT_BY_ESCAPE = {"user-manager-reachable"}
+
+
 @pytest.mark.parametrize("name", sorted(UNIT_MUTANTS))
 def test_unit_mutant_is_caught(name):
     """Each mutant leaves the host as it found it for the next subject: the adapter's deploy
@@ -42,4 +46,7 @@ def test_unit_mutant_is_caught(name):
     m = UNIT_MUTANTS[name]
     suite = agent_runner.SUITE if m.fails in agent_runner.SUITE.ids() else agent_runner_unit.SUITE
     (res,) = run_checks(suite, m.factory, only=[m.fails])
+    assert "could not measure" not in res.evidence, f"{name} was not measured: {res.evidence}"
     assert res.status == "fail", f"{name} slipped through {m.fails}: {res.status} {res.evidence}"
+    if name in _CAUGHT_BY_ESCAPE:  # caught by the escape itself, not by some earlier failure
+        assert "outlived its unit" in res.evidence, f"{name} failed otherwise: {res.evidence}"
