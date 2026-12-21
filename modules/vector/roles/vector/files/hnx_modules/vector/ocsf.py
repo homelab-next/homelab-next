@@ -185,12 +185,15 @@ def _s(value: Any, limit: int = 256) -> str | None:
 
 
 def _int(value: Any) -> int | None:
+    """An integer the lake can hold (64 bits, signed), else None: one column out of range would have
+    the lake writer refuse the whole row."""
     if isinstance(value, bool):
         return None
     try:
-        return int(str(value).strip())
+        n = int(str(value).strip())
     except (TypeError, ValueError):
         return None
+    return n if -(2**63) <= n < 2**63 else None
 
 
 def _win_address(value: Any) -> str | None:
@@ -250,8 +253,8 @@ def parse_time(value: Any, fallback: datetime) -> str:
     collector's receive time when the event has none (never a time from the future of that)."""
     when: datetime | None = None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        secs = float(value) / 1000.0 if value > 1e11 else float(value)
         try:
+            secs = float(value) / 1000.0 if value > 1e11 else float(value)
             when = datetime.fromtimestamp(secs, UTC)
         except (OverflowError, OSError, ValueError):
             when = None
@@ -483,9 +486,11 @@ def _is_monitor_conn(rec: Any) -> bool:
 
 
 def _is_monitor_http(rec: Any) -> bool:
-    """A Zeek ``http.log`` record: a method and what was asked for."""
+    """A Zeek ``http.log`` record: a method and what was asked for (``sip.log`` has both too, and a
+    call id)."""
     return (
         isinstance(rec, Mapping)
+        and "call_id" not in rec
         and _s(rec.get("method"), 16) is not None
         and ("uri" in rec or "host" in rec)
     )
@@ -493,8 +498,10 @@ def _is_monitor_http(rec: Any) -> bool:
 
 def _monitor_direction(rec: Mapping[str, Any]) -> int:
     """1 inbound, 2 outbound, 3 lateral (both ends in the site's own networks), else 0."""
-    ends = (rec.get("local_orig"), rec.get("local_resp"))
-    return {(False, True): 1, (True, False): 2, (True, True): 3}.get(ends, 0)
+    orig, resp = rec.get("local_orig"), rec.get("local_resp")
+    if not isinstance(orig, bool) or not isinstance(resp, bool):
+        return 0
+    return {(False, True): 1, (True, False): 2, (True, True): 3}.get((orig, resp), 0)
 
 
 def monitor_conn(
@@ -568,7 +575,7 @@ def _siem_monitor_record(event: Mapping[str, Any]) -> Mapping[str, Any] | None:
     chose: ``zeek-dns`` keeps only a few fields in ``data``, ``json`` keeps them all as strings, so
     the line itself is the one complete, typed copy)."""
     line = event.get("full_log")
-    if not isinstance(line, str) or not line.startswith("{") or '"id.orig_h"' not in line:
+    if not isinstance(line, str) or not line.startswith("{") or 'orig_h"' not in line:
         return None
     try:
         rec = json.loads(line)

@@ -62,6 +62,8 @@ from tests.modules.vector_addrs import (
     DOC_B,
     LAKE,
     MODEL,
+    MON_SERVER,
+    MON_WEB,
     NAS_CLIENT,
     NAS_PEER,
     OTHER_DEST,
@@ -735,8 +737,8 @@ def test_the_goldens():
 NOT_FILLED = {
     "*": {
         "tlp": "the lake writer sets it from labels.hnx_tlp",
-        "src_endpoint.hostname": "no source sends one: names come from dns_activity",
-        "dst_endpoint.hostname": "no source sends one: names come from dns_activity",
+        "src_endpoint.hostname": "only CEF devices and the edge's access log name a host; else see dns_activity",
+        "dst_endpoint.hostname": "only CEF devices and the edge's access log name a host; else see dns_activity",
     },
     "authentication": {
         "dst_endpoint.port": "the login events name no port on the host",
@@ -751,8 +753,8 @@ NOT_FILLED = {
     "detection_finding": {"confidence_id": "the manager's rules carry none"},
     "dns_activity": {"message": "the other columns say it all"},
     "file_activity": {
-        "actor_process": "only a whodata event names one, and no host sends those",
-        "actor_user": "only a whodata event names one, and no host sends those",
+        "actor_process": "only a whodata event names one, and those fields are not mapped",
+        "actor_user": "only a whodata event names one, and those fields are not mapped",
     },
     "http_activity": {"message": "the other columns say it all"},
     "raw_archive": {"source": "route, source_kind and location hold it"},
@@ -1199,14 +1201,14 @@ def test_the_raw_row_carries_the_rule_level_and_the_agent_address(level, want):
     # both were empty on every row until 2026-12-21; a value the lake refuses must not cost the row
     event = {
         "timestamp": "2026-12-21T03:00:00.000+0000",
-        "agent": {"id": "007", "name": "sensor-host", "ip": "198.51.100.7"},
+        "agent": {"id": "007", "name": "sensor-host", "ip": DOC_A},
         "rule": {"id": "80792", "level": level},
         "full_log": "x",
         "labels": {"hnx_tlp": "amber"},
     }
     table, row = ocsf.map_event(event, "siem", "agent-stream", NOW)[0]
     assert table == "raw_archive"
-    assert (row.get("rule_level"), row["agent_ip"]) == (want, "198.51.100.7")
+    assert (row.get("rule_level"), row["agent_ip"]) == (want, DOC_A)
     schema = lake_tables.schema_from_json(
         json.loads((LAKE_WRITER_SCHEMAS / "raw_archive.v1.json").read_text())
     )
@@ -1333,13 +1335,13 @@ def _validates_in_the_lake(row, table="dns_activity"):
 
 _MON_CONN = {
     "ts": 1795390803.25, "uid": "CConn0001", "id.orig_h": DNS_CLIENT, "id.orig_p": 52675,
-    "id.resp_h": "198.51.100.66", "id.resp_p": 443, "proto": "tcp", "service": "ssl",
+    "id.resp_h": MON_SERVER, "id.resp_p": 443, "proto": "tcp", "service": "ssl",
     "duration": 0.13145995140075684, "orig_bytes": 44, "resp_bytes": 191, "conn_state": "SF", "local_orig": True,
     "local_resp": False, "missed_bytes": 0, "history": "ShADadFf", "orig_pkts": 1, "ip_proto": 6,
 }  # fmt: skip
 _MON_HTTP = {
     "ts": 1795390804.5, "uid": "CHttp0001", "id.orig_h": DNS_CLIENT, "id.orig_p": 51428,
-    "id.resp_h": "198.51.100.67", "id.resp_p": 8001, "trans_depth": 1, "method": "GET",
+    "id.resp_h": MON_WEB, "id.resp_p": 8001, "trans_depth": 1, "method": "GET",
     "host": "service.example.net:8001", "uri": "/health", "version": "1.1", "user_agent": "probe/1",
     "request_body_len": 0, "response_body_len": 15, "status_code": 200, "tags": [],
 }  # fmt: skip
@@ -1355,7 +1357,7 @@ def test_a_monitor_connection_through_the_siem_is_one_network_activity_row():
     (row,) = _made(_MON_CONN, "network_activity")
     assert (row["class_uid"], row["activity_id"], row["status_id"]) == (4001, 6, 1)
     assert row["src_endpoint"] == {"ip": DNS_CLIENT, "port": 52675}
-    assert row["dst_endpoint"] == {"ip": "198.51.100.66", "port": 443}
+    assert row["dst_endpoint"] == {"ip": MON_SERVER, "port": 443}
     assert (row["bytes_out"], row["bytes_in"], row["direction_id"]) == (44, 191, 2)
     assert (row["protocol_name"], row["connection_uid"]) == ("tcp", "CConn0001")
     assert row["message"] == "service=ssl state=SF duration=0.131"
@@ -1383,11 +1385,33 @@ def test_a_connections_state_and_direction(change, status, direction):
     _validates_in_the_lake(row, "network_activity")
 
 
+@pytest.mark.parametrize(
+    ("change", "gone"),
+    [
+        ({"local_orig": [], "local_resp": {}}, None),
+        ({"orig_bytes": 2**64 - 1}, "bytes_out"),
+        ({"resp_bytes": 2**63}, "bytes_in"),
+        ({"ts": 10**400}, None),
+    ],
+)
+def test_an_odd_value_costs_its_column_and_never_the_row(change, gone):
+    # an exception loses the event's other rows too; a number past 64 bits has the lake refuse the row
+    (row,) = _made({**_MON_CONN, **change}, "network_activity")
+    assert gone is None or gone not in row
+    assert row["direction_id"] == (0 if "local_orig" in change else 2)
+    _validates_in_the_lake(row, "network_activity")
+
+
+def test_a_sip_record_is_not_a_web_request():
+    rec = {**_MON_HTTP, "method": "INVITE", "uri": "sip:a@example.com", "call_id": "c1"}
+    assert _made(rec, "http_activity", "monitor-sip") == []
+
+
 def test_a_monitor_web_request_through_the_siem_is_one_http_activity_row():
     (row,) = _made(_MON_HTTP, "http_activity", "monitor-http")
     assert (row["http_method"], row["url"], row["http_status"]) == ("GET", "/health", 200)
     assert (row["bytes_in"], row["bytes_out"]) == (0, 15)
-    assert row["dst_endpoint"] == {"ip": "198.51.100.67", "port": 8001}
+    assert row["dst_endpoint"] == {"ip": MON_WEB, "port": 8001}
     assert (row["host_name"], row["user_agent"]) == ("service.example.net:8001", "probe/1")
     _validates_in_the_lake(row, "http_activity")
 
@@ -1432,6 +1456,13 @@ def test_a_monitor_dns_record_through_the_siem_is_one_ocsf_dns_row_with_its_answ
         row["time"] == "2026-11-22T23:40:03.250000Z"
     )  # the network monitor's ts, not the manager's timestamp
     _validates_in_the_lake(row)
+
+
+def test_a_monitor_dns_record_with_nested_ids_is_still_a_dns_row():
+    ends = {"orig_h": DNS_CLIENT, "orig_p": 5353, "resp_h": DNS_RESOLVER, "resp_p": 53}
+    rec = {"ts": 1795390803.25, "query": "a.example", "rcode": 0, "id": ends}
+    (row,) = _made(rec, "dns_activity", "json")
+    assert (row["query_hostname"], row["src_endpoint"]["ip"]) == ("a.example", DNS_CLIENT)
 
 
 def test_every_copy_of_one_monitor_record_is_the_same_dns_row():

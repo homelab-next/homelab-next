@@ -24,3 +24,5 @@ WEB_CLIENT = DOC3 + ".50"  # a client of the edge proxy
 DNS_CLIENT = DOC2 + ".74"  # a host whose DNS query the network monitor recorded
 DNS_RESOLVER = DOC2 + ".254"  # the resolver it asked
 DNS_ANSWER = DOC3 + ".9"  # an address a resolver answered with
+MON_SERVER = DOC3 + ".66"  # the server of a connection the network monitor recorded
+MON_WEB = DOC3 + ".67"  # the web server of a request it recorded
