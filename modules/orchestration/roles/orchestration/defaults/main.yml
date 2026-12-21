@@ -195,8 +195,20 @@ orchestration_scope:
 # optional: the MCP catalog of kinds (hnx mcp catalog render --client orchestrator), a file on the
 # control host; empty: no profile may declare grants
 orchestration_grants_catalog_src: ""
-# the lessons and runbooks registers are not read: a job's prompt carries none
+# the lessons and runbooks registers are not read: a job's prompt carries none. Set it false and give
+# orchestration_lessons_path (a directory of record files on the host the service can read: never under
+# /home, /root or /tmp, which its sandbox hides) to put matched lessons and runbooks in a prompt.
 orchestration_lessons_disabled: true
+orchestration_lessons_path: ""
+orchestration_runbooks_path: ""
+# only lessons with one of these statuses are carried (the lab: [open, partial], not yet fixed); empty: every active lesson
+orchestration_lessons_unfixed_statuses: []
+# how many of the best matched runbooks a prompt renders in full, as numbered steps with their verify lines (0 to 4)
+orchestration_runbooks_full: 2
+# optional: the sidecar mapping an agent key to its canonical systems, so records sharing a system are chosen
+orchestration_profile_systems_file: ""
+# optional: the directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent's as [key-ring]
+orchestration_keyring_dir: ""
 
 # --- the job API's callers (token digests only reach the host) ------------------------------------
 # Each reference resolves to one token of at least 32 characters, no whitespace, written to the host

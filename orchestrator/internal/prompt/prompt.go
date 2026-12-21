@@ -49,6 +49,18 @@ type Input struct {
 	// (config.Config.PromptContractTexts gives the site's list), an empty, non-nil slice meaning
 	// none (the site's opt-out, prompt_contracts: []).
 	Contracts []string
+	// KeyringDir is the directory of the generated key-ring files (<agent_key>.<lane>.yaml); ""
+	// = no [key-ring] block. A missing or invalid file leaves the block out and logs a notice.
+	KeyringDir string
+	// Systems are the canonical systems the profile works on (profile_systems_file): a record
+	// that shares one with them scores lessons.wSystem in the matcher.
+	Systems []string
+	// FullRunbooks is how many of the best matched runbooks render in full, as numbered steps
+	// with their verify lines; the others keep title and summary. 0 = none.
+	FullRunbooks int
+	// Logf receives the notices (a key-ring file left out, full runbooks dropped to summaries);
+	// nil = none.
+	Logf func(format string, args ...any)
 }
 
 // Meta is what a built prompt holds, for the job's provenance: the register records injected, by
@@ -56,14 +68,22 @@ type Input struct {
 type Meta struct {
 	LessonUIDs  []string
 	RunbookUIDs []string
-	SHA256      string
-	Bytes       int
+	// FullRunbookUIDs are the runbooks rendered in full, a subset of RunbookUIDs; SystemUIDs the
+	// records whose score includes the profile-systems bonus; Keyring is true when the prompt
+	// carries a [key-ring] block.
+	FullRunbookUIDs []string
+	SystemUIDs      []string
+	Keyring         bool
+	SHA256          string
+	Bytes           int
 }
 
 // Build composes the prompt. In order, each block separated by a blank line:
 //
 //  1. the task;
-//  2. [dispatch-context]: the lessons and runbooks matched to the task (and Paths);
+//     (the [key-ring] block, when Input.KeyringDir is set, follows the task);
+//  2. [dispatch-context]: the lessons and runbooks matched to the task (and Paths), the best
+//     FullRunbooks runbooks with their steps;
 //  3. the contracts, in order (DefaultContracts unless Input.Contracts is set);
 //  4. from the profile's prompt context, each only when the profile turns it on:
 //     [known-incidents] (known_incidents_key), [deterministic-facts] (facts), [own-state]
@@ -84,18 +104,21 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 		return "", Meta{}, fmt.Errorf("prompt: lane %q: want %s or %s", in.Lane, runner.LaneReal, runner.LaneShadow)
 	}
 	var meta Meta
-	var b strings.Builder
-	b.WriteString(in.Task)
+	// pre is the task and the key-ring block, post everything after the register block. The
+	// register block is the only part that shrinks when the prompt is over the bound, so the facts
+	// command runs once.
+	pre := in.Task
+	if kr := Keyring(in.KeyringDir, in.Profile.AgentKey, in.Lane, in.Logf); kr != "" {
+		pre += "\n\n" + kr
+		meta.Keyring = true
+	}
+	var post strings.Builder
 	add := func(block string) {
 		if block != "" {
-			b.WriteString("\n\n")
-			b.WriteString(block)
+			post.WriteString("\n\n")
+			post.WriteString(block)
 		}
 	}
-
-	regs, lids, rids := lessons.ResolveContextFor(in.Index, in.Task, in.Paths)
-	add(regs)
-	meta.LessonUIDs, meta.RunbookUIDs = lids, rids
 
 	contracts := in.Contracts
 	if contracts == nil {
@@ -134,7 +157,24 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 		add(text)
 	}
 
-	out := b.String()
+	// The register block with the most full runbooks asked for; over the bound, one fewer full
+	// runbook at a time, down to summaries only, before the prompt fails.
+	var out string
+	for full := max(in.FullRunbooks, 0); ; full = min(full, len(meta.FullRunbookUIDs)) - 1 {
+		res := lessons.ResolveContextQuery(in.Index, lessons.Query{Task: in.Task, Paths: in.Paths, Systems: in.Systems, FullRunbooks: full})
+		out = pre
+		if res.Payload != "" {
+			out += "\n\n" + res.Payload
+		}
+		out += post.String()
+		meta.LessonUIDs, meta.RunbookUIDs, meta.FullRunbookUIDs, meta.SystemUIDs = res.LessonUIDs, res.RunbookUIDs, res.FullRunbookUIDs, res.SystemUIDs
+		if len(out) <= MaxPromptBytes || full <= 0 {
+			break
+		}
+		if in.Logf != nil && len(res.FullRunbookUIDs) > 0 {
+			in.Logf("prompt: %d bytes is over the %d-byte bound: dropping a full runbook to its summary", len(out), MaxPromptBytes)
+		}
+	}
 	if len(out) > MaxPromptBytes {
 		return "", Meta{}, fmt.Errorf("prompt: %d bytes, over the %d-byte bound (the task is %d bytes)", len(out), MaxPromptBytes, len(in.Task))
 	}

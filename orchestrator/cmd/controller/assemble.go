@@ -37,6 +37,8 @@ type site struct {
 	profiles *profile.Registry
 	catalog  *grants.Catalog
 	lessons  *lessons.Index
+	// profileSystems maps an agent key to its canonical systems (profile_systems_file); nil = none.
+	profileSystems map[string][]string
 	// contracts are the dispatch prompt's contracts, loaded once (Config.PromptContractTexts).
 	contracts []string
 	runner    runner.Runner
@@ -108,10 +110,31 @@ func loadSite(path string) (*site, []error) {
 	if lp, rp, err := cfg.Registers(); err != nil {
 		problems = append(problems, fmt.Errorf("config: %w", err))
 	} else if lp != "" {
-		if ix, err := lessons.LoadConfigured(s.path(lp), s.path(rp)); err != nil {
+		if ix, err := lessons.LoadConfiguredWith(s.path(lp), s.path(rp), lessons.Options{UnfixedStatuses: cfg.LessonsUnfixedStatuses}); err != nil {
 			problems = append(problems, fmt.Errorf("registers: %w", err))
 		} else {
 			s.lessons = ix
+		}
+	}
+	if cfg.ProfileSystemsFile != "" {
+		if ps, err := lessons.LoadProfileSystems(s.path(cfg.ProfileSystemsFile)); err != nil {
+			problems = append(problems, fmt.Errorf("profile_systems_file: %w", err))
+		} else {
+			s.profileSystems = ps
+			if s.profiles != nil {
+				for _, k := range slices.Sorted(maps.Keys(ps)) {
+					if _, err := s.profiles.Resolve(k); err != nil {
+						s.notes = append(s.notes, "profile_systems_file lists agent key "+k+", which has no profile")
+					}
+				}
+			}
+		}
+	}
+	if cfg.KeyringDir != "" {
+		if fi, err := os.Stat(s.path(cfg.KeyringDir)); err != nil {
+			problems = append(problems, fmt.Errorf("keyring_dir: %w", err))
+		} else if !fi.IsDir() {
+			problems = append(problems, fmt.Errorf("keyring_dir %s is not a directory", cfg.KeyringDir))
 		}
 	}
 	if c, err := cfg.PromptContractTexts(s.dir, prompt.DefaultContracts()); err != nil {

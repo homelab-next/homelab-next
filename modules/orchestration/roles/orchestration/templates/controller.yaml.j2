@@ -117,7 +117,24 @@ profiles_dir: {{ orchestration_profiles_dir | to_json }}
 {% if orchestration_grants_catalog_src != '' %}
 grants_catalog: {{ (orchestration_config_dir ~ '/mcp-catalog.yaml') | to_json }}
 {% endif %}
-lessons_disabled: {{ orchestration_lessons_disabled | bool | to_json }}
+{% if orchestration_lessons_disabled | bool %}
+lessons_disabled: true
+{% else %}
+lessons_path: {{ orchestration_lessons_path | to_json }}
+{% if orchestration_runbooks_path != '' %}
+runbooks_path: {{ orchestration_runbooks_path | to_json }}
+runbooks_full: {{ orchestration_runbooks_full | int }}
+{% endif %}
+{% if orchestration_lessons_unfixed_statuses | length > 0 %}
+lessons_unfixed_statuses: {{ orchestration_lessons_unfixed_statuses | to_json }}
+{% endif %}
+{% if orchestration_profile_systems_file != '' %}
+profile_systems_file: {{ orchestration_profile_systems_file | to_json }}
+{% endif %}
+{% endif %}
+{% if orchestration_keyring_dir != '' %}
+keyring_dir: {{ orchestration_keyring_dir | to_json }}
+{% endif %}
 prompt_contracts: []
 api_max_unfinished_per_caller: {{ orchestration_api_max_unfinished_per_caller | int }}
 api_auth:

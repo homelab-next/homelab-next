@@ -467,7 +467,7 @@ the configuration, the catalog and every profile, and renders every profile's tw
 
 `orchestrator/cmd/controller` (PR 2.7b) has three commands. Relative paths in the configuration
 (`db_path`, `profiles_dir`, `grants_catalog`, `lessons_path`, `runbooks_path`,
-`api_auth.tokens_file`, as `prompt_dir` already was) are read from the configuration file's
+`api_auth.tokens_file`, `profile_systems_file`, `keyring_dir`, as `prompt_dir` already was) are read from the configuration file's
 directory.
 
 The lab-in-a-box runs the controller (`compose/lab-in-a-box/orchestrator`, built from this
@@ -711,6 +711,29 @@ tools or what the run may do; the entries sit between `<<<register-data>>>` and
 format and line-break character removed and no marker left in it, so register text can neither
 close the block early nor pose as the prompt's own lines. Records are named by uid.
 
+**Which lessons.** `lessons_unfixed_statuses` (a list of lower-case statuses; unset keeps every active
+lesson, as before) limits the lessons to those whose status, with its transition events applied, is
+listed: the lab sets `[open, partial]`, so a lesson already `controlled` is not repeated to an agent.
+It does not touch runbooks, and an empty list, a repeated or malformed status, or the key with
+`lessons_disabled` is refused.
+
+**Runbook checklists.** The reader parses a runbook's `## Steps` section: `N. text` starts a step and
+an indented `- verify: text` line gives its check (continuation lines join the line above). The best
+`runbooks_full` matched runbooks (0 to 4; unset is 2) render in full inside the same data fence, as
+`Steps:` with each step numbered and its verify line under it, every line quoted as above but bounded
+at 600 characters and at most 30 steps a runbook; further matches, and a runbook with no parsed steps,
+keep title, summary and purpose. A runbook with no steps does not use up one of the places.
+
+**Systems.** `profile_systems_file` (relative to the configuration's directory) is a sidecar of
+`profiles:`, a mapping from an agent key to the canonical systems it works on, read strictly (a
+repeated key, an unknown top-level key, a malformed id are errors). A lesson or runbook that declares
+`match` and lists a system the job's profile works on scores `lessons.wSystem` (3, equal to the floor)
+for each such system, at most two, so it qualifies with no keyword or path hit; a keyword or path hit
+still outranks it, and the four-of-each cap and the floor are unchanged. A record without `match` is
+still never matched. A key in the file with no profile is a notice at check. The job's provenance
+(`prompt.Meta`) names the records chosen, the ones rendered in full and the ones the systems bonus
+helped.
+
 None of the example registers' records declares `match`, so none of them is ever injected; the
 reader's fixtures (`orchestrator/internal/lessons/testdata`) are records the register's own
 validation accepts (`tests/registers/test_register_match.py`).
@@ -894,14 +917,24 @@ controller's configuration" above).
 
 ### A job's prompt
 
-`prompt.Build` composes, in order and separated by blank lines: the task (the profile's `default_task_description`, the standing charter, always first; a job's supplied task is added under it after a `## Task for this run` heading, and stands alone when the profile has no charter); the register context
-(`lessons.ResolveContextFor`, with the paths the job names); the site's contracts; then, each only
+`prompt.Build` composes, in order and separated by blank lines: the task (the profile's `default_task_description`, the standing charter, always first; a job's supplied task is added under it after a `## Task for this run` heading, and stands alone when the profile has no charter); the `[key-ring]` block
+(only when `keyring_dir` is set); the register context (`lessons.ResolveContextQuery`, with the
+paths the job names and the profile's systems); the site's contracts; then, each only
 when the profile's `prompt_context` turns it on, `[known-incidents]`, `[deterministic-facts]`,
 `[own-state]` and `[prior-cursor]`; then the appendix texts for every lane and for the job's lane.
-It returns the uids of the records it quoted and the sha256 and length of the exact text. A lane
+It returns the uids of the records it quoted (and which of them rendered in full, and which scored
+the systems bonus), whether a key-ring block was added, and the sha256 and length of the exact text. A lane
 other than `real` or `shadow` is an error; nothing else is. A state file that cannot be read, or a
 facts command that fails, leaves its block out and never fails a dispatch.
 
+- **Key ring.** With `keyring_dir` set, the block is `[key-ring] ` and the `human_text` of
+  `<keyring_dir>/<agent_key>.<lane>.yaml` (`real` or `shadow`, the job's lane): what the agent can
+  reach and cannot. The file is read strictly: a regular file (never a link) of at most 128 KiB, the
+  closed shape the overlay's generator writes (an unknown key anywhere is refused), `schema_version: 1`,
+  `agent_key` and `lane` equal to the job's, and a `human_text` that is not empty, at most 16 KiB
+  and free of control characters other than newlines. A missing or invalid file leaves the block out,
+  logs one notice and never fails the dispatch, as for a state block; the check fails only when
+  `keyring_dir` itself is not a directory.
 - **Contracts.** Three are built in (`prompt.DefaultContracts`): `[evidence-appendix]` (the exact
   query behind every claim a decision could rest on), `[loop-detection]` (stop re-deriving a
   conclusion already reached) and `[required-tool-call]` (a run is done only once it has called its
@@ -951,7 +984,9 @@ facts command that fails, leaves its block out and never fails a dispatch.
   line is taken); the cursor store sits in a fence no stored backtick can close. The register context is
   quoted between its own markers as data (above).
 - **The whole prompt** is at most `prompt.MaxPromptBytes` (1 MiB). A larger one is an error, never
-  cut, since a cut would drop the task's end or a contract unseen.
+  cut, since a cut would drop the task's end or a contract unseen. Before it is an error, the
+  runbooks rendered in full ("Lessons and runbooks in a job's prompt") drop back to summaries, one
+  at a time, and each drop is logged.
 
 ### The run queue
 

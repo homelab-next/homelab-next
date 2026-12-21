@@ -142,7 +142,9 @@ func TestCheck_EachRefusal(t *testing.T) {
 		"tokens file a folder": {replace("tokens_file: api-tokens.yaml", "tokens_file: state"), "not a regular file"},
 		"open lock directory": {replace("needs_interlock: false}", "needs_interlock: true}\nlock_path: "+openDir+"/interlock.lock"),
 			"writable by group or others"},
-		"unknown exit class": {replace("{argv: [/bin/true]}", "{argv: [/bin/true], exit_classes: {9: no-such-class}}"), "names no runner class"},
+		"keyring dir is file": {func(s string) string { return s + "keyring_dir: api-tokens.yaml\n" }, "not a directory"},
+		"unfixed bad status":  {func(s string) string { return s + "lessons_unfixed_statuses: [Open]\n" }, "lessons_unfixed_statuses"},
+		"unknown exit class":  {replace("{argv: [/bin/true]}", "{argv: [/bin/true], exit_classes: {9: no-such-class}}"), "names no runner class"},
 		"pool refused": {replace("needs_interlock: false}", "needs_interlock: false, load_probe_urls: [http://engine-a.example.internal/metrics]}"),
 			"backends:"},
 	} {
@@ -870,5 +872,34 @@ func TestRunStatusCommand_ScrubbedEnvironment(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "PATH=") {
 		t.Errorf("PATH (a base variable) is gone: %q", out)
+	}
+}
+
+// The new register-prompt keys load from the config's directory and pass the check.
+func TestCheck_KeyringProfileSystemsAndUnfixedStatuses(t *testing.T) {
+	cfg, dir := siteConfig(t, func(s string) string {
+		return s + "keyring_dir: keyring\nprofile_systems_file: ps.yml\nlessons_unfixed_statuses: [open, partial]\nrunbooks_full: 1\n"
+	})
+	if err := os.Mkdir(filepath.Join(dir, "keyring"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "ps.yml"), "profiles:\n  collector: [lake]\n  ghost: [lake]\n", 0o600)
+	code, out, errs := runCmd(t, "check", "--config", cfg)
+	if code != exitOK {
+		t.Fatalf("check = %d\n%s%s", code, out, errs)
+	}
+	if !strings.Contains(out+errs, "ghost") {
+		t.Errorf("a profile_systems_file key with no profile is not noted:\n%s%s", out, errs)
+	}
+}
+
+// An unreadable profile_systems_file or keyring_dir fails the check (exit 2: unreadable file).
+func TestCheck_UnreadableRegisterPromptPaths(t *testing.T) {
+	for key, want := range map[string]string{"profile_systems_file: state/missing.yml\n": "profile_systems_file", "keyring_dir: state/no-such-dir\n": "keyring_dir"} {
+		cfg, _ := siteConfig(t, func(s string) string { return s + key })
+		code, out, errs := runCmd(t, "check", "--config", cfg)
+		if code == exitOK || !strings.Contains(out+errs, want) {
+			t.Errorf("%s: check = %d\n%s%s", key, code, out, errs)
+		}
 	}
 }

@@ -44,7 +44,7 @@ var (
 // sections maps each body heading this package reads to its field.
 var sections = map[string]map[string]string{
 	"lessons":  {"Symptom": "symptom", "Preventive control": "preventive_control", "Method": "method"},
-	"runbooks": {"Purpose": "purpose"},
+	"runbooks": {"Purpose": "purpose", "Steps": "steps"},
 }
 
 // record is one record file: its front matter (decoded into the caller's type) and the sections

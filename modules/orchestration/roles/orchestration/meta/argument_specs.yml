@@ -304,8 +304,33 @@ argument_specs:
         default: ''
       orchestration_lessons_disabled:
         type: bool
-        description: Read no lessons or runbooks into a job's prompt (must be true here).
+        description: Read no lessons or runbooks into a job's prompt. False needs orchestration_lessons_path.
         default: true
+      orchestration_lessons_path:
+        type: str
+        description: 'The lessons register directory on the host (an absolute path the service can read, never under /home, /root or /tmp). Needs orchestration_lessons_disabled false.'
+        default: ''
+      orchestration_runbooks_path:
+        type: str
+        description: 'The runbooks register directory on the host; needs orchestration_lessons_path.'
+        default: ''
+      orchestration_lessons_unfixed_statuses:
+        type: list
+        elements: str
+        description: 'Only lessons with one of these statuses are carried in a prompt (the lab: open and partial). Empty: every active lesson.'
+        default: []
+      orchestration_runbooks_full:
+        type: int
+        description: 'How many of the best matched runbooks a prompt renders in full, as numbered steps with their verify lines (0 to 4). Used with orchestration_runbooks_path.'
+        default: 2
+      orchestration_profile_systems_file:
+        type: str
+        description: 'The sidecar mapping an agent key to its canonical systems; a lesson or runbook sharing a system scores a bonus. Needs the registers on.'
+        default: ''
+      orchestration_keyring_dir:
+        type: str
+        description: 'The directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent''s human_text as a [key-ring] block. Empty: none.'
+        default: ''
       orchestration_admin_ref:
         type: str
         description: 'secret: reference of the operator''s admin token.'

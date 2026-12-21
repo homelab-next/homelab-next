@@ -336,6 +336,38 @@ def test_a_profile_the_site_dropped_is_removed_and_the_health_profile_follows_th
     assert cfg["runner"]["exec"]["argv"] == ["/usr/local/bin/real-agent", "--home", "{home}"]
 
 
+def test_registers_and_the_key_ring_render_when_asked_for(tmp_path, binary):
+    r, _ = main(
+        tmp_path,
+        binary,
+        orchestration_lessons_disabled=False,
+        orchestration_lessons_path="/srv/registers/lessons",
+        orchestration_runbooks_path="/srv/registers/runbooks",
+        orchestration_lessons_unfixed_statuses=["open", "partial"],
+        orchestration_runbooks_full=1,
+        orchestration_profile_systems_file="/srv/registers/profile-systems.yml",
+        orchestration_keyring_dir="/srv/orchestration/keyring",
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert "lessons_disabled" not in cfg
+    assert (
+        cfg["lessons_path"] == "/srv/registers/lessons"
+        and cfg["runbooks_path"] == "/srv/registers/runbooks"
+    )
+    assert cfg["lessons_unfixed_statuses"] == ["open", "partial"] and cfg["runbooks_full"] == 1
+    assert cfg["profile_systems_file"] == "/srv/registers/profile-systems.yml"
+    assert cfg["keyring_dir"] == "/srv/orchestration/keyring"
+
+
+def test_the_key_ring_alone_leaves_the_registers_off(tmp_path, binary):
+    r, _ = main(tmp_path, binary, orchestration_keyring_dir="/srv/orchestration/keyring")
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert cfg["lessons_disabled"] is True and cfg["keyring_dir"] == "/srv/orchestration/keyring"
+    assert not {"lessons_path", "runbooks_path", "runbooks_full", "profile_systems_file"} & set(cfg)
+
+
 BAD = [
     ("bind_name", {"orchestration_bind": "orchestrator.example.internal"}),
     ("bind_all", {"orchestration_bind": "0.0.0.0"}),
@@ -349,6 +381,17 @@ BAD = [
     ("memory", {"orchestration_memory_max": "plenty"}),
     ("scope_missing_key", {"orchestration_scope": {"denied_roots": ["owner"]}}),
     ("lessons_on", {"orchestration_lessons_disabled": False}),
+    ("lessons_path_while_disabled", {"orchestration_lessons_path": "/srv/registers/lessons"}),
+    ("lessons_path_in_home", {"orchestration_lessons_disabled": False, "orchestration_lessons_path": "/" + "home/x/registers/lessons"}),
+    ("lessons_path_relative", {"orchestration_lessons_disabled": False, "orchestration_lessons_path": "registers/lessons"}),
+    ("runbooks_without_lessons_path", {"orchestration_lessons_disabled": False, "orchestration_runbooks_path": "/srv/registers/runbooks"}),
+    ("statuses_while_disabled", {"orchestration_lessons_unfixed_statuses": ["open"]}),
+    ("status_bad", {"orchestration_lessons_disabled": False, "orchestration_lessons_path": "/srv/registers/lessons", "orchestration_lessons_unfixed_statuses": ["Open"]}),
+    ("status_repeated", {"orchestration_lessons_disabled": False, "orchestration_lessons_path": "/srv/registers/lessons", "orchestration_lessons_unfixed_statuses": ["open", "open"]}),
+    ("runbooks_full_range", {"orchestration_runbooks_full": 9}),
+    ("systems_file_while_disabled", {"orchestration_profile_systems_file": "/srv/registers/ps.yml"}),
+    ("keyring_dir_relative", {"orchestration_keyring_dir": "keyring"}),
+    ("keyring_dir_in_tmp", {"orchestration_keyring_dir": "/tmp/keyring"}),
     ("health_job", {"orchestration_health_job": "maybe"}),
     ("no_backend", {"orchestration_backends": []}),
     ("dup_backend", {"orchestration_backends": [{"name": "a"}, {"name": "a"}]}),
