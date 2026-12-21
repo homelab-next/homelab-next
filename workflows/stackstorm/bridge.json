@@ -3,6 +3,18 @@
   "content_type": "application/json",
   "subscriptions": [
     {
+      "durable": "st2-agent-job-accepted",
+      "rules": [
+        "homelabnext.on_agent_accepted_page"
+      ],
+      "sources": [
+        "svc:agent-jobs",
+        "svc:llm-orchestrator",
+        "svc:orchestrator"
+      ],
+      "subject": "homelabnext.agent.job.accepted"
+    },
+    {
       "durable": "st2-agent-job-failed",
       "rules": [
         "homelabnext.on_agent_job_retry"
@@ -13,6 +25,18 @@
         "svc:orchestrator"
       ],
       "subject": "homelabnext.agent.job.failed"
+    },
+    {
+      "durable": "st2-agent-job-rejected",
+      "rules": [
+        "homelabnext.on_agent_rejected_escalate"
+      ],
+      "sources": [
+        "svc:agent-jobs",
+        "svc:llm-orchestrator",
+        "svc:orchestrator"
+      ],
+      "subject": "homelabnext.agent.job.rejected"
     },
     {
       "durable": "st2-decision-requested",

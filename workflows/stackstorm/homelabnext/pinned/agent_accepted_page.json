@@ -1,0 +1,294 @@
+{
+  "coalesce": {
+    "key": "$event.data.agent_key",
+    "window_s": 600
+  },
+  "digest": "sha256:fe3301b4886f176938d11650e1276ca4d970713bd6d4a2d9e543a923073655b3",
+  "mode": "shadow",
+  "pack": {
+    "actor": "profile:workflow-agents",
+    "broker_manifest": "workflows/broker.manifest.json",
+    "description": "Page the operator when an accepted agent run reports the verdict page.",
+    "fixtures": [
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0001",
+            "shadow": false,
+            "verdict": "page"
+          },
+          "id": "evt-accepted-0001",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0001",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "notify.page",
+              "params": {
+                "agent": "demo-monitor",
+                "alert_id": "run-0001",
+                "rota": "lab-watch",
+                "run_id": "run-0001",
+                "title": "agent verdict: page"
+              },
+              "result": "executed",
+              "target": "svc:notify"
+            }
+          ]
+        },
+        "name": "page-verdict-pages"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [],
+            "mode": "enforce",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0002",
+            "shadow": false,
+            "verdict": "page"
+          },
+          "id": "evt-accepted-0002",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0002",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "notify.page",
+              "params": {
+                "agent": "demo-monitor",
+                "alert_id": "run-0002",
+                "rota": "lab-watch",
+                "run_id": "run-0002",
+                "title": "agent verdict: page"
+              },
+              "result": "executed",
+              "target": "svc:notify"
+            }
+          ]
+        },
+        "name": "enforce-mode-page-verdict-pages"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0003",
+            "shadow": false,
+            "verdict": "page"
+          },
+          "id": "evt-accepted-0003",
+          "source": "svc:llm-orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0003",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "notify.page",
+              "params": {
+                "agent": "demo-monitor",
+                "alert_id": "run-0003",
+                "rota": "lab-watch",
+                "run_id": "run-0003",
+                "title": "agent verdict: page"
+              },
+              "result": "executed",
+              "target": "svc:notify"
+            }
+          ]
+        },
+        "name": "old-controller-source-pages"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0004",
+            "shadow": false,
+            "verdict": "no-page"
+          },
+          "id": "evt-accepted-0004",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0004",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "no-page-verdict-is-quiet"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0005",
+            "shadow": false,
+            "verdict": "could-not-measure"
+          },
+          "id": "evt-accepted-0005",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0005",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "could-not-measure-verdict-is-quiet"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0006",
+            "shadow": false,
+            "verdict": "none"
+          },
+          "id": "evt-accepted-0006",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0006",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "none-verdict-is-quiet"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0007",
+            "shadow": false,
+            "verdict": "page"
+          },
+          "id": "evt-accepted-0007",
+          "source": "svc:status-hub",
+          "specversion": "1.0",
+          "subject": "run-0007",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "another-producer-ignored"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0008",
+            "shadow": true,
+            "verdict": "page"
+          },
+          "id": "evt-accepted-0008",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0008",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "shadow-lane-page-verdict-is-quiet"
+      }
+    ],
+    "pack": "agent-accepted-page",
+    "steps": [
+      {
+        "action": "notify.page",
+        "id": "page",
+        "kind": "action",
+        "params": {
+          "agent": "$event.data.agent_key",
+          "alert_id": "$event.data.run_id",
+          "rota": "lab-watch",
+          "run_id": "$event.data.run_id",
+          "title": "agent verdict: page"
+        },
+        "target": "svc:notify"
+      }
+    ],
+    "trigger": {
+      "event": "homelabnext.agent.job.accepted",
+      "where": [
+        {
+          "in": [
+            "svc:orchestrator",
+            "svc:llm-orchestrator",
+            "svc:agent-jobs"
+          ],
+          "ref": "$event.source"
+        },
+        {
+          "equals": false,
+          "ref": "$event.data.shadow"
+        },
+        {
+          "in": [
+            "page"
+          ],
+          "ref": "$event.data.verdict"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "risky": {
+    "page": false
+  }
+}

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx workflows st2``: the rendered StackStorm pack, its checks, and the runtime it calls.
 
-Hermetic: no StackStorm.  Rendered documents are checked against the fields st2 3.8 requires
+Hermetic: no engine.  Rendered documents are checked against the fields st2 3.8 requires
 (``st2.SHAPES``); rule criteria are evaluated by :func:`st2_matches`, a transcription of
 ``st2reactor/rules/filter.py`` and ``st2common/operators.py`` for the four operators the renderer
 emits, against every event example and fixture in the repository.
@@ -72,8 +72,8 @@ def pinned_dir(tmp_path, b: dict | None = None, packs: dict | None = None):
     """The ``pinned/`` directory of a tree rendered from ``b`` and ``packs``, written out."""
     res = go(b or binding(), packs)
     assert res.problems == [], [str(p) for p in res.problems]
-    st2.write(res.files, tmp_path / "st2")
-    return tmp_path / "st2" / "homelabnext" / "pinned"
+    st2.write(res.files, tmp_path / "pack")
+    return tmp_path / "pack" / "homelabnext" / "pinned"
 
 
 def calls_of(out: dict) -> list[dict]:
@@ -118,7 +118,7 @@ def lookup(payload, key: str):
 
 
 def st2_matches(rule: dict, body: dict) -> bool:
-    """Would StackStorm fire ``rule`` for a webhook POST of ``body``? (all criteria must hold)."""
+    """Would the engine fire ``rule`` for a webhook POST of ``body``? (all criteria must hold)."""
     payload = {"headers": {}, "body": body}
     for key, crit in (rule.get("criteria") or {}).items():
         value, op, pat = lookup(payload, key), crit["type"], crit.get("pattern")
@@ -167,7 +167,7 @@ def corpus() -> list[dict]:
 
 
 class KV:
-    """The StackStorm datastore with TTLs, on a fake clock."""
+    """The engine's datastore with TTLs, on a fake clock."""
 
     def __init__(self):
         self.now, self.items = 0.0, {}
@@ -392,7 +392,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 6 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 8 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -653,7 +653,7 @@ def test_a_scheduled_pack_becomes_a_crontimer_rule():
     }
     assert "criteria" not in rule and rule["action"]["parameters"]["fired_at"]
     subjects = [s["subject"] for s in json.loads(res.files["bridge.json"])["subscriptions"]]
-    assert "homelabnext.schedule.fired" not in subjects  # the clock is StackStorm's own
+    assert "homelabnext.schedule.fired" not in subjects  # the clock is the engine's own
     assert ("st2-cron", "nightly-digest") in _problems(*_sched("61 6 * * *"))
     assert ("st2-trigger", "nightly-digest") in _problems(*_sched(sid="other"))
 
@@ -1144,7 +1144,7 @@ def test_hostile_event_text_never_reaches_an_action_parameter_unencoded(tmp_path
     assert raw["reason"] == "invalid-event"  # an object is refused: st2 would have rendered it
 
 
-def test_stackstorm_jinja_sees_no_marker_in_any_parameter(tmp_path):
+def test_engine_jinja_sees_no_marker_in_any_parameter(tmp_path):
     jinja2 = pytest.importorskip("jinja2")
     env = jinja2.Environment()
     env.filters["to_json_string"] = lambda v: json.dumps(v, separators=(",", ": "))
@@ -1229,7 +1229,9 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
     assert {(p.rule, p.detail.split(":")[0]) for p in res.problems} == {
         ("st2-handler", name)
         for name in (
+            "agent-accepted-page",
             "agent-job-retry",
+            "agent-rejected-escalate",
             "alert-diagnose",
             "crash-loop-triage",
             "proposal-validate",
@@ -1361,7 +1363,7 @@ def test_the_approved_run_rule_takes_the_promotion_gate_and_its_name():
     assert ("st2-duplicate", "approved-run") in _problems(b, packs)
 
 
-def test_an_approved_request_st2_submitted_runs_exactly_once(tmp_path):
+def test_an_approved_request_the_engine_submitted_runs_exactly_once(tmp_path):
     """Live step -> held -> a person approves -> the broker's decision.returned on the bus ->
     the bridge -> the rule -> admit -> the approved-run step -> the broker runs it, once."""
     bus = FakeEventBus()

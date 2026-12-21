@@ -1,8 +1,16 @@
 {
-  "binding": "sha256:04fd85f379e317478af1968a3a5444e1a0bb89a0014ce338cc86655399c1dd3a",
+  "binding": "sha256:5c9b7418962504eef4db974b528f04044556eac89860919ea1d177fe3698a4f0",
   "packs": {
+    "agent-accepted-page": {
+      "digest": "sha256:fe3301b4886f176938d11650e1276ca4d970713bd6d4a2d9e543a923073655b3",
+      "mode": "shadow"
+    },
     "agent-job-retry": {
       "digest": "sha256:b130f7166f49b906a63cfd21b854baec564bf3eb4576d8c07b39d0e8115b3d3a",
+      "mode": "shadow"
+    },
+    "agent-rejected-escalate": {
+      "digest": "sha256:2f08c7e6ca0b7b2556a7e4499bc156f548ac65c46986da2241177f83b7e32147",
       "mode": "shadow"
     },
     "alert-diagnose": {

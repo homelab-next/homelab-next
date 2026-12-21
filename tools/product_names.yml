@@ -341,6 +341,12 @@ moved:
     reason: "the rendered rule of the proposal-validate-vault pack (C-024) names the engine's webhook trigger type, as every rendered rule does; the same change took two mentions out of the st2 tests"
     to: workflows/stackstorm/homelabnext/rules/on_crash_loop_triage.yaml
     reason: "the rendered rule of the crash-loop-triage pack: every rendered rule names the engine's webhook trigger type; the same change took one mention out of the tests that name the engine"
+  - from: tests/workflows/test_workflows_st2.py
+    to: workflows/stackstorm/homelabnext/rules/on_agent_accepted_page.yaml
+    reason: "the rendered rule of the agent-accepted-page pack (N02) names the engine's webhook trigger type, as every rendered rule does; the same change took prose mentions of the engine out of the st2 tests (the engine is named by its slot)"
+  - from: tests/workflows/test_workflows_st2.py
+    to: workflows/stackstorm/homelabnext/rules/on_agent_rejected_escalate.yaml
+    reason: "the rendered rule of the agent-rejected-escalate pack (N04) names the engine's webhook trigger type, as every rendered rule does; the same change took prose mentions of the engine out of the st2 tests (the engine is named by its slot)"
   - from: homelabnext/workflows/st2.py
     to: workflows/stackstorm/homelabnext/actions/container_crash_triage.py
     reason: "the rendered container crash triage action (PRJ-067 step 3) carries the renderer's header, which names the binding file like every rendered action; the same change took one product name out of a renderer message (the engine is named by its slot)"

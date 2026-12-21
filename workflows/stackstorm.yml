@@ -44,6 +44,17 @@ rules:
     id: D02
     mode: shadow
     coalesce: {key: $event.data.instance, window_s: 600}
+  # N02: an accepted agent run whose verdict is page pages the operator; N04: a rejected run of an
+  # enforce-mode contract does (docs/stackstorm.md "Acceptance packs"); a burst of one agent's
+  # pages is one page
+  - pack: agent-accepted-page
+    id: N02
+    mode: shadow
+    coalesce: {key: $event.data.agent_key, window_s: 600}
+  - pack: agent-rejected-escalate
+    id: N04
+    mode: shadow
+    coalesce: {key: $event.data.agent_key, window_s: 600}
 # A03: runs a request a live step above submitted and the broker held, once a person approved it
 # (homelabnext.decision.returned from the broker).  Only requests StackStorm recorded at submit,
 # for a bound live pack, still pending and approved; the broker re-decides and runs it once.

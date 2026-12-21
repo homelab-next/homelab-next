@@ -832,11 +832,14 @@ def test_events_bus_config_grants_each_user_its_allow_lists_only(tmp_path):
 INTAKE_USER = {"user": "hnx-events-intake", "password_ref": "secret:events/intake",
                "publish": ["lab.homelabnext.agent.job.failed", "lab.homelabnext.agent.job.finished",
                            "lab.homelabnext.agent.job.started",
+                           "lab.homelabnext.agent.job.accepted",
+                           "lab.homelabnext.agent.job.rejected",
                            "$JS.API.STREAM.INFO.LAB", "$JS.API.STREAM.INFO.LAB_DLQ"],
                "subscribe": ["_INBOX.hnx-events-intake.>"]}  # fmt: skip
 INTAKE_PUB = {"name": "agent-jobs", "token": "secret:orchestration/events-token",
               "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished",
-                        "homelabnext.agent.job.started"],
+                        "homelabnext.agent.job.started", "homelabnext.agent.job.accepted",
+                        "homelabnext.agent.job.rejected"],
               "sources": ["svc:orchestrator"]}  # fmt: skip
 INTAKE = {**EVENTS, "events_bus_users": [*BUS_USERS, INTAKE_USER],
           "events_bus_intake_enabled": True, "events_bus_intake_stream": "LAB",

@@ -21,13 +21,16 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 #: Producer -> the event types it emits, all of them from one in-order outbox.  The controller's
-#: are ``orchestrator/internal/queue/events.go`` ``EventJob*`` (a test reads them from there).
+#: are every ``homelabnext.agent.job.*`` string in the controller's Go sources (a test reads
+#: them from there, so a type added in any file under orchestrator/ fails it until it joins).
 TYPE_SETS: Mapping[str, frozenset[str]] = {
     "the orchestration controller": frozenset(
         {
             "homelabnext.agent.job.started",
             "homelabnext.agent.job.finished",
             "homelabnext.agent.job.failed",
+            "homelabnext.agent.job.accepted",
+            "homelabnext.agent.job.rejected",
         }
     ),
 }

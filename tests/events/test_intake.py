@@ -44,7 +44,8 @@ def _config(tmp_path, **over):
         "publishers": [
             {"name": "agent-jobs", "token": "secret:orchestration/events-token",
              "types": ["homelabnext.agent.job.failed", "homelabnext.agent.job.finished",
-                       "homelabnext.agent.job.started"],
+                       "homelabnext.agent.job.started", "homelabnext.agent.job.accepted",
+                       "homelabnext.agent.job.rejected"],
              "sources": ["svc:orchestrator"]},
             {"name": "dataflow", "token": "secret:dataflow/events",
              "types": ["homelabnext.status.observed"], "sources": ["svc:dataflow"]},
