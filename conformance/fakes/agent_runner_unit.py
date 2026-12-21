@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -171,6 +172,23 @@ class UnitLauncher:
             if self.lingering(self.agent_user(slug)) != linger:
                 verb = "enable-linger" if linger else "disable-linger"
                 _sh("loginctl", verb, self.agent_user(slug))
+            if linger:
+                self._user_manager_ready(self.agent_user(slug))
+
+    @staticmethod
+    def _user_manager_ready(user: str, timeout_s: float = 30.0) -> None:
+        """Return once ``user``'s user manager is up and its bus socket exists. ``loginctl
+        enable-linger`` only queues the manager's start: a session that runs ``systemd-run --user``
+        in the first second finds no bus, the attempt fails, and a launcher that lets a session
+        reach its user manager would look as sound as one that does not."""
+        uid = pwd.getpwnam(user).pw_uid
+        _sh("systemctl", "start", f"user@{uid}.service")  # blocks until the manager is up
+        bus = Path(f"/run/user/{uid}/bus")
+        deadline = time.monotonic() + timeout_s
+        while not bus.exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{user}'s user manager has no bus at {bus} after {timeout_s}s")
+            time.sleep(0.05)
 
     def deploy(self, run: RunInputs, body: Sequence[str], slug: str) -> None:
         """Install ``slug``'s grants file, template and sealed key for ``run``, as the deploy."""
