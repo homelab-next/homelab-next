@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+# Criterion units for one host role (ADR-0049 decision 7): the results and state directories, the
+# assembled register, the units `hnx invariants units` rendered for the role, and the hub's reader.
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: The shared results group
+  ansible.builtin.group:
+    name: "{{ criteria_runner_group }}"
+    system: true
+
+- name: The unit accounts join the group (their roles create them)
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: ["{{ criteria_runner_group }}"]
+    append: true
+  loop: "{{ criteria_runner_users }}"
+
+# setgid: a file a unit writes is the group's, so the reader (a member) reads what the unit's UMask 0027 leaves 0640;
+# sticky: a unit replaces only its own files
+- name: The data directories (group-writable, setgid and sticky)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ criteria_runner_group }}"
+    mode: "3770"
+  loop: ["{{ criteria_runner_data_dir }}", "{{ criteria_runner_results_dir }}", "{{ criteria_runner_state_dir }}"]
+
+- name: The register's directory
+  ansible.builtin.file:
+    path: "{{ criteria_runner_register_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The assembled register
+  ansible.builtin.copy:
+    src: "{{ criteria_runner_register_src }}"
+    dest: "{{ criteria_runner_register_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ criteria_runner_last_run_dir }}"
+    last_run_group: "{{ criteria_runner_last_run_group }}"
+    last_run_writer: "{{ criteria_runner_last_run_writer }}"
+
+- name: The rendered units (from hnx invariants units, least privilege, last-run on start and stop)
+  ansible.builtin.copy:
+    src: "{{ criteria_runner_units_src | regex_replace('/*$', '') }}/"
+    dest: "{{ criteria_runner_unit_dir }}/"
+    owner: root
+    group: root
+    mode: "0644"
+  register: criteria_runner_units
+
+- name: The timers to arm (the manifest lists them)
+  ansible.builtin.set_fact:
+    criteria_runner_timers: >-
+      {{ lookup('ansible.builtin.file', criteria_runner_units_src | regex_replace('/*$', '') ~ '/fleet-units.manifest').splitlines()
+         | select('match', '^enabled hnx-inv-[a-z0-9-]+[.]timer$') | map('regex_replace', '^enabled ', '') | list }}
+
+- name: Reload systemd and arm the timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: "{{ criteria_runner_units is changed }}"
+  loop: "{{ criteria_runner_timers }}"
+  when: not ansible_check_mode
+
+- name: The hub's reader account
+  ansible.builtin.include_tasks: reader.yml
+  when: criteria_runner_readers | length > 0

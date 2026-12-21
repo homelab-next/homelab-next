@@ -19,7 +19,9 @@
     owner: root
     group: "{{ status_hub_group }}"
     mode: "0750"
-  loop: "{{ status_hub_pulls | map(attribute='dest') | map('dirname') | reject('equalto', '') | unique | list }}"
+  loop: >-
+    {{ (status_hub_pulls | selectattr('dest', 'defined') | map(attribute='dest') | map('dirname') | reject('equalto', '') | list
+        + status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='dir') | list) | unique | list }}
 
 - name: Install the helper
   ansible.builtin.copy:
@@ -60,8 +62,8 @@
       {{ status_hub_pull_entries | default([]) + [{
            'name': item.name,
            'address': status_hub_registry_hosts[item.host | string].address | string,
-           'user': item.user,
-           'dest': item.dest}] }}
+           'user': item.user}
+           | combine({'dest': item.dest} if item.dest is defined else {'bundle': item.bundle})] }}
   loop: "{{ status_hub_pulls }}"
   loop_control:
     label: "{{ item.name }}"

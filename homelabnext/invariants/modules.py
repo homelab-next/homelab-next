@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A module's criteria as scheduled runs (ADR-0049 decision 7).
+
+``hnx invariants assemble`` writes the **assembled register** (every selected module's criteria
+in one file, sorted by id); ``hnx invariants run REGISTER --module M --cadence C`` runs the
+criteria of module ``M`` whose ``cadence`` is ``C``; ``hnx invariants units`` renders one
+``fleet_units`` entry per (module, cadence, ``runs_on``) whose ``exec`` is that run.
+
+A criterion's ``cadence`` is a calendar expression in the ``fleet_units`` grammar (an explicit
+``UTC``, no shorthand).  The **cadence name** that selects it and names its files is read from the
+expression: ``hourly`` (every hour), ``daily``, ``weekly``, ``monthly``, or ``every-<n>m`` /
+``every-<n>h`` for a ``*/n`` step; an expression that fits none of these is its own name only if
+the criterion gives none, so the loader refuses it (:class:`CadenceError`) rather than guess.
+Results go to ``invariants/<module>.<cadence>.json`` and the state diff to
+``<state dir>/<module>.<cadence>.json``, so two cadences never overwrite or diff across each other.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+from typing import Any
+
+import yaml
+
+from homelabnext._yaml import safe_load
+
+from ..generators import fleet_units
+from ..registers.schema import MODULE_CRIT_ID
+
+#: criterion units are named ``hnx-inv-<module>-<cadence>`` (fleet_units prefixes ``hnx-``)
+UNIT_PREFIX = "inv-"
+RESULTS_DIR = "invariants"
+_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+_HOURLY = re.compile(r"\*-\*-\* \*:(\d{2})(?::(\d{2}))? UTC")
+_DAILY = re.compile(r"\*-\*-\* (\d{2}):(\d{2})(?::(\d{2}))? UTC")
+_WEEKLY = re.compile(
+    r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[A-Za-z,.-]* \*-\*-\* (\d{2}):\d{2}(?::\d{2})? UTC"
+)
+_MONTHLY = re.compile(r"\*-\*-(\d{1,2}) (\d{2}):\d{2}(?::\d{2})? UTC")
+_STEP_M = re.compile(r"\*-\*-\* \*:(?:\d{1,2}|\*)/(\d+)(?::\d{2})? UTC")
+_STEP_H = re.compile(r"\*-\*-\* (?:\d{1,2}|\*)/(\d+):\d{2}(?::\d{2})? UTC")
+
+
+class CadenceError(ValueError):
+    """A cadence that cannot be named or a criterion that cannot be scheduled."""
+
+
+def cadence_name(expr: str) -> str:
+    """The name (``hourly``, ``daily``...) of a validated calendar expression."""
+    expr = fleet_units._check_calendar("cadence", expr)
+    if _HOURLY.fullmatch(expr):
+        return "hourly"
+    if _DAILY.fullmatch(expr):
+        return "daily"
+    if _WEEKLY.fullmatch(expr):
+        return "weekly"
+    if _MONTHLY.fullmatch(expr):
+        return "monthly"
+    m = _STEP_M.fullmatch(expr)
+    if m:
+        return f"every-{m.group(1)}m"
+    m = _STEP_H.fullmatch(expr)
+    if m:
+        return f"every-{m.group(1)}h"
+    raise CadenceError(
+        f"cadence '{expr}' has no name (hourly, daily, weekly, monthly, every-Nm or every-Nh): "
+        "write it in one of those shapes"
+    )
+
+
+def module_of(criterion_id: str) -> str | None:
+    """``source-census`` for ``source-census/sources-flowing``; None for a central id."""
+    return criterion_id.split("/", 1)[0] if MODULE_CRIT_ID.match(criterion_id) else None
+
+
+def results_name(module: str, cadence: str) -> str:
+    """The file name of one module's results for one cadence."""
+    if not _NAME.fullmatch(module) or not _NAME.fullmatch(cadence):
+        raise CadenceError(f"module {module!r} and cadence {cadence!r} must be plain names")
+    return f"{module}.{cadence}.json"
+
+
+def select(criteria: list[dict], module: str, cadence: str) -> list[dict]:
+    """The criteria of ``module`` whose cadence is the name (or exactly the expression) ``cadence``."""
+    out = []
+    for c in criteria:
+        if module_of(str(c.get("id", ""))) != module or not c.get("cadence"):
+            continue
+        if cadence in (cadence_name(c["cadence"]), c["cadence"].strip()):
+            out.append(c)
+    return out
+
+
+def load_module_criteria(modules_dir: pathlib.Path, module: str) -> list[dict]:
+    """The criteria a module contributes (``contributes.invariants`` files of its manifest)."""
+    mdir = pathlib.Path(modules_dir) / module
+    doc = safe_load((mdir / "module.yml").read_text(encoding="utf-8"))
+    out: list[dict] = []
+    for e in (doc.get("contributes") or {}).get("invariants", []):
+        out += safe_load((mdir / e["file"]).read_text(encoding="utf-8")).get("criteria", [])
+    return out
+
+
+def assemble(by_module: dict[str, list[dict]]) -> dict[str, Any]:
+    """The assembled register: every module's criteria in one document, sorted by id."""
+    crit = [dict(c) for cs in by_module.values() for c in cs]
+    ids = [c.get("id") for c in crit]
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    if dup:
+        raise CadenceError(f"duplicate criterion id(s): {', '.join(map(str, dup))}")
+    return {"criteria": sorted(crit, key=lambda c: str(c["id"]))}
+
+
+def dump(doc: dict) -> str:
+    return (
+        "# Assembled register: generated by hnx invariants assemble; do not edit.\n"
+        + yaml.safe_dump(doc, sort_keys=True, width=100, allow_unicode=True)
+    )
+
+
+def schedule(criteria: list[dict]) -> dict[tuple[str, str, str], dict[str, Any]]:
+    """{(module, cadence name, runs_on): {"calendar": expr, "ids": [...]}} for every criterion with
+    a cadence.  Criteria of one (module, runs_on) with different expressions of one name share the
+    first (sorted) expression, and a criterion with no ``runs_on`` is refused here: the site's
+    checks role is the caller's default (:func:`units`' ``default_runs_on``)."""
+    out: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for c in sorted(criteria, key=lambda c: str(c["id"])):
+        mod = module_of(str(c["id"]))
+        if mod is None or not c.get("cadence"):
+            continue
+        key = (mod, cadence_name(c["cadence"]), c.get("runs_on") or "")
+        slot = out.setdefault(key, {"calendar": c["cadence"].strip(), "ids": []})
+        if c["cadence"].strip() != slot["calendar"] and slot["calendar"] > c["cadence"].strip():
+            slot["calendar"] = c["cadence"].strip()
+        slot["ids"].append(c["id"])
+    return out
+
+
+def units(
+    criteria: list[dict],
+    *,
+    register: str,
+    state_dir: str,
+    results_dir: str,
+    last_run_dir: str,
+    last_run_group: str,
+    notify_cmd: str | None = None,
+    notify_ceiling: str | None = None,
+    no_notify: frozenset[str] | set[str] = frozenset(),
+    default_runs_on: str,
+    users: dict[str, str] | None = None,
+    runner: str = "/opt/hnx/bin/hnx",
+) -> tuple[dict[str, list[dict]], list[str]]:
+    """({host role: fleet_units entries}, skipped reasons).
+
+    One entry per (module, cadence, runs_on).  A unit pages only through ``notify_cmd`` at
+    ``notify_ceiling``; a module in ``no_notify`` (its ledger row is ``new-shadow``) runs with
+    ``--no-notify``.  A module with neither is NOT rendered, and the reason is returned (ADR-0033
+    decision 6: a channel with no declared ceiling is refused).  Units never run as root: each runs
+    as the module's own principal (``users``, default ``hnx-<module>``).
+    """
+    if bool(notify_cmd) != bool(notify_ceiling):
+        raise CadenceError("--notify-cmd and --notify-ceiling are given together or not at all")
+    by_role: dict[str, list[dict]] = {}
+    skipped: list[str] = []
+    for (mod, cad, role), slot in schedule(criteria).items():
+        role = role or default_runs_on
+        quiet = mod in no_notify
+        if not quiet and not notify_cmd:
+            skipped.append(
+                f"{mod}.{cad}: no notify channel with a declared ceiling (and the module is not in shadow)"
+            )
+            continue
+        fname = results_name(mod, cad)
+        exec_ = (
+            f"{runner} invariants run {register} --module {mod} --cadence {cad}"
+            f" --out {results_dir}/{fname} --state {state_dir}/{fname}"
+        )
+        exec_ += (
+            " --no-notify"
+            if quiet
+            else f" --notify-cmd {notify_cmd} --notify-ceiling {notify_ceiling}"
+        )
+        user = (users or {}).get(mod, f"hnx-{mod}")
+        entry = {
+            "name": f"{UNIT_PREFIX}{mod}-{cad}",
+            "description": f"Criteria of {mod} ({cad}): {', '.join(slot['ids'])}"[:200],
+            "exec": exec_,
+            "on_calendar": slot["calendar"],
+            "user": user,
+            "persistent": True,
+            "randomized_delay_sec": 300,
+            "timeout_start_sec": 900,
+            # exit 1 is "ran, a criterion is red" (the run pages it itself); 100 still fails the unit
+            "success_exit_status": [1],
+            "read_write_paths": [results_dir, state_dir],
+            "umask": "0027",
+            "last_run": {
+                "dir": last_run_dir,
+                "group": last_run_group,
+                "job": f"timer:criteria/{UNIT_PREFIX}{mod}-{cad}",
+                "delay": 300,
+            },
+        }
+        by_role.setdefault(role, []).append(entry)
+    return by_role, skipped

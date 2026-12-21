@@ -6,8 +6,8 @@
 #   purpose: Pull each producer host's status file (for example the invariants runner's results document) over SSH to a restricted account whose forced command streams that one file read-only, and file it under the status root at the path the hub's own configuration names, so a poll-file source has something to read.
 #   owner: platform
 #   trigger: [role:status_hub, timer:status_hub/hnx-hub-pull]
-#   inputs: "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest}]}"
-#   outputs: one line per entry on stdout (name, ok and the size, or the error class); each document is written to <root>/<dest> (0640, group the collector's) by rename; nothing is written for a document that is not a JSON object
+#   inputs: "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest} or {name, address, user, bundle: {dir, modules}}]}"
+#   outputs: one line per entry on stdout (name, ok and the size, or the error class); each document is written to <root>/<dest> (0640, group the collector's) by rename; nothing is written for a document that is not a JSON object; a bundle entry files each member <module>.<cadence>.json of a listed module under <root>/<dir>/ and no other name
 #   installs_to: /usr/local/libexec/hnx-hub/hnx-hub-pull
 #   exit:
 #     "0": every entry pulled
@@ -38,6 +38,12 @@ USER_RE = re.compile(r"\A[a-z_][a-z0-9_-]{0,31}\Z")
 ADDRESS_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.:-]{0,252}\Z")
 DEST_RE = re.compile(r"\A[a-z0-9][a-z0-9_.-]{0,62}(/[a-z0-9][a-z0-9_.-]{0,62}){0,3}\.json\Z")
 MAX_BYTES = 4 * 1024 * 1024
+DIR_RE = re.compile(r"\A[a-z0-9][a-z0-9_.-]{0,62}(/[a-z0-9][a-z0-9_.-]{0,62}){0,2}\Z")
+MODULE_RE = re.compile(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
+#: a verdict file of one module and cadence: <module>.<cadence>.json
+MEMBER_RE = re.compile(
+    r"\A([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.json\Z"
+)
 
 
 def dest_path(root: str, dest: str) -> str:
@@ -94,6 +100,23 @@ def fetch(cfg: dict, entry: dict, timeout: float = 60.0) -> bytes:
     return data
 
 
+def bundle_members(entry: dict, data: bytes) -> dict[str, bytes]:
+    """The members of a bundle stream ``{"files": {"<module>.<cadence>.json": {...}}}`` this entry's
+    configuration admits: a name the stream supplies is filed only when it is one of the listed
+    modules' verdict files, and its document is a JSON object; every other member is dropped."""
+    doc = json.loads(data.decode("utf-8", "strict"))
+    files = doc.get("files") if isinstance(doc, dict) else None
+    if not isinstance(files, dict):
+        raise ValueError("the stream is not a bundle ({files: {...}})")
+    allowed = set(entry["bundle"]["modules"])
+    out: dict[str, bytes] = {}
+    for name, member in files.items():
+        m = MEMBER_RE.match(name) if isinstance(name, str) else None
+        if m and m.group(1) in allowed and isinstance(member, dict) and member:
+            out[name] = (json.dumps(member, indent=2, sort_keys=True) + "\n").encode()
+    return out
+
+
 def write_atomic(path: str, data: bytes, group: str | None) -> None:
     """The document by rename at mode 0640, group the collector's: a reader never sees half a file."""
     directory = os.path.dirname(path)
@@ -133,7 +156,15 @@ def load_config(path: str) -> dict:
         assert NAME_RE.match(e["name"]) and e["name"] not in names
         names.add(e["name"])
         assert USER_RE.match(e["user"]) and ADDRESS_RE.match(e["address"])
-        dest_path(cfg["root"], e["dest"])
+        assert ("dest" in e) != ("bundle" in e)
+        if "bundle" in e:
+            b = e["bundle"]
+            assert isinstance(b, dict) and set(b) == {"dir", "modules"} and DIR_RE.match(b["dir"])
+            assert isinstance(b["modules"], list) and b["modules"]
+            assert all(isinstance(m, str) and MODULE_RE.match(m) for m in b["modules"])
+            dest_path(cfg["root"], b["dir"] + "/x.y.json")
+        else:
+            dest_path(cfg["root"], e["dest"])
     return cfg
 
 
@@ -150,6 +181,13 @@ def main(argv: list[str]) -> int:
     for e in cfg["entries"]:
         try:
             data = fetch(cfg, e)
+            if "bundle" in e:
+                members = bundle_members(e, data)
+                for fname, body in members.items():
+                    path = dest_path(cfg["root"], f"{e['bundle']['dir']}/{fname}")
+                    write_atomic(path, body, cfg.get("group"))
+                print(f"{e['name']}: ok ({len(members)} file(s), {len(data)} bytes)")
+                continue
             write_atomic(dest_path(cfg["root"], e["dest"]), data, cfg.get("group"))
             print(f"{e['name']}: ok ({len(data)} bytes)")
         except Exception as exc:  # one entry never blocks the others; the class, never the content

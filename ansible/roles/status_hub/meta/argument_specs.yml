@@ -98,7 +98,7 @@ argument_specs:
       status_hub_pulls:
         type: list
         elements: dict
-        description: "Status files pulled from producer hosts (ADR-0049 decision 7): each {name, host (a registry host), user, host_key (the producer's pinned SSH host key, '<type> <base64>'), dest (a relative .json path under status_hub_root_dir)}. A root-run timer dials each host with status_hub_pull_key_ref; the account's forced command decides what is printed, and the hub files it at dest, never at a name the stream supplies. Needs status_hub_collect."
+        description: "Status files pulled from producer hosts (ADR-0049 decision 7): each {name, host (a registry host), user, host_key (the producer's pinned SSH host key, '<type> <base64>'), dest (a relative .json path under status_hub_root_dir) OR bundle {dir (a relative directory under it), modules (the module ids whose <module>.<cadence>.json verdict files the stream may carry as {files: {name: document}})}}. A root-run timer dials each host with status_hub_pull_key_ref; the account's forced command decides what is printed, and the hub files it at dest, never at a name the stream supplies (a bundle member is filed only when its name is one of the listed modules' verdict files). Needs status_hub_collect."
         default: []
       status_hub_pull_key_ref:
         type: str

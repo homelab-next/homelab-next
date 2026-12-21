@@ -183,12 +183,19 @@
       - status_hub_pulls | map(attribute='host') | map('string') | select('in', status_hub_registry_hosts) | list | length == status_hub_pulls | length
       - status_hub_pulls | map(attribute='user') | select('match', '^[a-z_][a-z0-9_-]{0,31}\Z') | list | length == status_hub_pulls | length
       - status_hub_pulls | map(attribute='host_key') | select('match', '^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ssh-rsa) [A-Za-z0-9+/]{40,}={0,3}\Z') | list | length == status_hub_pulls | length
-      - status_hub_pulls | map(attribute='dest') | select('match', '^[a-z0-9][a-z0-9_.-]{0,62}(/[a-z0-9][a-z0-9_.-]{0,62}){0,3}\.json\Z') | list | length == status_hub_pulls | length
-      - status_hub_pulls | map(attribute='dest') | select('search', '(^|/)\.\.?(/|$)') | list | length == 0
-      - status_hub_pulls | map(attribute='dest') | unique | list | length == status_hub_pulls | length
+      - status_hub_pulls | rejectattr('dest', 'defined') | selectattr('bundle', 'defined') | list | length == status_hub_pulls | rejectattr('dest', 'defined') | list | length
+      - status_hub_pulls | selectattr('dest', 'defined') | selectattr('bundle', 'defined') | list | length == 0
+      - status_hub_pulls | selectattr('dest', 'defined') | map(attribute='dest') | select('match', '^[a-z0-9][a-z0-9_.-]{0,62}(/[a-z0-9][a-z0-9_.-]{0,62}){0,3}\.json\Z') | list | length == status_hub_pulls | selectattr('dest', 'defined') | list | length
+      - status_hub_pulls | selectattr('dest', 'defined') | map(attribute='dest') | select('search', '(^|/)\.\.?(/|$)') | list | length == 0
+      - status_hub_pulls | selectattr('dest', 'defined') | map(attribute='dest') | unique | list | length == status_hub_pulls | selectattr('dest', 'defined') | list | length
+      - status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='dir') | select('match', '^[a-z0-9][a-z0-9_.-]{0,62}(/[a-z0-9][a-z0-9_.-]{0,62}){0,2}\Z') | list | length == status_hub_pulls | selectattr('bundle', 'defined') | list | length
+      - status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='dir') | select('search', '(^|/)\.\.?(/|$)') | list | length == 0
+      - status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='modules') | map('length') | select('gt', 0) | list | length == status_hub_pulls | selectattr('bundle', 'defined') | list | length
+      - status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='modules') | flatten | select('match', '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z') | list | length == status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='modules') | flatten | list | length
     fail_msg: >-
       status_hub: each pulled status file needs a unique name, a registry host, an account name, the
-      host's SSH host key ("<type> <base64>"), and a unique relative .json dest under the status root;
+      host's SSH host key ("<type> <base64>"), and either a unique relative .json dest under the status root
+      or a bundle {dir, modules} (a directory under it and the modules whose <module>.<cadence>.json files it may hold);
       pulls need the collector and status_hub_pull_key_ref (a secret: reference not also in
       status_hub_secret_refs); the calendar is checked like the others
   when: status_hub_pulls | length > 0 or status_hub_pull_key_ref | length > 0
