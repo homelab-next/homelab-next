@@ -294,6 +294,12 @@ read. Rules (group `hnx-hardware`):
 (`docker compose down`) or set its policy to `no`. The log pipeline's own `LogPipelineCrashLooping`
 is a separate rule and is left alone. A container that is removed leaves no series and no alert.
 
+Both container rules skip a container that has no Compose project, and one labelled
+`privilege=service` with `app=assemblyline`: AssemblyLine's scaler starts its service containers
+(cape, badlist and the like) itself, outside Compose, and stops them when they are idle, so a stopped
+one is normal. The scaler (`assemblyline-scaler-1`, a Compose service) still pages when it is down.
+AssemblyLine's service health is judged from the scaler, not from these containers (LL-770).
+
 **Triage** (on the host named in the alert; all read-only):
 
 ```
