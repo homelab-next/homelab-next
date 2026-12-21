@@ -243,7 +243,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   refused, with the turn-record field names (`turn_id`, `gateway_tag` from `X-HNX-Tag`,
   `model_role`, `served_role`, `deployment`, token counts, `cache_read_tokens`/`cache_hit` null
   when upstream reports none, `cost_usd` (null when the call did not succeed), `ttft_ms`,
-  `duration_ms`, `fallbacks`, the TLP verdict, `count` and `aggregated_overflow`; and, on a call the upstream
+  `duration_ms`, `fallbacks`, `masked_credentials` (how many credential values were masked in one call's body, never a value; on a record with `count` above 1 it is the number for each refusal, and on an `aggregated_overflow` record it is the first refusal's), the TLP verdict, `count` and `aggregated_overflow`; and, on a call the upstream
   refused, `upstream_error`, above). Names and numbers only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
   - `count` is 1, except on a refusal at admission (scope, TLP, limits): identical refusals, those
     that agree on every field but `ts`, `turn_id`, `duration_ms` and `count` (so the key, tag,
