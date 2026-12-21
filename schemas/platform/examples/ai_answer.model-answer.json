@@ -1,0 +1,11 @@
+{
+  "source": "model",
+  "producer": "small",
+  "model_role": "mdl:fast-classifier",
+  "why": [
+    {
+      "tier": "floor",
+      "outcome": "abstained"
+    }
+  ]
+}

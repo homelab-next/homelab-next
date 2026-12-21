@@ -4,7 +4,7 @@ summary_of: outline:sha256:acd78af44c1f9d94
 ---
 # ADR-0015: Strategy to task: a strategy, its objectives, measures and requirements as records
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-20
 - **Amended:** 2026-10-21 by ADR-0019 (see the amendment at the end of Decision)
 - **Amended-by:** ADR-0019

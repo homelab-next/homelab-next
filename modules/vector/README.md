@@ -40,7 +40,7 @@ live only in the private overlay.
    is a constant of the configuration; the peer is the socket source's own field; the line is the
    raw text. The stamp reads **no field of the event body** (a test holds every stamp to that).
 3. **Label and remap** (the sidecar, `roles/vector/files/hnx_modules/vector/sidecar.py` and `ocsf.py`).
-   - `labels.hnx_runtime` and `labels.hnx_tlp` are set by the core library's own rules,
+   - `labels.hnx_runtime`, `labels.hnx_known` and `labels.hnx_tlp` are set by the core library's own rules,
      `homelabnext.logpipeline.enrich` and `enrich_tlp`, from the rendered `runtime-labels.json` and
      `tlp-sources.json` (see below). The role copies the library's files **verbatim**
      (`homelabnext/tlp.py`, `homelabnext/logpipeline/*`) beside the sidecar; a test proves the list is
@@ -119,10 +119,12 @@ finding. A line that is not JSON keeps its raw row on either route.
 The first five (authentication, detection_finding, dns_activity, network_activity,
 vulnerability_finding) are written in exactly the columns of the pinned lake schemas
 (`schemas/ocsf/*.v1.json`; a test validates the golden rows against them). `compliance_finding`,
-`file_activity`, `http_activity` and `process_activity` have **no pinned schema yet**: their rows
-follow the same flat conventions and are staged under their own table names for the lake writer to take
-once a schema is pinned (an undecided item in the PR). `raw_archive` is the source census's table; its
+`file_activity`, `http_activity` and `process_activity` are pinned by the lake writer
+(`modules/lake-writer/roles/lake_writer/files/schemas/*.v1.json`, one table each); their rows follow the same flat
+conventions and are staged under their own table names for the lake writer to take. `raw_archive` is the source census's table; its
 columns are the module's contract.
+
+Command-line values in `process_activity` are redacted at write, and the table stays TLP red.
 
 **Severity** is OCSF's `severity_id` (1 informational, 2 low, 3 medium, 4 high, 5 critical), derived from
 the severity the **source** grades, through a documented band table, never a rule level copied across
@@ -145,7 +147,8 @@ and the rule number stays in `finding_uid`: a detection id is never an engine ru
 - Bucket `vector_s3_bucket`, prefix `vector_s3_prefix` (default `lake-writer/staging/`); key
   `<prefix><table>/dt=%Y-%m-%d/hour=%H/<id>.ndjson.gz`. `dt` and `hour` are the **write** time (UTC),
   not the event's; the row's `time` is the event's.
-- A line is one JSON object: the row. Each row has `labels` (`hnx_tlp`, and `hnx_runtime` when set).
+- A line is one JSON object: the row. Each row has `labels` (`hnx_tlp`, `hnx_known`, and
+  `hnx_runtime` when set).
   The lake writer turns it into the lake row with `homelabnext.lake.rows.row_from_event` (the row's
   `tlp` is `labels.hnx_tlp`, never an event field) and refuses a row without a canonical label.
 - Delivery is **at least once**: a replayed line is the same `uid`, and the lake's content key makes it

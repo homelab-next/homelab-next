@@ -32,6 +32,12 @@ func TestEffectivePriority_MatchesSpecFormula(t *testing.T) {
 	}
 }
 
+func TestEffectivePriority_FutureCreatedAtDoesNotInflatePriority(t *testing.T) {
+	if got := EffectivePriority(50, -3600); got != 50 {
+		t.Fatalf("EffectivePriority with future CreatedAt = %d, want 50", got)
+	}
+}
+
 func TestPickNext_LowerEffectivePriorityWinsSeqTieBreaks(t *testing.T) {
 	now := time.Now()
 	old := &store.Job{RunID: "old", Priority: 60, Seq: 2, CreatedAt: now.Add(-3600 * time.Second)} // 60 - 20 = 40

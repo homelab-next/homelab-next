@@ -122,6 +122,34 @@ class CheckSpec:
     requires: tuple[str, ...]
     fn: Callable[[Any], Any]
     skippable: bool = False
+    #: the contract minor the check arrived in, and the one that removes it (ADR-0041)
+    since: str = "1.0"
+    until: str | None = None
+    #: ``{"should": "1.0", "must": "1.3"}``: the severity each minor holds it at, when raised
+    severity_since: Mapping[str, str] | None = None
+
+    def live_at(self, version: str) -> bool:
+        """True when the check runs at contract ``version``: ``since`` is at most it, and
+        ``until``, if any, is above it."""
+        from .versions import parse
+
+        v = parse(version)
+        return parse(self.since) <= v and (self.until is None or v < parse(self.until))
+
+    def severity_at(self, version: str) -> str:
+        """The severity the check has at contract ``version``: the entry of ``severity_since``
+        with the highest ``since`` that is at most it (the lowest entry below all of them)."""
+        if not self.severity_since:
+            return self.severity
+        from .versions import parse
+
+        v = parse(version)
+        ordered = sorted(self.severity_since.items(), key=lambda kv: parse(kv[1]))
+        held = ordered[0][0]
+        for sev, since in ordered:
+            if parse(since) <= v:
+                held = sev
+        return held
 
     @property
     def can_skip(self) -> bool:
@@ -142,6 +170,8 @@ class Suite:
     summary: str
     protocol: str = ""  # dotted path of the Protocol the subject implements
     tier: str = "core"  # core: one of the eighteen capabilities; extended: additional suites
+    #: MAJOR.MINOR.PATCH; MAJOR.MINOR is the contract version (ADR-0041 decision 1)
+    version: str = "1.0.0"
     _specs: dict[str, CheckSpec] = field(default_factory=dict, init=False, repr=False)
 
     def check(
@@ -152,16 +182,42 @@ class Suite:
         severity: str = "must",
         requires: Iterable[str] = (),
         skippable: bool = False,
+        since: str = "1.0",
+        until: str | None = None,
+        severity_since: Mapping[str, str] | None = None,
     ) -> Callable[[Callable[[Any], Any]], Callable[[Any], Any]]:
+        from .versions import parse
+
         if not _ID.match(id):
             raise ValueError(f"check id {id!r} must be lower-case words joined by '-'")
         if severity not in SEVERITIES:
             raise ValueError(f"severity must be one of {SEVERITIES}, got {severity!r}")
         if id in self._specs:
             raise ValueError(f"duplicate check id {id!r} in suite {self.name!r}")
+        parse(since, contract=True)
+        if until is not None and parse(until, contract=True) <= parse(since):
+            raise ValueError(f"check {id!r}: until {until!r} must be above since {since!r}")
+        if severity_since is not None:
+            severity_since = dict(severity_since)
+            bad = sorted(set(severity_since) - set(SEVERITIES))
+            if bad or not severity_since:
+                raise ValueError(f"severity_since keys must be among {SEVERITIES}, got {bad}")
+            for v in severity_since.values():
+                parse(v, contract=True)
+            by_since = sorted(severity_since.items(), key=lambda kv: parse(kv[1]))
+            first, final = by_since[0][0], by_since[-1][0]
+            if final != severity:
+                raise ValueError(
+                    f"check {id!r}: severity {severity!r} is not the newest of severity_since "
+                    f"({final!r}); a severity is only ever raised"
+                )
+            if SEVERITIES.index(final) > SEVERITIES.index(first):
+                raise ValueError(f"check {id!r}: severity_since may only raise a severity")
 
         def deco(fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
-            self._specs[id] = CheckSpec(id, summary, severity, tuple(requires), fn, skippable)
+            self._specs[id] = CheckSpec(
+                id, summary, severity, tuple(requires), fn, skippable, since, until, severity_since
+            )
             return fn
 
         return deco
@@ -171,15 +227,26 @@ class Suite:
     def specs(self) -> list[CheckSpec]:
         return list(self._specs.values())
 
+    def specs_at(self, version: str) -> list[CheckSpec]:
+        """The checks that run at contract ``version``, in declaration order."""
+        return [s for s in self._specs.values() if s.live_at(version)]
+
     def ids(self) -> list[str]:
         return list(self._specs)
 
     def checks(self) -> list[Callable[[Any], CheckResult]]:
         return [self.bind(s.id) for s in self._specs.values()]
 
-    def bind(self, check_id: str, features: Iterable[str] | None = None) -> Callable[[Any], Any]:
-        """The check as a function ``subject -> CheckResult`` (never raises)."""
+    def bind(
+        self,
+        check_id: str,
+        features: Iterable[str] | None = None,
+        contract_version: str | None = None,
+    ) -> Callable[[Any], Any]:
+        """The check as a function ``subject -> CheckResult`` (never raises), at the severity it
+        has at ``contract_version`` (its declared severity when None)."""
         spec = self._specs[check_id]
+        sev = spec.severity if contract_version is None else spec.severity_at(contract_version)
 
         def run_one(subject: Any) -> CheckResult:
             have = set(getattr(subject, "features", ())) | set(features or ())
@@ -191,16 +258,16 @@ class Suite:
                     spec.id,
                     True,
                     f"skipped: target does not declare feature(s) {', '.join(product)}",
-                    spec.severity,
+                    sev,
                     "skip",
                 )
-            if hooks and spec.severity == "must":
+            if hooks and sev == "must":
                 return CheckResult(
                     spec.id,
                     False,
                     f"untested: MUST check needs test hook(s) {', '.join(hooks)} that the target "
                     "does not declare",
-                    spec.severity,
+                    sev,
                     "untested",
                 )
             if missing:
@@ -208,7 +275,7 @@ class Suite:
                     spec.id,
                     True,
                     f"skipped: target does not declare feature(s) {', '.join(missing)}",
-                    spec.severity,
+                    sev,
                     "skip",
                 )
             try:
@@ -216,20 +283,18 @@ class Suite:
             except Skip as sk:
                 why = _foreign_skip(spec, sk)
                 if why:
-                    return CheckResult(spec.id, False, why, spec.severity)
-                return CheckResult(spec.id, True, f"skipped: {sk}", spec.severity, "skip")
+                    return CheckResult(spec.id, False, why, sev)
+                return CheckResult(spec.id, True, f"skipped: {sk}", sev, "skip")
             except AssertionError as exc:
-                return CheckResult(spec.id, False, str(exc) or "assertion failed", spec.severity)
+                return CheckResult(spec.id, False, str(exc) or "assertion failed", sev)
             except Exception as exc:  # the subject misbehaved: that is a contract violation
-                return CheckResult(
-                    spec.id, False, f"raised {type(exc).__name__}: {exc}", spec.severity
-                )
+                return CheckResult(spec.id, False, f"raised {type(exc).__name__}: {exc}", sev)
             if isinstance(out, CheckResult):
                 return out
-            return CheckResult(spec.id, True, out if isinstance(out, str) else "ok", spec.severity)
+            return CheckResult(spec.id, True, out if isinstance(out, str) else "ok", sev)
 
         run_one.check_id = spec.id  # type: ignore[attr-defined]
-        run_one.severity = spec.severity  # type: ignore[attr-defined]
+        run_one.severity = sev  # type: ignore[attr-defined]
         run_one.summary = spec.summary  # type: ignore[attr-defined]
         return run_one
 
@@ -266,22 +331,32 @@ class Mutant:
         object.__setattr__(self, "features", frozenset(self.features))
 
 
+def _severity(spec: CheckSpec, contract_version: str | None) -> str:
+    return spec.severity if contract_version is None else spec.severity_at(contract_version)
+
+
 def validate_selection(
     suite: Suite,
     *,
     waive: Mapping[str, str] | None = None,
     only: Iterable[str] | None = None,
+    contract_version: str | None = None,
 ) -> None:
-    """Refuse a waiver or a ``--check`` selection ``suite`` cannot honour (``ValueError``).
+    """Refuse a waiver, a ``--check`` selection or a contract version ``suite`` cannot honour
+    (``ValueError``).
 
     Run before any subject is built, so a caller can tell a bad selection (misconfiguration)
     from a factory that raises (the run could not be measured).
     """
+    if contract_version is not None:
+        from .versions import validate
+
+        validate(suite, contract_version)
     for cid, reason in dict(waive or {}).items():
         spec = suite._specs.get(cid)
         if spec is None:
             raise ValueError(f"waive: {suite.name} has no check {cid!r}")
-        if spec.severity == "must":
+        if _severity(spec, contract_version) == "must":
             raise ValueError(f"waive: {cid} is a MUST check and cannot be waived")
         if not str(reason).strip():
             raise ValueError(f"waive: {cid} needs a reason")
@@ -289,6 +364,14 @@ def validate_selection(
         unknown = sorted(set(only) - set(suite._specs))
         if unknown:
             raise ValueError(f"{suite.name} has no check(s) {', '.join(unknown)}")
+        if contract_version is not None:
+            live = {c.id for c in suite.specs_at(contract_version)}
+            absent = sorted(set(only) - live)
+            if absent:
+                raise ValueError(
+                    f"{suite.name} check(s) {', '.join(absent)} do not run at contract "
+                    f"{contract_version}"
+                )
 
 
 def run_checks(
@@ -298,8 +381,10 @@ def run_checks(
     features: Iterable[str] | None = None,
     waive: Mapping[str, str] | None = None,
     only: Iterable[str] | None = None,
+    contract_version: str | None = None,
 ) -> list[CheckResult]:
-    """Run every check of ``suite``, each against a *fresh* subject from ``make_subject``.
+    """Run every check of ``suite`` (at ``contract_version``: those live there, each at its
+    severity there; every check at its declared severity when None), each against a *fresh* subject from ``make_subject``.
 
     A fresh subject per check keeps checks independent.  A real-service adapter should make each
     subject use its own namespace (prefix, bucket, topic) so the checks do not see each other.
@@ -308,19 +393,19 @@ def run_checks(
     """
     waive = dict(waive or {})
     wanted = set(only) if only is not None else None
-    validate_selection(suite, waive=waive, only=wanted)
+    validate_selection(suite, waive=waive, only=wanted, contract_version=contract_version)
     results: list[CheckResult] = []
-    for spec in suite.specs:
+    specs = suite.specs if contract_version is None else suite.specs_at(contract_version)
+    for spec in specs:
         if wanted is not None and spec.id not in wanted:
             continue
         if spec.id in waive:
-            results.append(
-                CheckResult(spec.id, True, f"waived: {waive[spec.id]}", spec.severity, "waived")
-            )
+            sev = _severity(spec, contract_version)
+            results.append(CheckResult(spec.id, True, f"waived: {waive[spec.id]}", sev, "waived"))
             continue
         subject = make_subject()
         try:
-            results.append(suite.bind(spec.id, features)(subject))
+            results.append(suite.bind(spec.id, features, contract_version)(subject))
         finally:
             close = getattr(subject, "close", None)
             if callable(close):

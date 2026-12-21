@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# The settings of the run (no secret in them). They are checked by the command itself
+# (`hnx retro check`) before they replace the live file, so an unknown or bad setting stops the
+# deploy and the old file stays.
+- name: The job settings
+  ansible.builtin.template:
+    src: retro.yml.j2
+    dest: "{{ retro_hunt_config_file }}"
+    owner: "{{ retro_hunt_root_owner }}"
+    group: "{{ retro_hunt_group }}"
+    mode: "0644"
+    validate: "{{ retro_hunt_hnx_bin }} retro check --config %s"

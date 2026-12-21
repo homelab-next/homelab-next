@@ -247,6 +247,10 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 			p.logf("backends: run=%s backend=%s was leased or drained since the chain began; not attempted", rid, backend.Name)
 			continue
 		}
+		if !counted && backend.MaxConcurrent > 0 && p.currentLoad(ctx, backend) >= backend.MaxConcurrent {
+			p.logf("backends: run=%s backend=%s is at its max_concurrent (%d); not attempted", rid, backend.Name, backend.MaxConcurrent)
+			continue
+		}
 		if !counted && !p.takeSlot(backend) {
 			p.logf("backends: run=%s backend=%s is at its max_concurrent (%d); not attempted", rid, backend.Name, backend.MaxConcurrent)
 			continue
@@ -347,6 +351,11 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 		return out, fmt.Errorf("%w: %w", ErrNoCloudBackend, lastErr)
 	case !attributable(lastErr):
 		return out, fmt.Errorf("%w: %w", ErrNotAttributable, lastErr)
+	}
+	// The local chain has abandoned its reserved backend. Return its slot and exclusive lease
+	// before a potentially long cloud leg; execute's deferred Release is idempotent.
+	if reserved != "" {
+		p.Release(reserved, s.RunID)
 	}
 
 	cs := s

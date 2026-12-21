@@ -861,6 +861,21 @@ def _defs() -> dict[str, Any]:
                     "Its import; the role validates traversal, symlinks and sizes in the tree it reads.",
                 ),
                 "retention": ref("retention"),
+                "staging_proof": obj(
+                    {
+                        "date": pat(
+                            "[0-9]{4}-[0-9]{2}-[0-9]{2}",
+                            "When the export and the import were shown on staging.",
+                            10,
+                        ),
+                        "evidence": text(
+                            300,
+                            "Where the round trip is recorded (a drill record, a swap record or a report path).",
+                        ),
+                    },
+                    ["date", "evidence"],
+                    "ADR-0008 decision 3: the export and import of this dataset were demonstrated on staging. Optional (additive); a public module's dataset without it needs the module on tools/staging_proof.allow.yml.",
+                ),
                 "tlp": {
                     "enum": list(LABELS),
                     "description": "The TLP label of any item that arrives without one, from the provider's terms, never from the processing stage (ADR-0033 decision 3). Absent, the dataset is red (decision 2): the lab's own data needs no declaration. The field sits under data, so a change is human-approve.",

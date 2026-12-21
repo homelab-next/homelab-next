@@ -37,6 +37,29 @@
       {%- endfor -%}
       {{ out }}
 
+# A service whose image is a database of a family the dump runs (pg-gvm, percona and the like, which the
+# name detection above does not recognise) that ends with no job is a database nobody dumps: the role
+# fails and names it, so the answer is a deliberate engine, or `none` to say there is nothing to keep.
+- name: Find database services with no dump job
+  ansible.builtin.set_fact:
+    compose_app_export_unjobbed: >-
+      {%- set out = [] -%}
+      {%- set covered = compose_app_export_jobs | map(attribute='service') | list -%}
+      {%- for sname, svc in (compose_app_spec | default({}, true)).services | default({}, true) | dictsort -%}
+      {%- set base = (svc.image | string).split('/')[-1] -%}
+      {%- if base is match('^(pg-|pg_|postgres|postgis|pgvector|timescaledb|percona|mariadb|mysql)') and sname not in covered and compose_app_export_engines[sname] | default('') != 'none' -%}
+      {%- set _ = out.append(sname) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Refuse a database service the dump would silently skip (the guard)
+  ansible.builtin.assert:
+    that: compose_app_export_unjobbed | length == 0
+    fail_msg: >-
+      compose_app_export_timer is on but the service(s) {{ compose_app_export_unjobbed | join(', ') }} run a database image
+      and get no dump job: name the engine in compose_app_export_engines ({service: postgres|mysql}) or none to say it is deliberate
+
 - name: Refuse an engine the dump does not know
   ansible.builtin.assert:
     that:

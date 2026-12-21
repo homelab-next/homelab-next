@@ -1,0 +1,232 @@
+{
+  "capability": "records",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "approve-moves-note",
+            "severity": "must",
+            "summary": "approve takes the note out of the inbox into decided/approved",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "completion-moves-related-notes",
+            "severity": "must",
+            "summary": "completing a request moves each related note to completed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "completion-needs-existing-approved-notes",
+            "severity": "must",
+            "summary": "a completion request naming a missing note or a path outside approved is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "completion-only-of-approved-notes",
+            "severity": "must",
+            "summary": "completing an inbox or denied note is refused and nothing moves (all-or-nothing)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "decide-is-atomic",
+            "severity": "should",
+            "summary": "of an approve and a deny raced on one note, never both succeed and the note never ends in two lanes (single-preemption schedules, deterministic; evidence, not proof)",
+            "requires": [],
+            "skippable": true,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "decide-unknown-note-rejected",
+            "severity": "must",
+            "summary": "deciding a name not in the inbox fails; approve/deny/complete refuse '../' names",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "decisions-are-final",
+            "severity": "must",
+            "summary": "approve or deny of a note already decided is refused and nothing moves",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "deny-moves-note",
+            "severity": "must",
+            "summary": "deny moves the note to decided/denied",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "filename-convention",
+            "severity": "must",
+            "summary": "the name is <date>-<agent>-<slug>.md",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "invalid-note-rejected-naming-field",
+            "severity": "must",
+            "summary": "a bad note raises ValueError naming the field and writes nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "note-roundtrip",
+            "severity": "must",
+            "summary": "frontmatter and body read back as written",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "propose-lands-in-inbox-only",
+            "severity": "must",
+            "summary": "a proposal appears in the inbox lane and nowhere else",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "propose-never-overwrites",
+            "severity": "must",
+            "summary": "proposing a name taken in any lane - inbox, approved, denied, completed - fails and keeps the first note",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-lane-rejected",
+            "severity": "must",
+            "summary": "unknown lanes and '../' reads are refused; a hostile title cannot leave the agent lane",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "RecordsTarget.approve",
+            "kind": "method",
+            "signature": "def approve(name: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.complete",
+            "kind": "method",
+            "signature": "def complete(name: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.completion_request",
+            "kind": "method",
+            "signature": "def completion_request(related: Sequence[str], body: str, *, agent: str) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.deny",
+            "kind": "method",
+            "signature": "def deny(name: str, reason: str | None = None) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.list",
+            "kind": "method",
+            "signature": "def list(lane: str) -> Sequence[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.propose",
+            "kind": "method",
+            "signature": "def propose(note: Mapping[str, Any], body: str = '') -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.read",
+            "kind": "method",
+            "signature": "def read(lane: str, name: str) -> tuple[Mapping[str, Any], str]",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [],
+        "constants": [],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "dcdb56a1cd3ad3696691890f12a983ff004e9298a5c254cad54b52711331e36c",
+          "closure": [
+            "conformance.fakes.records_target",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.records",
+            "homelabnext",
+            "homelabnext._tempfile",
+            "homelabnext._version",
+            "homelabnext._yaml",
+            "homelabnext.paths",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.inbox",
+            "homelabnext.records.notes",
+            "homelabnext.schema_registry"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

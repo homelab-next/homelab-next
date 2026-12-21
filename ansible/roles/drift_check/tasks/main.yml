@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# ADR-0004 decision 5: a scheduled check-mode run of every service role; a non-empty diff is red.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - drift_check_playbooks | length > 0
+      - drift_check_playbooks | select('match', '^/[A-Za-z0-9._/-]+\.ya?ml\Z') | list | length == drift_check_playbooks | length
+      - drift_check_inventory is match('^/[A-Za-z0-9._/-]+\Z')
+      - drift_check_hnx_cli is match('^/[A-Za-z0-9._/-]+\Z')
+      - drift_check_ansible_cli is match('^[A-Za-z0-9._/-]+\Z')
+      - drift_check_limit is match('^[A-Za-z0-9._:,!&*\[\]-]*\Z')
+      - drift_check_results_file is match('^/[A-Za-z0-9._/-]+\Z')
+      - drift_check_timer_calendar is match('^[A-Za-z0-9*:,/. -]+\Z')
+      - drift_check_run_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+    fail_msg: >-
+      drift_check: at least one absolute playbook path (.yml), an absolute inventory path, plain
+      command, limit and calendar strings and a plain account name
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ drift_check_last_run_dir }}"
+    last_run_group: "{{ drift_check_last_run_group }}"
+    last_run_writer: "{{ drift_check_last_run_writer }}"
+
+- name: Ensure the results directory exists
+  ansible.builtin.file:
+    path: "{{ drift_check_results_file | dirname }}"
+    state: directory
+    owner: "{{ drift_check_run_user }}"
+    mode: "0750"
+
+- name: Write the service and timer units
+  ansible.builtin.template:
+    src: "hnx-drift-check.{{ item }}.j2"
+    dest: "{{ drift_check_unit_dir }}/hnx-drift-check.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: drift_check_units
+
+- name: Ask whether the timer is enabled
+  ansible.builtin.command:
+    argv: ["{{ drift_check_systemctl_cli }}", is-enabled, hnx-drift-check.timer]
+  register: drift_check_timer_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Reload systemd (units changed)
+  ansible.builtin.command:
+    argv: ["{{ drift_check_systemctl_cli }}", daemon-reload]
+  when: drift_check_units is changed
+  changed_when: true
+
+- name: Enable and start the timer
+  ansible.builtin.command:
+    argv: ["{{ drift_check_systemctl_cli }}", enable, --now, hnx-drift-check.timer]
+  when: drift_check_units is changed or drift_check_timer_enabled.stdout | default('') | trim != 'enabled'
+  changed_when: true

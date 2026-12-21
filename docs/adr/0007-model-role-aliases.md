@@ -4,7 +4,7 @@ summary_of: outline:sha256:35e9abb31394d520
 ---
 # ADR-0007: Consumers name model roles; only the gateway maps roles to backends and model ids
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-15
 - **Related:** ADR-0002, ADR-0005, `schemas/platform/model_roles.json`
 

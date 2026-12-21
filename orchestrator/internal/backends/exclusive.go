@@ -27,9 +27,10 @@ import (
 // the run cools off for DrainCooloff, so normal work flows, before it drains again.
 
 const (
-	drainTTL            = 2 * time.Minute
-	defaultDrainMaxWait = 30 * time.Minute
-	defaultDrainCooloff = 30 * time.Minute
+	drainTTL                  = 2 * time.Minute
+	defaultDrainMaxWait       = 30 * time.Minute
+	defaultDrainCooloff       = 30 * time.Minute
+	exclusiveDrainWarnGiveups = 3
 )
 
 type exclusiveState struct {
@@ -37,6 +38,26 @@ type exclusiveState struct {
 	held       bool
 	drainStart time.Time
 	lastSeen   time.Time
+}
+
+// giveUpDrainLocked lifts a spent drain and cools off for another cycle; every third give-up warns, and the
+// job stays queued: a wait is never a failure. Caller holds exMu.
+func (p *Policy) giveUpDrainLocked(name, runID string, now time.Time) {
+	delete(p.exclusive, name)
+	if p.exGiveups == nil {
+		p.exGiveups = make(map[string]int)
+	}
+	p.exGiveups[runID]++
+	if p.exGiveups[runID]%exclusiveDrainWarnGiveups == 0 {
+		// The job stays queued: a wait is not a failure (no wall-clock deadline on a job), but a
+		// drain that keeps giving up is worth an operator's look at what holds the backend.
+		p.logf("backends: WARNING exclusive run=%s: %d drain cycles on %s gave up; it stays queued, check what keeps the backend busy", runID, p.exGiveups[runID], name)
+	}
+	if p.exCooloff == nil {
+		p.exCooloff = make(map[string]time.Time)
+	}
+	p.exCooloff[runID] = now.Add(p.drainCooloff())
+	p.logf("backends: the exclusive drain of %s for run=%s gave up after %s (it never emptied); lifted for a %s cool-off (cycle %d)", name, runID, p.drainMaxWait(), p.drainCooloff(), p.exGiveups[runID])
 }
 
 func (p *Policy) drainMaxWait() time.Duration {
@@ -51,6 +72,30 @@ func (p *Policy) drainCooloff() time.Duration {
 		return p.DrainCooloff
 	}
 	return defaultDrainCooloff
+}
+
+// RefreshExclusiveDrain keeps a queued run's drain live even when the scheduler has no free job
+// slots and therefore cannot call ReserveExclusive. A drain past DrainMaxWait is still lifted and
+// cooled off, so a saturated job queue cannot bypass the give-up bound.
+func (p *Policy) RefreshExclusiveDrain(runID string) {
+	if runID == "" {
+		return
+	}
+	p.exMu.Lock()
+	defer p.exMu.Unlock()
+	now := p.clock()
+	p.expireLocked(now)
+	for name, s := range p.exclusive {
+		if s.runID != runID || s.held {
+			continue
+		}
+		if now.Sub(s.drainStart) > p.drainMaxWait() {
+			p.giveUpDrainLocked(name, runID, now)
+			return
+		}
+		s.lastSeen = now
+		return
+	}
 }
 
 // expireLocked drops unrefreshed drains and spent cool-offs. Caller holds exMu.
@@ -111,10 +156,8 @@ func (p *Policy) ReserveExclusive(ctx context.Context, affinity Affinity, runID 
 		target = name
 		s.lastSeen = now
 		if now.Sub(s.drainStart) > p.drainMaxWait() {
-			delete(p.exclusive, name)
-			p.exCooloff[runID] = now.Add(p.drainCooloff())
+			p.giveUpDrainLocked(name, runID, now)
 			p.exMu.Unlock()
-			p.logf("backends: the exclusive drain of %s for run=%s gave up after %s (it never emptied); lifted for a %s cool-off", name, runID, p.drainMaxWait(), p.drainCooloff())
 			return "", false
 		}
 		break
@@ -167,6 +210,7 @@ func (p *Policy) ReserveExclusive(ctx context.Context, affinity Affinity, runID 
 		return "", false
 	}
 	s.held = true
+	delete(p.exGiveups, runID)
 	p.logf("backends: exclusive run=%s leased %s (drained in %s)", runID, target, now.Sub(s.drainStart).Round(time.Second))
 	return target, true
 }

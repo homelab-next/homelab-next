@@ -37,7 +37,7 @@ requires:
       kind: vm
       footprint:
         cpu: 8
-        memory_mb: 12288
+        memory_mb: 14336
         disk_gb: 20
       guest:
         baselines: [server]

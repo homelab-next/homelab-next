@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing pinned (the command ships with the hnx release)
+  ansible.builtin.debug:
+    msg: drift_check installs nothing but its units; the command is part of the hnx release
+  tags: [upgrade]

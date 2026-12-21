@@ -259,13 +259,10 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
 
 ## Moving invariant R-09 out of experimental
 
-`docs/checklist.md` R-09 ("StackStorm is the when-engine for pinned packs") and the component
-`stackstorm` in `tools/experimental.yml` stay as they are in this change: its `until` is "a lab host
-runs StackStorm against the rendered pack". **When the module is live on the guest and the health
-hook passes**, one change flips it: delete the `stackstorm` entry of `tools/experimental.yml`, remove
-`R-09` from `EXPERIMENTAL_INVARIANTS` in the `Makefile`, move `python -m homelabnext.cli workflows st2
-check` and the two st2 test files into `make check`/CI's required jobs, and drop the "Experimental"
-paragraph of `docs/stackstorm.md`. There is no conformance suite for the automation slot yet
+`docs/checklist.md` R-09 ("StackStorm is the when-engine for pinned packs") left the experimental
+set on 2026-12-19: the `stackstorm` entry of `tools/experimental.yml` is gone, `R-09` runs in
+`make invariants` (whose R-09 runs `workflows st2 check`), and the two st2 test files run in
+the blocking test job. There is no conformance suite for the automation slot yet
 (`conformance/` has none), so the module declares no `conformance/target.yml`.
 
 ## Defects found while deploying the rendered pack

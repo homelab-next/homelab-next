@@ -70,7 +70,7 @@ config:
   ghidra_jdk_package:
     type: string
     description: the distribution JDK package; the role refuses to go on unless it provides the pinned major version (ghidra_jdk_major)
-    default: openjdk-21-jdk-headless
+    default: openjdk-25-jdk-headless
     overlay: optional
 lifecycle:
   install: {playbook: playbooks/install.yml, note: "downloads the pinned release zip (about 570 MB) and installs the JDK package: the egress needed is install-time only"}

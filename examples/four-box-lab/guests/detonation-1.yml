@@ -10,3 +10,4 @@ capability: cap:detonation
 power: {ups: ups-a}
 tags: [lab]
 owners: {primary: platform-team}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # The engine's configuration files, the certificate and key, the password file and (when given) the
 # access rules. Every file is root's with the container's group (0640), so the container's user
-# reads it and no one else does. A changed file (the password file excepted: the engine reloads it)
-# restarts the engine, which reads its configuration at start.
+# reads it and no one else does. A changed file (the password file and the rules file excepted: the
+# engine reloads both on its own, the rules every security.refresh-period, 30s) restarts the engine,
+# which reads its configuration at start. A change to the rules config (access-control.properties) or
+# the removal of the rules still restarts it.
 - name: Render the configuration files
   ansible.builtin.template:
     src: "{{ item.src }}"
@@ -54,14 +56,14 @@
 
 - name: Install the access rules, or leave none
   block:
-    - name: Copy the rules file and the access-control configuration
+    - name: Copy the rules file (the engine rereads it, no restart)
       ansible.builtin.copy:
         src: "{{ trino_access_rules_src }}"
         dest: "{{ trino_dir }}/etc/lake-access.json"
         owner: "{{ trino_owner }}"
         group: "{{ trino_group }}"
         mode: "0640"
-      register: trino_rules_file
+      # No register: the engine rereads this file itself, so a change alone owes no restart.
     - name: Render the access-control configuration
       ansible.builtin.template:
         src: access-control.properties.j2
@@ -84,5 +86,5 @@
   ansible.builtin.set_fact:
     trino_restart_owed: >-
       {{ trino_config_files is changed or trino_tls_files is changed
-         or (trino_rules_file | default({})) is changed or (trino_rules_conf | default({})) is changed
+         or (trino_rules_conf | default({})) is changed
          or trino_rules_gone is changed }}

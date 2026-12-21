@@ -4,7 +4,7 @@ summary_of: outline:sha256:5cbd1fe67bd124f3
 ---
 # ADR-0010: The records lifecycle and register edits are an API, not file moves
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-15
 - **Related:** ADR-0003, ADR-0005, `schemas/records/`
 - **Amended:** 2026-11-07 by ADR-0044 (decision 14): decision 3's "`records.complete` ... may

@@ -10,7 +10,9 @@ deploy_id: lab-workflows
 pins:
   - {pack: agent-job-retry, digest: "sha256:b130f7166f49b906a63cfd21b854baec564bf3eb4576d8c07b39d0e8115b3d3a"}
   - {pack: proposal-validate, digest: "sha256:da650073ee0bc27b652bdbd6f45c5917c06cb4471208bc5c46f538e91367a0ce"}
+  - {pack: proposal-validate-vault, digest: "sha256:8188923164593f9fca9c7937385eace6b3c0715d6afba90933886df1afc47bcd"}
   - {pack: alert-diagnose, digest: "sha256:6a26844388673063c6f7752285cb6754f60ce0c8f5814aac0d901b9775b127cc"}
+  - {pack: crash-loop-triage, digest: "sha256:9657625797124b85dceaae2f778924faf36535c7dba68b4d7554166340012766"}
   # the lab-check watchers: one lookup of table:lab.checks per schedule, a page when it is not ok (docs/stackstorm.md)
   - {pack: watch-cti-freshness, digest: "sha256:3554c2e071f204eef98612a4053db6e6cc65d5c19e83905941d3367af3aef940"}
   - {pack: watch-honeypot-lake, digest: "sha256:77478976bea77db2343e3b9fe305331c9018656cb17d52e3626c2d7344dcd924"}

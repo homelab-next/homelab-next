@@ -15,11 +15,13 @@
 #     - timer:clamav/scan
 #     - timer:compose_app/export
 #     - timer:context/reindex
+#     - timer:drift_check/hnx-drift-check
 #     - timer:ghidra/hnx-ghidra-analyze
 #     - timer:gpu_watchdog/hnx-gpu-watchdog
 #     - timer:hardware_metrics/hnx-hardware-metrics
 #     - timer:honeypot/lake
 #     - timer:honeypot/report
+#     - timer:host_backup/backup
 #     - timer:intel_ingest/intel-ingest
 #     - timer:kernel_module_options/hnx-module-options-check
 #     - timer:lab_checks/lab-checks
@@ -27,6 +29,7 @@
 #     - timer:lake_writer/lake-writer-health
 #     - timer:lynis/scan
 #     - timer:media_automation/cleanup-downloads
+#     - timer:media_automation/qbittorrent-ban-reset
 #     - timer:media_automation/rename-cleanup
 #     - timer:media_automation/stalled-repair
 #     - timer:misp/hnx-misp-audit-export
@@ -39,12 +42,14 @@
 #     - timer:prometheus/alerts
 #     - timer:prowler/scan
 #     - timer:restore_drill/drill
+#     - timer:retro_hunt/retro-hunt-run
 #     - timer:risk_score/risk-score-run
 #     - timer:rkhunter/scan
 #     - timer:source_census/source-census-run
 #     - timer:status_hub/hnx-hub-collect
 #     - timer:status_hub/hnx-hub-login-token
 #     - timer:status_hub/hnx-hub-pull
+#     - timer:suricata/hnx-suricata-metrics
 #     - timer:thermal_guard/hnx-thermal-guard
 #     - timer:trino/lake-maintenance
 #     - timer:trivy/scan

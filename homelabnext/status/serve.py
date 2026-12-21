@@ -7,9 +7,13 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
 
 - **released** (:data:`~homelabnext.status.views.RELEASED_ROUTES`, ceiling ``clear``): ``/``,
   ``/index.html``, ``/status.json`` and the agent summary pages and exports, for every viewer,
-  each through its release transform (a release that fails is ``500``);
+  each through its release transform (a release that fails is ``500``).  ``/`` alone has a second
+  reader: with a HUD configured, a viewer who passes the front door (granted ``red``) gets the HUD
+  instead (:mod:`homelabnext.status.hud`); no other request does, and ``/index.html`` and
+  ``/status.json`` never do;
 - **withheld** (:data:`~homelabnext.status.views.WITHHELD_ROUTES`, ``red``): the strategy,
-  projects, orchestration, baselines, map and directory pages and the maps' script, ``403``
+  projects, orchestration, baselines, map and directory pages, the HUD's lists (``/hud``) and the
+  maps' script, ``403``
   unless the request passes the trusted front door, judged before any site does any work, and
   access-logged;
 - **private** (:data:`~homelabnext.status.views.PRIVATE_ROUTES`, ``red``): ``/private/*``, front
@@ -479,6 +483,7 @@ def make_server(
     orchestration: Any = None,
     registers: Any = None,
     maps: Any = None,
+    hud: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -502,7 +507,14 @@ def make_server(
     ``registers``: a :class:`homelabnext.status.registers.RegistersSite` adds the register pages (Kanban,
     Lessons, Runbooks, Invariants).
 
-    ``/`` and ``/status.json`` are the public view: the document through its release transform
+    ``hud``: a :class:`homelabnext.status.hud.HudSite`: the signed-in home page at ``/`` and its
+    lists under ``/hud`` (a withheld route).  ``/`` answers by the viewer's grant: a request that
+    passes the trusted front door and holds a viewer group gets the HUD (access-logged); every
+    other request, and every request when no HUD or no front door is configured, gets the public
+    page below, byte for byte.  ``/index.html`` and ``/status.json`` are never the HUD.
+
+    The public view: ``/`` (for every request the HUD does not take), ``/index.html`` and
+    ``/status.json`` are the document through its release transform
     (``releases``, default the hub's registry: ADR-0033 decision 7), for every request.  Their
     ceiling is ``clear``, so a request through the trusted front door gets the same fields (the
     private tier's grant shows only in the private menu group), and neither the bind address nor
@@ -656,6 +668,17 @@ def make_server(
                 return
             route, _, query = self.path.partition("?")
             client = self._client()
+            if route == "/" and hud is not None and agents is not None:
+                # the one route with two readers: a request that passes the front door and holds
+                # a viewer group is granted red and gets the HUD; everyone else, and every request
+                # when no HUD is configured, gets the public page below, untouched
+                decision = agents.authorize(client, self.headers)
+                if decision.allowed:
+                    reply = hud.root(query, document(), decision.user or "")
+                    if agents.access_log is not None:
+                        agents.access_log.append_throttled(decision.user or "", "hud")
+                    self._reply(*reply)
+                    return
             if route in ("/", "/index.html", "/status.json"):
                 doc = _public(document(), contract=route == "/status.json")
                 if doc is None:
@@ -695,13 +718,16 @@ def make_server(
                 if decision is None or not decision.allowed:
                     return 403, "text/plain; charset=utf-8", b"forbidden: private view\n"
                 withheld = [
-                    s for s in (strategy, projects, orchestration, registers, baselines, maps) if s
+                    s
+                    for s in (hud, strategy, projects, orchestration, registers, baselines, maps)
+                    if s
                 ]
                 if not withheld:
                     return None
                 doc = document()
                 for site in withheld:
-                    if hit := site.handle(route, query, doc):
+                    kw = {"user": decision.user or ""} if site is hud else {}
+                    if hit := site.handle(route, query, doc, **kw):
                         if agents.access_log is not None:
                             agents.access_log.append(decision.user or "", route.lstrip("/"))
                         return hit

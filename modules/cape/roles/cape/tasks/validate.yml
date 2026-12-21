@@ -7,6 +7,12 @@
       - cape_source_repository is match('^https://[a-z0-9.-]+(/[A-Za-z0-9_.-]+)+\.git\Z')
       - cape_kvm_commands is sequence and cape_kvm_commands is not string
       - cape_kvm_commands | reject('match', cape_command_pattern) | list | length == 0
+      - cape_source_archives is sequence and cape_source_archives is not string
+      - cape_source_archives | map(attribute='url') | reject('match', '^https://[a-z0-9.-]+(/[A-Za-z0-9_.-]+)+\Z') | list | length == 0
+      - cape_source_archives | map(attribute='sha256') | reject('match', '^[0-9a-f]{64}\Z') | list | length == 0
+      - cape_community_ref is match(cape_commit_pattern)
+      # plain http to the proxy by its own address or name, no credentials in it
+      - cape_update_proxy == '' or cape_update_proxy is match('^http://[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}\Z')
       # the guest's own IPv4 address, in dotted form: a hostname and all interfaces are refused
       - cape_bind is match(cape_ipv4_pattern)
       - cape_bind != '0.0.0.0'

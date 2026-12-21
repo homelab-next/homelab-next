@@ -38,7 +38,9 @@ prowler_timeout_s: 3600
 
 # --- the findings -----------------------------------------------------------------------------------
 # the file the SIEM agent and the log pipeline tail; the unit's user writes it
-prowler_findings_path: /var/log/prowler-findings.json
+# its own directory: the unit runs as an unprivileged user and renames a .tmp beside the file, so the
+# directory must be writable by that user (/var/log is root-only). Created by the role, narrowed in the unit.
+prowler_findings_path: /var/log/prowler/prowler-findings.json
 prowler_findings_group: root
 prowler_findings_mode: "0640"
 
@@ -60,6 +62,8 @@ prowler_mutelist: []
 # week and a day, the timer's period plus a day for a run that started late
 prowler_scan_max_age_h: 192
 prowler_health_timeout: 10
+# An owner hold keeps the install in place while stopping scans and suppressing stale-run alerts.
+prowler_held_reason: ""
 # the shared last-run record directory (role last_run) and the group that may read it
 prowler_last_run_dir: /var/lib/homelabnext/last-run
 prowler_last_run_group: root

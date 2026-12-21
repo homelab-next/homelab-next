@@ -1,6 +1,6 @@
 ---
-summary: "How to read the risk scorer: what a score means and does not, how a host it cannot see is shown, and how top, explain and coverage read."
-summary_of: outline:sha256:66fa7ef277592aa5
+summary: "How to read the risk scorer: what a score means, how a host it cannot see is shown, how top, explain and coverage read, and unscored rollout changes."
+summary_of: outline:sha256:f3e7cf6e91b08390
 ---
 # The risk scorer
 
@@ -75,6 +75,20 @@ stored value 55.50  (the same)
 
 The points of the rules add up to the tactic lines, the tactic lines to "points", and points times the
 factor is the score. `top`, `explain` and `coverage` read only the local ledger.
+
+## Changes your own rollout explains
+
+Optional, off by default (the `expected_change` settings section). A file change that was applied by
+your own rollout would otherwise score on every host the rollout reached. When an applies file names
+the hosts and times of the rollout, a finding is **expected**, and scores nothing, only if a host has
+an apply that covers the time it was seen **and** the same change (same file, same hash) was seen on
+at least two applied hosts. One finding in the hour that is not explained keeps the whole hour's
+points, and any doubt, missing file or failed read leaves the score as it was. Expected lines are not
+hidden: `explain` lists them under "expected change (no points)", and the run summary counts them.
+Paths such as the account, sudo, ssh and pam files and `authorized_keys` are never expected, and a
+site can name paths its sensor reports at once, which get a 15 minute lag instead of 13 hours. The
+limit: any identical change on two or more hosts that were both rolled out to shortly before looks
+like the rollout, whether or not it went through the deploy path; those lines stay visible in `explain`.
 
 ## When a run fails
 

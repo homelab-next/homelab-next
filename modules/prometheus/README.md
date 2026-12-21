@@ -12,7 +12,7 @@ names a real host, address, VM id or secret value; those live only in the privat
 | Slot | `metrics`, provisional (no contract yet; see "The slot") |
 | Adapter | the shared `homelabnext.conform.adapters.metrics:make`, a read-only client of the query, alert, rule and target endpoints |
 | Product | Prometheus 3.15.1, `docker.io/prom/prometheus` pinned by tag and digest |
-| Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 1 GB, 40 GB |
+| Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 2 GB, 40 GB |
 | Role | `prometheus` (role interface v1), a wrapper of the core `compose_app` |
 | Beside it | the core role `node_exporter` (control `metrics-agent`), applied to every guest |
 | Requires | `cap:secrets` (the publish token, scrape credentials), `cap:notify` (the alerts) |
@@ -484,13 +484,13 @@ in the first lab), as root, naming the deployment ids as targets; Prometheus re-
 30 s, no reload:
 
 ```sh
-printf -- '- targets: [main-reasoner-2]\n  labels: {reason: "pm204 card1 bench", by: "operator", until: "2026-12-08T06:00Z"}\n' \
-  | sudo tee /var/lib/hnx-modules/prometheus/config/drain/main-reasoner-2.yml
+printf -- '- targets: [reasoner-b]\n  labels: {reason: "node-b card1 bench", by: "operator", until: "2026-12-08T06:00Z"}\n' \
+  | sudo tee /var/lib/hnx-modules/prometheus/config/drain/reasoner-b.yml
 # ... the work ...
-sudo rm /var/lib/hnx-modules/prometheus/config/drain/main-reasoner-2.yml
+sudo rm /var/lib/hnx-modules/prometheus/config/drain/reasoner-b.yml
 ```
 
-A drained deployment gets `up{job="gateway-backend-drain", deployment="main-reasoner-2"} == 1`, and
+A drained deployment gets `up{job="gateway-backend-drain", deployment="reasoner-b"} == 1`, and
 `GatewayBackendDown` and `GatewayBackendFailing` exclude it. An alert already firing when the drain is written
 clears (the forwarder posts it as resolved); one still firing when the drain is removed pages again. A drain is
 not forgotten silently: **`GatewayBackendDrainedTooLong`** (warning) fires when one is still in place after
@@ -554,7 +554,7 @@ controls:
 
 and listed in the baseline every guest names (`base`), with `with: {port: 9100}`.
 
-**The hypervisor (pm205 in the first lab) is a target too** and is not a module guest: it is
+**The hypervisor (node-a in the first lab) is a target too** and is not a module guest: it is
 covered by the same control through its own baseline. The `hypervisor` baseline (or whatever the
 overlay names the one its nodes use) lists `metrics-agent` with the same `port`; `hnx guests
 baselines` then shows the hypervisor covered, and the role runs on it as on any Debian-family

@@ -205,6 +205,7 @@ Stand-ins wired through target files (fakes or adapters over a local test double
 | Target file | Adapter | What it is |
 |---|---|---|
 | [`conformance/targets/broker-reference.yml`](../../conformance/targets/broker-reference.yml) | [`conformance.fakes.codemode_runner:make`](../../conformance/fakes/codemode_runner.py) | Subjects for the `codemode-runner` suite: the reference runner over a broker, and mutants. |
+| [`conformance/targets/codemode-runner-service.yml`](../../conformance/targets/codemode-runner-service.yml) | [`conformance.fakes.codemode_runner_service:make`](../../conformance/fakes/codemode_runner_service.py) | Subject for the `codemode-runner` suite over the runner **service** (ADR-0031 CM-8a). |
 
 ### Registry services
 

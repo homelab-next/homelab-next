@@ -103,7 +103,7 @@ def overlay(tmp: Path) -> Path:
         "# SPDX-License-Identifier: Apache-2.0\n"
         "id: guest:enrich-1\nkind: vm\nprovisioning: terraform\nstatus: planned\n"
         "placement: {node: hv-01, vmid: 242, vmid_scheme: freeform}\n"
-        "resources:\n  cpu: {cores: 2}\n  memory: {size_mb: 6144}\n"
+        "resources:\n  cpu: {cores: 2}\n  memory: {size_mb: 7168}\n"
         "  disks: [{name: rootfs, size_gb: 30, pool: fast}]\n"
         "image: {logical: debian-13-cloudinit, kind: template-clone, os_type: linux-6}\n"
         "cloudinit: {user: ansible, ssh_authorized_keys: [operator]}\n"

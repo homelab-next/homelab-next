@@ -112,13 +112,18 @@ def _split(text: str, name: str) -> tuple[dict, str]:
     return json.loads(json.dumps(doc, default=str)), m.group(2)
 
 
-def _validator():
+def _validator(name: str = "cutover_row.schema.json"):
     from homelabnext.schema_registry import validator
 
-    return validator("registers", "cutover_row.schema.json")
+    return validator("registers", name)
 
 
-def fold_state(events: Iterable[ev.Event], base: str = "old") -> tuple[str, list, list[str]]:
+def fold_state(
+    events: Iterable[ev.Event],
+    base: str = "old",
+    states: tuple[str, ...] = STATES,
+    allowed: set[tuple[str, str]] = ALLOWED,
+) -> tuple[str, list, list[str]]:
     """The state after every transition event, in order, with the history and any problem."""
     state, hist, problems = base, [], []
     for e in sorted(events, key=lambda e: e.sort_key()):
@@ -128,10 +133,10 @@ def fold_state(events: Iterable[ev.Event], base: str = "old") -> tuple[str, list
         if frm != state:
             problems.append(f"{e.name}: transition from {frm!r} but the row is {state!r}")
             continue
-        if to not in STATES:
-            problems.append(f"{e.name}: {to!r} is not a cutover state ({', '.join(STATES)})")
+        if to not in states:
+            problems.append(f"{e.name}: {to!r} is not a state ({', '.join(states)})")
             continue
-        if (frm, to) not in ALLOWED:
+        if (frm, to) not in allowed:
             problems.append(f"{e.name}: {frm} -> {to} is not an allowed transition")
             continue
         hist.append((str(e.data.get("date")), frm, to))
@@ -139,13 +144,20 @@ def fold_state(events: Iterable[ev.Event], base: str = "old") -> tuple[str, list
     return state, hist, problems
 
 
-def load_ledger(root) -> Ledger:
+def load_records(
+    root,
+    schema_name: str = "cutover_row.schema.json",
+    base: str = "old",
+    states: tuple[str, ...] = STATES,
+    allowed: set[tuple[str, str]] = ALLOWED,
+) -> Ledger:
+    """Every ``<uid>.md`` under ``root``, validated against ``schema_name``, its state folded."""
     root = pathlib.Path(root)
     rows: dict[str, Row] = {}
     problems: list[str] = []
     if not root.is_dir():
         return Ledger(root, rows, [f"{root}: no such ledger directory"])
-    v = _validator()
+    v = _validator(schema_name)
     for p in sorted(root.glob("*.md")):
         try:
             doc, _ = _split(p.read_text(encoding="utf-8"), p.name)
@@ -164,10 +176,14 @@ def load_ledger(root) -> Ledger:
         ev_problems: list[str] = []
         events = ev.read_events(ev.events_dir(p), ev_problems)
         row.problems += [f"{p.name}: {x}" for x in ev_problems]
-        row.state, row.history, st_problems = fold_state(events)
+        row.state, row.history, st_problems = fold_state(events, base, states, allowed)
         row.problems += [f"{p.name}: {x}" for x in st_problems]
         rows[row.uid] = row
     return Ledger(root, rows, problems)
+
+
+def load_ledger(root) -> Ledger:
+    return load_records(root)
 
 
 def _cycle(rows: dict[str, Row]) -> list[str]:
@@ -250,6 +266,40 @@ def ahead_of_proof(ledger: Ledger) -> list[str]:
     return sorted(out)
 
 
+def archive_gate(
+    ledger: Ledger,
+    today: dt.date,
+    rows: Iterable[str] | None = None,
+    revocations: Ledger | None = None,
+) -> list[str]:
+    """The archive gate (ADR-0043 decisions 4 and 8): every row old-retired, none undecided or soaking.
+
+    With ``rows`` the gate is scoped to the named rows: a named uid that is no row fails, and so
+    does a ``requires`` entry of a named row that names an unretired row outside the set.  With
+    ``revocations`` (a loaded revocation ledger) every record that a gated row consumes must be
+    ``verified``.
+    """
+    named = set(rows) if rows is not None else None
+    out: list[str] = []
+    if named is not None:
+        out += [f"[archive] {u}: not a row" for u in sorted(named - set(ledger.rows))]
+    scope = [r for r in ledger.rows.values() if named is None or r.uid in named]
+    for r in sorted(scope, key=lambda r: r.get("title")):
+        if r.state != "old-retired" or r.soaking(today) or r.disposition == "undecided":
+            out.append(f"[archive] {r.uid} {r.get('title')}: {r.state}, {r.disposition}")
+        if named is not None:
+            for q in r.get("requires", []) or []:
+                outside = ledger.rows.get(q)
+                if q not in named and outside is not None and outside.state != "old-retired":
+                    out.append(f"[archive] {r.uid} requires {q} outside the set: {outside.state}")
+    if revocations is not None:
+        gated = {r.uid for r in scope}
+        for rec in sorted(revocations.rows.values(), key=lambda r: r.get("name")):
+            if gated & set(rec.get("consumers", []) or []) and rec.state != "verified":
+                out.append(f"[archive] revocation {rec.get('name')}: {rec.state}, not verified")
+    return out
+
+
 def _group(rows: Iterable[Row]) -> dict[str, int]:
     c = dict.fromkeys(STATES, 0)
     for r in rows:
@@ -258,7 +308,7 @@ def _group(rows: Iterable[Row]) -> dict[str, int]:
 
 
 def plane_gate(ledger: Ledger, plane: str, today: dt.date) -> list[str]:
-    """Rows of ``plane`` that are not finished: the pm200 power-off gate for a plane.
+    """Rows of ``plane`` that are not finished: the node-old power-off gate for a plane.
 
     A row passes when it is ``new-primary`` or ``old-retired`` with nothing undecided, held or
     unproven, or when it is a drop, retire or archive row with its decision cited and ``old-retired``.

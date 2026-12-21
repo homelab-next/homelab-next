@@ -1,6 +1,6 @@
 ---
-summary: The decision cascade (floor, small, large, llm, then a human) and the model roles it calls, with the guarantees each rule keeps.
-summary_of: outline:sha256:0e1211da0b293aa8
+summary: The decision cascade (floor to a human), its model roles, the ai_answer record of who answered, the grounding check of an answer and the grounded tier.
+summary_of: outline:sha256:73d03b794a67b825
 ---
 # Decisions and models
 
@@ -45,3 +45,57 @@ Consumers name a role (`mdl:fast-classifier`); the role table maps it to binding
 Changing a model: edit the pin, run `make models-report` (deterministic fake, committed as
 `examples/model_roles.eval.json`) and `make models-eval REGISTRY=...` (live, kept with the change),
 then commit. CI re-runs the fake evaluation and fails if the stored report does not reproduce.
+
+## Grounding an answer
+
+`hnx grounding check --answer FILE --evidence FILE... [--known FILE] [--floor N]` (library:
+`homelabnext.grounding.check`) finds the indicators an answer cites and looks for each in the
+evidence it was given. It reads indicators with `homelabnext.parley.indicators` (look-alike
+letters folded, invisible characters removed, split tokens joined), reads defanged forms back
+(`[.]`, `hxxp`), folds case and writes addresses canonically. Kinds: IPv4, IPv6, MD5, SHA-1,
+SHA-256, URL, host name or domain, mail address, `DOMAIN\user`, CVE id, ATT&CK id, and any name
+in `--known` (a bare `web-01` has no shape, so the caller lists such names, one per line).
+It prints the result as JSON (each indicator and its status, the ones not found by kind, the
+score grounded / cited) and exits by outcome.
+
+| Outcome | Exit | Meaning | May anything act on it? |
+|---|---|---|---|
+| `grounded` | 0 | every cited indicator is in the evidence | yes, as far as this check goes |
+| `review` | 10 | an indicator is not in the evidence, or the score is under `--floor` | no |
+| `no-claims` | 11 | the answer cites nothing checkable; it is not a pass | no stronger than before |
+| `error` | 12 | no evidence, an unreadable file or a fault in the check | no; it behaves as `review` |
+
+Matching is exact per kind, with two rules: a sub-technique in the evidence grounds its parent
+(not the reverse), and a name under a domain in the evidence grounds the domain (not the reverse).
+The host of a URL or mail address in the evidence counts as a host in the evidence. An ATT&CK id
+that is not in the pinned table (`homelabnext/risk/attack_tactics.json`) is `unknown-technique`
+and never grounded, even when the evidence repeats it. File names and version strings can look
+like host names and addresses; they are reported like any other indicator and a person decides.
+The check never edits or deletes an answer, and the text it prints has its control characters
+removed.
+
+### A grounded tier in the cascade
+
+`GroundedTier(tier, evidence=..., known=..., safe_labels=...)` (`homelabnext/decide/grounded.py`)
+wraps a tier so its answer is checked before the cascade sees it. The text checked is the tier's
+rationale; the evidence is the item's text unless `evidence` supplies more (a tool's results, for
+example). `grounded` passes the answer unchanged. `review` (one cited indicator not in the
+evidence) and `error` (the check failed, or there was no evidence) turn the answer into an
+abstention with the reason; the cascade records `abstained`, goes on to the next tier and ends at
+`human` with `acted` false. An answer that cites nothing (`no-claims`) passes and is recorded as
+such: it is not a pass of the check. There is no score floor here: for anything that could act,
+one missing indicator holds the answer; a floor (`hnx grounding check --floor`) only marks
+reports. A safety spec's `raise` and `hold` are never held back (pass `safe_labels=SAFETY_LABELS`):
+they cannot approve, and a held raise would be the unsafe direction. Opt in by wrapping the tier;
+no spec key and no cascade rule changes. The trace step and the `ai_answer` record carry the
+result (outcome, counts and the kinds not found, never a value).
+
+## Which kind of producer answered
+
+`Decision.to_dict()` carries an `ai_answer` record (`homelabnext/provenance.py`, draft schema
+`schemas/platform/ai_answer.schema.json`, ADR-0061). A floor answer is `source: code`; a model
+tier's answer is `source: model` with the role it asked (`model_role`); an escalation is
+`source: human`. `why` lists, in order, each cheaper tier that did not answer and its outcome
+(`abstained`, `below-threshold`, `error`, `timeout`, `invalid`, `uncorroborated`, `budget`). It
+holds names only (and, for a grounded tier, the grounding outcome, counts and kinds): no text from an item, a rationale or a trace detail. The pinned model id, its
+digest and the gateway request id are not known to the cascade, so they are not in this record.

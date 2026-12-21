@@ -1,0 +1,793 @@
+{
+  "capability": "projects",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "blocked-item-cannot-finish",
+            "severity": "must",
+            "summary": "an item does not finish before what blocks it",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "changes-since-is-complete",
+            "severity": "must",
+            "summary": "every item changed after a cursor is reported at its latest version; no cursor: a snapshot",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "create-is-idempotent-by-external-key",
+            "severity": "must",
+            "summary": "a second create with a key returns the first",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "fields-and-uids-validated",
+            "severity": "must",
+            "summary": "kind, title, status, assignee and due date are checked; a missing uid is NotFound",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "finish-needs-result",
+            "severity": "must",
+            "summary": "done or cancelled needs a one-line result; the date is kept",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "last-step-closes-project",
+            "severity": "must",
+            "summary": "a project closes only when its steps have, then in the same write, and for good",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "link-integrity",
+            "severity": "must",
+            "summary": "links name uids that resolve; unknown relations and self refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "list-filters-and-fields-kept",
+            "severity": "must",
+            "summary": "kind, status, project, assignee and linked_to filters apply; assignee and due persist",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "no-cycles-and-parents-resolve",
+            "severity": "must",
+            "summary": "blocks, precedes and parent never form a cycle; a parent is an item of the same project",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "open-task-holds-project-open",
+            "severity": "must",
+            "summary": "a task in a project holds it open: no manual close, no auto-close until it finishes too",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "reopen-follows-project",
+            "severity": "should",
+            "summary": "a finished step reopens only while its project is open",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "stale-version-conflicts",
+            "severity": "must",
+            "summary": "a stale version fails and changes nothing; every change adds one, a no-op none",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "step-needs-an-open-project",
+            "severity": "must",
+            "summary": "a step names an existing project; nothing is created or reopened in a closed one",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "uids-are-unique-uuidv7",
+            "severity": "must",
+            "summary": "every item gets its own UUIDv7 uid, version 1",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unlink-removes-link",
+            "severity": "must",
+            "summary": "unlink removes exactly that link; a missing one is NotFound",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "ProjectStore.changes_since",
+            "kind": "method",
+            "signature": "def changes_since(cursor: str | None = None) -> ChangeSet",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ProjectStore.close",
+            "kind": "method",
+            "signature": "def close(\n    uid: str | None = None,\n    result: str | None = None,\n    *,\n    version: int | None = None,\n) -> WorkItem | None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ProjectStore.create",
+            "kind": "method",
+            "signature": "def create(\n    kind: str,\n    title: str,\n    *,\n    assignee: str | None = None,\n    description: str = '',\n    due: str | None = None,\n    external_key: str | None = None,\n    parent: str | None = None,\n    project: str | None = None,\n    status: str | None = None,\n) -> WorkItem",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ProjectStore.get",
+            "kind": "method",
+            "signature": "def get(uid: str) -> WorkItem",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ProjectStore.link",
+            "kind": "method",
+            "signature": "def link(uid: str, target: str, relation: str, *, version: int | None = None) -> WorkItem",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ProjectStore.list",
+            "kind": "method",
+            "signature": "def list(\n    *,\n    kind: str | None = None,\n    status: str | None = None,\n    project: str | None = None,\n    assignee: str | None = None,\n    linked_to: str | None = None,\n) -> Sequence[WorkItem]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ProjectStore.records",
+            "kind": "method",
+            "signature": "def records() -> Sequence[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ProjectStore.unlink",
+            "kind": "method",
+            "signature": "def unlink(uid: str, target: str, relation: str, *, version: int | None = None) -> WorkItem",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ProjectStore.update",
+            "kind": "method",
+            "signature": "def update(uid: str, version: int, **fields: Any) -> WorkItem",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Change",
+            "kind": "dataclass",
+            "module": "homelabnext.projects.model",
+            "fields": [
+              {
+                "name": "uid",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "kind",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "version",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "op",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "status",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "title",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "project",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "at",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "by",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "ref",
+                "type": "str | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ChangeSet",
+            "kind": "dataclass",
+            "module": "homelabnext.projects.model",
+            "fields": [
+              {
+                "name": "changes",
+                "type": "tuple[Change, ...]",
+                "default": "required"
+              },
+              {
+                "name": "cursor",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Conflict",
+            "kind": "exception",
+            "module": "homelabnext.projects.model",
+            "base": "ProjectsError"
+          },
+          {
+            "name": "InvalidField",
+            "kind": "exception",
+            "module": "homelabnext.projects.model",
+            "base": "ProjectsError"
+          },
+          {
+            "name": "InvalidReference",
+            "kind": "exception",
+            "module": "homelabnext.projects.model",
+            "base": "ProjectsError"
+          },
+          {
+            "name": "InvalidTransition",
+            "kind": "exception",
+            "module": "homelabnext.projects.model",
+            "base": "ProjectsError"
+          },
+          {
+            "name": "Link",
+            "kind": "dataclass",
+            "module": "homelabnext.projects.model",
+            "fields": [
+              {
+                "name": "relation",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "target",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "NotFound",
+            "kind": "exception",
+            "module": "homelabnext.projects.model",
+            "base": "ProjectsError"
+          },
+          {
+            "name": "ProjectsError",
+            "kind": "exception",
+            "module": "homelabnext.projects.model",
+            "base": "Exception"
+          },
+          {
+            "name": "WorkItem",
+            "kind": "dataclass",
+            "module": "homelabnext.projects.model",
+            "fields": [
+              {
+                "name": "uid",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "kind",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "title",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "status",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "version",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "project",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "parent",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "order",
+                "type": "int | None",
+                "default": "`None`"
+              },
+              {
+                "name": "external_key",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "assignee",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "due",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "description",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "result",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "closed_on",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "links",
+                "type": "tuple[Link, ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "created",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "updated",
+                "type": "str",
+                "default": "`''`"
+              },
+              {
+                "name": "extra",
+                "type": "dict[str, Any]",
+                "default": "`dict()`"
+              }
+            ],
+            "methods": [
+              {
+                "name": "linked",
+                "signature": "def linked(\n    relations=('supports', 'serves', 'measures', 'answers', 'blocks', 'precedes'),\n) -> tuple[str, ...]"
+              }
+            ],
+            "frozen": true
+          }
+        ],
+        "constants": [
+          {
+            "name": "DEPENDENCY_RELATIONS",
+            "value": "('blocks', 'precedes')"
+          },
+          {
+            "name": "ITEM_KINDS",
+            "value": "('step', 'task')"
+          },
+          {
+            "name": "ITEM_STATUSES",
+            "value": "('blocked', 'todo', 'in_progress', 'done', 'cancelled')"
+          },
+          {
+            "name": "KINDS",
+            "value": "('project', 'step', 'task')"
+          },
+          {
+            "name": "LINK_RELATIONS",
+            "value": "('supports', 'serves', 'measures', 'answers')"
+          },
+          {
+            "name": "PROJECT_STATUSES",
+            "value": "('open', 'closed')"
+          },
+          {
+            "name": "RELATIONS",
+            "value": "('supports', 'serves', 'measures', 'answers', 'blocks', 'precedes')"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "707103ec59989fcd003e2edc947549e240dd1529e1c938b7f733379e7fc12e3b",
+          "closure": [
+            "conformance.fakes.project_store",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.inference",
+            "conformance.protocols.projects",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.projects",
+            "homelabnext",
+            "homelabnext._generated",
+            "homelabnext._http",
+            "homelabnext._schema_text",
+            "homelabnext._sqlite",
+            "homelabnext._tempfile",
+            "homelabnext._version",
+            "homelabnext._yaml",
+            "homelabnext.agent",
+            "homelabnext.agent.access",
+            "homelabnext.agent.compiler",
+            "homelabnext.agent.deny",
+            "homelabnext.agent.digest",
+            "homelabnext.agent.errors",
+            "homelabnext.agent.handoff",
+            "homelabnext.agent.include",
+            "homelabnext.agent.keyring",
+            "homelabnext.agent.memory",
+            "homelabnext.agent.pack",
+            "homelabnext.agent.readers",
+            "homelabnext.agent.report",
+            "homelabnext.agent.resolved",
+            "homelabnext.agent.schemas",
+            "homelabnext.agent.screen",
+            "homelabnext.agent.template",
+            "homelabnext.agent.terms",
+            "homelabnext.allowlist",
+            "homelabnext.broker",
+            "homelabnext.broker.client",
+            "homelabnext.broker.execute",
+            "homelabnext.broker.lanes",
+            "homelabnext.broker.mcp_tools",
+            "homelabnext.broker.risk",
+            "homelabnext.broker.state",
+            "homelabnext.broker.tokens",
+            "homelabnext.broker.validation",
+            "homelabnext.capability_names",
+            "homelabnext.compute",
+            "homelabnext.compute.baselines",
+            "homelabnext.compute.gen",
+            "homelabnext.compute.gen._text",
+            "homelabnext.compute.gen.backup_jobs",
+            "homelabnext.compute.gen.baseline_playbook",
+            "homelabnext.compute.gen.cloudinit",
+            "homelabnext.compute.gen.firewall_rules",
+            "homelabnext.compute.gen.inventory",
+            "homelabnext.compute.gen.libvirt",
+            "homelabnext.compute.gen.node_mirror",
+            "homelabnext.compute.gen.node_notify",
+            "homelabnext.compute.gen.pve_host_firewall",
+            "homelabnext.compute.gen.registry_hosts",
+            "homelabnext.compute.gen.runtime_labels",
+            "homelabnext.compute.gen.tailscale_acl",
+            "homelabnext.compute.gen.terraform_proxmox",
+            "homelabnext.compute.loader",
+            "homelabnext.compute.model",
+            "homelabnext.compute.plan",
+            "homelabnext.compute.render",
+            "homelabnext.compute.validate",
+            "homelabnext.compute.zones",
+            "homelabnext.context",
+            "homelabnext.context.levels",
+            "homelabnext.context.model",
+            "homelabnext.context.repo",
+            "homelabnext.context.store",
+            "homelabnext.customization",
+            "homelabnext.customization.apply",
+            "homelabnext.customization.links",
+            "homelabnext.customization.lint",
+            "homelabnext.customization.loader",
+            "homelabnext.customization.model",
+            "homelabnext.customization.register",
+            "homelabnext.customization.resolve",
+            "homelabnext.customization.universe",
+            "homelabnext.decide",
+            "homelabnext.decide.adapter",
+            "homelabnext.decide.cascade",
+            "homelabnext.decide.faults",
+            "homelabnext.decide.grounded",
+            "homelabnext.decide.impact_scan",
+            "homelabnext.decide.lint",
+            "homelabnext.decide.replay",
+            "homelabnext.decide.spec",
+            "homelabnext.decide.tiers",
+            "homelabnext.detections",
+            "homelabnext.detections.engine",
+            "homelabnext.detections.fixtures",
+            "homelabnext.detections.lint",
+            "homelabnext.detections.native",
+            "homelabnext.detections.severity",
+            "homelabnext.detections.sigma",
+            "homelabnext.edge_identity",
+            "homelabnext.endpoints_scan",
+            "homelabnext.events",
+            "homelabnext.events.consumer",
+            "homelabnext.events.contract",
+            "homelabnext.events.envelope",
+            "homelabnext.events.forwarder",
+            "homelabnext.events.publisher",
+            "homelabnext.generators",
+            "homelabnext.generators.builtin",
+            "homelabnext.generators.core",
+            "homelabnext.generators.fleet_units",
+            "homelabnext.generators.realm_format",
+            "homelabnext.generators.safe",
+            "homelabnext.generators.templates",
+            "homelabnext.grants",
+            "homelabnext.graph",
+            "homelabnext.graph.build",
+            "homelabnext.graph.model",
+            "homelabnext.graph.query",
+            "homelabnext.graph.sources",
+            "homelabnext.graph.views",
+            "homelabnext.graph.vocab",
+            "homelabnext.grounding",
+            "homelabnext.identity",
+            "homelabnext.identity.aliases",
+            "homelabnext.identity.numbers",
+            "homelabnext.identity.types",
+            "homelabnext.identity.uid",
+            "homelabnext.ids",
+            "homelabnext.ids.grammar",
+            "homelabnext.ids.lint",
+            "homelabnext.ids.resolver",
+            "homelabnext.invariants",
+            "homelabnext.invariants.api",
+            "homelabnext.invariants.plugins",
+            "homelabnext.invariants.plugins.pillar_x",
+            "homelabnext.invariants.runner",
+            "homelabnext.lake",
+            "homelabnext.lake.base",
+            "homelabnext.lake.cassette",
+            "homelabnext.lake.checkpoint",
+            "homelabnext.lake.ddl",
+            "homelabnext.lake.duck",
+            "homelabnext.lake.endpoints",
+            "homelabnext.lake.errors",
+            "homelabnext.lake.fake",
+            "homelabnext.lake.iceberg",
+            "homelabnext.lake.protocol",
+            "homelabnext.lake.sqlparams",
+            "homelabnext.lake.tables",
+            "homelabnext.lake.trino",
+            "homelabnext.lake.validate",
+            "homelabnext.logpipeline",
+            "homelabnext.logpipeline.runtime_labels",
+            "homelabnext.logpipeline.tlp_labels",
+            "homelabnext.mcp",
+            "homelabnext.mcp.catalog",
+            "homelabnext.mcp.clients",
+            "homelabnext.mcp.credentials",
+            "homelabnext.mcp.scope",
+            "homelabnext.mcp.server",
+            "homelabnext.mcp.servers",
+            "homelabnext.modules",
+            "homelabnext.modules.apply",
+            "homelabnext.modules.authority",
+            "homelabnext.modules.egress",
+            "homelabnext.modules.lake_access",
+            "homelabnext.modules.limits",
+            "homelabnext.modules.rules",
+            "homelabnext.modules.scope",
+            "homelabnext.modules.supply",
+            "homelabnext.network",
+            "homelabnext.network.adapters",
+            "homelabnext.network.adapters.base",
+            "homelabnext.network.adapters.dnsmasq",
+            "homelabnext.network.adapters.linux",
+            "homelabnext.network.adapters.opnsense",
+            "homelabnext.network.adapters.unifi",
+            "homelabnext.network.adapters.zonefile",
+            "homelabnext.network.ir",
+            "homelabnext.network.loader",
+            "homelabnext.network.validate",
+            "homelabnext.notify",
+            "homelabnext.notify.ceiling",
+            "homelabnext.notify.core",
+            "homelabnext.notify.core_pairs",
+            "homelabnext.notify.senders",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.model",
+            "homelabnext.orchestration.store",
+            "homelabnext.parley",
+            "homelabnext.parley.indicators",
+            "homelabnext.paths",
+            "homelabnext.power",
+            "homelabnext.projects",
+            "homelabnext.projects.markdown",
+            "homelabnext.projects.model",
+            "homelabnext.projects.rules",
+            "homelabnext.projects.store",
+            "homelabnext.projects.strategy",
+            "homelabnext.provenance",
+            "homelabnext.published_media",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.inbox",
+            "homelabnext.records.notes",
+            "homelabnext.registers",
+            "homelabnext.registers.due",
+            "homelabnext.registers.events",
+            "homelabnext.registers.ids",
+            "homelabnext.registers.records",
+            "homelabnext.registers.render",
+            "homelabnext.registers.schema",
+            "homelabnext.registers.transitions",
+            "homelabnext.registers.write",
+            "homelabnext.registry",
+            "homelabnext.registry.dns",
+            "homelabnext.registry.model",
+            "homelabnext.registry.model_tlp",
+            "homelabnext.registry.models",
+            "homelabnext.registry.resolver",
+            "homelabnext.registry.standing",
+            "homelabnext.reviews",
+            "homelabnext.risk",
+            "homelabnext.risk.tactics",
+            "homelabnext.schema_registry",
+            "homelabnext.scripts",
+            "homelabnext.scripts.catalog",
+            "homelabnext.scripts.header",
+            "homelabnext.scripts.reality",
+            "homelabnext.shapes",
+            "homelabnext.sop",
+            "homelabnext.sop.capabilities",
+            "homelabnext.sop.pages",
+            "homelabnext.sops",
+            "homelabnext.state",
+            "homelabnext.state.keyed",
+            "homelabnext.state.store",
+            "homelabnext.status",
+            "homelabnext.status.agents",
+            "homelabnext.status.agents.auth",
+            "homelabnext.status.agents.config",
+            "homelabnext.status.agents.model",
+            "homelabnext.status.agents.sources",
+            "homelabnext.status.agents.store",
+            "homelabnext.status.collectors",
+            "homelabnext.status.hub",
+            "homelabnext.status.mapping",
+            "homelabnext.status.maps",
+            "homelabnext.status.maps.architecture",
+            "homelabnext.status.maps.assets",
+            "homelabnext.status.maps.cadence",
+            "homelabnext.status.maps.dataflow",
+            "homelabnext.status.maps.lab",
+            "homelabnext.status.maps.links",
+            "homelabnext.status.maps.mcp",
+            "homelabnext.status.maps.mdtables",
+            "homelabnext.status.maps.pages",
+            "homelabnext.status.maps.roadmap",
+            "homelabnext.status.maps.roster",
+            "homelabnext.status.maps.schedule",
+            "homelabnext.status.maps.svg",
+            "homelabnext.status.maps.topology",
+            "homelabnext.status.model",
+            "homelabnext.status.nut",
+            "homelabnext.status.power",
+            "homelabnext.status.products",
+            "homelabnext.status.release",
+            "homelabnext.status.render",
+            "homelabnext.status.scheduler",
+            "homelabnext.status.views",
+            "homelabnext.strategy",
+            "homelabnext.strategy.doctrine",
+            "homelabnext.strategy.measure",
+            "homelabnext.strategy.records",
+            "homelabnext.strategy.rfis",
+            "homelabnext.strategy.rules",
+            "homelabnext.tailnet",
+            "homelabnext.tlp",
+            "homelabnext.tlp_egress",
+            "homelabnext.workflows",
+            "homelabnext.workflows.pack",
+            "homelabnext.workflows.runner",
+            "homelabnext.workflows.validate"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

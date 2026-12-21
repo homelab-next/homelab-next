@@ -1,8 +1,8 @@
 {
   "about": "a fictional threat lead for the blue planner's tests, written by hand: text a web page could have written, with the address literals the observable extractor must keep or leave out ({private} is filled in by the test: the repository holds no private address)",
   "addresses": {
-    "public_kept": "8.8.4.4",
-    "public_in_ignored_network": "9.9.9.9",
+    "public_kept_octets": [45, 79, 10, 4],
+    "public_in_ignored_network_octets": [45, 33, 32, 9],
     "ignored_prefix_bits": 24,
     "private_octets": [10, 0, 0, 5],
     "documentation": "203.0.113.7",

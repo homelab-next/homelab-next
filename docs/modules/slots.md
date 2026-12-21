@@ -102,7 +102,9 @@ times `count`, `MemoryHigh` is 90 % of it (throttled first, killed at the max) a
 (`hnx-<name>.service`) gets a drop-in that runs it in its role's slice; a unit name is bound to its
 module id, and a module with units needs exactly one placed role (the unit spec does not name one:
 a known limit). A role's own services and containers join their slice with `Slice=`; nothing
-confines one that does not. `hnx-module-quota.sh` caps **and reserves** each module's data root
+confines one that does not. `hnx modules check` refuses a placement whose `MemoryHigh` is below the
+sum of the container limits (`*_mem_limit: <n><k|m|g>` literals in the defaults of the host role's
+roles) in its slice: a container can never use a limit its slice throttles it under. `hnx-module-quota.sh` caps **and reserves** each module's data root
 (`/var/lib/hnx-modules/<id>/`) at its disk on that host: a ZFS dataset mounted exactly there gets
 that `refquota` and `refreservation`; on any other filesystem an ext4 image of that size, allocated
 in full, is mounted there by a generated `.mount` unit, keeping the root's owner and mode. It never

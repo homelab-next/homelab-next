@@ -75,6 +75,7 @@ README. The groups:
 * [docs/README.md](docs/README.md): the map of all documentation (also usable as an Obsidian vault).
 * [docs/getting-started.md](docs/getting-started.md): installing, the lab-in-a-box, the repository map.
 * [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md): setting up a lab with an AI coding agent.
+* [docs/explorer/intel-cycle.html](docs/explorer/intel-cycle.html): Intel cycle explorer: an interactive map of where each repo sits in the intel cycle and the loops that spin off it. Download the file and open it in a browser; GitHub shows it as source.
 * [docs/architecture.md](docs/architecture.md), [docs/glossary.md](docs/glossary.md) and
   [docs/terms.md](docs/terms.md). Scope: auditing and assessment here means internal assessment of
   your own lab, never of other people's systems.
@@ -98,7 +99,7 @@ Sign off every commit (`git commit -s`), keep examples synthetic (`example.inter
 [CONTRIBUTING.md](CONTRIBUTING.md); also [SECURITY.md](SECURITY.md),
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [CHANGELOG.md](CHANGELOG.md).
 
-60 architecture decision records live in [docs/adr/](docs/adr/README.md).
+64 architecture decision records live in [docs/adr/](docs/adr/README.md).
 
 ## Licence
 

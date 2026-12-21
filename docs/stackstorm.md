@@ -10,12 +10,10 @@ decides *when*: it takes events from the bus and ticks from its own clock, filte
 criteria, holds a burst back, and starts one run per admitted event. Everything a run changes goes
 through the [broker](broker.md) ([[broker]]). StackStorm holds no credential for any target.
 
-**Experimental** (operator decision, 2026-10-31; `tools/experimental.yml`, component
-`stackstorm`): no lab host runs StackStorm yet, so `hnx workflows st2 check` and the StackStorm
-tests (`tests/workflows/test_workflows_st2.py`, `tests/workflows/test_st2_bridge.py`) are out of
-`make check` and CI's required jobs, and `make invariants` skips invariant R-09. They still run, in
-`make experimental` and CI's non-blocking `experimental` job, so the render does not rot; they
-return to the blocking set when a lab host runs the rendered pack. The packs themselves stay the
+**Blocking** (back in the blocking set since 2026-12-19; it was experimental from 2026-10-31): `hnx workflows st2
+check` runs as invariant R-09 in `make invariants` (CI's invariants job and the precheck), the StackStorm tests
+(`tests/workflows/test_workflows_st2.py`, `tests/workflows/test_st2_bridge.py`) run in the blocking
+test job. The packs themselves stay the
 product-neutral spec ([workflows](workflows.md)), and the orchestration controller stays the
 agent-session scheduler: the two do different jobs (the table below).
 
@@ -23,7 +21,7 @@ Command: `hnx workflows st2 render | check | bridge`. Library: `homelabnext.work
 and its checks), `homelabnext.workflows.st2_runtime` (what a run executes) and
 `homelabnext.workflows.st2_bridge` (the event bridge). Binding:
 `workflows/stackstorm.yml` (`schemas/workflows/stackstorm`). Rendered pack, committed:
-`workflows/stackstorm/`. `make experimental` (not `make workflows`, since 2026-10-31) fails when
+`workflows/stackstorm/`. `make invariants` (R-09) fails when
 that tree drifts from its inputs.
 
 ## Who owns what
@@ -47,7 +45,8 @@ risk), never a burst of agent processes.
 | File | From | What it is |
 |---|---|---|
 | `homelabnext/pack.yaml`, `config.schema.yaml`, `requirements.txt` | the binding | the StackStorm pack (`st2_pack`, `version`) |
-| `homelabnext/actions/admit.{yaml,py}`, `step.{yaml,py}` | fixed | the only two Python actions: shims over `st2_runtime.admit` and `st2_runtime.step` |
+| `homelabnext/actions/admit.{yaml,py}`, `step.{yaml,py}` | fixed | Python shims over `st2_runtime.admit` and `st2_runtime.step` |
+| `homelabnext/actions/container_crash_triage.{yaml,py}` | fixed | read-only classifier action: accepts Docker inspect JSON and a bounded log tail, returns the structured deterministic diagnosis |
 | `homelabnext/actions/<pack>.yaml` | each bound pack | an `orquesta` action with one string input: `event` (the encoded webhook body) or `fired_at` |
 | `homelabnext/actions/workflows/<pack>.yaml` | each bound pack | task `admit`, then one task per pack step, in order. A task names its pack and step id; it never carries a step document, a mode or event data in clear. |
 | `homelabnext/pinned/<pack>.json` | each bound rule | what the actions run: the pack document and its digest, the rule's `mode`, each step's risk, the coalesce window and the schedule |
@@ -170,9 +169,11 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | Id | Pack | Trigger | Does | Replaces |
 |---|---|---|---|---|
 | A01 | `proposal-validate` | `homelabnext.proposal.created`, which the broker emits when a note is filed through the records-inbox lane (`proposal.file`) | `agent.job.submit` of one `proposal-validator` job whose `task_description` is the note's path in the records inbox, the event id as idempotency key | the proposal-validator dispatch timer |
+| A04 | `proposal-validate-vault` | `homelabnext.decision.requested` from the broker with action `vault.gate`: the vault bridge filed a proposal for approval (A01 covers only the records-inbox lane, which the vault bridge does not use) | `agent.job.submit` of one `proposal-validator` job at priority 40, the event id as idempotency key, **no task** (the event names the broker request, not the proposal's file); one job per ten minutes | the interim per-proposal dispatcher timer on the agents guest |
 | A02 | `agent-job-retry` | `homelabnext.agent.job.failed` from `svc:orchestrator` or, for the overlap, `svc:llm-orchestrator`, with `reason` (the failure class) in capacity, stall, timeout, backend-down, `resubmits` = 0, and neither `auto_retry_scheduled` (the scheduler retried it itself) nor `retried_by_run_id` | `agent.job.submit` again, at priority 90, with `retry_of_run_id`, `reason` and the failed run's id as idempotency key, and no payload: the controller replays the parent's | ad-hoc reruns of failed jobs |
 | A03 | `approved-run` (built in) | `homelabnext.decision.returned` from the broker: a person approved a request | `run` of that request, only one a live step here submitted ([below](#running-an-approved-request-a03)) | running held requests by hand as the StackStorm user |
 | D01 | `alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:metrics`: a metrics alert started firing (the forwarder of `modules/prometheus`, off until a site sets its intake URL) | `agent.job.submit` of one `alert-triage` job at priority 70, the event id as idempotency key, **no task** (the profile's standing task reads the firing alerts itself); one job per ten minutes, however many alerts start | a person reading the alert page and opening an agent session |
+| D02 | `crash-loop-triage` | `homelabnext.ops.alert.firing` from `svc:metrics` for `ContainerCrashLooping` or `ContainerRestartingRepeatedly`, with an instance | `container.triage` (broker tier `read`): the handler reads the crash-looping containers of its host (`docker ps`, `inspect`, `logs --tail`) and returns the deterministic classifier's verdict per container (`homelabnext.container_triage`); one triage per instance per ten minutes. Nothing acts on the verdict: it is evidence for a person and for the watch-keeper agent (PRJ-067) | a person running `docker inspect` and `docker logs` on the host |
 
 `homelabnext.agent.job.failed` (`schemas/events/agent.job.failed.schema.json`) is what the
 controller emits: `state`, `reason` (its failure class, also as `failure_class`),
@@ -885,9 +886,13 @@ excerpt drifts from it):
                          "$JS.ACK.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.*",
                          "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.>",
                          "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-proposal-created",
+                         "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-decision-requested",
                          "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-proposal-created",
+                         "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-decision-requested",
                          "$JS.ACK.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.*",
-                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.>"]},
+                         "$JS.ACK.HNXLAB_BROKER.st2-decision-requested.*.*.*.*.*",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.>",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-decision-requested.*.*.*.*.>"]},
    "subscribe": {"allow": ["_INBOX.hnx-st2-bridge.>"]}}}
 ]
 ```

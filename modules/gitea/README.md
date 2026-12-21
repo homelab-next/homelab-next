@@ -277,7 +277,7 @@ to the internet, a grant). The module keeps an empty `nifi_registry_url` as "no 
 
 The source is the old lab's Gitea on `docs-core` (an LXC; reach it as `root@`, see RB-036), a docker
 volume `docs-core_gitea_data` of about 435 MB with five repositories (`agent-findings`,
-`hermes-plugin`, `hermes-vault`, `homelab-infra`, `vault`) and one administrator. It runs the root
+`hermes-plugin`, `hermes-vault`, `vault` and the old lab's main infrastructure repository) and one administrator. It runs the root
 image (an `sshd` inside the container, host keys in `/data/ssh`, SQLite at
 `/data/gitea/gitea.db`, repositories at `/data/git/repositories`). The target is this module
 **deployed empty first** (a clean install proves the secrets, the certificate and the ports), then

@@ -242,9 +242,10 @@ class UnifiAdapter(Adapter):
                 out.append(self._internet_drop(rule, take(), v6))
             out.append(self._rule(rule, take(), v6))
         zones = ir.policy.zones6 if v6 else ir.policy.zones
-        for zid in ir.policy.one_way:
-            if zid in zones:
-                out.append(self._no_resolver(zid, take(), v6))
+        for label, zids in (("one-way", ir.policy.one_way), ("restore", ir.policy.restore)):
+            for zid in zids:
+                if zid in zones:
+                    out.append(self._no_resolver(zid, take(), v6, label))
         out.append(
             {
                 "name": PREFIX + tag + "default-deny",
@@ -259,7 +260,7 @@ class UnifiAdapter(Adapter):
         )
         return out
 
-    def _no_resolver(self, zone: str, index: int, v6: str) -> dict:
+    def _no_resolver(self, zone: str, index: int, v6: str, label: str = "one-way") -> dict:
         """The ``LAN_LOCAL`` drop of DNS from a one-way zone: the gateway answers DNS on every
         network by default, and a resolver would carry the zone's data out in queries."""
         return {
@@ -273,7 +274,7 @@ class UnifiAdapter(Adapter):
             "src_networkconf_id": net_ref(zone),
             "dst_port": "53",
             "logging": False,
-            "description": f"one-way zone {zone}: no resolver",
+            "description": f"{label} zone {zone}: no resolver",
         }
 
     def _zones_drop(self, rule: Rule, index: int, v6: str) -> dict:
@@ -321,8 +322,12 @@ class UnifiAdapter(Adapter):
             "rule_index": index,
             "action": "accept" if rule.action == "allow" else "drop",
             "protocol_v6" if v6 else "protocol": protocol,
-            "src_networkconf_type": net,
-            "src_networkconf_id": net_ref(rule.src.name),
+            # the backup host's flow into a restore zone has a host source (IPv4 only)
+            **(
+                {"src_address": rule.src.cidrs[0].split("/")[0]}
+                if rule.src.kind == "host"
+                else {"src_networkconf_type": net, "src_networkconf_id": net_ref(rule.src.name)}
+            ),
             "logging": False,
             "description": rule.comment,
         }

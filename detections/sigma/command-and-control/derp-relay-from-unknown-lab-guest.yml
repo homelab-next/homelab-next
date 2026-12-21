@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+title: A host that is not a known lab guest queries Tailscale DERP relay names
+det: det:derp-relay-from-unknown-lab-guest
+description: >
+  A host that is not a known lab guest queries Tailscale DERP relay names.
+status: experimental
+logsource: {category: dns}
+detection:
+  selection_derp:
+    DnsQueryName|re: '(?i)^derp.*\.tailscale\.com\.?$'
+  selection_unknown_guest:
+    labels.hnx_known: 'false'
+  condition: selection_derp and selection_unknown_guest
+level: high
+tags: [attack.command_and_control, attack.t1090]
+falsepositives: [A DNS query from a device outside the known lab guests]

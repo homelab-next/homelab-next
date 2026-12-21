@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Write the backup manifest (derived results, nothing needs keeping)
+      ansible.builtin.copy:
+        dest: "{{ drift_check_results_file | dirname }}/backup-manifest.json"
+        content: "{{ {'service': 'drift_check', 'paths': []} | to_nice_json }}\n"
+        mode: "0640"
+  tags: [backup]

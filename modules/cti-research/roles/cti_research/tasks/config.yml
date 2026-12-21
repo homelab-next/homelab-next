@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Create the driver, configuration, data and credentials directories (root's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ cti_research_bin_dir }}", mode: "0755"}
+    - {path: "{{ cti_research_config_dir }}", mode: "0755"}
+    - {path: "{{ cti_research_config_dir }}/sources", mode: "0755"}
+    - {path: "{{ cti_research_config_dir }}/prompts", mode: "0755"}
+    - {path: "{{ cti_research_auth_dir }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Install the driver
+  ansible.builtin.copy:
+    src: hnx_cti_research.py
+    dest: "{{ cti_research_script }}"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0755"
+
+- name: Write each source list as JSON (a site's own list replaces a shipped one; extra entries are appended)
+  ansible.builtin.copy:
+    content: >-
+      {{ ((cti_research_source_lists[item] if item in cti_research_source_lists
+           else (lookup('ansible.builtin.file', 'sources/' ~ item ~ '.yml') | from_yaml))
+          | combine({'id': item}))
+         | combine({'entries': ((cti_research_source_lists[item] if item in cti_research_source_lists
+                                  else (lookup('ansible.builtin.file', 'sources/' ~ item ~ '.yml') | from_yaml)).entries
+                                + (cti_research_source_list_entries[item] | default([])))})
+         | to_nice_json }}
+    dest: "{{ cti_research_config_dir }}/sources/{{ item }}.json"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0644"
+  loop: "{{ cti_research_list_ids }}"
+
+- name: Write each prompt template (a site's own text replaces a shipped one)
+  ansible.builtin.copy:
+    content: "{{ cti_research_prompts[item] if item in cti_research_prompts else lookup('ansible.builtin.file', 'prompts/' ~ item ~ '.md') }}"
+    dest: "{{ cti_research_config_dir }}/prompts/{{ item }}.md"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0644"
+  loop: "{{ cti_research_prompt_names }}"
+
+- name: Find the lists and prompts already installed
+  ansible.builtin.find:
+    paths: ["{{ cti_research_config_dir }}/sources", "{{ cti_research_config_dir }}/prompts"]
+    patterns: ["*.json", "*.md"]
+  register: cti_research_installed_data
+
+- name: Remove a list or a prompt the site no longer declares
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ cti_research_installed_data.files | map(attribute='path')
+       | reject('in', (cti_research_list_ids | map('regex_replace', '^(.*)$', cti_research_config_dir ~ '/sources/\1.json') | list)
+                      + (cti_research_prompt_names | map('regex_replace', '^(.*)$', cti_research_config_dir ~ '/prompts/\1.md') | list))
+       | list }}
+
+- name: Write the job table
+  ansible.builtin.copy:
+    content: "{{ {'schema': 'hnx-cti-research-jobs/1', 'jobs': cti_research_jobs} | to_nice_json }}\n"
+    dest: "{{ cti_research_config_dir }}/jobs.json"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0644"
+
+- name: Write the settings (no secret in them; the service's address comes from the registry)
+  ansible.builtin.copy:
+    content: >-
+      {{ {'research_url': lookup('hnx_registry', cti_research_research_id, field='url'),
+          'notify_url': ((lookup('hnx_registry', cti_research_notify_id, field='url') ~ '/' ~ cti_research_notify_topic) if cti_research_notify_id != '' else ''),
+          'min_report_chars': cti_research_min_report_chars | int,
+          'min_sources': cti_research_min_sources | int,
+          'poll_interval_s': cti_research_poll_interval_s | int} | to_nice_json }}
+    dest: "{{ cti_research_config_dir }}/settings.json"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0644"
+
+- name: Write the credentials the units load (root-only; systemd reads them as root)
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', item.ref) | trim }}\n"
+    dest: "{{ cti_research_auth_dir }}/{{ item.name }}"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0600"
+  loop:
+    - {name: research-username, ref: "{{ cti_research_username_ref }}"}
+    - {name: research-password, ref: "{{ cti_research_passphrase_ref }}"}
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Write the notify token, or remove it when none is configured
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', cti_research_notify_token_ref) | trim }}\n"
+    dest: "{{ cti_research_auth_dir }}/notify-token"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0600"
+  no_log: true
+  when: cti_research_notify_token_ref != ''
+
+- name: Remove a notify token the site no longer configures
+  ansible.builtin.file:
+    path: "{{ cti_research_auth_dir }}/notify-token"
+    state: absent
+  when: cti_research_notify_token_ref == ''
+
+- name: Write the template unit
+  ansible.builtin.template:
+    src: job.service.j2
+    dest: "{{ cti_research_unit_dir }}/{{ cti_research_unit_template }}"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0644"
+  register: cti_research_unit_file
+
+- name: Create each instance's drop-in directory
+  ansible.builtin.file:
+    path: "{{ cti_research_unit_dir }}/hnx-{{ cti_research_logical_id }}@{{ item.0 }}-{{ item.1 }}.service.d"
+    state: directory
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0755"
+  loop: "{{ cti_research_jobs.keys() | sort | product(cti_research_lanes) | list }}"
+  loop_control:
+    label: "{{ item.0 }}-{{ item.1 }}"
+
+- name: Write each instance's drop-in (its lane's user and root, its time budget and credentials)
+  ansible.builtin.template:
+    src: job-lane.conf.j2
+    dest: "{{ cti_research_unit_dir }}/hnx-{{ cti_research_logical_id }}@{{ item.0 }}-{{ item.1 }}.service.d/{{ cti_research_dropin_name }}"
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_owner_group }}"
+    mode: "0644"
+  loop: "{{ cti_research_jobs.keys() | sort | product(cti_research_lanes) | list }}"
+  loop_control:
+    label: "{{ item.0 }}-{{ item.1 }}"
+  register: cti_research_dropins
+
+- name: Find this set's drop-in directories
+  ansible.builtin.find:
+    paths: "{{ cti_research_unit_dir }}"
+    patterns: ["hnx-{{ cti_research_logical_id }}@*.service.d"]
+    file_type: directory
+    recurse: false
+  register: cti_research_dropin_dirs
+
+- name: Remove the drop-in of an instance the site no longer declares (the role's file only)
+  ansible.builtin.file:
+    path: "{{ item }}/{{ cti_research_dropin_name }}"
+    state: absent
+  loop: >-
+    {{ cti_research_dropin_dirs.files | map(attribute='path')
+       | reject('in', (cti_research_jobs.keys() | sort | product(cti_research_lanes) | map('join', '-')
+                       | map('regex_replace', '^(.*)$', cti_research_unit_dir ~ '/hnx-' ~ cti_research_logical_id ~ '@\1.service.d') | list)) | list }}
+  register: cti_research_dropins_removed
+
+- name: Reload systemd when a unit file changed
+  ansible.builtin.command:
+    argv: ["{{ cti_research_systemctl_cli }}", daemon-reload]
+  changed_when: true
+  when: >-
+    cti_research_reload_systemd | bool and
+    (cti_research_unit_file is changed or cti_research_dropins is changed or cti_research_dropins_removed is changed)
+
+- name: The installed job table, lists and prompts validate (the driver's own check)
+  ansible.builtin.command:
+    argv: [python3, -I, "{{ cti_research_script }}", validate, --config-dir, "{{ cti_research_config_dir }}"]
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode

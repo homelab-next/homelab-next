@@ -130,6 +130,30 @@ def test_validate_passes_for_the_defaults(tmp_path):
         {"risk_score_hnx_bin": "bin/hnx"},
         {"risk_score_root": "/var/lib/../etc"},
         {"risk_score_lake_ca_file": "relative/ca.pem"},
+        {"risk_score_expected_change_live_paths": ["etc/cron.d"]},
+        {"risk_score_expected_change_live_paths": "/etc/cron.d"},
+        {"risk_score_expected_change_live_paths": ["/etc/../x"]},
+        {"risk_score_expected_change_never_paths": ["/etc/ssh/"]},
+        {"risk_score_expected_change_never_paths": "/etc/ssh"},
+        {"risk_score_expected_change_live_lag_minutes": 0},
+        {"risk_score_expected_change_live_lag_minutes": 99999},
+        {"risk_score_expected_change_applies_file": "applies.jsonl"},
+        {
+            "risk_score_expected_change_applies_file": "/var/a",
+            "risk_score_expected_change_min_hosts": 1,
+        },
+        {
+            "risk_score_expected_change_applies_file": "/var/a",
+            "risk_score_expected_change_lag_hours": 0,
+        },
+        {
+            "risk_score_expected_change_applies_file": "/var/a",
+            "risk_score_expected_change_margin_minutes": -1,
+        },
+        {
+            "risk_score_expected_change_applies_file": "/var/a",
+            "risk_score_expected_change_max_rows": 0,
+        },
     ],
 )
 def test_validate_refuses_what_cannot_be_honoured(tmp_path, over):
@@ -195,6 +219,26 @@ def test_the_rendered_files_load_into_the_scorer(tmp_path):
         ("host-a", True), ("host-b.example.com", True), ("host-ci", False),
     ]  # fmt: skip
     assert listed[2].reason == "no agent on purpose"
+
+
+def test_expected_change_is_off_by_default_and_loads_when_named(tmp_path):
+    assert converge(tmp_path).returncode == 0
+    assert "\nexpected_change:" not in (tmp_path / "etc" / "risk.yml").read_text()
+    assert load_settings(tmp_path / "etc" / "risk.yml").expected_change is None
+    r = converge(
+        tmp_path,
+        risk_score_expected_change_applies_file="/var/lib/hnx-modules/risk-score/applies.jsonl",
+        risk_score_expected_change_lag_hours=12,
+        risk_score_expected_change_min_hosts=3,
+        risk_score_expected_change_live_paths=["/etc/cron.d"],
+        risk_score_expected_change_live_lag_minutes=10,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    ec = load_settings(tmp_path / "etc" / "risk.yml").expected_change
+    assert str(ec.applies_file) == "/var/lib/hnx-modules/risk-score/applies.jsonl"
+    assert (
+        ec.lag_hours == 12 and ec.min_hosts == 3 and ec.margin_minutes == 5 and ec.max_rows == 20000
+    )
 
 
 def test_an_unknown_score_setting_stops_the_deploy_and_keeps_the_old_file(tmp_path):

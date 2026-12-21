@@ -11,6 +11,6 @@
     stdin: "{{ lookup('ansible.builtin.file', 'hnx-al-configure.py') }}"
   environment: "{{ assemblyline_exec_env }}"
   register: assemblyline_exec_out
-  changed_when: false
+  changed_when: "'HNX-WANTED queued ' in assemblyline_exec_out.stdout"
   failed_when: assemblyline_exec_out.rc != 0 or ('HNX-' ~ assemblyline_exec_label ~ ' ') not in assemblyline_exec_out.stdout
   no_log: "{{ assemblyline_exec_hide | default(true) | bool }}"

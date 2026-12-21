@@ -561,3 +561,62 @@ def test_a_symbolic_link_is_refused_on_a_guest_too(host, tmp_path):
     os.symlink(tmp_path / "elsewhere", root / "m")
     r, _ = run("--check", guest_kind="vm")
     assert r.returncode == 3 and "symbolic link" in r.stderr
+
+
+# ---- memory headroom (LL-735): a footprint whose 90 % is below its containers' limits ----------
+
+
+def _defaults(root: Path, mod: str, role: str, text: str) -> Path:
+    d = root / mod / "roles" / role / "defaults"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "main.yml").write_text(text)
+    return root / mod
+
+
+def _headroom(tmp_path, defaults: str, memory_mb: int, site="single-box"):
+    mods = copy.deepcopy(MODULES)
+    for h in mods["example-inference"]["requires"]["hosts"]:
+        h["footprint"]["memory_mb"] = memory_mb
+    s = SITES[site]
+    dirs = {
+        "example-inference": _defaults(tmp_path, "example-inference", "example_inference", defaults)
+    }
+    return ml.headroom_problems(s, mr.selected(s, mods), dirs)
+
+
+def test_a_footprint_equal_to_its_container_limit_is_refused_by_name_and_numbers(tmp_path):
+    out = _headroom(tmp_path, "example_inference_mem_limit: 20g\n", 20480)
+    assert len(out) == 1
+    assert out[0].startswith("example-inference/server on box: ")
+    assert "memory_mb 20480" in out[0] and "MemoryHigh at 18432 MiB" in out[0]
+    assert "20480 MiB" in out[0] and "at least 22756" in out[0]
+
+
+def test_the_refused_footprint_passes_once_its_90_percent_covers_the_limits(tmp_path):
+    assert _headroom(tmp_path, "example_inference_mem_limit: 20g\n", 22756) == []
+
+
+def test_the_limits_of_every_container_in_the_slice_are_summed(tmp_path):
+    text = "example_inference_mem_limit: 2g\nexample_inference_db_mem_limit: 1g\n"
+    assert _headroom(tmp_path, text, 3072)  # 90 % of 3 GiB is 2764.8 MiB, under the 3072 sum
+    assert _headroom(tmp_path, text, 3414) == []
+
+
+def test_a_templated_or_derived_or_missing_limit_is_not_judged(tmp_path):
+    text = (
+        'example_inference_mem_limit: "{{ big }}"\n'
+        "example_inference_mem_limit_bytes: 99999999999\n"
+        "example_inference_cpus: 8g\n"
+    )
+    assert _headroom(tmp_path, text, 512) == []
+
+
+def test_a_module_with_no_role_defaults_is_not_judged(tmp_path):
+    s = SITES["single-box"]
+    assert ml.headroom_problems(s, mr.selected(s, MODULES), {"example-inference": tmp_path}) == []
+
+
+def test_the_limit_parser_reads_a_real_role_defaults_file_as_a_number_of_mebibytes():
+    # a real role (not a fixture): gateway states its limit outright and derives the rest from it
+    got = ml.container_limit_mb(ROOT / "modules" / "gateway", ["role:gateway"])
+    assert got == {"gateway_mem_limit": 512.0}

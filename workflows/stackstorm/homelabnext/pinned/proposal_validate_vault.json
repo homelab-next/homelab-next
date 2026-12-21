@@ -1,0 +1,102 @@
+{
+  "coalesce": {
+    "key": "$event.source",
+    "window_s": 600
+  },
+  "digest": "sha256:8188923164593f9fca9c7937385eace6b3c0715d6afba90933886df1afc47bcd",
+  "mode": "shadow",
+  "pack": {
+    "actor": "profile:workflow-agents",
+    "broker_manifest": "workflows/broker.manifest.json",
+    "description": "Queue one proposal-validator job when a vault proposal lands at the broker for approval.",
+    "fixtures": [
+      {
+        "event": {
+          "data": {
+            "action": "vault.gate",
+            "actor": "profile:vault",
+            "decision_id": "req-0001",
+            "request_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "spec": "broker-approval",
+            "subject": "requests/req-0001.json"
+          },
+          "id": "evt-vault-0001",
+          "source": "svc:broker",
+          "specversion": "1.0",
+          "subject": "req-0001",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.decision.requested"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "agent.job.submit",
+              "params": {
+                "agent_key": "proposal-validator",
+                "idempotency_key": "evt-vault-0001",
+                "priority": 40
+              },
+              "result": "executed",
+              "target": "svc:orchestrator"
+            }
+          ]
+        },
+        "name": "vault-proposal-queues-a-validator-job"
+      },
+      {
+        "event": {
+          "data": {
+            "action": "deploy.run",
+            "actor": "profile:workflow-agents",
+            "decision_id": "req-0002",
+            "request_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "spec": "broker-approval",
+            "subject": "requests/req-0002.json"
+          },
+          "id": "evt-vault-0002",
+          "source": "svc:broker",
+          "specversion": "1.0",
+          "subject": "req-0002",
+          "time": "2026-01-01T00:05:00Z",
+          "type": "homelabnext.decision.requested"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "another-held-action-ignored"
+      }
+    ],
+    "pack": "proposal-validate-vault",
+    "steps": [
+      {
+        "action": "agent.job.submit",
+        "id": "submit",
+        "kind": "action",
+        "params": {
+          "agent_key": "proposal-validator",
+          "idempotency_key": "$event.id",
+          "priority": 40
+        },
+        "target": "svc:orchestrator"
+      }
+    ],
+    "trigger": {
+      "event": "homelabnext.decision.requested",
+      "where": [
+        {
+          "equals": "svc:broker",
+          "ref": "$event.source"
+        },
+        {
+          "equals": "vault.gate",
+          "ref": "$event.data.action"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "risky": {
+    "submit": false
+  }
+}

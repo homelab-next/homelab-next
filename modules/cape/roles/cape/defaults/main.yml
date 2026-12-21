@@ -6,6 +6,17 @@ cape_source_ref: c99e12b0e9ceaf7297bf1038c310b410bc2ffad6
 cape_kvm_commands:
 - all
 - libvirt
+# what kvm-qemu.sh builds from, put in place and checked by the role first: upstream's own signature check runs without the
+# developers' keys and stops nothing. The versions are those named in the pinned installer.
+cape_source_archives:
+- url: https://download.qemu.org/qemu-9.2.2.tar.xz
+  sha256: 752eaeeb772923a73d536b231e05bcc09c9b1f51690a41ad9973d900e4ec9fbf
+- url: https://download.libvirt.org/libvirt-11.1.0.tar.xz
+  sha256: 19aebfd98d209792d569cdcf944dafb85c00d264f3b55fa1216b18f9bc9cb226
+# the sandbox's public signature set (github.com/kevoreilly/community), at one commit
+cape_community_ref: 7b691cb45a122e8f724b43f56f33cf2dda9b0f99
+# a forward proxy for that download, e.g. the update relay's http://address:port. Empty: none. It opens nothing.
+cape_update_proxy: ""
 cape_bind: '{{ ansible_host }}'
 cape_web_port: 8000
 cape_data_root: /var/lib/hnx-modules/cape
@@ -15,7 +26,7 @@ cape_db_login_ref: secret:cape/db-password
 cape_api_allowed_sources: []
 cape_api_user: assemblyline
 cape_api_client_login_ref: secret:cape/api-token
-cape_api_ratelimit: 60/m
+cape_api_ratelimit: 600/m
 cape_analysis_network_name: cape-analysis
 cape_analysis_bridge: virbr1
 cape_analysis_prefix: 24

@@ -187,7 +187,26 @@ def load_spec(path: str, owner: int, instance: str) -> dict:
         raise Refused("the spec names an unknown placeholder")
     lane_guard(spec)
     handoff_guard(spec)
+    guard_bin_check(spec)
     return spec
+
+
+def guard_bin_check(spec: dict) -> None:
+    """The optional ``guard_bin``: one canonical absolute directory (the prompt guard's wrapper)."""
+    g = spec.get("guard_bin")
+    if g is None:
+        return
+    if (
+        not isinstance(g, str)
+        or not g.startswith("/")
+        or os.path.normpath(g) != g
+        or ":" in g
+        or g == "/"
+    ):
+        raise Refused("the spec's guard_bin is not one canonical absolute directory")
+    lane = os.path.normpath(spec["lane_root"])
+    if g == lane or g.startswith(lane + "/") or lane.startswith(g + "/"):
+        raise Refused("the spec's guard_bin nests with the lane's root, which the lane can write")
 
 
 def handoff_guard(spec: dict) -> None:
@@ -528,6 +547,10 @@ def environment(spec: dict, run: dict, directory: str) -> dict:
         env["HNX_CTI_APP"] = ph["app"]
     if "python" in ph:
         env["PATH"] = os.path.dirname(ph["python"]) + ":" + BASE_PATH
+    if spec.get("guard_bin"):
+        # the prompt guard's wrappers stand in for a cloud CLI under its own name: first, so the app's
+        # lookup finds the wrapper, never the client; set here, never by the spec's env (PATH is reserved)
+        env["PATH"] = spec["guard_bin"] + ":" + env["PATH"]
     env.update({k: fill(v, ph) for k, v in spec["env"].items()})
     env.update(spec["forced_env"])
     env.update(PINNED_ENV)

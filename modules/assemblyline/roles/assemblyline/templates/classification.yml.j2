@@ -1,0 +1,16 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by Ansible (module assemblyline). Do not edit.
+# The marking levels, after upstream's default (the traffic light protocol), without its sample groups. Not enforced: one lab, one reader.
+enforce: false
+dynamic_groups: false
+dynamic_groups_type: email
+levels:
+  - {name: "TLP:CLEAR", short_name: "TLP:C", lvl: 100, aliases: [UNRESTRICTED, UNCLASSIFIED, U, "TLP:W", "TLP:WHITE"], css: {color: default}, description: "May be shared without restriction."}
+  - {name: "TLP:GREEN", short_name: "TLP:G", lvl: 110, aliases: [], css: {color: success}, description: "May be shared within the community, not publicly."}
+  - {name: "TLP:AMBER", short_name: "TLP:A", lvl: 120, aliases: [], css: {color: warning}, description: "May be shared within the organization and with those who need it to protect themselves."}
+  - {name: "TLP:AMBER+STRICT", short_name: "TLP:A+S", lvl: 125, aliases: [RESTRICTED], css: {color: warning}, description: "May be shared within the organization only."}
+required: []
+groups: []
+subgroups: []
+restricted: "TLP:A+S"
+unrestricted: "TLP:C"

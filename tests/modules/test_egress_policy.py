@@ -57,7 +57,10 @@ def test_every_lab_placement_jumps_from_its_slice_to_its_chain(site):
     for mod, _inst, role, _h, host in placed:
         nft = files[f"{host}/hnx-egress.nft"]
         path = f"hnx.slice/{ml.slice_name(mod)}/{ml.slice_name(mod, role)}"
-        assert f'socket cgroupv2 level 3 "{path}" jump {eg._chain(mod, role)}\n' in nft
+        assert (
+            f'socket cgroupv2 level 3 "{path}" jump {eg._chain(mod, role)} comment "hnx:{mod}"\n'
+            in nft
+        )
         assert chain(nft, mod, role)[-1] == "drop"
         svc = files[f"{host}/hnx-egress.service"]
         assert ml.slice_name(mod, role) in svc.split("Requires=")[1].split("\n")[0]

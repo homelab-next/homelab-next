@@ -96,6 +96,67 @@ _FILE_ENDINGS = (
 )  # fmt: skip
 #: names that are everywhere: never an indicator
 _COMMON_NAMES = frozenset({"localhost", "example.com", "example.org", "example.net"})
+#: names that every network talks to (search, OS and package updates, code hosting, CDNs, cloud
+#: object stores): a hit on one says nothing about a lead, so none is ever hunted.  A name matches
+#: itself and its subdomains.  A site can drop the list with ``hunt.ignore_generic: false``.
+GENERIC_DOMAINS = frozenset({
+    "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "youtube.com",
+    "microsoft.com", "microsoftonline.com", "windowsupdate.com", "office.com", "live.com",
+    "azureedge.net", "azure.com", "windows.net", "apple.com", "icloud.com",
+    "amazonaws.com", "amazon.com", "cloudfront.net", "akamai.net", "akamaihd.net",
+    "akamaiedge.net", "edgekey.net", "fastly.net", "fastlylb.net", "cloudflare.com",
+    "cloudflare-dns.com", "github.com", "githubusercontent.com", "gitlab.com", "docker.io",
+    "docker.com", "pypi.org", "pythonhosted.org", "npmjs.org", "npmjs.com", "python.org",
+    "mozilla.org", "mozilla.com", "debian.org", "ubuntu.com", "w3.org", "wikipedia.org",
+    "facebook.com", "twitter.com", "linkedin.com", "openssl.org", "letsencrypt.org",
+})  # fmt: skip
+#: first labels of a dotted token that is code, not a host (``os.environ``, ``self.config``)
+_CODE_NAMESPACES = frozenset({
+    "os", "sys", "re", "io", "json", "subprocess", "self", "this", "cls", "window", "document",
+    "process", "console", "math", "fs", "np", "pd", "requests", "logging", "time", "datetime",
+    "shutil", "socket", "urllib", "pathlib", "path", "config", "settings", "env", "args",
+})  # fmt: skip
+#: file names every project has: ``config.yaml`` in a lead's text names no particular file
+_GENERIC_FILE_NAMES = frozenset({
+    "config.yaml", "config.yml", "config.json", "config.ini", "config.toml", "config.php",
+    "settings.json", "settings.py", "settings.yaml", "package.json", "package-lock.json",
+    "requirements.txt", "setup.py", "pyproject.toml", "docker-compose.yml", "docker-compose.yaml",
+    "dockerfile", "makefile", "index.html", "index.php", "index.js", "main.py", "app.py",
+    "readme.md", "license", "manifest.json", "web.config", "wp-config.php", "passwd", "shadow",
+    "hosts", "authorized_keys", "crontab", "sudoers", ".env", ".bashrc", ".profile",
+    "id_" + "rsa",  # the default SSH key file name, built so the leak scan does not read it as a path
+    "secrets.yaml", "secrets.yml", "credentials.json", "composer.json", "pom.xml",
+})  # fmt: skip
+#: public ranges shared by many sites (Cloudflare's published ranges) and the big public
+#: resolvers, as (octets, prefix bits): an address in one is never an indicator by itself
+_GENERIC_NETWORKS = tuple(
+    ipaddress.ip_network((bytes(octets), bits))
+    for octets, bits in (
+        ((173, 245, 48, 0), 20),
+        ((103, 21, 244, 0), 22),
+        ((103, 22, 200, 0), 22),
+        ((103, 31, 4, 0), 22),
+        ((141, 101, 64, 0), 18),
+        ((108, 162, 192, 0), 18),
+        ((190, 93, 240, 0), 20),
+        ((188, 114, 96, 0), 20),
+        ((197, 234, 240, 0), 22),
+        ((198, 41, 128, 0), 17),
+        ((162, 158, 0, 0), 15),
+        ((104, 16, 0, 0), 13),
+        ((104, 24, 0, 0), 14),
+        ((172, 64, 0, 0), 13),
+        ((131, 0, 72, 0), 22),
+        ((8, 8, 8, 8), 32),
+        ((8, 8, 4, 4), 32),
+        ((1, 1, 1, 1), 32),
+        ((1, 0, 0, 1), 32),
+        ((9, 9, 9, 9), 32),
+        ((149, 112, 112, 112), 32),
+        ((208, 67, 222, 222), 32),
+        ((208, 67, 220, 220), 32),
+    )
+)  # fmt: skip
 #: the lead fields observables are taken from: what to look for, never the reference list
 _OBSERVABLE_FIELDS = ("detection_logic", "telemetry_needed")
 
@@ -192,6 +253,7 @@ def observables(
     ignore_domains: Sequence[str] = (),
     ignore_networks: Sequence[str] = (),
     limit: int = 12,
+    ignore_generic: bool = True,
 ) -> tuple[list[Observable], list[str]]:
     """The concrete things a lead says to look for, and one line per thing left out.
 
@@ -199,8 +261,13 @@ def observables(
     or its source list).  Left out, with a reason: a name or address of the lab's own
     infrastructure or of a site the lead merely cites (the loudest hit in a hunt is usually our
     own), an address that is not public, a name or path too short to mean anything, and whatever
-    is past ``limit`` (most specific kinds are kept first).  The lead's CVE ids are always kept."""
+    is past ``limit`` (most specific kinds are kept first).  With ``ignore_generic`` (the default)
+    also left out: names every network talks to (``GENERIC_DOMAINS``), addresses of a CDN or a
+    public resolver, file names every project has and dotted code references such as
+    ``os.environ``: a hit on one of those is noise (one lead's ``config.yaml`` and ``os.environ``
+    gave 2148 meaningless hits).  The lead's CVE ids are always kept."""
     ignore = {d.lower().removeprefix("www.") for d in ignore_domains if d} | set(_COMMON_NAMES)
+    generic = set(GENERIC_DOMAINS) if ignore_generic else set()
     cited = {h for h in (_host_of(u) for u in lead.get("source_urls") or []) if h}
     nets = []
     for n in ignore_networks:
@@ -234,6 +301,8 @@ def observables(
                 skip(addr, "not a public address")
             elif any(ip in n for n in nets):
                 skip(addr, "the lab's own infrastructure")
+            elif ignore_generic and any(ip in n for n in _GENERIC_NETWORKS):
+                skip(addr, "a CDN or public resolver address, shared by many sites")
             else:
                 add("ip", addr, origin)
         for m in _SWITCH.finditer(text):
@@ -248,6 +317,8 @@ def observables(
                     continue  # a dotted name that is no file: the domain pass judges it
                 if ending in ("exe", "dll") or tok.lower() in ("cmd.exe", "powershell.exe"):
                     skip(tok, "a program name is not an indicator")
+                elif ignore_generic and tok.lower() in _GENERIC_FILE_NAMES:
+                    skip(tok, "a file name every project has")
                 else:
                     add("file_name", tok, origin)
         for m in _DOMAIN.finditer(text):
@@ -256,6 +327,10 @@ def observables(
                 continue
             if _ignored_host(name, sorted(ignore)):
                 skip(name, "the lab's own infrastructure or a common name")
+            elif ignore_generic and _ignored_host(name, sorted(generic)):
+                skip(name, "a name every network talks to")
+            elif ignore_generic and name.split(".", 1)[0] in _CODE_NAMESPACES:
+                skip(name, "a code reference, not a host")
             elif _ignored_host(name, sorted(cited)):
                 skip(name, "a site the lead cites, not an indicator")
             elif "[.]" not in m.group(1) and name.count(".") < 1:

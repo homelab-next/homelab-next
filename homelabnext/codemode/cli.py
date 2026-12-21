@@ -12,6 +12,13 @@ document change that was not regenerated, or a profile directory no longer rende
 ``mcp`` serves ``codemode_search`` and ``codemode_describe`` (:mod:`homelabnext.codemode.mcp_tools`)
 over the index ``gen`` wrote, for the profile the broker socket maps this process to.
 
+``serve`` runs the runner as a service (:mod:`homelabnext.codemode.service`) and ``execute-client``
+is what ``codemode.execute``'s handler runs against it (:mod:`homelabnext.codemode.client`; reads
+the params on stdin, holds no key).  ``serve`` refuses, exit 2, to start with no action list, with
+the test fake and no ``--test-only-fake``, on a loose state directory or broker socket path, and
+with no ``--allow-uid``; ``execute-client`` exits 1 when the service refused the request and 100
+when it could not be reached.
+
 Exit (``docs/interfaces.md``): 0 written or clean; 1 drift; 2 bad input (an unreadable or
 invalid manifest, one that cannot be rendered, an output directory that cannot be written or
 holds a symlinked profile directory or file); 100 ``--check`` could not read the output
@@ -25,8 +32,11 @@ import os
 import sys
 from collections.abc import Sequence
 
+from .client import DEFAULT_TIMEOUT_S, ClientError
+from .client import execute as client_execute
 from .model import CodemodeError
 from .render import DEFAULT_MANIFEST, DEFAULT_OUT, check, render, write
+from .service import EXECUTORS
 
 #: ``--check`` could not read what it compares (docs/interfaces.md: >= 100)
 COULD_NOT_MEASURE = 100
@@ -47,9 +57,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     m = sub.add_parser("mcp", help="codemode_search and codemode_describe over stdio (MCP)")
     m.add_argument("--index", default=DEFAULT_OUT, help="the directory gen wrote")
     m.add_argument("--socket", default=os.environ.get("HNX_BROKER_SOCKET"), help="broker socket")
+    sv = sub.add_parser("serve", help="the runner as a service on a Unix socket (CM-8a)")
+    sv.add_argument("--state-dir", required=True, help="the journal directory (0700)")
+    sv.add_argument("--index", default=DEFAULT_OUT, help="the directory gen wrote")
+    sv.add_argument("--broker-socket-runner", required=True, help="broker socket, runner login")
+    sv.add_argument("--broker-socket-sandbox", required=True, help="broker socket, sandbox login")
+    sv.add_argument("--listen-socket", required=True, help="the socket the handler connects to")
+    sv.add_argument("--listen-group", required=True, help="group of the inbound login only")
+    sv.add_argument("--allow-uid", type=int, action="append", default=[], help="peer uid, repeat")
+    sv.add_argument("--relay-uid", type=int, action="append", default=None, help="sandbox uid")
+    sv.add_argument("--executor", required=True, help="one of: " + ", ".join(sorted(EXECUTORS)))
+    sv.add_argument("--test-only-fake", action="store_true", help="allow the test fake executor")
+    sv.add_argument("--allow-action", action="append", default=None, help="a token may list it")
+    sv.add_argument("--read-tier-only", action="store_true", help="tokens list read actions only")
+    ec = sub.add_parser("execute-client", help="codemode.execute's handler: ask the service")
+    ec.add_argument("--socket", required=True, help="the service's listen socket")
+    ec.add_argument("--timeout-s", type=float, default=DEFAULT_TIMEOUT_S)
     args = ap.parse_args(list(argv) if argv is not None else None)
     if args.cmd == "mcp":
         return _mcp(args)
+    if args.cmd == "serve":
+        return _serve(args)
+    if args.cmd == "execute-client":
+        return _execute_client(args)
     from homelabnext.broker.service import ManifestError
 
     try:
@@ -100,6 +130,73 @@ def _mcp(args) -> int:
         )
         return 2
     serve(args.index, BrokerClient(args.socket))
+    return 0
+
+
+def _serve(args) -> int:
+    import signal
+    import threading
+
+    from .service import ServiceError, make_executor, open_service
+
+    executor = None
+    try:
+        executor = make_executor(args.executor, test_only_fake=args.test_only_fake)
+        service = open_service(
+            args.state_dir,
+            args.index,
+            args.broker_socket_runner,
+            args.broker_socket_sandbox,
+            args.listen_socket,
+            executor,
+            allowed_uids=args.allow_uid,
+            group=args.listen_group,
+            allow=args.allow_action,
+            read_tier_only=args.read_tier_only,
+            relay_uids=args.relay_uid,
+        )
+    except (ServiceError, OSError) as exc:
+        print(f"hnx codemode serve: {exc}", file=sys.stderr)
+        close = getattr(executor, "close", None)
+        if callable(close):
+            close()
+        return 2
+
+    def stop(_signo, _frame) -> None:  # shutdown() must not run on the serving thread
+        threading.Thread(target=service.close, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    service.serve_forever()
+    return 0
+
+
+def _execute_client(args) -> int:
+    import json
+
+    request_id = os.environ.get("HNX_BROKER_REQUEST_ID", "")
+    actor = os.environ.get("HNX_BROKER_ACTOR", "")
+    if not request_id or not actor:
+        print(
+            "hnx codemode execute-client: HNX_BROKER_REQUEST_ID and HNX_BROKER_ACTOR",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        params = json.loads(sys.stdin.read())
+    except ValueError:
+        print("hnx codemode execute-client: stdin is not JSON", file=sys.stderr)
+        return 2
+    try:
+        result = client_execute(
+            args.socket,
+            {"request_id": request_id, "actor": actor, "params": params},
+            timeout_s=args.timeout_s,
+        )
+    except ClientError as exc:
+        print(f"hnx codemode execute-client: {exc}", file=sys.stderr)
+        return 100 if exc.unreachable else 1
+    print(json.dumps(result, sort_keys=True))
     return 0
 
 

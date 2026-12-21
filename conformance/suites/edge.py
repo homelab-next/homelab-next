@@ -14,6 +14,7 @@ SUITE = Suite(
     "reverse proxy: host/prefix routing, forward-auth, identity header hygiene, 502 on failure",
     "conformance.protocols.edge:EdgeProxy",
     tier="extended",
+    version="1.0.0",
 )
 
 HOST = "app.lab.example"

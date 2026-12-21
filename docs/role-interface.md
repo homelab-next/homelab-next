@@ -267,6 +267,8 @@ first on a `compose_app` module's host.
   host (docker's bridge) or its broadcast address, on a service with no `network_mode`, and no other
   service's. A caller on the guest whose address filter is applied after docker's DNAT of a published port
   (a systemd unit's `IPAddressAllow=`) can then be allowed that one address.
+* A service may have a fixed host name (`hostname`, one lower-case label) instead of its container id, for
+  a program that names its records after its host; not beside `network_mode`.
 * A service may share another service's network namespace (`network_mode: service:<name>`, the only
   accepted form, naming a service of the same spec that has no `network_mode` of its own): the sharer must
   list that service in `depends_on` (it starts only once the owner is healthy) and publishes no `ports`
@@ -281,8 +283,11 @@ first on a `compose_app` module's host.
   be listed, so they stay refused.
 
 Developer follow-ups (review 2): the health hook now asserts every `compose_app_spec` service has a
-running, healthy container. Still unverified: the backup manifest may omit `./` bind sources
-(review item ansible-a-l--practice--5), and a restore may not keep file ownership (--8).
+running, healthy container. Closed (ADR-0042 decision 2, ADR-0040 step 3): the backup manifest resolves
+`./` bind sources against the compose directory and names every named volume (`named_volumes`), and the
+dump manifest records, for each dump, the owner, group and mode a restore sets, the image digest and
+engine version that wrote it, and a row-count fingerprint for the two SQL engines and SQLite. A manifest
+written before this has none of these fields and is still read.
 
 ## 7. Linter rules
 
@@ -303,6 +308,7 @@ running, healthy container. Still unverified: the backup manifest may omit `./` 
 | RL012 | `shell`/`raw`, or `command` with a templated free-form string |
 | RL013 | `validate_certs: false` |
 | RL014 | privileged container, container-runtime socket (docker, containerd, podman, CRI-O) or a bind source spelled with compose interpolation (`$VAR`, `${VAR:-/}`, `~`) in defaults/vars/templates |
+| RL015 | a role runs a known database image (postgres, mariadb, mysql, opensearch and kin) but declares no non-empty `<role>_recovery` mapping: the entries of the registry row's `recovery` block (service schema 2.17, ADR-0042) |
 | PB001 | playbook targets a hostname instead of a capability group |
 | PB002 | play without `hosts:` |
 

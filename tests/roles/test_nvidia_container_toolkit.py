@@ -32,7 +32,7 @@ PKGS = [
     "libnvidia-container-tools",
     "libnvidia-container1",
 ]
-PIN = "1.20.1-1"
+PIN = "1.20.2-1"
 UNITS = ["nvidia-cdi-refresh.path", "nvidia-cdi-refresh.service"]
 BOOT = "hnx-nvidia-cdi.service"
 UNIT_TEMPLATE = ROLE_DIR / "templates" / "hnx-nvidia-cdi.service.j2"
@@ -170,7 +170,7 @@ def world(
     (tmp / "dpkg.txt").write_text("".join(f"{x}\n" for x in (DRIVER if dpkg is None else dpkg)))
     (tmp / "ctk.spec").write_text(spec)
     (tmp / "ctk.list").write_text("\n".join(GPUS if listing is None else listing) + "\n")
-    (tmp / "ctk.version").write_text("NVIDIA Container Toolkit CLI version 1.20.1\ncommit: abc\n")
+    (tmp / "ctk.version").write_text("NVIDIA Container Toolkit CLI version 1.20.2\ncommit: abc\n")
     (tmp / "masked").mkdir(exist_ok=True)
     for u in masked:
         (tmp / "masked" / u).write_text("")
@@ -235,7 +235,7 @@ REAL = ["apt-get", "install", "-y", "--no-install-recommends", "-o",
 
 # ---------------------------------------------------------------- the defaults
 def test_the_pins_and_fixed_values_are_what_the_design_says():
-    assert DEFAULTS[f"{P}version"] == "1.20.1" and DEFAULTS[f"{P}package_revision"] == "1"
+    assert DEFAULTS[f"{P}version"] == "1.20.2" and DEFAULTS[f"{P}package_revision"] == "1"
     assert DEFAULTS[f"{P}repository"] == "https://nvidia.github.io/libnvidia-container"
     assert DEFAULTS[f"{P}channel"] == "stable"
     assert DEFAULTS[f"{P}key_fingerprints"] == [VENDOR_FPR]
@@ -287,8 +287,8 @@ def test_an_empty_repository_needs_no_key_pin(first):
 
 BAD = {
     "version without a patch": {"version": "1.20"},
-    "version with a newline": {"version": "1.20.1\nPackage: evil"},
-    "version with a suffix": {"version": "1.20.1-rc.1"},
+    "version with a newline": {"version": "1.20.2\nPackage: evil"},
+    "version with a suffix": {"version": "1.20.2-rc.1"},
     "version a wildcard": {"version": "1.*"},
     "revision with a dash": {"package_revision": "1-2"},
     "revision empty": {"package_revision": ""},
@@ -474,13 +474,13 @@ SIMS = {
     "a plain library": "Inst libcap2 [1:2.66-4] (1:2.66-5 stable)\n",
     "a removal": "Remv libfoo [1.0]\n",
     "a purge": "Purg libfoo [1.0]\n",
-    "a removal after the toolkit": "".join(f"Inst {p} (1.20.1-1)\n" for p in PKGS) + "Remv libfoo [1.0]\n",
+    "a removal after the toolkit": "".join(f"Inst {p} (1.20.2-1)\n" for p in PKGS) + "Remv libfoo [1.0]\n",
 }  # fmt: skip
 
 
 def _refused(tmp, case):
     c = main_case(tmp, dpkg=[*DRIVER, *INSTALLED[:2]])  # two toolkit packages held at the pin
-    (tmp / "sim.txt").write_text("Inst nvidia-container-toolkit (1.20.1-1)\n" + SIMS[case])
+    (tmp / "sim.txt").write_text("Inst nvidia-container-toolkit (1.20.2-1)\n" + SIMS[case])
     return c
 
 
@@ -500,7 +500,7 @@ def test_a_simulation_that_touches_anything_else_fails_before_anything_is_instal
 
 def _toolkit_only(tmp):
     c = main_case(tmp)
-    (tmp / "sim.txt").write_text("".join(f"Inst {p} (1.20.1-1)\n" for p in reversed(PKGS)))
+    (tmp / "sim.txt").write_text("".join(f"Inst {p} (1.20.2-1)\n" for p in reversed(PKGS)))
     return c
 
 
@@ -684,10 +684,10 @@ HEALTH = {
     # case: (vars, message or None)
     "healthy": ({}, None),
     "healthy with auto refresh and unmasked units": ({"masked": [], f"{P}auto_refresh": True}, None),
-    "a package off its pin": ({"dpkg": _swap(DRIVER + INSTALLED, "1.20.1-1", "1.20.2-1")}, "not installed at 1.20.1-1"),
-    "one package off its pin": ({"dpkg": DRIVER + _swap(INSTALLED, f"{PKGS[3]} 1.20.1-1", f"{PKGS[3]} 1.19.0-1")}, PKGS[3]),
-    "a package not held": ({"dpkg": DRIVER + _swap(INSTALLED, f"{PKGS[1]} 1.20.1-1 hi", f"{PKGS[1]} 1.20.1-1 ii")}, PKGS[1]),
-    "held but only unpacked": ({"dpkg": DRIVER + _swap(INSTALLED, f"{PKGS[2]} 1.20.1-1 hi", f"{PKGS[2]} 1.20.1-1 hU")}, PKGS[2]),
+    "a package off its pin": ({"dpkg": _swap(DRIVER + INSTALLED, "1.20.2-1", "1.20.3-1")}, "not installed at 1.20.2-1"),
+    "one package off its pin": ({"dpkg": DRIVER + _swap(INSTALLED, f"{PKGS[3]} 1.20.2-1", f"{PKGS[3]} 1.19.0-1")}, PKGS[3]),
+    "a package not held": ({"dpkg": DRIVER + _swap(INSTALLED, f"{PKGS[1]} 1.20.2-1 hi", f"{PKGS[1]} 1.20.2-1 ii")}, PKGS[1]),
+    "held but only unpacked": ({"dpkg": DRIVER + _swap(INSTALLED, f"{PKGS[2]} 1.20.2-1 hi", f"{PKGS[2]} 1.20.2-1 hU")}, PKGS[2]),
     "a package missing": ({"dpkg": DRIVER + INSTALLED[:-1]}, PKGS[3]),
     "no spec": ({"spec": False}, "no CDI spec"),
     "no all device": ({"listing": LISTS["no all device"]}, "nvidia-ctk cdi list names"),
@@ -719,7 +719,7 @@ def test_health_needs_the_pinned_held_packages_the_spec_the_gpus_and_masked_unit
 
 
 # ---------------------------------------------------------------- readiness
-def ready_vars(tmp, version="NVIDIA Container Toolkit CLI version 1.20.1\n", rc=0, dev=True):
+def ready_vars(tmp, version="NVIDIA Container Toolkit CLI version 1.20.2\n", rc=0, dev=True):
     v = world(tmp)
     (tmp / "ctk.version").write_text(version)
     (tmp / "ctk.rc").write_text(str(rc))
@@ -730,10 +730,10 @@ def ready_vars(tmp, version="NVIDIA Container Toolkit CLI version 1.20.1\n", rc=
 
 READY = {
     "ready": ({}, False),
-    "ready with a trailing sentence dot": ({"version": "version 1.20.1.\n"}, False),
-    "the CLI is another version": ({"version": "version 1.20.2\n"}, True),
-    "the CLI is a longer version": ({"version": "version 1.20.10\n"}, True),
-    "the CLI is a prefix version": ({"version": "version 11.20.1\n"}, True),
+    "ready with a trailing sentence dot": ({"version": "version 1.20.2.\n"}, False),
+    "the CLI is another version": ({"version": "version 1.20.3\n"}, True),
+    "the CLI is a longer version": ({"version": "version 1.20.20\n"}, True),
+    "the CLI is a prefix version": ({"version": "version 11.20.2\n"}, True),
     "the CLI fails": ({"rc": 1}, True),
     "no driver device": ({"dev": False}, True),
 }
@@ -757,7 +757,7 @@ def test_readiness_needs_the_cli_at_the_pin_and_the_driver_device(first):
 def test_upgrade_takes_a_newer_version_only(first):
     ok, tmp = first
     assert ok.returncode == 0, ok.stdout
-    for bad in ("1.20.1", "1.19.9", "1.21", "1.21.0-rc.1", "1.21.0\nx"):
+    for bad in ("1.20.2", "1.19.9", "1.21", "1.21.0-rc.1", "1.21.0\nx"):
         r = run_role(tmp, ROLE, "upgrade", {f"{P}target_version": bad})
         assert r.returncode != 0, bad
 
@@ -961,8 +961,8 @@ def test_an_install_refuses_while_dpkg_has_unfinished_work(first, case):
 # ---------------------------------------------------------------- the simulation must be readable
 SILENT = {
     "no output at all": "",
-    "only Conf lines": "Conf nvidia-container-toolkit (1.20.1-1)\n",
-    "three of the four packages": "".join(f"Inst {p} (1.20.1-1)\n" for p in PKGS[1:]),
+    "only Conf lines": "Conf nvidia-container-toolkit (1.20.2-1)\n",
+    "three of the four packages": "".join(f"Inst {p} (1.20.2-1)\n" for p in PKGS[1:]),
 }  # fmt: skip
 
 
@@ -984,7 +984,7 @@ def test_a_simulation_that_does_not_show_each_package_installed_fails_closed(fir
 
 def _partly_pinned(tmp):
     c = main_case(tmp, dpkg=[*DRIVER, *INSTALLED[:2]])  # two already at the pin, held
-    (tmp / "sim.txt").write_text("".join(f"Inst {p} (1.20.1-1)\n" for p in PKGS[2:]))
+    (tmp / "sim.txt").write_text("".join(f"Inst {p} (1.20.2-1)\n" for p in PKGS[2:]))
     return c
 
 

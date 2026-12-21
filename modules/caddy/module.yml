@@ -22,7 +22,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: caddy
-  version: 2.11.7
+  version: 2.11.9
 licence:
   kind: open-source
   spdx: Apache-2.0

@@ -67,6 +67,12 @@ Families (the metrics service's hardware rules read them):
            retry), hw_event_bridge_dead_lettered_total, hw_event_bridge_state (0 ok, 1 warn, 2 fail),
            hw_event_bridge_stats_age_seconds. No file named: nothing is exported; a named file that
            cannot be read is a failed collector.
+  slices (each <cgroup dir>/hnx.slice/<module>.slice/<role>.slice, the module slices of limits.py; label slice):
+           hw_slice_memory_high_events_total (memory.events "high": how often the kernel throttled the
+           slice at its MemoryHigh; a counter), hw_slice_memory_current_bytes, hw_slice_memory_high_bytes
+           (absent while the limit is "max"), hw_slice_memory_pressure_some_avg300 (percent of the last five
+           minutes some task waited for memory; absent without pressure accounting). A host without
+           hnx.slice exports nothing of these and no hw_collector_up for it.
 """
 
 from __future__ import annotations
@@ -85,7 +91,7 @@ import sys
 import time
 
 COLLECTORS = (
-    "zfs", "smart", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs", "runtime_release", "event_bridge",
+    "zfs", "smart", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs", "runtime_release", "event_bridge", "slices",
 )  # fmt: skip
 TIMEOUT = 25
 
@@ -1032,6 +1038,64 @@ def collect_event_bridge(cfg, o):
               "seconds since the bridge last wrote its statistics")  # fmt: skip
 
 
+# ---------------------------------------------------------------------------------- module slices
+SLICE_FILE_MAX = 4096
+
+
+def _slice_file(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(SLICE_FILE_MAX).decode("ascii", "replace")
+    except OSError:
+        return None
+
+
+def parse_events(text):
+    """memory.events: ``low 0\\nhigh 12\\nmax 0 ...`` as a dict of counts."""
+    out = {}
+    for line in (text or "").splitlines():
+        k, _, v = line.partition(" ")
+        if v.strip().isdigit():
+            out[k] = int(v)
+    return out
+
+
+def parse_some_avg300(text):
+    for line in (text or "").splitlines():
+        if line.startswith("some "):
+            for kv in line.split()[1:]:
+                k, _, v = kv.partition("=")
+                if k == "avg300":
+                    try:
+                        return float(v)
+                    except ValueError:
+                        return None
+    return None
+
+
+def collect_slices(cfg, o):
+    top = os.path.join(cfg.get("cgroup_dir", "/sys/fs/cgroup"), "hnx.slice")
+    if not os.path.isdir(top):
+        raise Skip  # no module slices on this host
+    for path in sorted(glob.glob(os.path.join(top, "*.slice", "*.slice"))):
+        name = os.path.basename(path)
+        lb = {"slice": name[: -len(".slice")][:128]}
+        events = parse_events(_slice_file(os.path.join(path, "memory.events")))
+        if "high" not in events:
+            raise RuntimeError(f"{name}: memory.events unreadable")
+        o.add("hw_slice_memory_high_events_total", events["high"], lb,
+              "how often the kernel throttled the slice at its MemoryHigh, since it was created", "counter")  # fmt: skip
+        for fname, metric, what in (
+            ("memory.current", "hw_slice_memory_current_bytes", "memory the slice uses now"),
+            ("memory.high", "hw_slice_memory_high_bytes", "the slice's MemoryHigh"),
+        ):
+            v = (_slice_file(os.path.join(path, fname)) or "").strip()
+            o.add(metric, int(v) if v.isdigit() else None, lb, what)
+        o.add("hw_slice_memory_pressure_some_avg300",
+              parse_some_avg300(_slice_file(os.path.join(path, "memory.pressure"))), lb,
+              "percent of the last five minutes some task of the slice waited for memory")  # fmt: skip
+
+
 FUNCS = {
     "zfs": collect_zfs,
     "smart": collect_smart,
@@ -1043,6 +1107,7 @@ FUNCS = {
     "last_runs": collect_last_runs,
     "runtime_release": collect_runtime_release,
     "event_bridge": collect_event_bridge,
+    "slices": collect_slices,
 }
 
 

@@ -188,7 +188,7 @@ def test_rollup_per_profile_backend_and_lane(filled):
             BLANK | {"turn_id": "t1", "gateway_tag": "run-0001", "started_at": "2026-01-01T00:00:13Z",
              "input_tokens": 20000, "output_tokens": 1500, "cache_read_tokens": 12000,
              "cost_usd": 0.0, "status": "success", "ttft_ms": 400, "duration_ms": 2100},
-            BLANK | {"turn_id": "t2", "gateway_tag": "hnx-run-0002", "started_at": "2026-01-01T01:00:40Z",
+            BLANK | {"turn_id": "t2", "gateway_tag": "gw-run-0002", "started_at": "2026-01-01T01:00:40Z",
              "input_tokens": 9000, "output_tokens": 400, "status": "failure"},
         ]
     )  # fmt: skip

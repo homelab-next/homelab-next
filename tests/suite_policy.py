@@ -13,7 +13,8 @@ shard instead (``suite_shared_budget_default``, ``suite_shared_budgets`` per sui
 session (exit 1) and the summary names it.  ``suite_budget_default`` (seconds) applies to every
 suite, ``suite_budgets`` (``"<suite> = <seconds>"`` lines) overrides it per suite, and the
 environment variable ``HNX_SUITE_BUDGET_SCALE`` multiplies every budget (a slow machine, a coverage
-run).  ``--suite-times`` prints the table.
+run) and ``HNX_SHARDS_ON_POOL=1`` (ci.yml sets it when the shards run on the self-hosted pool) multiplies them by
+``suite_budget_pool_scale``.  ``--suite-times`` prints the table.
 
 **No silent skips.**  A skip (``pytest.skip``, ``skipif``, ``importorskip``, at collection or at
 run time) must give a reason matching one of the ``skip_reasons`` regular expressions (searched,
@@ -60,6 +61,14 @@ are keyed by the module's path, not their own node ids), so a heavy module-scope
 shares (a wheel build, a venv) is built once in all, not once in each shard that draws one of
 its tests and summed into the budget that many times.  Mark only a module whose shared setup
 outweighs its tests: the whole module's time lands on one shard.
+
+**Change-aware selection.**  ``HNX_TEST_IGNORE`` (a JSON list of test files) leaves those files
+out of the collection: CI sets it on a pull request to the role and module tests the change
+cannot affect (``tools/test_selection.py`` decides, and states the rules; ci.yml's lane job runs
+it).  Only a ``test_*.py`` directly under ``tests/roles`` or ``tests/modules`` may be named;
+anything else stops the session at start, so the variable cannot quietly drop another suite.
+Every shard of a run gets the same list, so they still collect the same tests and the merge's
+proof (each collected test ran exactly once) holds for what was selected.
 """
 
 from __future__ import annotations
@@ -78,6 +87,11 @@ import pytest
 
 from tests import shard_report
 
+#: the environment variable naming the test files a change-aware run leaves out (a JSON list)
+IGNORE_ENV = "HNX_TEST_IGNORE"
+#: what it may name: a test file directly under one of the two directories the selection prunes
+IGNORABLE = re.compile(r"(tests/roles|tests/modules)/test_[A-Za-z0-9_]+\.py")
+
 QUARANTINE = "quarantine"
 REQUIRES_TOOL = "requires_tool"
 SHARD_BY_MODULE = "shard_by_module"
@@ -90,6 +104,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "suite_budget_xdist_scale",
         "factor on every budget when the run uses pytest-xdist workers (a test's own clock "
         "stretches while they share the cores)",
+        default="1",
+    )
+    parser.addini(
+        "suite_budget_pool_scale",
+        "factor on every budget when HNX_SHARDS_ON_POOL=1 (ci.yml: the shards ran on the slower self-hosted pool)",
         default="1",
     )
     parser.addini(
@@ -112,6 +131,27 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
     parser.addoption("--shard", metavar="I/N", help="run every N-th collected test from the I-th")
     parser.addoption("--shard-report", metavar="FILE", help="write this shard's report (JSON)")
+
+
+def ignored_files(env: dict[str, str] | None = None) -> frozenset[str]:
+    """The test files ``HNX_TEST_IGNORE`` leaves out (none when unset or empty); ValueError for
+    anything but a JSON list of :data:`IGNORABLE` paths."""
+    env = os.environ if env is None else env
+    raw = (env.get(IGNORE_ENV) or "").strip()
+    if not raw:
+        return frozenset()
+    try:
+        names = json.loads(raw)
+    except ValueError:
+        names = None
+    if not isinstance(names, list) or not all(
+        isinstance(n, str) and IGNORABLE.fullmatch(n) for n in names
+    ):
+        raise ValueError(
+            f"{IGNORE_ENV} must be a JSON list of test files directly under tests/roles or "
+            "tests/modules (tools/test_selection.py writes it)"
+        )
+    return frozenset(names)
 
 
 def _today() -> date:
@@ -162,6 +202,19 @@ def check_quarantine(kwargs: dict, today: date, max_days: int) -> str | None:
     return None
 
 
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Leaves out the files ``HNX_TEST_IGNORE`` names (a change-aware run); None for the rest,
+    so every other rule about what is collected stays as it is."""
+    ignore = _state(config)["ignore"]
+    if not ignore:
+        return None
+    try:
+        rel = Path(collection_path).resolve().relative_to(Path(config.rootpath).resolve())
+    except ValueError:
+        return None
+    return True if rel.as_posix() in ignore else None
+
+
 def _reason(longrepr: object) -> str:
     if isinstance(longrepr, tuple) and len(longrepr) == 3:
         text = str(longrepr[2])
@@ -191,16 +244,23 @@ def pytest_configure(config: pytest.Config) -> None:
         index, count = shard_report.parse_shard(shard) if shard else (1, 1)
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from None
+    try:
+        ignore = ignored_files()
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from None
     default = float(config.getini("suite_budget_default"))
     scale = float(os.environ.get("HNX_SUITE_BUDGET_SCALE", "1") or "1")
     if getattr(config.option, "numprocesses", None) or is_xdist_worker(config):
         scale *= float(config.getini("suite_budget_xdist_scale"))
+    if os.environ.get("HNX_SHARDS_ON_POOL") == "1":
+        scale *= float(config.getini("suite_budget_pool_scale"))
     config.stash[_STATE] = {
         "default": default,
         "budgets": parse_budgets(config.getini("suite_budgets")),
         "scale": scale,
         "skip_patterns": list(config.getini("skip_reasons")),
         "max_days": int(config.getini("quarantine_max_days")),
+        "ignore": ignore,
         "times": {},
         "phases": {},
         "shared": {},
@@ -613,6 +673,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config: pytest.Config)
                 f"{secs - shared:8.1f}s / {_budget(st, suite):6.0f}s  {suite}"
                 f"  (+ {shared:.1f}s shared fixture setup)"
             )
+    if st["ignore"]:
+        tr.line(
+            f"change-aware selection ({IGNORE_ENV}): {len(st['ignore'])} test file(s) of "
+            "tests/roles and tests/modules left out"
+        )
     if st["quarantined"]:
         tr.section("quarantined tests")
         for q in st["quarantined"]:

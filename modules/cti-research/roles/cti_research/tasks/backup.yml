@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# The backup takes the data root whole (the VM's backup job, or a file backup of the manifest's
+# paths). The configuration directory is not listed: it holds the credentials and is re-rendered by
+# the install from the secret store. The export runs first.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Export the records
+      ansible.builtin.include_tasks: export.yml
+    - name: Write the backup manifest
+      ansible.builtin.copy:
+        content: "{{ {'service': cti_research_logical_id,
+                      'paths': [cti_research_data_root],
+                      'restore_from': cti_research_export_dir,
+                      'note': 'the configuration directory is not listed: it holds the credentials and is re-rendered by the install; the reports are the research service data'} | to_nice_json }}\n"
+        dest: "{{ cti_research_data_root }}/backup-manifest.json"
+        owner: "{{ cti_research_owner }}"
+        group: "{{ cti_research_group }}"
+        mode: "0640"
+  tags: [backup]

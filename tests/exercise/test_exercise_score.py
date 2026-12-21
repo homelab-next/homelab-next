@@ -1,0 +1,412 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The exercise scorer: each verdict from a small fixture, and the two bounded lake reads."""
+
+from __future__ import annotations
+
+import ast
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from homelabnext.exercise import record as record_mod
+from homelabnext.exercise import score as score_mod
+from homelabnext.exercise.record import RunRecord, StepRecord
+from homelabnext.exercise.score import (
+    DEFAULT_GRACE,
+    Finding,
+    Findings,
+    ReadConfig,
+    ScoreError,
+    Telemetry,
+    read_findings,
+    read_telemetry,
+    score,
+    step_windows,
+)
+from homelabnext.lake import FakeLake
+from homelabnext.lake.errors import LakeError
+
+T0 = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+S = timedelta(seconds=1)
+HOST = "range-a.example.com"
+
+
+def step(n=1, technique="T1033", target=HOST, start=0, end=60, status="success", **kw):
+    return StepRecord(
+        step_no=n,
+        tactic="discovery",
+        technique=technique,
+        ability_id=f"ability-{n}",
+        ability_name=f"step {n}",
+        target=target,
+        started_at=None if start is None else T0 + start * S,
+        finished_at=None if end is None else T0 + end * S,
+        exec_status=status,
+        **kw,
+    )
+
+
+def run_of(*steps, **kw):
+    base = dict(  # noqa: C408
+        run_id="run-1",
+        chain_id="chain-a",
+        chain_sha256="0" * 64,
+        caldera_version="5.3.0",
+        caldera_operation_id="op-1",
+        started_by="tester",
+        started_at=T0,
+        finished_at=T0 + 3600 * S,
+        targets=(HOST,),
+        guard="passed",
+        guard_reasons=(),
+        status="finished",
+        steps_planned=len(steps),
+        steps=steps,
+    )
+    base.update(kw)
+    return RunRecord(**base)
+
+
+def finding(uid="f1", at=30, techs=("T1033",), host=HOST, det="d-1"):
+    return Finding(uid=uid, detection_id=det, host=host, time=T0 + at * S, techniques=techs)
+
+
+NEWEST = T0 + 7200 * S  # the lake has caught up past every window here
+
+
+def verdict(rec, rows=(), events=1, newest=NEWEST, n=1):
+    findings = Findings(rows=tuple(rows), newest=newest)
+    telemetry = Telemetry({(HOST, i): events for i in range(1, 6)})
+    return score(rec, findings, telemetry).steps[n - 1]
+
+
+# ----------------------------------------------------------------------------- the verdicts
+def test_not_run_is_never_a_miss():
+    for rec in (
+        run_of(step(status="not_run")),
+        run_of(step(start=None, end=None)),
+    ):
+        v = verdict(rec, events=0)
+        assert v.verdict == "not_run"
+
+
+def test_not_yet_when_the_lake_has_not_reached_the_window_end():
+    rec = run_of(step())
+    end = step_windows(rec)[1][1]
+    assert verdict(rec, newest=end - S).verdict == "not_yet"
+    assert verdict(rec, newest=None).verdict == "not_yet"
+    assert verdict(rec, newest=end).verdict == "missed"
+
+
+def test_blind_when_the_host_sent_nothing():
+    v = verdict(run_of(step()), events=0)
+    assert v.verdict == "blind"
+
+
+def test_missed_when_the_host_sent_and_nothing_fired():
+    assert verdict(run_of(step()), events=5).verdict == "missed"
+
+
+def test_caught_exact():
+    v = verdict(run_of(step()), [finding()])
+    assert (v.verdict, v.basis) == ("caught", "exact")
+    assert v.detection_ids == ("d-1",)
+    assert v.finding_uids == ("f1",)
+    assert v.seconds_to_finding == 30
+
+
+def test_caught_related_shares_the_parent_technique():
+    rec = run_of(step(technique="T1552.003"))
+    for tech in ("T1552.004", "T1552"):
+        v = verdict(rec, [finding(techs=(tech,))])
+        assert (v.verdict, v.basis) == ("caught", "related")
+    # an exact match wins over a related one, and only it is listed
+    v = verdict(
+        rec, [finding("f1", 10, ("T1552.004",), det="d-r"), finding("f2", 40, ("T1552.003",))]
+    )
+    assert (v.basis, v.finding_uids, v.seconds_to_finding) == ("exact", ("f2",), 40)
+
+
+def test_seen_other_when_a_finding_names_another_technique():
+    v = verdict(run_of(step()), [finding(techs=("T1059",))])
+    assert v.verdict == "seen_other"
+    assert v.finding_uids == ("f1",)
+
+
+def test_a_finding_without_techniques_is_seen_other():
+    assert verdict(run_of(step()), [finding(techs=())]).verdict == "seen_other"
+
+
+def test_a_finding_makes_a_step_seen_even_with_no_raw_events():
+    assert verdict(run_of(step()), [finding()], events=0).verdict == "caught"
+
+
+def test_window_edges_are_inside_and_one_second_beyond_is_out():
+    rec = run_of(step(start=100, end=160))
+    end = 160 + int(DEFAULT_GRACE.total_seconds())
+    for at in (100, end):
+        assert verdict(rec, [finding(at=at)]).verdict == "caught"
+    for at in (99, end + 1):
+        assert verdict(rec, [finding(at=at)]).verdict == "missed"
+
+
+def test_a_finding_on_another_host_does_not_count():
+    v = verdict(run_of(step()), [finding(host="other.example.com")])
+    assert v.verdict == "missed"
+
+
+def test_host_names_compare_without_case():
+    assert verdict(run_of(step()), [finding(host=HOST.upper())]).verdict == "caught"
+
+
+def test_steps_are_scored_by_their_own_window_and_host():
+    other = "range-b.example.com"
+    rec = run_of(
+        step(1, "T1033", HOST, 0, 60),
+        step(2, "T1057", other, 3000, 3060),
+        step(3, "T1087.001", HOST, 6000, 6060, status="not_run"),
+        targets=(HOST, other),
+    )
+    rows = [finding("a", 10, ("T1033",)), finding("b", 3010, ("T1057",), host=other)]
+    res = score(rec, Findings(rows, NEWEST), Telemetry({(HOST, 3): 9}))
+    assert [s.verdict for s in res.steps] == ["caught", "caught", "not_run"]
+    assert res.counts() == {
+        "caught": 2,
+        "seen_other": 0,
+        "missed": 0,
+        "blind": 0,
+        "not_run": 1,
+        "not_yet": 0,
+    }
+
+
+def test_score_is_pure_and_repeatable():
+    rec = run_of(step())
+    findings = Findings((finding(),), NEWEST)
+    assert score(rec, findings, Telemetry()) == score(rec, findings, Telemetry())
+
+
+def test_the_scorer_names_its_version():
+    res = score(run_of(step()), Findings((), NEWEST), Telemetry(), scorer_version="9")
+    assert res.scorer_version == "9"
+
+
+# ----------------------------------------------------------------------------- the record
+def test_a_record_round_trips_through_a_file(tmp_path):
+    rec = run_of(step(command="whoami"), step(2, "T1057", status="not_run", start=None, end=None))
+    path = tmp_path / "run.json"
+    record_mod.write_record(rec, path)
+    assert record_mod.load_record(path) == rec
+    assert [p.name for p in tmp_path.iterdir()] == ["run.json"]  # no temporary left
+
+
+def test_a_record_refuses_what_is_not_whole():
+    with pytest.raises(record_mod.RecordError):
+        step(technique="1033")
+    with pytest.raises(record_mod.RecordError):
+        StepRecord(1, "t", "T1033", "a", "n", HOST, datetime(2026, 3, 1), None, "success")
+    with pytest.raises(record_mod.RecordError):
+        run_of(step(1), step(1))
+    with pytest.raises(record_mod.RecordError):
+        run_of(step(), status="nonsense")
+    with pytest.raises(record_mod.RecordError):
+        RunRecord.from_dict({"run_id": "x"})
+
+
+# ----------------------------------------------------------------------------- the lake reads
+FINDINGS_FULL = '"lakecat"."soc"."detection_finding"'
+RAW_FULL = '"lakecat"."soc"."raw_archive"'
+
+
+class Rig:
+    """The in-memory lake knows no catalog, so the wrapper cuts the prefix off every statement.  The
+    raw table is stood in for by ``network_activity`` (host name in ``src_endpoint.hostname``)."""
+
+    def __init__(self):
+        self.lake = FakeLake()
+        self.calls: list[tuple[str, dict]] = []
+        self.n = 0
+
+    def run(self, sql, params):
+        self.calls.append((sql, dict(params)))
+        sql = sql.replace(FINDINGS_FULL, '"detection_finding"').replace(
+            RAW_FULL, '"network_activity"'
+        )
+        return self.lake.query(sql, params)
+
+    def add_finding(self, f: Finding, **extra):
+        self.n += 1
+        row = {
+            "uid": f.uid,
+            "tlp": "red",
+            "time": f.time,
+            "class_uid": 2004,
+            "category_uid": 2,
+            "activity_id": 1,
+            "severity_id": 1,
+            "finding_uid": "rule",
+            "finding_title": "t",
+            "detection_id": f.detection_id,
+            "attack_techniques": list(f.techniques) or None,
+            "host_name": f.host,
+            "metadata": {"version": "1.3.0", "product": "siem"},
+        }
+        self.lake.write_batch("detection_finding", [row], idempotency_key=f"f{self.n}")
+
+    def add_event(self, host, when):
+        self.n += 1
+        row = {
+            "uid": f"e{self.n}",
+            "tlp": "red",
+            "time": when,
+            "class_uid": 4001,
+            "category_uid": 4,
+            "activity_id": 1,
+            "severity_id": 1,
+            "src_endpoint": {"hostname": host},
+            "dst_endpoint": {"hostname": "peer.example.com"},
+        }
+        self.lake.write_batch("network_activity", [row], idempotency_key=f"e{self.n}")
+
+
+@pytest.fixture
+def rig():
+    return Rig()
+
+
+def cfg(**kw):
+    return ReadConfig(
+        **{"catalog": "lakecat", "telemetry_host_column": "src_endpoint.hostname", **kw}
+    )
+
+
+def read_both(rig, rec, config=None):
+    config = config or cfg()
+    return (
+        read_findings(rig.run, rig.lake, config, rec),
+        read_telemetry(rig.run, rig.lake, config, rec),
+    )
+
+
+def test_findings_and_telemetry_from_the_lake_score_end_to_end(rig):
+    rec = run_of(
+        step(1, "T1033", start=0, end=60),
+        step(2, "T1057", start=120, end=180),
+        step(3, "T1087.001", start=240, end=300),
+        step(4, "T1070.003", start=360, end=420, status="not_run"),
+    )
+    rig.add_finding(finding("a", 30, ("T1033",)))
+    rig.add_finding(finding("late", 9000, ("T1033",)))  # past every window, sets the newest
+    rig.add_event(HOST, T0 + 130 * S)  # step 2 sees events, step 3 does not
+    findings, telemetry = read_both(rig, rec)
+    res = score(rec, findings, telemetry)
+    assert [s.verdict for s in res.steps] == ["caught", "missed", "blind", "not_run"]
+
+
+def test_a_finding_one_second_outside_the_window_is_left_out(rig):
+    rec = run_of(step(1, start=0, end=60))
+    end = 60 + int(DEFAULT_GRACE.total_seconds())
+    rig.add_finding(finding("edge", end, ("T1033",)))
+    rig.add_finding(finding("past", end + 1, ("T1033",)))
+    rig.add_finding(finding("far", 9000, ("T1033",)))
+    findings, telemetry = read_both(rig, rec)
+    assert [f.uid for f in findings.rows if f.uid != "far"] == ["edge", "past"]
+    v = score(rec, findings, telemetry).steps[0]
+    assert v.finding_uids == ("edge",)  # "past" is one second outside
+
+
+def test_a_finding_on_another_host_is_not_read(rig):
+    rec = run_of(step())
+    rig.add_finding(finding("x", 30, host="other.example.com"))
+    findings, _ = read_both(rig, rec)
+    assert findings.rows == ()
+    assert findings.newest is not None  # the newest row counts any host
+
+
+def test_telemetry_counts_each_window_edge_inclusively(rig):
+    rec = run_of(step(1, start=100, end=160))
+    end = 160 + int(DEFAULT_GRACE.total_seconds())
+    for at in (99, end + 1):
+        rig.add_event(HOST, T0 + at * S)
+    _, telemetry = read_both(rig, rec)
+    assert telemetry.events(HOST, 1) == 0
+    rig.add_event(HOST, T0 + 100 * S)
+    rig.add_event(HOST, T0 + end * S)
+    _, telemetry = read_both(rig, rec)
+    assert telemetry.events(HOST, 1) == 2
+
+
+def test_the_reads_carry_whole_days_and_the_host_list(rig):
+    other = "range-b.example.com"
+    rec = run_of(
+        step(1, start=0, end=60),
+        step(2, target=other, start=90000, end=90060),
+        targets=(HOST, other),
+    )
+    read_both(rig, rec)
+    assert len(rig.calls) == 3  # rows and newest for the findings, one for the telemetry
+    for sql, params in rig.calls:
+        assert params["since"] == datetime(2026, 3, 1, tzinfo=UTC)
+        assert params["until"] == datetime(
+            2026, 3, 3, tzinfo=UTC
+        )  # midnight after the last window's day
+        assert ":since" in sql and ":until" in sql
+    for sql, params in (rig.calls[0], rig.calls[2]):
+        assert sorted(v for k, v in params.items() if k.startswith("h")) == sorted([other, HOST])
+        assert "IN (" in sql
+
+
+def test_a_value_cannot_change_a_statement(rig):
+    evil = "x') OR 1=1 --"
+    rec = run_of(step(target=evil), targets=(evil,))
+    read_both(rig, rec)
+    for sql, _ in rig.calls:
+        assert evil not in sql and "1=1" not in sql
+
+
+def test_no_read_when_no_step_ran(rig):
+    rec = run_of(step(status="not_run"))
+    findings, telemetry = read_both(rig, rec)
+    assert rig.calls == []
+    assert (findings, telemetry.counts) == (Findings(), {})
+
+
+def test_the_row_limit_raises(rig):
+    rec = run_of(step())
+    for i in range(3):
+        rig.add_finding(finding(f"f{i}", 10 + i))
+    with pytest.raises(ScoreError):
+        read_findings(rig.run, rig.lake, cfg(max_rows=2), rec)
+    assert len(read_findings(rig.run, rig.lake, cfg(max_rows=3), rec).rows) == 3
+
+
+def test_table_names_must_be_plain_identifiers():
+    with pytest.raises(LakeError):
+        ReadConfig(catalog="a b")
+    with pytest.raises(ScoreError):
+        ReadConfig(catalog="c", max_rows=0)
+
+
+# ----------------------------------------------------------------------------- what the package may do
+def test_the_scorer_only_reads():
+    """No statement the module builds writes, and it imports no client that could send anything."""
+    for mod in (score_mod, record_mod):
+        tree = ast.parse(Path(mod.__file__).read_text())
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported |= {a.name for a in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                imported.add(node.module or "")
+        assert not {
+            i
+            for i in imported
+            if i.split(".")[0] in {"requests", "urllib", "http", "socket", "subprocess", "smtplib"}
+        }
+    rig = Rig()
+    rec = run_of(step())
+    read_both(rig, rec)
+    for sql, _ in rig.calls:
+        assert sql.lstrip().upper().startswith("SELECT")
+        assert not any(w in sql.upper().split() for w in ("INSERT", "UPDATE", "DELETE", "DROP"))

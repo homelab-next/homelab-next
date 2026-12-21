@@ -27,11 +27,11 @@ argument_specs:
       ghidra_jdk_package: &a5
         type: str
         description: "The distribution JDK package (openjdk-N-jdk-headless)."
-        default: "openjdk-21-jdk-headless"
+        default: "openjdk-25-jdk-headless"
       ghidra_jdk_major: &a6
         type: int
-        description: "The JDK major version the package must provide (21 or later)."
-        default: 21
+        description: "The JDK major version the package must provide (25 or later)."
+        default: 25
       ghidra_install_root: &a7
         type: str
         description: "Where releases, the scripts and the current link live (the owner's, read-only to the user)."
@@ -116,6 +116,10 @@ argument_specs:
         type: str
         description: "The account the sender pushes files into the inbox as (rsync over ssh, forced write-only command); empty makes none."
         default: ""
+      ghidra_delivery_ssh_group: &assh
+        type: str
+        default: hnx-ssh
+        description: "The group sshd's AllowGroups admits (role ssh_hardening's first allow group); the delivery account is added to it."
       ghidra_delivery_public_keys: &a28
         type: list
         elements: str
@@ -160,6 +164,7 @@ argument_specs:
       ghidra_start: *a25
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
+      ghidra_delivery_ssh_group: *assh
       ghidra_delivery_public_keys: *a28
       ghidra_last_run_dir: *a29
       ghidra_last_run_group: *a30
@@ -194,6 +199,7 @@ argument_specs:
       ghidra_start: *a25
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
+      ghidra_delivery_ssh_group: *assh
       ghidra_delivery_public_keys: *a28
       ghidra_last_run_dir: *a29
       ghidra_last_run_group: *a30
@@ -228,6 +234,7 @@ argument_specs:
       ghidra_start: *a25
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
+      ghidra_delivery_ssh_group: *assh
       ghidra_delivery_public_keys: *a28
       ghidra_last_run_dir: *a29
       ghidra_last_run_group: *a30
@@ -262,6 +269,7 @@ argument_specs:
       ghidra_start: *a25
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
+      ghidra_delivery_ssh_group: *assh
       ghidra_delivery_public_keys: *a28
       ghidra_last_run_dir: *a29
       ghidra_last_run_group: *a30
@@ -300,6 +308,7 @@ argument_specs:
       ghidra_start: *a25
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
+      ghidra_delivery_ssh_group: *assh
       ghidra_delivery_public_keys: *a28
       ghidra_last_run_dir: *a29
       ghidra_last_run_group: *a30
@@ -346,6 +355,7 @@ argument_specs:
       ghidra_start: *a25
       ghidra_stuck_minutes: *a26
       ghidra_delivery_user: *a27
+      ghidra_delivery_ssh_group: *assh
       ghidra_delivery_public_keys: *a28
       ghidra_last_run_dir: *a29
       ghidra_last_run_group: *a30

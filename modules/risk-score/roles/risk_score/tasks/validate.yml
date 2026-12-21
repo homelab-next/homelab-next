@@ -39,6 +39,16 @@
       - >-
         [risk_score_root, risk_score_config_dir, risk_score_hnx_bin, risk_score_export_dir]
         | reject('match', risk_score_path_pattern) | list | length == 0
+      - risk_score_expected_change_applies_file == '' or risk_score_expected_change_applies_file is match(risk_score_path_pattern)
+      - risk_score_expected_change_lag_hours | float > 0 and risk_score_expected_change_lag_hours | float <= 72
+      - risk_score_expected_change_margin_minutes | float >= 0 and risk_score_expected_change_margin_minutes | float <= 120
+      - risk_score_expected_change_min_hosts | int >= 2
+      - risk_score_expected_change_max_rows | int >= 1
+      - risk_score_expected_change_live_paths is sequence and risk_score_expected_change_live_paths is not string
+      - risk_score_expected_change_live_paths | map('string') | reject('match', risk_score_path_pattern) | list | length == 0
+      - risk_score_expected_change_never_paths is sequence and risk_score_expected_change_never_paths is not string
+      - risk_score_expected_change_never_paths | map('string') | reject('match', risk_score_path_pattern) | list | length == 0
+      - risk_score_expected_change_live_lag_minutes | float > 0 and risk_score_expected_change_live_lag_minutes | float <= risk_score_expected_change_lag_hours | float * 60
       - risk_score_lake_ca_file == '' or risk_score_lake_ca_file is match(risk_score_path_pattern)
     fail_msg: >-
       risk-score: a registry-style id, a lake domain, warehouse and catalog, an expected list that is

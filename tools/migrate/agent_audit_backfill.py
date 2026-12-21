@@ -3,6 +3,7 @@
 # hnx-script:
 #   id: agent-audit-backfill
 #   kind: tool
+#   status: deprecated
 #   purpose: Turn an archived agentmetry SQLite audit database into staged gzip NDJSON batches for the lake's agent_audit table (plan the archive, stage the batches in a local directory, upload them to the staging bucket), so the old audit events land in the same table the receiver fills.
 #   owner: maintainers
 #   trigger: [manual]
@@ -11,7 +12,8 @@
 #   exit:
 #     "0": done (for stage, rejected rows are reported in the summary, not an error)
 #     "2": usage error, an unreadable database, a mismatching checkpoint or a failed upload
-"""Backfill the lake's ``agent_audit`` table from an archived agentmetry audit database
+"""DEPRECATED (2026-12-19; reads one older lab's audit database shape, may be removed). Backfill the
+lake's ``agent_audit`` table from an archived agentmetry audit database
 (docs: ``modules/audit-trail/README.md``, "Backfill").
 
 * ``plan`` -- **read-only** (the database is opened by a ``mode=ro`` URI): row count, the oldest and

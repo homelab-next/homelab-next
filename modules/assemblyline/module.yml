@@ -29,7 +29,7 @@ requires:
     - role: server
       kind: vm
       exposure: isolated
-      footprint: {cpu: 4, memory_mb: 12288, disk_gb: 100}
+      footprint: {cpu: 4, memory_mb: 16384, disk_gb: 100}
       guest:
         baselines: [base]
       roles: [role:assemblyline]

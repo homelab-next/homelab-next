@@ -232,8 +232,9 @@ type Policy struct {
 	now   func() time.Time                                // test seam for every clock the pool reads
 	sleep func(ctx context.Context, d time.Duration) bool // test seam for the concurrency wait
 
-	probeMu sync.Mutex
-	probes  map[string]*probeEntry // load probe URL -> its last reading
+	probeMu   sync.Mutex
+	probes    map[string]*probeEntry // load probe URL -> its last reading
+	probeDown map[string]time.Time   // backend -> last rate-limited all-probes-down warning
 
 	inFlightMu sync.Mutex
 	inFlight   map[string]*int64
@@ -245,6 +246,7 @@ type Policy struct {
 	exMu        sync.Mutex
 	exclusive   map[string]*exclusiveState
 	exCooloff   map[string]time.Time
+	exGiveups   map[string]int
 	adminDrains map[string]time.Time
 
 	twMu       sync.Mutex
@@ -283,6 +285,9 @@ func (p *Policy) Validate() error {
 			return fmt.Errorf("%w: backend %q has load probes but no load metric is named, so they would read nothing", ErrInvalid, b.Name)
 		case b.Weight < 0 || b.Weight > maxWeight:
 			return fmt.Errorf("%w: backend %q: weight %d is outside 0..%d", ErrInvalid, b.Name, b.Weight, maxWeight)
+		}
+		if len(b.LoadProbeURLs) > 0 && b.MaxConcurrent <= 0 {
+			p.logf("backends: backend %q has load probes but no positive max_concurrent; its admission gate is disabled", b.Name)
 		}
 		urls := append([]string(nil), b.LoadProbeURLs...)
 		if b.HealthURL != "" {

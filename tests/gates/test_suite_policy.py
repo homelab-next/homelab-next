@@ -664,9 +664,12 @@ def test_the_budgets_absorb_runner_noise_and_still_catch_a_runaway_suite():
     budgets = sp.parse_budgets(ini["suite_budgets"])
     seen = {  # the largest total seen over recent hosted runs, seconds (2026-11-23; tests/modules and tests/mcp
         # 2026-12-12: #910 summed 920.2 s and 203.5 s under the 1.75 xdist scale, i.e. 525.8 s and 116.3 s;
-        # tests/roles 2026-12-15: main e169f46a summed 29526.5 s, every test green, i.e. 16872.3 s)
-        "tests/roles": 16872.3, "tests/modules": 525.8, "tests/conform_sweeps": 190.7,
-        "tests/conform": 135.6, "tests/graph": 138.7, "tests/schemas": 108.3, "tests/agent": 60.8,
+        # tests/roles 2026-12-15: main e169f46a summed 29526.5 s, every test green, i.e. 16872.3 s;
+        # tests/modules 2026-12-18: main b1ebac69 summed 1381.4 s, every test green, i.e. 789.4 s;
+        # tests/conform_sweeps and tests/conform 2026-12-20: the first 48-shard run, #1112 run 50696729836,
+        # summed 505.0 s and 310.8 s, every test green, i.e. 288.6 s and 177.6 s)
+        "tests/roles": 16872.3, "tests/modules": 789.4, "tests/conform_sweeps": 288.6,
+        "tests/conform": 177.6, "tests/graph": 138.7, "tests/schemas": 108.3, "tests/agent": 60.8,
         "tools/tests": 301.9, "tests/mcp": 116.3, "tests/gates": 66.9, "tests/compute": 62.6,
     }  # fmt: skip
     for suite, worst in seen.items():
@@ -908,7 +911,9 @@ def test_a_suite_can_have_its_own_shared_setup_budget(tmp_path):
 
 
 @pytest.mark.static
-def test_this_repos_shared_setup_budgets_are_per_suite():
+def test_this_repos_shared_setup_budgets_are_per_suite(monkeypatch):
+    # the configured limits, as written: ci.yml sets HNX_SHARDS_ON_POOL for the whole run, precheck included
+    monkeypatch.delenv("HNX_SHARDS_ON_POOL", raising=False)
     default, per = shard_report.load_shared_limits(Path(ROOT) / "pyproject.toml")
     assert (
         default == 15.0 and per["tests/roles"] == 60.0
@@ -1055,3 +1060,153 @@ def test_this_repos_budgets_are_scaled_only_for_runs_on_xdist_workers():
     assert float(ini["suite_budget_xdist_scale"]) == 1.75
     src = (Path(ROOT) / "tests" / "suite_policy.py").read_text()
     assert 'getattr(config.option, "numprocesses", None) or is_xdist_worker(config)' in src
+
+
+def test_the_pool_scale_applies_only_when_the_shards_ran_on_the_pool(tmp_path):
+    """Six 0.2s tests sum to 1.2s: over a 0.8s budget, but under it once HNX_SHARDS_ON_POOL=1 scales
+    the budget by suite_budget_pool_scale; any other value of the variable leaves the budget alone."""
+    slow = "import time\n\n" + "".join(
+        f"def test_{k}():\n    time.sleep(0.2)\n\n" for k in range(6)
+    )
+    _project(tmp_path, ini_budgets="slow = 0.8", slow__test_slow=slow)
+    ini = tmp_path / "pytest.ini"
+    ini.write_text(ini.read_text() + "suite_budget_pool_scale = 5\n")
+    for value in (None, "", "0", "on"):
+        env = {} if value is None else {"HNX_SHARDS_ON_POOL": value}
+        bad = _pytest(tmp_path, env=env)
+        assert bad.returncode == 1 and "suite time budget exceeded" in bad.stdout, (
+            value,
+            bad.stdout,
+        )
+    ok = _pytest(tmp_path, env={"HNX_SHARDS_ON_POOL": "1"})
+    assert ok.returncode == 0, ok.stdout
+
+
+def test_the_merge_scales_the_shared_setup_limits_for_the_pool(monkeypatch):
+    path = Path(ROOT) / "pyproject.toml"
+    monkeypatch.delenv("HNX_SHARDS_ON_POOL", raising=False)
+    hosted_default, hosted = shard_report.load_shared_limits(path)
+    monkeypatch.setenv("HNX_SHARDS_ON_POOL", "1")
+    default, per = shard_report.load_shared_limits(path)
+    import tomllib
+
+    scale = float(
+        tomllib.loads(path.read_text())["tool"]["pytest"]["ini_options"]["suite_budget_pool_scale"]
+    )
+    assert scale > 1 and default == hosted_default * scale
+    assert per == {s: v * scale for s, v in hosted.items()}
+
+
+@pytest.mark.static
+def test_the_pool_scale_is_declared_once_and_ci_yml_tells_the_shards_and_test_ok_where_they_ran():
+    import tomllib
+
+    import yaml
+
+    with open(Path(ROOT) / "pyproject.toml", "rb") as f:
+        ini = tomllib.load(f)["tool"]["pytest"]["ini_options"]
+    # 12.7-13.5 min a shard on the pool against 6.5-7.7 hosted (2026-11-23): middles 13.1 / 7.1
+    assert float(ini["suite_budget_pool_scale"]) == 1.85
+    ci = yaml.safe_load((Path(ROOT) / ".github" / "workflows" / "ci.yml").read_text())
+    flag = ci["env"]["HNX_SHARDS_ON_POOL"]
+    # the same condition as the shards' runs-on, so the scale applies exactly when they ran on the pool
+    cond = flag.removeprefix("${{ ").removesuffix(" && '1' || '' }}")
+    for job in ("test", "test-ok"):
+        assert ci["jobs"][job]["runs-on"].startswith("${{ " + cond + " && fromJSON("), job
+    for name, job in ci["jobs"].items():
+        for step in job.get("steps", []):
+            assert "HNX_SHARDS_ON_POOL" not in step.get("env", {}), (name, "set once, at the top")
+
+
+# --- HNX_TEST_IGNORE: the change-aware selection (tools/test_selection.py) ------------------------
+
+ONE = "def test_one():\n    pass\n\ndef test_two():\n    pass\n"
+SELECTABLE = {
+    "tests__roles__test_alpha": ONE,
+    "tests__roles__test_beta": ONE,
+    "tests__modules__test_gamma": ONE,
+    "tests__broker__test_delta": ONE,
+}
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"),
+    [
+        (None, frozenset()),
+        ("", frozenset()),
+        ("[]", frozenset()),
+        ('["tests/roles/test_a.py","tests/modules/test_b_c.py"]',
+         frozenset({"tests/roles/test_a.py", "tests/modules/test_b_c.py"})),
+    ],
+)  # fmt: skip
+def test_the_ignore_list_is_read_from_the_environment(raw, want):
+    assert sp.ignored_files({} if raw is None else {sp.IGNORE_ENV: raw}) == want
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "tests/roles/test_a.py",  # not JSON
+        '"tests/roles/test_a.py"',  # not a list
+        '{"tests/roles/test_a.py": 1}',
+        "[1]",
+        '["tests/broker/test_a.py"]',  # another suite
+        '["tests/roles"]',  # a whole directory
+        '["tests/roles/"]',
+        '["tests/roles/conftest.py"]',
+        '["tests/roles/rolerun.py"]',  # a helper, not a test file
+        '["tests/roles/sub/test_a.py"]',
+        '["tests/roles/../broker/test_a.py"]',
+        '["tests/roles/test_*.py"]',
+        '["/tests/roles/test_a.py"]',
+        '["tests/roles/test_a.py", "tools/tests/test_b.py"]',
+    ],
+)
+def test_the_ignore_list_may_name_only_role_and_module_test_files(raw, tmp_path):
+    with pytest.raises(ValueError, match="HNX_TEST_IGNORE"):
+        sp.ignored_files({sp.IGNORE_ENV: raw})
+    # and the session stops at start instead of running with a list it cannot hold to the rule
+    _project(tmp_path, **SELECTABLE)
+    proc = _pytest(tmp_path, env={sp.IGNORE_ENV: raw})
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, proc.stdout + proc.stderr
+    assert "HNX_TEST_IGNORE must be" in proc.stderr and "PASSED" not in proc.stdout
+
+
+def test_the_named_files_are_left_out_and_every_other_test_runs(tmp_path):
+    _project(tmp_path, **SELECTABLE)
+    left = '["tests/roles/test_beta.py","tests/modules/test_gamma.py"]'
+    proc = _pytest(tmp_path, env={sp.IGNORE_ENV: left})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert sorted(re.findall(r"^PASSED (\S+)::", proc.stdout, re.M)) == [
+        "tests/broker/test_delta.py",
+        "tests/broker/test_delta.py",
+        "tests/roles/test_alpha.py",
+        "tests/roles/test_alpha.py",
+    ]
+    assert "2 test file(s) of tests/roles and tests/modules left out" in proc.stdout
+    # unset, everything runs and nothing is said
+    proc = _pytest(tmp_path)
+    assert len(re.findall(r"^PASSED ", proc.stdout, re.M)) == 8
+    assert "left out" not in proc.stdout
+
+
+def test_shards_of_a_selected_run_still_add_up(tmp_path):
+    (tmp_path / "p").mkdir()
+    _project(tmp_path / "p", **SELECTABLE)
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    env = {sp.IGNORE_ENV: '["tests/roles/test_beta.py"]'}
+    for i in (1, 2):
+        proc = _pytest(
+            tmp_path / "p", f"--shard={i}/2", f"--shard-report={reports}/{i}.json", env=env
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    rc, out = _merge(reports, "--groups", "{}.{}".format(*sys.version_info[:2]))
+    assert rc == 0, out
+    ran = [n for i in (1, 2) for n in json.loads((reports / f"{i}.json").read_text())["ran"]]
+    assert len(ran) == 6 and not any("test_beta" in n for n in ran)
+    # a shard that ran with another list collected other tests, and the merge says so
+    proc = _pytest(tmp_path / "p", "--shard=2/2", f"--shard-report={reports}/2.json")
+    assert proc.returncode == 0
+    rc, out = _merge(reports)
+    assert rc == 1 and "did not collect the same tests" in out

@@ -69,3 +69,10 @@ def test_symlinked_rules_directory_is_refused(tmp_path):
     (etc / "rules").symlink_to(tmp_path)
     with pytest.raises(mod.Refused):
         mod.installed(etc)
+
+
+def test_the_manager_has_a_fixed_host_name():
+    """Its own events carry the host name: a container id would be a new host after every new container."""
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "modules/wazuh/roles/wazuh/tasks/app.yml").read_text(encoding="utf-8")
+    assert "hostname: wazuh-manager\n" in text

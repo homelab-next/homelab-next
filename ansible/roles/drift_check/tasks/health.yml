@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Look for a results document younger than the cap
+      ansible.builtin.find:
+        paths: "{{ drift_check_results_file | dirname }}"
+        patterns: "{{ drift_check_results_file | basename }}"
+        age: "-{{ drift_check_max_age_h | int * 3600 }}s"
+        age_stamp: mtime
+      register: drift_check_recent
+    - name: It is recent (the daily check is running)
+      ansible.builtin.assert:
+        that: drift_check_recent.matched | int == 1
+        fail_msg: "drift_check: no results younger than {{ drift_check_max_age_h }} h at {{ drift_check_results_file }}: the daily check is not running"
+  tags: [health]

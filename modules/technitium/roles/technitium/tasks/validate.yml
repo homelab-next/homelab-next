@@ -32,6 +32,10 @@
       - technitium_health_probes | reject('mapping') | list | length == 0
       - technitium_health_probes | map(attribute='name', default='') | reject('match', technitium_zone_pattern) | list | length == 0
       - technitium_health_probes | map(attribute='type', default='') | difference(['A', 'AAAA', 'CNAME', 'TXT', 'SOA', 'NS']) | list | length == 0
+      - technitium_query_log_enabled is boolean
+      - technitium_query_log_max_days is integer
+      - technitium_query_log_max_days | int >= 1 and technitium_query_log_max_days | int <= 365
+      - technitium_query_log_url is match('^https://[^\s]+\.zip\Z')
       - technitium_restore_archive == '' or technitium_restore_archive is match(technitium_path_pattern)
       - technitium_restore_source == '' or technitium_restore_source is match(technitium_path_pattern)
     fail_msg: >-

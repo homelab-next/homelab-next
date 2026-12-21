@@ -3,7 +3,7 @@
 # images are pinned by DIGEST (and tag, which compose_app requires); the digests are the ones the
 # lab-in-a-box stack runs and the 2026-11-22 rehearsal ran.
 # lakekeeper_logical_id (required): the instance's registry id, e.g. lake-catalog
-lakekeeper_image: "quay.io/lakekeeper/catalog:v0.15.1@sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec"
+lakekeeper_image: "quay.io/lakekeeper/catalog:v0.15.3@sha256:44c71546537d905e6b0a4c4e0b754998e0f8c65b6eab0b7b3c40849082dfb628"
 lakekeeper_postgres_image: "docker.io/library/postgres:17.10@sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317"
 # published on the guest's own address (the inventory's ansible_host), never on all interfaces; the VM
 # firewall admits the query engine and the lake's writers. 8181 is the registry row's port; a parallel
@@ -44,3 +44,6 @@ lakekeeper_db_mem_limit: 768m
 lakekeeper_start: true
 lakekeeper_validate_with_docker: true
 lakekeeper_health_timeout: 10
+# how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
+lakekeeper_recovery:
+  catalog-db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}

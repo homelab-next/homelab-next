@@ -39,14 +39,6 @@
     compose_app_allow_root: true
   no_log: true
 
-# The components read their configuration and credentials once, at start: a changed file or env file
-# reaches them by a restart (compose's up -d does not see a changed mount).
-- name: Restart the components that read a changed configuration
-  ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ assemblyline_dir }}/docker-compose.yml", restart]
-  changed_when: true
-  when: assemblyline_start | bool and (assemblyline_config is changed or assemblyline_es_config is changed)
-
 - name: Wait for the front to answer (a refusal of an anonymous call is an answer)
   ansible.builtin.uri:
     url: "https://{{ assemblyline_bind }}:{{ assemblyline_port | int }}/api/v4/auth/login/"
@@ -70,6 +62,14 @@
       HNX_ADMIN_PASSWORD: "{{ lookup('hnx_secret', assemblyline_admin_login_ref) }}"
   when: assemblyline_start | bool
 
+- name: Queue the wanted services that are not installed
+  ansible.builtin.include_tasks: exec.yml
+  vars:
+    assemblyline_exec_label: WANTED
+    assemblyline_exec_env: {HNX_MODE: wanted}
+    assemblyline_exec_hide: false
+  when: assemblyline_start | bool
+
 # The CAPE service is installed by the updater only with a backend. With one, wait for the install
 # (the updater pulls the image), then point it at the backend and enable it; without one, make sure
 # an installed copy is disabled. Exit 3 from the script means "not installed yet".
@@ -83,12 +83,13 @@
   vars:
     assemblyline_cape_env: >-
       {{ {'HNX_MODE': 'cape'} | combine(
-           {'HNX_CAPE_BACKEND': {'host': assemblyline_cape_host, 'port': assemblyline_cape_port | int} | to_json} if assemblyline_cape_backend | length > 0 else {}) }}
+           {'HNX_CAPE_BACKEND': {'host': assemblyline_cape_host, 'port': assemblyline_cape_port | int,
+                                  'images': assemblyline_cape_backend.windows_x64_images | default([])} | to_json} if assemblyline_cape_backend | length > 0 else {}) }}
   register: assemblyline_cape_cfg
   until: "assemblyline_cape_cfg.rc == 0 and 'HNX-CAPE ' in assemblyline_cape_cfg.stdout"
   retries: "{{ ((assemblyline_ready_timeout | int) / 20) | int }}"
   delay: 20
-  changed_when: "'enabled' in assemblyline_cape_cfg.stdout or ('disabled' in assemblyline_cape_cfg.stdout and 'unchanged' not in assemblyline_cape_cfg.stdout)"
+  changed_when: "assemblyline_cape_cfg.stdout is search('HNX-CAPE (enabled|disabled)')"
   when: assemblyline_start | bool
 
 - name: Install the export script and its configuration

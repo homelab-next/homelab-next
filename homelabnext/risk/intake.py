@@ -126,17 +126,25 @@ def _keep(dialect: str) -> str:
     return f'("severity_id" >= :min_severity OR {_has_technique(dialect)})'
 
 
+def finding_columns(dialect: str) -> tuple[str, str, str, str, str, str]:
+    """The finding table's expressions: host, product, rule uid, time, title, and the hour."""
+    time = field_expr(dialect, ["time"])
+    return (
+        field_expr(dialect, ["host_name"]),
+        field_expr(dialect, ["metadata", "product"]),
+        field_expr(dialect, ["finding_uid"]),
+        time,
+        field_expr(dialect, ["finding_title"]),
+        hour_expr(dialect, time),
+    )
+
+
 def read_span_sql(lake: Any, cfg: IntakeConfig) -> tuple[str, str]:
     """(the grouped read, the count of what it leaves out) for one span; the values are
     ``:since``, ``:until``, ``:min_severity``; the row limit is inlined (an int)."""
     d = dialect_of(lake)
     table = quote_table(cfg.table)
-    host = field_expr(d, ["host_name"])
-    product = field_expr(d, ["metadata", "product"])
-    uid = field_expr(d, ["finding_uid"])
-    time = field_expr(d, ["time"])
-    title = field_expr(d, ["finding_title"])
-    hr = hour_expr(d, time)
+    host, product, uid, time, title, hr = finding_columns(d)
     if d == "json-text":
         techs = 'group_concat("attack_techniques")'  # '[..],[..]': read as JSON by the caller
     else:

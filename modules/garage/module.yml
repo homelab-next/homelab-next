@@ -51,7 +51,7 @@ requires:
   hosts:
     - role: server
       kind: vm
-      footprint: {cpu: 2, memory_mb: 2048, disk_gb: 300}
+      footprint: {cpu: 2, memory_mb: 3072, disk_gb: 300}
       guest:
         baselines: [base]
       roles: [role:garage]

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# The open-format exit copy: a copy of the job state plus its sha256. The state is replaced whole
+# by the job (written beside it, then renamed), so a copy never sees half of a write.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The export directory
+      ansible.builtin.file:
+        path: "{{ retro_hunt_export_dir }}"
+        state: directory
+        owner: "{{ retro_hunt_user }}"
+        group: "{{ retro_hunt_group }}"
+        mode: "0750"
+    - name: Is there a state yet
+      ansible.builtin.stat:
+        path: "{{ retro_hunt_state_dir }}/state.json"
+      register: retro_hunt_state_stat
+    - name: Write the copy (before the first run there is nothing to copy)
+      ansible.builtin.copy:
+        src: "{{ retro_hunt_state_dir }}/state.json"
+        dest: "{{ retro_hunt_export_dir }}/state.json"
+        remote_src: true
+        owner: "{{ retro_hunt_user }}"
+        group: "{{ retro_hunt_group }}"
+        mode: "0600"
+      when: retro_hunt_state_stat.stat.exists
+    - name: Hash the copy
+      ansible.builtin.stat:
+        path: "{{ retro_hunt_export_dir }}/state.json"
+        checksum_algorithm: sha256
+      register: retro_hunt_copy_stat
+      when: retro_hunt_state_stat.stat.exists
+    - name: The copy is a plain file and is the state that was there
+      ansible.builtin.assert:
+        that:
+          - retro_hunt_copy_stat.stat.isreg and not retro_hunt_copy_stat.stat.islnk
+          - retro_hunt_copy_stat.stat.size == retro_hunt_state_stat.stat.size
+        fail_msg: "retro-hunt: the copy is not the state file (a link, or the state changed while copying); run the export again"
+      when: retro_hunt_state_stat.stat.exists
+    - name: Record its sha256
+      ansible.builtin.copy:
+        dest: "{{ retro_hunt_export_dir }}/state.sha256"
+        content: "{{ retro_hunt_copy_stat.stat.checksum }}  state.json\n"
+        owner: "{{ retro_hunt_user }}"
+        group: "{{ retro_hunt_group }}"
+        mode: "0640"
+      when: retro_hunt_state_stat.stat.exists
+  tags: [export]

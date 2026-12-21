@@ -8,6 +8,12 @@ notify slot. A standing red is never re-paged; a page that could not be delivere
 ([ADR-0049](../../docs/adr/0049-the-soc-data-plane-and-the-lab-checks-move-as-modules.md) decision 7, the runner's
 `page_changes`).
 
+**Standing reds.** A red that stays red is paged once and then never again, which is how one gets ignored.
+Set `lab_checks_standing_after_h: N` (0 = off, the default) and the run also sends, at most once a day, an
+"Invariants still red" page: every criterion red for N hours or more, oldest first, with its age and statement.
+The time each was first seen red is kept beside the state file (`<state>.standing`); a criterion's own
+`checked_at` seeds it, so the age is never overstated.
+
 A page says what broke in words: for each newly red criterion its id, status and **statement**, then the
 first plain lines of its evidence (up to four; lines of a serialized object are skipped), within 3000 bytes
 so the notify service's message limit never refuses it; when many break at once the later ones keep their
@@ -88,6 +94,80 @@ timestamp must be fresh (a stopped writer leaves frozen ages in its textfile), a
 ```
 
 The level is the webhook's threshold (`wazuh_alert_forward_level`): set it to 12 or lower for the statement to hold.
+
+## The event bus criteria (ADR-0009 decision 5)
+
+A site with an event bus declares these three before any rule goes live (checklist T-03). They read the textfile
+metrics `hnx events health` writes (dead-letter depth and lag per consumer, the forwarder's liveness, and the
+check's own timestamp), which a timer on the bus guest refreshes. **An unmeasured result is a fail**: a stale
+timestamp (a stopped writer) and an absent series (`--empty fail`) are red. The thresholds are settings of the
+runner's environment, with these defaults: `EVENTS_METRICS_MAX_AGE_S` (300), `EVENTS_LAG_MAX` (100 messages).
+
+<!-- criterion: bus-dead-letters -->
+```yaml
+- id: N-46
+  owner: events
+  statement: No consumer of the event bus holds a dead letter (an unmeasured result is a fail).
+  evidence: auto
+  observable: >-
+    hnx-lab-probe prom "$METRICS_URL" 'max(time() - events_health_check_timestamp_seconds)' --max "${EVENTS_METRICS_MAX_AGE_S:-300}" --empty fail &&
+    hnx-lab-probe prom "$METRICS_URL" 'max(events_dead_letter_depth)' --max 0 --empty fail
+  expected: the bus was measured within 5 minutes and every consumer's dead-letter list is empty
+  remediation: >-
+    a dead letter is an event no rule saw. Read it (the consumer's dead letters), fix the cause, then replay or discard it
+    by decision; never let the list grow unreviewed.
+```
+
+<!-- criterion: bus-consumer-lag -->
+```yaml
+- id: N-47
+  owner: events
+  statement: No consumer of the event bus is behind by more than the lag bound (an unmeasured result is a fail).
+  evidence: auto
+  observable: >-
+    hnx-lab-probe prom "$METRICS_URL" 'max(time() - events_health_check_timestamp_seconds)' --max "${EVENTS_METRICS_MAX_AGE_S:-300}" --empty fail &&
+    hnx-lab-probe prom "$METRICS_URL" 'max(events_consumer_lag)' --max "${EVENTS_LAG_MAX:-100}" --empty fail
+  expected: the bus was measured within 5 minutes and no consumer has more unsettled messages than the bound
+  remediation: >-
+    find the consumer whose `events_consumer_lag` is high and check that its process runs and settles its deliveries;
+    a stuck handler holds messages in flight until the lease lapses.
+```
+
+<!-- criterion: bus-forwarder-liveness -->
+```yaml
+- id: N-48
+  owner: events
+  statement: The event forwarder answers and its bus is up (an unmeasured result is a fail).
+  evidence: auto
+  observable: >-
+    hnx-lab-probe prom "$METRICS_URL" 'max(time() - events_health_check_timestamp_seconds)' --max "${EVENTS_METRICS_MAX_AGE_S:-300}" --empty fail &&
+    hnx-lab-probe prom "$METRICS_URL" 'min(events_forwarder_up)' --min 1 --empty fail
+  expected: the forwarder's health answer was read within 5 minutes and reported its bus as not down
+  remediation: >-
+    on the bus guest check the forwarder's unit and its health URL; a producer's publisher keeps its events in its state
+    file and resends them, so nothing is lost while it is down, but no rule sees them.
+```
+
+## The role drift criterion (ADR-0004 decision 5)
+
+A site that runs role `drift_check` on its controller (a daily `hnx drift check` of the service playbooks in
+`--check --diff` mode) declares this one. It is red when any role's playbook would change something, and **an
+unmeasured result is not a pass**: a missing or stale results document, or a playbook that could not be checked,
+exits 100.
+
+<!-- criterion: role-drift -->
+```yaml
+- id: N-45
+  owner: platform
+  statement: No service role's check-mode run would change anything (an unchecked role is a fail).
+  evidence: auto
+  observable: hnx drift verdict /var/lib/homelabnext/drift-check/results.json --max-age-s 129600
+  expected: every service playbook ran in check mode within 36 hours and reported no change
+  remediation: >-
+    read the roles named in the output and the tasks the document lists under changed_tasks
+    (`hnx drift verdict` on the controller; the diff itself is not stored: rerun that playbook with
+    `--check --diff`). Either the host drifted (apply the playbook) or the role is not idempotent (fix the role).
+```
 
 ## Proving it pages
 

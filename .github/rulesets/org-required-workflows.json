@@ -1,0 +1,26 @@
+{
+  "_comment": "DESIRED STATE, NOT APPLIED. An organisation ruleset that requires pr-guard.yml, run from homelab-next@main, on homelab-next's default branch (ADR-0046 decision 2). It is UNVERIFIED whether the organisation's plan offers the 'workflows' (require workflows to pass) rule; if it does not, ADR-0046's fallback applies. The operator verifies and applies it (gh api -X POST orgs/<org>/rulesets --input ...). repository_id 0 is a placeholder: set the numeric id of homelab-next when it is applied. The underscore field is not part of the API format and is stripped before applying.",
+  "name": "Required workflows",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]},
+    "repository_name": {"exclude": [], "include": ["homelab-next"]}
+  },
+  "rules": [
+    {
+      "type": "workflows",
+      "parameters": {
+        "do_not_enforce_on_create": false,
+        "workflows": [
+          {
+            "path": ".github/workflows/pr-guard.yml",
+            "repository_id": 0,
+            "ref": "refs/heads/main"
+          }
+        ]
+      }
+    }
+  ],
+  "bypass_actors": []
+}

@@ -18,6 +18,7 @@ cape_agent_snapshot_marker: "{{ cape_data_root }}/snapshot-{{ cape_analysis_doma
 cape_results_dir: "{{ cape_data_root }}/results"
 cape_export_dir: "{{ cape_data_root }}/export"
 cape_install_stamp: "{{ cape_data_root }}/installed.json"
+cape_community_stamp: "{{ cape_data_root }}/community.json"
 cape_results_script: /usr/local/libexec/homelabnext/hnx-cape-results
 cape_script_dir: "{{ cape_data_root }}/bin"
 cape_services: [cape, cape-processor, cape-web, cape-rooter]

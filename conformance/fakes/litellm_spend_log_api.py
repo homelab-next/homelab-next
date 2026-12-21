@@ -21,7 +21,7 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "litellm_spend_logs
 VIEWER_KEY = "fake-viewer-key-0001"
 KEY_ENV = {"HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER": VIEWER_KEY}
 #: the tags the fixture's rows carry for the four example jobs, and the window that holds them
-TAGS = ("run-0001", "hnx-run-0002", "run-0003", "run-0004")
+TAGS = ("run-0001", "gw-run-0002", "run-0003", "run-0004")
 WINDOW = ("2026-01-01T00:00:00Z", "2026-01-01T03:00:00Z")
 #: every value in the fixture that a store or a page must never hold
 NEVER = (

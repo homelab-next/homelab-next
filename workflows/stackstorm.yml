@@ -18,6 +18,12 @@ rules:
     id: A01
     mode: shadow
     coalesce: {key: $event.data.proposal_id, window_s: 3600}
+  # A04: a vault proposal filed at the broker (vault.gate, held for approval) queues one validator
+  # job; the event names no file, so one job per ten minutes and the profile picks the proposal
+  - pack: proposal-validate-vault
+    id: A04
+    mode: shadow
+    coalesce: {key: $event.source, window_s: 600}
   # A02: a burst of failures of one agent (a backend going down fails every running job at once)
   # becomes one resubmit per agent per ten minutes; the pack's trigger caps it at one resubmit
   - pack: agent-job-retry
@@ -31,6 +37,13 @@ rules:
     id: D01
     mode: shadow
     coalesce: {key: $event.source, window_s: 600}
+  # D02: a container crash-loop alert (ContainerCrashLooping, ContainerRestartingRepeatedly) reads that
+  # host's crash-looping containers and classifies them, read-only (PRJ-067 step 3); one triage per
+  # instance per ten minutes
+  - pack: crash-loop-triage
+    id: D02
+    mode: shadow
+    coalesce: {key: $event.data.instance, window_s: 600}
 # A03: runs a request a live step above submitted and the broker held, once a person approved it
 # (homelabnext.decision.returned from the broker).  Only requests StackStorm recorded at submit,
 # for a bound live pack, still pending and approved; the broker re-decides and runs it once.

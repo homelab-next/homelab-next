@@ -19,8 +19,8 @@ The modes:
   exits 3;
 - ``detach PIDFILE`` hands its turn to a detached process of its own session, as a runtime with a
   per-home gateway does (it outlives its caller): it double-forks a ``setsid`` process that
-  writes its pid to PIDFILE and sleeps, then answers and exits 0 (homelab-infra lesson LL-698's
-  shape, found in Hermes v1.0.0's one-shot runs);
+  writes its pid to PIDFILE and sleeps, then answers and exits 0 (the shape of a lesson from
+  the lab's first agent runtime, found in Hermes v1.0.0's one-shot runs);
 - ``claim CLASS`` ends with that class after the calls its following arguments ask for:
   ``ok`` (a call the gateway answers) or ``rejected`` (a call it refuses with 400
   ``upstream_rejected``), in order, then exits 1.

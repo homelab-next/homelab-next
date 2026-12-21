@@ -166,4 +166,7 @@ there is a usage error); with `--json`, a generator's refusal is the output's `e
    lake catalog; otherwise a gathered inventory names them in `not_gathered`. Service rows are
    never gathered by name (a socket names no row): a gathered inventory names them in
    `not_gathered`, the loader judges each selected row by whether its placed host listens on its
-   port, and only a hand-written inventory compares them by name.
+   port, and only a hand-written inventory compares them by name. The inventory may also list
+   the labelled objects of `sso_clients`, `dns_records`, `firewall_rules` and `secrets`
+   ([the census](census.md)): an object whose label names a module the site does not select, or
+   with no label, is a problem; a kind not listed is noted as not compared.

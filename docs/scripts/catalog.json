@@ -14,7 +14,7 @@
       "owner": "maintainers",
       "path": "tools/migrate/agent_audit_backfill.py",
       "purpose": "Turn an archived agentmetry SQLite audit database into staged gzip NDJSON batches for the lake's agent_audit table (plan the archive, stage the batches in a local directory, upload them to the staging bucket), so the old audit events land in the same table the receiver fills.",
-      "status": "active",
+      "status": "deprecated",
       "trigger": [
         "manual"
       ]
@@ -242,7 +242,7 @@
       "outputs": "one HNX-<label> line on stdout",
       "owner": "operator",
       "path": "modules/assemblyline/roles/assemblyline/files/hnx-al-configure.py",
-      "purpose": "Inside the file-triage appliance's ui container, create the first account, point the CAPE service at its backend and enable it (or disable it), and report which services are enabled.",
+      "purpose": "Inside the file-triage appliance's ui container, create the first account, queue the wanted services that are missing, point the CAPE service at its backend and enable it (or disable it), and report which services are enabled.",
       "status": "active",
       "trigger": [
         "role:assemblyline"
@@ -305,6 +305,26 @@
       "status": "active",
       "trigger": [
         "make:brand"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the runner answered with a result (its status says whether the program succeeded)",
+        "1": "the runner service refused the request",
+        "100": "the runner service could not be reached",
+        "2": "the request identity or the params are missing"
+      },
+      "id": "broker-example-codemode-execute",
+      "inputs": "the validated params as JSON on stdin; HNX_BROKER_REQUEST_ID and HNX_BROKER_ACTOR; the CODEMODE_RUNNER_SOCKET secret (the path of the runner service's listen socket)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the execution result (schemas/codemode/execution_result) as JSON on stdout",
+      "owner": "broker",
+      "path": "examples/broker/handlers/codemode-execute.sh",
+      "purpose": "Broker handler for codemode.execute; hands the execution request to the Code Mode runner service and prints its execution result.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -585,7 +605,7 @@
         "2": "usage error"
       },
       "id": "ci-runner-feeder",
-      "inputs": "--repo, --host, --ssh-key, --labels; the forge token from HNX_CI_FORGE_TOKEN, or the forge CLI's own stored login (--token-command)",
+      "inputs": "--repo, --host and --tag (or --pool TAG=USER@ADDRESS, repeatable), --ssh-key, --labels; the forge token from HNX_CI_FORGE_TOKEN, or the forge CLI's own stored login (--token-command)",
       "kind": "service",
       "language": "python",
       "outputs": "registrations pushed over SSH to the host's forced command; deleted orphan registrations; the runner-selection variable",
@@ -815,8 +835,9 @@
       "purpose": "Fail when a security-critical unit drops below its line-coverage floor from its own tests.",
       "status": "active",
       "trigger": [
-        "ci:ci/coverage",
-        "make:coverage"
+        "ci:ci/coverage-part",
+        "make:coverage",
+        "script:test-selection"
       ]
     },
     {
@@ -833,6 +854,25 @@
       "owner": "platform",
       "path": "modules/cti-pipeline/roles/cti_pipeline/files/cti_artefact.py",
       "purpose": "Install the pipeline's pinned app artefact as a release (sha256 first, a safe extract, an offline venv, then a rename), and prune old releases.",
+      "status": "active",
+      "trigger": [
+        "role:cti_pipeline"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the client ran and succeeded (otherwise the client's own exit code)",
+        "127": "the real client could not be started",
+        "3": "the prompt or the call shape was refused; the client was not started"
+      },
+      "id": "cti-pipeline-prompt-guard",
+      "inputs": "the prompt on stdin and the client's arguments; the guard's settings file",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the real client's output and exit code; one record line per call (no prompt text)",
+      "owner": "platform",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/templates/guard-wrapper.sh.j2",
+      "purpose": "Stand in for the cloud CLI on the CTI jobs' PATH and pass the prompt through hnx prompt-check exec before the real client runs.",
       "status": "active",
       "trigger": [
         "role:cti_pipeline"
@@ -897,6 +937,27 @@
     },
     {
       "exit": {
+        "0": "the research was judged ok and no alert post failed",
+        "1": "the run ended not ok (empty, engine_error, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written",
+        "143": "stopped by SIGTERM (the research is asked to terminate; no record)",
+        "2": "refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)"
+      },
+      "id": "cti-research",
+      "inputs": "the job table, the source lists and the prompt templates (the config directory), the research service's HTTP API (account from systemd credentials), the dispatcher's run file (through its reader)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-cti-research",
+      "kind": "job",
+      "language": "python",
+      "outputs": "<lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines",
+      "owner": "operator",
+      "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research.py",
+      "purpose": "Run one bounded research on the research service for a named subject and source list, judge the report against the floors, tag it by form and write one record and a last-run summary under the lane's root.",
+      "status": "active",
+      "trigger": [
+        "role:cti_research"
+      ]
+    },
+    {
+      "exit": {
         "0": "no reference remains",
         "1": "references remain",
         "2": "usage error"
@@ -931,6 +992,47 @@
       "status": "active",
       "trigger": [
         "role:technitium"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the records were listed",
+        "1": "refused input or an error from the server (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "dns-zone-read",
+      "inputs": "the API address as the one argument; the reader's session token in the environment variable HNX_DNS_READ_TOKEN",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"dns_records\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "modules/technitium/census/technitium_read.py",
+      "purpose": "List the dns provider's records by name and owner marker for the module census, through a read-only scoped identity (never a write, never a setting).",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the answer was printed (false is the answer to anything it cannot decide)",
+        "2": "usage error"
+      },
+      "id": "docs-lane",
+      "inputs": "the git diff between a base commit and HEAD (--base, --head); the event name; the labels on the pull request",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line, docs_only=true or docs_only=false",
+      "owner": "maintainers",
+      "path": "tools/docs_lane.py",
+      "purpose": "Decide whether a pull request's diff is documentation only (the docs fast lane): print docs_only=true or docs_only=false.",
+      "status": "active",
+      "trigger": [
+        "ci:ci/lane",
+        "ci:codeql/lane",
+        "ci:pr-guard/guard",
+        "script:pr-guard",
+        "script:test-selection"
       ]
     },
     {
@@ -1359,6 +1461,27 @@
     },
     {
       "exit": {
+        "0": "the snapshot was written and every required path was in it",
+        "1": "a required path was missing, or the client failed",
+        "2": "no credentials in the environment"
+      },
+      "id": "host-backup",
+      "inputs": "the role's rendered settings (baked into this file); the backup token's secret and the server certificate fingerprint from the owner-only environment file (PBS_PASSWORD, PBS_FINGERPRINT)",
+      "installs_to": "/usr/local/libexec/homelabnext/host-backup",
+      "kind": "job",
+      "language": "shell",
+      "outputs": "one snapshot on the backup server; last-run (exit status) under the role's state directory",
+      "owner": "platform",
+      "path": "ansible/roles/host_backup/templates/backup.sh.j2",
+      "purpose": "Copy a host's declared configuration and state paths into one file-level snapshot on the backup server (type host, the host's namespace), and record the run's exit status for the role's health hook.",
+      "status": "active",
+      "trigger": [
+        "timer:host_backup/backup",
+        "role:host_backup"
+      ]
+    },
+    {
+      "exit": {
         "0": "every entry refreshed",
         "1": "at least one entry failed (its previous token file is left as it was)",
         "2": "usage or configuration error"
@@ -1405,7 +1528,7 @@
         "1": "some file is not"
       },
       "id": "hygiene",
-      "inputs": "the tracked tree (git ls-files), from the repository root or ROOT",
+      "inputs": "the tracked tree (git ls-files), from the repository root or ROOT; tools/published_media.json",
       "kind": "check",
       "language": "python",
       "outputs": "one line per problem, or hygiene: clean",
@@ -1518,9 +1641,29 @@
     },
     {
       "exit": {
+        "0": "the clients were listed",
+        "1": "refused input or an error from the IdP (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "keycloak-read",
+      "inputs": "settings as one JSON document on stdin (address, server_name, cafile, realm); the reader's bearer token in the environment variable HNX_IDP_READ_TOKEN",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"sso_clients\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "modules/keycloak/census/keycloak_read.py",
+      "purpose": "List the realm's SSO clients by name and owner label for the module census, through a read-only scoped identity (never a secret, never a write).",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "safe to start",
         "3": "the compose configuration could not be resolved (nothing was run)",
-        "4": "refused"
+        "4": "refused",
+        "5": "a published port is already bound on this host (only with --ports, and in smoke.sh)"
       },
       "id": "lab-bind-guard",
       "inputs": "LAB_BIND and the credentials (environment, .env, .env.example), then the configuration docker compose resolves from them",
@@ -1710,7 +1853,8 @@
         "1": "a service or check failed",
         "2": "usage",
         "3": "docker or compose missing, or the compose configuration could not be resolved",
-        "4": "refused a non-loopback LAB_BIND or published port"
+        "4": "refused a non-loopback LAB_BIND or published port",
+        "5": "a published port is already bound on this host"
       },
       "id": "lab-smoke",
       "inputs": "compose/lab-in-a-box settings (.env.example, .env, environment)",
@@ -1854,11 +1998,13 @@
         "timer:clamav/scan",
         "timer:compose_app/export",
         "timer:context/reindex",
+        "timer:drift_check/hnx-drift-check",
         "timer:ghidra/hnx-ghidra-analyze",
         "timer:gpu_watchdog/hnx-gpu-watchdog",
         "timer:hardware_metrics/hnx-hardware-metrics",
         "timer:honeypot/lake",
         "timer:honeypot/report",
+        "timer:host_backup/backup",
         "timer:intel_ingest/intel-ingest",
         "timer:kernel_module_options/hnx-module-options-check",
         "timer:lab_checks/lab-checks",
@@ -1866,6 +2012,7 @@
         "timer:lake_writer/lake-writer-health",
         "timer:lynis/scan",
         "timer:media_automation/cleanup-downloads",
+        "timer:media_automation/qbittorrent-ban-reset",
         "timer:media_automation/rename-cleanup",
         "timer:media_automation/stalled-repair",
         "timer:misp/hnx-misp-audit-export",
@@ -1878,12 +2025,14 @@
         "timer:prometheus/alerts",
         "timer:prowler/scan",
         "timer:restore_drill/drill",
+        "timer:retro_hunt/retro-hunt-run",
         "timer:risk_score/risk-score-run",
         "timer:rkhunter/scan",
         "timer:source_census/source-census-run",
         "timer:status_hub/hnx-hub-collect",
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
+        "timer:suricata/hnx-suricata-metrics",
         "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",
@@ -1902,7 +2051,7 @@
         "2": "misconfiguration"
       },
       "id": "leak-scan",
-      "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE",
+      "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json",
       "invariant": [
         "F-05",
         "F-18",
@@ -1921,6 +2070,7 @@
         "ci:release/build",
         "make:leak-scan",
         "make:leak-scan-history",
+        "make:ratchets",
         "make:secret-scan",
         "pre-commit:leak-scan",
         "pre-commit:secret-scan",
@@ -2122,6 +2272,26 @@
     },
     {
       "exit": {
+        "0": "restarted, or skipped because the VPN container is not healthy",
+        "1": "the restart failed"
+      },
+      "id": "media-qbittorrent-ban-reset",
+      "inputs": "the two container names (arguments), read through the docker command line",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-media-qbittorrent-ban-reset",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one container restart, and journal lines",
+      "owner": "operator",
+      "path": "modules/media-automation/roles/media_automation/files/qbittorrent-ban-reset.py",
+      "purpose": "Restart the torrent client's container once a day so its in-memory banned-peers list is cleared, but only while the VPN container it shares a network with is healthy.",
+      "status": "active",
+      "trigger": [
+        "timer:media_automation/qbittorrent-ban-reset",
+        "role:media_automation"
+      ]
+    },
+    {
+      "exit": {
         "0": "ran",
         "1": "a manager could not be asked (the renames of the other are not attempted)"
       },
@@ -2307,7 +2477,7 @@
         "2": "usage error or bad allowlist"
       },
       "id": "no-raw-endpoints",
-      "inputs": "the tree; tools/no_raw_endpoints.allow.yml",
+      "inputs": "the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.json",
       "invariant": [
         "X-01"
       ],
@@ -2546,6 +2716,25 @@
     },
     {
       "exit": {
+        "0": "the pull request is documentation only (and no guarded path changed), or every shard ran and passed",
+        "1": "a shard was skipped, cancelled or failed, or the wait ran out",
+        "2": "usage error"
+      },
+      "id": "pr-guard",
+      "inputs": "the git diff between a base and a head commit, the labels on the pull request, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), main's tools/docs_lane.py",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line per reason and a final verdict line on stdout",
+      "owner": "maintainers",
+      "path": "tools/pr_guard.py",
+      "purpose": "Hold a pull request to the full suite unless its whole diff is documentation: wait for the test shards on the head commit and require that they really ran and passed.",
+      "status": "active",
+      "trigger": [
+        "ci:pr-guard/guard"
+      ]
+    },
+    {
+      "exit": {
         "0": "every gate passed",
         "1": "some gate failed (the targets are named)",
         "2": "the base could not be decided in CI"
@@ -2570,7 +2759,7 @@
         "2": "misconfiguration (not an overlay, unreadable .sops.yaml or marker)"
       },
       "id": "private-leak-check",
-      "inputs": "mode: private (the private overlay's CI) or public (this repository); a checkout root",
+      "inputs": "mode: private (the private overlay's CI) or public (this repository); a checkout root; tools/published_media.json",
       "invariant": [
         "F-21"
       ],
@@ -2593,13 +2782,13 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
-      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base)",
+      "inputs": "the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
       ],
       "kind": "check",
       "language": "python",
-      "outputs": "one line per violation; --update rewrites the baseline when no product's total rises",
+      "outputs": "one line per violation (with --identifiers, a product in a consumer-facing name or a stale reviewed entry); --update rewrites the baseline when no product's total rises",
       "owner": "maintainers",
       "path": "tools/product_name_lint.py",
       "purpose": "Fail when a product name appears in the core outside its provider module, beyond the shrinking baseline.",
@@ -2951,6 +3140,26 @@
     },
     {
       "exit": {
+        "0": "metrics written (hnx_network_sensor_up is 0 when the engine did not answer)",
+        "2": "the metrics could not be written"
+      },
+      "id": "suricata-metrics",
+      "inputs": "suricatasc's dump-counters output (read-only, over the engine's unix socket)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-suricata-metrics",
+      "kind": "job",
+      "language": "python",
+      "outputs": "hnx_suricata.prom in the textfile directory, written atomically",
+      "owner": "platform",
+      "path": "modules/suricata/roles/suricata/files/hnx-suricata-metrics.py",
+      "purpose": "Write the sensor's own capture counters (packets, kernel drops, stream reassembly insert failures) as node-exporter textfile metrics, so the metrics service can alert on a drop ratio or on reassembly failures.",
+      "status": "active",
+      "trigger": [
+        "timer:suricata/hnx-suricata-metrics",
+        "role:suricata"
+      ]
+    },
+    {
+      "exit": {
         "0": "sealed, checked, staged or pruned",
         "1": "the backup, the destination or the request is refused (the reason on stderr)",
         "2": "usage error"
@@ -2966,6 +3175,43 @@
       "status": "active",
       "trigger": [
         "role:synapse_cortex"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every file at its count",
+        "1": "a file with more hand-written table names than its count (or one not listed), or fewer (lower the count)",
+        "2": "usage error or a malformed allowlist"
+      },
+      "id": "table-name-lint",
+      "inputs": "schemas/**/*.json (each x-lake.table); the tracked text files outside schemas/ and docs/; tools/table_name.allow.yml",
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per file above or below its reviewed count",
+      "owner": "maintainers",
+      "path": "tools/table_name_lint.py",
+      "purpose": "Fail when a lake table's name is written by hand outside schemas/ (ADR-0001 decision 2), beyond the counts in tools/table_name.allow.yml.",
+      "status": "active",
+      "trigger": [
+        "make:gates"
+      ]
+    },
+    {
+      "exit": {
+        "0": "decided (anything that could not be decided is the full suite)"
+      },
+      "id": "test-selection",
+      "inputs": "git diff --no-renames --name-only of --base against --head (or the paths given); the role and module trees, the role and module tests and tools/coverage_floor.py of --repo",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a summary, one line per decision; with --github-output, the lines mode, shards, keyorder_shards, ignore and coverage_parts",
+      "owner": "maintainers",
+      "path": "tools/test_selection.py",
+      "purpose": "Decide what a pull request's change can affect, so CI runs the role and module tests, the key-order rerun and the coverage floor for exactly that, and all of them for anything it cannot place.",
+      "status": "active",
+      "trigger": [
+        "ci:ci/lane",
+        "script:pr-guard"
       ]
     },
     {
@@ -3365,6 +3611,24 @@
       "owner": "broker",
       "path": "workflows/handlers/agent-job-submit.sh",
       "purpose": "Broker handler for agent.job.submit; puts one job on the orchestration controller's queue.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the host was read; verdicts is empty when no container loops",
+        "1": "docker could not be read, or the collector is not installed"
+      },
+      "id": "workflow-broker-container-triage",
+      "inputs": "the validated params as JSON on stdin (the alert's instance label, for the record only)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "one JSON document on stdout, schema and a list of verdicts (container and diagnosis each)",
+      "owner": "broker",
+      "path": "workflows/handlers/container-triage.sh",
+      "purpose": "Broker handler for container.triage; reads this host's crash-looping containers with docker ps, inspect and logs and prints the deterministic classifier's verdicts.",
       "status": "active",
       "trigger": [
         "manual"

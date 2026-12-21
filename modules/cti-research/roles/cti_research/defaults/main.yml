@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# The CTI research jobs as one module role (modules/cti-research): a stdlib driver, the job table,
+# source lists and prompt templates, and a hardened unit template whose instances
+# (hnx-<id>@<job>-<lane>.service) the orchestration dispatcher starts. No timer. Nothing here is a
+# lab value: the registry ids, the subjects, the account references and the guest are the site's.
+# cti_research_logical_id (required): the instance id and unit set name (at most 15 characters)
+# cti_research_research_id (required): the registry id of the research service
+cti_research_config_dir: "/etc/hnx/{{ cti_research_logical_id }}"
+cti_research_data_root: "/var/lib/hnx-modules/{{ cti_research_logical_id }}"
+cti_research_bin_dir: /usr/local/libexec/homelabnext
+cti_research_owner: root
+cti_research_owner_group: root
+cti_research_group: "hnx-{{ cti_research_logical_id }}"
+cti_research_manage_accounts: true
+# the lanes placed on this guest (the lane users and roots, the units' drop-ins, health's judgment)
+cti_research_lanes: [real, shadow]
+
+# an optional notify service by registry id (empty: alerts are logged, never sent) and its topic path
+cti_research_notify_id: ""
+cti_research_notify_topic: cti-research
+cti_research_notify_token_ref: ""
+
+# the research service's account, by reference (read at deploy time, never logged)
+cti_research_username_ref: secret:cti-research/username
+cti_research_passphrase_ref: secret:cti-research/passphrase
+
+# the job table: job id -> {report_type, subject, list, template, since_days, tlp, max_runtime_s,
+# max_age_s, min_report_chars, min_sources, alert_on}. Two EXAMPLES; the site supplies real subjects.
+cti_research_jobs:
+  threat-weekly:
+    report_type: brief
+    subject: Example sector threat landscape
+    list: cti
+    template: brief
+    since_days: 7
+    tlp: amber
+    max_runtime_s: 2700
+    max_age_s: 691200
+  country-monthly:
+    report_type: brief
+    subject: Example Country
+    list: dimefil
+    template: country-brief
+    since_days: 31
+    tlp: amber
+    max_runtime_s: 3600
+    max_age_s: 3024000
+
+# a site's own lists (id -> a whole list document, replacing a shipped one of that id) and extra
+# entries appended to a list (id -> [entries]); a site's own prompts (name -> template text)
+cti_research_source_lists: {}
+cti_research_source_list_entries: {}
+cti_research_prompts: {}
+
+# the floors' defaults for jobs that do not set their own (LL-655), and the driver's polling
+cti_research_min_report_chars: 1500
+cti_research_min_sources: 3
+cti_research_poll_interval_s: 15
+
+# health: a job with no run yet right after an install is unhealthy (as cti-pipeline's freshness
+# check judges it); true tolerates it until the first run
+cti_research_health_allow_no_run: false
+
+# the unit
+cti_research_unit_dir: /etc/systemd/system
+cti_research_systemctl_cli: systemctl
+cti_research_reload_systemd: true
+cti_research_memory_max: 512M
+cti_research_tasks_max: 64
+# the orchestration dispatcher's interface (modules/orchestration, "Module job units")
+cti_research_dispatch_dir: /var/lib/hnx-dispatch
+cti_research_dispatch_service: orchestrator
+cti_research_dispatch_owner: hnx-orchestrator
+cti_research_dispatch_reader: /opt/hnx/orchestration/bin/hnx-dispatch-read
+cti_research_dispatch_group: "hnx-{{ cti_research_dispatch_service }}_{{ cti_research_logical_id }}"
+cti_research_connect_timeout: 10
+# restore: an export directory (<lane>/out, <lane>/state); true replaces records a lane already holds
+cti_research_restore_source: ""
+cti_research_restore_force: false

@@ -120,14 +120,46 @@ func (p *Policy) currentLoad(ctx context.Context, b Backend) int {
 		}
 	}
 	if !anyOK {
+		p.noteProbeState(b.Name, true)
 		return tracked
 	}
+	p.noteProbeState(b.Name, false)
 	// Clamped before the conversion: a huge count reads as full, never as a wrapped integer.
 	load := int(math.Min(total, maxLoadReading))
 	if load < tracked {
 		return tracked
 	}
 	return load
+}
+
+// noteProbeState reports the loss and recovery of the external load signal. The fallback count
+// only sees this pool's traffic, so an all-probes-down state must be visible to the operator.
+func (p *Policy) noteProbeState(name string, down bool) {
+	if name == "" {
+		return
+	}
+	now := p.clock()
+	p.probeMu.Lock()
+	if down {
+		if p.probeDown == nil {
+			p.probeDown = make(map[string]time.Time)
+		}
+		last, warned := p.probeDown[name]
+		if !warned || now.Sub(last) >= failBackoff {
+			p.probeDown[name] = now
+			p.probeMu.Unlock()
+			p.logf("backends: every load probe for %s failed; admission uses only the pool's in-flight count until a probe recovers", name)
+			return
+		}
+		p.probeMu.Unlock()
+		return
+	}
+	_, warned := p.probeDown[name]
+	delete(p.probeDown, name)
+	p.probeMu.Unlock()
+	if warned {
+		p.logf("backends: a load probe for %s recovered; external traffic is visible to admission again", name)
+	}
 }
 
 // maxLoadReading bounds a probe's load: past any real engine's queue, so a backend reporting more

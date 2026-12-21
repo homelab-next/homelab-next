@@ -22,6 +22,23 @@ argument_specs:
         default:
         - all
         - libvirt
+      cape_source_archives: &id004archives
+        type: list
+        description: What upstream's kvm-qemu.sh builds from, as {url, sha256}; downloaded and checked before it runs. The names must be the ones the pinned installer looks for.
+        elements: dict
+        default:
+        - url: https://download.qemu.org/qemu-9.2.2.tar.xz
+          sha256: 752eaeeb772923a73d536b231e05bcc09c9b1f51690a41ad9973d900e4ec9fbf
+        - url: https://download.libvirt.org/libvirt-11.1.0.tar.xz
+          sha256: 19aebfd98d209792d569cdcf944dafb85c00d264f3b55fa1216b18f9bc9cb226
+      cape_community_ref: &id004community
+        type: str
+        description: The 40-hex commit of the sandbox's public signature set that is installed.
+        default: 7b691cb45a122e8f724b43f56f33cf2dda9b0f99
+      cape_update_proxy: &id004proxy
+        type: str
+        description: A forward proxy (http://address:port) for the signature set's download; empty for none. It opens nothing by itself.
+        default: ''
       cape_bind: &id005
         type: str
         description: The guest's own IPv4 address the web UI and REST API listen on (never all interfaces).
@@ -61,8 +78,8 @@ argument_specs:
         default: secret:cape/api-token
       cape_api_ratelimit: &id014
         type: str
-        description: Per-user REST API rate limit (<n>/<s|m|h|d>); upstream's default of 5/m is too low for a pipeline client.
-        default: 60/m
+        description: The REST API rate limit, per user and per subscription (<n>/<s|m|h|d>); upstream's default of 5/m is too low for a pipeline client.
+        default: 600/m
       cape_analysis_network_name: &id015
         type: str
         description: Name of the libvirt network the analysis guest sits on.
@@ -176,6 +193,9 @@ argument_specs:
       cape_source_repository: *id002
       cape_source_ref: *id003
       cape_kvm_commands: *id004
+      cape_source_archives: *id004archives
+      cape_community_ref: *id004community
+      cape_update_proxy: *id004proxy
       cape_bind: *id005
       cape_web_port: *id006
       cape_data_root: *id007
@@ -216,6 +236,9 @@ argument_specs:
       cape_source_repository: *id002
       cape_source_ref: *id003
       cape_kvm_commands: *id004
+      cape_source_archives: *id004archives
+      cape_community_ref: *id004community
+      cape_update_proxy: *id004proxy
       cape_bind: *id005
       cape_web_port: *id006
       cape_data_root: *id007
@@ -256,6 +279,9 @@ argument_specs:
       cape_source_repository: *id002
       cape_source_ref: *id003
       cape_kvm_commands: *id004
+      cape_source_archives: *id004archives
+      cape_community_ref: *id004community
+      cape_update_proxy: *id004proxy
       cape_bind: *id005
       cape_web_port: *id006
       cape_data_root: *id007
@@ -296,6 +322,9 @@ argument_specs:
       cape_source_repository: *id002
       cape_source_ref: *id003
       cape_kvm_commands: *id004
+      cape_source_archives: *id004archives
+      cape_community_ref: *id004community
+      cape_update_proxy: *id004proxy
       cape_bind: *id005
       cape_web_port: *id006
       cape_data_root: *id007
@@ -340,6 +369,9 @@ argument_specs:
       cape_source_repository: *id002
       cape_source_ref: *id003
       cape_kvm_commands: *id004
+      cape_source_archives: *id004archives
+      cape_community_ref: *id004community
+      cape_update_proxy: *id004proxy
       cape_bind: *id005
       cape_web_port: *id006
       cape_data_root: *id007
@@ -384,6 +416,9 @@ argument_specs:
       cape_source_repository: *id002
       cape_source_ref: *id003
       cape_kvm_commands: *id004
+      cape_source_archives: *id004archives
+      cape_community_ref: *id004community
+      cape_update_proxy: *id004proxy
       cape_bind: *id005
       cape_web_port: *id006
       cape_data_root: *id007

@@ -5,9 +5,9 @@
 #   kind: check
 #   purpose: Fail when the tree, a commit range or stdin carries a private identifier or a secret shape.
 #   owner: maintainers
-#   trigger: [ci:ci/leak-scan, ci:ci/packaging, ci:release/build, make:leak-scan, make:leak-scan-history, make:secret-scan, pre-commit:leak-scan, pre-commit:secret-scan, script:allowlist-ratchet, script:coverage-floor, script:private-leak-check]
+#   trigger: [ci:ci/leak-scan, ci:ci/packaging, ci:release/build, make:leak-scan, make:leak-scan-history, make:ratchets, make:secret-scan, pre-commit:leak-scan, pre-commit:secret-scan, script:allowlist-ratchet, script:coverage-floor, script:private-leak-check]
 #   invariant: [F-05, F-18, Q-06]
-#   inputs: paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE
+#   inputs: paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json
 #   outputs: one line per hit
 #   exit:
 #     "0": clean
@@ -87,7 +87,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 # Shapes shared with the prompt screener (homelabnext.agent.screen); stdlib only.
-from homelabnext import shapes  # noqa: E402
+from homelabnext import published_media, shapes  # noqa: E402
 
 EXIT_CLEAN = 0
 EXIT_HIT = 1
@@ -1020,21 +1020,66 @@ def _git_files(directory: Path) -> list[Path] | None:
     return [directory / n for n in names]
 
 
-def iter_files(paths: Iterable[str], walk: bool = False) -> Iterator[Path | Skipped]:
+#: the two secret-group rules that guess from prose whether a word is a credential (a keyed word
+#: next to a value, a long random-looking string): a published explorer is mostly prose that names
+#: where secrets are kept (``secret:area/name``, ``token_auth_enabled = yes``), so they judge it
+#: wrongly 49 times over on the intel cycle explorer.  Every rule that matches a credential's own
+#: shape (keys, tokens, PEM blocks, vault blobs, a secret variable name) and the deny-list still run
+PUBLISHED_PROSE_RULES = frozenset({"keyed-secret", "high-entropy-string"})
+
+
+def published_patterns(patterns: Iterable[Pattern] = PATTERNS) -> list[Pattern]:
+    """What is held against published media (tools/published_media.json): the secret group less
+    :data:`PUBLISHED_PROSE_RULES`, whatever groups the run selected.  No ``scrub-allow`` marker
+    and no exemption applies there (the secret group is never suppressed by either)."""
+    return [p for p in PATTERNS if p.group == "secret" and p.name not in PUBLISHED_PROSE_RULES]
+
+
+def published_prefixes(root: Path) -> tuple[str, ...]:
+    """The published-media prefixes of the checkout at ``root`` (tools/published_media.json)."""
+    try:
+        return published_media.prefixes(root)
+    except published_media.PublishedMediaError as exc:
+        raise ConfigError(str(exc)) from None
+
+
+def _is_published(f: Path, root: Path, prefixes: tuple[str, ...]) -> bool:
+    if not prefixes:
+        return False
+    try:
+        rel = f.resolve().relative_to(root.resolve()) if f.is_absolute() else f
+    except ValueError:
+        return False
+    return published_media.is_published(rel.as_posix(), prefixes)
+
+
+def iter_files(
+    paths: Iterable[str], walk: bool = False, published: bool = False
+) -> Iterator[Path | Skipped]:
     """Files to scan under ``paths``, and each directory that could not be listed.
 
-    ``walk`` ignores git (and so its ignore rules) and prunes nothing but ``.git``.
+    ``walk`` ignores git (and so its ignore rules) and prunes nothing but ``.git``.  Published
+    media (tools/published_media.json of the directory, or of the working directory for a file
+    named on its own) is left out; with ``published`` it is all that is yielded (the second pass,
+    which holds it to the secret group and the deny-list only).
     """
+    cwd_media: tuple[str, ...] | None = None
     for raw in paths:
         p = Path(raw)
         if not p.exists() and not p.is_symlink():
             raise ConfigError(f"path does not exist: {raw}")
         if not p.is_dir() or p.is_symlink():
-            yield p
+            if cwd_media is None:
+                cwd_media = published_prefixes(Path.cwd())
+            if _is_published(p, Path.cwd(), cwd_media) == published:
+                yield p
             continue
+        media = published_prefixes(p)
         tracked = None if walk else _git_files(p)
         if tracked is not None:
             for f in tracked:
+                if _is_published(f.relative_to(p) if media else f, p, media) != published:
+                    continue
                 if f.exists() or f.is_symlink():  # deleted-but-tracked files are skipped
                     yield f
             continue
@@ -1059,6 +1104,10 @@ def iter_files(paths: Iterable[str], walk: bool = False) -> Iterator[Path | Skip
             )
             for name in sorted(files):
                 if name == ".git":  # worktree pointer file
+                    continue
+                if published and not media:
+                    continue
+                if media and _is_published(Path(root, name).relative_to(p), p, media) != published:
                     continue
                 yield Path(root) / name
         yield from unlisted
@@ -1138,6 +1187,21 @@ def scan_paths(
                 text, printable_path(str(f)), pats, denylist, suppressed, None, exemptions, used
             )
         )
+    # Published media (tools/published_media.json) is exempt from the network, identity and path
+    # groups (inlined data and scripts are not source), never from the secret group's credential
+    # shapes or the deny-list (published_patterns): a credential pasted into an explorer is as public as one in a README.  No marker
+    # and no exemption applies there, and binary media (video) has no text to read.
+    secrets = published_patterns()
+    for f in iter_files(paths, walk, published=True):
+        if isinstance(f, Skipped):
+            continue  # an unlistable directory: the first pass has reported it
+        text = read_text_file(f)
+        if isinstance(text, Skipped):
+            binary = text.reason == "binary (NUL byte)"  # a video: no text to read, not unscanned
+            if skipped is not None and not binary and not _allowed_skip(text.path, globs):
+                skipped.append(text)
+            continue
+        hits.extend(scan_text(text, printable_path(str(f)), secrets, denylist))
     return hits
 
 
@@ -1169,6 +1233,7 @@ def scan_history(
         raise ConfigError(f"git log {rev_range!r} failed: {out.stderr.decode(errors='replace')}")
     pats = list(patterns)
     hits: list[Hit] = []
+    media = published_prefixes(cwd or Path.cwd())
     sha, path, lineno = "?", "?", 0
     for raw in out.stdout.decode("utf-8", "replace").splitlines():
         if raw.startswith("commit ") and len(raw) == 47:
@@ -1179,7 +1244,11 @@ def scan_history(
             m = HUNK_RE.match(raw)
             lineno = int(m.group(1)) if m else 0
         elif raw.startswith("+"):
-            for h in scan_text(raw[1:], f"{sha}:{path}", pats, denylist, path=path):
+            line_pats = pats
+            if published_media.is_published(path, media):
+                # published media: the secret group and the deny-list only, whatever groups ran
+                line_pats = published_patterns()
+            for h in scan_text(raw[1:], f"{sha}:{path}", line_pats, denylist, path=path):
                 hits.append(Hit(h.path, lineno, h.pattern, h.shown))
             lineno += 1
         elif raw.startswith(" "):
@@ -1200,6 +1269,22 @@ def check_authors(rev_range: str, cwd: Path | None = None) -> list[str]:
         ):
             bad.append(f"{sha}: identity is not a noreply address ({email.split('@')[-1]})")
     return sorted(set(bad))
+
+
+def _say_published(args: argparse.Namespace) -> None:
+    """Say that published media was not scanned (path and --history scans), never silently."""
+    if args.stdin or args.check_authors:
+        return
+    roots = (
+        [Path.cwd()] if args.history else [Path(p) for p in args.paths or ["."] if Path(p).is_dir()]
+    )
+    seen: list[str] = []
+    for r in roots:
+        seen += [p for p in published_prefixes(r) if p not in seen]
+    line = published_media.note("leak_scan", seen)
+    if line:
+        print(line)
+        print("leak_scan: published media is held to credential shapes and the deny-list only")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1310,8 +1395,10 @@ def main(argv: list[str] | None = None) -> int:
             f"{len(problems)} other problem(s)",
             file=sys.stderr,
         )
+        _say_published(args)
         return EXIT_HIT
     print("leak_scan: clean")
+    _say_published(args)
     return EXIT_CLEAN
 
 

@@ -114,7 +114,7 @@ Authorization: <the whole value of the forwarder-auth secret>
   "time": "2026-11-22T10:00:00Z",
   "severity": "high",                                  (info | low | medium | high | critical)
   "datacontenttype": "application/json",
-  "dataschema": "https://schemas.example.internal/homelabnext/events/alert.created/1.2",
+  "dataschema": "https://schemas.example.internal/homelabnext/events/alert.created/1.3",
   "tlp": "red",                                        (the source's declaration, wazuh_alert_tlp; never taken from the event)
   "data": {
     "alert_id": "1700000000.123456",                   (the manager's alert id)
@@ -122,7 +122,7 @@ Authorization: <the whole value of the forwarder-auth secret>
     "title": "<the rule's description, 200 characters at most>",
     "severity": "high",
     "observed_at": "2026-11-22T10:00:00.000+00:00",
-    "entities": [{"kind": "host", "value": "hnx-agents-01"}, {"kind": "ip", "value": "<address>"}]
+    "entities": [{"kind": "host", "value": "agents-host"}, {"kind": "ip", "value": "<address>"}]
   }
 }
 ```
@@ -293,7 +293,7 @@ keys: 0700.
 
 ## Placement and what the overlay adds
 
-One host role, `server`: 8 vCPU, 24 GiB, 300 GB at least (the module's footprint; the lab's guest is
+One host role, `server`: 8 vCPU, 28 GiB, 300 GB at least (the module's footprint; the lab's guest is
 12 vCPU, 32 GiB, 400 GB). The overlay adds: the module row in `lab/modules.yml` (one instance for both slots) and the registry
 row as bound in `lab/services.yml`; the guest's firewall (1514/1515 from the agents' subnets, the
 dashboard from the edge host only, 5514 from the pipeline's host only, the two APIs from the named

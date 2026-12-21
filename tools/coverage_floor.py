@@ -5,7 +5,7 @@
 #   kind: check
 #   purpose: Fail when a security-critical unit drops below its line-coverage floor from its own tests.
 #   owner: maintainers
-#   trigger: [ci:ci/coverage, make:coverage]
+#   trigger: [ci:ci/coverage-part, make:coverage, script:test-selection]
 #   invariant: [Q-07]
 #   inputs: the units listed in this file and their tests (runs pytest with coverage)
 #   outputs: a per-unit coverage table (--json FILE evaluates an existing coverage json report instead)
@@ -34,9 +34,13 @@ MCP server, the status hub's front door, ingest and approval paths, the generato
 TLP label type, egress and reader ceilings, the SSH certificate authority, and the leak
 scan.  Nothing else lists them in full.
 
-Usage: python tools/coverage_floor.py [--floor N] [--json FILE]
+Usage: python tools/coverage_floor.py [--floor N] [--json FILE | --part I/N]
   --json FILE  evaluate one existing ``coverage json`` report for every unit instead of running
                the tests
+  --part I/N   run only the I-th of N parts of the groups (group n, counted from 0 in ``UNITS``
+               order, is in part ``n % N + 1``) and hold only their units to the floor: CI runs
+               the N parts as N jobs side by side (ci.yml ``coverage-part``), and together they
+               are the whole gate, since no unit's figure depends on another group's run
 Exit: 0 every unit at or above the floor, 1 some unit below it (or not measured at all),
 2 the tests failed or the report could not be produced.
 """
@@ -125,6 +129,23 @@ def groups(units: dict[str, tuple[str, ...]] = UNITS) -> dict[tuple[str, ...], l
     return out
 
 
+def parse_part(text: str) -> tuple[int, int]:
+    """``"I/N"`` -> ``(I, N)``, with ``1 <= I <= N``; ValueError otherwise."""
+    index, sep, count = text.partition("/")
+    try:
+        i, n = int(index), int(count)
+    except ValueError:
+        i = n = 0
+    if not sep or not 1 <= i <= n:
+        raise ValueError(f"--part: expected I/N with 1 <= I <= N, got {text!r}")
+    return i, n
+
+
+def part_of(position: int, count: int) -> int:
+    """The part (1..count) that runs the group at ``position`` (from 0, in ``groups()`` order)."""
+    return position % count + 1
+
+
 def per_unit(report: dict, units: dict[str, tuple[str, ...]] = UNITS) -> dict[str, float | None]:
     """Line coverage percent per unit from a ``coverage json`` report (None = no file measured)."""
     files = report.get("files", {})
@@ -187,14 +208,25 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--floor", type=float, default=FLOOR)
     ap.add_argument("--json", type=Path, help="an existing coverage json report to evaluate")
+    ap.add_argument("--part", metavar="I/N", help="run only the I-th of N parts of the groups")
     args = ap.parse_args(argv)
+    if args.json is not None and args.part:
+        ap.error("--json evaluates one report for every unit: it takes no --part")
+    try:
+        index, count = parse_part(args.part) if args.part else (1, 1)
+    except ValueError as exc:
+        ap.error(str(exc))
     if args.json is not None:
         plan = [(args.json, None, list(UNITS))]  # one report, every unit
     else:
         plan = [
             (REPORT_DIR / f"group-{n}.json", tests, units)
             for n, (tests, units) in enumerate(groups().items())
+            if part_of(n, count) == index
         ]
+    if not plan:  # more parts than groups: this one has nothing to measure, and says so
+        print(f"coverage_floor: part {index}/{count} holds no group (there are {len(groups())})")
+        return 0
     coverage: dict[str, float | None] = {}
     for report_path, tests, units in plan:
         if tests is not None and run_tests(report_path, tests, units) != 0:
@@ -216,7 +248,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"coverage_floor: {p}", file=sys.stderr)
     if problems:
         return 1
-    print(f"coverage_floor: all {len(coverage)} security-critical units >= {args.floor:.0f}%")
+    part = f" of part {index}/{count}" if args.part else ""
+    print(f"coverage_floor: all {len(coverage)} security-critical units{part} >= {args.floor:.0f}%")
     return 0
 
 

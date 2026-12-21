@@ -3,6 +3,7 @@
 package queue
 
 import (
+	"math"
 	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
@@ -18,6 +19,9 @@ const (
 // EffectivePriority is max(1, priority - AgingStepPri * floor(waitSeconds / AgingStepS)): a lower
 // number runs first.
 func EffectivePriority(priority int, waitSeconds float64) int {
+	if waitSeconds < 0 || math.IsNaN(waitSeconds) {
+		waitSeconds = 0
+	}
 	steps := int(waitSeconds / AgingStepS)
 	return max(1, priority-AgingStepPri*steps)
 }

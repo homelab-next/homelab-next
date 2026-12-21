@@ -20,7 +20,7 @@ network:
 capability: cap:events
 capability_groups: [cap_orchestration]
 tags: [prod, legacy-net]
-backup: {policy: none}
+backup: {policy: none, reason: "Test guest with no data of its own; rebuilt from its configuration."}
 lifecycle: {on_boot: false, ignore_changes: [clone, operating_system]}
 owners: {primary: platform-team}
 baseline: {names: [server]}

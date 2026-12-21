@@ -32,6 +32,7 @@ SUITE = Suite(
     "context",
     "scoped retrieval for agents: relation before keywords, no inactive or stale hits, deterministic",
     "conformance.protocols.context:ContextStore",
+    version="1.0.0",
 )
 
 MARK = "fake-hidden-marker-q7"  # appears only in out-of-scope documents

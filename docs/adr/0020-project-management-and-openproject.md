@@ -4,7 +4,7 @@ summary_of: outline:sha256:6528a88df001dc7b
 ---
 # ADR-0020: Make project management a capability, with OpenProject as its first product
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-21
 - **Related:** ADR-0005, ADR-0011, ADR-0014, ADR-0015, ADR-0019 (record uids, computed numbers),
   `docs/projects.md`, `conformance/protocols/projects.py`, `schemas/events/project.changed.schema.json`

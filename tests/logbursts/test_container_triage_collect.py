@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for the read-only crash-loop collector, with a fake docker."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from homelabnext.container_triage_collect import (
+    CollectError,
+    main,
+    record_verdicts,
+    triage_host,
+)
+
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "container-triage" / "query-engine-inspect.json"
+LOG = "boot\nTerminating due to java.lang.OutOfMemoryError: Metaspace\n"
+NOW = lambda: datetime(2026, 1, 1, tzinfo=UTC)  # noqa: E731
+
+
+def obj(name, restarts=0, **state):
+    return {"Name": f"/{name}", "RestartCount": restarts, "State": {"ExitCode": 1, **state}}
+
+
+class FakeDocker:
+    def __init__(self, objects, logs=None):
+        self.objects = objects
+        self.logs = logs or {}
+        self.calls = []
+
+    def __call__(self, argv, timeout_s):
+        self.calls.append(list(argv))
+        assert argv[0] == "docker"
+        sub = argv[1]
+        if sub == "ps":
+            return 0, "\n".join(o["Name"].lstrip("/") for o in self.objects).encode()
+        if sub == "inspect":
+            wanted = set(argv[2:])
+            return 0, json.dumps(
+                [o for o in self.objects if o["Name"].lstrip("/") in wanted]
+            ).encode()
+        if sub == "logs":
+            assert argv[2] == "--tail"
+            return 0, self.logs.get(argv[4], "").encode()
+        raise AssertionError(argv)
+
+
+def test_only_crash_looping_containers_are_triaged_and_only_read_commands_run():
+    inspect = json.loads(FIXTURE.read_text())
+    inspect = inspect[0] if isinstance(inspect, list) else inspect
+    looping = {**inspect, "Name": "/query-engine", "RestartCount": 10}
+    fake = FakeDocker([looping, obj("steady", 0), obj("flappy", 1)], {"query-engine": LOG})
+    recs = triage_host(runner=fake, now=NOW, host_label="host-a")
+    assert [r["container"] for r in recs] == ["query-engine"]
+    assert recs[0]["mode"] == "shadow"
+    assert recs[0]["at"] == "2026-01-01T00:00:00Z"
+    assert recs[0]["diagnosis"]["class"] == "jvm_oom_metaspace"
+    assert {c[1] for c in fake.calls} <= {"ps", "inspect", "logs"}
+    assert "log_tail" not in json.dumps(recs)
+
+
+def test_unhealthy_and_restarting_count_as_candidates():
+    fake = FakeDocker(
+        [obj("a", 0, Running=True, Health={"Status": "unhealthy"}), obj("b", 0, Restarting=True)]
+    )
+    assert [r["container"] for r in triage_host(runner=fake, now=NOW)] == ["a", "b"]
+
+
+def test_one_named_container_is_classified_even_when_stable():
+    fake = FakeDocker([obj("steady", 0)], {"steady": "all good"})
+    recs = triage_host(runner=fake, only="steady", now=NOW)
+    assert recs[0]["container"] == "steady"
+    assert recs[0]["diagnosis"]["class"] == "unknown"
+
+
+def test_a_name_that_could_be_a_flag_or_shell_text_is_refused():
+    for bad in ("--all", "a b", "x;rm", "$(id)", "a\nb", ""):
+        with pytest.raises(CollectError):
+            triage_host(runner=FakeDocker([]), only=bad, now=NOW)
+
+
+def test_names_from_docker_that_do_not_fit_are_dropped():
+    fake = FakeDocker([obj("ok", 5), obj("-bad", 5)])
+    assert [r["container"] for r in triage_host(runner=fake, now=NOW)] == ["ok"]
+
+
+def test_cap_on_containers_read_worst_first():
+    fake = FakeDocker([obj(f"c{i}", 3 + i) for i in range(5)])
+    recs = triage_host(runner=fake, max_containers=2, now=NOW)
+    assert [r["container"] for r in recs] == ["c4", "c3"]
+
+
+def test_a_failing_docker_is_an_error_not_an_empty_answer():
+    with pytest.raises(CollectError):
+        triage_host(runner=lambda argv, t: (1, b""), now=NOW)
+
+
+def test_ledger_is_json_lines_0600(tmp_path):
+    ledger = tmp_path / "d" / "verdicts.jsonl"
+    recs = triage_host(runner=FakeDocker([obj("x", 4)]), now=NOW)
+    record_verdicts(ledger, recs)
+    record_verdicts(ledger, recs)
+    lines = ledger.read_text().splitlines()
+    assert len(lines) == 2 and json.loads(lines[0])["container"] == "x"
+    assert ledger.stat().st_mode & 0o777 == 0o600
+
+
+def test_main_prints_verdicts_and_records(monkeypatch, capsys, tmp_path):
+    fake = FakeDocker([obj("x", 4)])
+    monkeypatch.setattr("homelabnext.container_triage_collect.run_command", fake)
+    ledger = tmp_path / "v.jsonl"
+    assert main(["--record", str(ledger), "--host-label", "host-a"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["verdicts"][0]["container"] == "x"
+    assert json.loads(ledger.read_text())["host_label"] == "host-a"
+
+
+def test_main_exits_1_when_docker_fails(monkeypatch, capsys):
+    monkeypatch.setattr("homelabnext.container_triage_collect.run_command", lambda a, t: (1, b""))
+    assert main([]) == 1
+    assert "container-triage-collect" in capsys.readouterr().err

@@ -573,6 +573,23 @@ def _first(tmp_path):
     }
 
 
+def _check_first(tmp_path, first_case=_first):
+    case = first_case(tmp_path)
+    case["check"] = True
+    return case
+
+
+@first_run(_check_first)
+def test_network_sensor_enrolment_under_check_reports_the_change_and_touches_nothing(first):
+    """Under --check no staged file exists, so the install step used to fail whenever HOME_NET
+    would change; now the change is reported and nothing is staged, tested, installed or reloaded."""
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "would change" in r.stdout, r.stdout + r.stderr
+    assert not first.setup["log"].exists()
+    assert [p.suffix for p in (tmp_path / "etc").iterdir()] == [".yaml"]
+
+
 @first_run(_first)
 def test_suricata_enroll_never_installs_a_file_that_fails_the_test(first):
     r, tmp_path = first
@@ -948,3 +965,19 @@ def test_the_key_listing_waits_for_a_real_run_under_check(first):
     assert r.returncode == 0, r.stdout + r.stderr
     assert not first.setup["ring"].exists()
     assert not first.setup["ring"].parent.exists()
+
+
+@pytest.mark.static
+def test_every_scratch_gnupg_home_is_made_outside_check_mode():
+    """A tempfile under --check makes nothing, so a later task reading its ``path`` fails the run
+    (tailscale_node, then wazuh_agent and nvidia_container_toolkit on real guests). Every role task
+    file that makes a scratch GnuPG home keeps it in a block that does not run under --check."""
+    roles = Path(__file__).resolve().parents[2] / "ansible" / "roles"
+    found = []
+    for f in sorted(roles.glob("*/tasks/*.yml")):
+        for top in yaml.safe_load(f.read_text()) or []:
+            inner = top.get("block") or []
+            if any("ansible.builtin.tempfile" in t and ".hnx-gnupg" in str(t) for t in inner):
+                found.append(f.relative_to(roles).as_posix())
+                assert "not ansible_check_mode" in str(top.get("when", "")), f
+    assert len(found) >= 4, found
