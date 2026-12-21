@@ -89,6 +89,7 @@ __all__ = [
     "Selection",
     "Tree",
     "coverage_groups",
+    "fast_select",
     "main",
     "place",
     "select",
@@ -112,6 +113,8 @@ VALUE = re.compile(
     r"""^[ \t]*(?:-[ \t]*)?(?:[A-Za-z_][A-Za-z0-9_.-]*:[ \t]*)?["']?([A-Za-z0-9_][A-Za-z0-9_-]*)["']?[ \t]*$""",
     re.M,
 )
+#: what a test that runs a playbook says of itself; such tests are most of tests/roles' time
+PLAYBOOK = re.compile(r"\brolerun\b|ansible[-_]playbook")
 SUBJECT = re.compile(r"(?:roles|modules)/([A-Za-z0-9_][A-Za-z0-9_-]*)")
 
 #: the shard counts of a selected run are sized from these (seconds of test time a file adds,
@@ -228,17 +231,20 @@ def _literals(source: str) -> tuple[set[str], set[str], list[str]] | None:
     return tokens, named, imports
 
 
-def read_test(tree: Tree, path: str) -> tuple[set[str], set[str], bool] | None:
+def read_test(
+    tree: Tree, path: str, seen: set[str] | None = None
+) -> tuple[set[str], set[str], bool] | None:
     """``(names mentioned, names named as the subject, walks the trees)`` for a test file, its
     directory's ``conftest.py`` and the helpers of :data:`PRUNED_DIRS` it imports, followed to the
-    end; None when one of them cannot be parsed (the file then always runs)."""
+    end; None when one of them cannot be parsed (the file then always runs).  ``seen`` collects the
+    files read."""
     helpers = {
         p.rsplit("/", 1)[-1][:-3]: p
         for p in tree.files
         if p.endswith(".py") and p.rsplit("/", 1)[0] in PRUNED_DIRS
     }
     todo = [path, path.rsplit("/", 1)[0] + "/conftest.py"]
-    seen: set[str] = set()
+    seen = set() if seen is None else seen
     tokens: set[str] = set()
     named: set[str] = set()
     walks = False
@@ -325,6 +331,12 @@ def _under(path: str, entry: str) -> bool:
     return path == entry or path.startswith(entry + "/")
 
 
+def _measures(path: str, tests: tuple[str, ...], units: list[str]) -> bool:
+    """Whether ``path`` is one of a coverage group's tests or units, or in a unit's package."""
+    packages = {"/".join(u.split("/")[:2]) for u in units if u.startswith("homelabnext/")}
+    return any(_under(path, e) for e in (*tests, *units, *packages))
+
+
 def coverage_parts(
     paths: Iterable[str], groups: list[tuple[tuple[str, ...], list[str]]], count: int
 ) -> list[int] | None:
@@ -332,12 +344,8 @@ def coverage_parts(
     move the floor of; None for all of them."""
     parts: set[int] = set()
     for path in paths:
-        hit = False
-        for n, (tests, units) in enumerate(groups):
-            packages = {"/".join(u.split("/")[:2]) for u in units if u.startswith("homelabnext/")}
-            if any(_under(path, e) for e in (*tests, *units, *packages)):
-                parts.add(n % count + 1)
-                hit = True
+        hit = {n % count + 1 for n, group in enumerate(groups) if _measures(path, *group)}
+        parts |= hit
         if hit or path.startswith("homelabnext/") or place(path) is not None:
             continue
         return None  # the tools, the packaging, a workflow, a helper: every part
@@ -365,6 +373,106 @@ class Selection:
 
 def full(why: str, shards: int, keyorder: int, parts: int) -> Selection:
     return Selection("full", [why], shards, keyorder, [], list(range(1, parts + 1)))
+
+
+def docs_readers(tree: Tree) -> set[str]:
+    """The tests that read a documentation file (tests/docs_readers.txt)."""
+    return {
+        line.strip()
+        for line in tree.text("tests/docs_readers.txt").splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+
+
+def _prune(
+    tree: Tree,
+    affected: set[str],
+    changed_tests: set[str],
+    docs: bool,
+    changed: frozenset[str] = frozenset(),
+) -> tuple[set[str], list[str], dict[str, int]]:
+    """``(affected names closed over references, the files of PRUNED_DIRS left out, how many of
+    each directory's are kept)``.  A file that reads one of ``changed`` (its ``conftest.py``, a
+    helper it imports) is kept."""
+    for name in affected:
+        tree.names.setdefault(name, set())  # a role the change deletes is still a name tests use
+    affected = closure(tree, affected)
+    readers = docs_readers(tree) if docs else set()
+    ignore: list[str] = []
+    kept = dict.fromkeys(PRUNED_DIRS, 0)
+    for path in tree.files:
+        directory = path.rsplit("/", 1)[0]
+        if directory not in PRUNED_DIRS or not is_test_file(path):
+            continue
+        seen: set[str] = set()
+        read = None if path in changed_tests or path in readers else read_test(tree, path, seen)
+        if read is not None and not seen & changed:
+            mentioned, named, walks = read
+            if named and not walks and not mentioned & affected:
+                ignore.append(path)
+                continue
+        kept[directory] += 1
+    return affected, ignore, kept
+
+
+def fast_select(tree: Tree, paths: list[str], *, parts: int) -> tuple[list[str], list[int]]:
+    """The pre-push check's fast mode: ``(the files of PRUNED_DIRS to leave out, the coverage parts to
+    run)``.  Never used by CI.
+
+    Shared or unknown paths do not mean everything here.  Every suite outside PRUNED_DIRS runs
+    whole, as in CI: that is the repo-wide guard set.  Inside them it starts from :func:`select`'s
+    rules for the changed roles, modules and tests (a file that reads a changed ``conftest.py`` or
+    helper is kept too), and then narrows tests/roles, which is where the time goes: a file there
+    that runs a playbook (:data:`PLAYBOOK`) runs only when it names a changed role or module
+    itself, not one that merely refers to it, and not because it walks the trees.  The coverage
+    parts are those whose tests or units the change touches."""
+    affected: set[str] = set()
+    changed_tests: set[str] = set()
+    docs = False
+    for path in paths:
+        placed = place(path)
+        if placed is None:
+            continue
+        kind, what = placed
+        if kind == "subject":
+            affected.update(what)
+        elif kind == "test":
+            changed_tests.update(what)
+        else:
+            docs = True
+    groups = coverage_groups(tree.text("tools/coverage_floor.py"))
+    hit = {
+        n % parts + 1
+        for n, group in enumerate(groups)
+        if any(_measures(path, *group) for path in paths)
+    }
+    if "tools/coverage_floor.py" in paths:  # the floor or its units changed: every part
+        hit = set(range(1, parts + 1))
+    if any(
+        path.rsplit("/", 1)[0] in PRUNED_DIRS
+        and path.endswith(".py")
+        and path not in tree.files
+        and not is_test_file(path)
+        for path in paths
+    ):  # a conftest or helper is gone: who imported it cannot be read any more
+        return [], sorted(hit)
+    changed = frozenset(paths)
+    ignore = set(_prune(tree, affected, changed_tests, docs, changed)[1])
+    direct = affected.union(*(tree.carries.get(name, set()) for name in affected))
+    readers = docs_readers(tree) if docs else set()
+    for path in tree.files:
+        if not (path.startswith("tests/roles/") and is_test_file(path)):
+            continue
+        source = tree.text(path)
+        if path in changed_tests or path in readers or not PLAYBOOK.search(source):
+            continue
+        seen: set[str] = set()
+        read_test(tree, path, seen)
+        # its own literals: the conftest and the helpers beside it name roles for every test
+        own = _literals(source)
+        if own is not None and not seen & changed and not own[0] & direct:
+            ignore.add(path)
+    return sorted(ignore), sorted(hit)
 
 
 def select(tree: Tree, paths: list[str], *, shards: int, keyorder: int, parts: int) -> Selection:
@@ -396,29 +504,7 @@ def select(tree: Tree, paths: list[str], *, shards: int, keyorder: int, parts: i
             changed_tests.update(what)
         else:
             docs = True
-    for name in affected:
-        tree.names.setdefault(name, set())  # a role the change deletes is still a name tests use
-    affected = closure(tree, affected)
-    readers = set()
-    if docs:
-        readers = {
-            line.strip()
-            for line in tree.text("tests/docs_readers.txt").splitlines()
-            if line.strip() and not line.startswith("#")
-        }
-    ignore: list[str] = []
-    kept = dict.fromkeys(PRUNED_DIRS, 0)
-    for path in tree.files:
-        directory = path.rsplit("/", 1)[0]
-        if directory not in PRUNED_DIRS or not is_test_file(path):
-            continue
-        read = None if path in changed_tests or path in readers else read_test(tree, path)
-        if read is not None:
-            mentioned, named, walks = read
-            if named and not walks and not mentioned & affected:
-                ignore.append(path)
-                continue
-        kept[directory] += 1
+    affected, ignore, kept = _prune(tree, affected, changed_tests, docs)
     roles, modules = kept["tests/roles"], kept["tests/modules"]
     work = ROLE_FILE_SECONDS * roles + MODULE_FILE_SECONDS * modules + OTHER_SUITES_SECONDS
     why = [

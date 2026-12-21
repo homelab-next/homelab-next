@@ -14,6 +14,7 @@ before the push.
 
 ```bash
 tools/ci-venv                    # once per checkout: .venv-ci (git-ignored), editable install of THIS checkout
+tools/ci-local --fast            # before a push: see "Fast mode" below
 tools/ci-local                    # base: merge base with origin/main (fetch first)
 tools/ci-local --base origin/main --keep-going
 tools/ci-local --dry-run          # the selection and the plan, nothing run
@@ -37,6 +38,25 @@ code). They use `.venv-ci` of this checkout, or `PY`, and refuse an interpreter 
 (`uv venv -p 3.13`, `uv pip install -e ".[dev,test,lake,mcp,ansible]" ruff==0.17.3`) and puts its `bin` first on the
 PATH of every job, so `make` finds `python`.
 
+**Fast mode** (`--fast`): what to run before a push. It keeps `precheck`, `leak-scan-commits`, `test` and
+`coverage`, and a change to shared code no longer selects everything. `test` runs every suite outside
+`tests/roles` and `tests/modules` (the repo-wide guards: CI runs them whole on every change). In
+`tests/modules` it runs the changed test files, the tests of the affected roles and modules, and the ones that
+walk the trees or name no subject. `tests/roles` is most of the suite's time: there a file that runs a playbook
+runs only when it changed, reads a changed helper, or names a changed role or module itself (CI also runs the
+ones that merely refer to it, and the ones that walk the trees). `coverage` runs only the parts whose tests or units the change touches. The key-order rerun and the
+conformance suite are left to CI, so a fast `PASS` does not promise CI's. The verdict line says `(fast)`.
+
+**Failures of the host.** When `test`, `coverage` or `keyorder` fails, what failed is run again at BASE on the
+same host, in a worktree with its own venv (`uv`, under `~/.cache/hnx-ci-local/`, removed afterwards). A test
+failing at both with the same first message line is `HOST`; one that passes at BASE, is new or fails
+differently is `FAIL`. Nothing is compared when BASE already holds HEAD. A suite over its time budget is `HOST` only when it is over at BASE too and HEAD took at
+most 1.25 times as long; both times are printed. A run whose only failures are `HOST` ends `PASS-HOST` (exit 4,
+0 with `--hook`), lists them, and the hook lets the push go. It is not a `PASS`: CI is still the judge. A
+run that was killed or also failed as a whole (a temporary directory left behind), a failure naming no test
+(a coverage floor) or a BASE that cannot be run stays `FAIL`. When a part's
+tests fail for the host's reasons its coverage floor is not evaluated. `precheck` is not compared.
+
 The last line is the verdict, for a report to quote:
 
 ```
@@ -51,7 +71,7 @@ ci-local: INCOMPLETE precheck test SKIPPED-orchestration-conformance SKIPPED-go-
   `PASS`: no Go toolchain (conformance and the Go tests), no `sudo -n unshare` (the loopback-only namespace),
   a Python without CI's extras (`test,lake,mcp,ansible`), or no Linux `pidfd`. Run the missing jobs on a
   Linux seat with those, or say `INCOMPLETE` in the report.
-* **Run it first, then push.** A complete run writes `build/ci-local/stamp.json` (the tree hash of HEAD and the
+* **Run it first, then push.** A complete run (`--fast` or not) writes `build/ci-local/stamp.json` (the tree hash of HEAD and the
   verdict). The pre-push hook (`tools/install-prepush-hook.sh`, per clone or worktree; re-run it to replace an old
   `make precheck` hook) runs nothing: it checks for a stamp of the same tree, under 12 hours old, that passed, and
   refuses the push otherwise (`pre-push: ... run tools/ci-local first`). Why: git opens its SSH connection before it
@@ -85,6 +105,6 @@ A documented routine, in this order (the review is a step you take, not a hook):
    `pr-review-toolkit:review-pr`, or its agents `code-reviewer`, `silent-failure-hunter` and
    `pr-test-analyzer` one at a time on a loaded host. Fix the real findings; a rejected one gets a reason in
    the pull request description.
-3. `tools/ci-local`, to the end (the hook only checks its stamp, so it cannot be skipped). Quote its last line in the
+3. `tools/ci-local --fast`, to the end (the hook only checks its stamp, so it cannot be skipped). Quote its last line in the
    report. Never `git push --no-verify`.
 4. The privacy scan of exactly the pushed range, then push.

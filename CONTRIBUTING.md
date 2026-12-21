@@ -79,7 +79,7 @@ tests on a laptop with no network and no private context.
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 pre-commit install          # optional; a fast subset of CI's checks (plus whitespace fixers)
-tools/install-prepush-hook.sh   # tools/ci-local (precheck + the CI jobs the diff selects) before every git push (in each clone or worktree)
+tools/install-prepush-hook.sh   # a push needs a tools/ci-local --fast verdict for the tree (in each clone or worktree)
 make precheck               # every static gate, in parallel: what CI's first job runs (~2 min)
 make check                  # precheck's gates plus the whole suite and the coverage floor
 ```
@@ -97,8 +97,9 @@ the changelog check, the invariants register's fast criteria, and the `static` p
 ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming each failed target
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
-so. `tools/install-prepush-hook.sh` installs `tools/ci-local` (it runs `make precheck`, then the other CI jobs
-the diff selects; see docs/ci-local.md) as the git pre-push hook of the clone or worktree
+so. `tools/install-prepush-hook.sh` installs a git pre-push hook that asks for a `tools/ci-local --fast` verdict
+(`make precheck`, the commit leak scan, the repo-wide suites and your change's tests; `PASS`, or `PASS-HOST`
+when what failed also fails at BASE on your host; see docs/ci-local.md) in the clone or worktree
 it runs in (`git push --no-verify` skips it, and must not be used). The precheck also reads every line your commits added
 (`leak_scan.py --history BASE..HEAD`, in the ratchets), so a private address committed and deleted
 again fails the push, as it fails CI; and a new file git does not track yet fails the static run by

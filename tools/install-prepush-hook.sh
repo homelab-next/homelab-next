@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Install the pre-push hook of this clone or worktree that lets a push go only after tools/ci-local
-# (`make precheck`, then the other jobs CI selects for the diff: the selected tests with their time
-# budgets, the coverage parts, the key-order rerun, the orchestration conformance) gave a verdict
-# for exactly this tree.  The hook runs nothing itself: git opens its SSH connection BEFORE the hook,
-# and a 10-minute hook let the connection idle out (`git push` exit 141); so run tools/ci-local
+# (--fast before a push: `make precheck`, the commit leak scan, the repo-wide suites, the change's
+# own tests and coverage parts; without it, everything CI selects) gave a verdict for exactly this
+# tree.  The hook runs nothing itself: git opens its SSH connection BEFORE the hook,
+# and a 10-minute hook let the connection idle out (`git push` exit 141); so run tools/ci-local --fast
 # first, then push, and the hook only reads build/ci-local/stamp.json (12 hours, same tree hash). A worktree shares its clone's hooks directory unless
 # core.hooksPath says otherwise, so the hook is written where `git rev-parse --git-path hooks`
 # points. An existing hook that is not this one is kept as pre-push.saved and run first.
@@ -70,4 +70,4 @@ if [ "\$only_deletes" = 1 ]; then exit 0; fi
 exec tools/ci-local --verify-stamp
 HOOK
 chmod +x "$hook"
-echo "installed $hook: run tools/ci-local, then git push (the hook checks the verdict stamp for this tree)"
+echo "installed $hook: run tools/ci-local --fast, then git push (the hook checks the verdict stamp for this tree)"
