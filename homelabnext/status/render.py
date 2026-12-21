@@ -126,6 +126,17 @@ font-size:.75rem;font-weight:600}
 .vd-sky{color:var(--ap-prop);background:rgba(125,211,252,.14);border-color:rgba(125,211,252,.4)}
 .vd-stale{color:var(--ap-med);background:rgba(250,204,21,.15);border-color:rgba(250,204,21,.4)}
 .vd-warn{color:var(--ap-high);background:rgba(251,146,60,.18);border-color:rgba(251,146,60,.45)}
+/* the validator's response pane wears its ruling's colour (a faint tint and a solid edge), so it
+   never reads like the proposal below it; text stays --ink */
+.review{border:1px solid var(--line);border-left-width:.3rem;border-radius:.3rem;padding:.2rem .6rem;margin:.3rem 0 .5rem}
+.rv-ok{background:rgba(74,222,128,.09);border-color:rgba(74,222,128,.7)}
+.rv-caveat{background:rgba(190,242,100,.07);border-color:rgba(190,242,100,.6)}
+.rv-bad{background:rgba(248,113,113,.1);border-color:rgba(248,113,113,.7)}
+.rv-sky{background:rgba(125,211,252,.08);border-color:rgba(125,211,252,.6)}
+.rv-stale{background:rgba(250,204,21,.08);border-color:rgba(250,204,21,.6)}
+.rv-warn{background:rgba(251,146,60,.09);border-color:rgba(251,146,60,.65)}
+.rv-none{border-style:dashed;border-color:var(--mute)}
+.prop-h{margin:.4rem 0 .1rem;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
 .ap .rid{opacity:.7;font-size:.7rem}
 .unval{color:var(--mute);border:1px dashed var(--line);border-radius:.25rem;padding:0 .4rem;
 font-size:.75rem}.armed{color:var(--ap-low);background:rgba(74,222,128,.15);
