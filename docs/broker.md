@@ -858,18 +858,23 @@ stdin (`{"check", "argv"}`), so no remote shell ever sees an argument, and the s
 re-checks the request against its own table (exact host list, unit, port and name patterns, the
 check's own flags) and runs the script with an argument list. A check in neither list is refused.
 
-**What this grants.** The seat's scripts reach the fleet with the seat account's own SSH identity
-(for the lab's scripts, `ssh ansible@HOST` then `sudo -n`). If that account holds the fleet key,
-the broker is in effect using a fleet-wide credential, limited by software (the gate, the allowlist,
-the wrapper's table) and not by the key. The narrower design gives a `checks` account a separate key
-that each target accepts only with a forced read-only command (`command=` and `restrict`), so the key
-can never open a shell; it costs one account, one dispatcher script and a few exact `sudoers` lines
-per target. A site chooses between the two and writes the choice down.
+**What this grants.** The seat's scripts reach each target as a separate `checks` account with its own
+key, not as the fleet account. Each target accepts that key only with `restrict,command=...,from=<seat>`:
+the forced command is a dispatcher that takes one verb of a closed read-only table (for example
+`unit-show UNIT`, `journal UNIT SINCE LINES`, `docker-ps`, `qm-config VMID`, `zpool-list`) with strictly
+validated arguments, runs exactly one fixed argument list with no shell, and refuses anything else with
+exit 64. A verb that needs root runs through the same dispatcher, with one exact, wildcard-free
+`sudoers` line per verb; the `docker` group is never used. So the key can open no shell and no free
+command, and it holds none of the fleet account's `sudo`. The dispatcher, the account, the key line and
+the `sudoers` lines are installed by a site role (the lab's lives in its private overlay); the private
+key is held by the seat's custodian and is never in a repository. The operator chose this design for
+the lab on 2026-12-21; a site that cannot install the account on every target must not enable the seat
+runner.
 
 **The answer** is one JSON document: `check`, `status`, `exit`, `result` (the script's own JSON,
 or `{"text": ...}` for a script with no `--json`), `stderr` (at most 2000 characters) and
 `truncated`. `status` is `ok` (exit 0), `problem` (1), `usage-error` (2), `not-measured` (3: ssh or
-`sudo -n` refused, no token, a seat that cannot be reached; a verdict about the check, never about
+a target verb refused, no token, a seat that cannot be reached; a verdict about the check, never about
 the system), `error` (any other exit) or `refused` (the allowlist said no, with `problems`). The
 handler exits 0 for all of them so the caller gets the document; the document stays under 60,000
 bytes, below the handler document's 64 KiB cap, and a longer answer is cut and marked `truncated`.
