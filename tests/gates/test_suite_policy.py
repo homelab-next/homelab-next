@@ -694,6 +694,46 @@ def test_select_spreads_the_tests_over_the_shards_whatever_their_order():
     assert shard_report.select(ids, 1, 1) == [True] * 400
 
 
+def test_select_by_recorded_seconds_evens_out_the_shards_and_keeps_each_test_once():
+    ids = [f"tests/x/test_{k // 10}.py::test_{k}" for k in range(400)]
+    secs = [30.0 if k % 40 == 0 else 1.0 + (k % 7) for k in range(400)]  # a few heavy tests
+    picks = [shard_report.select(ids, i, 8, secs) for i in range(1, 9)]
+    assert all(sum(col) == 1 for col in zip(*picks, strict=True))
+    loads = [sum(s for s, k in zip(secs, p, strict=True) if k) for p in picks]
+    assert max(loads) - min(loads) <= 30.0, loads  # at most one heavy test apart
+    hashed = [shard_report.select(ids, i, 8) for i in range(1, 9)]
+    hashed_loads = [sum(s for s, k in zip(secs, p, strict=True) if k) for p in hashed]
+    assert max(loads) < max(hashed_loads)
+    # the deal is the same whatever the collection order, and a module marked shard_by_module stays whole
+    assert shard_report.select(ids[::-1], 3, 8, secs[::-1]) == picks[2][::-1]
+    keys = ["m.py"] * 6 + ids[:6]
+    deal = [shard_report.select(keys, i, 3, [5.0] * 12) for i in (1, 2, 3)]
+    assert (
+        len(
+            {
+                i
+                for i, p in enumerate(deal)
+                for k, x in zip(keys, p, strict=True)
+                if k == "m.py" and x
+            }
+        )
+        == 1
+    )
+
+
+def test_timings_come_from_the_durations_the_shards_recorded(tmp_path):
+    reports = [
+        {"durations": {"a::t1": 12.34, "a::t2": 0.2}},
+        {"durations": {"b::t3": 3.0, "b::t4": 0.4}},
+    ]
+    data = shard_report.timings_from(reports)
+    assert data["seconds"] == {"a::t1": 12.3, "b::t3": 3.0} and data["default"] == 0.3
+    path = tmp_path / "t.json"
+    path.write_text(__import__("json").dumps(data))
+    assert shard_report.load_timings(path) == ({"a::t1": 12.3, "b::t3": 3.0}, 0.3)
+    assert shard_report.load_timings(tmp_path / "none.json") is None
+
+
 SHARDED = {
     f"{suite}__test_{suite}_{name}": "".join(f"def test_{k}():\n    pass\n\n" for k in range(5))
     for suite in ("a", "b")

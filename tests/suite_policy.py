@@ -273,6 +273,7 @@ def pytest_configure(config: pytest.Config) -> None:
         "collected": None,
         "selected": [],
         "ran": [],
+        "durations": {},
     }
     config.pluginmanager.register(_Timer(config), "hnx-suite-timer")
     config.pluginmanager.register(_Shard(config), "hnx-shard")
@@ -304,6 +305,7 @@ def merge_worker_state(st: dict, out: dict) -> None:
         for phase, secs in phases.items():
             mine[phase] = mine.get(phase, 0.0) + secs
     st["ran"].extend(out["ran"])
+    st.setdefault("durations", {}).update(out.get("durations") or {})
     st["quarantined"].extend(q for q in out["quarantined"] if q not in st["quarantined"])
     if out["collected"] is not None:
         if st["collected"] is None:
@@ -569,6 +571,9 @@ class _Timer:
         st["times"][suite] = st["times"].get(suite, 0.0) + float(report.duration or 0.0)
         ph = st["phases"].setdefault(suite, {})
         ph[report.when] = ph.get(report.when, 0.0) + float(report.duration or 0.0)
+        st["durations"][report.nodeid] = st["durations"].get(report.nodeid, 0.0) + float(
+            report.duration or 0.0
+        )
         if report.when == "setup":
             st["ran"].append(report.nodeid)
 
@@ -592,7 +597,14 @@ class _Shard:
         st = _state(self.config)
         index, count = st["shard"]
         nodeids = [item.nodeid for item in items]
-        keep = shard_report.select([shard_key(item) for item in items], index, count)
+        timings = shard_report.load_timings(shard_report.TIMINGS_FILE) if count > 1 else None
+        weights = None
+        if (
+            timings is not None
+        ):  # the recorded seconds: shards of near equal time, not only of count
+            seconds, default = timings
+            weights = [seconds.get(item.nodeid, default) for item in items]
+        keep = shard_report.select([shard_key(item) for item in items], index, count, weights)
         st["collected"] = nodeids
         st["selected"] = [n for n, k in zip(nodeids, keep, strict=True) if k]
         dropped = [item for item, k in zip(items, keep, strict=True) if not k]
@@ -624,6 +636,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus) -> None:
             "shared": st["shared"],
             "phases": st["phases"],
             "ran": st["ran"],
+            "durations": st["durations"],
             "quarantined": st["quarantined"],
             "collected": st["collected"],
             "selected": st["selected"],
@@ -658,6 +671,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus) -> None:
             budgets={suite: secs * st["scale"] for suite, secs in st["budgets"].items()},
             default_budget=st["default"] * st["scale"],
             exitstatus=int(session.exitstatus),
+            durations=st["durations"],
         )
         Path(out).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
 
