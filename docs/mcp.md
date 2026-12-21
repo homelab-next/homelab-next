@@ -273,10 +273,16 @@ agents from each other, not an account from itself.
   names directly under it (`dir/` first, then files), the union of both trees, newest first by
   default, paged (at most `list_max`, default 200, per call), with `total` and `next_offset`;
   details in [mcp-vault](mcp-vault.md).
-* `write_finding(title, status, body, severity?, escalate?)`: creates
+* `write_finding(title, status, body, severity?, escalate?, items?, items_key?)`: creates
   `<findings_prefix><YYYY-MM-DD-HHMM>-<agent>.md` (UTC) with frontmatter `type`, `agent`, `date`,
   `time`, `status`, `severity`, `escalate`, `title`. Title at most 200 characters, body at most 64000
-  bytes.
+  bytes. `items` (at most 200 objects) adds a per-item list to the front matter under `items_key`
+  (`items`, the default, or `guests`), the list the controller's acceptance contracts read. A row has
+  only `name`, `measured_at`, `last_ok`, `age_h`, `state`, `verdict`, `not_measured_reason`; a value
+  is a one-line string of at most 240 characters, a number, a boolean or null; `measured_at` and
+  `last_ok` are ISO-8601 UTC (`...Z`) or null; `verdict` is a lowercase slug. Any other key, a nested
+  value, a control character or more than 64000 rendered bytes is refused; strings are written
+  double-quoted, so a row cannot add a field.
 * `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?)`: only for a lane with `verdicts: true` (which
   then has no `write_finding`); files `<findings_prefix><proposal>` with a `verdict:` line, and
   replaces the lane's own earlier verdict on that proposal, stamps `proposal_sha256` and `written_at`, and refuses a DUPLICATE without an existing `duplicate_of`; see [mcp-vault](mcp-vault.md).

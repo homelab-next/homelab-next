@@ -1818,3 +1818,119 @@ def test_a_caller_over_loopback_is_still_known_by_its_socket_owner(tmp_path, vau
         assert tool(srv, "list_proposals_waiting")[1]["total"] == 0
     finally:
         srv.close()
+
+
+# ---------------------------------------------------------------- finding items
+
+_ROW = {
+    "name": "guest-a",
+    "measured_at": "2027-01-10T09:00:00Z",
+    "last_ok": None,
+    "age_h": 12.5,
+    "state": "up",
+    "verdict": "not_measured",
+    "not_measured_reason": 'no recovery point: a "quoted" # reason',
+}
+_BASE = {"title": "t", "status": "s", "body": "b"}
+
+
+@pytest.mark.parametrize("key", ["items", "guests"])
+def test_write_finding_items_round_trip(vault, served, key):
+    srv = served()
+    args = {**_BASE, "items": [_ROW, {"name": "n2", "age_h": 3, "state": True, "verdict": "ok"}]}
+    if key != "items":
+        args["items_key"] = key
+    err, out = tool(srv, "write_finding", args)
+    assert not err
+    meta, body = front(vault, out["path"])
+    assert meta[key] == [_ROW, {"name": "n2", "age_h": 3, "state": True, "verdict": "ok"}]
+    assert meta["title"] == "t" and meta["escalate"] is False and body == "\nb\n"
+    assert ("items" in meta) == (key == "items")
+    # the Go verifier reads a list of maps under the key, with values left as parsed
+    assert all(isinstance(r, dict) for r in meta[key])
+
+
+def test_write_finding_without_items_is_unchanged(vault, served):
+    out = tool(served(), "write_finding", _BASE)[1]
+    assert set(front(vault, out["path"])[0]) == {
+        "type", "agent", "date", "time", "status", "severity", "escalate", "title"
+    }  # fmt: skip
+
+
+def test_write_finding_empty_items_is_an_empty_list(vault, served):
+    out = tool(served(), "write_finding", {**_BASE, "items": []})[1]
+    assert front(vault, out["path"])[0]["items"] == []
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        [{"name": "a", "extra": 1}],
+        [{"name": "a", "state": {"x": 1}}],
+        [{"name": "a", "state": ["x"]}],
+        [{"name": "x" * 241, "verdict": "ok"}],
+        [{"name": "a\nb", "verdict": "ok"}],
+        [{"name": "a\r", "verdict": "ok"}],
+        [{"name": "a\u2028b", "verdict": "ok"}],
+        [{"name": "a\n---\nb: c", "verdict": "ok"}],
+        [{"name": "a", "not_measured_reason": "x\ny: 1"}],
+        [{"name": "a", "verdict": "OK"}],
+        [{"name": "a", "verdict": "ok\nx: 1"}],
+        [{"name": "a", "verdict": None}],
+        [{"name": "a", "measured_at": "2027-01-10 09:00"}],
+        [{"name": "a", "measured_at": "2027-01-10T09:00:00+02:00"}],
+        [{"name": "a", "last_ok": "2027-13-40T09:00:00Z"}],
+        [{"name": "a", "age_h": float("nan")}],
+        [{"name": "a", "age_h": 10**13}],
+        [{"name": ""}],
+        ["a string"],
+        [{}],
+        [{"name": "a"}] * 201,
+        "not a list",
+    ],
+)
+def test_write_finding_items_refusals(vault, served, items):
+    err, text = tool(served(), "write_finding", {**_BASE, "items": items})
+    assert err and "items" in text
+    assert not (vault / "outbox" / "agents").exists()  # nothing was written
+
+
+def test_write_finding_items_key_and_size_bounds(vault, served):
+    srv = served()
+    assert tool(srv, "write_finding", {**_BASE, "items": [{"name": "a"}], "items_key": "x"})[0]
+    big = [{"name": "n" * 240, "state": "s" * 240, "not_measured_reason": "r" * 240}] * 200
+    with pytest.raises(ToolError, match="at most 64000 bytes"):  # HTTP caps the request first
+        notevault_mcp._items_yaml({"items": big})
+    assert not tool(srv, "write_finding", {**_BASE, "items": [{"name": "a"}] * 200})[0]
+
+
+def test_write_finding_items_text_stays_data(vault, served):
+    nasty = 'a"\\ : # & * ! | > - [x] {y} \u00e9 \U0001f600 true null 1e3'
+    out = tool(served(), "write_finding", {**_BASE, "items": [{"name": nasty, "state": "yes"}]})[1]
+    row = front(vault, out["path"])[0]["items"][0]
+    assert row == {"name": nasty, "state": "yes"}
+
+
+def test_write_finding_items_schema_is_advertised(vault, served):
+    tools = {t["name"]: t for t in rpc(served(), "tools/list")["result"]["tools"]}
+    props = tools["write_finding"]["inputSchema"]["properties"]
+    assert props["items"]["maxItems"] == notevault_mcp.ITEMS_MAX
+    assert props["items"]["items"]["additionalProperties"] is False
+    assert set(props["items"]["items"]["properties"]) == set(notevault_mcp._ITEM_FIELDS)
+    assert props["items_key"]["enum"] == ["items", "guests"]
+    assert "items" in tools["write_finding"]["description"]
+
+
+def test_write_finding_items_use_the_shape_the_acceptance_verifier_reads(vault, served):
+    """homelab-next #1142 (orchestrator/internal/accept, run against this tool's output by hand):
+    front matter between the first two '---' lines, the list key a list of maps, rows keeping
+    null as null, non-BMP characters as one escape (no JSON surrogate pair)."""
+    rows = [{"name": "g \U0001f600", "last_ok": None, "age_h": None, "verdict": "never"}]
+    out = tool(served(), "write_finding", {**_BASE, "items_key": "guests", "items": rows})[1]
+    text = (vault / "outbox" / out["path"]).read_text()
+    assert text.startswith("---\n") and "\n---\n" in text
+    assert '\nguests:\n  - name: "g \\U0001f600"\n    last_ok: null\n' in text
+    assert "ud83d" not in text
+    meta, _ = front(vault, out["path"])
+    assert meta["guests"] == rows
+    assert tool(served(), "write_finding", {**_BASE, "items": [{"name": "\ud800"}]})[0]
