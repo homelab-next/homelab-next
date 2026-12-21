@@ -25,6 +25,9 @@
         dest: "{{ trivy_scratch.path }}/trivy.deb"
         checksum: "sha256:{{ trivy_checksums[trivy_architecture] }}"
         mode: "0644"
+      environment:
+        http_proxy: "{{ trivy_http_proxy }}"
+        https_proxy: "{{ trivy_http_proxy }}"
       when: not ansible_check_mode
 
     # A held package may be moved by this pin, and a guest with a newer build comes back to it.
