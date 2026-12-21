@@ -37,6 +37,8 @@ import sys
 ON_ABOVE = 50
 OFF_BELOW = 10
 HOLD_MINUTES = 15
+MIN_FREE = 6  # idle pool runners needed to turn the pool on
+SATURATED = 2  # fewer idle than this and the pool relieves nothing: back to hosted
 
 
 def decide(
@@ -47,13 +49,26 @@ def decide(
     on_above: int = ON_ABOVE,
     off_below: int = OFF_BELOW,
     hold_minutes: int = HOLD_MINUTES,
+    free: int = MIN_FREE,
 ) -> tuple[bool, dt.datetime | None, str]:
     """``(pool_on, low_since, reason)``: on above ``on_above`` queued hosted jobs; off only after
     ``hold_minutes`` of staying below ``off_below``; in between, nothing changes."""
     if not current_on:
+        if queued > on_above and free < MIN_FREE:
+            return (
+                False,
+                None,
+                f"{queued} queued hosted jobs but only {free} idle pool runners (< {MIN_FREE}): hosted",
+            )
         if queued > on_above:
             return True, None, f"{queued} queued hosted jobs > {on_above}: pool on"
         return False, None, f"{queued} queued hosted jobs <= {on_above}: hosted"
+    if free < SATURATED:
+        return (
+            False,
+            None,
+            f"only {free} idle pool runners (< {SATURATED}): the pool is full, back to hosted",
+        )
     if queued >= off_below:
         return True, None, f"{queued} queued hosted jobs >= {off_below}: pool stays on"
     since = low_since or now
@@ -98,6 +113,25 @@ def hosted_queue(repository: str) -> int:
     return n
 
 
+def idle_pool_runners(repository: str) -> int:
+    """Online, idle runners labelled hnx-ci (the pool's ephemeral runners register per job, so the
+    count moves); the runners list needs the token's repository Administration read."""
+    n = 0
+    page = 1
+    while True:
+        got = gh_json(f"repos/{repository}/actions/runners?per_page=100&page={page}")["runners"]  # type: ignore[index]
+        n += sum(
+            1
+            for r in got
+            if r["status"] == "online"
+            and not r["busy"]
+            and any(lb["name"] == "hnx-ci" for lb in r["labels"])
+        )
+        if len(got) < 100:
+            return n
+        page += 1
+
+
 def get_var(repository: str, name: str) -> str:
     """The variable's value; "" when it does not exist (HTTP 404); any other failure raises, so a
     token without Variables read is an error and not a silent "pool off"."""
@@ -137,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     now = dt.datetime.now(dt.UTC)
     try:
         queued = hosted_queue(ns.repository)
+        free = idle_pool_runners(ns.repository)
         current = get_var(ns.repository, "HNX_CI_SHARDS_POOL") == "on"
         raw = get_var(ns.repository, "HNX_POOL_LOW_SINCE")
         try:
@@ -144,9 +179,9 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             since = None  # a corrupt clock starts again; it must not stop the switch for good
         pool, new_since, why = decide(
-            queued, current, since, now, ns.on_above, ns.off_below, ns.hold_minutes
+            queued, current, since, now, ns.on_above, ns.off_below, ns.hold_minutes, free
         )
-        print(f"{now:%Y-%m-%dT%H:%MZ} {why}")
+        print(f"{now:%Y-%m-%dT%H:%MZ} {why} (idle pool runners {free})")
         if ns.apply:
             # the clock first: a failure between the two then leaves a clock that only delays turning off
             if new_since != since:

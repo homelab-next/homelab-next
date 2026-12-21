@@ -52,3 +52,9 @@ def test_the_workflow_is_off_until_the_operator_switches_it_on():
     root = Path(__file__).resolve().parents[2]
     doc = yaml.safe_load((root / ".github/workflows/ci-pool-switch.yml").read_text())
     assert doc["jobs"]["switch"]["if"] == "vars.HNX_POOL_SWITCH == 'on'"
+
+
+def test_a_full_pool_is_never_turned_on_and_is_left_when_it_fills():
+    assert sw.decide(sw.ON_ABOVE + 50, False, None, T0, free=sw.MIN_FREE - 1)[0] is False
+    assert sw.decide(sw.ON_ABOVE + 50, False, None, T0, free=sw.MIN_FREE)[0] is True
+    assert sw.decide(sw.ON_ABOVE + 50, True, None, T0, free=sw.SATURATED - 1)[0] is False

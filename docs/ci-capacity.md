@@ -14,6 +14,6 @@ The budget is the repository variable `HNX_TEST_SHARDS` (default 48, a number fr
 
 Rule of thumb: jobs per run times concurrent runs should not exceed the cap. Concurrent `ci` runs were 1 for 33% of the time, 2 for 29%, 3 for 10%, 4 for 11%, 5 for 14%. With a cap near 160, a 119-job run fits once, a 167-job run not even once. The keyorder rerun (40 jobs, a quarter of a run's job-minutes) and the coverage parts (18) are the next levers after the shards.
 
-The automatic pool switch (`.github/workflows/ci-pool-switch.yml`) puts the shards on the pool above 50 queued hosted jobs and back after 15 minutes under 10. It is off until the operator adds the `HNX_VARS_TOKEN` secret (Variables: read and write, Actions: read) and sets `HNX_POOL_SWITCH` to `on`.
+The automatic pool switch (`.github/workflows/ci-pool-switch.yml`) puts the shards on the pool above 50 queued hosted jobs and back after 15 minutes under 10. It is off until the operator adds the `HNX_VARS_TOKEN` secret (Variables: read and write, Actions: read, Administration: read) and sets `HNX_POOL_SWITCH` to `on`.
 
 Open points: `merge_group` runs stay hosted, because the runner pool's job-started hook (`modules/ci-runner/roles/ci_runner/files/hnx_ci_job_started.sh`) accepts only a push to main and a same-repository pull request, and widening it is a decision for the operator. The pool switch moves the shards off the hosted queue, which lowers the queue it reads, so its 15-minute hold is what stops it flapping.

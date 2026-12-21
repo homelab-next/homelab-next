@@ -5,7 +5,7 @@ name: ci-pool-switch
 # (repository variable HNX_CI_SHARDS_POOL) when it is deep, back to hosted after it stays shallow
 # (tools/ci_pool_switch.py has the thresholds and the hold).  DISABLED until the operator adds what
 # it needs: a repository secret HNX_VARS_TOKEN, a fine-grained personal access token (or GitHub App
-# token) for this repository with "Variables: read and write" and "Actions: read", and the repository
+# token) for this repository with "Variables: read and write", "Actions: read" and "Administration: read" (the runners list), and the repository
 # variable HNX_POOL_SWITCH set to `on`.  The workflow's own GITHUB_TOKEN cannot write variables.
 on:
   schedule:
