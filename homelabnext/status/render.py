@@ -377,7 +377,12 @@ _PANELS = {"exceptions": _exceptions, "grid": _grid, "sources": _sources}
 
 
 def nav_html(
-    doc: Mapping[str, Any], *, live: bool = False, private: bool = False, home: str | None = None
+    doc: Mapping[str, Any],
+    *,
+    live: bool = False,
+    private: bool = False,
+    home: str | None = None,
+    panels: str | None = None,
 ) -> str:
     """The left menu.  ``live``: served by ``hnx status serve`` (page entries link to their live
     pages; in the static file they are marked live-only, except the maps ``hnx status render
@@ -386,13 +391,14 @@ def nav_html(
     door -- only then is the private group rendered at all, and then only its pages that are
     served (the Approvals entry appears only when approvals are configured).  ``home``: the page
     the panel anchors live on, for a static page other than ``index.html``.  A live ``private``
-    menu links its panels to ``/index.html#view-<id>`` and starts with a Home link to ``/``."""
+    menu links its panels to ``/index.html#view-<id>`` (or ``panels``) and starts with a Home link to ``/``."""
     prefix = "/" if live else (home or "")
     nav, group = [], None
     if live and private:
         # a signed-in reader's ``/`` may be the HUD (:mod:`homelabnext.status.hud`): the panels
-        # live on /index.html, the public page, and Home goes to the root
-        prefix = "/index.html"
+        # live on /index.html, the public page (or ``panels``, the HUD's named view of the full
+        # document, LL-633), and Home goes to the root
+        prefix = panels or "/index.html"
         nav.append('<a href="/">Home</a>')
     for m in doc["menu"]:
         if m.get("group") == "private" and not (private and m.get("available", True)):
@@ -460,7 +466,12 @@ def shell_html(
 
 
 def render_html(
-    doc: Mapping[str, Any], *, docs_base: str = "docs", live: bool = False, private: bool = False
+    doc: Mapping[str, Any],
+    *,
+    docs_base: str = "docs",
+    live: bool = False,
+    private: bool = False,
+    panels: str | None = None,
 ) -> str:
     """The page for one status document (deterministic)."""
     sections = []
@@ -473,7 +484,7 @@ def render_html(
             f'<section id="view-{_e(vid)}" class="{cls}" data-panel="{_e(p["panel"])}">'
             f"<h2>{_e(titles[vid])}</h2>{_PANELS[p['panel']](p, docs_base)}</section>"
         )
-    nav = nav_html(doc, live=live, private=private)
+    nav = nav_html(doc, live=live, private=private, panels=panels)
     return shell_html(doc, doc["title"], "".join(sections), nav=nav)
 
 

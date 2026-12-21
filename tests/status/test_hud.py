@@ -295,7 +295,7 @@ def test_every_menu_view_with_a_select_is_a_card_and_the_whole_card_is_a_link(la
     assert ("/hud/list?view=governance", "Proposals and approvals") in cards
     assert all(h.startswith(("/hud/list?view=", "/approvals")) for h, _ in cards)
     # a view with no select (All modules, Overview) is a plain link in the top bar, not a card
-    assert "All modules" not in titles and "/index.html#view-modules" in hrefs(page)
+    assert "All modules" not in titles and "/hud/panels#view-modules" in hrefs(page)
 
 
 def test_a_named_page_card_links_to_its_page_and_says_no_source_yet_without_a_select(lab):
@@ -336,7 +336,7 @@ def test_every_station_is_a_link_and_none_is_dead(lab):
     for h in _internal_hrefs(lab, page):
         if h in served:
             continue
-        assert h.startswith(("/index.html#view-", "/hud/list?")), h
+        assert h.startswith(("/hud/panels#view-", "/hud/list?")), h
         if h.startswith("/hud/list?"):
             q = h.split("?", 1)[1]
             body = lab.list(q)  # answers 200 (asserted in lab.list) and names its subject
@@ -453,7 +453,7 @@ def test_nine_never_read_sources_are_one_incoming_card_naming_five(lab):
     assert mine[0].sentence == f"{', '.join(never[:5])} and 4 more."
     page = lab.root()
     assert page.count("have never been read") == 1 and "Incoming (1)" in page
-    assert 'href="/index.html#view-sources">see the sources list' in page
+    assert 'href="/hud/panels#view-sources">see the sources list' in page
     assert "Source " + never[0] not in page
 
 
@@ -577,7 +577,7 @@ def test_the_list_page_names_what_changed_in_the_last_day(lab):
 
 def test_a_view_list_links_to_the_tile_view(lab):
     page = lab.list("view=governance")
-    assert '<a href="/index.html#view-governance">tile view</a>' in page
+    assert '<a href="/hud/panels#view-governance">tile view</a>' in page
     assert "tile view" not in lab.list("section=alarms")
 
 
@@ -896,3 +896,56 @@ def test_pins_show_at_most_twelve_and_never_a_style_attribute(tmp_path):
     lab = Lab(tmp_path, history=True)
     _feed(lab, [1, 2, 3, 4])
     assert "style=" not in lab.root().split("</style>")[-1]
+
+
+# ---------------------------------------------------------------- the named view (LL-633)
+def _grid_panel_names(lab):
+    doc = lab.doc()
+    mods = [
+        m["module"] for v in doc["views"].values() if v["panel"] == "grid" for m in v["modules"]
+    ]
+    items = [
+        i["item"]
+        for v in doc["views"].values()
+        if v["panel"] == "grid"
+        for m in v["modules"]
+        for i in m.get("items", ())
+    ]
+    return mods, items
+
+
+def test_a_signed_in_viewer_gets_the_named_panels_and_an_anonymous_one_is_refused(tmp_path, served):
+    lab = Lab(tmp_path)
+    base = served(lab)
+    mods, items = _grid_panel_names(lab)
+    assert mods, "the fixture has a grid panel with modules"
+    named = request(base, H.PANELS, headers=AUTHORIZED)
+    assert named[0] == 200
+    page = named[2].decode("utf-8")
+    for name in mods:
+        assert f"<h3>{html.escape(name)}</h3>" in page
+    for item in items[:5]:
+        assert html.escape(item) in page
+    # the menu on the named view points at itself, so the panels stay named
+    assert 'href="/hud/panels#view-' in page and 'href="/index.html#view-' not in page
+    anon = request(base, H.PANELS)
+    assert anon[0] == 403 and b"<h3>" not in anon[2]
+
+
+def test_the_public_page_stays_nameless_for_everyone_even_signed_in(tmp_path, served):
+    lab = Lab(tmp_path)
+    base = served(lab)
+    mods, _items = _grid_panel_names(lab)
+    anon = request(base, "/index.html")[2]
+    signed = request(base, "/index.html", headers=AUTHORIZED)[2].decode("utf-8")
+    for name in mods:
+        assert f"<h3>{html.escape(name)}</h3>" not in anon.decode("utf-8")
+        assert f"<h3>{html.escape(name)}</h3>" not in signed
+
+
+def test_the_hud_panel_links_lead_to_the_named_view(tmp_path, served):
+    lab = Lab(tmp_path)
+    base = served(lab)
+    home = request(base, "/", headers=AUTHORIZED)[2].decode("utf-8")
+    assert 'href="/hud/panels#view-' in home and 'href="/index.html#view-' not in home
+    assert "/hud/panels" in lab.root() and "/index.html#view-" not in lab.root()

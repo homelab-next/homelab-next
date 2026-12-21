@@ -40,11 +40,13 @@ from . import hud_words as W
 from .hud_history import HudHistory
 from .hud_words import NO_SOURCE, Limit, Reading, esc, state_html
 from .model import SEVERITY, SourceSpec, parse_iso
-from .render import shell_html
+from .render import render_html, shell_html
 from .views import HUD_SECTIONS, PAGE_PANELS, _selected
 
 HOME = "/"
 LIST = "/hud/list"
+#: the named view: the module panels from the full (unreleased) document, for a signed-in viewer
+PANELS = "/hud/panels"
 ROUTES = (LIST,)
 NOW_CAP = 30
 INCOMING_CAP = 30
@@ -440,6 +442,7 @@ class HudSite:
         self.cfg: Mapping[str, Any] = views.get("hud") or {}
         self.specs = {s.id: s for s in specs}
         self.clock = clock
+        self.docs_base = "docs"  # set by make_server to its own docs_base
 
     # -- links ------------------------------------------------------------
     def _menu(self, doc: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
@@ -542,7 +545,7 @@ class HudSite:
     def _context(self, doc: Mapping[str, Any]) -> Ctx:
         listing = next(
             (
-                f"/index.html#view-{m['id']}"
+                f"{PANELS}#view-{m['id']}"
                 for m in doc["menu"]
                 if m.get("kind") == "panel" and m.get("panel") == "sources"
             ),
@@ -590,7 +593,7 @@ class HudSite:
             if m["id"] in card_ids or not m.get("available"):
                 continue
             if m["kind"] == "panel":
-                links.append(f'<a href="/index.html#view-{esc(m["id"])}">{esc(m["title"])}</a>')
+                links.append(f'<a href="{PANELS}#view-{esc(m["id"])}">{esc(m["title"])}</a>')
             elif m["kind"] == "page":
                 links.append(f'<a href="{esc(PAGE_PANELS[m["panel"]])}">{esc(m["title"])}</a>')
             elif m.get("href"):
@@ -755,6 +758,15 @@ class HudSite:
     def handle(
         self, route: str, query: str, doc: Mapping[str, Any], *, user: str = ""
     ) -> Response | None:
+        if route == PANELS:
+            # the named view (LL-633): the panels from the full document, never the public one
+            try:
+                html = render_html(
+                    doc, docs_base=self.docs_base, live=True, private=True, panels=PANELS
+                )
+            except Exception as exc:
+                return self._banner(doc, exc)
+            return 200, HTML, html.encode("utf-8"), {}
         if route != LIST:
             return None
         try:
@@ -779,7 +791,7 @@ class HudSite:
                 self._view_select(view) or {},
                 f"{LIST}?view={_q(view)}",
             )
-            return menu[view]["title"], g, None, f"/index.html#view-{view}"
+            return menu[view]["title"], g, None, f"{PANELS}#view-{view}"
         section = q.get("section", "")
         if section in HUD_SECTIONS:
             g = self.sections(ctx, menu)[HUD_SECTIONS.index(section)]
