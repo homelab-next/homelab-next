@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+name: ci-rerun
+
+# One automatic rerun of a failed test shard on main and in the merge queue, and the flake record.
+# When `ci` ends red on a push to main or on a merge_group run (attempt 1 only) and every failed
+# job is a test shard, a key-order shard, a coverage part or the aggregate over them, this reruns
+# the failed jobs once (`gh run rerun --failed`) and waits for the rerun.  If it passes, each test
+# that failed in attempt 1 gets an issue labelled `flake` (or a comment on its issue), owner
+# unassigned: tools/ci_flakes.py has the rules.  Attempt 1 stays red in the run's history, and a
+# second red stays red.  In the merge queue a red required check already ejects the pull request, so
+# there the rerun cannot rescue the group: its point is the flake record.  A red precheck, secret scan or build is never rerun.  Runs from the
+# default branch's copy of this file with the repository's own token; it checks out and runs
+# nothing from the run it reacts to.
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] runs only the default branch copy, checks out no code from the run it reacts to, and the permissions are job-scoped
+    workflows: [ci]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ci-rerun-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+# Action pins below are full commit SHAs; the trailing comment names the release.
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.event == 'merge_group' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write  # gh run rerun --failed
+      issues: write  # the flake issues and their label
+      contents: read
+    timeout-minutes: 75  # waits for the rerun, whose longest job has a 30-minute limit, plus queueing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: rerun the failed shards once and record the flakes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: >-
+          python3 tools/ci_flakes.py --repo "$REPO" --run-id "$RUN_ID" --run-url "$RUN_URL"
+          --attempt "$ATTEMPT" --event "$EVENT" --branch "$BRANCH"
