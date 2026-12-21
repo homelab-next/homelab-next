@@ -13,6 +13,7 @@
       - prowler_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
       - prowler_timeout_s | int >= 60
       - prowler_findings_path is match('^/[^/.][^/]*(/[^/.][^/]*)*\Z')
+      - (prowler_findings_path | dirname) not in ['/', '/var', '/var/log', '/etc', '/usr']
       - prowler_findings_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
       - prowler_findings_mode is match('^0[0-7]{3}\Z')
       - prowler_scan_max_age_h | int >= 0

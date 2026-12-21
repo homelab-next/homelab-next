@@ -66,8 +66,8 @@ argument_specs:
         default: 3600
       prowler_findings_path:
         type: path
-        description: The findings file (JSON lines, replaced whole by every scan) the SIEM agent and the log pipeline tail.
-        default: /var/log/prowler-findings.json
+        description: The findings file (JSON lines, replaced whole by every scan) the SIEM agent and the log pipeline tail. Its directory is created by the role, owned by the scan user, and is the only place the unit may write.
+        default: /var/log/prowler/prowler-findings.json
       prowler_findings_group:
         type: str
         description: The group that may read the findings file (the SIEM agent's or the pipeline's).

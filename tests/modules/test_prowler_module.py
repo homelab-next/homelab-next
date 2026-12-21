@@ -116,6 +116,31 @@ def test_the_credential_is_written_only_by_a_task_that_never_logs_it_and_is_root
     assert "AWS_ACCESS_KEY_ID=" in env and "AWS_SECRET_ACCESS_KEY=" in env
 
 
+def test_the_findings_get_their_own_directory_the_scan_user_owns_and_the_unit_may_write():
+    path = DEFAULTS["prowler_findings_path"]
+    directory = path.rsplit("/", 1)[0]
+    assert directory not in ("", "/var", "/var/log")  # /var/log is root-only: the .tmp rename fails
+    spec = yaml.safe_load((ROLE / "meta" / "argument_specs.yml").read_text())["argument_specs"][
+        "main"
+    ]["options"]
+    assert spec["prowler_findings_path"]["default"] == path
+    unit = (ROLE / "templates" / "scan.service.j2").read_text()
+    rw = [ln for ln in unit.splitlines() if ln.startswith("ReadWritePaths=")]
+    assert len(rw) == 1 and "prowler_findings_path | dirname" in rw[0]
+    assert "/var/log " not in rw[0] + " " and "prowler_findings_path }}" not in rw[0]
+    tasks = yaml.safe_load((ROLE / "tasks" / "config.yml").read_text())
+    dirs = [
+        t["ansible.builtin.file"]
+        for t in tasks
+        if "ansible.builtin.file" in t
+        and t["ansible.builtin.file"].get("state") == "directory"
+        and "prowler_findings_path | dirname" in t["ansible.builtin.file"]["path"]
+    ]
+    assert len(dirs) == 1
+    assert dirs[0]["owner"] == "{{ prowler_user }}"
+    assert dirs[0]["mode"] in ("0700", "0750")
+
+
 def test_the_mutelist_demands_a_reason_and_a_resource_for_every_entry():
     validate = (ROLE / "tasks" / "validate.yml").read_text()
     assert "prowler_mutelist" in validate and "description" in validate

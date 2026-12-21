@@ -38,7 +38,9 @@ prowler_timeout_s: 3600
 
 # --- the findings -----------------------------------------------------------------------------------
 # the file the SIEM agent and the log pipeline tail; the unit's user writes it
-prowler_findings_path: /var/log/prowler-findings.json
+# its own directory: the unit runs as an unprivileged user and renames a .tmp beside the file, so the
+# directory must be writable by that user (/var/log is root-only). Created by the role, narrowed in the unit.
+prowler_findings_path: /var/log/prowler/prowler-findings.json
 prowler_findings_group: root
 prowler_findings_mode: "0640"
 
