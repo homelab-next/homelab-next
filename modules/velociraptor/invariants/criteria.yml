@@ -6,6 +6,8 @@
 # is older than three missed runs) is "could not measure", never a pass.
 criteria:
   - id: velociraptor/service-up
+    cadence: "*-*-* *:17:00 UTC"
+    runs_on: server
     statement: The endpoint-forensics server answers its API and every listed artifact is within the hunt principal's rights on the running server.
     observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check service-up
     expected: exit 0 while the last cycle reached the server and found no listed artifact that needs more than collect rights
@@ -17,6 +19,8 @@ criteria:
       darkens every endpoint (LL-087); run the role's health hook, which compares it with the
       recorded one.
   - id: velociraptor/clients-enrolled
+    cadence: "*-*-* *:17:00 UTC"
+    runs_on: server
     statement: At least the configured number of endpoints are enrolled with the endpoint-forensics server.
     observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check clients-enrolled
     expected: exit 0 while the server lists at least velociraptor_server_min_clients clients
@@ -26,6 +30,8 @@ criteria:
       regenerated: check the recorded authority before touching a client. On a new install,
       enrol the first client with the endpoint role and the client configuration the server wrote.
   - id: velociraptor/clients-fresh
+    cadence: "*-*-* *:17:00 UTC"
+    runs_on: server
     statement: The endpoint-forensics server has heard from an enrolled endpoint within the freshness bound.
     observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check clients-fresh
     expected: exit 0 while the newest client was heard within velociraptor_server_stale_after_minutes
