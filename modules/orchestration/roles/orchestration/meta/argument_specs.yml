@@ -331,6 +331,10 @@ argument_specs:
         type: str
         description: 'The directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent''s human_text as a [key-ring] block. Empty: none.'
         default: ''
+      orchestration_acceptance_dir:
+        type: str
+        description: 'The directory on the host of acceptance contracts (<agent key>.yml), each naming a registered profile; a run of that profile is verified against it. Empty: no run is verified.'
+        default: ''
       orchestration_admin_ref:
         type: str
         description: 'secret: reference of the operator''s admin token.'
