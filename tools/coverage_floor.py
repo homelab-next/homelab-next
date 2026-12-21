@@ -5,7 +5,7 @@
 #   kind: check
 #   purpose: Fail when a security-critical unit drops below its line-coverage floor from its own tests.
 #   owner: maintainers
-#   trigger: [ci:ci/coverage-part, make:coverage]
+#   trigger: [ci:ci/coverage-part, make:coverage, script:test-selection]
 #   invariant: [Q-07]
 #   inputs: the units listed in this file and their tests (runs pytest with coverage)
 #   outputs: a per-unit coverage table (--json FILE evaluates an existing coverage json report instead)
