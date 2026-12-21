@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# X02: every 30 minutes the executor's dispatcher looks at `human/approved/` again.  This is the
+# guarantee behind X01: a wake-up the bridge's lag delayed or a lost event leaves no approved
+# item waiting more than half an hour.  Same single step as X01, no task.  The firing's event id
+# (the schedule and the firing time) is the idempotency key, so a timer that fires twice is one
+# job.  Schedule: `*/30 * * * *` (UTC), schedule id approved-sweep (the site's binding sets the
+# schedule and a coalesce window).  Not bound in the committed binding.
+pack: approved-sweep
+version: 1
+description: Queue one executor-dispatch job every 30 minutes (*/30 * * * * UTC).
+trigger:
+  event: homelabnext.schedule.fired
+  where:
+    - {ref: $event.data.schedule, equals: approved-sweep}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: executor-dispatch
+      idempotency_key: $event.id
+      priority: 40
+fixtures:
+  - name: sweep-fired-queues-one-job
+    event:
+      specversion: "1.0"
+      id: evt-x02-0001
+      source: svc:automation
+      type: homelabnext.schedule.fired
+      time: "2026-01-01T00:30:00Z"
+      data: {schedule: approved-sweep, fired_at: "2026-01-01T00:30:00Z", cron: "*/30 * * * *"}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: executor-dispatch, idempotency_key: evt-x02-0001, priority: 40}
+          result: executed
+  - name: another-schedule-ignored
+    event:
+      specversion: "1.0"
+      id: evt-x02-0002
+      source: svc:automation
+      type: homelabnext.schedule.fired
+      time: "2026-01-01T00:30:00Z"
+      data: {schedule: not-approved-sweep, fired_at: "2026-01-01T00:30:00Z"}
+    expect:
+      triggered: false
+      calls: []

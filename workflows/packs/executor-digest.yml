@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# X03: once a day at 13:00 (UTC) the executor-digest job runs.  The job itself reads the executor's
+# ledger and pages (counts per state and lane, every stuck item, every self-trip; "none" when
+# idle); this pack only wakes it, so the page text is the job's and not a StackStorm step's.  The
+# firing's event id is the idempotency key, so a timer that fires twice is one job.  Schedule:
+# `0 13 * * *` (UTC), schedule id executor-digest (the site's binding sets it).  Not bound in the
+# committed binding.
+pack: executor-digest
+version: 1
+description: Queue one executor-digest job a day (0 13 * * * UTC).
+trigger:
+  event: homelabnext.schedule.fired
+  where:
+    - {ref: $event.data.schedule, equals: executor-digest}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: executor-digest
+      idempotency_key: $event.id
+      priority: 70
+fixtures:
+  - name: digest-fired-queues-one-job
+    event:
+      specversion: "1.0"
+      id: evt-x03-0001
+      source: svc:automation
+      type: homelabnext.schedule.fired
+      time: "2026-01-01T13:00:00Z"
+      data: {schedule: executor-digest, fired_at: "2026-01-01T13:00:00Z", cron: "0 13 * * *"}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: executor-digest, idempotency_key: evt-x03-0001, priority: 70}
+          result: executed
+  - name: another-schedule-ignored
+    event:
+      specversion: "1.0"
+      id: evt-x03-0002
+      source: svc:automation
+      type: homelabnext.schedule.fired
+      time: "2026-01-01T13:00:00Z"
+      data: {schedule: not-executor-digest, fired_at: "2026-01-01T13:00:00Z"}
+    expect:
+      triggered: false
+      calls: []
