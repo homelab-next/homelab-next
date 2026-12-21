@@ -140,6 +140,9 @@ jobs:
       keyorder_shards: ${{ steps.select.outputs.keyorder_shards }}
       ignore: ${{ steps.select.outputs.ignore }}
       coverage_parts: ${{ steps.select.outputs.coverage_parts }}
+      # the shard budget (HNX_TEST_SHARDS, validated in the select step) and the matrix 1..N the test job runs
+      shard_total: ${{ steps.budget.outputs.shard_total }}
+      shard_matrix: ${{ steps.budget.outputs.shard_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -171,6 +174,21 @@ jobs:
           fi
           echo "docs lane: docs_only=$docs_only (base ${base:-none})"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+      # The test shard budget: the repository variable HNX_TEST_SHARDS (default 48; a number from 1 to 256, the matrix's own
+      # limit, else 48 with a warning) is the count of check names `test (3.13, n/N)`; tools/pr_guard.py is given the same variable.
+      - name: test shard budget (HNX_TEST_SHARDS)
+        id: budget
+        env:
+          HNX_TEST_SHARDS: ${{ vars.HNX_TEST_SHARDS || '48' }}
+        run: |
+          n="$HNX_TEST_SHARDS"
+          case "$n" in ''|*[!0-9]*) n=48 ;; esac
+          if [ "${#n}" -gt 3 ]; then n=48; fi
+          n=$((10#$n))  # 048 is 48 here and in pr-guard.yml, so the check names agree
+          if [ "$n" -lt 1 ] || [ "$n" -gt 256 ]; then
+            echo "::warning::HNX_TEST_SHARDS=$HNX_TEST_SHARDS is not 1..256: using 48"; n=48
+          fi
+          { echo "shard_total=$n"; echo "shard_matrix=[$(seq -s, 1 "$n")]"; } >> "$GITHUB_OUTPUT"
       # Change-aware selection (tools/test_selection.py, which states the rules): on a pull request
       # whose every changed path lies in a role, a module, a test file or the docs lane, the test
       # shards leave out the tests/roles and tests/modules files that name other roles and modules,
@@ -185,7 +203,7 @@ jobs:
         env:
           HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          TEST_SHARDS: "96"
+          TEST_SHARDS: ${{ steps.budget.outputs.shard_total }}
           KEYORDER_SHARDS: "40"
           COVERAGE_PARTS: "17"
         run: |
@@ -206,7 +224,7 @@ jobs:
           fi
           cat "$out" >> "$GITHUB_OUTPUT"
 
-  # The suite in 96 shards, on one Python (3.13): each job runs a 96th of the collected
+  # The suite in HNX_TEST_SHARDS shards (the repository variable; 48 unless set), on one Python (3.13): each job runs one Nth of the collected
   # tests, chosen by node id hash (tests/shard_report.py), and test-ok below proves from their
   # reports that together they ran every test exactly once and that each suite's summed time kept
   # its budget.  Run whole, the pytest took 34.5 min on a runner (2026-10-25); tests/roles
@@ -228,7 +246,7 @@ jobs:
   # higher one skips every step and reports success, so the 48 check names are always there.
   # HNX_TEST_IGNORE (tests/suite_policy.py) is the list of test files the selection leaves out.
   test:
-    name: test (${{ matrix.python.version }}, ${{ matrix.shard }}/96)
+    name: test (${{ matrix.python.version }}, ${{ matrix.shard }}/${{ needs.lane.outputs.shard_total }})
     # The shards run hosted unless the repository variable HNX_CI_SHARDS_POOL is `on` (operator 2026-12-19 18:40, see the
     # top of this file); then, and only while the pool conditions above hold, they run on the pool.  The expression is the pool one
     # with `vars.HNX_CI_SHARDS_POOL == 'on' &&` in front, word for word (tests/overlay/test_private_overlay_example.py)
@@ -253,15 +271,10 @@ jobs:
             go: true
             require-modules: "duckdb,pyarrow,pyiceberg,sqlalchemy,mcp,ansible,xdist"
             require-tools: "ansible-playbook"
-        # TEST_SHARDS in the lane job's select step names the 96, and so does SHARD_COUNT in tools/pr_guard.py: change all three together
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-                 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-                 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
-                 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
-                 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
-                 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72,
-                 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84,
-                 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96]
+        # The shard count is a budget, not a constant: the repository variable HNX_TEST_SHARDS (default 48, 1..256; the lane job's
+        # select step reads it as TEST_SHARDS) sets it, the lane job lists 1..N here, and tools/pr_guard.py is given the same
+        # variable (--shard-count in pr-guard.yml).  Tune it without a pull request: docs/ci-capacity.md has the arithmetic.
+        shard: ${{ fromJSON(needs.lane.outputs.shard_matrix) }}
     steps:
       - if: matrix.shard <= fromJSON(needs.lane.outputs.shards)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

@@ -4,7 +4,7 @@ name: pr-guard
 # Meant to be an organization-required workflow (ADR-0046 decision 2): GitHub then runs main's
 # copy of this file, so a pull request cannot edit or delete it.  It holds a pull request to the
 # full suite: unless the whole diff is documentation (main's tools/docs_lane.py) and touches no
-# workflow, action or lane file, the `test (3.13, n/96)` shards must have really run and
+# workflow, action or lane file, the `test (3.13, n/N)` shards (N is the repository variable HNX_TEST_SHARDS, 48 unless set) must have really run and
 # passed on the head commit; skipped is not enough (tools/pr_guard.py decides; modules/ci-runner/README.md names
 # to check it).  The judge is main's copy of the tool too (a worktree of the base commit).
 #
@@ -49,8 +49,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          SHARDS: ${{ vars.HNX_TEST_SHARDS || '48' }}  # the budget ci.yml's select step reads, validated the same way below
         run: |
           set -euo pipefail
+          case "$SHARDS" in ''|*[!0-9]*) SHARDS=48 ;; esac
+          if [ "${#SHARDS}" -gt 3 ]; then SHARDS=48; fi
+          SHARDS=$((10#$SHARDS))  # the same rule as ci.yml's budget step
+          if [ "$SHARDS" -lt 1 ] || [ "$SHARDS" -gt 256 ]; then SHARDS=48; fi
           # main's copies of the judge and of the classifier, in a worktree of the base commit;
           # a base without the judge (the change that adds it) is judged by its own copy
           git worktree add --detach "$RUNNER_TEMP/judge" "$BASE"
@@ -59,4 +64,5 @@ jobs:
           lane="$RUNNER_TEMP/judge/tools/docs_lane.py"
           [ -f "$lane" ] || lane=
           python3 -I "$judge" --repo-dir "$GITHUB_WORKSPACE" --repository "$REPOSITORY" \
-            --event "$EVENT" --base "$BASE" --head "$HEAD" --lane-tool "$lane" --labels "$LABELS"
+            --event "$EVENT" --base "$BASE" --head "$HEAD" --lane-tool "$lane" --labels "$LABELS" \
+            --shard-count "$SHARDS"

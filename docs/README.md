@@ -55,6 +55,7 @@ generated and checked the same way.
 - [Customization](customization.md) ([[customization]]): <!-- hnx:gen:summary:customization.md -->Customizations: first-class records of lab or vendor deviations with an owner, reason and review date, their file, links, conflicts, lifecycle and upstreaming.<!-- /hnx:gen -->
 - [Decommission audit](decommission.md) ([[decommission]]): <!-- hnx:gen:summary:decommission.md -->The read-only decommission audit: hnx decommission check, its statuses, the planes, adapters and fakes, the snapshot exporter, and a positive control.<!-- /hnx:gen -->
 - [Rulesets as code](governance-rulesets.md) ([[governance-rulesets]]): <!-- hnx:gen:summary:governance-rulesets.md -->Rulesets kept in git and hnx governance check --rulesets: the files, what the check compares, its exit codes.<!-- /hnx:gen -->
+- [CI capacity](ci-capacity.md) ([[ci-capacity]]): <!-- hnx:gen:summary:ci-capacity.md -->The measured hosted CI ceiling, queue times and job-minutes, and the HNX_TEST_SHARDS budget that follows from them.<!-- /hnx:gen -->
 
 ## Decisions, status and scripts
 

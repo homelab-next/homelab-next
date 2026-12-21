@@ -24,7 +24,7 @@ request they judge.  The steps:
 2. A diff that touches one of ``FULL_SUITE_PATHS`` (the workflows, the composite actions, the
    classifier and its reader list, this tool) turns the lane off: the full suite is required even
    if the classifier said yes.
-3. Unless documentation only, each of the ``test (3.13, n/96)`` check runs on the head
+3. Unless documentation only, each of the ``test (3.13, n/N)`` check runs on the head
    commit must have completed with ``success``.  A skipped, cancelled or failed shard is a
    failure at once; one not finished yet is waited for, every ``POLL_SECONDS``, until
    ``WAIT_TIMEOUT_SECONDS``, then the guard fails and says which shard it was waiting for.
@@ -41,7 +41,7 @@ workflow could report a run of that name, which is why it needs ``workflows: wri
 operator's tier (ADR-0046 decision 1).
 
 Usage: python tools/pr_guard.py --repo-dir DIR --repository OWNER/NAME --event NAME --base SHA
-                                --head SHA [--lane-tool PATH] [--labels A,B]
+                                --head SHA [--lane-tool PATH] [--labels A,B] [--shard-count N]
 """
 
 from __future__ import annotations
@@ -76,8 +76,17 @@ POLL_SECONDS = 60
 #: is main's copy, so the one pull request that changes the count is judged by the old one: its
 #: guard waits for names that never come, and is cancelled or left to time out
 SHARD_GROUP = "3.13"
-SHARD_COUNT = 96
-SHARD_NAMES = tuple(f"test ({SHARD_GROUP}, {n}/{SHARD_COUNT})" for n in range(1, SHARD_COUNT + 1))
+#: the default count: ci.yml's HNX_TEST_SHARDS default (the repository variable of that name, when set, is the count and the
+#: workflow passes it as ``--shard-count``); the budget is measured in docs/ci-capacity.md
+SHARD_COUNT = 48
+
+
+def shard_names(count: int = SHARD_COUNT) -> tuple[str, ...]:
+    """The check names of a run's ``count`` shards."""
+    return tuple(f"test ({SHARD_GROUP}, {n}/{count})" for n in range(1, count + 1))
+
+
+SHARD_NAMES = shard_names()
 #: the app whose check runs count (GitHub Actions)
 ACTIONS_APP = "github-actions"
 #: a diff that touches one of these (a path prefix, or a whole file) runs the whole suite
@@ -125,23 +134,24 @@ def lane_says_docs_only(
     return r.returncode == 0 and r.stdout.strip() == "docs_only=true"
 
 
-def judge_shards(check_runs: list[dict]) -> tuple[str, list[str]]:
+def judge_shards(check_runs: list[dict], count: int = SHARD_COUNT) -> tuple[str, list[str]]:
     """``("pass"|"fail"|"wait", reasons)`` from the head commit's check runs.
 
     Pass needs every shard completed with success.  A shard that finished any other way
     (skipped included) fails at once; one missing or still running means wait.  When a shard
     has several runs (a re-run), the newest decides."""
+    names = shard_names(count)
     newest: dict[str, dict] = {}
     for run in check_runs:
         app = (run.get("app") or {}).get("slug", ACTIONS_APP)
         name = run.get("name")
-        if app != ACTIONS_APP or name not in SHARD_NAMES:
+        if app != ACTIONS_APP or name not in names:
             continue
         if name not in newest or run.get("id", 0) > newest[name].get("id", 0):
             newest[name] = run
     bad: list[str] = []
     pending: list[str] = []
-    for name in SHARD_NAMES:
+    for name in names:
         run = newest.get(name)
         if run is None:
             pending.append(f"{name}: no check run yet")
@@ -153,7 +163,7 @@ def judge_shards(check_runs: list[dict]) -> tuple[str, list[str]]:
         return "fail", bad
     if pending:
         return "wait", pending
-    return "pass", [f"all {SHARD_COUNT} shards completed with success"]
+    return "pass", [f"all {count} shards completed with success"]
 
 
 def wait_for_shards(
@@ -163,13 +173,14 @@ def wait_for_shards(
     timeout: float = WAIT_TIMEOUT_SECONDS,
     poll: float = POLL_SECONDS,
     log: Callable[[str], None] = print,
+    count: int = SHARD_COUNT,
 ) -> tuple[bool, list[str]]:
     """Poll the checks API until the shards are decided or ``timeout`` seconds have passed."""
     start = clock()
     reasons: list[str] = []
     while True:
         try:
-            verdict, reasons = judge_shards(fetch())
+            verdict, reasons = judge_shards(fetch(), count)
         except Exception as e:  # a failed read is retried; it never counts as a pass
             verdict, reasons = "wait", [f"the checks API could not be read: {e}"]
         if verdict != "wait":
@@ -220,7 +231,11 @@ def decide(
         return True, ["documentation only: the shards are not required"]
     else:
         out.append("not documentation only (or the classifier is not on main yet)")
-    ok, why = wait_for_shards(fetch or gh_fetch(ns.repository, ns.head), **wait)  # type: ignore[arg-type]
+    ok, why = wait_for_shards(
+        fetch or gh_fetch(ns.repository, ns.head),
+        count=getattr(ns, "shard_count", SHARD_COUNT),
+        **wait,
+    )  # type: ignore[arg-type]
     return ok, out + why
 
 
@@ -233,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--head", required=True)
     ap.add_argument("--lane-tool", default="", help="main's tools/docs_lane.py (empty: none)")
     ap.add_argument("--labels", default="")
+    ap.add_argument("--shard-count", type=int, default=SHARD_COUNT, help="ci's test shard count")
     ns = ap.parse_args(argv)
     ok, reasons = decide(ns)
     for line in reasons:
