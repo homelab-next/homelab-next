@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+name: ci-unowned-red
+
+# Every 10 minutes: the open pull requests whose newest commit has a required check that failed
+# 30 minutes or more ago (no newer push: a push makes a new commit) go into one issue,
+# `CI: unowned red PRs`, which is opened, edited when the list changes, and closed when it is empty
+# (tools/ci_unowned_red.py).  Optional paging: the repository secret ALERT_PUSH_URL (the whole push-notification topic
+# URL, for example a public push-service topic with an unguessable name); without it nothing is sent.
+# GitHub-hosted runners cannot reach a private-network notification server.  Runs from the default branch.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-unowned-red
+  cancel-in-progress: false
+
+# Action pins below are full commit SHAs; the trailing comment names the release.
+
+jobs:
+  alert:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      checks: read
+      statuses: read
+      issues: write  # the one alert issue
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: list the red pull requests and update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ALERT_PUSH_URL: ${{ secrets.ALERT_PUSH_URL }}
+        run: python3 tools/ci_unowned_red.py
