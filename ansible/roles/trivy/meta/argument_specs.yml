@@ -15,6 +15,10 @@ argument_specs:
         type: str
         description: "Release download root (https); a lab mirror with the same layout may stand in for it."
         default: https://github.com/aquasecurity/trivy/releases/download
+      trivy_http_proxy: &http_proxy
+        type: str
+        description: "Forward proxy for the release-package fetch only (scans do not leave the host); empty = direct. The sha256 is still checked, so a proxy that corrupts or swaps the download fails the install."
+        default: ""
       trivy_checksums_release: &sums_release
         type: str
         description: "The version trivy_checksums belongs to; refused unless it equals trivy_version."
@@ -119,6 +123,7 @@ argument_specs:
       trivy_cli: *cli
       trivy_version: *version
       trivy_release_url: *release_url
+      trivy_http_proxy: *http_proxy
       trivy_checksums_release: *sums_release
       trivy_checksums: *sums
       trivy_schedule: *schedule
