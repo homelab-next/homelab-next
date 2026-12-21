@@ -260,6 +260,9 @@ RUNNABLE = (
     "watch-cti-freshness",
     "watch-honeypot-lake",
     "watch-llm-server",
+    "approved-dispatch",
+    "approved-sweep",
+    "executor-digest",
 )
 #: deployable (notify.page's handler is in the tree, a schedule pins the producer) and deliberately
 #: not pinned: nothing writes their table (table:cti.watch) yet, so they stay reference packs

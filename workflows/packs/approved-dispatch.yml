@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+# X01: a proposal the broker accepted (a person's approval, or the policy approver's) wakes the
+# executor's dispatcher at once, instead of on the next sweep (X02).  The broker emits
+# `homelabnext.decision.returned` for every decision it records, `vault.gate` ones included; the
+# event names the broker request and not the proposal's file, so the step sends NO task: the
+# dispatcher lists `human/approved/` itself and diffs it against its ledger.  Any `tier_used`
+# counts (human, or agent: the policy approver), only `verdict: accept` does.  One wake-up covers a burst, and the
+# site's rule coalesces on the source for 300 s (docs/stackstorm.md).  The pack never runs the
+# work: it queues one job, which the controller admits against live load.  The event id is the
+# idempotency key, so a redelivered event cannot queue a second job.  Not bound in the committed
+# binding: a site binds it, in shadow first.
+pack: approved-dispatch
+version: 1
+description: Queue one executor-dispatch job when the broker accepts a decision.
+trigger:
+  event: homelabnext.decision.returned
+  where:
+    - {ref: $event.source, equals: "svc:broker"}
+    - {ref: $event.data.verdict, equals: accept}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: executor-dispatch
+      idempotency_key: $event.id
+      priority: 40
+fixtures:
+  - name: human-approval-wakes-the-dispatcher
+    event:
+      specversion: "1.0"
+      id: evt-x01-0001
+      source: svc:broker
+      type: homelabnext.decision.returned
+      time: "2026-01-01T00:00:00Z"
+      subject: req-0001
+      data: {decision_id: req-0001, verdict: accept, confidence: 1.0, tier_used: human}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: executor-dispatch, idempotency_key: evt-x01-0001, priority: 40}
+          result: executed
+  - name: agent-approval-wakes-the-dispatcher
+    event:
+      specversion: "1.0"
+      id: evt-x01-0002
+      source: svc:broker
+      type: homelabnext.decision.returned
+      time: "2026-01-01T00:01:00Z"
+      subject: req-0002
+      data: {decision_id: req-0002, verdict: accept, confidence: 1.0, tier_used: agent}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: executor-dispatch, idempotency_key: evt-x01-0002, priority: 40}
+          result: executed
+  - name: a-denial-does-not-wake-it
+    event:
+      specversion: "1.0"
+      id: evt-x01-0003
+      source: svc:broker
+      type: homelabnext.decision.returned
+      time: "2026-01-01T00:02:00Z"
+      subject: req-0003
+      data: {decision_id: req-0003, verdict: reject, confidence: 1.0, tier_used: human}
+    expect:
+      triggered: false
+      calls: []
+  - name: another-source-cannot-declare-an-approval
+    event:
+      specversion: "1.0"
+      id: evt-x01-0004
+      source: svc:handoff-watch
+      type: homelabnext.decision.returned
+      time: "2026-01-01T00:03:00Z"
+      subject: req-0004
+      data: {decision_id: req-0004, verdict: accept, confidence: 1.0, tier_used: human}
+    expect:
+      triggered: false
+      calls: []
