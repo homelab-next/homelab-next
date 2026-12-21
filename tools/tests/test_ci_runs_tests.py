@@ -107,10 +107,29 @@ NO_NETWORK_SELECTED = NO_NETWORK.replace(
 )
 assert NO_NETWORK_SELECTED != NO_NETWORK
 
+#: the test job's form: every ``HNX_`` variable the step sets is handed to ``env`` by name the same
+#: way; the HNX_REQUIRE_* lists were lost to sudo too, so a broken extra, tool or Go build skipped
+#: instead of failing (2026-12-21)
+SHARD_ENV_BY_NAME = (
+    "HNX_TEST_IGNORE",
+    "HNX_REQUIRE_GO",
+    "HNX_CONTROLLER_BIN",
+    "HNX_REQUIRE_MODULES",
+    "HNX_REQUIRE_TOOLS",
+)
+NO_NETWORK_SHARDS = NO_NETWORK.replace(
+    '"LOGNAME=$(id -un)" ',
+    '"LOGNAME=$(id -un)" ' + "".join(f'"{k}=${k}" ' for k in SHARD_ENV_BY_NAME),
+)
+
 
 def without_network(run: str) -> str:
     """A run less the :data:`NO_NETWORK` wrapper, if it has it: the command run inside."""
-    return run.removeprefix(NO_NETWORK_SELECTED).removeprefix(NO_NETWORK)
+    return (
+        run.removeprefix(NO_NETWORK_SHARDS)
+        .removeprefix(NO_NETWORK_SELECTED)
+        .removeprefix(NO_NETWORK)
+    )
 
 
 def _ci():
@@ -187,8 +206,10 @@ def shard_problems(doc, run: str) -> list[str]:
     if (test.get("strategy") or {}).get("matrix", {}).get("shard") != list(range(1, n + 1)):
         out.append(f"test: the matrix must run shards 1..{n}, the select step's TEST_SHARDS")
     (step,) = [s for s in test.get("steps") or [] if without_network(s.get("run", "")) == run]
-    if not step.get("run", "").startswith(NO_NETWORK_SELECTED):
-        out.append("test: the wrapper must hand HNX_TEST_IGNORE to env by name (sudo drops it)")
+    if not step.get("run", "").startswith(NO_NETWORK_SHARDS):
+        out.append(
+            "test: the wrapper must hand every HNX_ variable to env by name (sudo drops them)"
+        )
     env = step.get("env") or {}
     if env.get("SHARD") != "${{ matrix.shard }}":
         out.append("test: SHARD must be the job's own ${{ matrix.shard }}")
@@ -511,7 +532,7 @@ def network_problems(doc) -> list[str]:
     return [
         f"the suite runs with the network: {r!r}"
         for r in full
-        if not r.startswith((NO_NETWORK, NO_NETWORK_SELECTED))
+        if not r.startswith((NO_NETWORK, NO_NETWORK_SELECTED, NO_NETWORK_SHARDS))
     ]
 
 
@@ -548,7 +569,7 @@ def test_the_suite_runs_without_the_network():
     assert network_problems(_edited(unwrap))
     # the selection is the same either way, but for the wrapper's own part of it
     assert selection_problems(_edited(unwrap)) == [
-        "test: the wrapper must hand HNX_TEST_IGNORE to env by name (sudo drops it)"
+        "test: the wrapper must hand every HNX_ variable to env by name (sudo drops them)"
     ]
 
 
@@ -956,3 +977,19 @@ def test_the_lane_condition_is_allowed_on_the_test_job_only():
 )
 def test_a_test_ok_that_would_pass_without_the_suite_is_caught(edit):
     assert selection_problems(_edited(edit))
+
+
+def test_every_sudo_step_hands_its_hnx_variables_to_env_by_name():
+    """The hosted image's sudo ignores ``-E``, so a step that sets an ``HNX_`` variable and runs
+    pytest under ``sudo -E`` must name each one on its ``env`` line, or the tests never see it."""
+    doc = _ci()
+    problems = []
+    for job_name, job in doc["jobs"].items():
+        for step in job.get("steps") or []:
+            run = step.get("run") or ""
+            if "sudo -E env" not in run:
+                continue
+            for key in step.get("env") or {}:
+                if key.startswith("HNX_") and f'"{key}=${key}"' not in run:
+                    problems.append(f"{job_name}: {key} is set but not handed to env by name")
+    assert problems == []
