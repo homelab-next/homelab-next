@@ -5,8 +5,8 @@ summary_of: outline:sha256:08cfa44ea9698fc0
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: the product-name lint
 
-> Part of [the module manifest](../modules.md) ([[modules]]), the draft for operator review
-> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), proposed).
+> Part of [the module manifest](../modules.md) ([[modules]])
+> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), accepted).
 
 ## The product-name lint (rule 1)
 

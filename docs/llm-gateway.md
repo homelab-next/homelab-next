@@ -340,7 +340,7 @@ come from the role table, not from the gateway itself. The lab ships two target 
 `targets/inference-gateway.yml` (LiteLLM) and `targets/inference-own-gateway.yml` (the lab's own
 gateway on the conformance spec, below). Switching gateways means a renderer for the new
 product, a target file, and passing this suite.
-[ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) (proposed) takes that
+[ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) (accepted) takes that
 exit with the lab's own gateway, which reads a product-neutral `gateway/gateway.json`; LiteLLM
 stays deployed until that gateway passes this suite.
 
