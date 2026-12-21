@@ -758,7 +758,35 @@ register is edited in its repository, the hub only shows a snapshot of it.
 | `scopes.yml` (optional) | `/lessons`, `/runbooks` | scope rules for the Lessons page (below). Missing: nothing is scoped. Malformed: a banner, and every record is shown |
 | `runbooks.yml` | `/runbooks` | a header line (how many runbooks of each kind) and one tile per kind (`?status=<kind>`, with its checklist-step count); per runbook, a coloured kind badge, step count and how many lessons apply (how many of them open), then summary, access, **gotchas** (the register's `gotchas` list, shown before the checklist), a checklist whose every step carries its own verify, key files, rollback, and every lesson sharing a systems tag (tags compared with `_` and `-` equal). 20 runbooks a page, so a page stays under 400 kB |
 | `invariants.yml`, `invariants.results.json` | `/invariants` | a header (*Now*, *Criteria*, *Checked*, *Worst pillar*) over a grid with one row per pillar and one cell per criterion: pass is an outlined tick, fail a filled cross, error `!`, untested a dashed `?`, deferred a dotted dash (never colour alone), with `hold/live` per pillar. A cell links to `?id=<criterion>`, the drill-down: statement, why it matters, observable, expected, last result (status, `checked_at`, `last_seen`, evidence), check, and what to do (or a loud "No remediation recorded" on a red); the grid stays above it. Below the grid the list is sorted fail, error, untested, pass, deferred and every row is collapsed: a non-pass row shows the first line of its evidence, and a red with no remediation says so. An `auto` criterion with no result is `untested`; without the results file the page says so (a banner) and shows no red cells |
+| `rfi-feed.json` (optional) | `/kanban` | the board's first column, `rfi` ("Open RFIs/Tasks"): the vault's open tasks (soonest LTOV first) and approved items (oldest first), the count in the column head (below). Cards written by hand in that column are not shown |
 | `meta.json` | every page | `{"commit", "fetched_at"}`: the git commit the files are a snapshot of and when they were fetched |
+
+**The RFI column** (`rfi-feed.json`). The first Kanban column is generated, not edited: it is what is
+waiting in the vault, the open tasks of `tasking/queue.md` and the approved items in
+`human/approved/` that have not been moved to `human/completed/` (one with a completion request filed stays, marked, until then). `hnx status rfi-feed --snapshot DIR
+--out FILE [--prom FILE] [--stale-after SECONDS]` (`homelabnext/status/rfi_feed.py`) reads a vault
+snapshot (a directory holding `tasking/queue.md`, which must have its `## Open tasks` section, `human/approved/`, `human/completed/` and
+`proposed/`) into one JSON file, `hnx-rfi-feed/1`: per task `id`, `title` (its action), `created` and
+`ltov` (by the queue's rules: created plus 7 days when missing, clamped to 24 hours to 7 days); per approved item
+`file`, `title` (the front matter's), `agent`, `date` (filed), `kind` (its `type`) and
+`completion_filed` (a completion request in `proposed/` lists it under `related:`); the counts, when
+it was generated, and the snapshot's own age (the age of the snapshot directory, which the vault sync
+builds afresh and swaps in whole). Titles and metadata only, never a body. Whatever puts `rfi-feed.json`
+into the register directory owns its freshness, like `meta.json`.
+
+The column is the feed's order, with the total (tasks plus approved items) in its head and the same
+cap and `+N more` link as the others. A task shows its LTOV (`LTOV passed` once it has); an approved item
+its file, its filing date and how many days ago that was, and `completion filed` once one is in
+`proposed/`. **It never looks like zero when it is not measured.** A feed that is missing, unreadable, not
+JSON, of another format, an error document (the exporter could not read its snapshot), carrying more than
+10,000 items of one kind, or whose content is older than two hours (the feed's age plus the snapshot's age
+when it was made) turns the column head to `not measured` and the column body to the reason and the age of
+what it last had; the *Waiting* line of the answer block says the same. The rest of the board is not affected.
+`--prom` also writes the check's gauges, for an invariant: `hnx_rfi_feed_items` (what the feed
+carries), `hnx_rfi_feed_snapshot_items` (the snapshot counted again by a plainer pass),
+`hnx_rfi_feed_count_difference` (written only when the snapshot is younger than `--stale-after`, so a stale
+measurement reads "could not measure", not "pass"), `hnx_rfi_feed_snapshot_age_seconds` and
+`hnx_rfi_feed_check_timestamp_seconds`.
 
 **Scopes** (`scopes.yml`, optional). A register can be split into named scopes, for example two
 generations of one estate, so the Lessons page leads with live work and keeps the rest one click

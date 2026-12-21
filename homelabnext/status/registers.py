@@ -16,6 +16,13 @@ the hub's own stylesheet) from YAML register files in ``DIR``:
                                             pass/fail of ``invariants.results.json``
 ======================  ==================  ======================================================
 
+The first Kanban column (``rfi``, "Open RFIs/Tasks") is not in ``kanban.yml``: it is the vault's
+open tasks and approved items, read from ``rfi-feed.json`` in the same directory (the document
+:mod:`homelabnext.status.rfi_feed` exports, soonest LTOV first and then the approved items oldest
+first).  A feed that is missing, unreadable, malformed, an error document or older than
+:data:`RFI_STALE_AFTER_S` makes the column say "not measured" with the reason and the age of what it
+last had, never an empty column.  The rest of the board does not depend on it.
+
 ``meta.json`` (``{"commit", "fetched_at"}``) says which git commit the files are a snapshot of
 and when they were fetched; every page shows both and a loud STALE banner when the snapshot is
 older than :data:`STALE_AFTER_S`.  The pages are withheld (ADR-0033 decision 8): private group,
@@ -59,6 +66,7 @@ import yaml
 
 from homelabnext._yaml import UniqueKeyStrDateLoader
 
+from . import rfi_feed
 from .render import _e, nav_html, shell_html, style_hash
 
 __all__ = ["MAX_FILE_BYTES", "PAGE_SIZE", "ROUTES", "STALE_AFTER_S", "RegistersSite"]
@@ -82,6 +90,10 @@ RESULTS_FILE = "invariants.results.json"
 SCOPES_FILE = "scopes.yml"
 META_FILE = "meta.json"
 MAX_FILE_BYTES = 16 * 1024 * 1024
+#: the RFI feed's file name, and how old its content may be before the column is "not measured"
+RFI_FILE = rfi_feed.FEED_FILE
+RFI_COLUMN = "rfi"
+RFI_STALE_AFTER_S = 2 * 3600
 MAX_META_BYTES = 64 * 1024
 #: a snapshot older than this is shown with a loud STALE banner
 STALE_AFTER_S = 2 * 3600
@@ -811,20 +823,23 @@ class RegistersSite:
             for r in loaded.rows
             if _is_project(r.d) and r.d.get("id")
         }
-        counts = Counter(_t(r.d.get("column")) or "?" for r in loaded.rows)
+        rows, rfi = self._with_rfi(loaded.rows, titles, now)
+        counts = Counter(_t(r.d.get("column")) or "?" for r in rows)
         want = params.get("status")
         listing = bool(want) or "id" in params
         owner_counts = Counter(
             o
-            for r in loaded.rows
+            for r in rows
             if (_t(r.d.get("column")) or "?") != "done"
             and (o := _owner(r.d))
             and _VALUE.fullmatch(o)
         )
         visible = {c: n for c, n in counts.items() if c != "done"}
+        if rfi is not None and not rfi.ok:
+            visible.pop(RFI_COLUMN, None)  # a chip with a number would read as zero
         out = []
         if not listing:
-            out.append(self._kanban_answer(loaded.rows, titles, now))
+            out.append(self._kanban_answer(rows, titles, now, rfi))
         out += [
             _search(route, params, "Search cards"),
             _chips(route, params, "owner", owner_counts),
@@ -832,13 +847,32 @@ class RegistersSite:
             _filter_note(route, params),
         ]
         if listing:
-            out += self._kanban_list(route, params, loaded.rows, cols, titles, projects, now)
+            out += self._kanban_list(route, params, rows, cols, titles, projects, now, rfi)
         else:
-            out.append(_board(route, params, loaded.rows, cols, subtitles, projects, now, counts))
+            out.append(_board(route, params, rows, cols, subtitles, projects, now, counts, rfi))
         return "".join(out)
 
-    def _kanban_answer(self, rows: Sequence[_Row], titles: Mapping[str, str], now: float) -> str:
-        """Moving / Stuck / Projects, over the open cards before any filter."""
+    def _with_rfi(
+        self, rows: Sequence[_Row], titles: Mapping[str, str], now: float
+    ) -> tuple[Sequence[_Row], rfi_feed.FeedState | None]:
+        """The board's rows with the ``rfi`` column filled from the feed, and the feed's state.
+        Only when the board has that column: hand-written cards in it are dropped (the column is
+        generated).  ``None`` for a board without the column."""
+        if RFI_COLUMN not in titles:
+            return rows, None
+        state = rfi_feed.load_feed(self.root / RFI_FILE, now, stale_after_s=RFI_STALE_AFTER_S)
+        kept = [r for r in rows if (_t(r.d.get("column")) or "?") != RFI_COLUMN]
+        cards = _feed_cards(state, now)
+        return [*kept, *(_Row(c, _hay(c)) for c in cards)], state
+
+    def _kanban_answer(
+        self,
+        rows: Sequence[_Row],
+        titles: Mapping[str, str],
+        now: float,
+        rfi: rfi_feed.FeedState | None = None,
+    ) -> str:
+        """Waiting / Moving / Stuck / Projects, over the open cards before any filter."""
         live = [r.d for r in rows if (_t(r.d.get("column")) or "?") != "done"]
         by = Counter(_t(d.get("column")) or "?" for d in live)
 
@@ -867,8 +901,23 @@ class RegistersSite:
         proj = f"{projects} open; {len(stale)} with no step closed in {AGE_WATCH_DAYS} days"
         if links:
             proj += f": {links}"
+        waiting = []
+        if rfi is not None:
+            label = _e(re.sub(r"\s*\([^)]*\)\s*$", "", titles.get(RFI_COLUMN, RFI_COLUMN)))
+            if rfi.ok:
+                tasks, appr = len(rfi.tasks), len(rfi.approved)
+                text = (
+                    f"{rfi.total} {label} ({tasks} task{'s' * (tasks != 1)}, "
+                    f"{appr} approved item{'s' * (appr != 1)}"
+                )
+                if rfi.completion_filed:
+                    text += f", {rfi.completion_filed} with a completion filed"
+                waiting = [("Waiting", text + ").")]
+            else:
+                waiting = [("Waiting", f"{label} not measured: {_e(rfi.reason)}.")]
         return _answer(
             [
+                *waiting,
                 (
                     "Moving",
                     f"{by.get('progress', 0)} {name('progress')}, {by.get('todo', 0)} "
@@ -888,6 +937,7 @@ class RegistersSite:
         titles: Mapping[str, str],
         projects: Mapping[str, str],
         now: float,
+        rfi: rfi_feed.FeedState | None = None,
     ) -> list[str]:
         order = {cid: i for i, (cid, _) in enumerate(cols)}
         want = params.get("status")
@@ -904,13 +954,18 @@ class RegistersSite:
                 continue
             rows.append((col, r))
         rows.sort(key=lambda cr: _date_key(cr[1].d), reverse=True)
+        # the RFI column keeps the feed's order (soonest LTOV first, then oldest approved first)
+        rows.sort(key=lambda cr: cr[1].d.get("_order", 0) if cr[0] == RFI_COLUMN else 0)
         rows.sort(key=lambda cr: order.get(cr[0], len(order)))
         page_rows, page, pages = _paginate(rows, params, KANBAN_PAGE_SIZE)
         out = [
-            '<p class="muted">The RFI column is generated from the task queue and is not part '
-            "of this snapshot. Completed cards are the archive: <code>?status=done</code>.</p>",
-            _pager(route, params, page, pages, len(rows), KANBAN_PAGE_SIZE),
+            '<p class="muted">The RFI column is the vault\'s open tasks and approved items, read '
+            "from the feed the vault's host exports, not from this snapshot. Completed cards are "
+            "the archive: <code>?status=done</code>.</p>",
         ]
+        if rfi is not None and not rfi.ok and want in (None, RFI_COLUMN):
+            out.append(_rfi_note(rfi))
+        out.append(_pager(route, params, page, pages, len(rows), KANBAN_PAGE_SIZE))
         last = None
         opened = "id" in params
         for col, r in page_rows:
@@ -1331,6 +1386,7 @@ def _board(
     projects: Mapping[str, str],
     now: float,
     counts: Mapping[str, int],
+    rfi: rfi_feed.FeedState | None = None,
 ) -> str:
     """The open columns side by side: the file's order, then any column only cards name."""
     board = [(cid, title) for cid, title in cols if cid != "done"]
@@ -1355,14 +1411,20 @@ def _board(
     out = ['<div class="board">']
     for i, (cid, title) in enumerate(board):
         cards = grouped[cid]
-        cards.sort(key=_date_key, reverse=True)
+        generated = cid == RFI_COLUMN and rfi is not None
+        if not generated:  # the RFI column keeps the feed's order
+            cards.sort(key=_date_key, reverse=True)
         cards.sort(key=lambda d: bool(d.get("parked")))
         k = cid if cid in _COLUMN_CLASS else "other"
         pill = f"{len(cards)} / {totals[cid]}" if filtered else str(totals[cid])
+        if generated and not rfi.ok:
+            pill = "not measured"
         out.append(
             f'<section class="kcol c-{k}"><h3>{_e(title)} <span class="cnt">{pill}</span></h3>'
         )
-        if not cards:
+        if generated and not rfi.ok:
+            out.append(_rfi_note(rfi))
+        elif not cards:
             sub = subtitles.get(cid) if i == 0 and not totals[cid] else None
             out.append(f'<p class="muted">{_e(sub) if sub else "none"}</p>')
         out += [
@@ -1377,6 +1439,68 @@ def _board(
         out.append("</section>")
     out.append("</div>")
     return "".join(out)
+
+
+def _rfi_note(state: rfi_feed.FeedState) -> str:
+    """The RFI column's body when the feed cannot be trusted: the reason and the content's age."""
+    age = (
+        f" The newest data is {_e(_human_age(state.age_s))} old." if state.age_s is not None else ""
+    )
+    return f'<p class="muted">not measured: {_e(state.reason)}.{age}</p>'
+
+
+def _feed_cards(state: rfi_feed.FeedState, now: float) -> list[dict[str, Any]]:
+    """The feed as kanban cards of column ``rfi``, in the feed's order (``_order``): the same
+    card the page draws for any other, so the column looks like its neighbours."""
+    cards: list[dict[str, Any]] = []
+    if not state.ok:
+        return cards
+    for t in state.tasks:
+        ltov = t.get("ltov", "")
+        passed = False
+        parsed = rfi_feed.parse_iso(ltov)
+        if parsed is not None:
+            passed = parsed.timestamp() <= now
+        created = t.get("created", "")[:10]
+        cards.append(
+            {
+                "id": t["id"],
+                "title": t.get("title") or t["id"],
+                "column": RFI_COLUMN,
+                "date": created,
+                "tags": [
+                    {"class": "tag-priority-high", "text": "LTOV passed"} if passed else
+                    {"class": "tag-priority-medium", "text": f"LTOV {ltov[:10]}"}
+                ],
+                "body": [f"Created {created or 'unknown'}; LTOV {ltov or 'unknown'}."],
+                "_order": len(cards),
+            }
+        )  # fmt: skip
+    for a in state.approved:
+        date = a.get("date", "")
+        days = _days(date, now)
+        filed = (
+            f"Filed {date}, {days} days ago." if days is not None else "Filing date not recorded."
+        )
+        tags = [{"class": "tag-owner", "text": f"agent:{a.get('agent') or 'unknown'}"}]
+        if a.get("kind"):
+            tags.append({"class": "tag-jcode", "text": a["kind"].replace("-", " ")})
+        tags.append(
+            {"class": "tag-priority-medium", "text": "completion filed"}
+            if a.get("completion_filed")
+            else {"class": "tag-priority-low", "text": "approved, unbuilt"}
+        )
+        cards.append(
+            {
+                "title": a.get("title") or a["file"],
+                "column": RFI_COLUMN,
+                "date": date,
+                "tags": tags,
+                "body": [f"<code>human/approved/{_e(a['file'])}</code>", filed],
+                "_order": len(cards),
+            }
+        )
+    return cards
 
 
 def _tag_badge(cls: Any, text: str) -> str:
