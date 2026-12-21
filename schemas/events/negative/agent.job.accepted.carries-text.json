@@ -1,0 +1,19 @@
+{
+  "specversion": "1.0",
+  "id": "evt-0024",
+  "source": "svc:orchestrator",
+  "type": "homelabnext.agent.job.accepted",
+  "time": "2026-01-01T00:00:00Z",
+  "subject": "run-0003",
+  "data": {
+    "run_id": "run-0003",
+    "agent_key": "demo-monitor",
+    "profile_revision": "rev-1",
+    "shadow": false,
+    "mode": "shadow",
+    "verdict": "no-page",
+    "resubmits": 0,
+    "checks_failed": [],
+    "message": "all fine"
+  }
+}

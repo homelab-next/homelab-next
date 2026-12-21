@@ -145,6 +145,7 @@ func eventBuilder(source, gatewayTagPrefix string, logf func(format string, args
 			}
 			types = t
 		}
+		acc, hasAcc := acceptanceEvent(source, j, time.Now().UTC())
 		at := time.Now().UTC()
 		var out []store.OutboxEvent
 		for _, typ := range types {
@@ -163,6 +164,13 @@ func eventBuilder(source, gatewayTagPrefix string, logf func(format string, args
 				continue
 			}
 			out = append(out, store.OutboxEvent{ID: e.ID, Body: body})
+		}
+		if hasAcc && (j.State == store.StateDone || j.State == store.StateFailed) {
+			if body, err := json.Marshal(acc); err != nil {
+				logf("queue: run=%s cannot encode %s: %v", j.RunID, acc.Type, err)
+			} else {
+				out = append(out, store.OutboxEvent{ID: acc.ID, Body: body})
+			}
 		}
 		return out
 	}

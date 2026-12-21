@@ -540,7 +540,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		local_backend_used, input_tokens, output_tokens, reasoning_tokens, api_calls, retry_of_run_id,
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
-		failure_class, resubmits, parent_profile_revision, model, task_sha256,
+		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -934,6 +934,13 @@ func (s *Store) AgentLastCallPromptP90(agentKey string, limit int) (p90 int, n i
 	return vals[rank-1], len(vals), nil
 }
 
+// UpdateAcceptance records the acceptance record (closed JSON, accept.Record) of a run. It runs
+// before the run's terminal transition, so the events built in that transaction can read it.
+func (s *Store) UpdateAcceptance(runID, record string) error {
+	_, err := s.db.Exec(`UPDATE jobs SET acceptance = ? WHERE run_id = ?`, nullIfEmpty(record), runID)
+	return err
+}
+
 // UpdatePromptProvenance records what a dispatch was fed: the lesson and runbook ids put into the
 // prompt and the final prompt's SHA-256 and length. It runs before the runner starts.
 func (s *Store) UpdatePromptProvenance(runID string, lessonIDs, runbookIDs []string, promptSHA256 string, promptBytes int) error {
@@ -1114,7 +1121,7 @@ func scanJob(row scannable) (*Job, error) {
 	var completed, failed, cacheReadTokens, promptBytes, attempts sql.NullInt64
 	var turnExitReason, auxByTask, injLessons, injRunbooks, promptSHA sql.NullString
 	var costUSD sql.NullFloat64
-	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA sql.NullString
+	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA, acceptance sql.NullString
 	var resubmits sql.NullInt64
 
 	if err := row.Scan(
@@ -1125,7 +1132,7 @@ func scanJob(row scannable) (*Job, error) {
 		&localBackendUsed, &inputTokens, &outputTokens, &reasoningTokens, &apiCalls, &retryOfRunID,
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
-		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &retriedBy,
+		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
@@ -1144,6 +1151,7 @@ func scanJob(row scannable) (*Job, error) {
 	j.ResultPath, j.EvidenceRefs = resultPath.String, evidenceRefs.String
 	j.TaskDescription = taskDescription.String
 	j.TaskSHA256 = taskSHA.String
+	j.Acceptance = acceptance.String
 	j.ResponseBody = responseBody.String
 	j.LocalBackendUsed = localBackendUsed.String
 	j.InputTokens = int(inputTokens.Int64)

@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# N02: an agent run whose output met its acceptance contract (agent.job.accepted) and whose verdict
+# is `page` pages the operator, with the agent and the run.  The controller parsed the verdict from
+# the answer's last VERDICT line into an enum token (page, no-page, could-not-measure, none), so
+# this pack matches a token, never text; every other verdict, and a run whose checks failed
+# (agent.job.rejected: N04's) or could not be measured (no event), is quiet here.  The page names
+# the agent and the run id and carries no text from the run or the finding: the run's finding is
+# where the detail is.  Notify only, nothing dispatches, so the renderer's coalesce rule (a rule
+# whose pack submits agent work) does not apply; a site still folds a burst of one agent's pages by
+# binding the rule with coalesce {key: $event.data.agent_key, window_s: 600}.  Bound in shadow by
+# the site first (it records the page it would send, nothing more).  Replaces hnx-verdict-notify
+# once its pages match this pack's in shadow.
+pack: agent-accepted-page
+version: 1
+description: Page the operator when an accepted agent run reports the verdict page.
+trigger:
+  event: homelabnext.agent.job.accepted
+  where:
+    - {ref: $event.source, in: ["svc:orchestrator", "svc:llm-orchestrator", "svc:agent-jobs"]}
+    - {ref: $event.data.verdict, in: [page]}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: page
+    kind: action
+    action: notify.page
+    target: svc:notify
+    params:
+      rota: lab-watch
+      alert_id: $event.data.run_id
+      title: "agent verdict: page"
+      agent: $event.data.agent_key
+      run_id: $event.data.run_id
+fixtures:
+  - name: page-verdict-pages
+    event:
+      specversion: "1.0"
+      id: evt-accepted-0001
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0001
+      data: {run_id: run-0001, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: page, resubmits: 0}
+    expect:
+      calls:
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: run-0001, title: "agent verdict: page", agent: demo-monitor, run_id: run-0001}
+          result: executed
+  - name: enforce-mode-page-verdict-pages
+    event:
+      specversion: "1.0"
+      id: evt-accepted-0002
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0002
+      data: {run_id: run-0002, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: enforce, checks_failed: [], verdict: page, resubmits: 0}
+    expect:
+      calls:
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: run-0002, title: "agent verdict: page", agent: demo-monitor, run_id: run-0002}
+          result: executed
+  - name: old-controller-source-pages
+    event:
+      specversion: "1.0"
+      id: evt-accepted-0003
+      source: svc:llm-orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0003
+      data: {run_id: run-0003, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: page, resubmits: 0}
+    expect:
+      calls:
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: run-0003, title: "agent verdict: page", agent: demo-monitor, run_id: run-0003}
+          result: executed
+  - name: no-page-verdict-is-quiet
+    event:
+      specversion: "1.0"
+      id: evt-accepted-0004
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0004
+      data: {run_id: run-0004, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: no-page, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []
+  - name: could-not-measure-verdict-is-quiet
+    event:
+      specversion: "1.0"
+      id: evt-accepted-0005
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0005
+      data: {run_id: run-0005, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: could-not-measure, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []
+  - name: none-verdict-is-quiet
+    event:
+      specversion: "1.0"
+      id: evt-accepted-0006
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0006
+      data: {run_id: run-0006, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: none, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []
+  - name: another-producer-ignored
+    event:
+      specversion: "1.0"
+      id: evt-accepted-0007
+      source: svc:status-hub
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0007
+      data: {run_id: run-0007, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: page, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []

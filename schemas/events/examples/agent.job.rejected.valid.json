@@ -1,0 +1,22 @@
+{
+  "specversion": "1.0",
+  "id": "evt-0030",
+  "source": "svc:orchestrator",
+  "type": "homelabnext.agent.job.rejected",
+  "time": "2026-01-01T00:00:00Z",
+  "severity": "medium",
+  "subject": "run-0003",
+  "data": {
+    "run_id": "run-0003",
+    "agent_key": "demo-monitor",
+    "profile_revision": "rev-1",
+    "shadow": false,
+    "mode": "shadow",
+    "verdict": "none",
+    "resubmits": 0,
+    "checks_failed": [
+      "finding-written",
+      "verdict-line"
+    ]
+  }
+}

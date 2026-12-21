@@ -122,6 +122,9 @@ type Job struct {
 	// value a caller sets is ignored). Admission compares tasks by it and never reads their text
 	// (ListForAdmission). Empty on a row created before the column existed.
 	TaskSHA256 string
+	// Acceptance is the acceptance verifier's record (closed JSON: accept.Record); "" when the
+	// profile has no contract or the run never reached the check.
+	Acceptance string
 
 	// ResponseBody is what the run produced (the runner's response text), stored when the run
 	// reaches a terminal state; empty until then and on runs that produced nothing.

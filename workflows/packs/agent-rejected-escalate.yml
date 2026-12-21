@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# N04: an agent run that exited cleanly but failed at least one check of its acceptance contract
+# (agent.job.rejected) pages the operator, naming the agent, the run and the failed check ids
+# (`checks_failed`: ids only, the controller never sends a check's message or any text from the
+# run).  It fires in both contract modes: in shadow the job is unchanged and the page is how a
+# reject is seen; in enforce the job also failed with class rejected (agent.job.failed, reason
+# rejected, which A02 does not retry).  A run whose checks could not be measured (a fault of the
+# environment) is neither accepted nor rejected and sends no event.  Notify only, nothing dispatches,
+# so the renderer's coalesce rule does not apply; a site folds a burst of one agent's rejects by
+# binding the rule with coalesce {key: $event.data.agent_key, window_s: 600}.  Bound in shadow by
+# the site first.
+pack: agent-rejected-escalate
+version: 1
+description: Page the operator, naming the agent and the failed checks, when an agent run's output is rejected.
+trigger:
+  event: homelabnext.agent.job.rejected
+  where:
+    - {ref: $event.source, in: ["svc:orchestrator", "svc:llm-orchestrator", "svc:agent-jobs"]}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: page
+    kind: action
+    action: notify.page
+    target: svc:notify
+    params:
+      rota: lab-watch
+      alert_id: $event.data.run_id
+      title: "agent output rejected"
+      agent: $event.data.agent_key
+      run_id: $event.data.run_id
+      checks_failed: $event.data.checks_failed
+fixtures:
+  - name: shadow-reject-pages
+    event:
+      specversion: "1.0"
+      id: evt-rejected-0001
+      source: svc:orchestrator
+      type: homelabnext.agent.job.rejected
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0001
+      data: {run_id: run-0001, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [finding-written, verdict-line], verdict: none, resubmits: 0}
+    expect:
+      calls:
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: run-0001, title: "agent output rejected", agent: demo-monitor, run_id: run-0001, checks_failed: [finding-written, verdict-line]}
+          result: executed
+  - name: enforce-reject-pages
+    event:
+      specversion: "1.0"
+      id: evt-rejected-0002
+      source: svc:orchestrator
+      type: homelabnext.agent.job.rejected
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0002
+      data: {run_id: run-0002, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: enforce, checks_failed: [verdict-line], verdict: page, resubmits: 0}
+    expect:
+      calls:
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: run-0002, title: "agent output rejected", agent: demo-monitor, run_id: run-0002, checks_failed: [verdict-line]}
+          result: executed
+  - name: another-producer-ignored
+    event:
+      specversion: "1.0"
+      id: evt-rejected-0003
+      source: svc:status-hub
+      type: homelabnext.agent.job.rejected
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0003
+      data: {run_id: run-0003, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [verdict-line], verdict: none, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []

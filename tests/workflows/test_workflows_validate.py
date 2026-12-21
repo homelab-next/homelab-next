@@ -25,6 +25,8 @@ ALL = (
     "agent-escalate",
     "agent-job-escalate",
     "alert-diagnose",
+    "agent-accepted-page",
+    "agent-rejected-escalate",
 )
 
 
@@ -253,6 +255,8 @@ RUNNABLE = (
     "agent-job-retry",
     "agent-handoff",
     "agent-stale-rerun",
+    "agent-accepted-page",
+    "agent-rejected-escalate",
     "proposal-validate-vault",
     "alert-diagnose",
     "crash-loop-triage",

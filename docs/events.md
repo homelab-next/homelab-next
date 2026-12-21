@@ -38,9 +38,12 @@ stays typed RPC. Every type under `schemas/events/` has its class here
 | `homelabnext.scope.denied` | reaction |
 | `homelabnext.swap.step` | reaction |
 | `homelabnext.agent.job.failed` | reaction |
+| `homelabnext.agent.job.accepted` | reaction |
+| `homelabnext.agent.job.rejected` | reaction |
 | `homelabnext.agent.handoff.requested` | reaction |
 | `homelabnext.ops.alert.firing` | reaction |
 | `homelabnext.agent.activity` | record |
+| `homelabnext.agent.job.started` | record |
 | `homelabnext.agent.job.finished` | record |
 | `homelabnext.project.changed` | record |
 | `homelabnext.status.observed` | record |

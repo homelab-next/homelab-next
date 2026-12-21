@@ -1,0 +1,20 @@
+{
+  "specversion": "1.0",
+  "id": "evt-0040",
+  "source": "svc:orchestrator",
+  "type": "homelabnext.agent.job.failed",
+  "time": "2026-01-01T00:00:00Z",
+  "severity": "medium",
+  "subject": "run-0005",
+  "data": {
+    "run_id": "run-0005",
+    "agent_key": "demo-monitor",
+    "profile": "profile:demo-monitor",
+    "state": "failed",
+    "reason": "rejected",
+    "attempts": 1,
+    "resubmits": 0,
+    "priority": 50,
+    "failure_class": "rejected"
+  }
+}

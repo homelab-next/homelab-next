@@ -20,6 +20,9 @@ pins:
   # the hand-off flows (docs/stackstorm.md "Hand-offs"): H01 starts the asked agent, S01 re-runs a stale one; bound by the site
   - {pack: agent-handoff, digest: "sha256:a878a84f60847220a7e388cb3e2235eddff50ab407254dceb8f8aee613ba11e4"}
   - {pack: agent-stale-rerun, digest: "sha256:4327351c49749543935b29f36ab86a2ac73448dfd62b2031d121bf264b3857e7"}
+  # the acceptance reactions (docs/stackstorm.md "Acceptance packs"): N02 pages on an accepted run whose verdict is page, N04 on a rejected run; bound by the site
+  - {pack: agent-accepted-page, digest: "sha256:40d8fa08d27ab109851ee28ef11e0000f48801c2d20e1ccca28a60afdc37d6e0"}
+  - {pack: agent-rejected-escalate, digest: "sha256:f9a671c8c8057e9ee3341212efb38c6dcaea4c24fb7b600c85fa09c65a16a659"}
   # the executor's wake-ups (docs/stackstorm.md "The executor packs"): X01 on an accepted decision, X02 every 30 minutes, X03 daily; bound by the site
   - {pack: approved-dispatch, digest: "sha256:447a0cc36f33f8f2283be235b469b6ebbfb7e3a08a73d9492572c80c822346bf"}
   - {pack: approved-sweep, digest: "sha256:8614f17ba5187f2f2a5f06ac0caa1d6c2d423031d5e5732a58cdaf1c39c3cb0b"}

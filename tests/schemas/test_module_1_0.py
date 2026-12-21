@@ -240,8 +240,8 @@ def test_schema_id_accepts_every_shipped_event_schema(schema_id):
     assert sc.errors_for(SCHEMA, doc, REG) == []
 
 
-def test_eighteen_event_schemas_were_checked():
-    assert len(EVENT_IDS) == 18 and all("." in i.rsplit("/", 2)[1] for i in EVENT_IDS)
+def test_twenty_one_event_schemas_were_checked():
+    assert len(EVENT_IDS) == 21 and all("." in i.rsplit("/", 2)[1] for i in EVENT_IDS)
 
 
 @pytest.mark.parametrize("name", sorted(NEGATIVES))

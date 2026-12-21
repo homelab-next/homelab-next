@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/events/agent.job.rejected/1.0",
+  "title": "Event homelabnext.agent.job.rejected",
+  "description": "An agent job exited cleanly and at least one check of its profile's acceptance contract failed. In mode shadow the job's state is unchanged (the event is the record); in mode enforce the job failed with failure class rejected (agent.job.failed reason rejected is published beside it). Published through the durable outbox in the transaction of the terminal transition, once per run. checks_failed lists the failed check ids; no text from the run or from the contract rides along. StackStorm's N04 (docs/stackstorm.md) escalates.",
+  "allOf": [
+    {
+      "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "homelabnext.agent.job.rejected"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "agent_key": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+            },
+            "profile_revision": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?!\\n)",
+              "description": "the agent profile's revision the run was admitted under; null when unknown"
+            },
+            "shadow": {
+              "type": "boolean",
+              "description": "the run is on the shadow lane"
+            },
+            "mode": {
+              "enum": [
+                "shadow",
+                "enforce"
+              ],
+              "description": "the acceptance contract's mode: shadow records and publishes the result and changes no job; enforce fails a rejected job (failure class rejected)"
+            },
+            "checks_failed": {
+              "type": "array",
+              "items": {
+                "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+              },
+              "uniqueItems": true,
+              "maxItems": 32,
+              "description": "the ids of the contract's failed checks, never their messages or any text from the run",
+              "minItems": 1
+            },
+            "verdict": {
+              "enum": [
+                "page",
+                "no-page",
+                "could-not-measure",
+                "none"
+              ],
+              "description": "the token parsed from the answer's last VERDICT line; none when the line is none of the three fixed ones"
+            },
+            "resubmits": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "how many whole-job resubmits precede this run in its retry lineage"
+            }
+          },
+          "required": [
+            "run_id",
+            "agent_key",
+            "profile_revision",
+            "shadow",
+            "mode",
+            "checks_failed",
+            "verdict",
+            "resubmits"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ]
+    }
+  ]
+}
