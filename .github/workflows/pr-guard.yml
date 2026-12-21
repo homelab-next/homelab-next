@@ -2,16 +2,19 @@
 name: pr-guard
 
 # Meant to be an organization-required workflow (ADR-0046 decision 2): GitHub then runs main's
-# copy of this file, so a pull request cannot edit or delete it.  It holds a pull request to the
-# full suite: unless the whole diff is documentation (main's tools/docs_lane.py) and touches no
-# workflow, action or lane file, the `test (3.13, n/N)` shards (N is the repository variable HNX_TEST_SHARDS, 48 unless set) must have really run and
-# passed on the head commit; skipped is not enough (tools/pr_guard.py decides; modules/ci-runner/README.md names
-# to check it).  The judge is main's copy of the tool too (a worktree of the base commit).
+# copy of this file, so a pull request cannot edit or delete it.  It does not repeat `ci`: the
+# required checks of the "Main" ruleset hold a pull request to its tests.  It judges only a diff
+# that could switch the tests off (a workflow, a composite action, the lane or selection tools,
+# what the lane job imports): for that one, the `test (3.13, n/N)` shards (N is the repository
+# variable HNX_TEST_SHARDS, 48 unless set) must have really run and passed on the head commit;
+# skipped is not enough.  Every other pull request passes in seconds, whatever `ci` says.
+# tools/pr_guard.py decides (modules/ci-runner/README.md); the judge is main's copy of the tool
+# too (a worktree of the base commit).
 #
-# Waiting: this starts together with ci, so the job polls the checks API every minute for at most
-# two hours (WAIT_TIMEOUT_SECONDS in the tool) and fails clearly if the shards never finish.  A
-# job that waits costs a hosted runner; a no-poll design would need workflow_run, which does not
-# report as a check on the pull request the way a required workflow does.
+# Waiting, for a guarded diff only: the job polls the checks API every minute for at most two
+# hours (WAIT_TIMEOUT_SECONDS in the tool).  A no-poll design would need workflow_run, which
+# does not report as a check on the pull request the way a required workflow does, and reading
+# the pull request's own files cannot prove that its tests ran.
 # Not required yet: the organization ruleset that requires it is the operator's step.
 on:
   pull_request:
@@ -41,14 +44,13 @@ jobs:
           fetch-depth: 0  # the base commit
           persist-credentials: false
       # standard library only: the runner's own python3 and gh, nothing installed
-      - name: the shards ran and passed, unless the pull request is documentation only
+      - name: a change that could switch the tests off needs the shards to have run and passed
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           SHARDS: ${{ vars.HNX_TEST_SHARDS || '48' }}  # the budget ci.yml's select step reads, validated the same way below
         run: |
           set -euo pipefail
@@ -56,13 +58,11 @@ jobs:
           if [ "${#SHARDS}" -gt 3 ]; then SHARDS=48; fi
           SHARDS=$((10#$SHARDS))  # the same rule as ci.yml's budget step
           if [ "$SHARDS" -lt 1 ] || [ "$SHARDS" -gt 256 ]; then SHARDS=48; fi
-          # main's copies of the judge and of the classifier, in a worktree of the base commit;
+          # main's copy of the judge, in a worktree of the base commit;
           # a base without the judge (the change that adds it) is judged by its own copy
           git worktree add --detach "$RUNNER_TEMP/judge" "$BASE"
           judge="$RUNNER_TEMP/judge/tools/pr_guard.py"
           [ -f "$judge" ] || judge=tools/pr_guard.py
-          lane="$RUNNER_TEMP/judge/tools/docs_lane.py"
-          [ -f "$lane" ] || lane=
           python3 -I "$judge" --repo-dir "$GITHUB_WORKSPACE" --repository "$REPOSITORY" \
-            --event "$EVENT" --base "$BASE" --head "$HEAD" --lane-tool "$lane" --labels "$LABELS" \
+            --event "$EVENT" --base "$BASE" --head "$HEAD" \
             --shard-count "$SHARDS"

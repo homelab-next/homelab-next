@@ -3,31 +3,40 @@
 # hnx-script:
 #   id: pr-guard
 #   kind: tool
-#   purpose: "Hold a pull request to the full suite unless its whole diff is documentation: wait for the test shards on the head commit and require that they really ran and passed."
+#   purpose: "Require that the test shards really ran and passed on a pull request that could switch them off; every other pull request passes at once, without waiting for ci."
 #   owner: maintainers
 #   trigger: [ci:pr-guard/guard]
-#   inputs: the git diff between a base and a head commit, the labels on the pull request, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), main's tools/docs_lane.py
+#   inputs: the git diff between a base and a head commit, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), only when a guarded path changed
 #   outputs: one line per reason and a final verdict line on stdout
 #   exit:
-#     "0": the pull request is documentation only (and no guarded path changed), or every shard ran and passed
-#     "1": a shard was skipped, cancelled or failed, or the wait ran out
+#     "0": no guarded path changed, or every shard ran and passed
+#     "1": a guarded path changed and a shard was skipped, cancelled or failed, or the wait ran out
 #     "2": usage error
 """The required workflow's judge: can this pull request merge without anyone trusting its own ci.yml?
 
 ``.github/workflows/pr-guard.yml`` is meant to be an organization-required workflow, so GitHub
 runs main's copy and a pull request cannot edit it.  It runs main's copy of THIS file too (a
 worktree of the base commit, ``python3 -I``), so the rules below cannot be changed by the pull
-request they judge.  The steps:
+request they judge.
 
-1. Is the pull request documentation only?  Main's ``tools/docs_lane.py`` decides, on the same
-   diff the fast lane uses; when main has no such tool the answer is no.
-2. A diff that touches one of ``FULL_SUITE_PATHS`` (the workflows, the composite actions, the
-   classifier and its reader list, this tool) turns the lane off: the full suite is required even
-   if the classifier said yes.
-3. Unless documentation only, each of the ``test (3.13, n/N)`` check runs on the head
-   commit must have completed with ``success``.  A skipped, cancelled or failed shard is a
-   failure at once; one not finished yet is waited for, every ``POLL_SECONDS``, until
-   ``WAIT_TIMEOUT_SECONDS``, then the guard fails and says which shard it was waiting for.
+``test-ok`` and the other required checks of the "Main" ruleset already hold a pull request to its
+tests, and a required check that never reports blocks the merge, so this judge does not repeat
+them.  What they cannot do is hold a pull request that changes what decides whether the tests
+run: the ``ci.yml`` that runs is the pull request's own, and its ``lane`` job runs Python from the
+pull request's checkout.  So:
+
+1. A diff (from the merge base) that touches none of the guarded paths passes at once, without
+   looking at ``ci``: a pull request whose ``ci`` fails is not red here, and no runner waits.
+2. A guarded path is one of ``FULL_SUITE_PATHS`` (the workflows, the composite actions, the
+   classifier and its reader list, the shard selection, the base rule the ``lane`` job imports,
+   this tool), or a top-level name that would shadow a standard library module for that job's
+   ``python3 -m``.  A diff that cannot be read counts too.
+3. For a guarded diff, each of the ``test (3.13, n/N)`` check runs on the head commit (N is
+   ci's shard count) must have completed with ``success``.  A skipped, cancelled or failed shard
+   is a failure at once; one not finished yet is waited for, every ``POLL_SECONDS``, until
+   ``WAIT_TIMEOUT_SECONDS``, then the guard fails and says which shard it was waiting for.  So
+   such a pull request is still red here when its shards fail: the one case left, because only
+   the check runs show that the tests ran, and reading the pull request's files cannot.
 
 Limit: since the change-aware selection (``tools/test_selection.py``, 2026-12-21) a shard that
 passed says only that the tests ci selected for it passed: on a pull request whose every path
@@ -38,10 +47,11 @@ diff that touches a path below is never selected.
 
 Limit: a check run is trusted by name and by the GitHub Actions app; a pull request's own
 workflow could report a run of that name, which is why it needs ``workflows: write`` and the
-operator's tier (ADR-0046 decision 1).
+operator's tier (ADR-0046 decision 1).  Code that a pull request runs inside a shard (a test, a
+``conftest.py``) can make the shard pass without testing anything; no check here sees that.
 
 Usage: python tools/pr_guard.py --repo-dir DIR --repository OWNER/NAME --event NAME --base SHA
-                                --head SHA [--lane-tool PATH] [--labels A,B] [--shard-count N]
+                                --head SHA [--shard-count N]
 """
 
 from __future__ import annotations
@@ -52,7 +62,6 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 __all__ = [
     "FULL_SUITE_PATHS",
@@ -97,15 +106,23 @@ FULL_SUITE_PATHS = (
     "tests/docs_readers.txt",
     "tools/pr_guard.py",
     "tools/test_selection.py",
+    # the lane job runs ``python3 -m homelabnext.gitbase`` from the pull request's checkout: what
+    # that imports can write the job's outputs, the docs-only answer included
+    "homelabnext/__init__",  # .py, or an extension module that Python would load first
+    "homelabnext/__pycache__/",
+    "homelabnext/_version",
+    "homelabnext/gitbase",
+    "__pycache__/",
 )
 
 Fetch = Callable[[], list[dict]]
 
 
 def changed_paths(repo: str, base: str, head: str) -> list[str] | None:
-    """The paths the pull request changes (old names of moves included); None when unreadable."""
+    """The paths the pull request changes since it left the base branch (old names of moves
+    included), so a branch behind main is not charged with main's changes; None when unreadable."""
     r = subprocess.run(
-        ["git", "-C", repo, "diff", "--no-renames", "--name-only", "-z", base, head],
+        ["git", "-C", repo, "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}"],
         capture_output=True,
         text=True,
         check=False,
@@ -119,19 +136,12 @@ def forced_full_suite(paths: list[str] | None) -> list[str]:
     """The guarded paths in a diff; an unreadable diff (None) forces the suite too."""
     if paths is None:
         return ["(the diff could not be read)"]
-    return [p for p in paths if p.startswith(FULL_SUITE_PATHS)]
-
-
-def lane_says_docs_only(
-    lane_tool: str, repo: str, event: str, base: str, head: str, labels: str
-) -> bool:
-    """Ask main's classifier; anything but a clean ``docs_only=true`` (or no tool) is no."""
-    if not lane_tool or not Path(lane_tool).is_file():
-        return False
-    args = ["python3", "-I", lane_tool, "--repo", repo, "--event", event]
-    args += ["--base", base, "--head", head, "--labels", labels]
-    r = subprocess.run(args, capture_output=True, text=True, check=False)
-    return r.returncode == 0 and r.stdout.strip() == "docs_only=true"
+    return [
+        p
+        for p in paths
+        if p.startswith(FULL_SUITE_PATHS)
+        or p.split("/")[0].split(".")[0] in sys.stdlib_module_names
+    ]
 
 
 def judge_shards(check_runs: list[dict], count: int = SHARD_COUNT) -> tuple[str, list[str]]:
@@ -221,16 +231,10 @@ def decide(
     ns: argparse.Namespace, fetch: Fetch | None = None, **wait: object
 ) -> tuple[bool, list[str]]:
     """The whole judgement for the parsed arguments; ``wait`` overrides the clock for tests."""
-    paths = changed_paths(ns.repo_dir, ns.base, ns.head)
-    forced = forced_full_suite(paths)
-    lane = lane_says_docs_only(ns.lane_tool, ns.repo_dir, ns.event, ns.base, ns.head, ns.labels)
-    out: list[str] = []
-    if forced:
-        out.append("the full suite is required: this diff touches " + ", ".join(forced[:5]))
-    elif lane:
-        return True, ["documentation only: the shards are not required"]
-    else:
-        out.append("not documentation only (or the classifier is not on main yet)")
+    forced = forced_full_suite(changed_paths(ns.repo_dir, ns.base, ns.head))
+    if not forced:
+        return True, ["nothing that could switch the tests off changed: the required checks decide"]
+    out = ["the full suite is required: this diff touches " + ", ".join(forced[:5])]
     ok, why = wait_for_shards(
         fetch or gh_fetch(ns.repository, ns.head),
         count=getattr(ns, "shard_count", SHARD_COUNT),
@@ -246,8 +250,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--event", required=True)
     ap.add_argument("--base", required=True)
     ap.add_argument("--head", required=True)
-    ap.add_argument("--lane-tool", default="", help="main's tools/docs_lane.py (empty: none)")
-    ap.add_argument("--labels", default="")
     ap.add_argument("--shard-count", type=int, default=SHARD_COUNT, help="ci's test shard count")
     ns = ap.parse_args(argv)
     ok, reasons = decide(ns)
