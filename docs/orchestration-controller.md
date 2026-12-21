@@ -894,7 +894,7 @@ controller's configuration" above).
 
 ### A job's prompt
 
-`prompt.Build` composes, in order and separated by blank lines: the task; the register context
+`prompt.Build` composes, in order and separated by blank lines: the task (the profile's `default_task_description`, the standing charter, always first; a job's supplied task is added under it after a `## Task for this run` heading, and stands alone when the profile has no charter); the register context
 (`lessons.ResolveContextFor`, with the paths the job names); the site's contracts; then, each only
 when the profile's `prompt_context` turns it on, `[known-incidents]`, `[deterministic-facts]`,
 `[own-state]` and `[prior-cursor]`; then the appendix texts for every lane and for the job's lane.
