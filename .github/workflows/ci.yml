@@ -179,7 +179,7 @@ jobs:
     needs: lane  # not precheck: the shards start with it (the top of this file); test-ok needs both
     if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
-    timeout-minutes: 30  # backstop: a 48th of the suite takes a few minutes hosted on xdist workers, and the pool runs it 1.85x slower
+    timeout-minutes: 30  # backstop: a 48th of the suite takes 4.5-9 min hosted on xdist workers (run 50696729836), and the pool runs it 1.85x slower
     strategy:
       fail-fast: false
       matrix:
