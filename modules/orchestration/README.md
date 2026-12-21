@@ -433,10 +433,44 @@ reconciles: a job that was `running` becomes `failed` (never run a second time),
 Build the new binary, then `playbooks/upgrade.yml -e orchestration_binary=<new> -e
 orchestration_target_binary_sha256=<sha>`: the hook validates and records the bump, the store is
 exported, then the role converges on the new pin (the old release is kept, `orchestration_keep_releases`).
-A new controller whose schema must change refuses to start (exit status 3, not restarted); add `-e
-orchestration_migrate=true` to migrate behind a backup in the same run (unit stopped, a new
-`export/migrate-*.bak`). Roll back by pointing the pin at the previous release's sha256; a migrated
-store needs its backup restored first.
+
+**A schema change is asked about, never discovered by a restart.** Every run of the role, upgrade
+playbook or not, asks the incoming binary (`controller db-status`, read-only, as the service user,
+while the old controller runs) whether it can open the existing database, before it switches the
+`current` link:
+
+* nothing to migrate: the run is as it always was, and a converged run reports `changed=0`;
+* a migration is pending and `orchestration_migrate` is false (the default): the run fails before
+  the link moves and before any restart; the old controller keeps running. The message names the
+  pending change. Run again with `-e orchestration_migrate=true`, which works whether or not the
+  pin already names the new binary (a normal run, not only `upgrade.yml`; `upgrade.yml` itself accepts a
+  target equal to the pin only with `orchestration_migrate=true` and a migration really pending, asked of the
+  binary already on the host);
+* a migration is pending and `orchestration_migrate` is true: the configuration directory is copied
+  (owner-only, `<install dir>/pre-migration-config`), rendered and checked with the incoming binary,
+  the unit is stopped, the store is migrated behind a new `export/migrate-<time>.bak` and asked about
+  again. Only then does `current` move; the dispatcher, the agent units and the controller's unit are
+  written and the unit is started. A failure before the database is migrated puts the configuration
+  back, leaves the link and the unit as they were and starts the old controller; a failure after it
+  keeps the new release (the old one cannot open the database) and starts that. Either way the run
+  fails, naming both the reason and what was found: the release `current` names, and whether the
+  controller answers `/healthz`. A run that is interrupted leaves the copy, and the next run uses it;
+* `current` already names the incoming release while its migration is pending (a run that did not
+  finish): the run says so, and a failed migration cannot be rolled back to another release;
+* the controller cannot tell (`db-status` exits with anything but 0 or 3, or cannot be run): the run
+  fails, and is never taken for "current";
+* a binary from before `db-status` answers `unknown command`: refused too, unless
+  `orchestration_accept_no_db_status` is true (default false). Then it is deployed without anyone
+  asking whether it can open the database. No other failure is accepted by it;
+* `--check`: a pending migration is reported and nothing changes. A binary not yet on the host
+  cannot be asked; the run says so and the real run asks.
+
+Releases past `orchestration_keep_releases` are removed only at the end of a run that brought the
+controller up, and never the one `current` named when the run started.
+
+Roll back by pointing the pin at the previous release's sha256; a migrated store needs its backup
+restored first. A previous release from before `db-status` also needs
+`-e orchestration_accept_no_db_status=true` for that run.
 
 ## Known limits (stated, not hidden)
 

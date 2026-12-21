@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# The migration the gate (migration_gate.yml) found pending (migrating.yml, which rescues a failure): stop
+# the unit, migrate behind a new backup in the owner-only export directory (the new release's `serve
+# --migrate-only --migrate-backup`, as the service user, with controller.yaml, the configuration check.yml
+# has just accepted: --migrate-only needs no events credential, so the unit-only token is no reason for a
+# second configuration), ask the same binary whether the database is current now, and only then switch the
+# release. A failed migration changes nothing in the database (one transaction).
+- name: Stop the controller (the instance lock is released when it has exited)
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", stop, "{{ orchestration_unit }}"]
+  changed_when: true
+  when: orchestration_start | bool
+
+- name: Name the backup
+  ansible.builtin.command:
+    argv: [date, -u, "+%Y%m%dT%H%M%SZ"]
+  register: orchestration_migrate_stamp
+  changed_when: false
+
+- name: Note that the migration is being run
+  ansible.builtin.set_fact:
+    orchestration_stage: migrate
+
+- name: Migrate (a new backup file in the owner-only export directory)
+  ansible.builtin.command:
+    argv: >-
+      {{ orchestration_as_service + [orchestration_release_dir ~ '/controller', 'serve', '--config', orchestration_controller_yaml,
+         '--migrate-only', '--migrate-backup', orchestration_export_dir ~ '/migrate-' ~ (orchestration_migrate_stamp.stdout | trim) ~ '.bak'] }}
+  changed_when: true
+
+- name: Note that the result is being checked
+  ansible.builtin.set_fact:
+    orchestration_stage: verify
+
+- name: Ask again whether the database is current now
+  ansible.builtin.command:
+    argv: "{{ orchestration_as_service + [orchestration_release_dir ~ '/controller', 'db-status', '--db', orchestration_db_path] }}"
+  changed_when: false
+
+- name: Remember that the database is migrated, and that the unit must be started, not restarted
+  ansible.builtin.set_fact:
+    orchestration_stage: migrated
+    orchestration_migrated: true
+
+- name: Switch to the new release
+  ansible.builtin.include_tasks: switch.yml
+
+- name: Remove the copy of the old configuration (the old release cannot open this database)
+  ansible.builtin.file:
+    path: "{{ orchestration_pre_migration_dir }}"
+    state: absent

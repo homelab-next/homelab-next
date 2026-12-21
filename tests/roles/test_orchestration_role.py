@@ -657,7 +657,8 @@ def stand():
 
 
 def fake_systemctl(tmp: Path) -> str:
-    """Logs each call; is-active is active once started (and stays so), is-enabled once enabled."""
+    """Logs each call; is-active is active once started (until a stop), is-enabled once enabled; start
+    and restart fail while ``start.fails`` exists."""
     state = tmp / "systemctl.state"
     return fake(
         tmp / "systemctl",
@@ -670,6 +671,10 @@ def fake_systemctl(tmp: Path) -> str:
         "    print('active' if 'start' in have else 'inactive'); sys.exit(0 if 'start' in have else 3)\n"
         "if c == 'is-enabled':\n"
         "    print('enabled' if 'enable' in have else 'disabled'); sys.exit(0 if 'enable' in have else 1)\n"
+        f"if c in ('start', 'restart') and os.path.exists({str(tmp / 'start.fails')!r}):\n"
+        "    sys.stderr.write('the start was refused\\n'); sys.exit(1)\n"
+        "if c == 'stop' and os.path.exists(st):\n"
+        "    open(st, 'w').write(''.join(w + '\\n' for w in have if w != 'start'))\n"
         "if c in ('start', 'enable'):\n"
         "    open(st, 'a').write(c + '\\n')\n",
     )
@@ -1641,3 +1646,464 @@ def test_units_yml_gates_the_timer_behind_the_dry_pass_and_a_site_without_one_is
         "hnx-verdict-notify.timer" in c for c in calls(tmp_path) if c.startswith("enable")
     )
     assert "start hnx-orchestrator.service" in calls(tmp_path)
+
+
+# ----------------------------------------------------------------------------- the migration gate
+STEP = "add column jobs.acceptance"
+
+
+def gated_binary(tmp: Path, version: str) -> Path:
+    """A controller stand-in for the gate's tests: ``check`` succeeds on an existing configuration
+    unless ``check.fails`` exists; ``db-status --db PATH`` answers with what ``status.rc`` holds (0
+    current, 3 a pending step on stdout, ``unknown`` as a binary from before db-status does, anything
+    else cannot tell, with a reason on stderr); ``serve --migrate-only`` fails while ``migrate.fails``
+    exists and otherwise leaves the database current, unless ``migrate.noop`` exists. Every call is
+    logged, with its arguments, to calls.log, and with its release to releases.log."""
+    p = tmp / f"controller-{version}"
+    fake(
+        p,
+        f"# release {version}\n"
+        "import os, sys\n"
+        f"tmp = {str(tmp)!r}\n"
+        "a = sys.argv[1:]\n"
+        "open(tmp + '/calls.log', 'a').write('controller ' + ' '.join(a) + '\\n')\n"
+        f"open(tmp + '/releases.log', 'a').write({version!r} + ' ' + a[0] + '\\n')\n"
+        "if a[0] == 'check':\n"
+        "    if os.path.exists(tmp + '/check.fails'):\n"
+        "        print('profile agent-a: the check refused it'); sys.exit(1)\n"
+        "    sys.exit(0 if os.path.isfile(a[2]) else 1)\n"
+        "if a[0] == 'db-status':\n"
+        "    said = open(tmp + '/status.rc').read() if os.path.exists(tmp + '/status.rc') else '0'\n"
+        "    if said == 'unknown':\n"
+        "        sys.stderr.write('controller: unknown command \"db-status\"\\n'); sys.exit(2)\n"
+        "    rc = int(said)\n"
+        f"    print({STEP!r} if rc == 3 else 'current')\n"
+        "    if rc not in (0, 3):\n"
+        "        sys.stderr.write('the database is not one this binary can judge\\n')\n"
+        "    sys.exit(rc)\n"
+        "if a[0] == 'serve' and '--migrate-only' in a:\n"
+        "    if os.path.exists(tmp + '/migrate.fails'):\n"
+        "        sys.stderr.write('the migration was refused\\n'); sys.exit(1)\n"
+        "    if not os.path.exists(tmp + '/migrate.noop'):\n"
+        "        open(tmp + '/status.rc', 'w').write('0')\n"
+        "    sys.exit(0)\n"
+        "sys.exit(1)\n",
+    )
+    return p
+
+
+class Gate:
+    """A site that has run release A and holds a database, about to be given release B."""
+
+    def __init__(self, tmp: Path, **kw):
+        self.tmp = tmp
+        self.a = gated_binary(tmp, "a")
+        self.b = gated_binary(tmp, "b")
+        self.kw = kw
+        self.v = vars_for(tmp, self.a, orchestration_systemctl_cli=fake_systemctl(tmp), **kw)
+
+    def run(self, binary: Path, check: bool = False, **over):
+        v = {
+            **self.v,
+            "orchestration_binary": str(binary),
+            "orchestration_binary_sha256": sha(binary),
+            **over,
+        }
+        return run_role(self.tmp, ROLE, "main", v, env=SECRETS, check=check)
+
+    def deployed(self, **over):
+        r = self.run(self.a, **over)
+        assert r.returncode == 0, r.stdout + r.stderr
+        (self.tmp / "var" / "orchestration" / "controller.db").write_bytes(b"db")
+        (self.tmp / "calls.log").unlink(missing_ok=True)
+
+    def release(self) -> str:
+        return os.path.realpath(self.tmp / "opt" / "hnx-orchestration" / "current").rsplit("/", 1)[
+            -1
+        ]
+
+    def controller_calls(self, word: str | None = None) -> list[str]:
+        return [
+            c
+            for c in calls(self.tmp)
+            if c.startswith("controller ") and (word is None or c.split()[1] == word)
+        ]
+
+    def state(self) -> dict:
+        """What the running controller would restart with: the link, the unit, every file of the
+        configuration directory with its mode, and whether a copy or a swap was left behind."""
+        etc = self.tmp / "etc"
+        files = {
+            str(p.relative_to(etc)): (
+                p.stat().st_mode & 0o7777,
+                p.read_bytes() if p.is_file() else b"",
+            )
+            for p in etc.rglob("*")
+        }
+        unit = self.tmp / "units" / "hnx-orchestrator.service"
+        return {
+            "release": self.release(),
+            "files": files,
+            "unit": unit.read_text(),
+            "copy left": (self.tmp / "opt" / "hnx-orchestration" / "pre-migration-config").exists(),
+        }
+
+    def releases(self) -> set[str]:
+        return {p.name for p in (self.tmp / "opt" / "hnx-orchestration" / "releases").iterdir()}
+
+    def moves(self) -> list[str]:
+        return [
+            c.split()[0] for c in calls(self.tmp) if c.split()[0] in ("stop", "start", "restart")
+        ]
+
+
+def test_the_gate_leaves_a_run_alone_when_no_migration_is_needed(tmp_path):
+    g = Gate(tmp_path)
+    g.deployed()
+    r = g.run(g.b)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert g.release() == sha(g.b)[:16]
+    asked = g.controller_calls("db-status")
+    assert len(asked) == 1 and asked[0].endswith(
+        f"db-status --db {tmp_path}/var/orchestration/controller.db"
+    ), asked
+    assert g.controller_calls("serve") == []
+    r = g.run(g.b)  # converged: asks again, changes nothing
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout + r.stderr
+
+
+def test_the_first_deploy_has_no_database_to_ask_about(tmp_path):
+    g = Gate(tmp_path)
+    r = g.run(g.a)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert g.controller_calls("db-status") == []
+
+
+def test_a_needed_migration_with_the_flag_off_changes_nothing(tmp_path, stand):
+    g = Gate(tmp_path, orchestration_start=True, ansible_host=LOOP, orchestration_bind=LOOP, orchestration_port=stand.server_port)  # fmt: skip
+    g.deployed()
+    unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    (tmp_path / "status.rc").write_text("3")
+    r = g.run(g.b)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and STEP in out and "orchestration_migrate=true" in out, out
+    assert g.release() == sha(g.a)[:16]  # the link was not switched
+    assert (tmp_path / "units" / "hnx-orchestrator.service").read_text() == unit
+    assert [c for c in calls(tmp_path) if c.split()[0] in ("stop", "restart", "start")] == []
+    assert g.controller_calls("serve") == []
+    # the same with the flag spelled as a string, as -e passes it
+    r = g.run(g.b, orchestration_migrate="false")
+    assert r.returncode != 0 and g.release() == sha(g.a)[:16]
+
+
+def test_a_needed_migration_with_the_flag_on_stops_migrates_and_starts_on_the_new_release(
+    tmp_path, stand
+):
+    g = Gate(tmp_path, orchestration_start=True, ansible_host=LOOP, orchestration_bind=LOOP, orchestration_port=stand.server_port)  # fmt: skip
+    g.deployed()
+    (tmp_path / "status.rc").write_text("3")
+    r = g.run(g.b, orchestration_migrate=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert g.release() == sha(g.b)[:16]
+    unit = "hnx-orchestrator.service"
+    seen = [c for c in calls(tmp_path) if c.split()[0] in ("stop", "start", "restart") or c.startswith("controller serve")]  # fmt: skip
+    assert seen[0] == f"stop {unit}" and seen[1].startswith("controller serve --config"), seen
+    assert seen[-1] == f"start {unit}" and not any(c.startswith("restart") for c in seen), seen
+    serve = g.controller_calls("serve")[0].split()
+    assert serve[4:6] == ["--migrate-only", "--migrate-backup"], serve
+    backup = serve[6]
+    assert backup.startswith(f"{tmp_path}/var/orchestration/export/migrate-") and backup.endswith(".bak"), backup  # fmt: skip
+    assert serve[3] == f"{tmp_path}/etc/orchestration/controller.yaml", (
+        serve
+    )  # the accepted configuration, as the unit runs it
+    # a run after it is converged and asks nothing it must act on
+    (tmp_path / "status.rc").write_text("0")
+    r = g.run(g.b, orchestration_migrate=True)
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout
+
+
+def test_a_failed_migration_leaves_the_old_release_and_fails_the_play(tmp_path, stand):
+    g = running_gate(tmp_path, stand)
+    before = g.state()
+    (tmp_path / "status.rc").write_text("3")
+    (tmp_path / "migrate.fails").write_text("")
+    r = g.run(g.b, orchestration_migrate=True, orchestration_concurrency=3)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "the migration failed" in out and "the migration was refused" in out, out  # fmt: skip
+    assert "The controller is up" in out and "configuration is back" in out, out
+    assert (
+        g.state() == before
+    )  # the link never moved; the configuration and the unit are the old ones
+    assert g.moves() == ["stop", "start"], g.moves()
+
+
+def running_gate(tmp_path: Path, stand, **kw) -> Gate:
+    """A Gate whose release A runs under the fake service manager and answers /healthz."""
+    g = Gate(
+        tmp_path, orchestration_start=True, ansible_host=LOOP, orchestration_bind=LOOP,
+        orchestration_port=stand.server_port, **kw,
+    )  # fmt: skip
+    g.deployed()
+    return g
+
+
+def test_a_refused_check_with_a_migration_pending_changes_nothing_that_is_left(tmp_path, stand):
+    g = running_gate(tmp_path, stand)
+    before = g.state()
+    (tmp_path / "status.rc").write_text("3")
+    (tmp_path / "check.fails").write_text("")
+    r = g.run(g.b, orchestration_migrate=True, orchestration_concurrency=3)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "failed before the migration" in out, out
+    assert "the check refused it" in out and "No migration was run" in out, out
+    assert g.state() == before
+    assert "stop" not in g.moves() and g.controller_calls("serve") == []
+    # what checked was the incoming release's own binary, while current still named the old one
+    assert "b check" in (tmp_path / "releases.log").read_text().splitlines()
+
+
+def test_a_start_that_fails_after_a_failed_migration_is_told_with_both_reasons(tmp_path, stand):
+    g = running_gate(tmp_path, stand)
+    before = g.state()
+    (tmp_path / "status.rc").write_text("3")
+    (tmp_path / "migrate.fails").write_text("")
+    (tmp_path / "start.fails").write_text("")
+    r = g.run(g.b, orchestration_migrate=True, orchestration_concurrency=3)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "the migration was refused" in out, out
+    assert "Starting the controller failed" in out and "the start was refused" in out, out
+    assert "The controller is up" not in out
+    assert g.state() == before
+
+
+def test_a_migration_that_does_not_leave_the_database_current_does_not_move_the_link(
+    tmp_path, stand
+):
+    g = running_gate(tmp_path, stand)
+    before = g.state()
+    (tmp_path / "status.rc").write_text("3")
+    (tmp_path / "migrate.noop").write_text("")
+    r = g.run(g.b, orchestration_migrate=True, orchestration_concurrency=3)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "does not report the database current" in out, out
+    assert "unchanged by design" not in out
+    assert g.state() == before
+
+
+def test_a_failure_after_the_migration_starts_the_new_release_and_keeps_its_configuration(
+    tmp_path, stand
+):
+    g = running_gate(tmp_path, stand)
+    (tmp_path / "status.rc").write_text("3")
+    (tmp_path / "start.fails").write_text("")
+    r = g.run(g.b, orchestration_migrate=True, orchestration_concurrency=3)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "failed after the database was migrated" in out, out
+    assert "the start was refused" in out, out
+    assert g.release() == sha(g.b)[:16] and not g.state()["copy left"]
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert cfg["concurrency"] == 3
+
+
+def half_finished(g: Gate) -> None:
+    """current names release B over a database that B has yet to migrate (an older role left this)."""
+    (g.tmp / "status.rc").write_text("3")
+    assert g.run(g.b).returncode != 0  # the copy lands, the gate refuses
+    link = g.tmp / "opt" / "hnx-orchestration" / "current"
+    link.unlink()
+    link.symlink_to(link.parent / "releases" / sha(g.b)[:16])
+
+
+def test_a_half_finished_site_is_told_so_and_a_failed_rerun_does_not_start_it(tmp_path, stand):
+    g = running_gate(tmp_path, stand)
+    half_finished(g)
+    before = g.state()
+    r = g.run(g.b)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "already names this release" in out, out
+    assert "Nothing was changed" not in out
+    assert g.state() == before
+    (tmp_path / "migrate.fails").write_text("")
+    (tmp_path / "calls.log").unlink()
+    r = g.run(g.b, orchestration_migrate=True, orchestration_concurrency=3)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "already names the incoming release" in out, out
+    assert "Nothing was changed" not in out and "No start was tried" in out, out
+    assert g.moves() == ["stop"], g.moves()
+    assert g.state() == before
+    # and once the migration works, the rerun finishes the site
+    (tmp_path / "migrate.fails").unlink()
+    r = g.run(g.b, orchestration_migrate=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert g.release() == sha(g.b)[:16] and g.moves()[-1] == "start"
+
+
+def test_a_rerun_after_an_interrupted_migration_puts_back_the_copy_it_left(tmp_path, stand):
+    g = running_gate(tmp_path, stand)
+    before = g.state()
+    etc = tmp_path / "etc" / "orchestration"
+    copy = tmp_path / "opt" / "hnx-orchestration" / "pre-migration-config"
+    subprocess.run(["cp", "-a", str(etc), str(copy)], check=True)
+    copy.chmod(0o700)
+    (etc / "controller.yaml").write_text("half written by the interrupted run\n")
+    (tmp_path / "status.rc").write_text("3")
+    (tmp_path / "migrate.fails").write_text("")
+    r = g.run(g.b, orchestration_migrate=True)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert g.state() == before
+
+
+def test_a_copy_an_interrupted_run_left_is_dropped_by_a_run_without_a_migration(tmp_path):
+    g = Gate(tmp_path)
+    g.deployed()
+    copy = tmp_path / "opt" / "hnx-orchestration" / "pre-migration-config"
+    copy.mkdir(mode=0o700)
+    r = g.run(g.a)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not copy.exists()
+
+
+def refused_releases(g: Gate, *names: str) -> list[str]:
+    """Each is copied to the host and refused at the gate: a release newer than A on disk."""
+    (g.tmp / "status.rc").write_text("3")
+    out = []
+    for n in names:
+        binary = gated_binary(g.tmp, n)
+        assert g.run(binary).returncode != 0
+        out.append(sha(binary)[:16])
+    return out
+
+
+@pytest.mark.parametrize("keep", [0, 2])
+def test_pruning_never_removes_the_release_that_was_current(tmp_path, stand, keep):
+    g = running_gate(tmp_path, stand, orchestration_keep_releases=keep)
+    a, b = sha(g.a)[:16], sha(g.b)[:16]
+    refused = refused_releases(g, "c", "d", "e")
+    r = g.run(g.b, orchestration_migrate=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    kept = {a, b} | set(refused[len(refused) - max(keep - 1, 0) :])
+    assert g.releases() == kept, (g.releases(), a, b, refused)
+    r = g.run(g.b)  # the next run, where current named B from the start
+    assert r.returncode == 0, r.stdout + r.stderr
+    if keep:  # converged: the release to roll back to is still there
+        assert "changed=0" in r.stdout and a in g.releases(), (r.stdout, g.releases())
+    else:  # none kept besides the current one
+        assert g.releases() == {b}
+
+
+def test_nothing_is_pruned_until_the_unit_is_up_on_the_new_release(tmp_path, stand):
+    g = running_gate(tmp_path, stand, orchestration_keep_releases=0)
+    refused = refused_releases(g, "c", "d")
+    (tmp_path / "status.rc").write_text("0")
+    (tmp_path / "start.fails").write_text("")
+    r = g.run(g.b)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert g.releases() == {sha(g.a)[:16], sha(g.b)[:16], *refused}
+
+
+def test_a_binary_without_db_status_is_deployed_only_when_the_site_says_so(tmp_path, stand):
+    g = running_gate(tmp_path, stand)
+    before = g.state()
+    (tmp_path / "status.rc").write_text("unknown")
+    r = g.run(g.b, orchestration_migrate=True)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "orchestration_accept_no_db_status=true" in out, out
+    assert g.state() == before
+    r = g.run(g.b, orchestration_accept_no_db_status=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "was NOT asked" in r.stdout and g.release() == sha(g.b)[:16]
+    assert g.controller_calls("serve") == []
+
+
+@pytest.mark.parametrize("said", ["1", "2"])
+def test_the_opt_out_accepts_no_other_failure_to_tell(tmp_path, said):
+    g = Gate(tmp_path)
+    g.deployed()
+    (tmp_path / "status.rc").write_text(said)
+    r = g.run(g.b, orchestration_accept_no_db_status=True)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "could not tell" in out, out
+    assert "orchestration_accept_no_db_status" not in out
+    assert g.release() == sha(g.a)[:16]
+
+
+def test_a_binary_that_cannot_be_executed_is_refused_with_why(tmp_path):
+    g = Gate(tmp_path)
+    g.deployed()
+    broken = tmp_path / "controller-broken"
+    broken.write_text("#!" + str(tmp_path / "no-such-interpreter") + "\n")
+    r = g.run(broken, orchestration_accept_no_db_status=True)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "could not tell" in out, out
+    why = out.split("could not tell")[1]  # the module's own message: nothing reached stderr
+    assert "Error executing command" in why or "No such file" in why, out
+    assert g.release() == sha(g.a)[:16]
+
+
+def test_a_database_the_binary_cannot_judge_is_never_taken_for_current(tmp_path):
+    g = Gate(tmp_path)
+    g.deployed()
+    for rc in ("1", "2", "7"):
+        (tmp_path / "status.rc").write_text(rc)
+        r = g.run(g.b, orchestration_migrate=True)
+        out = r.stdout + r.stderr
+        assert r.returncode != 0 and "could not tell" in out and f"db-status exited {rc}" in out, (
+            out
+        )
+        assert g.release() == sha(g.a)[:16]
+    assert g.controller_calls("serve") == []
+
+
+def test_check_mode_reports_a_pending_migration_and_changes_nothing(tmp_path):
+    g = Gate(tmp_path)
+    g.deployed()
+    # the incoming binary is not on the host yet: said honestly, nothing asked
+    r = g.run(g.b, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "cannot be told" in r.stdout and g.controller_calls("db-status") == []
+    assert not (tmp_path / "opt" / "hnx-orchestration" / "releases" / sha(g.b)[:16] / "controller").exists()  # fmt: skip
+    # once it is there (an earlier run copied it, the migration refused), check mode asks
+    (tmp_path / "status.rc").write_text("3")
+    assert g.run(g.b).returncode != 0  # the copy lands, the gate refuses
+    assert g.release() == sha(g.a)[:16]
+    (tmp_path / "calls.log").unlink(missing_ok=True)
+    before = g.state()
+    r = g.run(g.b, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "needs a migration" in r.stdout and STEP in r.stdout and "refuses until orchestration_migrate" in r.stdout  # fmt: skip
+    r = g.run(g.b, check=True, orchestration_migrate=True, orchestration_concurrency=3)
+    assert r.returncode == 0 and "migrates it behind a new backup" in r.stdout, r.stdout
+    assert g.state() == before
+    assert g.release() == sha(g.a)[:16] and g.controller_calls("serve") == []
+
+
+def test_upgrade_accepts_the_pinned_binary_only_to_migrate_and_only_when_a_migration_is_pending(
+    tmp_path,
+):
+    g = Gate(tmp_path)
+    g.deployed()
+    same = {
+        **g.v,
+        "orchestration_target_binary_sha256": sha(g.a),
+        "orchestration_binary": str(g.a),
+    }
+
+    def up(**over):
+        return run_role(tmp_path, ROLE, "upgrade", {**same, **over}, env=SECRETS)
+
+    record = tmp_path / "opt" / "hnx-orchestration" / "pending-upgrade.json"
+    (tmp_path / "status.rc").write_text("3")
+    r = up()  # the flag is off: the target is still refused as not a bump
+    assert r.returncode != 0 and not record.exists(), r.stdout + r.stderr
+    r = up(
+        orchestration_migrate=True
+    )  # pending and allowed: recorded, as a bump to the same binary
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads(record.read_text()) == {"from": sha(g.a), "to": sha(g.a)}
+    record.unlink()
+    (tmp_path / "status.rc").write_text("0")  # nothing pending: refused, whatever the flag
+    r = up(orchestration_migrate=True)
+    assert r.returncode != 0 and "nothing to upgrade" in r.stdout + r.stderr and not record.exists()
+    (tmp_path / "status.rc").write_text("1")  # cannot tell: refused too
+    r = up(orchestration_migrate=True)
+    assert r.returncode != 0 and not record.exists()

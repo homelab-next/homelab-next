@@ -2,7 +2,8 @@
 # The unit, and what changed decides how the running controller is moved onto it: a new binary,
 # unit, configuration, home, catalog or events token restarts it (which ends the running jobs, the
 # controller cancelling them itself); a changed token file is SIGHUP (systemctl reload); a changed
-# profile set is POST /admin/reload-profiles. Nothing restarts a controller that is converged.
+# profile set is POST /admin/reload-profiles. Nothing restarts a controller that is converged. A
+# controller stopped for a migration (migrate.yml) is started, not restarted.
 - name: Write the unit
   ansible.builtin.template:
     src: orchestration.service.j2
@@ -44,15 +45,17 @@
 
 - name: Decide how the running controller moves onto what was written
   ansible.builtin.set_fact:
-    orchestration_do_start: "{{ orchestration_start | bool and orchestration_active.stdout | trim != 'active' }}"
+    orchestration_do_start: "{{ orchestration_start | bool and (orchestration_active.stdout | trim != 'active' or orchestration_migrated | default(false) | bool) }}"
     orchestration_do_restart: >-
       {{ orchestration_start | bool and orchestration_active.stdout | trim == 'active'
+         and not orchestration_migrated | default(false) | bool
          and (orchestration_unit_file is changed or orchestration_current_link is changed
               or orchestration_config_file is changed or orchestration_catalog_file | default({}) is changed
               or orchestration_events_env | default({}) is changed
               or orchestration_home_files | default({}) is changed) }}
     orchestration_do_reload: >-
       {{ orchestration_start | bool and orchestration_active.stdout | trim == 'active'
+         and not orchestration_migrated | default(false) | bool
          and orchestration_digests_file is changed }}
 
 - name: Start the controller
@@ -73,16 +76,8 @@
   changed_when: true
   when: orchestration_do_reload | bool and not orchestration_do_restart | bool
 
-- name: Wait until the controller answers /healthz
-  ansible.builtin.uri:
-    url: "{{ orchestration_base_url }}/healthz"
-    status_code: 200
-    timeout: "{{ orchestration_health_timeout | int }}"
-  register: orchestration_up
-  until: orchestration_up.status | default(0) == 200
-  retries: 30
-  delay: 1
-  changed_when: false
+- name: Wait for the controller to answer
+  ansible.builtin.include_tasks: healthz.yml
   when: orchestration_start | bool and not ansible_check_mode
 
 - name: Reload the profiles through the admin route (a converged set is not touched)

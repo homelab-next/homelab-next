@@ -5,6 +5,8 @@
 // docs/orchestration-controller.md.
 //
 //	controller serve   --config FILE [--migrate-backup PATH]
+//	controller serve   --config FILE --migrate-only --migrate-backup PATH
+//	controller db-status (--config FILE | --db PATH)
 //	controller check   --config FILE [--production]
 //	controller migrate --config FILE [--site-renames FILE] [--profile-aliases FILE] [--scope FILE]
 //	                   [--engine-metrics FILE] [--allow-unauthenticated-api] --out FILE
@@ -12,7 +14,8 @@
 //
 // Exit statuses: 0 success; 1 a problem with the configuration, its files or the service; 2 a usage
 // error or an unreadable file; 3 (serve) the database needs a migration and no --migrate-backup
-// was given, which the service unit lists in RestartPreventExitStatus= so it does not crash-loop.
+// was given, which the service unit lists in RestartPreventExitStatus= so it does not crash-loop;
+// 3 (db-status) the database needs a migration (0 current, 1 cannot tell, never read as current).
 package main
 
 import (
@@ -37,6 +40,7 @@ func main() {
 
 const usageText = `usage:
   controller serve   --config FILE [--migrate-backup PATH]
+  controller db-status (--config FILE | --db PATH)
   controller check   --config FILE [--production]
   controller migrate --config FILE --out FILE [--site-renames FILE] [--profile-aliases FILE]
                      [--scope FILE] [--engine-metrics FILE] [--allow-unauthenticated-api]
@@ -53,6 +57,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return serve(args[1:], stderr, nil)
 	case "check":
 		return check(args[1:], stdout, stderr)
+	case "db-status":
+		return dbStatus(args[1:], stdout, stderr)
 	case "migrate":
 		return migrate(args[1:], stdout, stderr)
 	case "agent-units":

@@ -52,7 +52,7 @@
 - name: Ask the controller whether the agent units on the host are its render
   ansible.builtin.command:
     argv:
-      - "{{ orchestration_bin }}"
+      - "{{ orchestration_run_bin }}"
       - agent-units
       - --config
       - "{{ orchestration_controller_check_yaml }}"
@@ -68,7 +68,7 @@
 - name: Render the agent profiles' unit templates, grants files and polkit rule
   ansible.builtin.command:
     argv:
-      - "{{ orchestration_bin }}"
+      - "{{ orchestration_run_bin }}"
       - agent-units
       - --config
       - "{{ orchestration_controller_check_yaml }}"

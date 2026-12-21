@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Makes the pinned release the current one. Run by binary.yml when the database needs no migration, and by
+# migrate.yml only once the migration has succeeded: until then current keeps naming the release that can
+# open the database.
+- name: Switch the current link to this release
+  ansible.builtin.file:
+    src: "{{ orchestration_release_dir }}"
+    dest: "{{ orchestration_install_dir }}/current"
+    state: link
+    force: true
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+  register: orchestration_current_link
+
+- name: Link the command the unit runs
+  ansible.builtin.file:
+    src: ../current/controller
+    dest: "{{ orchestration_bin }}"
+    state: link
+    force: true
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+
+# cleanup.yml keeps releases by age: dating the outgoing one now keeps it ahead of releases that were
+# only ever refused, on this run and on the ones after it
+- name: Date the release that was current, so that it is kept as the one to roll back to
+  ansible.builtin.command:
+    argv: [touch, -c, -m, "{{ orchestration_previous_release }}"]
+  changed_when: false
+  when: >-
+    orchestration_current_link is changed and orchestration_previous_release | default('') != ''
+    and orchestration_previous_release | basename != orchestration_release

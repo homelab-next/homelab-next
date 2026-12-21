@@ -5,8 +5,9 @@
 # under its user, its seccomp filter and its namespaces (the trust boundary that section names).
 #   {{ orchestration_config_dir }}/        the configuration, the token digests, the profiles, the homes
 #   {{ orchestration_data_root }}/        the database, the sessions' directories, the exports
-# A database that needs a migration stops the start with exit status 3, which is not restarted:
-# upgrade.yml takes the backup and migrates it with the unit stopped.
+# A database that needs a migration stops the start with exit status 3, which is not restarted. The
+# role asks the incoming binary (db-status) before it switches the release, and with
+# orchestration_migrate=true stops this unit, migrates behind a backup and starts it on the new release.
 [Unit]
 Description=Orchestration controller ({{ orchestration_logical_id }}: agent job queue and runner)
 After=network-online.target

@@ -819,7 +819,8 @@ func TestCheck_AFactsCommandIsNeverGivenTheForwarderToken(t *testing.T) {
 }
 
 // A Ctrl-C during the start ends it before the database is touched: --migrate-only migrates
-// nothing, rather than carrying on with the signal held for later.
+// nothing, rather than carrying on with the signal held for later, and does not exit 0, which its
+// caller reads as "the database is at the current schema".
 func TestServe_AnInterruptDuringTheStartStopsIt(t *testing.T) {
 	cfg, dir := siteConfig(t, nil)
 	db := filepath.Join(dir, "state", "controller.db")
@@ -837,7 +838,7 @@ func TestServe_AnInterruptDuringTheStartStopsIt(t *testing.T) {
 	var b bytes.Buffer
 	backup := filepath.Join(t.TempDir(), "controller.db.bak")
 	code := serve([]string{"--config", cfg, "--migrate-only", "--migrate-backup", backup}, &b, hooks)
-	if code != exitOK || !strings.Contains(b.String(), "stopping before serving") {
+	if code != exitProblem || !strings.Contains(b.String(), "nothing was migrated") {
 		t.Fatalf("serve = %d: %s", code, b.String())
 	}
 	if steps, _ := store.PendingMigrations(db); len(steps) == 0 {

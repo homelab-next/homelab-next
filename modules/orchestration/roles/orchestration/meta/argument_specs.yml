@@ -80,6 +80,20 @@ argument_specs:
         type: bool
         description: Start, restart or reload the unit; false only writes the files.
         default: true
+      orchestration_migrate:
+        type: bool
+        description: >-
+          Allow a migration of the existing database: when the incoming controller needs one, stop the unit,
+          migrate behind a new backup in the export directory and start on the new release. false (the default)
+          fails the run before the release is switched, naming the pending change.
+        default: false
+      orchestration_accept_no_db_status:
+        type: bool
+        description: >-
+          Deploy a controller binary that does not know db-status (a release from before it), so nothing
+          asks whether it can open the existing database. Only that answer is accepted; every other failure
+          to tell still fails the run. For a rollback to such a release.
+        default: false
       orchestration_concurrency:
         type: int
         description: Jobs running at once over every backend.
