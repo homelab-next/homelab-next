@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# The accounts the staged manifest names (callers, approval relays, operators, code-mode runners and
+# sandboxes that give a `user`, not a `uid`) must exist on this host, as the broker resolves them
+# when it starts. A failure here is before the install and the restart: the running broker keeps its
+# manifest. In --check an account this role would create in the same run counts as present.
+- name: Read the staged manifest
+  ansible.builtin.slurp:
+    src: "{{ broker_config_dir }}/staged/manifest.yml"
+  register: broker_staged_manifest_raw
+  check_mode: false  # read-only
+
+- name: Read this host's accounts
+  ansible.builtin.getent:
+    database: passwd
+  check_mode: false  # read-only
+  no_log: true  # the whole passwd database; only the missing names are shown
+
+- name: List the accounts the staged manifest names by user
+  ansible.builtin.set_fact:
+    broker_manifest_users: >-
+      {{ ((doc.callers | default([])) + (doc.approval_relays | default([])) + (doc.operators | default([]))
+         + ((doc.codemode | default({})).runners | default([])) + ((doc.codemode | default({})).sandboxes | default([])))
+         | selectattr('uid', 'undefined') | map(attribute='user') | unique | list }}
+  vars:
+    doc: "{{ broker_staged_manifest_raw.content | b64decode | from_yaml }}"
+
+- name: Name the accounts the staged manifest lacks on this host
+  ansible.builtin.set_fact:
+    broker_manifest_missing_users: >-
+      {{ broker_manifest_users | difference(getent_passwd.keys() | list)
+         | difference((broker_client_users + broker_remote_users) if ansible_check_mode else []) | list }}
+  no_log: true  # reads getent_passwd (RL011); the refusal below names only the missing accounts
+
+- name: Refuse a manifest that names an account this host does not have
+  ansible.builtin.fail:
+    msg: >-
+      the staged broker manifest names accounts this host does not have: {{ broker_manifest_missing_users | join(', ') }}.
+      Nothing was installed and the running broker keeps its manifest. Add each to broker_client_users
+      or broker_remote_peers (the role creates it before the broker restarts), or create it.
+  when: broker_manifest_missing_users | length > 0

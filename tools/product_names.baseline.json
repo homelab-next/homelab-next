@@ -1803,7 +1803,7 @@
    "stackstorm": 27
   },
   "tests/workflows/test_workflows_st2.py": {
-   "stackstorm": 204
+   "stackstorm": 203
   },
   "tools/caddy_lint.py": {
    "caddy": 165
@@ -1864,6 +1864,9 @@
    "stackstorm": 1
   },
   "workflows/stackstorm/homelabnext/rules/on_approved_run.yaml": {
+   "stackstorm": 1
+  },
+  "workflows/stackstorm/homelabnext/rules/on_crash_loop_triage.yaml": {
    "stackstorm": 1
   },
   "workflows/stackstorm/homelabnext/rules/on_proposal_validate.yaml": {

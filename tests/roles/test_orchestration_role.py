@@ -1183,13 +1183,23 @@ def test_restore_keeps_the_replaced_store_and_refuses_when_one_is_kept(tmp_path,
     live = var / "controller.db"
     old = sha(live)
     (var / "controller.db-wal").write_bytes(b"wal-bytes")
-    kept = var / ("controller.db." + time.strftime("%Y%m%d") + ".before-restore")
     r = restore(tmp_path, v, var / "export")
     assert r.returncode == 0, r.stdout + r.stderr
+    # the role names the kept store by the day it ran; read it back instead of guessing the day, which
+    # fails when the run crosses midnight UTC (seen 2026-12-21 in CI)
+    found = sorted(var.glob("controller.db.*.before-restore"))
+    assert len(found) == 1, found
+    kept = found[0]
     assert sha(kept) == old
     assert Path(str(kept) + "-wal").read_bytes() == b"wal-bytes"  # moved aside, not deleted
     assert not (var / "controller.db-wal").exists()
-    # a second restore the same day refuses (the kept store is never overwritten) and touches nothing
+    # a second restore the same day refuses (the kept store is never overwritten) and touches nothing;
+    # if the day turned since the first restore, give the kept store today's name so it is still "the same day"
+    today = var / ("controller.db." + time.strftime("%Y%m%d") + ".before-restore")
+    if kept != today:
+        kept.rename(today)
+        Path(str(kept) + "-wal").rename(str(today) + "-wal")
+        kept = today
     (var / "controller.db-wal").write_bytes(b"newer-wal")
     now = sha(live)
     r = restore(tmp_path, v, var / "export")

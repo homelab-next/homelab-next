@@ -1978,6 +1978,7 @@
         "timer:clamav/scan",
         "timer:compose_app/export",
         "timer:context/reindex",
+        "timer:drift_check/hnx-drift-check",
         "timer:ghidra/hnx-ghidra-analyze",
         "timer:gpu_watchdog/hnx-gpu-watchdog",
         "timer:hardware_metrics/hnx-hardware-metrics",
@@ -3569,6 +3570,24 @@
       "owner": "broker",
       "path": "workflows/handlers/agent-job-submit.sh",
       "purpose": "Broker handler for agent.job.submit; puts one job on the orchestration controller's queue.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the host was read; verdicts is empty when no container loops",
+        "1": "docker could not be read, or the collector is not installed"
+      },
+      "id": "workflow-broker-container-triage",
+      "inputs": "the validated params as JSON on stdin (the alert's instance label, for the record only)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "one JSON document on stdout, schema and a list of verdicts (container and diagnosis each)",
+      "owner": "broker",
+      "path": "workflows/handlers/container-triage.sh",
+      "purpose": "Broker handler for container.triage; reads this host's crash-looping containers with docker ps, inspect and logs and prints the deterministic classifier's verdicts.",
       "status": "active",
       "trigger": [
         "manual"

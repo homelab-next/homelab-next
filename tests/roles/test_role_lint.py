@@ -69,6 +69,7 @@ SHIPPED = [
     "config_leak_scan",
     "disk_encryption_check",
     "docker_engine",
+    "drift_check",
     "etckeeper",
     "events_bus",
     "example_service",

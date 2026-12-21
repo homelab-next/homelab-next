@@ -133,3 +133,64 @@ def test_broker_remote_peer_account_has_a_shell_and_a_plain_peer_keeps_nologin()
     assert dropin["validate"].endswith("-t -f %s")
     reload = _task("Reload sshd", "remote_peers.yml")["ansible.builtin.systemd_service"]
     assert reload["state"] == "reloaded"
+
+
+def _names(file):
+    return [t.get("name", "") for t in _tasks(file)]
+
+
+def test_broker_creates_every_account_before_the_manifest_and_the_restart():
+    """LL-724: the broker reads its callers' accounts when it starts, so the peers' accounts (the
+    remote ones too) exist before the manifest is installed and before any broker restart, and the
+    host-account check runs before the validated manifest replaces the live one."""
+    names = _names("main.yml")
+    remote = names.index("Install the remote peers' logins")
+    assert remote < names.index("Install the manifest and its handlers, validated before they replace the live ones")  # fmt: skip
+    assert remote < next(i for i, n in enumerate(names) if n.startswith("Enable and start the broker"))  # fmt: skip
+    assert remote > names.index("Create each peer's account, in the socket's group")
+    manifest = _names("manifest.yml")
+    check = manifest.index("Check that every account the staged manifest names exists on this host")
+    assert manifest.index("Validate the staged manifest and its handlers with the running release") < check  # fmt: skip
+    assert check < manifest.index("Install the validated handlers")
+    assert check < manifest.index("Install the validated manifest")
+
+
+def _staged(tmp_path, doc):
+    staged = tmp_path / "etc" / "staged"
+    staged.mkdir(parents=True)
+    (staged / "manifest.yml").write_text(yaml.safe_dump(doc))
+    return {"broker_config_dir": str(tmp_path / "etc")}
+
+
+def test_broker_refuses_a_staged_manifest_naming_an_account_the_host_lacks(tmp_path):
+    """The check reads the host's real passwd: root exists, an invented name does not; an entry
+    that gives a uid names no account; an account the role would create counts only in --check
+    (in a real run it exists by then, so a missing one is real)."""
+    from rolerun import run_cases, run_role
+
+    ghost = "hnx-agent-nobody-here"
+    assert ghost not in pwd_names()
+    base = _staged(tmp_path, {"callers": [{"user": "root", "profile": "p"}]})
+    missing = {"callers": [{"user": "root"}, {"user": ghost}]}
+    by_uid = {"callers": [{"uid": 4242, "profile": "p"}], "operators": [{"user": "root"}]}
+    sandbox = {"callers": [{"user": "root"}], "codemode": {"sandboxes": [{"user": ghost}]}}
+    results = run_cases(tmp_path, "broker", "manifest_users", {**BROKER, **base}, [
+        {}, _staged(tmp_path / "a", missing), _staged(tmp_path / "b", by_uid),
+        _staged(tmp_path / "c", sandbox),
+        {**_staged(tmp_path / "d", missing), "broker_client_users": [ghost]},
+    ])  # fmt: skip
+    failed = [f for f, _ in results]
+    assert failed == [False, True, False, True, True], results
+    assert ghost in results[1][1] and ghost in results[3][1]
+    assert "keeps its manifest" in results[1][1]
+    # in --check the account this run would create is not yet there: it still passes
+    check = run_role(tmp_path / "e", "broker", "manifest_users", {**BROKER, **_staged(tmp_path / "e", missing), "broker_client_users": [ghost]}, check=True)  # fmt: skip
+    assert check.returncode == 0, check.stdout + check.stderr
+    check = run_role(tmp_path / "f", "broker", "manifest_users", {**BROKER, **_staged(tmp_path / "f", missing)}, check=True)  # fmt: skip
+    assert check.returncode != 0 and ghost in check.stdout
+
+
+def pwd_names():
+    import pwd
+
+    return {e.pw_name for e in pwd.getpwall()}
