@@ -414,8 +414,11 @@ def _age_s(created: str, now: float) -> int | None:
 
 
 #: risk order, worst first; anything else is "unrated".  Class names below come from these fixed
-#: tables, never from request text.
-RISKS = ("critical", "high", "medium", "low")
+#: tables, never from request text.  ``info`` is a rating (the agents' "nothing to weigh"), not a
+#: missing one.
+RISKS = ("critical", "high", "medium", "low", "info")
+#: other spellings the agents write, mapped onto ``RISKS`` (the broker's importer accepts the same)
+_RISK_ALIASES = {"med": "medium", "moderate": "medium", "informational": "info", "none": "info"}
 _RISK_KEYS = ("risk", "risk_level", "severity")
 _SORTS = {"queue": "queue order", "oldest": "oldest first", "newest": "newest first",
           "risk": "worst risk first"}  # fmt: skip
@@ -591,9 +594,11 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
             break
     risk = next(
         (
-            str(v).strip().lower()
+            r
             for v in (*(fm.get(k) for k in _RISK_KEYS), *(raw.get(k) for k in _RISK_KEYS))
-            if v and str(v).strip().lower() in RISKS
+            if v
+            for r in (_RISK_ALIASES.get(str(v).strip().lower(), str(v).strip().lower()),)
+            if r in RISKS
         ),
         "",
     )

@@ -58,6 +58,18 @@ def board(broker):  # noqa: F811
     return broker
 
 
+@pytest.fixture
+def rated(broker):  # noqa: F811
+    broker.rows = [
+        _row(1, text=_fm(type="proposal", agent="a", severity="info", title="I")),
+        _row(2, text=_fm(type="proposal", agent="a", severity="Informational", title="I2")),
+        _row(3, text=_fm(type="proposal", agent="a", risk="moderate", title="M")),
+        _row(4, text=_fm(type="proposal", agent="a", title="none given")),
+        _row(5, text=_fm(type="proposal", agent="a", severity="banana", title="B")),
+    ]
+    return broker
+
+
 def _get(base, query="", headers=APPROVER):
     status, hdrs, body = request(base, "/approvals" + query, headers=headers)
     assert status == 200
@@ -253,7 +265,7 @@ def test_every_badge_and_button_colour_is_wcag_aa_on_its_actual_background():
         r"\.([\w-]+)\{color:var\(--([\w-]+)\);background:rgba\((\d+),(\d+),(\d+),([\d.]+)\)", _CSS
     )
     names = {r[0] for r in rules}
-    for needed in ("sev-critical", "sev-high", "sev-medium", "sev-low", "sev-none", "kind-prop",
+    for needed in ("sev-critical", "sev-high", "sev-medium", "sev-low", "sev-info", "sev-none", "kind-prop",
                    "kind-done", "kind-esc", "kind-sup", "kind-act", "cnt", "armed",
                    "vd-sky", "vd-stale", "vd-warn"):  # fmt: skip
         assert needed in names, needed
@@ -478,3 +490,13 @@ def test_eight_verdicts_map_to_six_classes_and_no_unknown_word_is_green():
     assert len(set(_VERDICT_CLASS.values())) == 6
     for word in ("STALE-ISH", "MAYBE", "", "validated-ish", "OK"):
         assert "vd-ok" not in verdict_badge(word)
+
+
+def test_info_and_alias_spellings_are_ratings_not_unrated(served, rated):  # noqa: F811
+    """`severity: info` (what most agents write) is a rating: only a missing or unknown one is
+    unrated (2026-12-21: eight `info` proposals showed under "unrated")."""
+    base, _ = served()
+    ids = lambda h: re.findall(r'<div class="pane" id="(req-\w+)"', h)  # noqa: E731
+    assert ids(_get(base, "?risk=info")[0]) == [f"req-{n:016x}" for n in (1, 2)]
+    assert ids(_get(base, "?risk=medium")[0]) == ["req-0000000000000003"]
+    assert ids(_get(base, "?risk=unrated")[0]) == [f"req-{n:016x}" for n in (4, 5)]
