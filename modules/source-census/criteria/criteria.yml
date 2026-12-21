@@ -5,6 +5,8 @@
 # and the evidence says so), 1 a fail, 100 could not measure.
 criteria:
   - id: source-census/sources-flowing
+    cadence: "*-*-* 07:45:00 UTC"
+    runs_on: checker
     statement: Every source in the raw-archive table arrived within a multiple of its own cadence, learned from the last 8 days; a source still learning passes with a warning, and a flagged source fails unless an unexpired acknowledgement covers it.
     evidence: auto
     observable: /opt/hnx/bin/hnx lake source-census --config /etc/hnx-modules/source-census/census.yml --criterion sources-flowing --no-notify
@@ -17,6 +19,8 @@ criteria:
       overlay's census settings with an owner, a reason and an expiry, rather than widening the
       cadence for everyone.
   - id: source-census/all-classes-dark
+    cadence: "*-*-* 07:45:00 UTC"
+    runs_on: checker
     statement: At least one event table has a row in its last 24 hours; no event of any class means the pipeline is down, and this never learns.
     evidence: auto
     observable: /opt/hnx/bin/hnx lake source-census --config /etc/hnx-modules/source-census/census.yml --criterion all-classes-dark --no-notify
