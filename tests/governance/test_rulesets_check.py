@@ -21,6 +21,7 @@ if [ -f "$FAKE_GH_DIR/fail.txt" ]; then cat "$FAKE_GH_DIR/fail.txt" >&2; exit 1;
 case "$2" in
   */rulesets) cat "$FAKE_GH_DIR/list.json" ;;
   */rulesets/7) cat "$FAKE_GH_DIR/live.json" ;;
+  */rulesets/8) cat "$FAKE_GH_DIR/live2.json" ;;
   *) echo "unexpected $2" >&2; exit 1 ;;
 esac
 """
@@ -123,3 +124,78 @@ def test_recorded_git_files_carry_no_bypass_and_only_defining_fields():
     org = json.loads((REPO_RULESETS / "org-required-workflows.json").read_text())
     assert org["bypass_actors"] == []
     assert org["rules"][0]["type"] == "workflows"
+
+
+def _queue_ruleset(**changes):
+    params = {
+        "merge_method": "SQUASH",
+        "max_entries_to_build": 2,
+        "min_entries_to_merge": 1,
+        "max_entries_to_merge": 5,
+        "min_entries_to_merge_wait_minutes": 0,
+        "grouping_strategy": "ALLGREEN",
+        "check_response_timeout_minutes": 60,
+    }
+    params.update(changes)
+    return {
+        "name": "Merge queue",
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {"ref_name": {"exclude": [], "include": ["~DEFAULT_BRANCH"]}},
+        "rules": [{"type": "merge_queue", "parameters": params}],
+        "bypass_actors": [],
+    }
+
+
+def _two_rulesets(gh, tmp_path, live_queue):
+    """A git directory with Main and the merge queue, and a live side holding both."""
+    gh(live="live_equal.json")
+    data = Path(os.environ["FAKE_GH_DIR"])
+    (data / "list.json").write_text(
+        json.dumps(
+            [
+                {"id": 7, "name": "Main", "source_type": "Repository"},
+                {"id": 8, "name": "Merge queue", "source_type": "Repository"},
+            ]
+        )
+    )
+    (data / "live2.json").write_text(json.dumps(live_queue))
+    git = tmp_path / "git"
+    git.mkdir()
+    (git / "main.json").write_text((FIX / "git" / "main.json").read_text())
+    (git / "merge-queue.json").write_text(json.dumps(_queue_ruleset()))
+    return git
+
+
+def test_merge_queue_ruleset_in_git_and_live_is_equal(gh, capsys, tmp_path):
+    git = _two_rulesets(gh, tmp_path, _queue_ruleset())
+    code, lines, _ = run(capsys, directory=git)
+    assert code == 0 and len(lines) == 1 and "equal git" in lines[0]
+
+
+def test_merge_queue_changed_value_is_one_line(gh, capsys, tmp_path):
+    git = _two_rulesets(gh, tmp_path, _queue_ruleset(max_entries_to_build=5))
+    code, lines, _ = run(capsys, directory=git)
+    assert code == 1
+    assert len(lines) == 1, lines
+    assert "Merge queue: rule merge_queue parameters changed" in lines[0]
+    assert '"max_entries_to_build": 5' in lines[0]
+
+
+def test_merge_queue_live_and_not_in_git_is_named(gh, capsys, tmp_path):
+    git = _two_rulesets(gh, tmp_path, _queue_ruleset())
+    (git / "merge-queue.json").unlink()
+    code, lines, _ = run(capsys, directory=git)
+    assert code == 1 and lines == ["Merge queue: ruleset live, not in git"]
+
+
+def test_recorded_merge_queue_file_is_the_queue_rule_only_with_no_bypass():
+    doc = json.loads((REPO_RULESETS / "merge-queue.json").read_text())
+    assert set(doc) == {"name", "target", "enforcement", "conditions", "rules", "bypass_actors"}
+    assert doc["bypass_actors"] == []
+    assert [r["type"] for r in doc["rules"]] == ["merge_queue"]
+    assert doc["rules"][0]["parameters"]["merge_method"] == "SQUASH"
+
+
+def test_recorded_merge_queue_file_holds_the_recorded_values():
+    assert json.loads((REPO_RULESETS / "merge-queue.json").read_text()) == _queue_ruleset()
