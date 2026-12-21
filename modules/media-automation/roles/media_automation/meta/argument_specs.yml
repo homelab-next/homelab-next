@@ -194,6 +194,10 @@ argument_specs:
         type: bool
         description: Enable the completed-downloads cleanup timer.
         default: true
+      media_automation_helper_ban_reset_enabled:
+        type: bool
+        description: Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
+        default: true
       media_automation_helper_stalled_enabled:
         type: bool
         description: Enable the stalled-torrent repair timer.
@@ -438,6 +442,10 @@ argument_specs:
       media_automation_helper_cleanup_enabled:
         type: bool
         description: Enable the completed-downloads cleanup timer.
+        default: true
+      media_automation_helper_ban_reset_enabled:
+        type: bool
+        description: Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
         default: true
       media_automation_helper_stalled_enabled:
         type: bool
@@ -684,6 +692,10 @@ argument_specs:
         type: bool
         description: Enable the completed-downloads cleanup timer.
         default: true
+      media_automation_helper_ban_reset_enabled:
+        type: bool
+        description: Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
+        default: true
       media_automation_helper_stalled_enabled:
         type: bool
         description: Enable the stalled-torrent repair timer.
@@ -928,6 +940,10 @@ argument_specs:
       media_automation_helper_cleanup_enabled:
         type: bool
         description: Enable the completed-downloads cleanup timer.
+        default: true
+      media_automation_helper_ban_reset_enabled:
+        type: bool
+        description: Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
         default: true
       media_automation_helper_stalled_enabled:
         type: bool
@@ -1174,6 +1190,10 @@ argument_specs:
         type: bool
         description: Enable the completed-downloads cleanup timer.
         default: true
+      media_automation_helper_ban_reset_enabled:
+        type: bool
+        description: Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
+        default: true
       media_automation_helper_stalled_enabled:
         type: bool
         description: Enable the stalled-torrent repair timer.
@@ -1418,6 +1438,10 @@ argument_specs:
       media_automation_helper_cleanup_enabled:
         type: bool
         description: Enable the completed-downloads cleanup timer.
+        default: true
+      media_automation_helper_ban_reset_enabled:
+        type: bool
+        description: Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
         default: true
       media_automation_helper_stalled_enabled:
         type: bool
@@ -1668,6 +1692,10 @@ argument_specs:
         type: bool
         description: Enable the completed-downloads cleanup timer.
         default: true
+      media_automation_helper_ban_reset_enabled:
+        type: bool
+        description: Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
+        default: true
       media_automation_helper_stalled_enabled:
         type: bool
         description: Enable the stalled-torrent repair timer.
@@ -1912,6 +1940,10 @@ argument_specs:
       media_automation_helper_cleanup_enabled:
         type: bool
         description: Enable the completed-downloads cleanup timer.
+        default: true
+      media_automation_helper_ban_reset_enabled:
+        type: bool
+        description: Enable the daily torrent-client restart timer (clears the client's in-memory banned-peers list).
         default: true
       media_automation_helper_stalled_enabled:
         type: bool

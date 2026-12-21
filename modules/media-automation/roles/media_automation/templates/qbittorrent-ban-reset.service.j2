@@ -1,0 +1,43 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by Ansible (role media_automation). Do not edit.
+[Unit]
+Description=media-automation helper: restart the torrent client (clears its banned-peers list) while the VPN container is healthy
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# ProtectHome hides /root/.docker: an empty config folder of its own, so the docker CLI does not warn on every run
+RuntimeDirectory=hnx-media-qbittorrent-ban-reset
+Environment=DOCKER_CONFIG=%t/hnx-media-qbittorrent-ban-reset
+# Unlike the other helpers this one runs as root: it needs the docker command line, and access to the
+# docker socket is root-equivalent. The sandbox below is therefore the part that still limits it: no
+# capabilities beyond what the socket needs (none: a socket connect needs no capability), no new
+# privileges, a read-only file system and no home; AF_UNIX only (the docker socket). No SystemCallFilter
+# and no MemoryDenyWriteExecute: the docker client is a Go binary and neither adds protection against a
+# root-equivalent caller that the socket does not already hand over.
+# the job's last-run record (role last_run), written on start and on stop; "-+" = a writer problem never
+# fails the job, and the writer runs as root into the root-owned record directory
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ media_automation_last_run_dir }} --group {{ media_automation_last_run_group }} --job timer:media_automation/qbittorrent-ban-reset --unit %n --calendar "*-*-* 12:00:00 UTC" --delay 300
+ExecStart=/usr/local/libexec/homelabnext/hnx-media-qbittorrent-ban-reset --client {{ media_automation_app.compose_app_name }}-qbittorrent-1 --vpn {{ media_automation_app.compose_app_name }}-gluetun-1
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ media_automation_last_run_dir }} --group {{ media_automation_last_run_group }} --job timer:media_automation/qbittorrent-ban-reset --unit %n --calendar "*-*-* 12:00:00 UTC" --delay 300
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077

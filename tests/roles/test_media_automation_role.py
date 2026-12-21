@@ -847,6 +847,7 @@ def test_the_helper_scripts_are_carried_and_run_by_hardened_timers():
     files = MODULE / "roles" / "media_automation" / "files"
     assert sorted(p.name for p in files.iterdir()) == [
         "cleanup-downloads.py",
+        "qbittorrent-ban-reset.py",
         "qbittorrent-excluded-file-names.txt",
         "rename_cleanup.py",
         "stalled-torrent-repair.py",
@@ -911,7 +912,7 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
     names = sorted(p.name for p in units.iterdir())
     assert names == sorted(
         f"hnx-media-automation-{h}.{k}"
-        for h in ("cleanup-downloads", "stalled-repair", "rename-cleanup")
+        for h in ("cleanup-downloads", "stalled-repair", "rename-cleanup", "qbittorrent-ban-reset")
         for k in ("service", "timer")
     )
     svc = (units / "hnx-media-automation-cleanup-downloads.service").read_text()
@@ -924,6 +925,12 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
     rename = (units / "hnx-media-automation-rename-cleanup.service").read_text()
     assert f"ReadWritePaths={lib} " in rename
     stalled = (units / "hnx-media-automation-stalled-repair.service").read_text()
+    ban = (units / "hnx-media-automation-qbittorrent-ban-reset.service").read_text()
+    assert "User=" not in ban  # root, for the docker command line
+    assert "--client media-automation-qbittorrent-1 --vpn media-automation-gluetun-1" in ban
+    assert "--job timer:media_automation/qbittorrent-ban-reset" in ban
+    ban_timer = (units / "hnx-media-automation-qbittorrent-ban-reset.timer").read_text()
+    assert "OnCalendar=*-*-* 12:00:00 UTC" in ban_timer and "RandomizedDelaySec=300" in ban_timer
     assert str(lib) not in stalled.split("ReadWritePaths=")[1].split("\n")[0]
     for u in (svc, rename, stalled):
         for d in (
@@ -934,4 +941,4 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
         ):  # fmt: skip
             assert d in u, d
     log = calls.read_text()
-    assert "daemon-reload" in log and log.count("enable --now") == 3
+    assert "daemon-reload" in log and log.count("enable --now") == 4

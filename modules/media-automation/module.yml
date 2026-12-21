@@ -82,6 +82,7 @@ contributes:
     - {timer: timer:media_automation/cleanup-downloads}
     - {timer: timer:media_automation/stalled-repair}
     - {timer: timer:media_automation/rename-cleanup}
+    - {timer: timer:media_automation/qbittorrent-ban-reset}
   preflight:
     - {role: role:media_automation, hook: readiness}
   docs:

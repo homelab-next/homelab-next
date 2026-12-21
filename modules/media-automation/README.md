@@ -126,6 +126,7 @@ the first deploy confirms the three units run (`systemctl start` each once).
 | `cleanup-downloads` | removes completed downloads that are already hardlinked into the library and no longer loaded in the torrent client (and the filename blacklist, orphaned partfiles, empty directories); fails closed when the client cannot be asked | daily 04:30 |
 | `stalled-repair` | removes and re-searches a torrent with no progress for `media_automation_helper_stall_hours` (24) | hourly (at :17 UTC) |
 | `rename-cleanup` | renames release-style file names to the managers' own naming, then rescans | daily 05:30 |
+| `qbittorrent-ban-reset` | restarts only the torrent client's container so its in-memory banned-peers list is cleared (left alone it grows until every download stalls at "downloading metadata"); skips, exit 0, unless the VPN container is healthy; runs as root for the docker command line | daily 12:00 UTC (05:00 Pacific in winter) |
 
 Why timers and not StackStorm actions: two of the three work on the library's inodes and file names
 (a hardlink index, `os.rename`), which only a host that has the library mounted can do, and the third needs
@@ -135,7 +136,7 @@ move later as actions without changing the scripts. Each helper has a switch
 (`media_automation_helper_*_enabled`). The scripts read the managers' keys from `config.xml`; the torrent
 client login comes from `helpers/helper.env`. The stalled-torrent repair reports to the journal only: there is no notification endpoint and no `.150`
 path. The scripts are root-owned code in `/usr/local/libexec/homelabnext/` (`hnx-media-cleanup-downloads`,
-`hnx-media-stalled-repair`, `hnx-media-rename-cleanup`) that the apps' user cannot change. (The rename script can also nudge the media server's library scan when
+`hnx-media-stalled-repair`, `hnx-media-rename-cleanup`, `hnx-media-qbittorrent-ban-reset`) that the apps' user cannot change. (The rename script can also nudge the media server's library scan when
 `MEDIA_SERVER_URL` and `MEDIA_SERVER_ACCESS_KEY` are put in `helpers/helper.env` by hand; the role does not
 wire it, as the key is the media server's.)
 

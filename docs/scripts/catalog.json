@@ -1990,6 +1990,7 @@
         "timer:lake_writer/lake-writer-health",
         "timer:lynis/scan",
         "timer:media_automation/cleanup-downloads",
+        "timer:media_automation/qbittorrent-ban-reset",
         "timer:media_automation/rename-cleanup",
         "timer:media_automation/stalled-repair",
         "timer:misp/hnx-misp-audit-export",
@@ -2245,6 +2246,26 @@
       "status": "active",
       "trigger": [
         "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "restarted, or skipped because the VPN container is not healthy",
+        "1": "the restart failed"
+      },
+      "id": "media-qbittorrent-ban-reset",
+      "inputs": "the two container names (arguments), read through the docker command line",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-media-qbittorrent-ban-reset",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one container restart, and journal lines",
+      "owner": "operator",
+      "path": "modules/media-automation/roles/media_automation/files/qbittorrent-ban-reset.py",
+      "purpose": "Restart the torrent client's container once a day so its in-memory banned-peers list is cleared, but only while the VPN container it shares a network with is healthy.",
+      "status": "active",
+      "trigger": [
+        "timer:media_automation/qbittorrent-ban-reset",
+        "role:media_automation"
       ]
     },
     {
