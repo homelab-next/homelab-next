@@ -484,7 +484,8 @@ def test_a_prebuilt_controller_is_used_and_never_silently_rebuilt(tmp_path, monk
 def test_the_go_test_leg_builds_the_controller_once_for_its_shards():
     job = _ci()["jobs"]["test"]
     (build,) = [s for s in job["steps"] if "go build" in s.get("run", "")]
-    assert build["if"] == "matrix.python.go" and build["working-directory"] == "orchestrator"
+    assert build["if"] == "matrix.python.go && matrix.shard <= fromJSON(needs.lane.outputs.shards)"
+    assert build["working-directory"] == "orchestrator"
     assert (
         build["run"] == 'go mod download && go build -o "$RUNNER_TEMP/controller" ./cmd/controller'
     )
