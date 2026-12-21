@@ -281,10 +281,16 @@ planning; it should not.
    - **Must not reach:** any shell; the assessment guest, any range target or the emulation server;
      the `soc` raw archive (it plans from the graph, not from logs); `human/approved|denied|completed`;
      secrets; any model that leaves the lab.
-4. **Fact atoms** (overlay `lab/agent-docs/facts/`, a folder that does not exist yet): `range-targets`
-   (which guests carry the tag and what each stands in for), `assessment-scope-classes` (target,
-   trusted, excluded, in one screen), `engagement-plan-schema`, `step-verdict-vocabulary`,
-   `deconfliction-ledger-entry`, `chain-library-index` (ability ids allowed, by technique).
+4. **Fact atoms** (overlay `lab/agent-docs/facts/`, one folder per system). Existing folders to read:
+   `redteam/` (offensive-research scope, audit-guest naming, self-audit wording for lab-owned
+   targets, the never-patch rule, vulnerable-target finding handling, the disabled cloud lane);
+   `cti/` (the CCIR cascade and actor-roster doctrine a plan is drawn from); `siem/` (the
+   assessment-guest exception, so an engagement's noise is expected); `vuln/` (scanner and
+   target-guest access limits); `networking/` (reachability rulings for the range). New atoms to add
+   under `redteam/`: `range-targets` (which guests carry the tag and what each stands in for),
+   `assessment-scope-classes` (target, trusted, excluded, in one screen), `engagement-plan-schema`,
+   `step-verdict-vocabulary`, `deconfliction-ledger-entry`, `chain-library-index` (ability ids
+   allowed, by technique).
 5. **Runbooks with a checklist.** RB-009 (vault propose, approve, complete), RB-095 (moving an
    analysis agent onto the controller: preflight, proof, cutover), RB-078 (lake reader onboarding).
 6. **Checks and broker actions.** `bin/checks/unit-state.py` and `http-health.py` (runner and
