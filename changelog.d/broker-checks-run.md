@@ -1,0 +1,4 @@
+---
+group: Added
+---
+New read-only broker actions `checks.run` and `checks.probe`: an agent names one of the site's `bin/checks` scripts and gives typed `args`, and the handler (`workflows/handlers/checks-run.sh`, `homelabnext.checks_run`) runs it with `--json`, an argument list and no shell, returns its JSON capped at 64 KiB, and maps exit 3 to `not-measured`. The handler documents' `params_schema` is generated from one table of checks (enums, patterns and ranges, no free text); host, URL, repository, resolver, DNS-suffix and switch values must also be in the site's allowlist file; a check runs on the broker host or on a seat over a forced-command SSH login. `port-probe`, the one check that sends traffic, has its own action (`checks.probe`, 1/1/0/0) so the reads keep a score of 2 or less. See docs/broker.md, "Read-only checks".

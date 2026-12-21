@@ -85,6 +85,11 @@ uncalled:
     workflows/broker.manifest.json (pinned by workflows/handlers/agent-job-submit.handler.json) when
     a StackStorm rule in live mode submits agent work; a manifest is data, not a caller the scanner
     reads
+  workflow-broker-checks-run: >-
+    the workflow broker's handler for checks.run and checks.probe: the broker runs it through
+    workflows/broker.manifest.json (pinned by workflows/handlers/checks-run.handler.json and
+    checks-probe.handler.json) when an agent asks for a read-only check of the site's bin/checks; a
+    manifest is data, not a caller the scanner reads
   workflow-broker-container-triage: >-
     the workflow broker's handler for container.triage: the broker runs it through
     workflows/broker.manifest.json (pinned by workflows/handlers/container-triage.handler.json) when

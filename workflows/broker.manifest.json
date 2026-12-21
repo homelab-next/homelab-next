@@ -59,10 +59,26 @@
       "handler": "handlers/container-triage.sh",
       "requires_approval": false,
       "risk": {"reversibility": 0, "blast_radius": 0, "sensitivity": 1, "reach": 0}
+    },
+    {
+      "action": "checks.run",
+      "tier": "read",
+      "handler": "handlers/checks-run.sh",
+      "requires_approval": false,
+      "risk": {"reversibility": 0, "blast_radius": 0, "sensitivity": 2, "reach": 0}
+    },
+    {
+      "action": "checks.probe",
+      "tier": "read",
+      "handler": "handlers/checks-run.sh",
+      "requires_approval": false,
+      "risk": {"reversibility": 1, "blast_radius": 1, "sensitivity": 0, "reach": 0}
     }
   ],
   "handler_docs": [
     "handlers/agent-job-submit.handler.json",
+    "handlers/checks-probe.handler.json",
+    "handlers/checks-run.handler.json",
     "handlers/container-triage.handler.json",
     "handlers/notify-page.handler.json"
   ],

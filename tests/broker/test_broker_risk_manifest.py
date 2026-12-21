@@ -47,6 +47,8 @@ EXPECTED = {
         "agent.job.submit": (2, "auto", "auto", HOLD),
         "case.open": (2, "auto", "auto", "auto"),
         "container.triage": (1, "auto", "auto", "auto"),
+        "checks.run": (2, "auto", "auto", "auto"),
+        "checks.probe": (2, "auto", "auto", HOLD),  # the one check that sends traffic
         "notify.page": (3, "auto_notify", "auto", "auto"),
         "notify.post": (2, "auto", "auto", "auto"),
         "dns.block-domains": (7, HOLD, HOLD, HOLD),
