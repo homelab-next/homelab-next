@@ -296,8 +296,12 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.lane.outputs.shards }}
           HNX_TEST_IGNORE: ${{ needs.lane.outputs.ignore }}
+        # HNX_TEST_IGNORE is handed to env by name: the hosted image's sudo ignores -E ("preserving
+        # the entire environment is not supported"), and run 50704027062 measured a selected run
+        # that left nothing out because the list never reached pytest
         run: >-
-          sudo -E env "PATH=$PATH" "HOME=$HOME" "USER=$(id -un)" "LOGNAME=$(id -un)" unshare --net --
+          sudo -E env "PATH=$PATH" "HOME=$HOME" "USER=$(id -un)" "LOGNAME=$(id -un)"
+          "HNX_TEST_IGNORE=$HNX_TEST_IGNORE" unshare --net --
           sh -c 'ip link set lo up && u=$1 g=$2 && shift 2 &&
           exec setpriv --no-new-privs --reuid="$u" --regid="$g" --init-groups -- "$@"'
           sh "$(id -u)" "$(id -g)"
@@ -433,8 +437,12 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.lane.outputs.keyorder_shards }}
           HNX_TEST_IGNORE: ${{ needs.lane.outputs.ignore }}
+        # HNX_TEST_IGNORE is handed to env by name: the hosted image's sudo ignores -E ("preserving
+        # the entire environment is not supported"), and run 50704027062 measured a selected run
+        # that left nothing out because the list never reached pytest
         run: >-
-          sudo -E env "PATH=$PATH" "HOME=$HOME" "USER=$(id -un)" "LOGNAME=$(id -un)" unshare --net --
+          sudo -E env "PATH=$PATH" "HOME=$HOME" "USER=$(id -un)" "LOGNAME=$(id -un)"
+          "HNX_TEST_IGNORE=$HNX_TEST_IGNORE" unshare --net --
           sh -c 'ip link set lo up && u=$1 g=$2 && shift 2 &&
           exec setpriv --no-new-privs --reuid="$u" --regid="$g" --init-groups -- "$@"'
           sh "$(id -u)" "$(id -g)"

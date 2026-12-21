@@ -99,9 +99,18 @@ NO_NETWORK = (
 )
 
 
+#: ci's own form of it: the change-aware selection's list is handed to ``env`` by name, because
+#: the hosted image's sudo ignores ``-E`` and a list that never reaches pytest leaves nothing out
+#: (measured: run 50704027062)
+NO_NETWORK_SELECTED = NO_NETWORK.replace(
+    '"LOGNAME=$(id -un)" ', '"LOGNAME=$(id -un)" "HNX_TEST_IGNORE=$HNX_TEST_IGNORE" '
+)
+assert NO_NETWORK_SELECTED != NO_NETWORK
+
+
 def without_network(run: str) -> str:
     """A run less the :data:`NO_NETWORK` wrapper, if it has it: the command run inside."""
-    return run.removeprefix(NO_NETWORK)
+    return run.removeprefix(NO_NETWORK_SELECTED).removeprefix(NO_NETWORK)
 
 
 def _ci():
@@ -178,6 +187,8 @@ def shard_problems(doc, run: str) -> list[str]:
     if (test.get("strategy") or {}).get("matrix", {}).get("shard") != list(range(1, n + 1)):
         out.append(f"test: the matrix must run shards 1..{n}, the select step's TEST_SHARDS")
     (step,) = [s for s in test.get("steps") or [] if without_network(s.get("run", "")) == run]
+    if not step.get("run", "").startswith(NO_NETWORK_SELECTED):
+        out.append("test: the wrapper must hand HNX_TEST_IGNORE to env by name (sudo drops it)")
     env = step.get("env") or {}
     if env.get("SHARD") != "${{ matrix.shard }}":
         out.append("test: SHARD must be the job's own ${{ matrix.shard }}")
@@ -305,6 +316,8 @@ def keyorder_problems(doc) -> list[str]:
     }
     if (runs[0].get("env") or {}) != want:
         out.append(f"test-role-keyorder: the step's env must be exactly {want}")
+    if not runs[0]["run"].startswith(NO_NETWORK_SELECTED):
+        out.append("test-role-keyorder: the wrapper must hand HNX_TEST_IGNORE to env by name")
     if any(s.get("if") != KEYORDER_IF for s in job.get("steps") or []):
         out.append(f"test-role-keyorder: every step runs exactly when `{KEYORDER_IF}`")
     return out
@@ -495,7 +508,11 @@ def network_problems(doc) -> list[str]:
     ]
     if not full:
         return ["the test job has no full `python -m pytest` run"]
-    return [f"the suite runs with the network: {r!r}" for r in full if not r.startswith(NO_NETWORK)]
+    return [
+        f"the suite runs with the network: {r!r}"
+        for r in full
+        if not r.startswith((NO_NETWORK, NO_NETWORK_SELECTED))
+    ]
 
 
 def selection_problems(doc) -> list[str]:
@@ -529,7 +546,10 @@ def test_the_suite_runs_without_the_network():
             s["run"] = without_network(s.get("run", ""))
 
     assert network_problems(_edited(unwrap))
-    assert selection_problems(_edited(unwrap)) == []  # the selection is the same either way
+    # the selection is the same either way, but for the wrapper's own part of it
+    assert selection_problems(_edited(unwrap)) == [
+        "test: the wrapper must hand HNX_TEST_IGNORE to env by name (sudo drops it)"
+    ]
 
 
 def test_no_guarded_job_is_conditional_or_carries_pytest_addopts():
@@ -699,6 +719,10 @@ def _sharded_step(doc):
         lambda d: _sharded_step(d)["env"].update(HNX_TEST_IGNORE='["tests/roles/test_x.py"]'),
         lambda d: _sharded_step(d)["env"].pop("HNX_TEST_IGNORE"),
         lambda d: _sharded_step(d).pop("if"),
+        # the list set in the step's env and dropped by sudo: nothing would be left out
+        lambda d: _sharded_step(d).update(
+            run=_sharded_step(d)["run"].replace(' "HNX_TEST_IGNORE=$HNX_TEST_IGNORE"', "")
+        ),
         lambda d: _sharded_step(d).update({"if": "matrix.shard <= 2"}),
         lambda d: d["jobs"]["test"]["steps"][0].update({"if": "false"}),
         lambda d: _select_step(d)["env"].update(TEST_SHARDS="12"),
@@ -835,6 +859,11 @@ def test_the_docs_lane_is_decided_from_the_base_commit_and_every_skip_carries_it
         lambda d: d["jobs"]["test-role-keyorder"]["steps"][-1]["env"].update(SHARDS="1"),
         lambda d: d["jobs"]["test-role-keyorder"]["steps"][-1]["env"].update(HNX_TEST_IGNORE="[]"),
         lambda d: d["jobs"]["test-role-keyorder"]["steps"][-1].update({"if": "false"}),
+        lambda d: d["jobs"]["test-role-keyorder"]["steps"][-1].update(
+            run=d["jobs"]["test-role-keyorder"]["steps"][-1]["run"].replace(
+                ' "HNX_TEST_IGNORE=$HNX_TEST_IGNORE"', ""
+            )
+        ),
         lambda d: d["jobs"]["test-role-keyorder"]["steps"][-1].update(
             run=d["jobs"]["test-role-keyorder"]["steps"][-1]["run"].replace("$SHARDS", "40")
         ),
