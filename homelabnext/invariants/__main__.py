@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""python -m homelabnext.invariants run REGISTER [--root DIR] [--out FILE] [--only A-01,B-02]
+"""python -m homelabnext.invariants run REGISTER [--module ID --cadence NAME] [--root DIR] [--out FILE] [--only A-01,B-02]
 [--skip C-01,D-02] [--fast] [--plugins-dir DIR] [--state FILE --notify-cmd CMD | --no-notify]
 [--notify-ceiling LABEL] [--baseline]
 
@@ -13,6 +13,7 @@ ceiling: ``run`` takes no registry, so a registry notify row is not consulted.
 
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -25,6 +26,7 @@ from ..notify.ceiling import CeilingSender, ceiling_arg
 from ..notify.core import Message
 from ..registers.schema import RegisterError, validate_invariants
 from . import Context, default_registry, load_directory, load_entry_points, overall_exit
+from . import modules as modsel
 from .runner import STANDING_TITLE, page_changes, run_criteria
 
 
@@ -68,6 +70,68 @@ def pager(sender, ceiling):
     return send
 
 
+def _write_atomic(path: pathlib.Path, text: str) -> None:
+    """The results by rename, so a reader (the hub's reader account) never sees half a file."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _assemble(ns) -> int:
+    try:
+        by_module = {
+            m: modsel.load_module_criteria(ns.modules_dir, m) for m in sorted(set(ns.module))
+        }
+        doc = modsel.assemble(by_module)
+        validate_invariants(doc)
+    except (OSError, KeyError, yaml.YAMLError, modsel.CadenceError, RegisterError) as ex:
+        print(f"[invariants] FATAL: {ex}", file=sys.stderr)
+        return 2
+    ns.out.parent.mkdir(parents=True, exist_ok=True)
+    ns.out.write_text(modsel.dump(doc))
+    print(f"assembled {len(doc['criteria'])} criteria of {len(by_module)} module(s) into {ns.out}")
+    return 0
+
+
+def _units(ns) -> int:
+    from ..generators import fleet_units
+
+    try:
+        reg = validate_invariants(
+            _yaml_safe_load(pathlib.Path(ns.register).read_text(encoding="utf-8"))
+        )
+        users = dict(u.split("=", 1) for u in ns.user)
+        by_role, skipped = modsel.units(
+            reg["criteria"],
+            register=ns.register_path or ns.register,
+            state_dir=ns.state_dir,
+            results_dir=ns.results_dir,
+            last_run_dir=ns.last_run_dir,
+            last_run_group=ns.last_run_group,
+            notify_cmd=ns.notify_cmd,
+            notify_ceiling=str(ns.notify_ceiling) if ns.notify_ceiling is not None else None,
+            no_notify=set(ns.no_notify_module),
+            default_runs_on=ns.default_runs_on,
+            users=users,
+        )
+        files = {role: fleet_units.render(entries) for role, entries in by_role.items()}
+    except (OSError, ValueError, yaml.YAMLError, RegisterError, fleet_units.FleetUnitsError) as ex:
+        print(f"[invariants] FATAL: {ex}", file=sys.stderr)
+        return 2
+    for role, rendered in files.items():
+        fleet_units.write(rendered, ns.out / role)
+    for why in skipped:
+        print(f"[invariants] not rendered: {why}", file=sys.stderr)
+    print(
+        f"rendered {sum(len(v) for v in by_role.values())} unit(s) for {len(by_role)} host role(s)"
+    )
+    return 1 if skipped else 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hnx invariants")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -76,6 +140,16 @@ def main(argv=None) -> int:
     r.add_argument("--root", default=".")
     r.add_argument("--out", help="results JSON (default: next to the register)")
     r.add_argument("--only")
+    r.add_argument(
+        "--module",
+        help="run only this module's criteria (ids <module>/<slug>); needs --cadence",
+    )
+    r.add_argument(
+        "--cadence",
+        help="with --module: the cadence name (hourly, daily, weekly, monthly, every-Nm, every-Nh) "
+        "or the exact calendar expression; the default results go to "
+        "<register dir>/invariants/<module>.<cadence>.json",
+    )
     r.add_argument(
         "--skip",
         action="append",
@@ -101,7 +175,46 @@ def main(argv=None) -> int:
         help="also page, once a day, the criteria red for at least this many hours, with their age "
         "(a standing red is otherwise never paged again); needs --state",
     )
+    a = sub.add_parser("assemble", help="write the assembled register of the named modules")
+    a.add_argument("--modules-dir", required=True, type=pathlib.Path)
+    a.add_argument("--module", action="append", required=True, help="a module id (repeatable)")
+    a.add_argument("--out", required=True, type=pathlib.Path)
+    u = sub.add_parser("units", help="render the per-module, per-cadence criterion units")
+    u.add_argument("register", help="the assembled register")
+    u.add_argument(
+        "--out", required=True, type=pathlib.Path, help="directory: <host role>/<unit files>"
+    )
+    u.add_argument(
+        "--default-runs-on",
+        required=True,
+        help="the site's checks role (a criterion with no runs_on)",
+    )
+    u.add_argument(
+        "--register-path", help="where the register is installed on the host (default: REGISTER)"
+    )
+    u.add_argument("--state-dir", default="/var/lib/hnx-criteria/state")
+    u.add_argument("--results-dir", default="/var/lib/hnx-criteria/results")
+    u.add_argument("--last-run-dir", default="/var/lib/homelabnext/last-run")
+    u.add_argument("--last-run-group", default="root")
+    u.add_argument("--notify-cmd")
+    u.add_argument(
+        "--notify-ceiling",
+        type=ceiling_arg,
+        default=None,
+        metavar="LABEL",
+        help="the site's declared ceiling for that channel; a unit with none is not rendered",
+    )
+    u.add_argument(
+        "--no-notify-module", action="append", default=[], help="a module in shadow (repeatable)"
+    )
+    u.add_argument("--user", action="append", default=[], metavar="MODULE=USER")
     ns = ap.parse_args(argv)
+    if ns.cmd == "assemble":
+        return _assemble(ns)
+    if ns.cmd == "units":
+        return _units(ns)
+    if bool(ns.module) != bool(ns.cadence):
+        ap.error("--module and --cadence are given together")
     if ns.notify_cmd and not ns.no_notify and ns.notify_ceiling is None:
         # ADR-0033 decision 6: a channel with no declared ceiling is refused; only stdout is red
         ap.error(
@@ -124,7 +237,29 @@ def main(argv=None) -> int:
     load_entry_points(registry)
     if ns.plugins_dir:
         load_directory(registry, ns.plugins_dir)
-    out = pathlib.Path(ns.out) if ns.out else reg_path.with_name("invariants.results.json")
+    criteria = reg["criteria"]
+    if ns.module:
+        try:
+            criteria = modsel.select(criteria, ns.module, ns.cadence)
+            default_out = (
+                reg_path.parent
+                / modsel.RESULTS_DIR
+                / modsel.results_name(
+                    ns.module, modsel.cadence_name(ns.cadence) if " " in ns.cadence else ns.cadence
+                )
+            )
+        except modsel.CadenceError as ex:
+            print(f"[invariants] FATAL: {ex}", file=sys.stderr)
+            return 2
+        if not criteria:
+            print(
+                f"[invariants] FATAL: no criterion of module {ns.module} has cadence {ns.cadence}",
+                file=sys.stderr,
+            )
+            return 2
+    else:
+        default_out = reg_path.with_name("invariants.results.json")
+    out = pathlib.Path(ns.out) if ns.out else default_out
     try:  # the last results: a truncated file (a full disk, a killed run) is bad input too
         previous = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
     except (OSError, UnicodeDecodeError, ValueError) as ex:
@@ -133,7 +268,7 @@ def main(argv=None) -> int:
     skip = {i for arg in ns.skip or () for i in arg.split(",") if i}
     only = set(ns.only.split(",")) if ns.only else None
     doc = run_criteria(
-        reg["criteria"],
+        criteria,
         Context(ns.root),
         registry,
         only=only,
@@ -142,13 +277,13 @@ def main(argv=None) -> int:
         skip=skip,
     )
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    _write_atomic(out, json.dumps(doc, indent=2, sort_keys=True) + "\n")
     for i, x in sorted(doc["results"].items()):
         print(f"{x['status']:5s} {i}  {x['evidence'][:100]!r}")
     if ns.state and not ns.no_notify:
         sender = _CommandSender(ns.notify_cmd) if ns.notify_cmd else _PrintSender()
         ceiling = ns.notify_ceiling if ns.notify_ceiling is not None else ceiling_arg("red")
-        statements = {c["id"]: c.get("statement", "") for c in reg["criteria"]}
+        statements = {c["id"]: c.get("statement", "") for c in criteria}
         page_changes(
             doc,
             ns.state,

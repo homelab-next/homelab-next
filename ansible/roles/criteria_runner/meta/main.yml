@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The per-module criterion units of the invariants runner (ADR-0049 decision 7), their results directory, and the read-only reader account the status hub pulls the verdict files through."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

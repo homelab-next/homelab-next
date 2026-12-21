@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install a host role's criterion units, the results directory and the hub's read-only reader account.
+    options:
+      criteria_runner_register_src:
+        type: path
+        description: "The assembled register (hnx invariants assemble) on the controller; copied to criteria_runner_register_file."
+        required: true
+      criteria_runner_units_src:
+        type: path
+        description: "The controller directory of this host role's rendered units (hnx invariants units --out DIR writes DIR/<host role>/)."
+        required: true
+      criteria_runner_users:
+        type: list
+        elements: str
+        description: "The accounts the units run as (the modules' own principals, created by their roles); each joins the results group."
+        default: []
+      criteria_runner_readers:
+        type: list
+        elements: str
+        description: "Public keys the hub's pull account presents (type, base64, an optional comment); the key line is restricted to the read-only forced command. Empty: no reader account."
+        default: []
+      criteria_runner_reader_from:
+        type: list
+        elements: str
+        description: "Client addresses the reader key is accepted from (sshd from=); empty: any address the guest firewall admits."
+        default: []
+      criteria_runner_group:
+        type: str
+        description: "The group that owns the results and state directories."
+        default: hnx-criteria
+      criteria_runner_data_dir:
+        type: path
+        description: "The data root (results/ and state/ beneath it)."
+        default: /var/lib/hnx-criteria
+      criteria_runner_results_dir: {type: path, description: "Where the units write <module>.<cadence>.json.", default: "{{ criteria_runner_data_dir }}/results"}
+      criteria_runner_state_dir: {type: path, description: "Where the units keep their state diffs.", default: "{{ criteria_runner_data_dir }}/state"}
+      criteria_runner_register_dir: {type: path, description: "Directory of the installed assembled register.", default: /etc/hnx-criteria}
+      criteria_runner_register_file: {type: path, description: "The installed assembled register.", default: "{{ criteria_runner_register_dir }}/assembled.yml"}
+      criteria_runner_logical_id: {type: str, description: "The role's logical id.", default: criteria-runner}
+      criteria_runner_unit_dir: {type: path, description: "Where systemd units are installed.", default: /etc/systemd/system}
+      criteria_runner_systemctl_cli: {type: path, description: "systemctl.", default: /usr/bin/systemctl}
+      criteria_runner_last_run_dir: {type: path, description: "The host's last-run record directory (role last_run).", default: /var/lib/homelabnext/last-run}
+      criteria_runner_last_run_group: {type: str, description: "The group that reads the last-run records.", default: root}
+      criteria_runner_last_run_writer: {type: path, description: "The installed last-run writer.", default: /usr/local/libexec/homelabnext/hnx-last-run}
+      criteria_runner_reader_user: {type: str, description: "The reader account.", default: hnx-status-reader}
+      criteria_runner_reader_home: {type: path, description: "The reader's home (its authorized_keys).", default: /var/lib/hnx-status-reader}
+      criteria_runner_reader_ssh_group: {type: str, description: "The SSH group sshd admits; empty when sshd has no AllowGroups.", default: hnx-ssh}
+      criteria_runner_reader_script: {type: path, description: "Where the read-only reader is installed.", default: /usr/local/libexec/hnx-status/hnx-status-reader}
+      criteria_runner_marker: {type: str, description: "The managed-file marker.", default: "Managed by homelabnext (role criteria_runner)"}
+      criteria_runner_reader_options: {type: str, description: "The authorized_keys options (computed: restrict and the forced command).", default: ""}
+  health:
+    short_description: Fail unless the results directory exists and every installed criterion timer is active.
+    options:
+      criteria_runner_results_dir: {type: path, description: "The results directory.", default: "{{ criteria_runner_data_dir }}/results"}
+      criteria_runner_unit_dir: {type: path, description: "Where systemd units are installed.", default: /etc/systemd/system}
+      criteria_runner_systemctl_cli: {type: path, description: "systemctl.", default: /usr/bin/systemctl}
+  readiness:
+    short_description: No dependency; succeeds.
+    options: {}
+  backup:
+    short_description: Nothing to back up; every run rewrites its results.
+    options: {}
+  restore:
+    short_description: Nothing to restore; the next run of each timer writes its results again.
+    options: {}
+  upgrade:
+    short_description: Nothing pinned; the reader ships with the role.
+    options: {}
+  export:
+    short_description: Nothing to export beyond the results themselves (JSON in the results directory).
+    options: {}

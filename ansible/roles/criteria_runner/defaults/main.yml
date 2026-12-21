@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Criterion units (ADR-0049 decision 7): per-module, per-cadence units rendered by
+# `hnx invariants units` run `hnx invariants run ... --module M --cadence C` and write
+# <criteria_runner_results_dir>/<module>.<cadence>.json, which the status hub pulls through the
+# reader account below.
+criteria_runner_logical_id: criteria-runner
+criteria_runner_group: hnx-criteria
+criteria_runner_data_dir: /var/lib/hnx-criteria
+criteria_runner_results_dir: "{{ criteria_runner_data_dir }}/results"
+criteria_runner_state_dir: "{{ criteria_runner_data_dir }}/state"
+criteria_runner_register_dir: /etc/hnx-criteria
+criteria_runner_register_file: "{{ criteria_runner_register_dir }}/assembled.yml"
+# the assembled register (hnx invariants assemble) on the controller; the units name criteria_runner_register_file
+criteria_runner_register_src: ""
+# the directory of one host role's rendered units (hnx invariants units --out DIR writes DIR/<host role>/)
+criteria_runner_units_src: ""
+# the accounts the units run as (the modules' own principals; their roles create them): joined to the results group
+criteria_runner_users: []
+criteria_runner_unit_dir: /etc/systemd/system
+criteria_runner_systemctl_cli: /usr/bin/systemctl
+criteria_runner_last_run_dir: /var/lib/homelabnext/last-run
+criteria_runner_last_run_group: root
+criteria_runner_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# the reader account for the hub's pull: public keys (type, base64, an optional comment); none, no account
+criteria_runner_readers: []
+criteria_runner_reader_from: []
+criteria_runner_reader_user: hnx-status-reader
+criteria_runner_reader_home: /var/lib/hnx-status-reader
+# the SSH group sshd admits ("" when sshd has no AllowGroups)
+criteria_runner_reader_ssh_group: hnx-ssh
+criteria_runner_reader_script: /usr/local/libexec/hnx-status/hnx-status-reader
+criteria_runner_marker: Managed by homelabnext (role criteria_runner)
+criteria_runner_reader_options: >-
+  {{ ('from="' ~ (criteria_runner_reader_from | join(',')) ~ '",') if criteria_runner_reader_from | length > 0 else '' }}restrict,command="{{ criteria_runner_reader_script }} --dir {{ criteria_runner_results_dir }}"

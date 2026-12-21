@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Role criteria_runner (ADR-0049 decision 7): the read-only reader the hub's pull account runs, its
+fit with the hub's pull helper, and the role's wiring of units, directories and keys."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+ROLE = ROOT / "ansible/roles/criteria_runner"
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+reader = _load("hnx_status_reader", ROLE / "files/hnx-status-reader.py")
+pull = _load("hnx_hub_pull_for_reader", ROOT / "ansible/roles/status_hub/files/hnx-hub-pull.py")
+
+DOC = {"schema": "homelabnext.invariants.results/1", "results": {"demo/up": {"status": "pass"}}}
+
+
+def test_the_reader_bundles_only_verdict_files_that_are_json_objects(tmp_path, capsys):
+    (tmp_path / "demo.hourly.json").write_text(json.dumps(DOC))
+    (tmp_path / "demo.daily.json").write_text(json.dumps(DOC))
+    (tmp_path / "broken.hourly.json").write_text("{not json")
+    (tmp_path / "list.hourly.json").write_text("[1]")
+    (tmp_path / "notes.txt").write_text("{}")
+    (tmp_path / "Bad.hourly.json").write_text(json.dumps(DOC))
+    (tmp_path / ".demo.hourly.json.1.tmp").write_text(json.dumps(DOC))
+    os.symlink("/etc/hostname", tmp_path / "link.hourly.json")
+    assert reader.main(["r", "--dir", str(tmp_path)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert sorted(out["files"]) == ["demo.daily.json", "demo.hourly.json"]
+
+
+def test_a_file_over_the_size_cap_is_left_out(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(reader, "MEMBER_MAX", 10)
+    (tmp_path / "demo.hourly.json").write_text(json.dumps(DOC))
+    assert reader.main(["r", "--dir", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"files": {}}
+
+
+def test_the_reader_takes_only_its_fixed_arguments(capsys):
+    assert reader.main(["r"]) == 2
+    assert reader.main(["r", "--dir", "relative"]) == 2
+    assert reader.main(["r", "--dir", "/nonexistent-dir-for-test"]) == 2
+
+
+def test_what_the_reader_prints_is_what_the_hub_pull_files(tmp_path, capsys):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "demo.hourly.json").write_text(json.dumps(DOC))
+    (src / "other.hourly.json").write_text(json.dumps(DOC))
+    reader.main(["r", "--dir", str(src)])
+    stream = capsys.readouterr().out.encode()
+    members = pull.bundle_members({"bundle": {"dir": "invariants", "modules": ["demo"]}}, stream)
+    assert sorted(members) == ["demo.hourly.json"]
+    assert json.loads(members["demo.hourly.json"]) == DOC
+
+
+def test_the_key_line_is_restricted_to_the_read_only_command():
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    opts = defaults["criteria_runner_reader_options"]
+    assert "restrict,command=" in opts
+    assert "--dir {{ criteria_runner_results_dir }}" in opts
+    assert "hnx-status-reader" in defaults["criteria_runner_reader_script"]
+
+
+def test_the_role_wires_group_writable_results_the_reader_group_reads():
+    main = (ROLE / "tasks/main.yml").read_text()
+    assert 'mode: "3770"' in main and "criteria_runner_users" in main
+    assert "fleet-units.manifest" in main and "include_role" in main
+    reader_tasks = (ROLE / "tasks/reader.yml").read_text()
+    assert 'password: "!"' in reader_tasks and 'mode: "0600"' in reader_tasks
+
+
+def test_every_role_interface_hook_exists():
+    for hook in ("readiness", "health", "backup", "restore", "export", "upgrade", "validate"):
+        assert (ROLE / "tasks" / f"{hook}.yml").is_file(), hook

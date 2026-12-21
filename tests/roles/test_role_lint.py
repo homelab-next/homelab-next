@@ -67,6 +67,7 @@ SHIPPED = [
     "clamav",
     "compose_app",
     "config_leak_scan",
+    "criteria_runner",
     "disk_encryption_check",
     "docker_engine",
     "drift_check",

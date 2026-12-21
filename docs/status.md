@@ -243,6 +243,38 @@ hub's own configuration for the host it dialled, never a name the stream supplie
 reaches the hub: only the hub's address needs SSH to the producer. Short-lived certificates instead of a
 static key (ADR-0049) can replace the key without changing the producer's forced command.
 
+**One pull for a host's per-module verdict files.** A pull may carry `bundle: {dir, modules}` in place of
+`dest`: the producer's forced command (role `criteria_runner`, `hnx-status-reader`) prints every
+`<module>.<cadence>.json` of its results directory as one object `{"files": {name: document}}`, and the
+hub files a member at `<status_hub_root_dir>/<dir>/<name>` only when the hub's own configuration lists the
+member's module and the name is exactly `<module>.<cadence>.json`; any other member, and any that is not a
+JSON object, is dropped, so the stream can never name a file another pull owns (`results.json`). A stream
+that is not a bundle fails the entry and leaves the previous files, which read stale at their source's
+`stale_after_s`. The hub's `poll-file` sources for a module (`invariants/<module>.<cadence>.json`, mapping
+`invariants-results`) read what the bundle filed.
+
+```yaml
+status_hub_pulls:
+  - {name: producer-1-criteria, host: producer-1, user: hnx-status-reader,
+     host_key: "ssh-ed25519 AAAA...", bundle: {dir: invariants, modules: [source-census, velociraptor]}}
+```
+
+**Producing the verdict files.** `hnx invariants run REGISTER --module ID --cadence NAME` runs one module's
+criteria of one cadence (`hourly`, `daily`, `weekly`, `monthly`, `every-Nm`, `every-Nh`, read from the
+criterion's `cadence` calendar, which carries an explicit `UTC`) and writes the results document the
+`invariants-results` mapping reads, by rename, at `invariants/<module>.<cadence>.json`. `hnx invariants
+assemble --modules-dir DIR --module ID ... --out FILE` writes the assembled register; `hnx invariants units
+REGISTER --out DIR --default-runs-on ROLE [--notify-cmd CMD --notify-ceiling LABEL | --no-notify-module ID]`
+renders one `fleet_units` service and timer per (module, cadence, `runs_on`) under `DIR/<host role>/`:
+the module's own account (never root), the hardening set, `UMask=0027`, the shared last-run writer on
+start and stop, and the state diff in `<state dir>/<module>.<cadence>.json`. A module with neither a
+channel ceiling nor shadow status is not rendered (the command says so and exits 1). Role `criteria_runner`
+installs one host role's rendered units, the results and state directories (setgid, group-writable) and the
+reader account whose only key line is `restrict,command="hnx-status-reader --dir <results dir>"`.
+Not built: the OpenBao-issued SSH certificate for the hub's pull account (the pull uses the static key,
+`status_hub_pull_key_ref`), and the criteria of the two network-capture modules, lake-writer and alert-intake
+(only source-census and velociraptor contribute criteria today).
+
 ## 3. Views (`examples/status/views.yml`)
 
 ```yaml
@@ -1640,7 +1672,8 @@ transcripts do not.
 
 Shipping the role timers' last-run records from each host into the hub's status root (section 1,
 `job-last-run`) is left to the lab: the records, their group and the hub's reader are proven
-here, the copy between hosts is not.
+here, the copy between hosts is not. The per-module verdict files have their pull (`bundle`, above);
+the same bundle reader could carry the last-run directory, which is not wired.
 
 The checklist rows O-02 and O-07 are also measured against a real deployment: stopping a monitored
 service turns its tile red within 5 minutes, and with one source blackholed the page still renders

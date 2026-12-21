@@ -91,6 +91,8 @@ MATCH_MAX_ITEMS, MATCH_KEYWORD_LEN, MATCH_PATH_LEN = 16, (4, 80), 200
 RECORD_TYPE = {"lessons": "lesson", "runbooks": "runbook"}
 # criterion ids are docs/checklist.md row ids, chosen to match a row (never allocated)
 CRIT_ID = re.compile(r"^[A-Z]-\d{2,}$")
+#: the module form of a criterion id (registers/invariant 1.1, ADR-0049 decision 7): ``<module>/<slug>``
+MODULE_CRIT_ID = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 CRIT_REF = re.compile(r"^[A-Z]-\d{2,}$")
 # retired_by: an invariant id, a repository path (a test, a lint) or a make target (a gate)
 MECHANISM_REF = re.compile(r"^(?:[A-Z]-\d{2,}|make:[A-Za-z0-9_.-]+|[\w.-]+(?:/[\w.-]+)+)$")
@@ -760,6 +762,42 @@ def _common(data, items, kind: str, problems: list[str]) -> None:
     problems += order_problems(nodes, labels)
 
 
+_MODULE_ONLY = ("cadence", "runs_on", "positive_control", "evidence_tlp")
+_RUNS_ON = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+
+
+def _module_fields(e: dict, who: str, problems: list[str]) -> None:
+    """The additive fields of ``registers/invariant`` 1.1 on a module-form criterion: ``cadence`` (a
+    calendar in the ``fleet_units`` grammar, ending in an explicit ``UTC``), ``runs_on`` (a host
+    role), ``positive_control`` (a fixture or a seeded procedure) and ``evidence_tlp``."""
+    from homelabnext.generators.fleet_units import FleetUnitsError, _check_calendar
+
+    cad = e.get("cadence")
+    if cad is not None:
+        try:
+            _check_calendar(who, cad)
+        except FleetUnitsError as ex:
+            problems.append(f"{who}: cadence: {ex}")
+    ro = e.get("runs_on")
+    if ro is not None and not (isinstance(ro, str) and _RUNS_ON.match(ro)):
+        problems.append(f"{who}: runs_on must be a host role name")
+    pc = e.get("positive_control")
+    if pc is not None:
+        keys = set(pc) if isinstance(pc, dict) else set()
+        if (
+            len(keys) != 1
+            or not keys <= {"fixture", "seeded"}
+            or not isinstance(next(iter(pc.values())), str)
+            or not next(iter(pc.values())).strip()
+        ):
+            problems.append(
+                f"{who}: positive_control is {{fixture: PATH}} or {{seeded: PROCEDURE}}"
+            )
+    et = e.get("evidence_tlp")
+    if et is not None and et not in ("clear", "green", "amber", "amber+strict", "red"):
+        problems.append(f"{who}: evidence_tlp must be a TLP label")
+
+
 def validate_invariants(data) -> dict:
     items = _entries(data, "criteria", "invariants")
     problems: list[str] = []
@@ -785,8 +823,10 @@ def validate_invariants(data) -> dict:
             problems.append(f"entry is not a mapping: {e!r}")
             continue
         who = str(e.get("id", "<no id>"))
-        if not CRIT_ID.match(who):
-            problems.append(f"{who}: id must look like X-01")
+        if MODULE_CRIT_ID.match(who):
+            _module_fields(e, who, problems)
+        elif not CRIT_ID.match(who):
+            problems.append(f"{who}: id must look like X-01 or <module>/<slug>")
         elif letters and who[0] not in letters:
             problems.append(f"{who}: pillar {who[0]} is not declared in `pillars`")
         _text(e, "statement", problems, who)
@@ -802,6 +842,12 @@ def validate_invariants(data) -> dict:
             _text(e, "observable", problems, who, 6)
             if e.get("deferred") and len(str(e.get("why", "")).strip()) < MIN_TEXT:
                 problems.append(f"{who}: deferred criteria need a `why`")
+        if not MODULE_CRIT_ID.match(who):
+            for k in _MODULE_ONLY:
+                if k in e:
+                    problems.append(
+                        f"{who}: `{k}` is a field of the module form of id (<module>/<slug>)"
+                    )
         if "expect_regex" in e:
             try:
                 re.compile(e["expect_regex"])

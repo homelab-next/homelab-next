@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every value lands in a unit, an authorized_keys line or a path, so each is checked.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - criteria_runner_register_src | length > 0
+      - criteria_runner_units_src | length > 0
+      - criteria_runner_users is sequence and criteria_runner_users is not string
+      - criteria_runner_users | select('match', '^[a-z_][a-z0-9_-]{0,31}\Z') | list | length == criteria_runner_users | length
+      - criteria_runner_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - criteria_runner_reader_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - criteria_runner_results_dir is match('^/[A-Za-z0-9._/-]+\Z') and '..' not in criteria_runner_results_dir
+      - criteria_runner_state_dir is match('^/[A-Za-z0-9._/-]+\Z') and '..' not in criteria_runner_state_dir
+      - criteria_runner_readers is sequence and criteria_runner_readers is not string
+      - criteria_runner_readers | select('match', '^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384) [A-Za-z0-9+/]{40,}={0,3}( [A-Za-z0-9@._-]{1,64})?\Z') | list | length == criteria_runner_readers | length
+      - criteria_runner_reader_from | select('match', '^[0-9A-Fa-f:.\/]{2,64}\Z') | list | length == criteria_runner_reader_from | length
+    fail_msg: >-
+      criteria_runner: needs the assembled register and the rendered units directory, plain account and
+      group names, absolute data paths, and reader keys of the form "<type> <base64> [comment]"

@@ -155,3 +155,95 @@ def test_the_role_wires_the_timer_as_a_calendar_and_keeps_the_key_out_of_the_env
     assert 'mode: "0600"' in tasks and "no_log: true" in tasks
     validate = (ROLE / "tasks/validate.yml").read_text()
     assert "status_hub_pull_key_ref not in status_hub_secret_refs" in validate
+
+
+# ---- bundle entries (ADR-0049 decision 7: every module's verdict files from one producer) ----
+
+
+def _bundle_cfg(
+    tmp_path: Path, ssh: Path, modules=("source-census",), directory="invariants"
+) -> Path:
+    cfg = json.loads(_cfg(tmp_path, ssh).read_text())
+    e = cfg["entries"][0]
+    del e["dest"]
+    e["bundle"] = {"dir": directory, "modules": list(modules)}
+    path = tmp_path / "pulls.json"
+    path.write_text(json.dumps(cfg))
+    return path
+
+
+def _stream(**files) -> str:
+    return json.dumps({"files": files})
+
+
+def test_a_bundle_files_each_listed_modules_verdict_files_under_the_hub_chosen_dir(tmp_path):
+    body = _stream(
+        **{
+            "source-census.daily.json": json.loads(DOC),
+            "source-census.hourly.json": json.loads(DOC),
+        }
+    )
+    cfg = _bundle_cfg(tmp_path, _fake_ssh(tmp_path, body))
+    assert helper.main(["hnx-hub-pull", "--config", str(cfg)]) == 0
+    for name in ("source-census.daily.json", "source-census.hourly.json"):
+        out = tmp_path / "files/invariants" / name
+        assert json.loads(out.read_text())["results"]["N-01"]["status"] == "pass"
+        assert stat.S_IMODE(out.stat().st_mode) == 0o640
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "alpha.hourly.json",  # a module the hub did not list
+        "../escape.json",
+        "source-census.json",  # no cadence
+        "source-census.daily.json/../x.json",
+        "SOURCE-CENSUS.daily.json",
+        "results.json",  # the lab-checks file: a stream never names a file another pull owns
+    ],
+)
+def test_a_bundle_member_the_hub_did_not_ask_for_is_dropped_never_filed(tmp_path, name):
+    cfg = _bundle_cfg(tmp_path, _fake_ssh(tmp_path, _stream(**{name: json.loads(DOC)})))
+    helper.main(["hnx-hub-pull", "--config", str(cfg)])
+    filed = [p for p in (tmp_path / "files").rglob("*") if p.is_file()]
+    assert filed == []
+    assert not (tmp_path / "escape.json").exists()
+
+
+def test_a_bundle_member_that_is_not_an_object_is_dropped_and_the_others_still_filed(tmp_path):
+    body = _stream(
+        **{"source-census.daily.json": json.loads(DOC), "source-census.hourly.json": [1, 2]}
+    )
+    cfg = _bundle_cfg(tmp_path, _fake_ssh(tmp_path, body))
+    assert helper.main(["hnx-hub-pull", "--config", str(cfg)]) == 0
+    assert sorted(p.name for p in (tmp_path / "files/invariants").iterdir()) == [
+        "source-census.daily.json"
+    ]
+
+
+def test_a_stream_that_is_not_a_bundle_fails_and_keeps_the_previous_files(tmp_path):
+    prev = tmp_path / "files/invariants"
+    prev.mkdir(parents=True)
+    (prev / "source-census.daily.json").write_text('{"previous": true}')
+    cfg = _bundle_cfg(tmp_path, _fake_ssh(tmp_path, DOC))
+    assert helper.main(["hnx-hub-pull", "--config", str(cfg)]) == 1
+    assert json.loads((prev / "source-census.daily.json").read_text()) == {"previous": True}
+
+
+@pytest.mark.parametrize(
+    "bundle",
+    [
+        {"dir": "../x", "modules": ["a"]},
+        {"dir": "invariants", "modules": []},
+        {"dir": "invariants", "modules": ["Bad"]},
+        {"dir": "invariants"},
+        {"dir": "/abs", "modules": ["a"]},
+    ],
+)
+def test_a_bad_bundle_configuration_is_refused(tmp_path, bundle):
+    cfg = json.loads(_cfg(tmp_path, _fake_ssh(tmp_path, DOC)).read_text())
+    e = cfg["entries"][0]
+    del e["dest"]
+    e["bundle"] = bundle
+    (tmp_path / "pulls.json").write_text(json.dumps(cfg))
+    assert helper.main(["hnx-hub-pull", "--config", str(tmp_path / "pulls.json")]) == 2

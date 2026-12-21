@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Look for the results directory
+      ansible.builtin.stat:
+        path: "{{ criteria_runner_results_dir }}"
+      register: criteria_runner_health_dir
+    - name: Fail unless it is there
+      ansible.builtin.assert:
+        that: criteria_runner_health_dir.stat.isdir | default(false)
+        fail_msg: "criteria_runner: {{ criteria_runner_results_dir }} is not a directory"
+    - name: Read the installed timers (the unit files this role wrote)
+      ansible.builtin.find:
+        paths: ["{{ criteria_runner_unit_dir }}"]
+        patterns: ["hnx-inv-*.timer"]
+      register: criteria_runner_health_timers
+    - name: Ask systemd whether each is active
+      ansible.builtin.command:
+        argv: ["{{ criteria_runner_systemctl_cli }}", is-active, "{{ item.path | basename }}"]
+      loop: "{{ criteria_runner_health_timers.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      changed_when: false
+  tags: [health]

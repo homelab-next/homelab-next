@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# The hub's pull account: its only keys are restricted to a forced command that prints the verdict files of the
+# results directory read-only (hnx-status-reader); the data stays the units'.
+- name: The reader script's directory
+  ansible.builtin.file:
+    path: "{{ criteria_runner_reader_script | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The reader script
+  ansible.builtin.copy:
+    src: hnx-status-reader.py
+    dest: "{{ criteria_runner_reader_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+# a login shell is needed for sshd to run the forced command; the password stays locked
+- name: The reader account (locked password; the forced command is all a key runs)
+  ansible.builtin.user:
+    name: "{{ criteria_runner_reader_user }}"
+    group: "{{ criteria_runner_group }}"
+    groups: "{{ [criteria_runner_reader_ssh_group] if criteria_runner_reader_ssh_group != '' else omit }}"
+    append: true
+    system: true
+    shell: /bin/sh
+    home: "{{ criteria_runner_reader_home }}"
+    create_home: false
+    password: "!"
+
+- name: The reader's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ criteria_runner_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ criteria_runner_reader_home }}", owner: root, mode: "0750"}
+    - {path: "{{ criteria_runner_reader_home }}/.ssh", owner: "{{ criteria_runner_reader_user }}", mode: "0700"}
+  register: criteria_runner_reader_dirs
+
+- name: The reader keys (forced command, no pty, no forwarding)
+  ansible.builtin.copy:
+    dest: "{{ criteria_runner_reader_home }}/.ssh/authorized_keys"
+    content: |
+      # {{ criteria_runner_marker }}; local changes are overwritten.
+      {% for key in criteria_runner_readers %}
+      {{ criteria_runner_reader_options }} {{ key }}
+      {% endfor %}
+    owner: "{{ criteria_runner_reader_user }}"
+    group: "{{ criteria_runner_group }}"
+    mode: "0600"
+  when: not (ansible_check_mode and criteria_runner_reader_dirs is changed)

@@ -38,6 +38,9 @@ Spec entry (YAML list item)::
     success_exit_status: [1]        # optional; exit codes (1-255) that are not a unit failure
     pages_directly: false           # optional; true adds OnFailure=hnx-page@%n.service
     replaced_by: "st2:pack.workflow"  # optional; unit is rendered DISABLED and marked retired
+    umask: "0027"                   # optional; UMask= (files the unit writes)
+    last_run: {dir: /var/lib/x, group: g, job: "timer:role/name", delay: 300}   # optional; the shared
+                                    # last-run writer runs on start and stop (privileged, whatever the outcome)
 """
 
 from __future__ import annotations
@@ -74,7 +77,15 @@ ALLOWED = {
     "run_as_root",
     "read_write_paths",
     "hardening_opt_out",
+    "umask",
+    "last_run",
 }
+#: the shared last-run writer (role last_run) a ``last_run`` entry calls on start and on stop
+LAST_RUN_WRITER = "/usr/local/libexec/homelabnext/hnx-last-run"
+LAST_RUN_KEYS = {"dir", "group", "job", "delay"}
+UMASK_RE = re.compile(r"0[0-7]{3}")
+JOB_RE = re.compile(r"timer:[a-z0-9_-]+/[a-z0-9][a-z0-9_.-]*")
+GROUP_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 # patterns are applied with fullmatch: ``$`` would also match before a trailing newline
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 USER_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
@@ -235,6 +246,27 @@ def validate(entries: Any) -> list[dict[str, Any]]:
             )
         if item.get("run_as_root") and user not in ROOT_USERS:
             raise FleetUnitsError(f"{name}: run_as_root: true requires user: root")
+        if "umask" in item and not (
+            isinstance(item["umask"], str) and UMASK_RE.fullmatch(item["umask"])
+        ):
+            raise FleetUnitsError(f"{name}: umask must be four octal digits such as 0027")
+        if "last_run" in item:
+            lr = item["last_run"]
+            if (
+                not isinstance(lr, dict)
+                or not {"dir", "group", "job"} <= set(lr)
+                or set(lr) - LAST_RUN_KEYS
+            ):
+                raise FleetUnitsError(f"{name}: last_run is {{dir, group, job[, delay]}}")
+            if not (isinstance(lr["dir"], str) and PATH_RE.fullmatch(lr["dir"])):
+                raise FleetUnitsError(f"{name}: last_run dir must be an absolute path")
+            if not (isinstance(lr["group"], str) and GROUP_RE.fullmatch(lr["group"])):
+                raise FleetUnitsError(f"{name}: last_run group must be a group name")
+            if not (isinstance(lr["job"], str) and JOB_RE.fullmatch(lr["job"])):
+                raise FleetUnitsError(f"{name}: last_run job must look like timer:<role>/<job>")
+            d = lr.get("delay", 0)
+            if not isinstance(d, int) or isinstance(d, bool) or d < 0:
+                raise FleetUnitsError(f"{name}: last_run delay must be a non-negative integer")
         rw = item.get("read_write_paths", [])
         if not isinstance(rw, list) or not all(
             isinstance(p, str) and PATH_RE.fullmatch(p) for p in rw
@@ -256,6 +288,14 @@ def validate(entries: Any) -> list[dict[str, Any]]:
     return sorted(out, key=lambda x: x["name"])
 
 
+def _last_run(e: dict[str, Any], verb: str) -> str:
+    lr = e["last_run"]
+    return (
+        f"{LAST_RUN_WRITER} {verb} --dir {lr['dir']} --group {lr['group']} --job {lr['job']}"
+        f' --unit %n --calendar "{e["on_calendar"][0]}" --delay {lr.get("delay", 0)}'
+    )
+
+
 def _service(e: dict[str, Any]) -> str:
     name = e["name"]
     lines = ["# Managed by fleet_units. Do not edit."]
@@ -265,7 +305,14 @@ def _service(e: dict[str, Any]) -> str:
     if e.get("pages_directly"):
         lines.append("OnFailure=hnx-page@%n.service")
     exec_line = RETIRED_EXEC if e.get("replaced_by") else e["exec"]
-    lines += ["", "[Service]", "Type=oneshot", f"ExecStart={exec_line}"]
+    lines += ["", "[Service]", "Type=oneshot"]
+    if e.get("last_run") and not e.get("replaced_by"):
+        lines.append("ExecStartPre=-+" + _last_run(e, "start"))
+    lines.append(f"ExecStart={exec_line}")
+    if e.get("last_run") and not e.get("replaced_by"):
+        lines.append("ExecStopPost=-+" + _last_run(e, "finish"))
+    if e.get("umask"):
+        lines.append(f"UMask={e['umask']}")
     if e.get("user"):
         lines.append(f"User={e['user']}")
     else:

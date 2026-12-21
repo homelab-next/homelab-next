@@ -147,7 +147,10 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "summaries lint, events (migrate|add), decide transitions",
         _registers,
     ),
-    "invariants": ("run the standing invariants (invariants run)", _invariants),
+    "invariants": (
+        "run the standing invariants (invariants run), assemble the module criteria register (assemble), render the criterion units (units)",
+        _invariants,
+    ),
     "lab": (
         "the lab's on-demand checks: gate (the post-deploy health gate: the register plus runtime "
         "freshness; exits non-zero on any red or unmeasured check)",
