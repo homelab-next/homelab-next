@@ -154,9 +154,14 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 	if job.Shadow {
 		lane = runner.LaneShadow
 	}
-	task := job.TaskDescription
-	if task == "" {
-		task = prof.DefaultTaskDescription
+	// The profile's standing charter is always kept; a job's supplied task is added under it.
+	task := prof.DefaultTaskDescription
+	if job.TaskDescription != "" {
+		if task == "" {
+			task = job.TaskDescription
+		} else {
+			task += "\n\n## Task for this run\n\n" + job.TaskDescription
+		}
 	}
 	if task == "" {
 		return nil, job.AgentKey + " needs a task_description: its profile has no default_task_description"

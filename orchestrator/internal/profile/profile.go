@@ -69,8 +69,9 @@ type Profile struct {
 	AllowedTools []string  `yaml:"allowed_tools"`
 	PathScope    PathScope `yaml:"path_scope"`
 	Toolsets     Toolsets  `yaml:"toolsets"`
-	// DefaultTaskDescription is used when a submitted job's task is empty, so a caller never
-	// dispatches this agent with a blank prompt by accident. Empty: such a job fails with a reason.
+	// DefaultTaskDescription is the profile's standing charter. It is always the start of the
+	// prompt; a job's supplied task is added under it ("## Task for this run"), never replacing it.
+	// With no charter, the supplied task stands alone. Both empty: the job fails with a reason.
 	DefaultTaskDescription string `yaml:"default_task_description"`
 	// PromptContext is the prompt data beyond the task text; see its type.
 	PromptContext PromptContext `yaml:"prompt_context"`

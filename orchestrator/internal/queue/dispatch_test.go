@@ -281,3 +281,48 @@ func TestScheduler_PromptCarriesTheContracts(t *testing.T) {
 		t.Fatalf("the default contracts are missing: %q", p)
 	}
 }
+
+func TestPrepare_SuppliedTaskIsAddedUnderTheCharter(t *testing.T) {
+	const heading = "## Task for this run\n\ntasks/x.md"
+	cases := []struct {
+		name, profile, task string
+		wantPrefix          string
+		wantHeading         bool
+		wantErr             string
+	}{
+		{"charter and task", "default_task_description: CHARTER\n", "tasks/x.md", "CHARTER\n\n" + heading, true, ""},
+		{"charter only", "default_task_description: CHARTER\n", "", "CHARTER", false, ""},
+		{"task only", "", "tasks/x.md", "tasks/x.md", false, ""},
+		{"neither", "", "", "", false, "needs a task_description"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, rigOptions{profiles: profileWith(c.profile)})
+			prof, err := r.sch.resolve(defaultProfile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := &store.Job{RunID: "run-prep", AgentKey: defaultProfile, TaskDescription: c.task}
+			d, reason := r.sch.prepare(context.Background(), job, prof)
+			if c.wantErr != "" {
+				if d != nil || !strings.Contains(reason, c.wantErr) {
+					t.Fatalf("want the error %q, got dispatch=%v reason=%q", c.wantErr, d != nil, reason)
+				}
+				return
+			}
+			if reason != "" {
+				t.Fatalf("prepare failed: %s", reason)
+			}
+			p := d.session.Prompt
+			if !strings.HasPrefix(p, c.wantPrefix) {
+				t.Fatalf("prompt does not start with %q:\n%s", c.wantPrefix, p)
+			}
+			if got := strings.Contains(p, "## Task for this run"); got != c.wantHeading {
+				t.Fatalf("heading present = %v, want %v:\n%s", got, c.wantHeading, p)
+			}
+			if c.name == "charter only" && !strings.HasPrefix(p, "CHARTER\n\n") && p != "CHARTER" {
+				t.Fatalf("charter-only prompt must carry the charter alone as its task part:\n%s", p)
+			}
+		})
+	}
+}
