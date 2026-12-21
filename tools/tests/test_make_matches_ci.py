@@ -96,9 +96,14 @@ def test_make_check_runs_the_coverage_floor_like_ci():
     assert {"test", "coverage"} <= prereqs
     assert _recipe(text, "coverage") == ["$(PY) tools/coverage_floor.py"]
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    assert any(
-        s.get("run") == "python tools/coverage_floor.py" for s in ci["jobs"]["coverage"]["steps"]
-    )
+    # CI runs the same floor as parts side by side (tools/tests/test_ci_runs_tests.py
+    # coverage_problems holds that the parts are all of it and that `coverage` requires them)
+    (run,) = [
+        s["run"]
+        for s in ci["jobs"]["coverage-part"]["steps"]
+        if "coverage_floor" in s.get("run", "")
+    ]
+    assert _as_make_runs_it(run) == "python tools/coverage_floor.py"
 
 
 @pytest.mark.parametrize(
@@ -149,11 +154,12 @@ def _commands(lines) -> set[str]:
 
 def _as_make_runs_it(cmd: str) -> str:
     """A CI command less what only CI adds: the base it compares with (``--ci-base``,
-    ``--base REV``), the test shard (``--shard``, ``--shard-report``) and the xdist workers (``-n``,
+    ``--base REV``), the test shard (``--shard``, ``--shard-report``), the coverage floor's part
+    (``--part``: CI runs the groups as jobs side by side) and the xdist workers (``-n``,
     ``--dist``)."""
     cmd = re.sub(r" --ci-base\b", "", cmd)
     cmd = re.sub(r' -n (?:"[^"]*"|\S+)', "", cmd)
-    return re.sub(r' --(?:base|shard|shard-report|dist) (?:"[^"]*"|\S+)', "", cmd)
+    return re.sub(r' --(?:base|shard|shard-report|part|dist) (?:"[^"]*"|\S+)', "", cmd)
 
 
 def _ci_commands(ci, text: str | None = None) -> set[str]:

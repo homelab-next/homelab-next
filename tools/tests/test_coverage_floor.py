@@ -252,3 +252,66 @@ def test_an_experimental_component_s_code_is_not_counted_in_its_unit(tmp_path, c
 def test_the_experimental_code_is_inside_a_unit():
     for path in coverage_floor.EXPERIMENTAL_CODE:
         assert any(path.startswith(u.rstrip("/") + "/") for u in coverage_floor.UNITS), path
+
+
+# --- --part I/N: CI runs the groups as N jobs side by side ----------------------------------------
+
+
+@pytest.mark.parametrize("count", [1, 2, 5, 17, 40])
+def test_the_parts_together_run_every_group_exactly_once(count, tmp_path, monkeypatch, capsys):
+    calls = []
+    _fake_pytest(monkeypatch, calls)
+    monkeypatch.setattr(coverage_floor, "REPORT_DIR", tmp_path)
+    for index in range(1, count + 1):
+        assert coverage_floor.main(["--part", f"{index}/{count}"]) == 0, capsys.readouterr().err
+    assert sorted(t for t, _ in calls) == sorted(coverage_floor.groups())
+
+
+def test_a_part_holds_its_own_units_to_the_floor_and_no_others(tmp_path, monkeypatch, capsys):
+    calls = []
+    _fake_pytest(monkeypatch, calls)
+    monkeypatch.setattr(coverage_floor, "REPORT_DIR", tmp_path)
+    count = len(coverage_floor.groups())
+    assert coverage_floor.main(["--part", f"2/{count}"]) == 0
+    out = capsys.readouterr().out
+    ((tests, _),) = calls
+    units = coverage_floor.groups()[tests]
+    assert tests == list(coverage_floor.groups())[1]
+    assert f"all {len(units)} security-critical units of part 2/{count}" in out
+    # a unit of this part below the floor fails the part
+    monkeypatch.setattr(
+        coverage_floor, "per_unit", lambda report, units: dict.fromkeys(units, 10.0)
+    )
+    assert coverage_floor.main(["--part", f"2/{count}"]) == 1
+
+
+def test_a_part_with_no_group_says_so_and_passes(tmp_path, monkeypatch, capsys):
+    calls = []
+    _fake_pytest(monkeypatch, calls)
+    monkeypatch.setattr(coverage_floor, "REPORT_DIR", tmp_path)
+    count = len(coverage_floor.groups()) + 3
+    assert coverage_floor.main(["--part", f"{count}/{count}"]) == 0
+    assert calls == [] and "holds no group" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", ["0/3", "4/3", "3", "a/b", "1/0", ""])
+def test_a_malformed_part_is_refused(bad, tmp_path):
+    if bad:
+        with pytest.raises(ValueError):
+            coverage_floor.parse_part(bad)
+        with pytest.raises(SystemExit):
+            coverage_floor.main(["--part", bad])
+    with pytest.raises(SystemExit):
+        coverage_floor.main(["--json", str(tmp_path / "r.json"), "--part", "1/2"])
+
+
+@pytest.mark.static
+def test_ci_runs_one_part_per_group():
+    """ci.yml's coverage-part matrix is as wide as there are groups: fewer would put two groups
+    in one job (longer), more would start jobs with nothing to measure.  Any N still runs every
+    group once (above); this only keeps the matrix the size that is worth its runners."""
+    import yaml
+
+    job = yaml.safe_load((coverage_floor.REPO_ROOT / ".github/workflows/ci.yml").read_text())
+    parts = job["jobs"]["coverage-part"]["strategy"]["matrix"]["part"]
+    assert parts == list(range(1, len(coverage_floor.groups()) + 1))

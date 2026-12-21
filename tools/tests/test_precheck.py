@@ -119,18 +119,28 @@ def test_make_precheck_runs_the_script_and_every_static_gate_of_check():
 
 
 @pytest.mark.static
-def test_ci_starts_with_precheck_and_every_other_job_waits_for_it():
+def test_ci_starts_precheck_at_once_and_only_the_aggregate_checks_wait_for_it():
+    """Wide and short (2026-12-20): precheck runs beside the matrix, not before it, so a
+    run is as long as its slowest job and not precheck plus that.  A red precheck still fails the
+    pull request: it is a required check itself, and the two aggregates that stand for the
+    matrix in branch protection need it and ask for its success (tools/tests/test_ci_runs_tests.py
+    holds their steps)."""
     jobs = yaml.safe_load(CI.read_text())["jobs"]
     runs = [s.get("run", "") for s in jobs["precheck"]["steps"]]
     assert "make precheck PY=python" in runs
     assert "needs" not in jobs["precheck"] and "if" not in jobs["precheck"]
+    assert "continue-on-error" not in jobs["precheck"]
 
-    def waits(name, seen=()):
-        needs = jobs[name].get("needs") or []
-        needs = [needs] if isinstance(needs, str) else needs
-        return "precheck" in needs or any(waits(n, (*seen, name)) for n in needs if n not in seen)
+    def needs(name):
+        got = jobs[name].get("needs") or []
+        return [got] if isinstance(got, str) else got
 
-    assert [n for n in jobs if n != "precheck" and not waits(n)] == []
+    assert sorted(n for n in jobs if "precheck" in needs(n)) == ["go-ok", "test-ok"]
+    for name in ("go-ok", "test-ok"):
+        step = jobs[name]["steps"][-1]
+        assert jobs[name]["if"] == "always()", name
+        assert step["env"]["PRECHECK"] == "${{ needs.precheck.result }}", name
+        assert step["run"].count('[ "$PRECHECK" = success ] && ') == 2, name  # lane and not
     for gone in ("lint", "schemas", "trusted-gates", "invariants", "register-ids", "hygiene"):
         assert gone not in jobs, gone
     for gone in ("dco", "markdown-links"):

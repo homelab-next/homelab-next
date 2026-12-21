@@ -86,8 +86,8 @@ make check                  # precheck's gates plus the whole suite and the cove
 
 ### Before you push: `make precheck`
 
-**Run `make precheck` before every push** (agents included: it is the first thing CI runs, and
-every other job waits for it). It runs every static gate in one parallel `make -k -j` run
+**Run `make precheck` before every push** (agents included: CI runs it beside the test matrix, and a red
+precheck fails the pull request whatever the matrix says). It runs every static gate in one parallel `make -k -j` run
 (`tools/precheck.sh`, the Makefile's `precheck-run` target): ruff check and format, the schema
 and generated-docs checks (`docs facts`, systems and capability pages, the scripts catalog and
 `scripts reality`), the allowlist, product-name, copy-paste and `tools/experimental.yml` ratchets
@@ -287,10 +287,10 @@ and an entry that no longer excuses anything fails the lint.
   module's) together, one per CPU and at most 8 at once, and `run_cases(..., parallel=True)`
   splits a long list of stand-alone cases over as many processes; `HNX_ROLERUN_WORKERS=N` sets the number (any positive integer of up to four
   digits: an explicit value is not capped), and a bad value stops the session at start.
-- **Shards.** CI runs the suite as twelve jobs per Python version: `pytest --shard I/12
-  --shard-report FILE` runs the tests whose node id hashes to the I-th twelfth and writes what it
+- **Shards.** CI runs the suite as 48 jobs: `pytest --shard I/48
+  --shard-report FILE` runs the tests whose node id hashes to the I-th of the 48 parts and writes what it
   collected, ran and timed. Each shard holds the budgets on its own share of each suite; the `test-ok` job
-  (`python -m tests.shard_report --groups 3.11,3.12 DIR`) fails unless every shard passed, together
+  (`python -m tests.shard_report --groups 3.13 DIR`) fails unless every shard passed, together
   they ran each collected test exactly once, and each suite's time summed over the shards is
   within its budget. A module- or session-scoped fixture runs, and is timed, once per shard that
   uses it, so the summed time can exceed a whole run's; a module marked

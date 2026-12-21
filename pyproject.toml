@@ -144,6 +144,10 @@ suite_budget_default = "90"  # 60 until 2026-11-23: the suites near it (maps, re
 # suite_shared_budgets.  The merge (tests/shard_report.py) reads these from here, not from the
 # shard reports.  Measured on 12 shards (2026-11-17), the worst single shard: roles 18.8 s,
 # packaging 7.9 s, graph 3.8 s, context 2.8 s, everything else 1.3 s or less.
+# 2026-12-20, 48 shards (pull request #1112, run 50696729836): the worst single shard is what it was on 12 (roles 27.7 s
+# against 29.5, golden 20.3 against 20.0, packaging 16.7 against 13.9, graph 8.7 against 8.0, context 5.5 against 6.1),
+# as a per-shard figure should be, so these budgets stay.  The summed budgets below held too, but for the two conform
+# suites: roles 28189 s against 27768-29418 on 12 shards, modules 1538 against 1516-1635.
 # 2026-11-23: with xdist workers sharing the runner's cores a test's own clock stretches (roles summed 19680 s against 14800
 # serially; a runaway suite still doubles that), so every budget is multiplied by this when a run uses workers
 suite_budget_xdist_scale = "1.75"
@@ -284,7 +288,10 @@ suite_budgets = [
   # step 2), whose every check starts real processes under the development launcher (about 8s a
   # run): 147.5s and then, after its gateway wait came down to 0.1s and its enough-checks test
   # stopped rerunning it, 137.4s on a shared local 4-core box (2026-11-09); 180 is about 1.3x
-  "tests/conform = 200",  # 1.4x 136 s
+  # 250 since the suite runs in 48 shards (2026-12-20, GATE EDIT for the operator to approve; pull request #1112, run
+  # 50696729836): 310.8 s summed under the 1.75 xdist scale against 350, i.e. 177.6 s against 200, with no test changed (253-276 s
+  # scaled in the three 12-shard runs before it); 250 is 1.4x 177.6 s, the 2026-11-23 rule
+  "tests/conform = 250",
   # the sweeps: each registered mutant through its whole suite (test_conform_mutants.py, the
   # protocol mutants) and X-10 end to end over every suite (the CLI report tests, one of which
   # also runs every suite and mutant once, stay in tests/conform). They grow with
@@ -293,7 +300,12 @@ suite_budgets = [
   # run of real processes (about 8s): 143.7s, then 159.1s with its tenth mutant and three more
   # checks, then 185.6s with the two stale-record checks, on a shared local 4-core box
   # (2026-11-09); 240 is about 1.3x
-  "tests/conform_sweeps = 270",  # 1.4x 181 s
+  # 405 since the suite runs in 48 shards (2026-12-20, GATE EDIT for the operator to approve; pull request #1112, run
+  # 50696729836, every test green and test-ok red on this figure alone): 505.0 s summed under the 1.75 xdist scale against
+  # 472.5, i.e. 288.6 s against 270, where the three 12-shard runs before it measured 356-372 s scaled.  A sweep's first
+  # test in a worker process pays what the later ones reuse, and 48 shards of four workers are four times the processes
+  # of 12; 405 is 1.4x 288.6 s, the 2026-11-23 rule.  Recalibrate both from a full run if the shard count changes again
+  "tests/conform_sweeps = 405",
   # the unit launcher's suite (CI's unit-launcher job, as root on a hosted runner with systemd 257
   # or later): 12 tests, each check and mutant a whole run in a real transient unit as its profile
   # user. 204.9 s on its first hosted run (2026-12-09, ubuntu-26.04, systemd 259), all 12 passing;

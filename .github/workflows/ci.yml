@@ -35,10 +35,13 @@ env:
 
 # Where the test shards run (operator 2026-12-19 18:40, revising the ruling below for the shards only): the hosted queue
 # is the bottleneck (137 hosted jobs queued against the free plan's concurrency of about 20, 33 hosted jobs a ci run, the 20
-# self-hosted hnx-ci runners idle), so while the repository variable HNX_CI_SHARDS_POOL is `on` the twelve test shards and
+# self-hosted hnx-ci runners idle), so while the repository variable HNX_CI_SHARDS_POOL is `on` the test shards and
 # test-ok run on the pool, under the same conditions as the other pool jobs (a push, or a pull request from this repository,
 # and HNX_CI_POOL `on`); the variable off or unset, they stay hosted.  The operator or lead sets it by hand (modules/ci-runner/README.md);
 # the suite time budgets are scaled for the pool's speed while it is on (HNX_SHARDS_ON_POOL below).
+# 2026-12-20: that queue is gone (an Enterprise plan, 500 hosted jobs at once, a job waits under 10 s), and the shards are now
+# 48 (below). The pool is two hosts with about 64 job slots, so with the variable `on` one run's 48 shards fit beside the pool's
+# own jobs, and a second run at the same time queues behind them: leave it off unless the hosted runners are the problem again.
 # Where jobs run (operator 2026-11-22 22:41, "use both local and cloud"): the jobs whose runs-on is the POOL expression below
 # go to the lab's ephemeral pool (modules/ci-runner: one throwaway VM per job, public egress only) while the test shards,
 # their aggregators, go, lab-in-a-box (it must equal the nightly's), experimental, coverage and CodeQL stay hosted, so the
@@ -48,26 +51,26 @@ env:
 # `on` (the pool's feeder sets it off when the pool stops answering; the lead may set it off by hand); a fork's pull request,
 # or the variable anything but `on`, runs everything hosted. This is the one runs-on that may name a self-hosted runner
 # outside deploy.yml, word for word (tests/overlay/test_private_overlay_example.py POOL_RUNS_ON and POOL_JOBS).
-# Every job needs precheck (the static gates, `make precheck`): a change that breaks a repository rule fails there, in
-# minutes, before any runner time goes to the matrix.
+# Wide and short (2026-12-20; the earlier rule, every job after precheck, made a run narrow and long): no job waits
+# for precheck any more. Until then every job needed it, so a run was precheck's 7.5 min and then the slowest job (about 30 min
+# in all, run 50683302059). Now precheck (the static gates, `make precheck`) starts beside the matrix, and a change that
+# breaks a repository rule still fails the pull request: precheck is a required check itself, and test-ok and go-ok need it
+# and fail unless it passed. The price is the runner minutes the matrix spends on a change whose precheck fails.
+# What every job does wait for is `lane`, a few seconds: the docs-only decision the jobs' `if` reads.
 jobs:
-  # Every static gate first, in one job: `make precheck` (tools/precheck.sh, the Makefile's
+  # Every static gate, in one job: `make precheck` (tools/precheck.sh, the Makefile's
   # precheck-run target) runs ruff, the schema and docs-facts checks, the script catalog, the
   # ratchets against the base (schema evolution, product names, allowlist counts, copy-paste,
   # tools/experimental.yml, review tiers and swap records, register ids), the leak and hygiene
   # scans, the invariants' fast criteria and the `static` pytest rules, in parallel.  It is what
-  # the lint, schemas, trusted-gates, invariants, register-ids and hygiene jobs ran, and every
-  # other job needs it, so a change that breaks a repository rule fails in minutes, not ten minutes
-  # into the test matrix.  Run `make precheck` before every push (tools/install-prepush-hook.sh).
+  # the lint, schemas, trusted-gates, invariants, register-ids and hygiene jobs ran.  It starts with
+  # the matrix, not before it (the top of this file): it is a required check, and test-ok and go-ok
+  # fail without it.  Run `make precheck` before every push (tools/install-prepush-hook.sh).
   # Caddy is installed for the F-23 semantic check (caddy_lint) and the edge module's suite, which
   # must run here (HNX_CADDY_REQUIRED, HNX_EDGE_SERVER_REQUIRED); a local precheck may skip them.
   precheck:
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
-    # The docs-only lane (tools/docs_lane.py): true when a pull request's whole diff is documentation.
-    # Every other job reads it from here (needs.precheck.outputs.docs_only); a push never sets it.
-    outputs:
-      docs_only: ${{ steps.lane.outputs.docs_only }}
     env:
       # Caddy's own reading of every Caddyfile (caddy adapt) for the F-23 semantic check. Version
       # and checksum are pinned together: bump both from the release's checksums file
@@ -79,33 +82,6 @@ jobs:
         with:
           fetch-depth: 0  # the base commit, for the ratchets
           persist-credentials: false
-      # The docs-only lane: the classifier is the BASE commit's copy (a worktree of the base, as
-      # regression-tests runs its judge), so a pull request cannot edit the allowlist to call itself
-      # documentation; a base without the tool (the change that adds it), a push, or anything the
-      # tool cannot decide is false, and the whole suite runs.  Limit: the ci.yml that runs is the
-      # pull request's own, so a change to it can skip anything; review of .github/ covers that.
-      - name: docs-only lane (does the pull request change documentation only?)
-        id: lane
-        env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
-          HNX_PUSH_BEFORE: ${{ github.event.before }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: |
-          set -uo pipefail
-          docs_only=false
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            base=$(python3 -m homelabnext.gitbase) || base=
-            if [ -n "$base" ] && git cat-file -e "$base:tools/docs_lane.py" 2>/dev/null \
-                && git worktree add --detach "$RUNNER_TEMP/judge" "$base"; then
-              answer=$(python3 -I "$RUNNER_TEMP/judge/tools/docs_lane.py" --repo "$GITHUB_WORKSPACE" \
-                --event "$GITHUB_EVENT_NAME" --base "$base" --head HEAD --labels "$LABELS") || answer=
-              [ "$answer" = docs_only=true ] && docs_only=true
-            else
-              echo "docs lane: the base has no tools/docs_lane.py (or no base): the whole suite runs"
-            fi
-          fi
-          echo "docs lane: docs_only=$docs_only (base ${base:-none})"
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/python-deps
         with:
           python-version: "3.13"
@@ -141,22 +117,69 @@ jobs:
           hnx registry validate examples/services.yml
           hnx custom check
 
-  # The suite in twelve shards, on one Python (3.13): each job runs a twelfth of the collected
+  # The docs-only lane (tools/docs_lane.py): true when a pull request's whole diff is documentation.
+  # Every job that the lane skips or keeps reads it from here (needs.lane.outputs.docs_only); a push
+  # never sets it.  A job of its own, a few seconds on a hosted runner with nothing installed, so
+  # that the matrix can start at once instead of after precheck, which decided it until 2026-12-20
+  # (codeql.yml has had the same job since the lane began).
+  lane:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.lane.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the base commit
+          persist-credentials: false
+      # The docs-only lane: the classifier is the BASE commit's copy (a worktree of the base, as
+      # regression-tests runs its judge), so a pull request cannot edit the allowlist to call itself
+      # documentation; a base without the tool (the change that adds it), a push, or anything the
+      # tool cannot decide is false, and the whole suite runs.  Limit: the ci.yml that runs is the
+      # pull request's own, so a change to it can skip anything; review of .github/ covers that.
+      - name: docs-only lane (does the pull request change documentation only?)
+        id: lane
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -uo pipefail
+          docs_only=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=$(python3 -m homelabnext.gitbase) || base=
+            if [ -n "$base" ] && git cat-file -e "$base:tools/docs_lane.py" 2>/dev/null \
+                && git worktree add --detach "$RUNNER_TEMP/judge" "$base"; then
+              answer=$(python3 -I "$RUNNER_TEMP/judge/tools/docs_lane.py" --repo "$GITHUB_WORKSPACE" \
+                --event "$GITHUB_EVENT_NAME" --base "$base" --head HEAD --labels "$LABELS") || answer=
+              [ "$answer" = docs_only=true ] && docs_only=true
+            else
+              echo "docs lane: the base has no tools/docs_lane.py (or no base): the whole suite runs"
+            fi
+          fi
+          echo "docs lane: docs_only=$docs_only (base ${base:-none})"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
+  # The suite in 48 shards, on one Python (3.13): each job runs a 48th of the collected
   # tests, chosen by node id hash (tests/shard_report.py), and test-ok below proves from their
   # reports that together they ran every test exactly once and that each suite's summed time kept
   # its budget.  Run whole, the pytest took 34.5 min on a runner (2026-10-25); tests/roles
-  # (ansible-playbook per case) is ~85% of the time, and twelve shards on xdist workers take 6-8 min
-  # each hosted, so the timeout is a backstop only.  Roles' first runs are prefetched per shard, so
+  # (ansible-playbook per case) is ~85% of the time.  Roles' first runs are prefetched per shard, so
   # nothing repeats.  The `static` tests run in precheck and the `perf` (wall-clock) ones nightly.
+  # Why 48 (2026-12-20): twelve shards took 11.5-19 min each (run 50683302059), and the spread was
+  # the runners, not the split: over three runs the same shard, with the same tests, summed 2113 s
+  # and 3540 s of tests/roles.  So a split by recorded durations would not even them out; more
+  # shards make each one short, and a slow runner then costs a minute, not eight.  A shard has a
+  # floor that more shards cannot cut: about a minute of setup, and the collection of the whole
+  # suite in each of its xdist workers.
   test:
-    name: test (${{ matrix.python.version }}, ${{ matrix.shard }}/12)
-    # The twelve shards run hosted unless the repository variable HNX_CI_SHARDS_POOL is `on` (operator 2026-12-19 18:40, see the
+    name: test (${{ matrix.python.version }}, ${{ matrix.shard }}/48)
+    # The shards run hosted unless the repository variable HNX_CI_SHARDS_POOL is `on` (operator 2026-12-19 18:40, see the
     # top of this file); then, and only while the pool conditions above hold, they run on the pool.  The expression is the pool one
     # with `vars.HNX_CI_SHARDS_POOL == 'on' &&` in front, word for word (tests/overlay/test_private_overlay_example.py)
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane  # not precheck: the shards start with it (the top of this file); test-ok needs both
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
-    timeout-minutes: 45  # backstop: a twelfth of the suite takes 6-8 min hosted on xdist workers, about 13 on the pool (45 holds for both)
+    timeout-minutes: 30  # backstop: a 48th of the suite takes 4.5-9 min hosted on xdist workers (run 50696729836), and the pool runs it 1.85x slower
     strategy:
       fail-fast: false
       matrix:
@@ -174,7 +197,11 @@ jobs:
             go: true
             require-modules: "duckdb,pyarrow,pyiceberg,sqlalchemy,mcp,ansible,xdist"
             require-tools: "ansible-playbook"
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  # --shard below names the 12: change both together
+        # --shard below names the 48, and so does SHARD_COUNT in tools/pr_guard.py: change all three together
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+                 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+                 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+                 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -225,7 +252,7 @@ jobs:
           python -m pytest -q -m "not live and not experimental and not static and not perf"
           --deselect tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor
           -n auto --dist loadfile
-          --shard "$SHARD/12" --shard-report "$RUNNER_TEMP/shard.json"
+          --shard "$SHARD/48" --shard-report "$RUNNER_TEMP/shard.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()  # a failed shard's report says why to test-ok too
         with:
@@ -238,7 +265,7 @@ jobs:
   # the one stable check name for branch protection (the shard jobs' names carry the matrix):
   # fails unless every shard passed and together they ran the whole suite once
   test-ok:
-    needs: [precheck, test, docs-tests]
+    needs: [precheck, lane, test, docs-tests]
     if: always()
     runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}  # beside its shards
     timeout-minutes: 5
@@ -248,7 +275,7 @@ jobs:
           persist-credentials: false
       # no shard ran in the docs-only lane, so there is no report to download there
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        if: needs.precheck.outputs.docs_only != 'true'
+        if: needs.lane.outputs.docs_only != 'true'
         with:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
@@ -256,27 +283,28 @@ jobs:
       # In the docs-only lane (a pull request whose whole diff tools/docs_lane.py found to be
       # documentation) the shards are skipped and docs-tests is the suite: it must have passed, and
       # precheck too.  Anywhere else the rules are what they were, and docs-tests must not have run.
-      - name: every shard passed, together they ran each test once, every suite kept its budget (docs-only lane, docs-tests passed)
+      # precheck must have passed in both: the shards no longer wait for it, so its result is asked here.
+      - name: precheck passed, every shard passed, together they ran each test once, every suite kept its budget (docs-only lane, docs-tests passed)
         env:
           TEST: ${{ needs.test.result }}
           DOCS_TESTS: ${{ needs.docs-tests.result }}
           PRECHECK: ${{ needs.precheck.result }}
-          DOCS_ONLY: ${{ needs.precheck.outputs.docs_only }}
+          DOCS_ONLY: ${{ needs.lane.outputs.docs_only }}
         run: |
           echo "precheck: $PRECHECK, test: $TEST, docs-tests: $DOCS_TESTS, docs_only: $DOCS_ONLY"
           if [ "$DOCS_ONLY" = true ]; then
             [ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]
           else
             python3 -m tests.shard_report --groups 3.13 "$RUNNER_TEMP/shards"
-            [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]
+            [ "$PRECHECK" = success ] && [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]
           fi
 
   # The docs-only lane's suite: the tests that read a docs-lane file (tests/docs_readers.txt marks
-  # them `docs`), run only when precheck found the pull request's whole diff to be documentation.
-  # test-ok (the required name) passes on it in place of the twelve shards.
+  # them `docs`), run only when the lane job found the pull request's whole diff to be documentation.
+  # test-ok (the required name) passes on it in place of the shards.
   docs-tests:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only == 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only == 'true'
     runs-on: ubuntu-latest  # hosted, like the test shards
     timeout-minutes: 30
     steps:
@@ -309,20 +337,25 @@ jobs:
   # LL-615 (2026-11-30): re-run the role suite with every mapping input sorted alphabetically,
   # the form inventory rendering shows the role on a real apply.  A test that passes under the main
   # test shards but fails here is hiding a key-order dependency in the role (thermal_guard node-a
-  # first apply, PR #771).  tests/roles/ alone under xdist workers, in 8 shards: the suite is about
+  # first apply, PR #771).  tests/roles/ alone under xdist workers, in 40 shards: the suite is about
   # 25000 s of test time (2026-12-05), ~100 min on one 4-CPU runner, so a single job always hit its
-  # 30-minute timeout and was cancelled before reporting anything.  Hosted, like the test shards:
+  # 30-minute timeout and was cancelled before reporting anything.  8 shards until 2026-12-20, 10.5-22.5 min
+  # each (run 50683302059), the longest jobs of a run; 40 for the same reason the test shards are 48.
+  # Hosted, like the test shards:
   # the pool is one host, so its shards only queued behind each other (8 pool shards measured
   # 27-29 min each on 2026-12-06, run 47667787512, and pushed the pool's own required jobs, e.g.
   # external-tools' tests/compose, over their budgets).  A failure here does not block `test-ok`
   # (branch protection stays on it), but the job's red is the signal.
   test-role-keyorder:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+                 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+                 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+                 37, 38, 39, 40]  # SHARD/40 below names the 40: change both together
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -335,7 +368,7 @@ jobs:
           python-version: "3.13"
           extras: "test,ansible"
       # No network and nothing started: the role tests write fakes and run ansible-playbook on
-      # localhost, just as the main test shards do (ci.yml lines around 178-186)
+      # localhost, just as the main test shards do (the test job above)
       - name: role tests, mapping inputs sorted alphabetically (LL-615)
         env:
           SHARD: ${{ matrix.shard }}
@@ -344,7 +377,7 @@ jobs:
           sh -c 'ip link set lo up && u=$1 g=$2 && shift 2 &&
           exec setpriv --no-new-privs --reuid="$u" --regid="$g" --init-groups -- "$@"'
           sh "$(id -u)" "$(id -g)"
-          make test-role-keyorder PY=python SHARD="$SHARD/8"
+          make test-role-keyorder PY=python SHARD="$SHARD/40"
 
   # The linters and validators some tests call only when they are installed: actionlint and zizmor
   # (the workflows here and the private-overlay deploy templates), nats-server (the lab's events
@@ -358,8 +391,8 @@ jobs:
   # Not installed here: dnsmasq (an apt package, not pinnable by version on a moving runner image)
   # and playwright for node (a browser download).
   external-tools:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -444,8 +477,8 @@ jobs:
   # moving version, but a rendered file nft or dnsmasq rejects is a finding at any version.
   # -rs prints the skips, which must be none of nft, dnsmasq, unshare or setpriv.
   real-tools:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -487,8 +520,8 @@ jobs:
   # probe handler that runs as its own user under the hardened units.  Hosted only: the job
   # changes its host, so it never runs on the self-hosted pool.
   handler-units:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -534,8 +567,8 @@ jobs:
   # runtime provider or polkit; otherwise the decide step says so and the job passes with nothing
   # run, so the check name stays stable for branch protection.
   unit-launcher:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
@@ -635,8 +668,8 @@ jobs:
   # site's own addresses (docker's rewrite of the gateway's published port to the container's
   # address): the orchestration role's post-deploy probe covers that class on the real host.
   agent-runtime-hermes-unit:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -753,13 +786,23 @@ jobs:
         run: sudo journalctl --no-pager -n 400 -u polkit -u 'hnx-agent-*' || true
 
   # The security-critical units (tools/coverage_floor.py UNITS, the one list): each keeps >= 80%
-  # line coverage from its own tests (pytest-cov from the test extra).
-  coverage:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+  # line coverage from its own tests (pytest-cov from the test extra).  One pytest per group of
+  # units (the units that name the same tests), Python subprocesses measured too: run one after
+  # another that was one job of 19 min (run 50683302059), so each group is a job of its own
+  # (`--part I/N`: group n runs in part n modulo N; each part holds its own units to the floor, so
+  # there is nothing to combine).  `coverage` below is the required check name.
+  coverage-part:
+    name: coverage (${{ matrix.part }}/17)
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    # one pytest per group of units, Python subprocesses measured too: slower than the old single run
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # --part below names the 17, the number of groups (tools/tests/test_coverage_floor.py): change both together
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+               13, 14, 15, 16, 17]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -769,16 +812,39 @@ jobs:
         with:
           python-version: "3.13"
           extras: test,mcp  # homelabnext/mcp's SDK binding is measured too
-      - name: security-critical coverage floor (80% lines per unit)
-        run: python tools/coverage_floor.py
+      - name: security-critical coverage floor (80% lines per unit), this part's units
+        env:
+          PART: ${{ matrix.part }}
+        run: python tools/coverage_floor.py --part "$PART/17"
+
+  # the one stable check name for branch protection (the part jobs' names carry the matrix): fails
+  # unless every part ran and passed.  In the docs-only lane the parts are skipped, as the single
+  # coverage job was, and this passes on that alone.
+  coverage:
+    needs: [lane, coverage-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every part of the coverage floor ran and passed (docs-only lane, rightly skipped)
+        env:
+          DOCS_ONLY: ${{ needs.lane.outputs.docs_only }}
+          PARTS: ${{ needs.coverage-part.result }}
+        run: |
+          echo "docs_only: $DOCS_ONLY, coverage-part: $PARTS"
+          if [ "$DOCS_ONLY" = true ]; then
+            [ "$PARTS" = skipped ]
+          else
+            [ "$PARTS" = success ]
+          fi
 
   # The experimental and frozen components of tools/experimental.yml (the one list; v0 cuts,
   # 2026-10-31): their gates and their tests, which the jobs above leave out (`-m "not live and not
   # experimental"`).  Allowed to fail and needed by no other job, so it blocks no merge; it runs so
   # that they do not rot unseen.  Do not make it a required check (tools/tests/test_experimental.py).
   experimental:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     continue-on-error: true
@@ -798,8 +864,8 @@ jobs:
   # nested module is checked without being listed anywhere.  With no module the go job is skipped
   # and go-ok passes: a no-op.  Go outside every module, or a go.work, fails go-modules.
   go-modules:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
@@ -1020,8 +1086,8 @@ jobs:
   # runner user under no_new_privs (sudo opens the namespace, setpriv drops back), as the go job's
   # tests do; deps, which downloads, runs before it with the network.
   gateway-conformance:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -1065,8 +1131,8 @@ jobs:
   # fault injection (tools/orchestration_conformance.py), in a network namespace with only
   # loopback, as an unprivileged user under no_new_privs. Every executed check must pass.
   orchestration-conformance:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
@@ -1151,8 +1217,8 @@ jobs:
   # must pass on the provider, and upstream as shipped (no usage plugin, no patch) must fail the
   # checks the module exists for.
   agent-runtime-hermes:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ubuntu-latest  # hosted: it fetches the pinned runtime and its wheels from the internet
     timeout-minutes: 30
     defaults:
@@ -1209,8 +1275,8 @@ jobs:
   # path it has on the runner, so the release's absolute paths hold there too). Hosted only: it
   # fetches from the internet and starts a container.
   agent-runtime-hermes-install:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -1272,8 +1338,9 @@ jobs:
   # One stable check name for branch protection, whatever the modules are called: the discovery
   # passed, every module's go job passed (or there was none to run), and the gateway and the
   # controller passed their conformance suites (always run: both are modules here, ADR-0026).
+  # precheck must have passed too: the Go jobs no longer wait for it, so its result is asked here.
   go-ok:
-    needs: [precheck, go-modules, go, gateway-conformance, orchestration-conformance]
+    needs: [precheck, lane, go-modules, go, gateway-conformance, orchestration-conformance]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1281,18 +1348,18 @@ jobs:
       - name: the Go modules were discovered and every one passed, and so did the gateway's and the controller's conformance runs (docs-only lane, all of them rightly skipped)
         env:
           PRECHECK: ${{ needs.precheck.result }}
-          DOCS_ONLY: ${{ needs.precheck.outputs.docs_only }}
+          DOCS_ONLY: ${{ needs.lane.outputs.docs_only }}
           MODULES: ${{ needs.go-modules.result }}
           GO: ${{ needs.go.result }}
           GATEWAY: ${{ needs.gateway-conformance.result }}
           ORCHESTRATION: ${{ needs.orchestration-conformance.result }}
         run: |
-          echo "docs_only: $DOCS_ONLY, go-modules: $MODULES, go: $GO, gateway-conformance: $GATEWAY, orchestration-conformance: $ORCHESTRATION"
+          echo "precheck: $PRECHECK, docs_only: $DOCS_ONLY, go-modules: $MODULES, go: $GO, gateway-conformance: $GATEWAY, orchestration-conformance: $ORCHESTRATION"
           if [ "$DOCS_ONLY" = true ]; then
             [ "$PRECHECK" = success ] && [ "$MODULES" = skipped ] && [ "$GO" = skipped ] \
               && [ "$GATEWAY" = skipped ] && [ "$ORCHESTRATION" = skipped ]
           else
-            [ "$MODULES" = success ] && { [ "$GO" = success ] || [ "$GO" = skipped ]; } \
+            [ "$PRECHECK" = success ] && [ "$MODULES" = success ] && { [ "$GO" = success ] || [ "$GO" = skipped ]; } \
               && [ "$GATEWAY" = success ] && [ "$ORCHESTRATION" = success ]
           fi
 
@@ -1305,7 +1372,6 @@ jobs:
   # reads changed and it was skipped.  No secret is used (.env.example's throwaway values), so a
   # Dependabot pull request, which gets a read-only token and no Actions secrets, runs it as is.
   lab-paths:
-    needs: precheck
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
@@ -1494,8 +1560,8 @@ jobs:
   # Build the sdist and wheel exactly as a release would and leak-scan what they contain (the
   # path allowlist for both artefacts is tests/packaging/test_artifacts.py, run by `test`).
   packaging:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1521,7 +1587,6 @@ jobs:
           python tools/leak_scan.py "$out"
 
   leak-scan:
-    needs: precheck
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1560,8 +1625,8 @@ jobs:
   # warning annotation and passes, never fails the run (operator 2026-11-25).  25 minutes: a push to
   # main re-proves the whole merged range and is never cancelled; a 17-fix range took about 4 min.
   regression-tests:
-    needs: [precheck, go-modules]
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: [lane, go-modules]
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
@@ -1608,7 +1673,6 @@ jobs:
           fi
 
   secret-scan:
-    needs: precheck
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
@@ -1637,8 +1701,8 @@ jobs:
         run: gitleaks dir . --no-banner --redact --verbose
 
   pip-audit:
-    needs: precheck
-    if: needs.precheck.outputs.docs_only != 'true'
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1655,7 +1719,6 @@ jobs:
 
   dependency-review:
     if: github.event_name == 'pull_request'
-    needs: precheck
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

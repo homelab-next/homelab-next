@@ -370,7 +370,7 @@ def test_the_ci_job_runs_the_check_and_the_strict_suite_on_loopback():
     job = _ci()["jobs"]["orchestration-conformance"]
     # the docs-only lane (tools/docs_lane.py) may skip the whole job, never a step of it
     assert (
-        job.get("if") in (None, "needs.precheck.outputs.docs_only != 'true'")
+        job.get("if") in (None, "needs.lane.outputs.docs_only != 'true'")
         and "continue-on-error" not in job
     )
     assert not any("continue-on-error" in step or "if" in step for step in job["steps"])
