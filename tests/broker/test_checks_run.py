@@ -7,7 +7,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -105,6 +108,17 @@ GOOD = {
     "switch-port": {"switch": "sw-core", "port_idx": 4, "expect_native": "Servers"},
     "port-probe": {"from_host": "host-a-01", "target": "target-c-03", "port": 443, "proto": "tcp"},
 }
+
+
+@pytest.fixture(autouse=True)
+def _scripts_exist(tmp_path_factory, monkeypatch):
+    """Every script of the table exists in a scratch checks_dir (the handler refuses a missing script)."""
+    d = tmp_path_factory.mktemp("checks")
+    for c in cr.CHECKS.values():
+        (d / c.script(ALLOW)).write_text("", "utf-8")
+    monkeypatch.setitem(ALLOW, "checks_dir", str(d))
+
+
 ACTION_OF = {
     n: ("checks.probe" if c.klass == "probe" else "checks.run") for n, c in cr.CHECKS.items()
 }
@@ -197,6 +211,10 @@ BAD_STRINGS = [
     "`id`",
     "a&&b",
     "a\nb",
+    "a\n",
+    "a\r",
+    "a\t",
+    "a\x00",
     "-rf",
     "--json",
     "../x",
@@ -225,8 +243,6 @@ def _string_args():
 )
 def test_no_string_argument_admits_a_shell_metacharacter_or_an_option(name, arg, is_list):
     for bad in BAD_STRINGS:
-        if arg.name in ("check",) and bad in ("a b|c",):
-            continue
         args = dict(GOOD[name])
         args[arg.name] = [bad] if is_list else bad
         assert not valid(name, args), (name, arg.name, bad)
@@ -370,8 +386,7 @@ def test_a_local_check_runs_the_script_by_argument_list_with_a_small_environment
     )
     call = r.calls[0]
     assert (
-        isinstance(call["argv"], list)
-        and call["argv"][1] == "/opt/example-checks/bin/checks/pr-state.py"
+        isinstance(call["argv"], list) and call["argv"][1] == ALLOW["checks_dir"] + "/pr-state.py"
     )
     assert call["argv"][2:5] == ["12", "13", "--json"]
     assert (
@@ -386,6 +401,7 @@ def test_a_local_check_runs_the_script_by_argument_list_with_a_small_environment
         "exit": 0,
         "result": {"rows": []},
         "stderr": "",
+        "stderr_truncated": False,
         "truncated": False,
     }
 
@@ -400,7 +416,7 @@ def test_the_site_may_rename_a_script_and_pass_named_variables_only():
         runner=r,
         base_env=env,
     )
-    assert r.calls[0]["argv"][1] == "/opt/example-checks/bin/checks/example-clients.py"
+    assert r.calls[0]["argv"][1] == ALLOW["checks_dir"] + "/example-clients.py"
     assert r.calls[0]["env"].get("EXAMPLE_API_KEY_FILE") == "/k"
     assert "lower_case" not in r.calls[0]["env"] and "UNLISTED" not in r.calls[0]["env"]
 
@@ -489,15 +505,117 @@ def test_exit_3_with_no_output_is_not_measured_and_keeps_the_reason():
     )
 
 
-def test_a_script_that_prints_broken_json_is_kept_as_text():
+@pytest.mark.parametrize("out", ["{not json", "", "   \n", "null"])
+def test_exit_0_with_no_readable_json_is_not_measured_never_ok(out):
     got = cr.run_check(
         "checks.run",
         {"check": "http-health", "args": GOOD["http-health"]},
         ALLOW,
-        runner=fake(0, "{not json"),
+        runner=fake(0, out),
         base_env={},
     )
-    assert got["result"] == {"text": "{not json"}
+    assert got["status"] == "not-measured" and got["parse_error"] is True and got["exit"] == 0
+
+
+def test_a_script_without_json_keeps_its_text_and_is_ok():
+    got = cr.run_check(
+        "checks.run",
+        {"check": "register-grep", "args": GOOD["register-grep"]},
+        ALLOW,
+        runner=fake(0, "x\n"),
+        base_env={},
+    )
+    assert got["status"] == "ok" and got["result"] == {"text": "x"}
+
+
+def test_a_missing_script_is_an_error_and_nothing_runs():
+    r = fake()
+    allow = {**ALLOW, "checks_dir": "/nonexistent-checks-dir"}
+    got = cr.run_check(
+        "checks.run",
+        {"check": "http-health", "args": GOOD["http-health"]},
+        allow,
+        runner=r,
+        base_env={},
+    )
+    assert got["status"] == "error" and "script not found" in got["stderr"] and r.calls == []
+
+
+def test_a_crashed_script_is_an_error_not_a_problem():
+    tb = "Traceback (most recent call last):\n  File x\nValueError: boom"
+    got = cr.run_check(
+        "checks.run",
+        {"check": "http-health", "args": GOOD["http-health"]},
+        ALLOW,
+        runner=fake(1, '{"rows": []}', tb),
+        base_env={},
+    )
+    assert got["status"] == "error" and "crashed" in got["note"] and "boom" in got["stderr"]
+    got = cr.run_check(
+        "checks.run",
+        {"check": "http-health", "args": GOOD["http-health"]},
+        ALLOW,
+        runner=fake(1, '{"rows": []}', "limit exceeded"),
+        base_env={},
+    )
+    assert got["status"] == "problem"
+
+
+def test_stderr_keeps_its_tail_and_says_it_was_cut():
+    err = "first-line\n" + "m" * 5000 + "\nthe-real-error"
+    got = cr.run_check(
+        "checks.run",
+        {"check": "http-health", "args": GOOD["http-health"]},
+        ALLOW,
+        runner=fake(3, "", err),
+        base_env={},
+    )
+    assert got["stderr"].endswith("the-real-error") and "first-line" not in got["stderr"]
+    assert got["stderr_truncated"] is True and len(got["stderr"]) <= cr.STDERR_CAP + 3
+
+
+def test_a_cut_result_cannot_be_ok():
+    big = json.dumps({"rows": ["x" * 100] * 5000})
+    got = cr.run_check(
+        "checks.run",
+        {"check": "http-health", "args": GOOD["http-health"]},
+        ALLOW,
+        runner=fake(0, big, ""),
+        base_env={},
+    )
+    assert got["truncated"] is True and got["status"] == "not-measured" and "cut" in got["note"]
+    got = cr.run_check(
+        "checks.run",
+        {"check": "http-health", "args": GOOD["http-health"]},
+        ALLOW,
+        runner=fake(1, big, ""),
+        base_env={},
+    )
+    assert got["truncated"] is True and got["status"] == "problem"
+
+
+@pytest.mark.parametrize("rc,status", [(1, "problem"), (2, "usage-error"), (3, "not-measured")])
+def test_seat_exits_map_like_local_ones_and_hostile_text_stays_off_the_ssh_line(rc, status):
+    r = fake(rc, '{"rows": []}', "why")
+    args = {"host": "host-a-01", "units": ["svc.service"], "since": "2h"}
+    got = cr.run_check(
+        "checks.run", {"check": "unit-state", "args": args}, ALLOW, runner=r, base_env={}
+    )
+    assert got["status"] == status and got["exit"] == rc
+    argv = r.calls[0]["argv"]
+    assert argv[-2:] == ["--", "checks@seat-1.test"]
+    assert not any(x in " ".join(argv) for x in ("svc.service", "host-a-01", "2h"))
+
+
+def test_a_seat_refusal_exit_64_is_refused():
+    got = cr.run_check(
+        "checks.run",
+        {"check": "unit-state", "args": {"host": "host-a-01", "units": ["a"]}},
+        ALLOW,
+        runner=fake(64, "", "refused: no such check"),
+        base_env={},
+    )
+    assert got["status"] == "refused" and "refused: no such check" in got["problems"][0]
 
 
 def test_output_is_capped_below_the_broker_limit():
@@ -582,3 +700,251 @@ def test_main_runs_a_real_script_end_to_end(tmp_path):
         and doc["status"] == "not-measured"
         and doc["result"] == {"argv": ["http://host-a-01/ready", "--json"]}
     )
+
+
+# ---------------------------------------------------------------- the second layer and the findings of the review
+def test_a_float_is_not_an_integer_in_either_layer():
+    assert not valid("hostkey-check", {"hosts": ["host-a-01"], "port": 1.5})
+    probs = cr.judge(cr.CHECKS["hostkey-check"], {"hosts": ["host-a-01"], "port": 22.0}, ALLOW)
+    assert probs and "integer" in probs[0]
+    assert cr.judge(cr.CHECKS["hostkey-check"], {"hosts": ["host-a-01"], "port": True}, ALLOW)
+    assert cr.judge(cr.CHECKS["hostkey-check"], {"hosts": ["host-a-01"], "port": 70000}, ALLOW)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["host-a-01\n", "host-a-01\r", "host-a-01\t", "host-a\x00", "-host", "host a", 7, None, ["x"]],
+)
+def test_the_second_layer_refuses_what_the_schema_would_miss(bad):
+    assert cr.judge(cr.CHECKS["host-health"], {"hosts": [bad]}, ALLOW)
+
+
+def test_the_second_layer_refuses_a_dash_where_it_is_not_flag_value_form():
+    allow = {**ALLOW, "hosts": [*ALLOW["hosts"], "-x"]}
+    assert cr.judge(cr.CHECKS["host-health"], {"hosts": ["-x"]}, allow)  # positional
+    allow = {**ALLOW, "resolvers": ["-x"]}
+    assert cr.judge(
+        cr.CHECKS["dns-lookup"], {"name": "a.lab.example.test", "server": ["-x"]}, allow
+    )  # after a flag
+    assert cr.judge(cr.CHECKS["dns-lookup"], {"name": "a.lab.example.test", "expect": "-x"}, ALLOW)
+
+
+def test_a_logical_value_cannot_start_with_a_dash():
+    assert not valid("http-health", {"urls": ["http://host-a-01/ready"], "json_eq": "-x=ok"})
+    assert valid("http-health", {"urls": ["http://host-a-01/ready"], "json_eq": "x=ok"})
+
+
+def test_every_pattern_refuses_a_trailing_newline_in_both_layers():
+    for name, arg, is_list in _string_args():
+        args = dict(GOOD[name])
+        item = (args[arg.name][0] if is_list else args[arg.name]) if arg.name in args else "a"
+        args[arg.name] = [item + "\n"] if is_list else item + "\n"
+        assert not valid(name, args), (name, arg.name)
+        assert cr.judge(cr.CHECKS[name], args, ALLOW), (name, arg.name)
+
+
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("host-health", {"hosts": ["unknown-host"]}),
+        ("host-health", {"hosts": ["local"]}),
+        ("pve-vm", {"hosts": ["host-a-01"]}),
+        ("http-health", {"urls": ["http://elsewhere/ready"]}),
+        ("pr-state", {"prs": [1], "repo": "other/repo"}),
+        ("dns-lookup", {"name": "evil.example.test"}),
+        ("dns-lookup", {"name": "x.lab.example.test", "server": ["resolver-z"]}),
+        ("port-probe", {"from_host": "host-a-01", "target": "target-z", "port": 1}),
+        ("switch-port", {"switch": "sw-x", "port_idx": 1}),
+        ("unit-state", {"host": "host-a-01", "units": ["a"], "extra": 1}),
+        ("hostkey-check", {"hosts": ["host-a-01"], "port": 22.0}),
+        ("host-health", {"hosts": ["host-a-01\n"]}),
+    ],
+)
+def test_every_refusal_starts_no_process(name, args):
+    r = fake()
+    got = cr.run_check(ACTION_OF[name], {"check": name, "args": args}, ALLOW, runner=r, base_env={})
+    assert got["status"] == "refused" and r.calls == []
+
+
+def test_the_sites_fixed_arguments_come_before_a_list_that_swallows_what_follows():
+    allow = {**ALLOW, "fixed": {"dns-lookup": ["--tcp"], "docker-state": ["--site-flag"]}}
+    got = cr.build_argv(cr.CHECKS["dns-lookup"], GOOD["dns-lookup"], allow["fixed"]["dns-lookup"])
+    assert got[-3:] == ["--tcp", "--server", "resolver-a"]
+    got = cr.build_argv(cr.CHECKS["docker-state"], GOOD["docker-state"], ["--site-flag"])
+    assert got[-4:] == ["--site-flag", "--expect", "web", "db"]
+    r = fake()
+    cr.run_check(
+        "checks.run",
+        {"check": "dns-lookup", "args": GOOD["dns-lookup"]},
+        allow,
+        runner=r,
+        base_env={},
+    )
+    assert r.calls[0]["argv"][-3:] == ["--tcp", "--server", "resolver-a"]
+
+
+def test_the_argument_lists_of_three_more_checks_and_a_false_switch():
+    b = cr.build_argv
+    assert b(cr.CHECKS["ci-failed-log"], GOOD["ci-failed-log"]) == [
+        "--json",
+        "--pr=7",
+        "--check=unit tests (3.13)",
+        "--lines=30",
+        "--grep=Error",
+    ]
+    assert b(cr.CHECKS["http-health"], GOOD["http-health"]) == [
+        "http://host-a-01/ready",
+        "--json",
+        "--status=200",
+        "--json-eq=status=ok",
+    ]
+    assert b(cr.CHECKS["switch-port"], GOOD["switch-port"]) == [
+        "sw-core",
+        "4",
+        "--json",
+        "--expect-native=Servers",
+    ]
+    assert b(cr.CHECKS["pr-state"], {"prs": [1], "require_green": False}) == ["1", "--json"]
+    assert b(cr.CHECKS["unit-state"], {"host": "h", "units": ["a"], "user": False}) == [
+        "h",
+        "a",
+        "--json",
+    ]
+
+
+# ---------------------------------------------------------------- the real runner
+ENV = {"PATH": "/usr/bin:/bin"}
+
+
+def test_the_default_runner_reports_a_missing_program_as_not_measured():
+    rc, _out, err = cr._default_runner(["/nonexistent/prog"], ENV, 5, None)
+    assert rc == 3 and "not found" in err
+
+
+def test_the_default_runner_times_out_and_keeps_the_partial_output():
+    code = "import sys,time;sys.stderr.write('partial-reason');sys.stderr.flush();time.sleep(30)"
+    rc, _out, err = cr._default_runner([sys.executable, "-c", code], ENV, 1, None)
+    assert rc == 3 and "timed out after 1s" in err and "partial-reason" in err
+
+
+def test_the_default_runner_decodes_non_utf8_with_replacement():
+    code = (
+        "import sys;sys.stdout.buffer.write(b'ok \\xff\\xfe');sys.stderr.buffer.write(b'e \\xff')"
+    )
+    rc, out, err = cr._default_runner([sys.executable, "-c", code], ENV, 10, None)
+    assert rc == 0 and out.startswith("ok ") and "�" in out and "�" in err
+
+
+def test_the_default_runner_stops_a_script_whose_output_is_over_the_limit(monkeypatch):
+    monkeypatch.setattr(cr, "READ_LIMIT", 100_000)
+    code = "import sys\nwhile True: sys.stdout.write('x' * 65536); sys.stdout.flush()"
+    rc, out, err = cr._default_runner([sys.executable, "-c", code], ENV, 20, None)
+    assert rc == 3 and "over 100000 bytes" in err and len(out) <= 100_000
+
+
+def test_the_default_runner_hands_over_stdin_and_only_the_given_environment():
+    code = "import os,sys;print(sys.stdin.read(), os.environ.get('ONLY'), os.environ.get('HOME'))"
+    rc, out, _ = cr._default_runner([sys.executable, "-c", code], {**ENV, "ONLY": "1"}, 10, "hello")
+    assert rc == 0 and out.split() == ["hello", "1", "None"]
+
+
+def test_only_the_allowed_variables_reach_a_real_script(tmp_path):
+    (tmp_path / "pr-state.py").write_text(
+        "import json,os;print(json.dumps(sorted(k for k in os.environ if k in ('GH_TOKEN','SECRET_OTHER','AWS_X'))))\n",
+        "utf-8",
+    )
+    allow = {**ALLOW, "checks_dir": str(tmp_path)}
+    env = {"GH_TOKEN": "t", "SECRET_OTHER": "s", "AWS_X": "a", "PATH": "/usr/bin"}
+    got = cr.run_check(
+        "checks.run", {"check": "pr-state", "args": {"prs": [1]}}, allow, base_env=env
+    )
+    assert got["status"] == "ok" and got["result"] == ["GH_TOKEN"]
+
+
+# ---------------------------------------------------------------- the entry point
+def test_main_turns_every_failure_into_one_error_document_and_exit_1(tmp_path):
+    base = {"HNX_BROKER_ACTION": "checks.run"}
+    good = write_allow(tmp_path)
+    bad_yaml = tmp_path / "bad.yml"
+    bad_yaml.write_text("version: 1\nruntime: [", "utf-8")
+    not_dict = tmp_path / "list.yml"
+    not_dict.write_text("- a\n- b\n", "utf-8")
+    seat_no_target = tmp_path / "st.yml"
+    seat_no_target.write_text(
+        yaml.safe_dump({**ALLOW, "runners": {"local": [], "seat": {"checks": ["unit-state"]}}}),
+        "utf-8",
+    )
+    bad_runners = tmp_path / "br.yml"
+    bad_runners.write_text(yaml.safe_dump({**ALLOW, "runners": ["x"]}), "utf-8")
+    cases = [
+        (str(bad_yaml), json.dumps({"check": "x", "args": {}})),
+        (str(not_dict), json.dumps({"check": "x", "args": {}})),
+        (str(seat_no_target), json.dumps({"check": "x", "args": {}})),
+        (str(bad_runners), json.dumps({"check": "x", "args": {}})),
+        (good, "[1, 2]"),
+        (good, "not json"),
+        (good, ""),
+    ]
+    for path, params in cases:
+        out = io.StringIO()
+        rc = cr.main(
+            [], stdin=io.StringIO(params), stdout=out, env={**base, "HNX_CHECKS_ALLOWLIST": path}
+        )
+        doc = json.loads(out.getvalue())
+        assert rc == 1 and doc["status"] == "error" and doc["stderr"], (path, params)
+
+
+def test_main_survives_a_runner_that_raises(tmp_path):
+    def boom(*a):
+        raise RuntimeError("runner broke")
+
+    out = io.StringIO()
+    env = {"HNX_BROKER_ACTION": "checks.run", "HNX_CHECKS_ALLOWLIST": write_allow(tmp_path)}
+    rc = cr.main(
+        [],
+        stdin=io.StringIO(json.dumps({"check": "http-health", "args": GOOD["http-health"]})),
+        stdout=out,
+        env=env,
+        runner=boom,
+    )
+    assert rc == 1 and "runner broke" in json.loads(out.getvalue())["stderr"]
+
+
+def _run_sh(tmp_path, action, params, allow_path):
+    env = {
+        **os.environ,
+        "HNX_TRIAGE_PYTHON": sys.executable,
+        "PYTHONPATH": str(ROOT),
+        "HNX_BROKER_ACTION": action,
+        "HNX_CHECKS_ALLOWLIST": allow_path,
+        "HOME": str(tmp_path),
+    }
+    return subprocess.run(
+        ["sh", str(HANDLERS / "checks-run.sh")],
+        input=json.dumps(params),
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+        cwd=tmp_path,
+    )
+
+
+def test_the_handler_program_refuses_with_one_document_and_exit_0(tmp_path):
+    p = _run_sh(
+        tmp_path,
+        "checks.run",
+        {"check": "host-health", "args": {"hosts": ["nope"]}},
+        write_allow(tmp_path),
+    )
+    assert p.returncode == 0
+    doc = json.loads(p.stdout)
+    assert doc["status"] == "refused" and p.stdout.count("\n") == 1
+
+
+def test_the_handler_program_exits_1_for_an_action_it_does_not_serve(tmp_path):
+    p = _run_sh(
+        tmp_path, "notify.page", {"check": "host-health", "args": {}}, write_allow(tmp_path)
+    )
+    assert p.returncode == 1 and p.stdout == ""

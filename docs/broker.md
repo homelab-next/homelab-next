@@ -822,7 +822,10 @@ total passes 2. No check reads a BMC and none writes.
 **Two layers judge a request.** The broker checks `params` against the handler document's
 `params_schema`, generated from `CHECKS`: one `oneOf` branch per check, every argument an enum, a
 bounded number or a pattern that starts with a letter or digit and holds no shell metacharacter
-and no quote; lists are bounded. Then the handler checks every value that names something of the
+and no quote (and refuses a trailing newline); lists are bounded. The handler then repeats the type,
+range and pattern test on every value (an integer is an integer, never `1.0`), refuses control
+characters and a leading `-` on anything that is not sent as `--flag=value`, and starts the script
+only after the allowlist agrees. Then the handler checks every value that names something of the
 site (host, URL, repository, resolver, DNS suffix, switch) against **the site's allowlist**, a
 file the site owns (`HNX_CHECKS_ALLOWLIST`, default `/etc/hnx-checks/allowlist.yml`), because a
 pinned handler document cannot hold one site's host names:
@@ -872,12 +875,20 @@ the lab on 2026-12-21; a site that cannot install the account on every target mu
 runner.
 
 **The answer** is one JSON document: `check`, `status`, `exit`, `result` (the script's own JSON,
-or `{"text": ...}` for a script with no `--json`), `stderr` (at most 2000 characters) and
-`truncated`. `status` is `ok` (exit 0), `problem` (1), `usage-error` (2), `not-measured` (3: ssh or
-a target verb refused, no token, a seat that cannot be reached; a verdict about the check, never about
-the system), `error` (any other exit) or `refused` (the allowlist said no, with `problems`). The
-handler exits 0 for all of them so the caller gets the document; the document stays under 60,000
-bytes, below the handler document's 64 KiB cap, and a longer answer is cut and marked `truncated`.
+or `{"text": ...}` for a script with no `--json`), `stderr` (at most 2000 characters, the tail is
+kept; `stderr_truncated` says it was cut) and `truncated`. `status` is `ok` (exit 0), `problem`
+(1), `usage-error` (2), `not-measured` (3: ssh or a target verb refused, no token, a seat that
+cannot be reached, a script that ran past its timeout or printed more than 4 MB; a verdict about
+the check, never about the system), `error` (any other exit, a script that is missing, and exit 1
+with a Python traceback: a crash is not a finding) or `refused` (the allowlist said no, or the
+seat's forced command exited 64; both carry `problems`). **An `ok` is never given without a
+measurement:** a script that exits 0 but prints no JSON (or JSON that does not parse) is
+`not-measured` with `parse_error: true` and a `note`, and a result cut to fit the answer limit
+(`truncated: true`) with exit 0 is `not-measured` with a note saying so. The handler exits 0 for
+all of these so the caller gets the document; the document stays under 60,000 bytes, below the
+handler document's 64 KiB cap. When it cannot work at all (no allowlist, an unreadable or
+malformed allowlist or params, a runner that fails) it prints one `{"status": "error", ...}`
+document and exits 1.
 
 **Adding a check.** Add a `Check` to `CHECKS` with every argument typed (a pattern, an enum or a
 range, never free text) and a risk score; run `python -m homelabnext.checks_run --write-docs

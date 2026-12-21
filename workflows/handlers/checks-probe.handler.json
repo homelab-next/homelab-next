@@ -15,7 +15,7 @@
             "additionalProperties": false,
             "properties": {
               "from_host": {
-                "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$",
+                "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$(?!\\n)",
                 "type": "string"
               },
               "port": {
@@ -30,7 +30,7 @@
                 ]
               },
               "target": {
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9.:-]{0,60}$",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.:-]{0,60}$(?!\\n)",
                 "type": "string"
               }
             },
