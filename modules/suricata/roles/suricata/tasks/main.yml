@@ -81,6 +81,11 @@
     mode: "0644"
   register: suricata_conf
 
+- name: Is a rules or threshold reload already pending from an earlier run
+  ansible.builtin.stat:
+    path: "{{ suricata_config_dir }}/.{{ suricata_threshold_file }}.hnx-reload-pending"
+  register: suricata_marker_before
+
 - name: Rules, HOME_NET and the gate
   block:
     # The configuration includes the address-groups file suricata_enroll writes, and suricata-update
@@ -123,13 +128,6 @@
     - name: Enable the rule sources and fetch the rules
       ansible.builtin.include_tasks: rules.yml
 
-    - name: Write the local rules file
-      ansible.builtin.template:
-        src: local.rules.j2
-        dest: "{{ suricata_lib_dir }}/rules/local.rules"
-        mode: "0644"
-      when: suricata_local_rules | length > 0
-
     - name: Generate HOME_NET from the enrolled guests (tested with the whole configuration)
       ansible.builtin.include_role:
         name: suricata_enroll
@@ -141,6 +139,52 @@
         suricata_enroll_suricata_cli: "{{ suricata_cli }}"
         suricata_enroll_suricatasc_cli: "{{ suricata_suricatasc_cli }}"
         suricata_enroll_reload: "{{ (suricata_reload | bool) and (suricata_was_active.rc | default(1)) == 0 and suricata_conf is not changed }}"
+
+    # Placed after suricata_enroll, which can reload a running sensor: the new file must not be live
+    # before the gate tests it. The local rules are loaded with the rules, so the gate below tests them. Like the thresholds, the
+    # previous file is kept for the rescue, and a changed file leaves the reload marker so a running
+    # sensor re-reads it with a rule reload (no capture gap); a stopped sensor picks the rules up when the
+    # role starts it, and the reload step never starts one. An emptied list needs no removal: rule-files
+    # then stops naming local.rules, so a stale file is not loaded.
+    - name: Look for the local rules file already on disk
+      ansible.builtin.stat:
+        path: "{{ suricata_lib_dir }}/rules/local.rules"
+      register: suricata_local_prev
+
+    - name: Would the local rules change
+      ansible.builtin.template:
+        src: local.rules.j2
+        dest: "{{ suricata_lib_dir }}/rules/local.rules"
+        mode: "0644"
+      check_mode: true
+      register: suricata_local_would
+      when: suricata_local_rules | length > 0
+
+    - name: Keep the previous local rules to restore if the gate fails (only when they are about to change)
+      ansible.builtin.copy:
+        src: "{{ suricata_lib_dir }}/rules/local.rules"
+        dest: "{{ suricata_lib_dir }}/rules/local.rules.hnx-prev"
+        remote_src: true
+        mode: "0644"
+      when:
+        - suricata_local_prev.stat.exists
+        - suricata_local_would is changed
+        - not ansible_check_mode
+
+    - name: Write the local rules file
+      ansible.builtin.template:
+        src: local.rules.j2
+        dest: "{{ suricata_lib_dir }}/rules/local.rules"
+        mode: "0644"
+      register: suricata_local
+      when: suricata_local_rules | length > 0
+
+    - name: Mark a rules reload as pending (removed only by a successful reload)
+      ansible.builtin.copy:
+        dest: "{{ suricata_config_dir }}/.{{ suricata_threshold_file }}.hnx-reload-pending"
+        content: "the live rules or thresholds changed; reload-rules has not succeeded since\n"
+        mode: "0644"
+      when: suricata_local is changed
 
     # The global thresholds are loaded with the rules, so the gate below tests them, and a reload
     # (not a restart) applies them to a running sensor. The previous file is kept for the rescue.
@@ -181,6 +225,20 @@
       changed_when: false
       check_mode: false
   rescue:
+    - name: Restore the previous local rules
+      ansible.builtin.copy:
+        src: "{{ suricata_lib_dir }}/rules/local.rules.hnx-prev"
+        dest: "{{ suricata_lib_dir }}/rules/local.rules"
+        remote_src: true
+        mode: "0644"
+      register: suricata_local_restore
+      when: suricata_local is defined and suricata_local is changed and suricata_local_prev.stat.exists
+      ignore_errors: true
+    - name: Remove local rules that did not exist before this run
+      ansible.builtin.file:
+        path: "{{ suricata_lib_dir }}/rules/local.rules"
+        state: absent
+      when: suricata_local is defined and suricata_local is changed and not suricata_local_prev.stat.exists
     - name: Restore the previous thresholds
       ansible.builtin.copy:
         src: "{{ suricata_config_dir }}/{{ suricata_threshold_file }}.hnx-prev"
@@ -189,11 +247,14 @@
         mode: "0644"
       when: suricata_threshold is defined and suricata_threshold is changed
       failed_when: false
-    - name: Clear the threshold reload marker (the previous thresholds are live again)
+    - name: Clear the reload marker this run set (an earlier run's pending reload is kept)
       ansible.builtin.file:
         path: "{{ suricata_config_dir }}/.{{ suricata_threshold_file }}.hnx-reload-pending"
         state: absent
-      when: suricata_threshold is defined and suricata_threshold is changed
+      when: >-
+        not suricata_marker_before.stat.exists
+        and ((suricata_threshold is defined and suricata_threshold is changed)
+             or (suricata_local is defined and suricata_local is changed))
     - name: Restore the previous configuration
       ansible.builtin.copy:
         src: "{{ suricata_config_dir }}/{{ suricata_config_file }}.hnx-prev"
@@ -206,6 +267,7 @@
         msg: >-
           suricata: the configuration or ruleset did not load (suricata -T) or HOME_NET was refused;
           the previous configuration was restored and the running sensor was not restarted
+          {{ 'WARNING: restoring the previous local rules FAILED, the rejected local rules file is still on disk.' if (suricata_local_restore | default({})) is failed else '' }}
 
 - name: Alert-only log for the SIEM agent
   ansible.builtin.include_tasks: siem.yml
@@ -229,7 +291,7 @@
         state: restarted
       when: suricata_conf is changed and (suricata_was_active.rc | default(1)) == 0
 
-# Changed thresholds alone are applied with a rule reload (no capture gap). A start or restart above
+# Changed thresholds or local rules alone are applied with a rule reload (no capture gap). A start or restart above
 # already loaded them. The marker makes a failed or skipped reload retry on the next run.
 - name: Look for a threshold reload still pending
   ansible.builtin.stat:
@@ -239,7 +301,7 @@
 - name: Apply the thresholds to the running sensor
   when: suricata_threshold_pending.stat.exists
   block:
-    - name: Reload the rules, which re-reads the thresholds
+    - name: Reload the rules, which re-reads the local rules and the thresholds
       ansible.builtin.command:
         argv: ["{{ suricata_suricatasc_cli }}", -c, reload-rules]
       changed_when: true
@@ -256,3 +318,14 @@
         (suricata_service_manage | bool)
         and ((suricata_conf is changed) or ((suricata_was_active.rc | default(1)) != 0)
              or (suricata_reload | bool))
+
+- name: Warn that a needed rules reload was not applied
+  ansible.builtin.debug:
+    msg: >-
+      changed local rules or thresholds are on disk but the running sensor was not reloaded
+      (suricata_reload or suricata_service_manage is off, or the sensor is not running);
+      apply them with a rule reload or a restart
+  when:
+    - suricata_threshold_pending.stat.exists
+    - (suricata_was_active.rc | default(1)) == 0
+    - not ((suricata_service_manage | bool) and (suricata_reload | bool))

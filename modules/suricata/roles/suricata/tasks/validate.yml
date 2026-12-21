@@ -28,7 +28,9 @@
       - suricata_capture_bpf_filter is match('^[A-Za-z0-9 .:/()!&|<>=-]*\Z')
       - suricata_logrotate_max_size is match('^[1-9][0-9]{0,3}[MG]\Z')
       - suricata_logrotate_keep | int >= 1
+      - suricata_local_rules is sequence and suricata_local_rules is not string and suricata_local_rules is not mapping
       - suricata_local_rules | reject('string') | list | length == 0
+      - suricata_local_rules | map('trim') | select('match', '^(#.*)?$') | list | length == 0
       - suricata_local_rules | select('search', '[\n\r]') | list | length == 0
       - suricata_local_rules | map('length') | select('gt', 4096) | list | length == 0
       - >-
@@ -40,5 +42,6 @@
       eve event types, rule sources like et/open, a stats interval of 10 to 3600 seconds, a kernel
       drop bound above 0 and at most 1, an eve age bound longer than the stats interval, a capture
       buffer of at least 1 MiB, a capture filter in plain tcpdump syntax (no quotes, semicolons or
-      backslashes, at most 2048 characters), a logrotate size like 2G and absolute canonical paths
+      backslashes, at most 2048 characters), a logrotate size like 2G, absolute canonical paths and
+      suricata_local_rules as a list of rule strings (no empty, blank or comment-only entry, no newline)
   tags: [health, backup, restore, export, upgrade, readiness]
