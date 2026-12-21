@@ -1803,7 +1803,7 @@
    "stackstorm": 27
   },
   "tests/workflows/test_workflows_st2.py": {
-   "stackstorm": 203
+   "stackstorm": 199
   },
   "tools/caddy_lint.py": {
    "caddy": 165
@@ -1840,7 +1840,7 @@
    "stackstorm": 1
   },
   "workflows/stackstorm/bridge.json": {
-   "stackstorm": 6
+   "stackstorm": 8
   },
   "workflows/stackstorm/configs/homelabnext.yaml": {
    "stackstorm": 1
@@ -1857,7 +1857,13 @@
   "workflows/stackstorm/homelabnext/pack.yaml": {
    "stackstorm": 1
   },
+  "workflows/stackstorm/homelabnext/rules/on_agent_accepted_page.yaml": {
+   "stackstorm": 1
+  },
   "workflows/stackstorm/homelabnext/rules/on_agent_job_retry.yaml": {
+   "stackstorm": 1
+  },
+  "workflows/stackstorm/homelabnext/rules/on_agent_rejected_escalate.yaml": {
    "stackstorm": 1
   },
   "workflows/stackstorm/homelabnext/rules/on_alert_diagnose.yaml": {

@@ -1,0 +1,182 @@
+{
+  "coalesce": {
+    "key": "$event.data.agent_key",
+    "window_s": 600
+  },
+  "digest": "sha256:2f08c7e6ca0b7b2556a7e4499bc156f548ac65c46986da2241177f83b7e32147",
+  "mode": "shadow",
+  "pack": {
+    "actor": "profile:workflow-agents",
+    "broker_manifest": "workflows/broker.manifest.json",
+    "description": "Page the operator, naming the agent and the failed checks, when an agent run's output is rejected.",
+    "fixtures": [
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [
+              "finding-written",
+              "verdict-line"
+            ],
+            "mode": "enforce",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0001",
+            "shadow": false,
+            "verdict": "none"
+          },
+          "id": "evt-rejected-0001",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0001",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.rejected"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "notify.page",
+              "params": {
+                "agent": "demo-monitor",
+                "alert_id": "run-0001",
+                "checks_failed": [
+                  "finding-written",
+                  "verdict-line"
+                ],
+                "rota": "lab-watch",
+                "run_id": "run-0001",
+                "title": "agent output rejected"
+              },
+              "result": "executed",
+              "target": "svc:notify"
+            }
+          ]
+        },
+        "name": "enforce-reject-pages"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [
+              "verdict-line"
+            ],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0002",
+            "shadow": false,
+            "verdict": "none"
+          },
+          "id": "evt-rejected-0002",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0002",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.rejected"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "shadow-mode-reject-is-quiet"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [
+              "verdict-line"
+            ],
+            "mode": "enforce",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0004",
+            "shadow": true,
+            "verdict": "none"
+          },
+          "id": "evt-rejected-0004",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0004",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.rejected"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "shadow-lane-enforce-reject-is-quiet"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "demo-monitor",
+            "checks_failed": [
+              "verdict-line"
+            ],
+            "mode": "enforce",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0003",
+            "shadow": false,
+            "verdict": "none"
+          },
+          "id": "evt-rejected-0003",
+          "source": "svc:status-hub",
+          "specversion": "1.0",
+          "subject": "run-0003",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.rejected"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "another-producer-ignored"
+      }
+    ],
+    "pack": "agent-rejected-escalate",
+    "steps": [
+      {
+        "action": "notify.page",
+        "id": "page",
+        "kind": "action",
+        "params": {
+          "agent": "$event.data.agent_key",
+          "alert_id": "$event.data.run_id",
+          "checks_failed": "$event.data.checks_failed",
+          "rota": "lab-watch",
+          "run_id": "$event.data.run_id",
+          "title": "agent output rejected"
+        },
+        "target": "svc:notify"
+      }
+    ],
+    "trigger": {
+      "event": "homelabnext.agent.job.rejected",
+      "where": [
+        {
+          "in": [
+            "svc:orchestrator",
+            "svc:llm-orchestrator",
+            "svc:agent-jobs"
+          ],
+          "ref": "$event.source"
+        },
+        {
+          "equals": false,
+          "ref": "$event.data.shadow"
+        },
+        {
+          "equals": "enforce",
+          "ref": "$event.data.mode"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "risky": {
+    "page": false
+  }
+}

@@ -393,7 +393,7 @@ docs say).
   from one nothing did: a site's invariant reads the pair (a latest job that stays failed for 30
   minutes). Both start empty at a controller start, as the counters do.
 * **Events**: with `orchestration_events_forwarder_url` the controller emits
-  `homelabnext.agent.job.finished` and `agent.job.failed` through its durable outbox, source
+  `homelabnext.agent.job.finished` and `agent.job.failed` (and `agent.job.accepted` / `.rejected` for a run with an acceptance contract) through its durable outbox, source
   `svc:<instance>` ([orchestration telemetry](../../docs/orchestration-telemetry.md)). The bearer
   token comes from `secret:orchestration/events-token` through a root-only file loaded as a systemd
   credential (never an environment variable, so it is not in the controller's `/proc/<pid>/environ`) and is

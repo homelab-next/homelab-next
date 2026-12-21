@@ -989,6 +989,8 @@ _TYPE_SETS = {
             "homelabnext.agent.job.started",
             "homelabnext.agent.job.finished",
             "homelabnext.agent.job.failed",
+            "homelabnext.agent.job.accepted",
+            "homelabnext.agent.job.rejected",
         }
     ),
 }

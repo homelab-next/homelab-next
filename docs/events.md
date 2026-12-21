@@ -124,7 +124,7 @@ is the only identity that publishes what it accepts.
   `type` or `source` is not in its caller's lists is `403`, so a token issued to the controller can
   raise `agent.job.failed` and nothing else can (the bus ACL's SEC6 rule, held at the intake).
 * **A producer's types are one set** (`homelabnext/events/producers.py`): the controller sends
-  `agent.job.started`, `.finished` and `.failed` from one in-order outbox and holds the head of the
+  `agent.job.started`, `.finished`, `.failed`, `.accepted` and `.rejected` from one in-order outbox and holds the head of the
   line on a `403` (it blames the configuration, so the event waits for the fix rather than being
   dropped). A caller allowed part of a set would therefore stop every event behind the first one
   it is refused, so it is refused where it is written: the intake will not start on it and the
