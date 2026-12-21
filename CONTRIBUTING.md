@@ -287,6 +287,17 @@ and an entry that no longer excuses anything fails the lint.
   module's) together, one per CPU and at most 8 at once, and `run_cases(..., parallel=True)`
   splits a long list of stand-alone cases over as many processes; `HNX_ROLERUN_WORKERS=N` sets the number (any positive integer of up to four
   digits: an explicit value is not capped), and a bad value stops the session at start.
+- **Change-aware selection.** On a pull request whose every changed path lies in a role
+  (`ansible/roles/<role>/`, `modules/<module>/roles/<role>/`), a module, a `test_*.py` or the docs
+  lane, CI leaves out the files of `tests/roles` and `tests/modules` that name other roles and
+  modules, reruns the key-order check (`test-role-keyorder`) for the same files only, and runs
+  the coverage floor only for the units the change touches. Anything else (`homelabnext/`,
+  `tools/`, a `conftest.py` or test helper, `pyproject.toml`, the workflows, a path nobody
+  placed) runs everything, and so do the `full-ci` label, every push to main and the nightly.
+  `tools/test_selection.py` holds the rules and their limits; CI runs main's copy
+  (`python tools/test_selection.py --repo . --shards 48 --keyorder-shards 40 --coverage-parts 17 PATH...`
+  shows what a change would select). What a selection wrongly leaves out is found by the full
+  run on main after the merge.
 - **Shards.** CI runs the suite as 48 jobs: `pytest --shard I/48
   --shard-report FILE` runs the tests whose node id hashes to the I-th of the 48 parts and writes what it
   collected, ran and timed. Each shard holds the budgets on its own share of each suite; the `test-ok` job

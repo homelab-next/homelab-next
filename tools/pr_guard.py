@@ -29,6 +29,13 @@ request they judge.  The steps:
    failure at once; one not finished yet is waited for, every ``POLL_SECONDS``, until
    ``WAIT_TIMEOUT_SECONDS``, then the guard fails and says which shard it was waiting for.
 
+Limit: since the change-aware selection (``tools/test_selection.py``, 2026-12-21) a shard that
+passed says only that the tests ci selected for it passed: on a pull request whose every path
+lies in a role, a module, a test file or the docs lane, the role and module tests that name
+other roles are left out, and a shard above the selection's count runs nothing.  The guard
+cannot tell such a run from a full one; the selection is main's copy of that tool too, and a
+diff that touches a path below is never selected.
+
 Limit: a check run is trusted by name and by the GitHub Actions app; a pull request's own
 workflow could report a run of that name, which is why it needs ``workflows: write`` and the
 operator's tier (ADR-0046 decision 1).
@@ -80,6 +87,7 @@ FULL_SUITE_PATHS = (
     "tools/docs_lane.py",
     "tests/docs_readers.txt",
     "tools/pr_guard.py",
+    "tools/test_selection.py",
 )
 
 Fetch = Callable[[], list[dict]]

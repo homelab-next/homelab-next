@@ -1116,3 +1116,97 @@ def test_the_pool_scale_is_declared_once_and_ci_yml_tells_the_shards_and_test_ok
     for name, job in ci["jobs"].items():
         for step in job.get("steps", []):
             assert "HNX_SHARDS_ON_POOL" not in step.get("env", {}), (name, "set once, at the top")
+
+
+# --- HNX_TEST_IGNORE: the change-aware selection (tools/test_selection.py) ------------------------
+
+ONE = "def test_one():\n    pass\n\ndef test_two():\n    pass\n"
+SELECTABLE = {
+    "tests__roles__test_alpha": ONE,
+    "tests__roles__test_beta": ONE,
+    "tests__modules__test_gamma": ONE,
+    "tests__broker__test_delta": ONE,
+}
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"),
+    [
+        (None, frozenset()),
+        ("", frozenset()),
+        ("[]", frozenset()),
+        ('["tests/roles/test_a.py","tests/modules/test_b_c.py"]',
+         frozenset({"tests/roles/test_a.py", "tests/modules/test_b_c.py"})),
+    ],
+)  # fmt: skip
+def test_the_ignore_list_is_read_from_the_environment(raw, want):
+    assert sp.ignored_files({} if raw is None else {sp.IGNORE_ENV: raw}) == want
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "tests/roles/test_a.py",  # not JSON
+        '"tests/roles/test_a.py"',  # not a list
+        '{"tests/roles/test_a.py": 1}',
+        "[1]",
+        '["tests/broker/test_a.py"]',  # another suite
+        '["tests/roles"]',  # a whole directory
+        '["tests/roles/"]',
+        '["tests/roles/conftest.py"]',
+        '["tests/roles/rolerun.py"]',  # a helper, not a test file
+        '["tests/roles/sub/test_a.py"]',
+        '["tests/roles/../broker/test_a.py"]',
+        '["tests/roles/test_*.py"]',
+        '["/tests/roles/test_a.py"]',
+        '["tests/roles/test_a.py", "tools/tests/test_b.py"]',
+    ],
+)
+def test_the_ignore_list_may_name_only_role_and_module_test_files(raw, tmp_path):
+    with pytest.raises(ValueError, match="HNX_TEST_IGNORE"):
+        sp.ignored_files({sp.IGNORE_ENV: raw})
+    # and the session stops at start instead of running with a list it cannot hold to the rule
+    _project(tmp_path, **SELECTABLE)
+    proc = _pytest(tmp_path, env={sp.IGNORE_ENV: raw})
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, proc.stdout + proc.stderr
+    assert "HNX_TEST_IGNORE must be" in proc.stderr and "PASSED" not in proc.stdout
+
+
+def test_the_named_files_are_left_out_and_every_other_test_runs(tmp_path):
+    _project(tmp_path, **SELECTABLE)
+    left = '["tests/roles/test_beta.py","tests/modules/test_gamma.py"]'
+    proc = _pytest(tmp_path, env={sp.IGNORE_ENV: left})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert sorted(re.findall(r"^PASSED (\S+)::", proc.stdout, re.M)) == [
+        "tests/broker/test_delta.py",
+        "tests/broker/test_delta.py",
+        "tests/roles/test_alpha.py",
+        "tests/roles/test_alpha.py",
+    ]
+    assert "2 test file(s) of tests/roles and tests/modules left out" in proc.stdout
+    # unset, everything runs and nothing is said
+    proc = _pytest(tmp_path)
+    assert len(re.findall(r"^PASSED ", proc.stdout, re.M)) == 8
+    assert "left out" not in proc.stdout
+
+
+def test_shards_of_a_selected_run_still_add_up(tmp_path):
+    (tmp_path / "p").mkdir()
+    _project(tmp_path / "p", **SELECTABLE)
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    env = {sp.IGNORE_ENV: '["tests/roles/test_beta.py"]'}
+    for i in (1, 2):
+        proc = _pytest(
+            tmp_path / "p", f"--shard={i}/2", f"--shard-report={reports}/{i}.json", env=env
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    rc, out = _merge(reports, "--groups", "{}.{}".format(*sys.version_info[:2]))
+    assert rc == 0, out
+    ran = [n for i in (1, 2) for n in json.loads((reports / f"{i}.json").read_text())["ran"]]
+    assert len(ran) == 6 and not any("test_beta" in n for n in ran)
+    # a shard that ran with another list collected other tests, and the merge says so
+    proc = _pytest(tmp_path / "p", "--shard=2/2", f"--shard-report={reports}/2.json")
+    assert proc.returncode == 0
+    rc, out = _merge(reports)
+    assert rc == 1 and "did not collect the same tests" in out

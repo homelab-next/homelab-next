@@ -45,7 +45,7 @@ class Clock:
 
 @pytest.mark.static
 def test_the_guard_waits_for_exactly_the_shards_ci_runs():
-    """The count is written three times: ci.yml's matrix, its ``--shard "$SHARD/N"`` and here."""
+    """The count is written three times: ci.yml's matrix, its select step's TEST_SHARDS and here."""
     import yaml
 
     test = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test"]
@@ -54,7 +54,9 @@ def test_the_guard_waits_for_exactly_the_shards_ci_runs():
     assert [p["version"] for p in matrix["python"]] == [pg.SHARD_GROUP]
     want = f"test (${{{{ matrix.python.version }}}}, ${{{{ matrix.shard }}}}/{pg.SHARD_COUNT})"
     assert test["name"] == want
-    assert any(f'--shard "$SHARD/{pg.SHARD_COUNT}"' in s.get("run", "") for s in test["steps"])
+    lane = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["lane"]
+    (select,) = [s for s in lane["steps"] if s.get("id") == "select"]
+    assert select["env"]["TEST_SHARDS"] == str(pg.SHARD_COUNT)
 
 
 def test_all_shards_passed_is_a_pass():
