@@ -620,6 +620,24 @@
     },
     {
       "exit": {
+        "0": "nothing to rerun, or the rerun passed and its flakes are recorded, or the rerun failed again (a real red, reported)",
+        "1": "the rerun or the record could not be made"
+      },
+      "id": "ci-flakes",
+      "inputs": "the failed run's id and event (GH_TOKEN with actions:write and issues:write; gh)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one `gh run rerun --failed`, a job summary, and one issue labelled `flake` per flaky test id (a comment on a repeat)",
+      "owner": "maintainers",
+      "path": "tools/ci_flakes.py",
+      "purpose": "After a red ci run on main or in the merge queue, rerun its failed jobs once when every failure is a test or coverage shard, wait for the rerun, and record each test that failed and then passed as a flake issue.",
+      "status": "active",
+      "trigger": [
+        "ci:ci-rerun/rerun"
+      ]
+    },
+    {
+      "exit": {
         "0": "PASS (or INCOMPLETE with --hook, unless HNX_CI_LOCAL_STRICT is 1)",
         "1": "FAIL",
         "3": "INCOMPLETE, a selected job could not run here (SKIPPED-job in the verdict)"
