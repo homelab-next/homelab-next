@@ -41,7 +41,13 @@ from test_approvals import (  # noqa: F401
 )
 
 from homelabnext.broker import modified_text_digest, modified_text_max
-from homelabnext.status.approvals import MAX_FORM_BYTES, REVIEW_LINE, parse_bridge, split_review
+from homelabnext.status.approvals import (
+    MAX_FORM_BYTES,
+    REVIEW_LINE,
+    parse_bridge,
+    split_review,
+    verdict_pane_class,
+)
 from homelabnext.status.model import iso
 
 HEADER = (
@@ -485,10 +491,12 @@ def test_a_card_shows_the_validators_response_and_the_edit_box_leaves_it_out(ser
     broker.rows[0]["params"] = {"name": "p.md", "content": _reviewed()}
     base, _ = served()
     html = _strip_script(_fetch(base))
-    block = re.search(r'<details class="review" open>(.*?)</details>', html, re.S).group(1)
+    # the response pane wears its ruling's colour (VALIDATED -> rv-ok); the proposal is labelled
+    block = re.search(r'<details class="review rv-ok" open>(.*?)</details>', html, re.S).group(1)
     assert "proposal-validator response" in block and "advisory" in block
     assert "VALIDATED-WITH-CAVEATS" in block and "<table" in block  # rendered, not a blob
-    assert html.index('<details class="review"') < html.index("Rotate every key older than 90")
+    assert html.index('<details class="review') < html.index("the proposal</p>")
+    assert html.index("the proposal</p>") < html.index("Rotate every key older than 90")
     area = re.search(r'<textarea name="modified_text"[^>]*>(.*?)</textarea>', html, re.S).group(1)
     assert area.lstrip("\n") == BODY and "proposal-validator response" not in area
     assert MARKER not in html  # the marker line itself is never shown
@@ -497,14 +505,15 @@ def test_a_card_shows_the_validators_response_and_the_edit_box_leaves_it_out(ser
 def test_a_card_without_a_response_has_no_response_block(served, broker):
     _bridge_row(broker)
     base, _ = served()
-    assert '<details class="review"' not in _strip_script(_fetch(base))
+    html = _strip_script(_fetch(base))
+    assert '<details class="review' not in html and "the proposal</p>" not in html
 
 
 def test_a_hostile_response_stays_inert(served, broker):
     broker.rows[0]["params"] = {"name": "p.md", "content": _reviewed(review=f"x\n{HOSTILE}\n")}
     base, _ = served()
     html = _strip_script(_fetch(base))
-    assert '<details class="review" open>' in html and "<script" not in html.lower()
+    assert '<details class="review rv-ok" open>' in html and "<script" not in html.lower()
 
 
 def test_approve_with_changes_compares_against_the_proposal_without_the_response(served, broker):
@@ -581,3 +590,16 @@ def test_a_typed_comment_survives_a_poll(served, broker, clock):
     assert o["c6_same_node"]  # an expanded card that did not change is not re-rendered
     assert o["cards_after"] == 5 and o["cnt_after"] == "3"  # 2 kept for its text; 5, 1, 6 need one
     assert o["order"][0] == 5 and o["order"].index(1) < o["order"].index(3)
+
+
+def test_every_verdict_tints_the_response_pane_in_its_own_colour():
+    """2026-12-21: the response pane was plain, so a caveat and a contradiction read the same as
+    the proposal.  Each verdict maps to a pane tint; an unknown or missing one is grey, never a
+    ruling's colour."""
+    assert verdict_pane_class("VALIDATED") == "rv-ok"
+    assert verdict_pane_class("validated with caveats") == "rv-caveat"
+    assert verdict_pane_class("CONTRADICTED") == "rv-bad"
+    assert verdict_pane_class("STALE") == "rv-stale"
+    assert verdict_pane_class("NOT_URGENT") == "rv-sky"
+    assert verdict_pane_class("DUPLICATE") == "rv-warn"
+    assert verdict_pane_class("") == verdict_pane_class("bogus") == "rv-none"

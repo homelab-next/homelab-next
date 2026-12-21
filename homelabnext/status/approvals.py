@@ -551,6 +551,15 @@ _VERDICT_CLASS = {
 }
 
 
+def verdict_pane_class(verdict: str) -> str:
+    """The response pane's tint, from the same fixed table as the badge (``vd-ok`` -> ``rv-ok``):
+    the whole validator response carries its ruling's colour, so it never reads like the proposal
+    below it.  An unknown or missing verdict is the grey ``rv-none``."""
+    word = "-".join(verdict.upper().replace("_", " ").split())
+    cls = _VERDICT_CLASS.get(word)
+    return "rv-" + cls.removeprefix("vd-") if cls else "rv-none"
+
+
 def verdict_badge(verdict: str) -> str:
     """The verdict badge: a fixed class table over the verdict word; an unknown or missing value is
     the dashed grey ``unvalidated`` look (the value, escaped, is the label when there is one)."""
@@ -1086,14 +1095,19 @@ class ApprovalsSite:
         # the person reads the reasoning behind the verdict badge before the text they decide on
         review = f.get("review") or ""
         review_html = (
-            '<details class="review" open><summary class="muted">proposal-validator response '
+            f'<details class="review {verdict_pane_class(f.get("verdict", ""))}" open>'
+            '<summary class="muted">proposal-validator response '
             f"{verdict_badge(f.get('verdict', ''))} (advisory; not part of the proposal)</summary>"
             f'<div class="body">{mdsafe.with_raw(review)}</div></details>'
             if review
             else ""
         )
         if primary:
-            content = f'{review_html}<div class="body">{mdsafe.with_raw(primary[1])}</div>'
+            content = (
+                review_html
+                + ('<p class="muted prop-h">the proposal</p>' if review else "")
+                + f'<div class="body">{mdsafe.with_raw(primary[1])}</div>'
+            )
             extra = {
                 k: v for k, v in raw.items() if k != primary[0] and isinstance(v, str) and "\n" in v
             }
