@@ -29,8 +29,9 @@ def ci_base(root: Path, event: str, pr_base: str, before: str) -> tuple[str | No
     """The commit CI checks ``_frozen/`` against, and why.  Fails closed (ValueError): a pull
     request's base must be readable; a push compares with its previous tip, else ``HEAD^`` (a
     new branch, whose previous tip is zero, or a force-push, whose old tip is gone), else none
-    only for a root commit, never for a shallow checkout; any other event (merge_group,
-    workflow_dispatch, schedule, pull_request_target, unset) has no base rule and is an error."""
+    only for a root commit, never for a shallow checkout; a merge_group run is a pull
+    request's case (CI passes the group's base commit as ``pr_base``); any other event
+    (workflow_dispatch, schedule, pull_request_target, unset) has no base rule and is an error."""
 
     def git(*args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -41,7 +42,7 @@ def ci_base(root: Path, event: str, pr_base: str, before: str) -> tuple[str | No
         r = git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
         return r.stdout.strip() if r.returncode == 0 else None
 
-    if event == "pull_request":
+    if event in ("pull_request", "merge_group"):
         sha = commit(pr_base) if pr_base else None
         if not sha:
             raise ValueError(
@@ -51,7 +52,7 @@ def ci_base(root: Path, event: str, pr_base: str, before: str) -> tuple[str | No
         return sha, "the pull request's base"
     if event != "push":
         raise ValueError(
-            f"event {event or '(unset)'}: only push and pull_request have a base rule "
+            f"event {event or '(unset)'}: only push, pull_request and merge_group have a base rule "
             "(pass --base explicitly)"
         )
     if before and before != ZERO_SHA and (sha := commit(before)):

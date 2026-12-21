@@ -369,7 +369,7 @@ def test_the_cli_takes_the_ci_base(checkout, report, capsys, tmp_path, monkeypat
     assert (rc, out["problems"], out["base"]) == (0, [], base)
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     rc, err = _cli(checkout, record, capsys, base=("--ci-base",))
-    assert rc == 2 and "only push and pull_request have a base rule" in err
+    assert rc == 2 and "only push, pull_request and merge_group have a base rule" in err
 
 
 def test_the_cli_refuses_a_doctored_table_after(checkout, report, capsys, tmp_path):
