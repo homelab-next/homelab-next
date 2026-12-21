@@ -38,6 +38,7 @@ def _render(template: Path, ctx: dict) -> str:
     env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(str(template.parent)),
         keep_trailing_newline=True,
+        autoescape=jinja2.select_autoescape(default=False),  # rules are plain text, not HTML
     )
     return env.get_template(template.name).render(ctx)
 

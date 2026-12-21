@@ -91,6 +91,11 @@ argument_specs:
         default:
         - et/open
         elements: str
+      suricata_local_rules:
+        type: list
+        elements: str
+        description: Site-provided rules written to local.rules beside the fetched ruleset, one rule per entry (no newline, at most 4096 characters each); empty by default, and local.rules is then not listed in rule-files.
+        default: []
       suricata_update_cli:
         type: str
         description: Update cli.
