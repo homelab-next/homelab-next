@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# E02 (reference pack, like E01: the escalation-file handler is site code): an agent job that
+# failed, was resubmitted once (A02) and failed again is escalated instead of retried a third
+# time.  `resubmits: 1` is the controller's count of the run's lineage, so this fires once per
+# job, on the second failure, and A02's own bound (resubmits 0 only) keeps the two apart.  The
+# escalation id is the failed run's id.  The note names the run; it carries no task or model text.
+pack: agent-job-escalate
+version: 1
+description: File one escalation note when an agent job has failed twice.
+trigger:
+  event: homelabnext.agent.job.failed
+  where:
+    - {ref: $event.source, in: ["svc:orchestrator", "svc:agent-jobs"]}
+    - {ref: $event.data.resubmits, in: [1]}
+    - {ref: $event.data.auto_retry_scheduled, exists: false}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: file
+    kind: action
+    action: escalation.file
+    target: svc:records
+    params:
+      escalation_id: $event.data.run_id
+      source: $event.source
+      reason: local-failed-twice
+      agent_key: $event.data.agent_key
+      failure_class: $event.data.reason
+      budget_class: small
+fixtures:
+  - name: second-failure-escalated
+    event:
+      specversion: "1.0"
+      id: evt-job-esc-0001
+      source: svc:orchestrator
+      type: homelabnext.agent.job.failed
+      time: "2026-01-01T00:20:00Z"
+      subject: run-0002
+      data: {run_id: run-0002, agent_key: triage, state: failed, reason: capacity, failure_class: capacity, attempts: 2, resubmits: 1, retry_of_run_id: run-0001}
+    expect:
+      calls:
+        - action: escalation.file
+          target: svc:records
+          params: {escalation_id: run-0002, source: "svc:orchestrator", reason: local-failed-twice, agent_key: triage, failure_class: capacity, budget_class: small}
+          result: executed
+  - name: first-failure-is-a02s
+    event:
+      specversion: "1.0"
+      id: evt-job-esc-0002
+      source: svc:orchestrator
+      type: homelabnext.agent.job.failed
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0001
+      data: {run_id: run-0001, agent_key: triage, state: failed, reason: capacity, failure_class: capacity, attempts: 2, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []

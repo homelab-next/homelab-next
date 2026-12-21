@@ -175,6 +175,29 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | D01 | `alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:metrics`: a metrics alert started firing (the forwarder of `modules/prometheus`, off until a site sets its intake URL) | `agent.job.submit` of one `alert-triage` job at priority 70, the event id as idempotency key, **no task** (the profile's standing task reads the firing alerts itself); one job per ten minutes, however many alerts start | a person reading the alert page and opening an agent session |
 | D02 | `crash-loop-triage` | `homelabnext.ops.alert.firing` from `svc:metrics` for `ContainerCrashLooping` or `ContainerRestartingRepeatedly`, with an instance | `container.triage` (broker tier `read`): the handler reads the crash-looping containers of its host (`docker ps`, `inspect`, `logs --tail`) and returns the deterministic classifier's verdict per container (`homelabnext.container_triage`); one triage per instance per ten minutes. Nothing acts on the verdict: it is evidence for a person and for the watch-keeper agent (PRJ-067) | a person running `docker inspect` and `docker logs` on the host |
 
+**Hand-offs.**
+
+Four more packs make agent starts event-driven. They are not in the committed binding (a site binds
+them, in shadow first, like the CTI packs), and two are reference packs whose handler is site code.
+
+| Id | Pack | Trigger | Does |
+|---|---|---|---|
+| H01 | `agent-handoff` | `homelabnext.agent.handoff.requested`, kind rfi, task, alert, case or findings, depth below 3, from the hand-off watcher (`svc:handoff-watch`) | `agent.job.submit` of the asked agent (`to_agent`), the request note's path as the task, the request's priority, the event id as idempotency key |
+| S01 | `agent-stale-rerun` | the same event, kind `stale-rerun`, from the freshness watcher only | `agent.job.submit` of the stale agent at priority 80 |
+| E01 | `agent-escalate` (reference) | the same event, kind `escalation`, with one of four reasons | `escalation.file`: one escalation note, id = the request's id |
+| E02 | `agent-job-escalate` (reference) | `homelabnext.agent.job.failed` with `resubmits` = 1 (failed, resubmitted by A02, failed again) | `escalation.file`: one escalation note, id = the failed run's id |
+
+`homelabnext.agent.handoff.requested` (`schemas/events/agent.handoff.requested.schema.json`, a draft)
+is the one contract for "an agent asks another agent for work". The request is a note in the records
+(ADR-0044: a `task` note, `kind: rfi` for a request for information); the event carries ids, names
+and numbers only (`handoff_id`, `kind`, `from`, `to_agent`, `note`, `priority`, `depth`, and
+optionally `reason`, `budget_class`, `parent_run_id`, `deadline`) and its `data` is closed, so no
+request text is ever routed on or rendered. `depth` counts the hand-offs behind a request and
+bounds a loop of agents asking each other. A site's rule coalesces H01 and S01 by `to_agent` (the
+asked agent reads every open request addressed to it, so a burst is one run) and E01 and E02 by the
+escalation id. An escalation is a note and nothing more: who answers it is the site's, and whatever
+the answer proposes goes through the broker like any other request.
+
 `homelabnext.agent.job.failed` (`schemas/events/agent.job.failed.schema.json`) is what the
 controller emits: `state`, `reason` (its failure class, also as `failure_class`),
 `retry_of_run_id`, `retried_by_run_id` (set when the run was retried, by a resubmit or by the

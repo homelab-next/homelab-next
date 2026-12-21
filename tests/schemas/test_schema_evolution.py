@@ -22,6 +22,7 @@ SCHEMAS = [
 #: to change, even after their ADR is accepted, until a reviewed change freezes them; joining or
 #: leaving this set is a reviewed change
 DRAFTS = {
+    "events/agent.handoff.requested.schema.json",  # the agent event triggers design: no producer ships yet
     "broker/risk_policy.schema.json",  # ADR-0054: the broker does not serve it yet
     "broker/auto_decide.schema.json",  # the auto-decide plan, rung 2: nothing acts on it yet
     "conform/contract_versions.schema.json",  # ADR-0041: the contract lock, draft until the gate (PR 5)

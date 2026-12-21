@@ -20,6 +20,10 @@ ALL = (
     "proposal-validate",
     "proposal-validate-vault",
     "agent-job-retry",
+    "agent-handoff",
+    "agent-stale-rerun",
+    "agent-escalate",
+    "agent-job-escalate",
     "alert-diagnose",
 )
 
@@ -247,6 +251,8 @@ from homelabnext.workflows import cti_schedules as _cti
 RUNNABLE = (
     "proposal-validate",
     "agent-job-retry",
+    "agent-handoff",
+    "agent-stale-rerun",
     "proposal-validate-vault",
     "alert-diagnose",
     "crash-loop-triage",

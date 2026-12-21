@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/events/agent.handoff.requested/1.2",
+  "title": "Event homelabnext.agent.handoff.requested",
+  "description": "One agent (or a deterministic producer) asks another agent for work: a request for information, a task, an alert or case to analyse, a report with findings, a re-run of a stale job, or an escalation. The request itself is a note in the records (data.note, a relative path); the event carries ids, names and numbers only, NEVER the request text, so nothing an agent wrote is rendered or routed on. id derives from handoff_id, so a re-sent request is a duplicate. depth counts the hand-offs between the first request and this one; a consumer refuses a depth it does not allow, which bounds a loop of agents asking each other. Evolve additively.",
+  "x-draft": "proposed with the agent event triggers design (2026-12-13); not frozen until the first producer ships",
+  "allOf": [
+    {
+      "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "homelabnext.agent.handoff.requested"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "handoff_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "kind": {
+              "enum": [
+                "rfi",
+                "task",
+                "alert",
+                "case",
+                "findings",
+                "stale-rerun",
+                "escalation"
+              ]
+            },
+            "from": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^(?:profile|svc):[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)",
+              "description": "who asks: an agent profile or a deterministic producer"
+            },
+            "to_agent": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$(?!\\n)",
+              "description": "the orchestration controller's agent key that should take it"
+            },
+            "note": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/rel_path"
+            },
+            "priority": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "depth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$(?!\\n)",
+              "description": "a short class, never prose: local-failed-twice, validator-contradicted, finding-escalated, no-local-capability, agent-asked, stale"
+            },
+            "budget_class": {
+              "enum": [
+                "none",
+                "small",
+                "standard",
+                "deep"
+              ]
+            },
+            "parent_run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$(?!\\n)"
+            },
+            "deadline": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+            }
+          },
+          "required": [
+            "handoff_id",
+            "kind",
+            "from",
+            "to_agent",
+            "note",
+            "priority",
+            "depth"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ]
+    }
+  ]
+}

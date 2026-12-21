@@ -122,6 +122,34 @@ PLATFORM_SOURCES: tuple[Declared, ...] = (
         "dispatch goes to svc:orchestrator)",
         source_only=True,
     ),
+    Declared(
+        "handoff-watch",
+        "the deterministic hand-off producer: it reads the records' task lane and emits "
+        "homelabnext.agent.handoff.requested (agent-handoff, agent-escalate); a site's own "
+        "script until the broker's task lane emits the event (ADR-0044 decision 7), which ends "
+        "this entry; an event source only, never a target",
+        source_only=True,
+    ),
+    Declared(
+        "freshness-watch",
+        "the deterministic freshness producer: it reads the controller's run records and emits "
+        "one stale-rerun hand-off per stale agent (agent-stale-rerun); a site's own script; an "
+        "event source only, never a target",
+        source_only=True,
+    ),
+    Declared(
+        "verdict-watch",
+        "the deterministic verdict producer: it reads the proposal validator's verdicts and "
+        "emits an escalation hand-off for a contradicted one (agent-escalate); a site's own "
+        "script; an event source only, never a target",
+        source_only=True,
+    ),
+    Declared(
+        "records",
+        "the records store the escalation lane writes into (agent-escalate, agent-job-escalate "
+        "through the site's escalation.file handler): part of the platform's records, not a "
+        "capability a site places",
+    ),
 )
 
 #: the two exceptions to "a binding names a primary" (ADR-0039 decision 3)

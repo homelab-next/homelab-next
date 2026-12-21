@@ -47,6 +47,13 @@
       "risk": {"reversibility": 1, "blast_radius": 1, "sensitivity": 2, "reach": 1}
     },
     {
+      "action": "escalation.file",
+      "tier": "write",
+      "handler": "handlers/escalation-file.sh",
+      "requires_approval": false,
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 1, "reach": 0}
+    },
+    {
       "action": "container.triage",
       "tier": "read",
       "handler": "handlers/container-triage.sh",
@@ -74,6 +81,7 @@
       "profile": "profile:workflow-agents",
       "actions": [
         "agent.job.submit",
+        "escalation.file",
         "container.triage",
         "notify.page"
       ],
