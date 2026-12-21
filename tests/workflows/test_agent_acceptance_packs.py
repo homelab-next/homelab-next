@@ -48,17 +48,34 @@ def test_n02_fires_only_on_the_page_verdict():
     assert not triggered(doc, _example("agent.job.accepted.valid"))  # verdict no-page
 
 
-def test_n04_fires_on_every_rejected_event_and_never_on_an_accepted_one():
+def test_n04_fires_only_on_real_lane_enforce_rejects():
     doc = pack(N04)
-    assert triggered(doc, _example("agent.job.rejected.valid"))
-    assert triggered(doc, _example("agent.job.rejected.enforce"))
+    ev = _example("agent.job.rejected.enforce")
+    ev["data"]["shadow"] = False
+    assert triggered(doc, ev)
+    lane = copy.deepcopy(ev)
+    lane["data"]["shadow"] = True
+    assert not triggered(doc, lane)
+    observed = copy.deepcopy(ev)
+    observed["data"]["mode"] = "shadow"
+    assert not triggered(doc, observed)
     assert not triggered(doc, _example("agent.job.accepted.valid"))
+
+
+def test_n02_never_fires_for_a_shadow_lane_run_but_does_for_a_shadow_mode_contract():
+    doc = pack(N02)
+    ev = _example("agent.job.accepted.page")
+    ev["data"].update(shadow=False, mode="shadow")
+    assert triggered(doc, ev)
+    ev["data"]["shadow"] = True
+    assert not triggered(doc, ev)
 
 
 @pytest.mark.parametrize("name", [N02, N04])
 def test_only_the_controller_is_believed(name):
     doc = pack(name)
-    ev = _example("agent.job.accepted.page" if name == N02 else "agent.job.rejected.valid")
+    ev = _example("agent.job.accepted.page" if name == N02 else "agent.job.rejected.enforce")
+    ev["data"]["shadow"] = False
     assert triggered(doc, ev)
     ev["source"] = "svc:status-hub"
     assert not triggered(doc, ev)
@@ -66,8 +83,9 @@ def test_only_the_controller_is_believed(name):
 
 def test_the_n04_page_names_the_agent_and_the_failed_check_ids_and_nothing_else():
     doc = pack(N04)
-    fx = {"event": _example("agent.job.rejected.valid")}
-    res = run_fixture(doc, fx, manifest=manifest())
+    ev = _example("agent.job.rejected.valid")
+    ev["data"]["mode"] = "enforce"
+    res = run_fixture(doc, {"event": ev}, manifest=manifest())
     (call,) = res.calls
     assert call.params["agent"] == "demo-monitor"
     assert call.params["checks_failed"] == ["finding-written", "verdict-line"]

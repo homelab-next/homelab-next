@@ -17,6 +17,7 @@ trigger:
   event: homelabnext.agent.job.accepted
   where:
     - {ref: $event.source, in: ["svc:orchestrator", "svc:llm-orchestrator", "svc:agent-jobs"]}
+    - {ref: $event.data.shadow, equals: false}
     - {ref: $event.data.verdict, in: [page]}
 actor: profile:workflow-agents
 broker_manifest: workflows/broker.manifest.json
@@ -122,6 +123,18 @@ fixtures:
       time: "2026-01-01T00:00:00Z"
       subject: run-0007
       data: {run_id: run-0007, agent_key: demo-monitor, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: page, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []
+  - name: shadow-lane-page-verdict-is-quiet
+    event:
+      specversion: "1.0"
+      id: evt-accepted-0008
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0008
+      data: {run_id: run-0008, agent_key: demo-monitor, profile_revision: rev-1, shadow: true, mode: shadow, checks_failed: [], verdict: page, resubmits: 0}
     expect:
       triggered: false
       calls: []

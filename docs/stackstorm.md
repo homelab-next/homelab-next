@@ -172,8 +172,8 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | A04 | `proposal-validate-vault` | `homelabnext.decision.requested` from the broker with action `vault.gate`: the vault bridge filed a proposal for approval (A01 covers only the records-inbox lane, which the vault bridge does not use) | `agent.job.submit` of one `proposal-validator` job at priority 40, the event id as idempotency key, **no task** (the event names the broker request, not the proposal's file); one job per ten minutes | the interim per-proposal dispatcher timer on the agents guest |
 | A02 | `agent-job-retry` | `homelabnext.agent.job.failed` from `svc:orchestrator` or, for the overlap, `svc:llm-orchestrator`, with `reason` (the failure class) in capacity, stall, timeout, backend-down, `resubmits` = 0, and neither `auto_retry_scheduled` (the scheduler retried it itself) nor `retried_by_run_id` | `agent.job.submit` again, at priority 90, with `retry_of_run_id`, `reason` and the failed run's id as idempotency key, and no payload: the controller replays the parent's | ad-hoc reruns of failed jobs |
 | A03 | `approved-run` (built in) | `homelabnext.decision.returned` from the broker: a person approved a request | `run` of that request, only one a live step here submitted ([below](#running-an-approved-request-a03)) | running held requests by hand as the StackStorm user |
-| N02 | `agent-accepted-page` | `homelabnext.agent.job.accepted` from the controller (`svc:orchestrator`, `svc:llm-orchestrator` or `svc:agent-jobs`) with `verdict` = `page` | `notify.page` (rota `lab-watch`) naming the agent and the run | the verdict-notify timer, once its pages match |
-| N04 | `agent-rejected-escalate` | `homelabnext.agent.job.rejected` from the same sources | `notify.page` naming the agent, the run and the failed check ids (`checks_failed`) | a person reading a shadow contract's results |
+| N02 | `agent-accepted-page` | `homelabnext.agent.job.accepted` from the controller (`svc:orchestrator`, `svc:llm-orchestrator` or `svc:agent-jobs`) with `verdict` = `page`, real lane only (`shadow` false) | `notify.page` (rota `lab-watch`) naming the agent and the run | the verdict-notify timer, once its pages match |
+| N04 | `agent-rejected-escalate` | `homelabnext.agent.job.rejected` from the same sources, real lane only (`shadow` false) and `mode` = `enforce` | `notify.page` naming the agent, the run and the failed check ids (`checks_failed`) | a person reading a shadow contract's results |
 | X01 | `approved-dispatch` | `homelabnext.decision.returned` from `svc:broker` with `verdict: accept`, any `tier_used` the broker emits (`human`, or `agent` for the policy approver) | `agent.job.submit` of one `executor-dispatch` job, **no task** (the dispatcher lists `human/approved/` itself), the event id as idempotency key; the site's rule coalesces on the source for 300 s | waiting for the next sweep |
 | X02 | `approved-sweep` | `homelabnext.schedule.fired`, schedule `approved-sweep`, `*/30 * * * *` (UTC) | the same single step as X01 (priority 40): the guarantee behind it, for bridge lag and lost events | nothing (new) |
 | X03 | `executor-digest` | `homelabnext.schedule.fired`, schedule `executor-digest`, `0 13 * * *` (UTC) | `agent.job.submit` of one `executor-digest` job at priority 70, no task; the job itself pages (counts per state and lane, stuck items, "none" when idle), the pack only wakes it | a person reading the approved folder |
@@ -186,8 +186,13 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 and carry names, counts and codes: `run_id`, `agent_key`, `profile_revision`, `shadow` (the lane),
 `mode` (the contract's, shadow or enforce), `checks_failed` (ids), `verdict` (an enum token the
 controller parsed from the answer's `VERDICT:` line: `page`, `no-page`, `could-not-measure`, `none`)
-and `resubmits`. N02 pages only on accepted with verdict `page`; N04 pages on every rejected, in both
-modes (in enforce the job also failed with class `rejected`, which A02 never retries). The N04 page
+and `resubmits`. Both packs match real-lane runs only (`data.shadow` false): a shadow-lane job is a practice run and
+never pages. N02 pages only on accepted with verdict `page`, whatever the contract's mode: a contract
+in `mode: shadow` still pages on a real-lane PAGE verdict, because the agent's verdict is real even
+while acceptance is only being observed. N04 pages only on a rejected run of a contract in
+`mode: enforce` (the job also failed with class `rejected`, which A02 never retries); a contract
+still in shadow mode is being observed, and its rejects show in the hub and the digest, not as a
+page on every reject. The N04 page
 carries `checks_failed`, a list param of `notify.page` whose items are check ids (the handler's
 schema refuses a sentence). A run whose checks could not be measured publishes neither event. Both
 packs only notify, so the renderer's `st2-coalesce` rule (a pack that dispatches agent work) does not
