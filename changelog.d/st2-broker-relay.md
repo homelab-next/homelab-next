@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+StackStorm module: the broker link is now a local socket (`hnx-st2-broker.socket`) whose every connection runs one `ssh -T` login to the broker host's forced stdio relay (the broker role's `broker_remote_peers`), instead of an `ssh -L` forward the broker host could not provide; `stackstorm_broker_remote_socket` is gone and `stackstorm_broker_max_connections` is new. The socket's group is a system group the guest numbers (it no longer takes st2's fixed gid 104, which another group owns on some guests) and the action runner gets it by `group_add`; the role's health makes one read-only `actions` round trip through the link. `hnx workflows st2 render` looks up a live rule's `promotion.evidence` in the git repository that holds the binding file when that is outside the checkout.

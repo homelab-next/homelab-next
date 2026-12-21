@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# What a backup captures: the export directory (a consistent copy of the ledger with its sha256;
+# run the export hook first). The live ledger is a SQLite file in WAL mode that a run may be writing,
+# so it is not listed: a file copy of it could be torn. The credential is not listed either: the
+# install writes it again from the secret store.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Write the backup manifest
+      ansible.builtin.copy:
+        dest: "{{ risk_score_state_dir }}/backup-manifest.json"
+        content: "{{ {'service': risk_score_logical_id,
+                      'paths': [risk_score_export_dir],
+                      'note': 'the export directory holds ledger.db, a consistent copy of the ledger, and its sha256; run the export hook first. The live ledger is not listed (it is being written); credentials are not listed (written again from the secret store)'} | to_nice_json }}\n"
+        owner: "{{ risk_score_user }}"
+        group: "{{ risk_score_group }}"
+        mode: "0640"
+  tags: [backup]

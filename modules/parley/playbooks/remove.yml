@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: the units and the admission table first (nothing listens, nothing is admitted), then the
+# settings and the credential. The account is kept (a system account; removing it is the operator's call).
+- name: Remove PARLEY
+  hosts: mod_parley_server
+  become: true
+  vars:
+    parley_logical_id: voice
+  tasks:
+    - name: Stop and disable the units
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop:
+        - "parley-{{ parley_logical_id }}.service"
+        - "parley-{{ parley_logical_id }}-firewall.service"
+      failed_when: false
+    - name: Drop the admission table
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, delete, table, inet, "hnx_parley_{{ parley_logical_id | replace('-', '_') }}"]
+      changed_when: true
+      failed_when: false
+    - name: Remove the units, the settings and the credential
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/parley-{{ parley_logical_id }}.service"
+        - "/etc/systemd/system/parley-{{ parley_logical_id }}-firewall.service"
+        - /etc/hnx-modules/parley/parley.nft
+        - /etc/hnx-modules/parley/parley.yml
+        - /etc/hnx-modules/parley/services.yml
+        - /etc/hnx-modules/parley/credentials
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true

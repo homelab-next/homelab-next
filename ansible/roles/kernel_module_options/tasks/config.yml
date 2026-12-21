@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# Split from main so it runs without the OS assertion (and in the tests, against fake commands).
+# NOTHING here loads or unloads a module, runs modprobe, or rebuilds an initramfs: a changed file
+# takes effect when the module is next loaded, and the check reports "reload owed" until then.
+- name: Validate the settings and refuse a module the host does not have
+  ansible.builtin.include_tasks: readiness.yml
+
+- name: Ensure the option directory, the configuration, libexec and textfile directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode | default(omit) }}"
+  loop:
+    # shared with other roles and the distribution: this role only makes sure the directories exist and
+    # never sets the mode of the option or configuration directory
+    - {path: "{{ kernel_module_options_modprobe_dir }}"}
+    - {path: "{{ kernel_module_options_conf_dir }}"}
+    - {path: "{{ kernel_module_options_libexec_dir }}", mode: "0755"}
+    - {path: "{{ kernel_module_options_textfile_dir }}", mode: "0755"}
+
+- name: Write the option files
+  ansible.builtin.copy:
+    dest: "{{ kernel_module_options_modprobe_dir }}/{{ item.name }}.conf"
+    content: "{{ kernel_module_options_header }}{{ item.lines | join('\n') }}\n"
+    mode: "0644"
+  loop: "{{ kernel_module_options_files }}"
+  loop_control:
+    label: "{{ item.name }}"
+  vars:
+    kernel_module_options_header: "# Managed by homelabnext (role kernel_module_options, control driver-options); local changes are overwritten.\n"
+
+- name: Install the check
+  ansible.builtin.copy:
+    src: hnx-module-options-check.py
+    dest: "{{ kernel_module_options_script }}"
+    mode: "0755"
+
+- name: Write the check's configuration
+  ansible.builtin.copy:
+    dest: "{{ kernel_module_options_config }}"
+    mode: "0644"
+    content: "{{ kernel_module_options_settings | to_nice_json }}
+"
+  vars:
+    kernel_module_options_settings:
+      modprobe_dir: "{{ kernel_module_options_modprobe_dir }}"
+      files: "{{ kernel_module_options_files }}"
+      expect_running: "{{ kernel_module_options_expect_running }}"
+      textfile_dir: "{{ kernel_module_options_textfile_dir }}"
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ kernel_module_options_last_run_dir }}"
+    last_run_group: "{{ kernel_module_options_last_run_group }}"
+    last_run_writer: "{{ kernel_module_options_last_run_writer }}"
+
+- name: Install the service and timer
+  ansible.builtin.template:
+    src: "{{ kernel_module_options_unit }}.{{ item }}.j2"
+    dest: "{{ kernel_module_options_systemd_dir }}/{{ kernel_module_options_unit }}.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: kernel_module_options_units
+
+- name: Reload systemd when a unit changed
+  ansible.builtin.command:
+    argv: ["{{ kernel_module_options_systemctl_cli }}", daemon-reload]
+  when: kernel_module_options_units is changed
+  changed_when: true
+
+- name: Read whether the timer is enabled and active
+  ansible.builtin.command:
+    argv: ["{{ kernel_module_options_systemctl_cli }}", "{{ item }}", "{{ kernel_module_options_unit }}.timer"]
+  loop: [is-enabled, is-active]
+  register: kernel_module_options_timer_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable and start the timer
+  ansible.builtin.command:
+    argv: ["{{ kernel_module_options_systemctl_cli }}", enable, --now, "{{ kernel_module_options_unit }}.timer"]
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - kernel_module_options_timer_state.results[0].stdout | trim != 'enabled' or kernel_module_options_timer_state.results[1].stdout | trim != 'active'
+
+- name: Run the check once so the metrics file exists before the first timer tick (it reads files only)
+  ansible.builtin.command:
+    argv: ["{{ kernel_module_options_script }}", --config, "{{ kernel_module_options_config }}"]
+  changed_when: false
+  when: not ansible_check_mode

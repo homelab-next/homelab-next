@@ -61,6 +61,50 @@ func TestCancelRunning_FinishedWaitsForTheExecutorsFinalWrites(t *testing.T) {
 	assertFits(t, f, "agent.job.finished")
 }
 
+func TestExecutorPanic_FailsOnlyThatJob(t *testing.T) {
+	panicStep := func(context.Context, runner.Session) (*runner.Result, error) {
+		panic("synthetic runner panic")
+	}
+	r := newRig(t, rigOptions{runner: runnertest.New(panicStep)})
+	r.submit("run-panic", defaultProfile)
+	if err := r.sch.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	job, err := r.st.GetJob("run-panic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != store.StateFailed || job.FailureClass != store.FailureHandlerError {
+		t.Fatalf("panic job state/class = %s/%s", job.State, job.FailureClass)
+	}
+}
+
+func TestTick_RefreshesExclusiveDrainWhenSchedulerIsFull(t *testing.T) {
+	r := newRig(t, rigOptions{
+		profiles: map[string]string{defaultProfile: "backend_affinity:\n  exclusive: true\n"},
+	})
+	ctx := context.Background()
+	if _, ok := r.policy.Reserve(ctx, backends.Affinity{}, "busy-run", defaultProfile); !ok {
+		t.Fatal("setup reservation")
+	}
+	if _, ok := r.policy.ReserveExclusive(ctx, backends.Affinity{Exclusive: true}, "run-exclusive"); ok {
+		t.Fatal("exclusive backend should still be draining")
+	}
+	r.submit("run-exclusive", defaultProfile)
+	r.sch.mu.Lock()
+	r.sch.running = r.sch.cfg.Concurrency
+	r.sch.mu.Unlock()
+	if err := r.sch.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.pool.mu.Lock()
+	refreshes := r.pool.refreshes
+	r.pool.mu.Unlock()
+	if refreshes != 1 {
+		t.Fatalf("exclusive drain refreshes with full scheduler = %d, want 1", refreshes)
+	}
+}
+
 // A cancel landing after execute returned but before the executor left execs still gets its
 // finished record, from the executor's way out.
 func TestExecute_CancelAfterExecuteReturnedStillEmitsFinished(t *testing.T) {

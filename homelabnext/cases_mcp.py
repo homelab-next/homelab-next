@@ -74,6 +74,8 @@ SERVER_NAME = "hnx-cases"
 _HOSTNAME = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 _ID_MAX = 10**12
 _TITLE_CAP = 300
+_CASE_PAGE = 200  # cases per page of /manage/cases/filter
+_CASE_PAGES = 5  # pages read at most (1000 cases)
 _TEXT_CAP = 1000
 
 INSTRUCTIONS = (
@@ -385,19 +387,32 @@ class CaseStore:
     def iris_list_cases(self, args: Mapping[str, Any]) -> dict[str, Any]:
         _only(args, {"limit"})
         limit = _int_arg(args, "limit", 1, 200, 50)
-        rows = [c for c in self._rows(self._get("/manage/cases/list"), "cases")
-                if isinstance(c, Mapping)]  # fmt: skip
+        rows = [c for c in self._all_cases() if isinstance(c, Mapping)]
         rows.sort(key=lambda c: c.get("case_id") if type(c.get("case_id")) is int else 0,
                   reverse=True)  # fmt: skip
         owner = lambda c: _name(c.get("owner"), "user_name") or _name(c.get("owner_name"), "")  # noqa: E731
         return {"cases": [
-            {"id": c.get("case_id"), "name": _text(c.get("case_name"), _TITLE_CAP),
-             "open_date": _text(c.get("case_open_date"), 60),
-             "close_date": _text(c.get("case_close_date"), 60),
+            {"id": c.get("case_id"), "name": _text(c.get("case_name") or c.get("name"), _TITLE_CAP),
+             "open_date": _text(c.get("case_open_date") or c.get("open_date"), 60),
+             "close_date": _text(c.get("case_close_date") or c.get("close_date"), 60),
              "state": _name(c.get("state_name") or c.get("state"), "state_name"),
              "owner": owner(c)}
             for c in rows[:limit]
         ]}  # fmt: skip
+
+    def _all_cases(self) -> list[Any]:
+        """Every case the key can see, from ``/manage/cases/filter``, which lists by the key's case
+        access. ``/manage/cases/list`` asks for ``standard_user``, the bit that may also create and
+        close cases, so a read-only key is refused there (403). Paged, at most ``_CASE_PAGES``
+        pages of ``_CASE_PAGE`` cases."""
+        out: list[Any] = []
+        for page in range(1, _CASE_PAGES + 1):
+            data = self._get("/manage/cases/filter", {"page": page, "per_page": _CASE_PAGE})
+            out.extend(self._rows(data, "cases"))
+            last = data.get("last_page") if isinstance(data, Mapping) else None
+            if type(last) is not int or page >= last:
+                break
+        return out
 
     def _case_list(self, args: Mapping[str, Any], path: str, *keys: str) -> tuple[int, list[Any]]:
         _only(args, {"case_id", "limit"})

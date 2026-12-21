@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) PARLEY on the guest the site placed the module's `server` role on. Needs the
+# runtime release (role hnx_runtime) with its speech packages, and the speech-to-text weights in the
+# model store (role model_store), on the guest.
+#   ansible-playbook -i <inventory with --selection> modules/parley/playbooks/install.yml
+- name: Install PARLEY
+  hosts: mod_parley_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: parley
+        tasks_from: readiness
+      tags: [mod_parley]
+  roles:
+    - role: parley
+      tags: [mod_parley]

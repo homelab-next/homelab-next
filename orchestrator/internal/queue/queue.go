@@ -320,13 +320,19 @@ func keyOf(j *store.Job) heldKey {
 
 // admit is one pass's admission, under admitMu; each admitted job's goroutine is added to wg.
 func (sch *Scheduler) admit(stop, ctx context.Context, wg *sync.WaitGroup) error {
-	if sch.free() <= 0 {
-		return nil
+	full := sch.free() <= 0
+	if !full {
+		sch.reapStaleReservations()
 	}
-	sch.reapStaleReservations()
 	queued, err := sch.cfg.Store.ListForAdmission(store.StateQueued)
 	if err != nil {
 		return fmt.Errorf("list queued: %w", err)
+	}
+	// One read of the queue a pass: the drains of queued exclusive jobs are refreshed from it even
+	// when every slot is taken, so a drain cannot lapse and restart under sustained queue pressure.
+	sch.refreshExclusiveDrains(queued)
+	if full {
+		return nil
 	}
 	sch.pruneWaitCauses(queued)
 	now := time.Now().UTC()
@@ -393,6 +399,11 @@ func (sch *Scheduler) admit(stop, ctx context.Context, wg *sync.WaitGroup) error
 					sch.emitDeferredFinished(j.RunID)
 				}
 			}()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					sch.failExecutorPanic(j.RunID, recovered)
+				}
+			}()
 			sch.execute(jobCtx, j, reserved)
 			if testHookExecuted != nil {
 				testHookExecuted(j.RunID)
@@ -400,6 +411,23 @@ func (sch *Scheduler) admit(stop, ctx context.Context, wg *sync.WaitGroup) error
 		}(job, reserved)
 	}
 	return nil
+}
+
+// refreshExclusiveDrains keeps a queued exclusive job's drain alive while all scheduler slots are
+// occupied. ReserveExclusive cannot run until a slot opens, but its drain still has to be refreshed
+// independently or it can lapse and restart forever under sustained queue pressure. It takes the
+// pass's own read of the queue (admit), so a pass still reads the queue once.
+func (sch *Scheduler) refreshExclusiveDrains(queued []*store.Job) {
+	refresher, ok := sch.cfg.Pool.(interface{ RefreshExclusiveDrain(string) })
+	if !ok {
+		return
+	}
+	for _, job := range queued {
+		prof, err := sch.resolve(job.AgentKey)
+		if err == nil && prof.BackendAffinity.Exclusive {
+			refresher.RefreshExclusiveDrain(job.RunID)
+		}
+	}
 }
 
 // orderQueued is the queue in admission order at now: lowest effective priority first, then
@@ -488,6 +516,25 @@ func (sch *Scheduler) release(backend, runID string) {
 	}
 }
 
+// failExecutorPanic contains a panic to the affected job. Executor panics are not ordinary job
+// errors, so keep their payload out of stored failure text and log only its type.
+func (sch *Scheduler) failExecutorPanic(runID string, recovered any) {
+	sch.logf("queue: run=%s executor panicked (%T); marking the job failed", runID, recovered)
+	job, err := sch.cfg.Store.GetJob(runID)
+	if err != nil || job == nil {
+		return
+	}
+	for _, from := range []store.State{store.StateRunning, store.StateAdmitted} {
+		if job.State != from {
+			continue
+		}
+		if err := sch.cfg.Store.UpdateStateClass(runID, from, store.StateFailed, store.FailureHandlerError); err != nil {
+			sch.logf("queue: run=%s cannot mark panic failure: %v", runID, err)
+		}
+		return
+	}
+}
+
 // waitCause says why reserve just left job queued.
 func (sch *Scheduler) waitCause(job *store.Job, prof *profile.Profile) string {
 	if prof == nil {
@@ -573,9 +620,19 @@ type Counters struct {
 	// FailedByAgent counts the runs that ended failed, per agent key: the series an alert reads
 	// to name the agent whose job failed, at the time it failed.
 	FailedByAgent map[string]uint64
+	// LastByAgent is, per agent key, how the agent's most recent job ended (failed or not) and
+	// when: what an alert reads to tell a failure a later job answered from one nothing did.
+	LastByAgent map[string]LastFinish
 	// Attempts sums the attempt-chain runs of the finished jobs; Attempts minus the sum of
 	// Finished is the retries.
 	Attempts uint64
+}
+
+// LastFinish is how an agent's latest finished job ended: Failed for state failed, At when it
+// was recorded.
+type LastFinish struct {
+	Failed bool
+	At     time.Time
 }
 
 type counters struct {
@@ -583,6 +640,7 @@ type counters struct {
 	admitted uint64
 	finished map[store.State]uint64
 	failed   map[string]uint64
+	last     map[string]LastFinish
 	attempts uint64
 }
 
@@ -599,6 +657,10 @@ func (c *counters) record(agent string, s store.State, attempts int) {
 		c.finished = map[store.State]uint64{}
 	}
 	c.finished[s]++
+	if c.last == nil {
+		c.last = map[string]LastFinish{}
+	}
+	c.last[agent] = LastFinish{Failed: s == store.StateFailed, At: time.Now().UTC()}
 	if s == store.StateFailed {
 		if c.failed == nil {
 			c.failed = map[string]uint64{}
@@ -614,7 +676,10 @@ func (sch *Scheduler) Counters() Counters {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := Counters{Admitted: c.admitted, Attempts: c.attempts, Finished: make(map[store.State]uint64, len(c.finished)),
-		FailedByAgent: make(map[string]uint64, len(c.failed))}
+		FailedByAgent: make(map[string]uint64, len(c.failed)), LastByAgent: make(map[string]LastFinish, len(c.last))}
+	for k, v := range c.last {
+		out.LastByAgent[k] = v
+	}
 	for k, v := range c.finished {
 		out.Finished[k] = v
 	}

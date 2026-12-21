@@ -5,6 +5,10 @@ argument_specs:
       database, cache) with secrets from references, the background workers started and every account's
       API key set.
     options:
+      misp_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {db: {engine: sql, method: mysql-dump, schedule: 24h, retain: 14, rto: 12h, rpo: 24h}}
       misp_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. cti).
@@ -149,6 +153,75 @@ argument_specs:
         type: int
         description: Seconds each health request may take.
         default: 15
+      misp_audit_export_enabled:
+        type: bool
+        description: Install the audit-log export (a timer that appends the audit table's new rows as JSON lines to misp_audit_export_output). Off by default.
+        default: false
+      misp_audit_export_oncalendar:
+        type: str
+        description: The timer's systemd calendar expression.
+        default: "*-*-* *:0/10:00 UTC"
+      misp_audit_export_output:
+        type: path
+        description: The JSON-lines file a SIEM agent tails (0640, rotated by rename).
+        default: /var/log/hnx-misp-audit/audit.json
+      misp_audit_export_group:
+        type: str
+        description: The group that may read the output file (the SIEM agent's).
+        default: root
+      misp_audit_export_state:
+        type: path
+        description: The state file holding the last exported id (root only; replaced atomically).
+        default: /var/lib/hnx-misp-audit/state.json
+      misp_audit_export_backfill:
+        type: bool
+        description: On the first run (no state file) start at the table's first row instead of its current end.
+        default: false
+      misp_audit_export_batch_rows:
+        type: int
+        description: Rows per query (1 to 20000).
+        default: 2000
+      misp_audit_export_max_rows:
+        type: int
+        description: The most rows one run reads; a bigger backlog is finished by the next runs.
+        default: 100000
+      misp_audit_export_bulk:
+        type: list
+        elements: str
+        description: ACTION:MODEL or ACTION:MODEL:UID,UID pairs written as one summary line per run, action, model and user instead of row by row (with user ids, only those users' rows). A person's deletion is never listed by default.
+        default: ["add:Attribute", "add:GalaxyCluster", "add:GalaxyClusterRelation", "soft_delete:Attribute:0"]
+      misp_audit_export_logrotate_dir:
+        type: path
+        description: Where the rotation rule is written.
+        default: /etc/logrotate.d
+      misp_audit_export_logrotate_keep:
+        type: int
+        description: Rotated files kept.
+        default: 8
+      misp_audit_export_logrotate_max_size:
+        type: str
+        description: A size (like 1G) at which the daily logrotate check rotates the file before the week is out.
+        default: 1G
+      misp_audit_export_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the export's gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
+      misp_audit_export_textfile_owner:
+        type: str
+        description: The user that owns the metrics file.
+        default: root
+      misp_audit_export_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      misp_audit_export_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      misp_audit_export_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       misp_ready_timeout:
         type: int
         description: Seconds main waits for the application to answer after a start (the first one builds
@@ -329,6 +402,75 @@ argument_specs:
         type: int
         description: Seconds each health request may take.
         default: 15
+      misp_audit_export_enabled:
+        type: bool
+        description: Install the audit-log export (a timer that appends the audit table's new rows as JSON lines to misp_audit_export_output). Off by default.
+        default: false
+      misp_audit_export_oncalendar:
+        type: str
+        description: The timer's systemd calendar expression.
+        default: "*-*-* *:0/10:00 UTC"
+      misp_audit_export_output:
+        type: path
+        description: The JSON-lines file a SIEM agent tails (0640, rotated by rename).
+        default: /var/log/hnx-misp-audit/audit.json
+      misp_audit_export_group:
+        type: str
+        description: The group that may read the output file (the SIEM agent's).
+        default: root
+      misp_audit_export_state:
+        type: path
+        description: The state file holding the last exported id (root only; replaced atomically).
+        default: /var/lib/hnx-misp-audit/state.json
+      misp_audit_export_backfill:
+        type: bool
+        description: On the first run (no state file) start at the table's first row instead of its current end.
+        default: false
+      misp_audit_export_batch_rows:
+        type: int
+        description: Rows per query (1 to 20000).
+        default: 2000
+      misp_audit_export_max_rows:
+        type: int
+        description: The most rows one run reads; a bigger backlog is finished by the next runs.
+        default: 100000
+      misp_audit_export_bulk:
+        type: list
+        elements: str
+        description: ACTION:MODEL or ACTION:MODEL:UID,UID pairs written as one summary line per run, action, model and user instead of row by row (with user ids, only those users' rows). A person's deletion is never listed by default.
+        default: ["add:Attribute", "add:GalaxyCluster", "add:GalaxyClusterRelation", "soft_delete:Attribute:0"]
+      misp_audit_export_logrotate_dir:
+        type: path
+        description: Where the rotation rule is written.
+        default: /etc/logrotate.d
+      misp_audit_export_logrotate_keep:
+        type: int
+        description: Rotated files kept.
+        default: 8
+      misp_audit_export_logrotate_max_size:
+        type: str
+        description: A size (like 1G) at which the daily logrotate check rotates the file before the week is out.
+        default: 1G
+      misp_audit_export_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the export's gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
+      misp_audit_export_textfile_owner:
+        type: str
+        description: The user that owns the metrics file.
+        default: root
+      misp_audit_export_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      misp_audit_export_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      misp_audit_export_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       misp_ready_timeout:
         type: int
         description: Seconds main waits for the application to answer after a start (the first one builds
@@ -508,6 +650,75 @@ argument_specs:
         type: int
         description: Seconds each health request may take.
         default: 15
+      misp_audit_export_enabled:
+        type: bool
+        description: Install the audit-log export (a timer that appends the audit table's new rows as JSON lines to misp_audit_export_output). Off by default.
+        default: false
+      misp_audit_export_oncalendar:
+        type: str
+        description: The timer's systemd calendar expression.
+        default: "*-*-* *:0/10:00 UTC"
+      misp_audit_export_output:
+        type: path
+        description: The JSON-lines file a SIEM agent tails (0640, rotated by rename).
+        default: /var/log/hnx-misp-audit/audit.json
+      misp_audit_export_group:
+        type: str
+        description: The group that may read the output file (the SIEM agent's).
+        default: root
+      misp_audit_export_state:
+        type: path
+        description: The state file holding the last exported id (root only; replaced atomically).
+        default: /var/lib/hnx-misp-audit/state.json
+      misp_audit_export_backfill:
+        type: bool
+        description: On the first run (no state file) start at the table's first row instead of its current end.
+        default: false
+      misp_audit_export_batch_rows:
+        type: int
+        description: Rows per query (1 to 20000).
+        default: 2000
+      misp_audit_export_max_rows:
+        type: int
+        description: The most rows one run reads; a bigger backlog is finished by the next runs.
+        default: 100000
+      misp_audit_export_bulk:
+        type: list
+        elements: str
+        description: ACTION:MODEL or ACTION:MODEL:UID,UID pairs written as one summary line per run, action, model and user instead of row by row (with user ids, only those users' rows). A person's deletion is never listed by default.
+        default: ["add:Attribute", "add:GalaxyCluster", "add:GalaxyClusterRelation", "soft_delete:Attribute:0"]
+      misp_audit_export_logrotate_dir:
+        type: path
+        description: Where the rotation rule is written.
+        default: /etc/logrotate.d
+      misp_audit_export_logrotate_keep:
+        type: int
+        description: Rotated files kept.
+        default: 8
+      misp_audit_export_logrotate_max_size:
+        type: str
+        description: A size (like 1G) at which the daily logrotate check rotates the file before the week is out.
+        default: 1G
+      misp_audit_export_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the export's gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
+      misp_audit_export_textfile_owner:
+        type: str
+        description: The user that owns the metrics file.
+        default: root
+      misp_audit_export_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      misp_audit_export_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      misp_audit_export_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       misp_ready_timeout:
         type: int
         description: Seconds main waits for the application to answer after a start (the first one builds
@@ -686,6 +897,75 @@ argument_specs:
         type: int
         description: Seconds each health request may take.
         default: 15
+      misp_audit_export_enabled:
+        type: bool
+        description: Install the audit-log export (a timer that appends the audit table's new rows as JSON lines to misp_audit_export_output). Off by default.
+        default: false
+      misp_audit_export_oncalendar:
+        type: str
+        description: The timer's systemd calendar expression.
+        default: "*-*-* *:0/10:00 UTC"
+      misp_audit_export_output:
+        type: path
+        description: The JSON-lines file a SIEM agent tails (0640, rotated by rename).
+        default: /var/log/hnx-misp-audit/audit.json
+      misp_audit_export_group:
+        type: str
+        description: The group that may read the output file (the SIEM agent's).
+        default: root
+      misp_audit_export_state:
+        type: path
+        description: The state file holding the last exported id (root only; replaced atomically).
+        default: /var/lib/hnx-misp-audit/state.json
+      misp_audit_export_backfill:
+        type: bool
+        description: On the first run (no state file) start at the table's first row instead of its current end.
+        default: false
+      misp_audit_export_batch_rows:
+        type: int
+        description: Rows per query (1 to 20000).
+        default: 2000
+      misp_audit_export_max_rows:
+        type: int
+        description: The most rows one run reads; a bigger backlog is finished by the next runs.
+        default: 100000
+      misp_audit_export_bulk:
+        type: list
+        elements: str
+        description: ACTION:MODEL or ACTION:MODEL:UID,UID pairs written as one summary line per run, action, model and user instead of row by row (with user ids, only those users' rows). A person's deletion is never listed by default.
+        default: ["add:Attribute", "add:GalaxyCluster", "add:GalaxyClusterRelation", "soft_delete:Attribute:0"]
+      misp_audit_export_logrotate_dir:
+        type: path
+        description: Where the rotation rule is written.
+        default: /etc/logrotate.d
+      misp_audit_export_logrotate_keep:
+        type: int
+        description: Rotated files kept.
+        default: 8
+      misp_audit_export_logrotate_max_size:
+        type: str
+        description: A size (like 1G) at which the daily logrotate check rotates the file before the week is out.
+        default: 1G
+      misp_audit_export_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the export's gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
+      misp_audit_export_textfile_owner:
+        type: str
+        description: The user that owns the metrics file.
+        default: root
+      misp_audit_export_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      misp_audit_export_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      misp_audit_export_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       misp_ready_timeout:
         type: int
         description: Seconds main waits for the application to answer after a start (the first one builds
@@ -865,6 +1145,75 @@ argument_specs:
         type: int
         description: Seconds each health request may take.
         default: 15
+      misp_audit_export_enabled:
+        type: bool
+        description: Install the audit-log export (a timer that appends the audit table's new rows as JSON lines to misp_audit_export_output). Off by default.
+        default: false
+      misp_audit_export_oncalendar:
+        type: str
+        description: The timer's systemd calendar expression.
+        default: "*-*-* *:0/10:00 UTC"
+      misp_audit_export_output:
+        type: path
+        description: The JSON-lines file a SIEM agent tails (0640, rotated by rename).
+        default: /var/log/hnx-misp-audit/audit.json
+      misp_audit_export_group:
+        type: str
+        description: The group that may read the output file (the SIEM agent's).
+        default: root
+      misp_audit_export_state:
+        type: path
+        description: The state file holding the last exported id (root only; replaced atomically).
+        default: /var/lib/hnx-misp-audit/state.json
+      misp_audit_export_backfill:
+        type: bool
+        description: On the first run (no state file) start at the table's first row instead of its current end.
+        default: false
+      misp_audit_export_batch_rows:
+        type: int
+        description: Rows per query (1 to 20000).
+        default: 2000
+      misp_audit_export_max_rows:
+        type: int
+        description: The most rows one run reads; a bigger backlog is finished by the next runs.
+        default: 100000
+      misp_audit_export_bulk:
+        type: list
+        elements: str
+        description: ACTION:MODEL or ACTION:MODEL:UID,UID pairs written as one summary line per run, action, model and user instead of row by row (with user ids, only those users' rows). A person's deletion is never listed by default.
+        default: ["add:Attribute", "add:GalaxyCluster", "add:GalaxyClusterRelation", "soft_delete:Attribute:0"]
+      misp_audit_export_logrotate_dir:
+        type: path
+        description: Where the rotation rule is written.
+        default: /etc/logrotate.d
+      misp_audit_export_logrotate_keep:
+        type: int
+        description: Rotated files kept.
+        default: 8
+      misp_audit_export_logrotate_max_size:
+        type: str
+        description: A size (like 1G) at which the daily logrotate check rotates the file before the week is out.
+        default: 1G
+      misp_audit_export_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the export's gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
+      misp_audit_export_textfile_owner:
+        type: str
+        description: The user that owns the metrics file.
+        default: root
+      misp_audit_export_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      misp_audit_export_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      misp_audit_export_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       misp_ready_timeout:
         type: int
         description: Seconds main waits for the application to answer after a start (the first one builds
@@ -1044,6 +1393,75 @@ argument_specs:
         type: int
         description: Seconds each health request may take.
         default: 15
+      misp_audit_export_enabled:
+        type: bool
+        description: Install the audit-log export (a timer that appends the audit table's new rows as JSON lines to misp_audit_export_output). Off by default.
+        default: false
+      misp_audit_export_oncalendar:
+        type: str
+        description: The timer's systemd calendar expression.
+        default: "*-*-* *:0/10:00 UTC"
+      misp_audit_export_output:
+        type: path
+        description: The JSON-lines file a SIEM agent tails (0640, rotated by rename).
+        default: /var/log/hnx-misp-audit/audit.json
+      misp_audit_export_group:
+        type: str
+        description: The group that may read the output file (the SIEM agent's).
+        default: root
+      misp_audit_export_state:
+        type: path
+        description: The state file holding the last exported id (root only; replaced atomically).
+        default: /var/lib/hnx-misp-audit/state.json
+      misp_audit_export_backfill:
+        type: bool
+        description: On the first run (no state file) start at the table's first row instead of its current end.
+        default: false
+      misp_audit_export_batch_rows:
+        type: int
+        description: Rows per query (1 to 20000).
+        default: 2000
+      misp_audit_export_max_rows:
+        type: int
+        description: The most rows one run reads; a bigger backlog is finished by the next runs.
+        default: 100000
+      misp_audit_export_bulk:
+        type: list
+        elements: str
+        description: ACTION:MODEL or ACTION:MODEL:UID,UID pairs written as one summary line per run, action, model and user instead of row by row (with user ids, only those users' rows). A person's deletion is never listed by default.
+        default: ["add:Attribute", "add:GalaxyCluster", "add:GalaxyClusterRelation", "soft_delete:Attribute:0"]
+      misp_audit_export_logrotate_dir:
+        type: path
+        description: Where the rotation rule is written.
+        default: /etc/logrotate.d
+      misp_audit_export_logrotate_keep:
+        type: int
+        description: Rotated files kept.
+        default: 8
+      misp_audit_export_logrotate_max_size:
+        type: str
+        description: A size (like 1G) at which the daily logrotate check rotates the file before the week is out.
+        default: 1G
+      misp_audit_export_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the export's gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
+      misp_audit_export_textfile_owner:
+        type: str
+        description: The user that owns the metrics file.
+        default: root
+      misp_audit_export_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      misp_audit_export_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      misp_audit_export_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       misp_ready_timeout:
         type: int
         description: Seconds main waits for the application to answer after a start (the first one builds
@@ -1223,6 +1641,75 @@ argument_specs:
         type: int
         description: Seconds each health request may take.
         default: 15
+      misp_audit_export_enabled:
+        type: bool
+        description: Install the audit-log export (a timer that appends the audit table's new rows as JSON lines to misp_audit_export_output). Off by default.
+        default: false
+      misp_audit_export_oncalendar:
+        type: str
+        description: The timer's systemd calendar expression.
+        default: "*-*-* *:0/10:00 UTC"
+      misp_audit_export_output:
+        type: path
+        description: The JSON-lines file a SIEM agent tails (0640, rotated by rename).
+        default: /var/log/hnx-misp-audit/audit.json
+      misp_audit_export_group:
+        type: str
+        description: The group that may read the output file (the SIEM agent's).
+        default: root
+      misp_audit_export_state:
+        type: path
+        description: The state file holding the last exported id (root only; replaced atomically).
+        default: /var/lib/hnx-misp-audit/state.json
+      misp_audit_export_backfill:
+        type: bool
+        description: On the first run (no state file) start at the table's first row instead of its current end.
+        default: false
+      misp_audit_export_batch_rows:
+        type: int
+        description: Rows per query (1 to 20000).
+        default: 2000
+      misp_audit_export_max_rows:
+        type: int
+        description: The most rows one run reads; a bigger backlog is finished by the next runs.
+        default: 100000
+      misp_audit_export_bulk:
+        type: list
+        elements: str
+        description: ACTION:MODEL or ACTION:MODEL:UID,UID pairs written as one summary line per run, action, model and user instead of row by row (with user ids, only those users' rows). A person's deletion is never listed by default.
+        default: ["add:Attribute", "add:GalaxyCluster", "add:GalaxyClusterRelation", "soft_delete:Attribute:0"]
+      misp_audit_export_logrotate_dir:
+        type: path
+        description: Where the rotation rule is written.
+        default: /etc/logrotate.d
+      misp_audit_export_logrotate_keep:
+        type: int
+        description: Rotated files kept.
+        default: 8
+      misp_audit_export_logrotate_max_size:
+        type: str
+        description: A size (like 1G) at which the daily logrotate check rotates the file before the week is out.
+        default: 1G
+      misp_audit_export_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the export's gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
+      misp_audit_export_textfile_owner:
+        type: str
+        description: The user that owns the metrics file.
+        default: root
+      misp_audit_export_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      misp_audit_export_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      misp_audit_export_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       misp_ready_timeout:
         type: int
         description: Seconds main waits for the application to answer after a start (the first one builds
@@ -1409,6 +1896,75 @@ argument_specs:
         type: int
         description: Seconds each health request may take.
         default: 15
+      misp_audit_export_enabled:
+        type: bool
+        description: Install the audit-log export (a timer that appends the audit table's new rows as JSON lines to misp_audit_export_output). Off by default.
+        default: false
+      misp_audit_export_oncalendar:
+        type: str
+        description: The timer's systemd calendar expression.
+        default: "*-*-* *:0/10:00 UTC"
+      misp_audit_export_output:
+        type: path
+        description: The JSON-lines file a SIEM agent tails (0640, rotated by rename).
+        default: /var/log/hnx-misp-audit/audit.json
+      misp_audit_export_group:
+        type: str
+        description: The group that may read the output file (the SIEM agent's).
+        default: root
+      misp_audit_export_state:
+        type: path
+        description: The state file holding the last exported id (root only; replaced atomically).
+        default: /var/lib/hnx-misp-audit/state.json
+      misp_audit_export_backfill:
+        type: bool
+        description: On the first run (no state file) start at the table's first row instead of its current end.
+        default: false
+      misp_audit_export_batch_rows:
+        type: int
+        description: Rows per query (1 to 20000).
+        default: 2000
+      misp_audit_export_max_rows:
+        type: int
+        description: The most rows one run reads; a bigger backlog is finished by the next runs.
+        default: 100000
+      misp_audit_export_bulk:
+        type: list
+        elements: str
+        description: ACTION:MODEL or ACTION:MODEL:UID,UID pairs written as one summary line per run, action, model and user instead of row by row (with user ids, only those users' rows). A person's deletion is never listed by default.
+        default: ["add:Attribute", "add:GalaxyCluster", "add:GalaxyClusterRelation", "soft_delete:Attribute:0"]
+      misp_audit_export_logrotate_dir:
+        type: path
+        description: Where the rotation rule is written.
+        default: /etc/logrotate.d
+      misp_audit_export_logrotate_keep:
+        type: int
+        description: Rotated files kept.
+        default: 8
+      misp_audit_export_logrotate_max_size:
+        type: str
+        description: A size (like 1G) at which the daily logrotate check rotates the file before the week is out.
+        default: 1G
+      misp_audit_export_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the export's gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
+      misp_audit_export_textfile_owner:
+        type: str
+        description: The user that owns the metrics file.
+        default: root
+      misp_audit_export_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      misp_audit_export_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      misp_audit_export_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       misp_ready_timeout:
         type: int
         description: Seconds main waits for the application to answer after a start (the first one builds

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable: the names every task and template shares.
+audit_trail_marker: "managed by homelab-next (modules/audit-trail)"
+audit_trail_script: "{{ audit_trail_bin_dir }}/hnx-audit-trail"
+audit_trail_env_file: "{{ audit_trail_config_dir }}/audit-trail.env"
+audit_trail_auth_dir: "{{ audit_trail_config_dir }}/credentials"
+audit_trail_logins_env_file: "{{ audit_trail_auth_dir }}/logins.env"
+audit_trail_spool_dir: "{{ audit_trail_data_root }}/spool"
+audit_trail_export_dir: "{{ audit_trail_data_root }}/export"
+audit_trail_unit: "hnx-{{ audit_trail_logical_id }}.service"
+audit_trail_tlp_labels: [clear, green, amber, amber+strict, red]
+audit_trail_forms:
+  # a key for a sender: one line, no space or quote (it is written into an environment file)
+  ingest: '^[A-Za-z0-9._~+/=-]{24,256}\Z'
+  s3: '^[A-Za-z0-9._~+/=:-]{8,128}\Z'
+# the spool's files: the open spool and the closed batches waiting to be staged
+audit_trail_spool_file_pattern: '^(current\.ndjson|batch-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.ndjson)\Z'

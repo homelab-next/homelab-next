@@ -57,6 +57,7 @@ ALLOW: dict[str, str] = {
     "conformance/protocols": "typing protocols only (no behaviour); the suites check them",
     "conformance/suites": "the suites are the tests the capability directories run",
     "conformance/targets": "target descriptions (YAML), not code",
+    "conformance/versions": "the contract lock (JSON data) written by hnx conform versions freeze; tests/conform/test_conform_lock.py holds it to the code",
 }
 
 

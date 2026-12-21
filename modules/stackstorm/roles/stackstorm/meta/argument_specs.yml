@@ -316,7 +316,7 @@ argument_specs:
         default: /var/lib/hnx-st2-bridge
       stackstorm_broker_tunnel_enabled: &id062
         type: bool
-        description: Keep the SSH forward to the broker's socket up as a systemd service.
+        description: "Keep the broker link up (a local socket whose every connection is one ssh login to the broker host's stdio relay)."
         default: true
       stackstorm_broker_host: &id063
         type: str
@@ -336,24 +336,24 @@ argument_specs:
         default: ''
       stackstorm_broker_key_ref: &id067
         type: str
-        description: secret:<name> of the forward's OpenSSH private key.
+        description: secret:<name> of the link's OpenSSH private key.
         default: secret:stackstorm/broker-ssh-key
-      stackstorm_broker_remote_socket: &id068
-        type: str
-        description: The broker's socket path on its own host.
-        default: /run/hnx-broker/broker.sock
       stackstorm_broker_socket_dir: &id069
         type: str
-        description: Where the forwarded socket appears on this guest (mounted into the action runner).
+        description: Where the socket appears on this guest (mounted into the action runner).
         default: /run/hnx-st2-broker
       stackstorm_broker_tunnel_user: &id070
         type: str
-        description: The forward's service user.
+        description: The link's service user.
         default: hnx-st2-broker
       stackstorm_broker_socket_mode: &id071
         type: str
-        description: The forwarded socket's mode (0660 or 0600).
+        description: The socket's mode (0660 or 0600).
         default: '0660'
+      stackstorm_broker_max_connections: &id072
+        type: int
+        description: How many connections the socket accepts at once (1 to 64); each is one ssh login.
+        default: 8
       stackstorm_events_forward_enabled: &fwd01
         type: bool
         description: "Keep an SSH local forward to a bus that listens on loopback on another host up as a systemd service (the bridge's endpoint is then its loopback end)."
@@ -481,10 +481,10 @@ argument_specs:
       stackstorm_broker_ssh_port: *id065
       stackstorm_broker_host_key: *id066
       stackstorm_broker_key_ref: *id067
-      stackstorm_broker_remote_socket: *id068
       stackstorm_broker_socket_dir: *id069
       stackstorm_broker_tunnel_user: *id070
       stackstorm_broker_socket_mode: *id071
+      stackstorm_broker_max_connections: *id072
       stackstorm_events_forward_enabled: *fwd01
       stackstorm_events_forward_host: *fwd02
       stackstorm_events_forward_ssh_user: *fwd03
@@ -588,10 +588,10 @@ argument_specs:
       stackstorm_broker_ssh_port: *id065
       stackstorm_broker_host_key: *id066
       stackstorm_broker_key_ref: *id067
-      stackstorm_broker_remote_socket: *id068
       stackstorm_broker_socket_dir: *id069
       stackstorm_broker_tunnel_user: *id070
       stackstorm_broker_socket_mode: *id071
+      stackstorm_broker_max_connections: *id072
       stackstorm_events_forward_enabled: *fwd01
       stackstorm_events_forward_host: *fwd02
       stackstorm_events_forward_ssh_user: *fwd03
@@ -694,10 +694,10 @@ argument_specs:
       stackstorm_broker_ssh_port: *id065
       stackstorm_broker_host_key: *id066
       stackstorm_broker_key_ref: *id067
-      stackstorm_broker_remote_socket: *id068
       stackstorm_broker_socket_dir: *id069
       stackstorm_broker_tunnel_user: *id070
       stackstorm_broker_socket_mode: *id071
+      stackstorm_broker_max_connections: *id072
       stackstorm_events_forward_enabled: *fwd01
       stackstorm_events_forward_host: *fwd02
       stackstorm_events_forward_ssh_user: *fwd03
@@ -800,10 +800,10 @@ argument_specs:
       stackstorm_broker_ssh_port: *id065
       stackstorm_broker_host_key: *id066
       stackstorm_broker_key_ref: *id067
-      stackstorm_broker_remote_socket: *id068
       stackstorm_broker_socket_dir: *id069
       stackstorm_broker_tunnel_user: *id070
       stackstorm_broker_socket_mode: *id071
+      stackstorm_broker_max_connections: *id072
       stackstorm_events_forward_enabled: *fwd01
       stackstorm_events_forward_host: *fwd02
       stackstorm_events_forward_ssh_user: *fwd03
@@ -906,10 +906,10 @@ argument_specs:
       stackstorm_broker_ssh_port: *id065
       stackstorm_broker_host_key: *id066
       stackstorm_broker_key_ref: *id067
-      stackstorm_broker_remote_socket: *id068
       stackstorm_broker_socket_dir: *id069
       stackstorm_broker_tunnel_user: *id070
       stackstorm_broker_socket_mode: *id071
+      stackstorm_broker_max_connections: *id072
       stackstorm_events_forward_enabled: *fwd01
       stackstorm_events_forward_host: *fwd02
       stackstorm_events_forward_ssh_user: *fwd03
@@ -1016,10 +1016,10 @@ argument_specs:
       stackstorm_broker_ssh_port: *id065
       stackstorm_broker_host_key: *id066
       stackstorm_broker_key_ref: *id067
-      stackstorm_broker_remote_socket: *id068
       stackstorm_broker_socket_dir: *id069
       stackstorm_broker_tunnel_user: *id070
       stackstorm_broker_socket_mode: *id071
+      stackstorm_broker_max_connections: *id072
       stackstorm_events_forward_enabled: *fwd01
       stackstorm_events_forward_host: *fwd02
       stackstorm_events_forward_ssh_user: *fwd03

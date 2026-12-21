@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# The vendor's apt repository serves only its newest build, so a pinned version loses its
+# installation candidate at the next release. The release's own .deb stays available; it is
+# installed only when it matches the pinned sha256.
+- name: Read the installed package version
+  ansible.builtin.command:
+    argv: [dpkg-query, --show, "--showformat=${db:Status-Status} ${Version}", trivy]
+  register: trivy_installed
+  changed_when: false
+  check_mode: false
+  failed_when: trivy_installed.rc not in [0, 1]  # 1: the package is not known
+
+- name: Install the pinned version when it is not the installed one
+  when: trivy_installed.stdout != 'installed ' ~ trivy_version
+  block:
+    - name: Make a scratch directory for the package
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .hnx-trivy
+      register: trivy_scratch
+
+    - name: Download the release package (checked against its sha256)
+      ansible.builtin.get_url:
+        url: "{{ trivy_package_url }}"
+        dest: "{{ trivy_scratch.path }}/trivy.deb"
+        checksum: "sha256:{{ trivy_checksums[trivy_architecture] }}"
+        mode: "0644"
+      when: not ansible_check_mode
+
+    # A held package may be moved by this pin, and a guest with a newer build comes back to it.
+    - name: Install Trivy (the pinned version)
+      ansible.builtin.apt:
+        deb: "{{ trivy_scratch.path }}/trivy.deb"
+        allow_change_held_packages: true
+        allow_downgrade: true
+      when: not ansible_check_mode
+  always:
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ trivy_scratch.path }}"
+        state: absent
+      when: trivy_scratch.path is defined

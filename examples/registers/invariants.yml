@@ -56,7 +56,7 @@ criteria:
 - id: F-05
   statement: Secrets are not in git.
   evidence: auto
-  observable: python3 tools/leak_scan.py --groups secret . && echo no secrets found
+  observable: python3 tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf . && echo no secrets found
   expected: >-
     exit 0: no secret in the tracked tree. The full history is scanned by CI's pinned gitleaks
     (`gitleaks git`, every fetched ref) and the commits of a change by `make leak-scan-history`;
@@ -86,7 +86,7 @@ criteria:
 - id: F-18
   statement: The public tree contains no private identifiers.
   evidence: auto
-  observable: python3 tools/leak_scan.py . && echo tree clean
+  observable: python3 tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf . && echo tree clean
   expected: exit 0
   expect_regex: tree clean
   slow: true
@@ -317,6 +317,24 @@ criteria:
     Caddy 2.11.2 or later. Otherwise a client sends its own username or groups, on a path that
     skips the auth route or when the identity provider's answer omits them, and the service
     trusts the forgery.
+- id: F-25
+  statement: Every guest and host has a backup policy, said out loud.
+  evidence: auto
+  observable: >-
+    python3 -c 'import yaml, jsonschema' 2>/dev/null || exit 100;
+    python3 -m homelabnext.cli guests validate examples/lab-topology/guests
+    --site examples/lab-topology/site.yml --registry examples/lab-topology/services.yml
+  expected: >-
+    exit 0: every guest that is not retired has a `backup` block naming a defined policy, or
+    `policy: none` with a `reason`; a planned guest is held to it too; a hypervisor's `none` is
+    accepted only while no stateful registry row is placed on it; exit 1 names the guest that
+    breaks it
+  expect_regex: '^ok: '
+  remediation: >-
+    Give the guest `backup: {policy: <defined policy>}`, or `backup: {policy: none, reason: ...}`
+    saying why nothing is kept (a host rebuilt from its configuration, a guest with no data);
+    a guest nobody wrote a policy for is the one that cannot be restored on the day it is needed
+    (ADR-0042 decision 1).
 - id: F-17
   statement: Nothing at runtime points at the workstation.
   evidence: auto
@@ -348,6 +366,23 @@ criteria:
     In the repository settings, add a branch protection rule (or ruleset) for main that requires
     the ci.yml checks to pass before a merge; without it every gate in CI is advisory, because a
     red change can still be merged.
+- id: F-13
+  statement: Break-glass access works.
+  evidence: manual
+  deferred: true
+  why: >-
+    Each break-glass procedure (docs/recovery.md) is exercised by a person at a console with the
+    real shares and keys, so no command run on a checkout can decide it. The nightly rehearsal in
+    CI proves the steps work with throw-away shares, not that the lab's holders can do them.
+  observable: >-
+    the lab's record of exercises (kept in the overlay: date, person, procedure number, result)
+    shows each procedure of docs/recovery.md (unseal, root token and its revocation, rekey,
+    snapshot restore in the restore zone, break-glass SSH key, off-site credentials) with a
+    passing exercise whose date is at most 180 days old; a procedure missing or older is a fail
+  remediation: >-
+    Exercise the stale procedure at a console following docs/recovery.md, revoke any root token
+    made, destroy any restored instance, and add the record; a break-glass procedure nobody has
+    practised is found to be broken during the outage it was meant for.
 - id: F-15
   statement: Changes are versioned and visible.
   evidence: auto
@@ -1549,7 +1584,9 @@ criteria:
     Until one does, the runner does not run it; the `X-02` plugin only ever reported skip.
   observable: >-
     on each host, list the listening sockets and compare with the registry: every registry row has
-    health, metrics, backup and auth mode, and every live listener maps to a row
+    health, metrics, backup and auth mode, and every live listener maps to a row. The registry half
+    is already enforced offline by `hnx registry validate` (a `recovery` entry is well formed and its
+    schedule is no longer than its `rpo`, service schema 2.17); this live half is not
   remediation: Add the missing registry row or remove the stray listener.
 - id: X-07
   statement: Export hooks are exercised.

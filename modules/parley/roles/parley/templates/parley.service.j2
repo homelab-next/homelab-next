@@ -1,0 +1,51 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module parley, instance {{ parley_logical_id }}); local changes are overwritten.
+# PARLEY, the read-only push-to-talk voice agent, on one address, as its own service account with its own model
+# key. Who may connect is the firewall table's ({{ parley_firewall_unit }}); who may use the page is the edge's.
+[Unit]
+Description=PARLEY voice agent ({{ parley_logical_id }})
+Wants=network-online.target
+After=network-online.target {{ parley_firewall_unit }}
+Requires={{ parley_firewall_unit }}
+
+[Service]
+Type=simple
+User={{ parley_user }}
+Group={{ parley_group }}
+SupplementaryGroups={{ ((parley_models_group if parley_stt_service == '' else '') ~ ' ' ~ parley_broker_group_used) | trim }}
+ExecStart={{ parley_command }}
+# nothing is fetched at run time: the weights are the model store's
+Environment=HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+{% if parley_llm_loopback_url != '' %}
+# the model on this guest's loopback (the registry's override variable; the key never crosses plain http beyond it)
+Environment={{ parley_llm_endpoint_env }}={{ parley_llm_loopback_url }}
+{% endif %}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6{{ ' AF_UNIX' if (parley_notify_socket != '' or parley_approvals_socket_used != '') else '' }}
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# it reads its settings, its key and the weights and writes nothing (nothing of a conversation is kept)
+ReadOnlyPaths={{ parley_config_dir }}{{ ' ' ~ parley_store_root if parley_stt_service == '' else '' }}
+
+[Install]
+WantedBy=multi-user.target

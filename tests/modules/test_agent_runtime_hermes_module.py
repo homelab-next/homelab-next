@@ -8,12 +8,16 @@ agent-runtime-hermes job), which fetches it by hash."""
 from __future__ import annotations
 
 import hashlib
+import http.server
 import importlib.util
 import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import yaml
@@ -106,6 +110,24 @@ def test_the_only_model_endpoint_is_the_pinned_gateway_and_the_config_holds_no_s
         "X-HNX-Run-Token": "${HNX_RUN_TOKEN}",
     }
     assert "X-HNX-Run-Token" not in render(run_token=False)["model"]["extra_headers"]
+
+
+def test_the_model_call_is_streamed_and_stalls_on_no_chunk_not_on_a_wall_clock():
+    # the gateway's dotted name made the runtime treat it as a cloud endpoint (150s); explicit wins.
+    # A non-streamed call can only be guarded by a wall clock, which cancelled 49 long reasoner turns.
+    cfg = render()
+    assert cfg["model"]["streaming"] is True
+    custom = cfg["providers"]["custom"]
+    assert custom["stale_timeout_seconds"] == body.STALL_S == 180  # no chunk for this long
+    assert custom["request_timeout_seconds"] >= 2 * custom["stale_timeout_seconds"]
+    assert custom["request_timeout_seconds"] >= body.GATEWAY_TIMEOUT_S >= 900
+    assert cfg["model"]["provider"] == "custom"
+    # the window is the deploy's, and the socket bound stays behind it
+    slow = render(stall_s=600)["providers"]["custom"]
+    assert slow["stale_timeout_seconds"] == 600
+    assert slow["request_timeout_seconds"] >= 1200
+    # no wall-clock cap on a streaming reply is switched on
+    assert "stream_max_lifetime" not in cfg["agent"]
 
 
 def test_the_context_length_is_always_set_so_the_runtime_never_probes_the_gateway():
@@ -226,6 +248,41 @@ def _err(status):
             75,
         ),
         (2, [_err(None), _turn("error", False)], False, None, 69),
+        (  # the runtime's no-chunk timer cut the call: a stall, however it surfaced
+            2,
+            [{**_err(None), "reason": "timeout", "duration_s": 180.1}, _turn("error", False)],
+            False,
+            {"class": "Stalled"},
+            1,
+        ),
+        (  # a transport error that ran the whole window (the reason is the runtime's to word)
+            2,
+            [{**_err(None), "reason": "unknown", "duration_s": 179.5}, _turn("error", False)],
+            False,
+            {"class": "Stalled"},
+            1,
+        ),
+        (  # the runtime words a refused connection "timeout" too: only the time the call ran counts
+            2,
+            [{**_err(None), "reason": "timeout", "duration_s": 0.1}, _turn("error", False)],
+            False,
+            None,
+            69,
+        ),
+        (  # a refusal at once is no stall: the backend is the fault
+            2,
+            [{**_err(None), "reason": "unknown", "duration_s": 0.2}, _turn("error", False)],
+            False,
+            None,
+            69,
+        ),
+        (  # an HTTP answer is never a stall, whatever the reason says
+            2,
+            [{**_err(504), "reason": "timeout", "duration_s": 300.0}, _turn("error", False)],
+            False,
+            {},
+            1,
+        ),
         (1, [], False, None, 70),
         (2, [_err(500), _code("upstream_error", 500), _turn("error", False)], False, {}, 1),
         (0, [_turn()], False, {}, 1),
@@ -263,6 +320,8 @@ def _run_body(
     servers=(),
     runtime="touch {ran}\nexit 1\n",
     key="key",
+    extra_argv=(),
+    extra_creds=None,
 ):
     creds, out = tmp_path / "creds", tmp_path / "out"
     creds.mkdir()
@@ -270,6 +329,8 @@ def _run_body(
     (creds / "spec").write_text(json.dumps(spec(servers)))
     (creds / "prompt").write_text("hello")
     (creds / "gateway-key").write_text(key)
+    for name, value in (extra_creds or {}).items():
+        (creds / name).write_text(value)
     grants = json.dumps({"servers": GRANTS}).encode()
     (tmp_path / "grants.json").write_bytes(grants)
     env = {
@@ -295,6 +356,7 @@ def _run_body(
             str(fake),
             "--tree",
             str(tmp_path),
+            *extra_argv,
         ],
         env=env,
         capture_output=True,
@@ -356,6 +418,29 @@ def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_p
         assert FAKE_CREDENTIAL not in text and "[redacted]" in text
         assert "\x1b" not in text
     assert len(log) < 3 * body.DIAG_TAIL
+
+
+def test_a_stalled_call_ends_the_run_with_the_stalled_class_in_its_end_record(tmp_path):
+    # the runtime's no-chunk timer cut the call and the turn failed: the run is Stalled, not TurnFailed
+    runtime = (
+        'echo \'{{"event":"api_error","status":null,"reason":"timeout",'
+        '"duration_s":181.2}}\' >> "$HNX_RUNNER_STATE"\n'
+        'echo \'{{"event":"turn_end","completed":false,"exit":"error"}}\' '
+        '>> "$HNX_RUNNER_STATE"\n'
+        "exit 2\n"
+    )
+    p, _, out = _run_body(tmp_path, servers=["lake"], runtime=runtime)
+    assert p.returncode == body.EXIT_REPORTED
+    recs = _lines(out / "usage.jsonl")
+    assert recs[-1] == {"type": "end", "turns": 0, "class": "Stalled"}
+    assert not list(validator("runner", "usage_record.schema.json").iter_errors(recs[-1]))
+
+
+def test_the_stall_window_is_the_deploys_and_an_absurd_one_is_refused(capsys):
+    base = ["--python", "/p", "--tree", "/t", "--stall-seconds"]
+    assert body.main([*base, "5"]) == body.EXIT_REFUSED
+    assert body.main([*base, "soon"]) == body.EXIT_REFUSED
+    assert "--stall-seconds" in capsys.readouterr().err
 
 
 def test_a_turn_that_completes_writes_no_body_log(tmp_path):
@@ -456,6 +541,19 @@ def test_the_plugin_records_an_mcp_tool_call_by_server_id_and_never_its_argument
     assert "secret" not in (d / "usage.jsonl").read_text()
     check = validator("runner", "usage_record.schema.json")
     assert not [e for r in recs for e in check.iter_errors(r)]
+
+
+def test_the_plugin_notes_how_long_a_failed_call_ran_so_a_stall_is_told_from_a_refusal(plugin):
+    hooks, d = plugin
+    hooks["api_request_error"](
+        status_code=None, reason="timeout", error={"type": "ReadTimeout"}, api_duration=181.234
+    )
+    hooks["api_request_error"](
+        status_code=None, reason="x", error={"type": "E"}, api_duration="soon"
+    )
+    notes = _lines(d / "state.jsonl")
+    assert notes[0]["duration_s"] == 181.2
+    assert "duration_s" not in notes[1]
 
 
 def test_the_plugin_notes_errors_as_names_and_numbers_and_never_raises(plugin):
@@ -575,3 +673,365 @@ def test_the_patch_touches_one_file_and_only_adds():
     assert patch.count("+++ b/") == 1
     assert "+++ b/tools/mcp/handlers.py" in patch
     assert not [ln for ln in patch.splitlines() if ln.startswith("-") and not ln.startswith("---")]
+
+
+# ------------------------------------------------------------------------ the hub's live view
+activity = _load("hnx_provider_activity", RUNTIME / "plugin" / "hnx-usage" / "activity.py")
+SUMMARY = validator("status", "agent_activity.schema.json")
+IDENT = {
+    "session_id": "run-0001",
+    "agent": "triage",
+    "model": "main",
+    "host": "runner-1",
+    "runtime": "hermes",
+}
+
+
+def _sender(tmp_path, post, **kw):
+    return activity.Sender(
+        "https://hub.example.test/ingest/agent-activity",
+        "tok-" + "a" * 12,
+        str(tmp_path),
+        IDENT,
+        post=post,
+        **kw,
+    )
+
+
+def _spool_lines(tmp_path, *records):
+    with open(tmp_path / activity.SPOOL_FILE, "a") as f:
+        for r in records:
+            f.write((r if isinstance(r, str) else json.dumps(r)) + "\n")
+
+
+def test_the_sender_posts_schema_valid_summary_events_with_the_bearer_token(tmp_path):
+    posts = []
+
+    def post(url, token, body, timeout):
+        posts.append((url, token, body, timeout))
+        return True
+
+    s = _sender(tmp_path, post)
+    s.emit("session_start")
+    _spool_lines(
+        tmp_path,
+        {"kind": "prompt", "time": "2026-12-14T10:00:00Z", "outcome": "pending"},
+        {"kind": "tool_start", "time": "2026-12-14T10:00:01Z", "tool": "mcp__lake__query"},
+        {"kind": "usage", "outcome": "success", "tokens_in": 10, "tokens_out": 3},
+    )
+    s.emit("session_end", outcome="success")
+    s.close()
+    assert len(posts) == 1
+    url, token, body, timeout = posts[0]
+    assert url.endswith("/ingest/agent-activity") and token == "tok-" + "a" * 12
+    assert timeout == activity.TIMEOUT_S
+    events = body["summary"]
+    assert set(body) == {"summary"}
+    assert [e["kind"] for e in events] == [
+        "session_start",
+        "prompt",
+        "tool_start",
+        "usage",
+        "session_end",
+    ]
+    for e in events:
+        assert not list(SUMMARY.iter_errors(e)), e
+        assert (e["session_id"], e["agent"], e["model"], e["runtime"]) == (
+            "run-0001",
+            "triage",
+            "main",
+            "hermes",
+        )
+    assert len({e["event_id"] for e in events}) == 5
+    assert events[2]["tool"] == "mcp__lake__query"
+    assert (s.sent, s.dropped, s.failed_posts) == (5, 0, 0)
+
+
+def test_a_spool_line_can_name_only_a_kind_a_tool_an_outcome_and_counts(tmp_path):
+    posts = []
+    s = _sender(tmp_path, lambda u, t, b, to: posts.append(b) or True)
+    _spool_lines(
+        tmp_path,
+        {
+            "kind": "tool_end",
+            "tool": "terminal",
+            "prompt": "SECRET TEXT",
+            "tool_input": "rm -rf",
+            "session_id": "someone-else",
+            "cost_usd": 99,
+            "tokens_in": True,
+        },
+        {"kind": "tool_start", "tool": "bad name with spaces"},
+        {"kind": "approval_request"},
+        "not json",
+    )
+    s.close()
+    (ev, ev2) = posts[0]["summary"]
+    assert "SECRET TEXT" not in json.dumps(posts) and "rm -rf" not in json.dumps(posts)
+    assert ev["session_id"] == "run-0001" and "tokens_in" not in ev and "cost_usd" not in ev
+    assert "tool" not in ev2  # a name the schema refuses is left out, the event stays valid
+    assert not list(SUMMARY.iter_errors(ev)) and not list(SUMMARY.iter_errors(ev2))
+    assert s.dropped == 2
+
+
+def test_a_failed_post_drops_the_batch_counts_it_and_backs_off_and_never_raises(tmp_path):
+    calls = []
+    now = [1000.0]
+
+    def post(url, token, body, timeout):
+        calls.append(now[0])
+        raise OSError("hub down")
+
+    s = _sender(tmp_path, post, clock=lambda: now[0], backoff_s=15)
+    _spool_lines(tmp_path, {"kind": "prompt"})
+    s._drain(final=False)
+    assert (s.sent, s.dropped, s.failed_posts) == (0, 1, 1)
+    _spool_lines(tmp_path, {"kind": "prompt"})
+    now[0] += 5
+    s._drain(final=False)  # still inside the backoff: no new attempt
+    assert len(calls) == 1 and s.dropped == 2
+    now[0] += 20
+    _spool_lines(tmp_path, {"kind": "prompt"})
+    s._drain(final=False)
+    assert len(calls) == 2
+    s.close()  # a close after failures raises nothing
+
+
+def test_a_sender_without_a_token_a_good_url_or_a_valid_run_id_is_off(tmp_path):
+    for url, token, ident, plain in (
+        ("https://hub.example.test/ingest/agent-activity", "", IDENT, False),
+        ("http://hub.example.test/ingest/agent-activity", "t" * 12, IDENT, False),
+        ("https://user:pw@hub.example.test/x", "t" * 12, IDENT, False),
+        ("https://hub.example.test/ingest/agent-activity", "t" * 12, {"session_id": "a b"}, False),
+    ):
+        assert not activity.Sender(url, token, str(tmp_path), ident, allow_plain_http=plain).enabled
+    ok = activity.Sender(
+        "http://hub.example.test/ingest/agent-activity",
+        "t" * 12,
+        str(tmp_path),
+        IDENT,
+        allow_plain_http=True,
+    )
+    assert ok.enabled
+
+
+LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow the loopback address of the hub stand-in
+#: a redirect target the sender must never ask
+ELSEWHERE = f"http://{LOOPBACK}:1/elsewhere"
+#: a closed port: the hub is down
+HUB_DOWN = f"http://{LOOPBACK}:1/ingest/agent-activity"
+
+
+class _Hub(http.server.BaseHTTPRequestHandler):
+    seen: ClassVar[list] = []
+    mode = "ok"
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(n)
+        if _Hub.mode == "hang":
+            threading.Event().wait(5)
+            return
+        _Hub.seen.append(
+            (self.path, self.headers.get("Authorization"), json.loads(raw) if raw else None)
+        )
+        if _Hub.mode == "redirect":
+            self.send_response(307)
+            self.send_header("Location", ELSEWHERE)
+            self.end_headers()
+            return
+        self.send_response(200 if _Hub.mode == "ok" else 429)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture
+def hub():
+    _Hub.seen, _Hub.mode = [], "ok"
+    srv = http.server.ThreadingHTTPServer((LOOPBACK, 0), _Hub)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://{LOOPBACK}:{srv.server_address[1]}/ingest/agent-activity", _Hub
+    srv.shutdown()
+    srv.server_close()
+
+
+def _real_sender(tmp_path, url, **kw):
+    return activity.Sender(
+        url, "tok-" + "b" * 12, str(tmp_path), IDENT, allow_plain_http=True, **kw
+    )
+
+
+def test_the_real_post_sends_the_bearer_header_and_json(tmp_path, hub):
+    url, h = hub
+    s = _real_sender(tmp_path, url)
+    s.emit("session_start")
+    s.close()
+    path, auth, doc = h.seen[0]
+    assert path == "/ingest/agent-activity" and auth == "Bearer tok-" + "b" * 12
+    assert doc["summary"][0]["kind"] == "session_start" and s.sent == 1
+
+
+def test_a_hub_that_hangs_costs_the_close_a_bounded_wait_and_the_run_nothing(tmp_path, hub):
+    url, h = hub
+    h.mode = "hang"
+    s = _real_sender(tmp_path, url, timeout_s=0.5)
+    s.emit("session_start")
+    began = time.monotonic()
+    s.close(flush_s=3)
+    assert time.monotonic() - began < 3.5
+    assert (s.sent, s.failed_posts) == (0, 1)
+
+
+@pytest.mark.parametrize("mode", ["rate", "redirect"])
+def test_a_429_and_a_redirect_are_failures_and_the_redirect_is_not_followed(tmp_path, hub, mode):
+    url, h = hub
+    h.mode = mode
+    s = _real_sender(tmp_path, url)
+    s.emit("session_start")
+    s.close()
+    assert (s.sent, s.failed_posts) == (0, 1)
+    assert len(h.seen) == 1  # the redirect target was never asked
+
+
+# the plugin's half
+@pytest.fixture
+def act_plugin(tmp_path, monkeypatch):
+    mod = _load("hnx_provider_usage_plugin_act", RUNTIME / "plugin" / "hnx-usage" / "__init__.py")
+    monkeypatch.setenv("HNX_RUN_DIR", str(tmp_path))
+    monkeypatch.setenv("HNX_RUNNER_STATE", str(tmp_path / "state.jsonl"))
+    monkeypatch.setenv("HNX_MODEL_ROLE", "main")
+    monkeypatch.setenv("HNX_TOOL_MAP", str(tmp_path / "tool-map.json"))
+    (tmp_path / "tool-map.json").write_text(json.dumps({"mcp__lake__": "lake"}))
+    hooks = {}
+
+    class Ctx:
+        def register_hook(self, name, fn):
+            hooks[name] = fn
+
+    mod.register(Ctx())
+    return hooks, tmp_path, mod, monkeypatch
+
+
+def test_the_plugin_writes_no_activity_unless_the_body_turned_it_on(act_plugin):
+    hooks, d, _, _ = act_plugin
+    hooks["pre_api_request"]()
+    hooks["post_api_request"](usage={"input_tokens": 1})
+    assert not (d / activity.SPOOL_FILE).exists()
+    assert (d / "usage.jsonl").exists()  # the usage stream is untouched by the switch
+
+
+def test_the_plugin_spools_each_step_as_names_and_numbers_and_the_usage_stream_is_unchanged(
+    act_plugin,
+):
+    hooks, d, _, mp = act_plugin
+    mp.setenv("HNX_ACTIVITY_SPOOL", "1")
+    hooks["pre_api_request"](messages=["a secret prompt"])
+    hooks["post_api_request"](usage={"input_tokens": 7, "output_tokens": 2})
+    hooks["on_tool_start"](tool_name="mcp__lake__query", args={"sql": "secret"})
+    hooks["post_tool_call"](
+        tool_name="mcp__lake__query", duration_ms=5, status="ok", result="secret rows"
+    )
+    hooks["api_request_error"](status_code=500, reason="boom", error={"type": "x"})
+    rows = _lines(d / activity.SPOOL_FILE)
+    assert [r["kind"] for r in rows] == ["prompt", "usage", "tool_start", "tool_end", "error"]
+    assert (rows[1]["tokens_in"], rows[1]["tokens_out"], rows[1]["outcome"]) == (7, 2, "success")
+    assert rows[3]["tool"] == "mcp__lake__query" and rows[3]["outcome"] == "success"
+    assert rows[4]["outcome"] == "error"
+    text = (d / activity.SPOOL_FILE).read_text()
+    assert "secret" not in text
+    assert [r["type"] for r in _lines(d / "usage.jsonl")] == ["call", "tool_call"]
+
+
+def test_a_heartbeat_needs_streamed_progress_and_comes_at_most_every_thirty_seconds(act_plugin):
+    hooks, d, mod, mp = act_plugin
+    mp.setenv("HNX_ACTIVITY_SPOOL", "1")
+    clock = [1000.0]
+    mp.setattr(mod.time, "time", lambda: clock[0])
+    hooks["pre_api_request"]()
+    clock[0] += 200  # a long call that does not stream: no hook fires, nothing is reported
+    assert [r["kind"] for r in _lines(d / activity.SPOOL_FILE)] == ["prompt"]
+    for _ in range(5):  # a streaming call: many deltas within one second
+        hooks["on_stream_delta"]()
+    clock[0] += 31
+    hooks["on_stream_delta"]()
+    hooks["on_stream_delta"]()
+    assert [r["kind"] for r in _lines(d / activity.SPOOL_FILE)] == [
+        "prompt",
+        "heartbeat",
+        "heartbeat",
+    ]
+
+
+def test_a_spool_that_cannot_be_written_never_costs_the_usage_record_or_raises(act_plugin):
+    hooks, d, _mod, mp = act_plugin
+    mp.setenv("HNX_ACTIVITY_SPOOL", "1")
+    (d / activity.SPOOL_FILE).mkdir()  # an append to a directory fails
+    hooks["pre_api_request"]()
+    hooks["post_api_request"](usage={"input_tokens": 1})
+    assert [r["type"] for r in _lines(d / "usage.jsonl")] == ["call"]
+
+
+def test_the_spool_is_bounded_per_run(tmp_path):
+    state = {"records": 0, "bytes": 0}
+    for _ in range(activity.MAX_SPOOL_RECORDS + 10):
+        activity.spool_append(str(tmp_path), {"kind": "heartbeat"}, state)
+    assert len((tmp_path / activity.SPOOL_FILE).read_text().splitlines()) == (
+        activity.MAX_SPOOL_RECORDS
+    )
+
+
+# the body's half
+def test_the_body_reports_a_run_start_to_end_and_a_failed_hub_changes_nothing(tmp_path, hub):
+    url, h = hub
+    p, _, out = _run_body(
+        tmp_path,
+        servers=["lake"],
+        runtime="echo fine\nexit 0\n",
+        extra_argv=("--activity-url", url, "--activity-allow-plain-http"),
+        extra_creds={"activity-token": "tok-" + "c" * 12},
+    )
+    kinds = [e["kind"] for _, _, doc in h.seen for e in doc["summary"]]
+    assert kinds[0] == "session_start" and kinds[-1] in ("session_end", "error")
+    assert all(auth == "Bearer tok-" + "c" * 12 for _, auth, _ in h.seen)
+    for _, _, doc in h.seen:
+        for e in doc["summary"]:
+            assert not list(SUMMARY.iter_errors(e)), e
+            assert e["session_id"] == "0" * 31 + "1" and e["agent"] == "triage"
+    assert "activity: sent" in p.stderr
+    code_with_hub = p.returncode
+
+    # the same run with the hub gone: same exit status, same files, no delay worth the name
+    tmp2 = tmp_path / "again"
+    tmp2.mkdir()
+    began = time.monotonic()
+    p2, _, out2 = _run_body(
+        tmp2,
+        servers=["lake"],
+        runtime="echo fine\nexit 0\n",
+        extra_argv=(
+            "--activity-url",
+            HUB_DOWN,
+            "--activity-allow-plain-http",
+        ),
+        extra_creds={"activity-token": "tok-" + "c" * 12},
+    )
+    assert p2.returncode == code_with_hub
+    assert time.monotonic() - began < 20
+    assert "failed posts 1" in p2.stderr
+    assert sorted(x.name for x in out2.iterdir() if x.name != activity.SPOOL_FILE) == sorted(
+        x.name for x in out.iterdir() if x.name != activity.SPOOL_FILE
+    )
+
+
+def test_the_body_reports_nothing_without_the_url_or_the_credential(tmp_path, hub):
+    url, h = hub
+    _run_body(
+        tmp_path,
+        servers=["lake"],
+        runtime="exit 0\n",
+        extra_argv=("--activity-url", url, "--activity-allow-plain-http"),
+    )
+    assert h.seen == [] and not (tmp_path / "out" / activity.SPOOL_FILE).exists()

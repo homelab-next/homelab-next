@@ -32,9 +32,9 @@ against a Suricata 3):
 
 The pinned lake classes (``schemas/ocsf``: authentication, detection_finding, dns_activity,
 network_activity, vulnerability_finding) are written in exactly the columns of their schemas.
-compliance_finding, file_activity, http_activity and process_activity have no pinned schema yet:
-their rows follow the same flat conventions (docs/modules vector README, "OCSF classes") and are
-staged under their own table names for the lake writer to take once a schema is pinned.
+compliance_finding, file_activity, http_activity and process_activity are pinned by the lake writer
+(its schemas directory): their rows follow the same flat conventions (docs/modules vector README,
+"OCSF classes") and are staged under their own table names for the lake writer to take.
 """
 
 from __future__ import annotations
@@ -61,6 +61,37 @@ CLASSES: dict[str, tuple[int, int]] = {
     "process_activity": (1007, 1),
     "vulnerability_finding": (2002, 2),
 }
+
+
+def redact_command_line(value: str | None) -> str | None:
+    """Replace likely secret values while keeping the surrounding command line readable."""
+    if not value:
+        return value
+    value = re.sub(
+        r"(?i)(\b(?:[A-Za-z_][A-Za-z0-9_]*)?(?:PASS(?:WORD)?|SECRET|TOKEN|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY)[A-Za-z0-9_]*\s*=\s*)(?:\"[^\"]*\"|'[^']*'|[^\s;&]+)",
+        r"\1[REDACTED]",
+        value,
+    )
+    value = re.sub(
+        r"(?i)(?<!\S)(--(?:password|passwd|pass|token|secret|api-key|apikey|key))(=\s*|\s+)(?:\"[^\"]*\"|'[^']*'|[^\s;&]+)",
+        r"\1\2[REDACTED]",
+        value,
+    )
+    # only the attached form (a database client's -psecret): `-p 22`, `-p8080` and `mkdir -p /x` are not secrets
+    value = re.sub(
+        r"(?<!\S)(-p)(?![0-9]+(?:\s|$))(?:\"[^\"]*\"|'[^']*'|[^\s;&=]+)", r"\1[REDACTED]", value
+    )
+    value = re.sub(r"(?i)(https?://[^:/\s@]+:)[^@/\s]+(@)", r"\1[REDACTED]\2", value)
+    value = re.sub(
+        r"(?i)(\bAuthorization\s*:\s*(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]+",
+        r"\1[REDACTED]",
+        value,
+    )
+    value = re.sub(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "[REDACTED]", value)
+    value = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED]", value)
+    return value
+
+
 #: the staging layout, one definition: ``<prefix><table>/dt=%Y-%m-%d/hour=%H/`` (strftime of the write
 #: time, UTC); the object store key is this plus ``<id>.ndjson.gz``.  The aggregator's sink renders
 #: the same text (a test pins it) and the lake writer reads it.
@@ -604,7 +635,7 @@ def siem(
         )
         row.update(
             process_name=name,
-            process_path=_s(exe, 1024), process_cmd_line=_s(cmd, 4096),
+            process_path=_s(exe, 1024), process_cmd_line=redact_command_line(_s(cmd, 4096)),
             process_pid=_int(_first(_get(audit, "pid"), _get(win, "processId"))),
             user_name=_s(_first(_get(audit, "auid"), _get(win, "user"))), host_name=_s(agent_name),
         )  # fmt: skip

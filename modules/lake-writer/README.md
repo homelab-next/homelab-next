@@ -20,7 +20,7 @@ store, catalog and query service are the site's selection.
 
 ## The tables
 
-Ten tables, all in the namespace **`soc`**, all created fresh (nothing is imported or backfilled: the
+Eleven tables, all in the namespace **`soc`**, all created fresh (nothing is imported or backfilled: the
 old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and stays in the archive):
 
 | Table | Class | Pinned in |
@@ -28,6 +28,10 @@ old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and st
 | `authentication`, `detection_finding`, `dns_activity`, `network_activity`, `vulnerability_finding` | OCSF 3002, 2004, 4003, 4001, 2002 | the core's `schemas/ocsf` |
 | `compliance_finding`, `file_activity`, `http_activity`, `process_activity` | OCSF 2003, 1001, 4002, 1007 | this module, `roles/lake_writer/files/schemas/` |
 | `raw_archive` | none (the platform's own, class uid 0): every event the SIEM manager archived, before the remap | this module |
+| `agent_audit` | none (the platform's own, class uid 0): one AI-agent tool call per row, tagged with its ATT&CK tactic and technique; staged by the [`audit-trail`](../audit-trail/README.md) module's receiver | this module |
+
+`vulnerability_finding` (schema 1.2) is also fed by the [`vulnerability-intake`](../vulnerability-intake/README.md)
+module's receiver, which stages the Trivy scans of the guests (one row per host, image, CVE, package and version).
 
 `raw_archive` is the table the source census reads (`location` and `decoder_name` are its source
 key, `time` the manager's event time). Every table has the `uid` content key, a `tlp` column and
@@ -192,11 +196,12 @@ per file. The unit runs as root with an EMPTY capability set (no DAC override: i
 | `hnx_lake_writer_pending_objects{table}`, `..._unparsed_objects{table}` | staged objects, and those whose key carries no write hour (their age cannot be judged: a finding when a bound is set) |
 | `hnx_lake_table_metadata_ok{table}` | 1: the catalog's current metadata file and the current snapshot's manifest list exist in the object store; 0: one is missing; absent: could not be checked |
 | `hnx_lake_writer_measured{check="lag"|"metadata"}` | 0 when the object store or the catalog did not answer: **could not measure is its own state**, the command exits 1 and the metrics service alerts `LakeHealthExportBlind` |
+| `hnx_lake_writer_rows_committed_total{table}`, `..._rows_rejected_total{table}`, `..._rows_staged_total{table}` | counters, kept in the table's last-run record (`totals`) and carried from run to run: rows committed (written plus already stored), rows dead-lettered, and rows that arrived in staging. Arrivals are counted when the writer sees them as objects (the objects deleted this run plus those pending now, less those pending after the previous run) times the mean rows of the objects it read, so the staged figure is an estimate, and the first run counts no backlog it finds. `LakeWriterCommitSlowerThanStaging` fires when committed plus rejected rows per second stay under 90 % of staged rows per second for 30 minutes (LL-661); it only says so, it changes no batch or dedupe setting and suppresses nothing. A record from before the counters exports none |
 | `hnx_lake_writer_last_run_present{table}` | 0: the table has no last-run record (never ran); NOT "unreadable", so `measured{check="state"}` stays 1, but it is not healthy: `LakeWriterNeverRan` fires after 2 h; absent when the state is unreadable |
 | `hnx_lake_writer_measured{check="state"\|"runtime"}`, `hnx_lake_writer_state_readable{table}` | (`runtime` 0: the runtime release is too old for the read-only state read; `LakeWriterStateNotMeasured`, not `LakeHealthExportBlind`) 0 when a table's state (its last-run record) could not be read: only that table loses `hnx_lake_writer_last_run_ok`, every other series is still exported, and the command exits 1 |
 
 The metrics module's rules turn them into pages: `LakeWriterBacklogOld` (age over the table's own limit for 10 minutes),
-`LakeTableMetadataBroken` and `LakeHealthExportBlind`. `hnx-lake-writer status` judges the same bound (also in the health
+`LakeTableMetadataBroken`, `LakeHealthExportBlind` and `LakeWriterCommitSlowerThanStaging`. `hnx-lake-writer status` judges the same bound (also in the health
 hook), and `hnx-lake-writer verify-metadata` runs the integrity check by hand (exit 1 on a broken or an unmeasured table).
 
 ## Hooks

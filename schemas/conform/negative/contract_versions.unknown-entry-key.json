@@ -1,0 +1,60 @@
+{
+  "capability": "object-store",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "put-then-get",
+            "severity": "must",
+            "summary": "a stored object reads back unchanged",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "ObjectStore.put",
+            "kind": "method",
+            "signature": "put(bucket: str, key: str, body: bytes) -> None",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "ObjectStoreError",
+            "kind": "exception",
+            "module": "example.contract",
+            "base": "Exception"
+          }
+        ],
+        "constants": [
+          {
+            "name": "MAX_KEY_BYTES",
+            "value": "1024"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "closure": [
+            "example.suite",
+            "example.contract"
+          ],
+          "date": "2026-12-20",
+          "retroactive": []
+        }
+      ],
+      "extra": 1
+    }
+  }
+}

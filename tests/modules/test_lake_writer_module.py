@@ -34,6 +34,7 @@ MANIFEST = ld.load_yaml(MODULE / "module.yml")
 DEFAULTS = ld.load_yaml(ROLE / "defaults" / "main.yml")
 VARS = ld.load_yaml(ROLE / "vars" / "main.yml")
 TABLES = {
+    "agent_audit",
     "authentication",
     "compliance_finding",
     "detection_finding",
@@ -143,7 +144,7 @@ def test_one_template_unit_and_one_timer_per_table_on_the_calendar_never_an_inte
 @pytest.mark.static
 def test_the_health_unit_that_chowns_its_metrics_file_holds_cap_chown_and_nothing_wider():
     """`--owner` makes the export chown its temp file (shutil.chown), which root can do only with CAP_CHOWN: an empty bounding set
-    failed every health run on hnx-siem-01 (2026-12-02) after the read was done. CAP_CHOWN alone, never a DAC override."""
+    failed every health run on siem-host (2026-12-02) after the read was done. CAP_CHOWN alone, never a DAC override."""
     health = (ROLE / "templates" / "lake-writer-health.service.j2").read_text()
     assert "--owner" in health, "this test guards the unit that chowns its output"
     assert "\nCapabilityBoundingSet=CAP_CHOWN\n" in health

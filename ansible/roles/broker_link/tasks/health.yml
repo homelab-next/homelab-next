@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Read the link's socket state
+      ansible.builtin.command:
+        argv: ["{{ broker_link_systemctl_cli }}", is-active, "{{ broker_link_name }}.socket"]
+      register: broker_link_active
+      changed_when: false
+      failed_when: false
+      check_mode: false  # read-only: it runs in --check too
+    - name: Fail unless the link's socket is listening
+      ansible.builtin.assert:
+        that: broker_link_active.stdout | trim == 'active'
+        fail_msg: "broker_link: {{ broker_link_name }}.socket is not active ({{ broker_link_active.stdout | trim }})"
+  when: broker_link_start | bool
+  tags: [health]

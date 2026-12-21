@@ -9,3 +9,4 @@ tags: [prod, hypervisor]
 owners: {primary: platform-team}
 baseline:
   exemption: {reason: "Hypervisor hardened by its vendor image; tracked outside the guest model.", review_by: "2027-03-31"}
+backup: {policy: none, reason: "Test guest with no data of its own; rebuilt from its configuration."}

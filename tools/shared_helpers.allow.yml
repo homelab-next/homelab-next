@@ -9,6 +9,9 @@ allow:
   - path: tools/migrate/catalog_register.py
     rule: lake
     reason: the catalog move reads a COPY of the earlier lake catalog's SQLite file (the one-way pointers table, opened read-only and immutable, through the online backup) to learn which tables to register; it is not a client of the shared lake and queries no table
+  - path: tools/migrate/agent_audit_backfill.py
+    rule: lake
+    reason: the backfill reads the old audit app's archived SQLite file (opened read-only, one table of events) to turn it into staged batches; it is not a client of the shared lake and queries no lake table, the lake writer commits what it stages
   - path: tools/shared_helpers_lint.py
     rule: lake
     reason: the lint names the Trino REST endpoint in order to detect it
@@ -75,3 +78,6 @@ allow:
   - path: ansible/roles/thermal_guard/files/hnx-thermal-guard.py
     rule: state
     reason: a standalone stdlib script on a hypervisor with no homelabnext package; its state file is the one cycle-to-cycle record of the stage ladder (streaks, level) and an atomic replace is what keeps a crash from losing it
+  - path: ansible/roles/gpu_watchdog/files/hnx-gpu-watchdog.py
+    rule: state
+    reason: a standalone stdlib script on a GPU host with no homelabnext package; its state file is the one tick-to-tick record of the journal cursor, the restart and reboot budgets, the units seen running this boot and the stop reminders, and an atomic replace is what keeps a crash from losing it

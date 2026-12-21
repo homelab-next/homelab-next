@@ -48,6 +48,14 @@
     group: "{{ prowler_owner_group }}"
     mode: "0644"
 
+- name: Create the findings directory (the scan user renames a temporary file beside the findings file)
+  ansible.builtin.file:
+    path: "{{ prowler_findings_path | dirname }}"
+    state: directory
+    owner: "{{ prowler_user }}"
+    group: "{{ prowler_findings_group }}"
+    mode: "0750"
+
 - name: Create the findings file before the agent tails it
   ansible.builtin.file:
     path: "{{ prowler_findings_path }}"
@@ -85,9 +93,12 @@
     daemon_reload: true
   when: prowler_units.changed | bool and not ansible_check_mode
 
+- name: Manage the scan timer and its last-run record
+  ansible.builtin.include_tasks: timer.yml
+
 - name: Enable the timer (a changed timer is restarted so its schedule takes)
   ansible.builtin.systemd_service:
     name: "{{ prowler_scan_timer }}"
     enabled: true
     state: "{{ 'restarted' if prowler_units.changed else 'started' }}"
-  when: not ansible_check_mode
+  when: not ansible_check_mode and prowler_held_reason == ''

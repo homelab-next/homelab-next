@@ -1183,13 +1183,23 @@ def test_restore_keeps_the_replaced_store_and_refuses_when_one_is_kept(tmp_path,
     live = var / "controller.db"
     old = sha(live)
     (var / "controller.db-wal").write_bytes(b"wal-bytes")
-    kept = var / ("controller.db." + time.strftime("%Y%m%d") + ".before-restore")
     r = restore(tmp_path, v, var / "export")
     assert r.returncode == 0, r.stdout + r.stderr
+    # the role names the kept store by the day it ran; read it back instead of guessing the day, which
+    # fails when the run crosses midnight UTC (seen 2026-12-21 in CI)
+    found = sorted(var.glob("controller.db.*.before-restore"))
+    assert len(found) == 1, found
+    kept = found[0]
     assert sha(kept) == old
     assert Path(str(kept) + "-wal").read_bytes() == b"wal-bytes"  # moved aside, not deleted
     assert not (var / "controller.db-wal").exists()
-    # a second restore the same day refuses (the kept store is never overwritten) and touches nothing
+    # a second restore the same day refuses (the kept store is never overwritten) and touches nothing;
+    # if the day turned since the first restore, give the kept store today's name so it is still "the same day"
+    today = var / ("controller.db." + time.strftime("%Y%m%d") + ".before-restore")
+    if kept != today:
+        kept.rename(today)
+        Path(str(kept) + "-wal").rename(str(today) + "-wal")
+        kept = today
     (var / "controller.db-wal").write_bytes(b"newer-wal")
     now = sha(live)
     r = restore(tmp_path, v, var / "export")
@@ -1283,3 +1293,308 @@ def test_readiness_refuses_a_binary_that_is_not_the_pin_and_passes_a_good_set(tm
     r = run_role(tmp_path, ROLE, "readiness", v, env={})  # no secrets at all
     assert r.returncode != 0
     assert not (tmp_path / "etc").exists()
+
+
+# ------------------------------------------- the deploy's own proofs (LL-705 and LL-707)
+MCP_UNIT = """[Service]
+User=hnx-agent-triage
+IPAddressDeny=any
+IPAddressAllow={allow}
+SystemCallFilter=@system-service
+NoNewPrivileges=yes
+MemoryMax=4G
+"""
+LOCALHOST = "local" + "host"
+
+
+class McpStand(http.server.ThreadingHTTPServer):
+    """A network MCP server stand-in (streamable HTTP, JSON answers): one tool, `ping`, whose
+    answer is an error when ``mode`` says so. Every call it gets is recorded."""
+
+    def __init__(self, mode: str = "ok"):
+        self.mode = mode
+        self.seen: list[dict] = []
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                msg = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.seen.append(msg)
+                m, i = msg.get("method"), msg.get("id")
+                if m == "initialize":
+                    res = {"protocolVersion": "2025-03-26", "capabilities": {}}
+                elif m == "tools/list":
+                    res = {"tools": [{"name": "ping", "inputSchema": {"type": "object"}}]}
+                elif m == "tools/call" and outer.mode == "iserror":
+                    res = {
+                        "isError": True,
+                        "content": [{"type": "text", "text": "store unreachable"}],
+                    }
+                elif m == "tools/call" and outer.mode == "jsonrpc-error":
+                    body = json.dumps(
+                        {"jsonrpc": "2.0", "id": i, "error": {"code": -32000, "message": "no"}}
+                    )
+                    return self._reply(body)
+                elif m == "tools/call":
+                    res = {"content": [{"type": "text", "text": "pong"}]}
+                else:  # a notification
+                    self.send_response(202)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self._reply(json.dumps({"jsonrpc": "2.0", "id": i, "result": res}))
+
+            def _reply(self, body):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Mcp-Session-Id", "s1")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+        super().__init__((LOOP, free_port()), H)
+        threading.Thread(
+            target=self.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        ).start()
+
+    def calls(self) -> list[str]:
+        return [m["method"] for m in self.seen]
+
+
+@pytest.fixture
+def mcp_stand(request):
+    s = McpStand(getattr(request, "param", "ok"))
+    yield s
+    s.shutdown()
+    s.server_close()
+
+
+def mcp_site(tmp: Path, servers: dict) -> dict:
+    """An agent-units tree for the profile `triage` (template with its address filter, grants file)
+    and the vars that probe it with a stand-in systemd-run that runs the command it is given."""
+    base = tmp / "units"
+    (base / "etc" / "systemd" / "system").mkdir(parents=True)
+    allow = f"{GUEST} {GUEST}"
+    (base / "etc/systemd/system/hnx-agent-triage@.service").write_text(MCP_UNIT.format(allow=allow))
+    g = base / "etc" / "hnx" / "agents" / "triage"
+    g.mkdir(parents=True)
+    (g / "grants.json").write_text(json.dumps({"grants_version": "1.0", "servers": servers}))
+    log = tmp / "run.log"
+    run = fake(
+        tmp / "systemd-run",
+        "import json, subprocess, sys\n"
+        f"open({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "rest = [a for a in sys.argv[1:] if not a.startswith('--')]\n"
+        "sys.exit(subprocess.run(rest).returncode)\n",
+    )
+    return {
+        "orchestration_agent_units_base": str(base),
+        "orchestration_agent_probe_systemd_run": run,
+        "orchestration_agent_probe_python": sys.executable,
+        "orchestration_mcp_key": "triage",
+    }
+
+
+def http_server(url: str, kind: str = "metrics") -> dict:
+    return {"kind": kind, "transport": "http", "locality": "non-local", "url": url}
+
+
+def test_the_probe_makes_one_tools_call_per_granted_network_server_under_the_units_filter(
+    tmp_path, mcp_stand
+):
+    other = McpStand()
+    try:
+        url = f"http://{LOCALHOST}:{mcp_stand.server_port}/mcp"
+        v = mcp_site(
+            tmp_path,
+            {
+                "metrics": http_server(url),
+                "files": http_server(f"http://{LOCALHOST}:{other.server_port}/mcp", "files"),
+                "local-tool": {"kind": "x", "transport": "stdio", "command": "/opt/x"},
+            },
+        )
+        r = run_role(tmp_path, ROLE, "agent_mcp_probe", v)
+        assert r.returncode == 0, r.stdout + r.stderr
+        for s in (mcp_stand, other):  # one tools/call each, after tools/list picked the tool
+            assert s.calls().count("tools/call") == 1, s.calls()
+            assert [m["params"]["name"] for m in s.seen if m.get("method") == "tools/call"] == [
+                "ping"
+            ]
+        argv = json.loads((tmp_path / "run.log").read_text().splitlines()[0])
+        # the transient unit carries the installed template's own address and syscall properties
+        assert f"--property=IPAddressAllow={GUEST} {GUEST}" in argv
+        assert "--property=IPAddressDeny=any" in argv
+        assert "--property=SystemCallFilter=@system-service" in argv
+        assert not any("MemoryMax" in a or "User=" in a for a in argv)
+        assert len((tmp_path / "run.log").read_text().splitlines()) == 1  # one unit for the profile
+    finally:
+        other.shutdown()
+        other.server_close()
+
+
+@pytest.mark.parametrize("mcp_stand", ["iserror", "jsonrpc-error"], indirect=True)
+def test_an_error_answer_to_the_tools_call_fails_the_probe_naming_the_server(tmp_path, mcp_stand):
+    url = f"http://{LOCALHOST}:{mcp_stand.server_port}/mcp"
+    v = mcp_site(tmp_path, {"metrics": http_server(url)})
+    r = run_role(tmp_path, ROLE, "agent_mcp_probe", v)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0
+    assert "metrics:" in out and "tools/call" in out and "granted network server" in out
+
+
+def test_a_server_the_unit_cannot_reach_fails_the_probe(tmp_path):
+    v = mcp_site(tmp_path, {"metrics": http_server(f"http://{LOCALHOST}:{free_port()}/mcp")})
+    r = run_role(tmp_path, ROLE, "agent_mcp_probe", v)
+    assert r.returncode != 0 and "metrics:" in r.stdout + r.stderr
+
+
+def test_a_configured_call_is_made_with_its_arguments_and_a_profile_without_network_servers_is_not_probed(
+    tmp_path, mcp_stand
+):
+    url = f"http://{LOCALHOST}:{mcp_stand.server_port}/mcp"
+    v = mcp_site(tmp_path, {"metrics": http_server(url)})
+    v["orchestration_agent_probe_mcp_calls"] = {
+        "metrics": {"name": "query", "arguments": {"q": "up"}}
+    }
+    r = run_role(tmp_path, ROLE, "agent_mcp_probe", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls_ = [m for m in mcp_stand.seen if m.get("method") == "tools/call"]
+    assert [(c["params"]["name"], c["params"]["arguments"]) for c in calls_] == [
+        ("query", {"q": "up"})
+    ]
+    assert "tools/list" not in mcp_stand.calls()
+    none = tmp_path / "none"
+    none.mkdir()
+    v = mcp_site(none, {"local-tool": {"kind": "x", "transport": "stdio", "command": "/opt/x"}})
+    r = run_role(none, ROLE, "agent_mcp_probe", v)
+    assert r.returncode == 0 and not (none / "run.log").exists(), r.stdout + r.stderr
+
+
+def test_the_health_probe_asks_each_profiles_servers_after_the_gateway(tmp_path):
+    """agent_network_probe includes the per-profile ask: with a grants file listing a network
+    server, a second transient unit follows the gateway's, carrying that server's request."""
+    url = f"http://{LOCALHOST}:4100/mcp"
+    v = mcp_site(tmp_path, {"metrics": http_server(url)})
+    v.pop("orchestration_mcp_key")
+    run = fake(
+        tmp_path / "recorder",
+        "import json, sys\n"
+        f"open({str(tmp_path / 'rec.log')!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n",
+    )
+    v.update(
+        {
+            "orchestration_agent_probe_systemd_run": run,
+            "orchestration_agent_profiles": [{"key": "triage", "gateway_key": "secret:x/y"}],
+            "hnx_registry_file": str(
+                registry(tmp_path, **{"llm-gateway": ("gw.example.test", 4100, "http")})
+            ),
+            "orchestration_gateway_id": "llm-gateway",
+        }
+    )
+    r = run_role(tmp_path, ROLE, "agent_network_probe", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rec = [json.loads(line) for line in (tmp_path / "rec.log").read_text().splitlines()]
+    assert len(rec) == 2 and "/healthz" in rec[0][-4]
+    assert json.loads(rec[1][-1]) == [{"id": "metrics", "url": url}]
+
+
+# the notifier's timer (LL-707): enabled only once the newest finished run's answer parses
+def notifier_site(tmp: Path, lines: list[str], rc: int = 0) -> dict:
+    """Stand-ins for runuser (runs the command after `--`), the notifier (prints ``lines`` and
+    logs whether it was asked not to notify) and a systemctl that tracks which units are enabled."""
+    hnx = fake(
+        tmp / "hnx",
+        "import sys\n"
+        f"open({str(tmp / 'hnx.log')!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+        + "".join(f"print({ln!r})\n" for ln in lines)
+        + f"sys.exit({rc})\n",
+    )
+    runuser = fake(
+        tmp / "runuser",
+        "import subprocess, sys\n"
+        "a = sys.argv[1:]\n"
+        "sys.exit(subprocess.run(a[a.index('--') + 1:]).returncode)\n",
+    )
+    ctl = fake(
+        tmp / "systemctl",
+        "import os, sys\n"
+        f"log, st = {str(tmp / 'calls.log')!r}, {str(tmp / 'enabled.state')!r}\n"
+        "open(log, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "on = open(st).read().split() if os.path.exists(st) else []\n"
+        "c, unit = sys.argv[1], sys.argv[-1]\n"
+        "if c == 'is-enabled':\n"
+        "    sys.exit(0 if unit in on else 1)\n"
+        "if c == 'enable':\n"
+        "    open(st, 'a').write(unit + '\\n')\n",
+    )
+    return {
+        "orchestration_verdict_notify_timer": "hnx-verdict-notify.timer",
+        "orchestration_verdict_notify_hnx": hnx,
+        "orchestration_verdict_notify_runuser": runuser,
+        "orchestration_systemctl_cli": ctl,
+    }
+
+
+VERDICT_OK = ["power-health-monitor: ok (NO PAGE) run r1: NO PAGE"]
+
+
+def test_the_notifiers_timer_is_enabled_after_a_verdict_parses(tmp_path):
+    v = notifier_site(
+        tmp_path, [*VERDICT_OK, "alert-triage: unmeasured (COULD NOT MEASURE) run r2"]
+    )
+    r = run_role(tmp_path, ROLE, "verdict_notify_gate", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "--no-notify" in (tmp_path / "hnx.log").read_text()  # the dry pass, paging nobody
+    assert "enable --now hnx-verdict-notify.timer" in calls(tmp_path)
+    (tmp_path / "calls.log").unlink()
+    r = run_role(tmp_path, ROLE, "verdict_notify_gate", v)  # converged: nothing more is enabled
+    assert r.returncode == 0 and not any(c.startswith("enable") for c in calls(tmp_path)), r.stdout
+
+
+@pytest.mark.parametrize(
+    "lines,rc",
+    [
+        (["power-health-monitor: unmeasured (no verdict) run r1 ended done but its answer has no `VERDICT:` line"], 0),
+        ([*VERDICT_OK, "alert-triage: unmeasured (no run) no finished run of this agent is held"], 0),
+        (VERDICT_OK, 100),  # the controller could not be read
+    ],
+)  # fmt: skip
+def test_the_notifiers_timer_is_not_enabled_when_the_newest_runs_answer_does_not_parse(
+    tmp_path, lines, rc
+):
+    v = notifier_site(tmp_path, lines, rc)
+    r = run_role(tmp_path, ROLE, "verdict_notify_gate", v)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "is not enabled" in out and "run this play again" in out
+    assert not any(c.startswith("enable") for c in calls(tmp_path)), calls(tmp_path)
+
+
+def test_units_yml_gates_the_timer_behind_the_dry_pass_and_a_site_without_one_is_untouched(
+    tmp_path, binary, stand
+):
+    ctl_args = {
+        "orchestration_start": True,
+        "ansible_host": LOOP,
+        "orchestration_bind": LOOP,
+        "orchestration_port": stand.server_port,
+    }
+    # no timer named: the role asks systemd about the controller's unit only
+    site = notifier_site(tmp_path, ["a: unmeasured (no verdict) x"])
+    plain = {k: v for k, v in site.items() if k == "orchestration_systemctl_cli"}
+    r = run_role(
+        tmp_path, ROLE, "main", vars_for(tmp_path, binary, **ctl_args, **plain), env=SECRETS
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (tmp_path / "hnx.log").exists()
+    # a timer named and an unparseable answer: the play fails, the controller's unit is up, the timer is not enabled
+    r = run_role(
+        tmp_path, ROLE, "main", vars_for(tmp_path, binary, **ctl_args, **site), env=SECRETS
+    )
+    assert r.returncode != 0 and "hnx-verdict-notify.timer is not enabled" in r.stdout + r.stderr
+    assert not any(
+        "hnx-verdict-notify.timer" in c for c in calls(tmp_path) if c.startswith("enable")
+    )
+    assert "start hnx-orchestrator.service" in calls(tmp_path)

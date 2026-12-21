@@ -1,0 +1,18 @@
+{
+  "action": "codemode.execute",
+  "audit": true,
+  "description": "Run one Code Mode program in the sandbox through the runner service; the answer is the execution result (status, calls, logs, value). The actor is the request's, never a param.",
+  "handler": "handlers/codemode-execute.sh",
+  "handler_digest": "sha256:18b4216999fdc88107107683709a3517c71f25b077875a2c98c286b8e618ab5c",
+  "idempotent": false,
+  "max_output_bytes": 1048576,
+  "params_schema": {
+    "type": "object"
+  },
+  "requires_approval": false,
+  "secrets": [
+    "CODEMODE_RUNNER_SOCKET"
+  ],
+  "tier": "write",
+  "timeout_s": 330
+}

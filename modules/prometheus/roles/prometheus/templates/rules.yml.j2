@@ -171,6 +171,27 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the kernel OOM-killed {{ $value | printf \"%.0f\" }} process(es) in the last {% endraw %}{{ prometheus_alert_oom_window }}{% raw %} (journalctl -k | grep -i oom): the host or its cgroup is short of memory"
 {% endraw %}
+      # A module slice (hw_slice_*, hardware_metrics collector slices) that the kernel throttles at its MemoryHigh,
+      # or that waits on memory: its program cannot use the memory it was given, and nothing is OOM-killed, so no
+      # other rule sees it (LL-735: a lake engine at "free" memory, memory.events high at 6.5 million).
+      - alert: SliceMemoryThrottled
+        expr: increase(hw_slice_memory_high_events_total[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} slice {{ $labels.slice }} was throttled at its MemoryHigh {{ $value | printf \"%.0f\" }} time(s) in 10 minutes: raise the module's memory_mb (its footprint) or lower its container limits"
+{% endraw %}
+      - alert: SliceMemoryPressure
+        expr: hw_slice_memory_pressure_some_avg300 > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} slice {{ $labels.slice }} spent {{ $value | printf \"%.0f\" }}% of the last five minutes waiting for memory"
+{% endraw %}
       - alert: FilesystemFillPredicted
         expr: >-
           predict_linear(node_filesystem_avail_bytes{fstype!~`{{ prometheus_alert_fill_ignore_fstypes }}`}[{{ prometheus_alert_fill_lookback }}], {{ prometheus_alert_fill_horizon_hours | int * 3600 }}) < 0
@@ -389,6 +410,41 @@ groups:
         annotations:
 {% raw %}
           summary: "{{ $labels.instance }} pool {{ $labels.pool }} is {{ $value }}% full{% endraw %} (warning at {{ prometheus_alert_pool_used_percent | int }}%)"
+      # Disk leading indicators (hardware-metrics smart collector, LL-717): an INCREASE, never a threshold. A disk with
+      # 8848 reallocated sectors that has been steady for a year is not news; one that gained a pending sector
+      # this hour is dying now, weeks before ZFS faults it. The alert holds for the 2h the rise is in view. A disk
+      # first seen above zero does not fire (there is no earlier sample to compare with).
+{% for alert, metric, what in [
+     ('DiskReallocatedSectorsIncreasing', 'hw_smart_reallocated_sectors', 'reallocated sectors'),
+     ('DiskPendingSectorsIncreasing', 'hw_smart_pending_sectors', 'pending sectors'),
+     ('DiskOfflineUncorrectableIncreasing', 'hw_smart_offline_uncorrectable', 'offline-uncorrectable sectors'),
+     ('DiskNvmeMediaErrorsIncreasing', 'hw_smart_nvme_media_errors', 'NVMe media errors')] %}
+      - alert: {{ alert }}
+        expr: increase({{ metric }}[2h]) > 0
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} disk {{ $labels.device }} ({{ $labels.model }} {{ $labels.serial }}) has more {% endraw %}{{ what }}{% raw %} than 2h ago: it is failing, plan a replacement now (smartctl -a)"
+{% endraw %}
+{% endfor %}
+      - alert: DiskSmartCriticalWarning
+        expr: hw_smart_nvme_critical_warning > 0 or hw_smart_passed == 0
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} disk {{ $labels.device }} ({{ $labels.model }} {{ $labels.serial }}) reports a SMART failure (overall verdict failed, or an NVMe critical warning)"
+{% endraw %}
+      - alert: DiskSmartUnreadable
+        expr: hw_smart_up == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} disk {{ $labels.device }}: SMART data cannot be read, so its leading indicators are not watched"
+{% endraw %}
       - alert: BoardSensorCritical
         expr: hw_ipmi_sensor_state{kind!="fan"} >= 2
         for: 1m
@@ -498,8 +554,10 @@ groups:
 {% endraw %}
       # only jobs whose next run the host could compute from the installed timer have the series; a metrics
       # file that stopped being written is HardwareMetricsStale, not every job being late
+      # late as the collector saw it, not as of now: a job that runs every minute is due again a few seconds after
+      # the collector wrote its record, so "now" found it overdue at almost every evaluation and the alert never cleared
       - alert: JobNotRunRecently
-        expr: time() - hw_job_next_run_due_timestamp_seconds > 0 and on (instance) time() - hw_collector_last_run_timestamp_seconds < 300
+        expr: max by (instance) (hw_collector_last_run_timestamp_seconds) - on (instance) group_right hw_job_next_run_due_timestamp_seconds > 0 and on (instance) time() - hw_collector_last_run_timestamp_seconds < 300
         for: {{ prometheus_alert_job_overdue_for }}
         labels:
           severity: warning
@@ -567,6 +625,24 @@ groups:
         annotations:
 {% raw %}
           summary: "{{ $labels.instance }} hardware collector {{ $labels.collector }} cannot read its source (journalctl -u hnx-hardware-metrics)"
+{% endraw %}
+      # the GPU watchdog (role gpu_watchdog, control gpu-watchdog): its textfile says whether it can page and when it last ran
+      - alert: GpuWatchdogCannotPage
+        expr: hnx_gpu_watchdog_can_page == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the GPU watchdog cannot page (the notify server is unreachable, its token is missing or a page failed and none has got through): a GPU fault here would go unannounced; run its --check-notify and read the problems it names"
+{% endraw %}
+      - alert: GpuWatchdogStale
+        expr: time() - hnx_gpu_watchdog_last_tick_timestamp_seconds > 600
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the GPU watchdog has not run for over 10 minutes (its timer, journalctl -u on its service): nothing is repairing this host's GPUs or inference units"
 {% endraw %}
 {% if prometheus_inference_metric_prefix | length > 0 %}
   - name: hnx-llm-throughput
@@ -839,6 +915,38 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the log pipeline liveness check has not written metrics for over 5 minutes"
 {% endraw %}
+  # Network sensor health (textfile metrics hnx_network_sensor_*): the capture can run while the kernel drops
+  # a fast flow's segments, which desynchronises the engine (2026-12-06 storm). Drop ratio over a window, so a restart
+  # (counter reset) is harmless. A host without the sensor exposes none of these.
+  - name: hnx-network-sensor
+    rules:
+      - alert: NetworkSensorKernelDropsHigh
+        expr: increase(hnx_network_sensor_capture_kernel_drops[15m]) > 0.05 * increase(hnx_network_sensor_capture_kernel_packets[15m]) and increase(hnx_network_sensor_capture_kernel_packets[15m]) > 1000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the sensor's capture dropped more than 5% of packets over 15 minutes: a bulk flow on the mirror, a ring too small or a slow capture NIC (sensor control CLI; the module's capture filter)"
+{% endraw %}
+      - alert: NetworkSensorStreamInsertFailures
+        expr: increase(hnx_network_sensor_tcp_insert_data_normal_fail[15m]) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the sensor's stream reassembler failed to insert TCP segments for 30 minutes (tcp.insert_data_normal_fail): the reassembly memcap is hit or a flow's sequence state was lost, so stream rules fire on every packet"
+{% endraw %}
+      - alert: NetworkSensorMetricsBlind
+        expr: hnx_network_sensor_up == 0 or time() - hnx_network_sensor_export_timestamp_seconds > 1800
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the sensor's capture counters could not be read (or were not written for 30 minutes): the drop-ratio alert is blind (check the sensor metrics timer and control socket)"
+{% endraw %}
   # Lake writer health (module lake-writer, textfile metrics hnx_lake_*; delivery pipeline Stage 4): a writer can be
   # "running" every ten minutes while a table's staged batches pile up (raw_archive stalled for three days, LL-608)
   # or while the catalog points at a file that is gone (LL-604). A host without the writer exposes none of these.
@@ -887,6 +995,21 @@ groups:
       # <table>/_rejected/ in the staging bucket silently (1,623 process_activity null-name, 775 raw_archive
       # unknown-column rows: data that never reached the lake). last-run rows_rejected alone is per-run, so a
       # standing _rejected/ backlog is its own alert (same policy, slower trigger).
+      # a writer that commits more slowly than rows arrive builds a backlog long before the age rule above can see
+      # it (LL-661: ~39 rows/s against a storm's 1,400 alerts/s, found 17 hours late). The staged figure is an
+      # estimate (arrivals times the mean rows of the objects read), so the rule allows a tenth of slack; rejected
+      # rows left the queue too, so they count with the committed ones. Not storm suppression: it only says so.
+      - alert: LakeWriterCommitSlowerThanStaging
+        expr: >-
+          (rate(hnx_lake_writer_rows_committed_total[30m]) + rate(hnx_lake_writer_rows_rejected_total[30m]))
+            < 0.9 * rate(hnx_lake_writer_rows_staged_total[30m])
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: rows are being committed more slowly than they arrive ({{ $value | printf \"%.1f\" }} rows/s committed) for 30 minutes: a backlog is forming (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
+{% endraw %}
       - alert: LakeWriterRowsSilentlyRejected
         expr: hnx_lake_writer_rows_rejected > 0
         for: 30m

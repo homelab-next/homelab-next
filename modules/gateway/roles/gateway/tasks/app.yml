@@ -46,7 +46,8 @@
               GOMEMLIMIT: "{{ gateway_go_mem_limit | string }}"
             user: "{{ gateway_uid | int }}:{{ gateway_gid | int }}"
             read_only: true
-            ports: ["{{ gateway_bind }}:{{ gateway_port | int }}:{{ gateway_container_port }}"]
+            ports: "{{ [gateway_bind ~ ':' ~ (gateway_port | int) ~ ':' ~ gateway_container_port]
+                       + (['127.0.0.1:' ~ (gateway_port | int) ~ ':' ~ gateway_container_port] if gateway_bind_loopback | bool else []) }}"
             volumes:
               - "{{ gateway_data_root }}/config:{{ gateway_container_config_dir }}:ro"
               - "{{ gateway_data_root }}/state:{{ gateway_container_state_dir }}"

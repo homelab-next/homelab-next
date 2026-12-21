@@ -621,3 +621,22 @@ def test_the_subcommand_is_wired_and_settings_errors_exit_2(tmp_path, capsys):
     missing.write_text(json.dumps({"lake": {}}))
     assert lcli.main(["defence-graph", "fresh", "--config", str(missing)]) == 2
     assert "lake.domain is required" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("declared", "live", "same"),
+    [
+        ("12.1", "12.1.0", True),
+        ("2026.11.9-57ff753ad", "2026.11.9+57ff753ad", True),
+        ("v1.4.2", "1.4.2", True),
+        ("0.15.1", "0.15.3", False),
+        ("12.1", "12.10", False),
+        ("2026.11.9-57ff753ad", "2026.11.9-0aa11bb22", False),
+        ("1.0", "1", True),
+        ("10", "1", False),
+    ],
+)
+def test_same_version_ignores_spelling_but_not_a_different_release(declared, live, same):
+    """Drift lines were raised for 12.1 against 12.1.0 and for '-' against '+' before a build id
+    (2026-12-19); a real difference (0.15.1 against 0.15.3) still is drift."""
+    assert dg.same_version(declared, live) is same

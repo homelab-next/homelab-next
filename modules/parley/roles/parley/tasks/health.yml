@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy: the settings, the key, the registry copy, the weights and the units are in place with the right modes,
+# the command's own --check (run as the service account) starts PARLEY the way the unit does (every grant verified,
+# the model service resolved, the key read, the broker asked; nothing sent), the page answers /health and the unit
+# is active. Reads only.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Stat the files and the weights
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ [parley_config_file,
+                 parley_llm_key_file,
+                 parley_registry_file,
+                 parley_unit_dir ~ '/' ~ parley_unit,
+                 parley_unit_dir ~ '/' ~ parley_firewall_unit,
+                 parley_nft_file]
+                + ([parley_stt_dir ~ '/model.bin'] if parley_stt_service == '' else []) }}"
+      register: parley_stats
+    - name: They exist
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: "parley: {{ item.item }} is missing"
+      loop: "{{ parley_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+    - name: The key is 0600 (PARLEY refuses anything wider)
+      ansible.builtin.assert:
+        that: parley_stats.results[1].stat.mode == '0600'
+        fail_msg: "parley: {{ parley_llm_key_file }} is not 0600"
+    # as the service account through runuser, not by becoming it: an unprivileged become makes Ansible hand its
+    # module files over with ACLs, which a guest without the acl tools refuses (as role lake_mcp found live)
+    - name: PARLEY starts as the unit does (as the service account; with a speech-to-text service it also asks the service's /health)
+      ansible.builtin.command:
+        argv: "{{ (['runuser', '-u', parley_user, '--'] if parley_check_as_user | bool else [])
+                  + [parley_hnx_bin, 'parley', '--config', parley_config_file, '--registry', parley_registry_file, '--check'] }}"
+      environment: "{{ {parley_llm_endpoint_env: parley_llm_loopback_url} if parley_llm_loopback_url != '' else {} }}"
+      register: parley_check
+      changed_when: false
+      check_mode: false
+    - name: The unit is active and the page answers its health path
+      when: parley_systemd_manage | bool
+      block:
+        - name: The unit is active
+          ansible.builtin.command:
+            argv: [systemctl, is-active, "{{ parley_unit }}"]
+          changed_when: false
+          check_mode: false
+        - name: The page listens on the declared address
+          ansible.builtin.command:
+            argv: [ss, -Htln, "sport = :{{ parley_listen_port }}"]
+          register: parley_listen
+          changed_when: false
+          failed_when: (parley_listen_host ~ ':' ~ parley_listen_port) not in parley_listen.stdout
+          check_mode: false
+        # only an admitted client reaches the port (the admission table drops the guest's own probe)
+        - name: The page answers /health from the edge
+          ansible.builtin.uri:
+            url: "http://{{ parley_listen_host }}:{{ parley_listen_port }}/health"
+            status_code: 200
+          delegate_to: "{{ parley_health_from or inventory_hostname }}"  # resolved before `when`: never empty
+          become: false
+          check_mode: false
+          when: parley_health_from != ''
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ parley_check.stdout | trim }}"
+  tags: [health]

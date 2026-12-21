@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing pinned (the link uses the guest's own ssh client)
+  ansible.builtin.debug:
+    msg: broker_link ships no software of its own; the ssh client follows the patching control
+  tags: [upgrade]

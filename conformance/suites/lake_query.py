@@ -17,6 +17,7 @@ SUITE = Suite(
     "lake-query",
     "SQL (portable subset) over the OCSF tables with bound named parameters",
     "conformance.protocols.lake:LakeClient",
+    version="1.0.0",
 )
 
 _BASE = f"SELECT uid, user_name, time FROM {TABLE} WHERE uid LIKE :p ORDER BY uid"

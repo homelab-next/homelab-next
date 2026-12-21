@@ -951,7 +951,7 @@ def test_an_edge_access_line_becomes_an_http_activity_row_with_client_site_statu
     assert (row["http_method"], row["url"], row["http_status"], row["status_id"]) == (
         "GET", "/status.json", 200, 1,
     )  # fmt: skip
-    assert row["user_agent"] == "curl/8.9.0" and row["host_name"] == "hnx-edge-01"
+    assert row["user_agent"] == "curl/8.9.0" and row["host_name"] == "edge-host"
     assert missing[0]["http_status"] == 404 and missing[0]["status_id"] == 2
     assert missing[0]["dst_endpoint"]["hostname"] == "no-such.example.internal"
 
@@ -1011,7 +1011,14 @@ def _process_schema():
     return lake_tables.schema_from_json(doc)
 
 
-MODULE_PINNED = sorted(p.name.split(".")[0] for p in LAKE_WRITER_SCHEMAS.glob("*.v1.json"))
+#: tables of the lake writer that the log pipeline does not produce: the audit-trail module's receiver stages
+#: them itself (tests/modules/test_audit_trail_script.py commits its rows through the writer)
+NOT_FROM_THE_PIPELINE = {"agent_audit"}
+MODULE_PINNED = sorted(
+    p.name.split(".")[0]
+    for p in LAKE_WRITER_SCHEMAS.glob("*.v1.json")
+    if p.name.split(".")[0] not in NOT_FROM_THE_PIPELINE
+)
 
 
 @pytest.mark.parametrize("table", MODULE_PINNED)
@@ -1082,6 +1089,62 @@ def test_execve_arguments_keep_their_order_past_a9_and_join_split_arguments():
     execve.update({"argc": "13", "a12_len": "6", "a12[0]": "ab", "a12[1]": "cdef"})
     rows = _process_rows({"audit": {"execve": execve}})
     assert rows[0]["process_cmd_line"] == " ".join([f"x{i}" for i in range(12)] + ["abcdef"])
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("tool --password=hunter2", "tool --password=[REDACTED]"),
+        ("tool --passwd secret", "tool --passwd [REDACTED]"),
+        ("tool --pass='secret value'", "tool --pass=[REDACTED]"),
+        ("tool --token tkn", "tool --token [REDACTED]"),
+        ("tool --secret s3cr3t", "tool --secret [REDACTED]"),
+        ("tool --api-key=abc", "tool --api-key=[REDACTED]"),
+        ("tool --apikey abc", "tool --apikey [REDACTED]"),
+        ("tool --key abc", "tool --key [REDACTED]"),
+        ("tool -psecret", "tool -p[REDACTED]"),
+        ("mkdir -p /srv/work", "mkdir -p /srv/work"),
+        ("ssh -p 2222 host", "ssh -p 2222 host"),
+        ("docker run -p8080 img", "docker run -p8080 img"),
+        ("tool DB_PASSWORD=abc", "tool DB_PASSWORD=[REDACTED]"),
+        ("tool app_secret=abc", "tool app_secret=[REDACTED]"),
+        ("tool auth_token=abc", "tool auth_token=[REDACTED]"),
+        (
+            "tool APIKEY=abc API_KEY=x ACCESS_KEY=y PRIVATE_KEY=z",
+            "tool APIKEY=[REDACTED] API_KEY=[REDACTED] ACCESS_KEY=[REDACTED] PRIVATE_KEY=[REDACTED]",
+        ),
+        (
+            "tool https://user:secret@example.com/path",
+            "tool https://user:[REDACTED]@example.com/path",
+        ),
+        ("tool Authorization: Bearer abc.def==", "tool Authorization: Bearer [REDACTED]"),
+        ("tool Authorization: Basic dXNlcjpwYXNz", "tool Authorization: Basic [REDACTED]"),
+        (
+            "tool " + "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiIxIn0.signature",
+            "tool [REDACTED]",
+        ),
+        ("tool " + "AK" + "IA" + "1234567890ABCDEF", "tool [REDACTED]"),
+    ],
+)
+def test_process_activity_redacts_command_line_secrets_at_write(command, expected):
+    argv = command.split()
+    rows = _process_rows({"audit": {"execve": {f"a{i}": arg for i, arg in enumerate(argv)}}})
+    assert rows[0]["process_cmd_line"] == expected
+
+
+def test_process_activity_keeps_safe_command_lines_and_redaction_is_idempotent():
+    command = "tool --mode inspect /tmp/example.txt"
+    rows = _process_rows(
+        {
+            "audit": {
+                "execve": {"a0": "tool", "a1": "--mode", "a2": "inspect", "a3": "/tmp/example.txt"}
+            }
+        }
+    )
+    assert rows[0]["process_cmd_line"] == command
+    redacted = ocsf.redact_command_line("tool --token=abc")
+    assert ocsf.redact_command_line(redacted) == redacted
+    assert ocsf.redact_command_line(None) is None and ocsf.redact_command_line("") == ""
 
 
 def test_a_record_with_no_executable_and_no_command_makes_no_process_row():
@@ -1178,3 +1241,48 @@ def test_a_siem_event_that_is_not_a_monitor_dns_record_makes_no_dns_row(full_log
     event = _siem_dns_event(_MON_NX)
     event["full_log"] = full_log
     assert _dns_rows(event) == []
+
+
+# ---------------------------------------------------------------- one event, one row per table
+def _split_config() -> dict:
+    cfg = config()
+    cfg["routes"]["vector/siem-alerts"]["only"] = ["detection_finding"]
+    cfg["routes"]["vector/siem-archives"]["except"] = ["detection_finding"]
+    return sidecar.load_config({"schema": sidecar.CONFIG_SCHEMA, **cfg})
+
+
+def test_an_alert_seen_on_both_manager_streams_is_stored_once():
+    rt, st = tables()
+    rows = [
+        json.loads(line)["table"]
+        for route in ("vector/siem-alerts", "vector/siem-archives")
+        for line in sidecar.handle_line(
+            json.dumps({"route": route, "event": alert(MODEL)}), _split_config(), rt, st, NOW
+        )
+    ]
+    assert len(rows) == len(set(rows)), rows
+    assert {"raw_archive", "detection_finding"} <= set(rows)
+    # the split loses no table: the two routes together give what one unsplit route gave
+    assert set(rows) == {
+        r["table"] for r in run({"route": "vector/siem-alerts", "event": alert(MODEL)})
+    }
+
+
+def test_an_unreadable_alert_line_keeps_its_raw_row():
+    rt, st = tables()
+    lines = sidecar.handle_line(
+        json.dumps({"route": "vector/siem-alerts", "line": "{truncated json"}),
+        _split_config(), rt, st, NOW,
+    )  # fmt: skip
+    assert "raw_archive" in {json.loads(line)["table"] for line in lines}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"only": ["detection_finding"], "except": ["raw_archive"]}, {"only": ["no_such"]}, {"except": "raw_archive"}],
+)  # fmt: skip
+def test_a_bad_table_split_is_refused(extra):
+    cfg = config()
+    cfg["routes"]["vector/siem-alerts"].update(extra)
+    with pytest.raises(sidecar.ConfigError):
+        sidecar.load_config({"schema": sidecar.CONFIG_SCHEMA, **cfg})

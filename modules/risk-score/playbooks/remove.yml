@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: export the ledger (export_first), stop and disable the timer, delete the units, the
+# settings, the expected list and the credential files. The data root (with the export in it) is kept
+# for the operator to archive or delete.
+- name: Remove the risk scorer
+  hosts: mod_risk_score_scorer
+  become: true
+  tasks:
+    - name: Export the ledger first
+      ansible.builtin.include_role:
+        name: risk_score
+        tasks_from: export
+    - name: Stop and disable the timer (a no-op when there never was one)
+      ansible.builtin.systemd_service:
+        name: hnx-risk-score-run.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+    - name: Remove the units, the settings, the expected list and the credentials
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/hnx-risk-score-run.timer
+        - /etc/systemd/system/hnx-risk-score-run.service
+        - /etc/hnx-modules/risk-score/risk.yml
+        - /etc/hnx-modules/risk-score/expected.yml
+        - /etc/hnx-modules/risk-score/risk.env
+        - /etc/hnx-modules/risk-score/credentials
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true

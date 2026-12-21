@@ -6,7 +6,7 @@
 #   purpose: Keep the CI runner host's spool supplied with single-use runner registrations minted with a repository-admin credential that never leaves the trusted side, remove registrations that were orphaned, and turn the repository's pool switch on only while the pool answers.
 #   owner: platform
 #   trigger: [manual, role:ci_runner]
-#   inputs: --repo, --host, --ssh-key, --labels; the forge token from HNX_CI_FORGE_TOKEN, or the forge CLI's own stored login (--token-command)
+#   inputs: --repo, --host and --tag (or --pool TAG=USER@ADDRESS, repeatable), --ssh-key, --labels; the forge token from HNX_CI_FORGE_TOKEN, or the forge CLI's own stored login (--token-command)
 #   outputs: registrations pushed over SSH to the host's forced command; deleted orphan registrations; the runner-selection variable
 #   exit:
 #     "0": stopped, or with --once one round done
@@ -26,6 +26,12 @@ the pool's name prefix, are offline and not busy, and are neither spooled nor he
 repository variable (the workflow's switch) to ``--on-value`` while the host answers with a golden
 image and slots, and to ``--off-value`` after ``--down-after`` seconds without that, so new workflow
 runs are never routed to a pool that is gone.
+
+One feeder can serve several runner hosts (``--pool TAG=USER@ADDRESS``, repeatable, one SSH key and
+known-hosts file for all). Each host is fed from its own status and buffer, its registrations are
+named ``hnx-ci-TAG-...`` and its orphans and idle runners are only those with that prefix, so one
+host's spooled registrations are never another's orphans. The switch is on while any host answers
+and off only once none has for ``--down-after``. A host that fails does not stop the others' round.
 """
 
 from __future__ import annotations
@@ -215,12 +221,37 @@ def new_name(tag: str) -> str:
     return f"{PREFIX}{tag}-{time.strftime('%m%d%H%M%S', time.gmtime())}-{secrets.token_hex(3)}"
 
 
-class Feeder:
-    def __init__(self, forge: Forge, host: Host, args, clock=time.monotonic):
-        self.forge, self.host, self.args, self.clock = forge, host, args, clock
-        self.extras = list(getattr(args, "extras", []) or [])  # [(Forge, labels, tag)]
+class Target:
+    """One pool host the feeder serves: its tag, its forced-command client and what is scoped to
+    it. ``scope`` is the runner-name prefix that is this host's alone: with one ``--host`` it is the
+    whole pool's ``hnx-ci-`` (as always); with ``--pool`` it is ``hnx-ci-<tag>-``, so one host's
+    spooled registrations are never another host's orphans or idle runners."""
+
+    def __init__(self, tag: str, host, scoped: bool, clock_now: float):
+        self.tag, self.host = tag, host
+        self.scope = f"{PREFIX}{tag}-" if scoped else PREFIX
+        self.scoped = scoped
+        self.last_live = clock_now
+        self.status: dict | None = None  # this round's answer, None when it gave none
         self.seen: dict[int, float] = {}  # runner id -> when this process first saw it idle
-        self.last_live = clock()
+
+    def extra_tag(self, tag: str) -> str:
+        """The name tag of an ``--also`` repository's registrations on this host."""
+        return f"{self.tag}-{tag}" if self.scoped else tag
+
+
+class Feeder:
+    """``host`` is one Host (the single ``--host``/``--tag`` form) or a list of ``(tag, Host)``
+    pairs (``--pool``): every round each host is fed from its own status and buffer, and the pool
+    switch stays on while any host answers."""
+
+    def __init__(self, forge: Forge, host, args, clock=time.monotonic):
+        self.forge, self.args, self.clock = forge, args, clock
+        scoped = isinstance(host, list)
+        pairs = host if scoped else [(args.tag, host)]
+        self.targets = [Target(t, h, scoped, clock()) for t, h in pairs]
+        self.host = self.targets[0].host
+        self.extras = list(getattr(args, "extras", []) or [])  # [(Forge, labels, tag)]
         self.rounds = 0
         self.routed: str | None = None
 
@@ -234,27 +265,53 @@ class Feeder:
 
     def round(self) -> None:
         self.rounds += 1
-        try:
-            st = self.host.status()
-        except Exception as e:  # unreachable, refused, garbled: the pool is not answering
-            print(f"feeder: host status failed: {e}", flush=True)
-            if self.clock() - self.last_live > self.args.down_after:
-                self.route(self.args.off_value)
-            raise
-        if st.get("golden") and st.get("slots_total", 0) > 0:
-            self.last_live = self.clock()
+        errors: list[Exception] = []
+        for t in self.targets:
+            t.status = None
+            try:
+                t.status = t.host.status()
+            except Exception as e:  # unreachable, refused, garbled: the host is not answering
+                print(f"feeder: host {t.tag} status failed: {e}", flush=True)
+                errors.append(e)
+                continue
+            if t.status.get("golden") and t.status.get("slots_total", 0) > 0:
+                t.last_live = self.clock()
+        # on while any host answers; off only once none has for --down-after
+        now = self.clock()
+        if any(self.answering(t) for t in self.targets):
             self.route(self.args.on_value)
-        elif self.clock() - self.last_live > self.args.down_after:
+        elif all(now - t.last_live > self.args.down_after for t in self.targets):
             self.route(self.args.off_value)
+        for t in self.targets:
+            if t.status is None:
+                continue
+            try:
+                self.feed(t)
+            except Exception as e:
+                print(f"feeder: host {t.tag} round failed: {type(e).__name__}: {str(e)[:300]}",
+                      flush=True)  # fmt: skip
+                errors.append(e)
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise RuntimeError("; ".join(f"{type(e).__name__}: {str(e)[:100]}" for e in errors))
+
+    @staticmethod
+    def answering(t: Target) -> bool:
+        return bool(t.status and t.status.get("golden") and t.status.get("slots_total", 0) > 0)
+
+    def feed(self, t: Target) -> None:
+        st = t.status
         if st.get("golden"):
             room = wanted(st, self.args.buffer)
             unmet = 0  # queued jobs of the other repositories no registration covers yet
             # another repository's registrations only against its queued jobs, first: its jobs
             # wait for them, where the main repository's buffer is only a head start
             for forge, labels, tag in self.extras:
+                xtag = t.extra_tag(tag)
                 try:
                     queued = forge.queued_jobs(labels)
-                    need = queued - supply(st, tag)
+                    need = queued - supply(st, xtag)
                 except Exception as e:  # its API failing must not stop the main repository's feed
                     print(
                         f"feeder: {tag} demand failed: {type(e).__name__}: {str(e)[:200]}",
@@ -262,31 +319,32 @@ class Feeder:
                     )
                     continue
                 # spooled registrations only cover a queue once a slot takes them
-                unmet += max(0, queued - booting(st, tag))
+                unmet += max(0, queued - booting(st, xtag))
                 for _ in range(
                     max(0, min(need, st.get("slots_total", 0) - len(st.get("spooled", []))))
                 ):
-                    name = new_name(tag)
-                    self.host.put(name, forge.mint(name, labels))
+                    name = new_name(xtag)
+                    t.host.put(name, forge.mint(name, labels))
                     st.setdefault("spooled", []).append(name)
                     room = max(0, room - 1)
             for _ in range(room):
-                name = new_name(self.args.tag)
-                self.host.put(name, self.forge.mint(name, self.args.labels))
+                name = new_name(t.tag)
+                t.host.put(name, self.forge.mint(name, self.args.labels))
                 st.setdefault("spooled", []).append(name)
-            self.reclaim(st, unmet)
+            self.reclaim(t, unmet)
         if self.rounds % self.args.reap_every == 1 or self.args.reap_every == 1:
             for forge in [self.forge, *(e[0] for e in self.extras)]:
-                for r in orphans(forge.runners(), held(st)):
+                for r in orphans(forge.runners(), held(st), t.scope):
                     forge.delete_runner(r["id"])
                     print(f"feeder: removed orphan registration {r['name']}", flush=True)
 
-    def reclaim(self, st: dict, unmet: int) -> None:
+    def reclaim(self, t: Target, unmet: int) -> None:
         """Free slots held by idle runners, so a repository's idle VMs never starve another's
         queued jobs: when queued jobs of an ``--also`` repository wait and no slot is free, the
         main repository's idle runners are deleted (their VMs power off) one for one; and every
         repository's runners idle longer than ``--idle-ttl`` go too (all but ``--buffer`` of the
-        main repository's, which are its head start)."""
+        main repository's, which are its head start). Only this host's runners are considered."""
+        st, seen = t.status, t.seen
         now = self.clock()
         free = sum(1 for s in st.get("slots", {}).values() if s.get("state") in IDLE)
         ttl = getattr(self.args, "idle_ttl", 0)
@@ -296,22 +354,22 @@ class Feeder:
         for forge, keep, starving in [(self.forge, self.args.buffer, unmet)] + [
             (e[0], 0, 0) for e in self.extras
         ]:
-            idle = idle_runners(forge.runners())
+            idle = idle_runners(forge.runners(), t.scope)
             ids = {r["id"] for r in idle}
-            for rid in [k for k in self.seen if k not in ids]:
-                del self.seen[rid]
+            for rid in [k for k in seen if k not in ids]:
+                del seen[rid]
             for r in idle:
-                self.seen.setdefault(r["id"], now)
-            idle.sort(key=lambda r: self.seen[r["id"]])  # oldest first
+                seen.setdefault(r["id"], now)
+            idle.sort(key=lambda r: seen[r["id"]])  # oldest first
             kill = []
             if starving > 0 and free == 0:
                 kill = idle[:starving]
             if due:
-                old = [r for r in idle if now - self.seen[r["id"]] >= ttl]
+                old = [r for r in idle if now - seen[r["id"]] >= ttl]
                 kill += [r for r in old[: max(0, len(idle) - keep)] if r not in kill]
             for r in kill:
                 forge.delete_runner(r["id"])
-                self.seen.pop(r["id"], None)
+                seen.pop(r["id"], None)
                 print(f"feeder: released idle runner {r['name']}", flush=True)
 
 
@@ -330,8 +388,17 @@ def parse(argv: list[str]):
     p.add_argument("--repo", required=True, help="owner/name")
     p.add_argument(
         "--host",
-        required=True,
-        help="the slots' account on the runner host (its key is forced to feed): user@address",
+        help="the slots' account on the runner host (its key is forced to feed): user@address; "
+        "one host, named by --tag",
+    )
+    p.add_argument(
+        "--pool",
+        action="append",
+        default=[],
+        metavar="TAG=USER@ADDRESS",
+        help="a runner host with its own tag (repeatable; instead of --host and --tag): one "
+        "feeder serves them all with the one --ssh-key and --known-hosts, each host with its own "
+        "buffer and its own hnx-ci-TAG- registrations; the switch stays on while any answers",
     )
     p.add_argument("--ssh-key", required=True)
     p.add_argument("--known-hosts")
@@ -347,7 +414,7 @@ def parse(argv: list[str]):
         default="",
         help="the repository variable the workflow reads as the pool's on/off switch",
     )
-    p.add_argument("--tag", default="pool", help="a short word in every runner name")
+    p.add_argument("--tag", help="a short word in every runner name (default: pool)")
     p.add_argument("--buffer", type=int, default=2)
     p.add_argument("--interval", type=float, default=15.0)
     p.add_argument("--reap-every", type=int, default=20)
@@ -377,7 +444,23 @@ def parse(argv: list[str]):
         if len(parts) != 3 or "/" not in parts[0] or not parts[2].isalnum():
             p.error(f"bad --also {spec!r}: OWNER/NAME=LABEL,LABEL=TAG")
         a.extras.append((parts[0], [x for x in parts[1].split(",") if x], parts[2]))
-    if not a.labels or a.buffer < 0 or a.reap_every < 1 or not a.tag.isalnum():
+    if a.pool:
+        if a.host or a.tag:
+            p.error("--pool replaces --host and --tag; give one form or the other")
+        a.pools = []
+        for spec in a.pool:
+            tag, sep, target = spec.partition("=")
+            if not sep or not tag.isalnum() or not target:
+                p.error(f"bad --pool {spec!r}: TAG=USER@ADDRESS (TAG letters and digits)")
+            if tag in [x[0] for x in a.pools]:
+                p.error(f"--pool tag {tag!r} given twice")
+            a.pools.append((tag, target))
+    else:
+        if not a.host:
+            p.error("one of --host or --pool is required")
+        a.tag = a.tag or "pool"
+        a.pools = [(a.tag, a.host)]
+    if not a.labels or a.buffer < 0 or a.reap_every < 1 or not all(t.isalnum() for t, _ in a.pools):
         p.error("bad --labels, --buffer, --reap-every or --tag")
     return a
 
@@ -386,7 +469,8 @@ def main(argv: list[str]) -> int:
     args = parse(argv)
     token = token_from(args)
     args.extras = [(Forge(repo, token), labels, tag) for repo, labels, tag in args.extras]
-    feeder = Feeder(Forge(args.repo, token), Host(args.host, args.ssh_key, args.known_hosts), args)
+    hosts = [(t, Host(addr, args.ssh_key, args.known_hosts)) for t, addr in args.pools]
+    feeder = Feeder(Forge(args.repo, token), hosts if args.pool else hosts[0][1], args)
     while True:
         try:
             feeder.round()

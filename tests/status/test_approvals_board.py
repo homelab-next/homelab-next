@@ -254,7 +254,8 @@ def test_every_badge_and_button_colour_is_wcag_aa_on_its_actual_background():
     )
     names = {r[0] for r in rules}
     for needed in ("sev-critical", "sev-high", "sev-medium", "sev-low", "sev-none", "kind-prop",
-                   "kind-done", "kind-esc", "kind-sup", "kind-act", "cnt", "armed"):  # fmt: skip
+                   "kind-done", "kind-esc", "kind-sup", "kind-act", "cnt", "armed",
+                   "vd-sky", "vd-stale", "vd-warn"):  # fmt: skip
         assert needed in names, needed
     for name, var, r, g, b, a in rules:
         fg = _rgb(t[var])
@@ -267,6 +268,18 @@ def test_every_badge_and_button_colour_is_wcag_aa_on_its_actual_background():
     for var in ("ap-amber", "ap-note", "ap-crit", "ap-low"):
         for surface in surfaces:
             assert _ratio(_rgb(t[var]), surface) >= 4.5, var
+
+
+@pytest.mark.static
+def test_invariant_grid_cells_are_wcag_aa_on_the_panel():
+    """A cell is status colour on the panel; a failing cell is the page background on a filled
+    status colour; a deferred cell has a dotted border."""
+    t = _vars()
+    panel, bg = _rgb(t["panel"]), _rgb(t["bg"])
+    for var in ("ok", "warn", "unknown", "mute"):
+        assert _ratio(_rgb(t[var]), panel) >= 4.5, var
+    assert _ratio(bg, _rgb(t["fail"])) >= 4.5
+    assert ".cell.fail{color:var(--bg);background:var(--fail)" in _CSS
 
 
 @pytest.mark.static
@@ -386,6 +399,13 @@ def test_unknown_first_token_is_the_agent_when_not_in_the_roster(served, board):
         ("validated", "vd-ok", "validated"),
         ("VALIDATED-WITH-CAVEATS", "vd-caveat", "validated with caveats"),
         ("CONTRADICTED", "vd-bad", "contradicted"),
+        ("NOT-URGENT", "vd-sky", "not urgent"),
+        ("STALE", "vd-stale", "stale"),
+        ("SCOPE-MISMATCH", "vd-warn", "scope mismatch"),
+        ("DUPLICATE", "vd-warn", "duplicate"),
+        ("SUPERSEDED", "vd-warn", "superseded"),
+        ("duplicate", "vd-warn", "duplicate"),
+        ("validated with caveats", "vd-caveat", "validated with caveats"),
     ],
 )
 def test_verdict_badge_colours(served, board, verdict, cls, label):  # noqa: F811
@@ -398,7 +418,7 @@ def test_verdict_badge_colours(served, board, verdict, cls, label):  # noqa: F81
 
 
 @pytest.mark.parametrize(
-    "verdict", ["unvalidated", "SOMETHING-NEW", "STALE", "", "validated-ish", "<b>x</b>"]
+    "verdict", ["unvalidated", "SOMETHING-NEW", "STALE-ISH", "", "validated-ish", "<b>x</b>"]
 )
 def test_unknown_or_missing_verdict_stays_dashed_grey_never_green(served, board, verdict):  # noqa: F811
     c = _card(
@@ -411,12 +431,16 @@ def test_unknown_or_missing_verdict_stays_dashed_grey_never_green(served, board,
         and "vd-ok" not in head
         and "vd-caveat" not in head
         and "vd-bad" not in head
+        and "vd-sky" not in head
+        and "vd-stale" not in head
+        and "vd-warn" not in head
     )
     assert "<b>x</b>" not in c
 
 
 def test_verdict_and_light_green_are_distinct_and_aa_in_css():
     assert ".vd-ok{" in _CSS and ".vd-caveat{" in _CSS and ".vd-bad{" in _CSS
+    assert ".vd-sky{" in _CSS and ".vd-stale{" in _CSS and ".vd-warn{" in _CSS
     t = _vars()
     assert t["ap-low"] != t["vd-lite"]
 
@@ -445,3 +469,12 @@ def test_hostile_text_in_header_and_body_is_inert(served, board):  # noqa: F811
 def test_a_request_with_no_text_body_still_shows_its_params(served, board):  # noqa: F811
     c = _card(_vget(served, board, [_row(5, action="service.restart")]), 5)
     assert "grace_s" in c and "service.restart" in c and "unvalidated" in c
+
+
+def test_eight_verdicts_map_to_six_classes_and_no_unknown_word_is_green():
+    from homelabnext.status.approvals import _VERDICT_CLASS, verdict_badge
+
+    assert len(_VERDICT_CLASS) == 8
+    assert len(set(_VERDICT_CLASS.values())) == 6
+    for word in ("STALE-ISH", "MAYBE", "", "validated-ish", "OK"):
+        assert "vd-ok" not in verdict_badge(word)

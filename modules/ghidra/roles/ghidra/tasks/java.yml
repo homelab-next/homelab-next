@@ -1,10 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # The pinned JDK from the distribution's packages (install-time egress), held to its major version.
+# The package list is refreshed only when something is missing: on a guest that is closed again a
+# refresh would fail, and a rerun needs none.
+- name: Read the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
 - name: Install the JDK, unzip and (for the delivery account) rsync
   ansible.builtin.apt:
-    name: "{{ [ghidra_jdk_package, 'unzip'] + (['rsync'] if ghidra_delivery_user != '' else []) }}"
+    name: "{{ ghidra_packages }}"
     state: present
     cache_valid_time: 3600
+  vars:
+    ghidra_packages: "{{ [ghidra_jdk_package, 'unzip'] + (['rsync'] if ghidra_delivery_user != '' else []) }}"
+  when: ghidra_packages | difference(ansible_facts.packages.keys() | list) | length > 0
 
 - name: Resolve the java binary
   ansible.builtin.command:

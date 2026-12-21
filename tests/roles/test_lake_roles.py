@@ -821,6 +821,47 @@ def test_trino_refuses_to_run_without_access_rules_unless_unrestricted_is_said(f
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
 
+def _restarts(tmp_path: Path) -> int:
+    log = tmp_path / "docker.log"
+    return (
+        sum(" restart trino" in line for line in log.read_text().splitlines())
+        if log.exists()
+        else 0
+    )
+
+
+def test_a_changed_rules_file_alone_owes_no_engine_restart_but_the_rules_config_and_their_removal_do(
+    tmp_path,
+):
+    # LL-750: the engine rereads lake-access.json every security.refresh-period, so one changed
+    # grant must not restart it (every running query would fail); the properties file is read only
+    # at start, and removing the rules changes what the engine enforces, so those still restart.
+    rules = tmp_path / "rules.json"
+    rules.write_text('{"catalogs": []}\n')
+    env = {**TRINO_SECRETS, **_fake_docker(tmp_path, has_image=True)}
+
+    def run(**kw):
+        v = trino_vars(tmp_path, trino_start=True, **kw)
+        r = run_role(tmp_path, TRINO, "main", v, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    run(trino_access_rules_src=str(rules))  # first install: the engine is told, so it restarts
+    assert _restarts(tmp_path) == 1
+    run(trino_access_rules_src=str(rules))
+    assert _restarts(tmp_path) == 1  # unchanged: nothing owed
+    rules.write_text('{"catalogs": [{"allow": "read-only"}]}\n')
+    run(trino_access_rules_src=str(rules))
+    etc = tmp_path / "app" / "etc"
+    assert "read-only" in (etc / "lake-access.json").read_text()  # the new grant is on disk
+    assert _restarts(tmp_path) == 1  # and the engine was not restarted
+    (etc / "access-control.properties").write_text("access-control.name=file\n")  # config drifts
+    run(trino_access_rules_src=str(rules))
+    assert _restarts(tmp_path) == 2  # the rules config changed back: restart
+    run()  # no rules given: both files are removed
+    assert not (etc / "lake-access.json").exists()
+    assert _restarts(tmp_path) == 3
+
+
 @pytest.mark.static
 def test_the_shipped_example_rules_let_only_the_maintenance_user_change_the_lake():
     rules = json.loads((Path(TRINO) / "files" / "lake-access.example.json").read_text())
@@ -960,6 +1001,7 @@ class _Engine(http.server.ThreadingHTTPServer):
         self.stuck = stuck  # a cancel and kill_query do not stop the hung query
         self.killed: set[str] = set()
         self.users: list[str] = []
+        self.polls = 0  # GETs of a hung query's nextUri: the client knows the query by then
 
 
 class _EngineHandler(http.server.BaseHTTPRequestHandler):
@@ -975,6 +1017,7 @@ class _EngineHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):  # polling a hung query: never done
+        self.server.polls += 1
         self._json(
             {"id": "q_hung_1", "nextUri": f"http://localhost:{self.server.server_port}{self.path}"}
         )
@@ -1215,7 +1258,7 @@ def test_maintenance_cancels_the_running_query_and_alerts_on_sigterm(maintenance
     proc = maintenance.start(engine, notify)
     try:
         for _ in range(100):
-            if any("expire_snapshots" in s for s in engine.statements):
+            if engine.polls and any("expire_snapshots" in s for s in engine.statements):
                 break
             time.sleep(0.1)
         else:
@@ -1608,7 +1651,7 @@ def test_sigterm_while_listing_the_tables_writes_state_and_alerts(maintenance):
     proc = maintenance.start(engine, notify, cfg=FAST_CANCEL)
     try:
         for _ in range(100):
-            if any("information_schema.tables" in x for x in engine.statements):
+            if engine.polls and any("information_schema.tables" in x for x in engine.statements):
                 break
             time.sleep(0.1)
         else:

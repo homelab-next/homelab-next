@@ -35,7 +35,8 @@ c. *Cancel ends the whole session*, every descendant included, a ``setsid`` one 
 d. *No progress is a stall.* ``progress`` liveness counts gateway-corroborated ``call`` records,
    and falls back to ``cpu`` while the gateway's records lag or it dropped some.
 e. *Classes come from typed signals.*
-   - ``TurnCap`` comes from the ``end`` record.
+   - ``TurnCap`` comes from the ``end`` record, and so does ``Stalled`` when the runtime's own
+     no-chunk timer ended the turn (uncorroborated; the launcher's timer is the other source).
    - Exit statuses map through the provider's ``exit_classes``; an unmapped one is ``Internal``.
    - A connection refused by the gateway is ``BackendFault``.
    - A self-reported ``ContextExceeded`` needs a gateway record (``error_code``

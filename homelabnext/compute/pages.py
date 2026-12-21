@@ -17,7 +17,7 @@ from homelabnext.status.agents.pages import _table
 from homelabnext.status.render import _e, nav_html, shell_html
 
 from .baselines import coverage
-from .loader import load_fleet, load_registry_for, registry_placement
+from .loader import load_fleet, load_registry_for, registry_placement, registry_stateful
 from .model import ComputeError
 from .zones import open_site
 
@@ -68,13 +68,15 @@ class BaselineSite:
     def _main(self) -> str:
         try:
             zones, domain = open_site(self.site)
+            reg = load_registry_for(self.site)
             fleet = load_fleet(
                 self.directory,
                 zones,
                 domain=domain or "example.internal",
                 baselines_path=self.baselines_path,
                 require_baselines=False,
-                placement=registry_placement(load_registry_for(self.site)),
+                placement=registry_placement(reg),
+                stateful=registry_stateful(reg),
             )
         except (ComputeError, OSError, ValueError) as exc:
             return f'<h2>Baselines</h2><p class="s fail">cannot load the guests</p><pre>{_e(exc)}</pre>'

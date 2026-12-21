@@ -4,8 +4,9 @@ summary_of: outline:sha256:307e554cc253d6af
 ---
 # ADR-0013: One read-only status hub over registered status sources
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-20
+- **Amended:** 2026-12-19 by the operator (decision 1: the root page answers by the viewer's grant)
 - **Amended:** 2026-10-20 by ADR-0017 stage 2b (the Approvals page, decision 1's one exception);
   by ADR-0033 (the hub's readers have TLP ceilings, stage 1b decision 1)
 - **Amended:** 2026-11-08 by ADR-0050, proposed (decision 1's detail tier gains one reader beyond
@@ -36,6 +37,8 @@ work.
    approver group, a same-origin check, a CSRF token and the digest the person saw. The hub holds
    no broker state and decides nothing: it relays the person's decision, and the broker judges it
    again.
+
+   *The root page answers by grant (amended 2026-12-19).* `GET /` serves one of two pages. A request that passes the trusted front door and holds a viewer group (stage 1b decision 3) is granted `red` (ADR-0033 decision 8) and receives the HUD: the same status data, unreleased, arranged as what needs the person now, with every figure written in words. The view is access-logged, at most one line per person per page per hour, because the HUD reloads itself; refusals and decisions are always logged. Every other request receives the public page, the document through its release transform, exactly as before; it is not refused and not redirected. `/index.html` and `/status.json` remain the public view for every viewer, signed in or not. Without a configured HUD or front door, `/` is the public page for everyone. The HUD's further pages live under `/hud`, a withheld route.
 2. **Every status source is registered**, as `status_sources:` of the service that offers it in
    the registry (additive, `service.json` 2.1): `id`, `kind` (`poll-http-json`, `poll-file`,
    `push-event`; `poll-prometheus` reserved for stage 2), the target **by registry name**

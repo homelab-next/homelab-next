@@ -2828,6 +2828,50 @@ def test_clamav_scans_the_paths_that_exist_and_health_wants_fresh_signatures(fir
 
 
 def _first(tmp_path):
+    share = tmp_path / "share"
+    share.mkdir()
+    db = tmp_path / "clamdb"
+    db.mkdir()
+    # as clamscan does: append to the --log file, one line for each hit of this run
+    cli = fake(
+        tmp_path / "clamscan",
+        f"""import os, sys
+log = next(a for a in sys.argv if a.startswith("--log="))[6:]
+hit = os.path.exists({str(tmp_path / "hit")!r})
+open(log, "a").write("/srv/x: Sample FOUND\\n" if hit else "\\n")
+sys.exit(1 if hit else 0)
+""",
+    )
+    v = scanner_vars(tmp_path, "clamav", clamav_paths=[str(share)], clamav_cli=cli, clamav_database_dir=str(db),
+                     clamav_freshclam_config=str(tmp_path / "freshclam.conf"),
+                     clamav_known_files=[{"sha256": "ab" * 32, "size": 42, "reason": "a research sample"}])  # fmt: skip
+    return {"role": "clamav", "tasks_from": "config", "extra_vars": v, "setup": {"v": v, "db": db}}
+
+
+@first_run(_first)
+def test_clamav_report_holds_one_run_and_known_files_are_exact(first):
+    r, tmp_path = first
+    v, known = first.setup["v"], first.setup["db"] / "hnx-known-files.sfp"
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert known.read_text() == "ab" * 32 + ":42:known-file-1\n"
+    report = Path(v["clamav_state_dir"]) / "clamscan.log"
+    (tmp_path / "hit").write_text("")
+    run_scan(tmp_path)
+    run_scan(tmp_path)
+    assert report.read_text().count("FOUND") == 1  # two runs, one file
+    (tmp_path / "hit").unlink()
+    run_scan(tmp_path)
+    assert "FOUND" not in report.read_text()  # the file is gone, and so is the find
+    bad = run_role(
+        tmp_path, "clamav", "config",
+        {**v, "clamav_known_files": [{"sha256": "AB" * 32, "size": 42, "reason": "x"}]},
+    )  # fmt: skip
+    assert bad.returncode != 0 and "64 lower-case hexadecimal" in " ".join(bad.stdout.split())
+    cleared = run_role(tmp_path, "clamav", "config", {**v, "clamav_known_files": []})
+    assert cleared.returncode == 0 and not known.exists()
+
+
+def _first(tmp_path):
     conf = tmp_path / "freshclam.conf"
     conf.write_text("DatabaseMirror database.clamav.net\n")
     v = scanner_vars(tmp_path, "clamav", clamav_paths=["/srv"], clamav_freshclam_config=str(conf),
@@ -2887,14 +2931,14 @@ def test_trivy_scans_the_root_filesystem_and_writes_an_sbom(first, vulns, ok):
     run_scan(tmp_path)
     runs = (tmp_path / "trivy.log").read_text().splitlines()
     assert runs[0].startswith(
-        "rootfs --quiet --severity HIGH,CRITICAL --skip-db-update --scanners vuln --format json"
+        "rootfs --quiet --severity HIGH,CRITICAL --skip-db-update --timeout 30m --scanners vuln --format json"
     )
     assert runs[0].endswith(
         " --skip-dirs /proc,/sys,/dev,/run,/var/lib/docker,/var/lib/containers /"
     )
     # the SBOM run carries the same database options as the scan (offline guests, mirrors)
     assert runs[1] == (
-        "rootfs --quiet --severity HIGH,CRITICAL --skip-db-update --format cyclonedx --output "
+        "rootfs --quiet --severity HIGH,CRITICAL --skip-db-update --timeout 30m --format cyclonedx --output "
         f"{tmp_path / 'state' / 'sbom.cdx.json'} "
         "--skip-dirs /proc,/sys,/dev,/run,/var/lib/docker,/var/lib/containers /"
     )
@@ -2939,8 +2983,10 @@ def _first(tmp_path):
             # pinned only: an empty version (the repository's newest) is refused for every profile
             {"trivy_version": ""},
             {"trivy_db_repository": "mirror db"},
-            {"trivy_repository": "http://mirror.example.internal/deb"},
-            {"trivy_key_fingerprints": []},
+            {"trivy_release_url": "http://mirror.example.internal/trivy"},
+            # a version moved without its sums, and a sum that is not one
+            {"trivy_version": "0.78.0"},
+            {"trivy_checksums": {"x86_64": "abc", "aarch64": "0" * 64}},
         ],
     }
 
@@ -2959,10 +3005,12 @@ def test_trivy_installs_the_pinned_version_and_holds_it():
 
     role = Path(__file__).resolve().parents[2] / "ansible" / "roles" / "trivy"
     tasks = yaml.safe_load((role / "tasks" / "main.yml").read_text(encoding="utf-8"))
-    installs = [t["ansible.builtin.apt"] for t in tasks if "ansible.builtin.apt" in t]
-    assert [i["name"] for i in installs if "trivy" in str(i.get("name"))] == [
-        "trivy={{ trivy_version }}"
-    ]
+    install = yaml.safe_load((role / "tasks" / "install.yml").read_text(encoding="utf-8"))
+    (block,) = [t["block"] for t in install if "block" in t]
+    (fetch,) = [t["ansible.builtin.get_url"] for t in block if "ansible.builtin.get_url" in t]
+    assert fetch["checksum"] == "sha256:{{ trivy_checksums[trivy_architecture] }}"
+    (apt,) = [t["ansible.builtin.apt"] for t in block if "ansible.builtin.apt" in t]
+    assert apt["deb"] == fetch["dest"] and apt["allow_change_held_packages"] is True
     holds = [
         t["ansible.builtin.dpkg_selections"]
         for t in tasks
@@ -2971,6 +3019,16 @@ def test_trivy_installs_the_pinned_version_and_holds_it():
     assert holds == [{"name": "trivy", "selection": "hold"}]
     defaults = yaml.safe_load((role / "defaults" / "main.yml").read_text(encoding="utf-8"))
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", defaults["trivy_version"])
+    assert defaults["trivy_checksums_release"] == defaults["trivy_version"]
+    spec = yaml.safe_load((role / "meta" / "argument_specs.yml").read_text(encoding="utf-8"))
+    options = spec["argument_specs"]["main"]["options"]
+    for name in (
+        "trivy_version",
+        "trivy_release_url",
+        "trivy_checksums_release",
+        "trivy_checksums",
+    ):
+        assert options[name]["default"] == defaults[name], name
 
 
 # ---------------------------------------------------------------- auditd

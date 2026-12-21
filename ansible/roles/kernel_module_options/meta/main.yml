@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: Kernel module options for a host that already has the module - checked option lines in /etc/modprobe.d, and a read-only check of the value the running module holds.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

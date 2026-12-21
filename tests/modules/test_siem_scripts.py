@@ -179,7 +179,7 @@ CFG = {"source": "svc:siem", "tlp": "red", "detections": {"900200": "det:ssh-off
 ALERT = {
     "timestamp": "2026-11-22T10:00:00.123+0000", "id": "1700000000.654321",
     "rule": {"id": "900200", "level": 12, "description": "Off-baseline SSH login"},
-    "agent": {"name": "hnx-agents-01"},
+    "agent": {"name": "agents-host"},
     "data": {"srcip": SOURCE_IP, "srcuser": "root"},
 }  # fmt: skip
 
@@ -193,7 +193,7 @@ def test_the_event_is_the_schemas_and_its_id_is_the_librarys():
     assert event["data"]["detection"] == "det:ssh-offbaseline"
     assert event["data"]["observed_at"] == "2026-11-22T10:00:00.123+00:00"
     assert event["tlp"] == "red" and event["severity"] == "high"
-    assert {"kind": "host", "value": "hnx-agents-01"} in event["data"]["entities"]
+    assert {"kind": "host", "value": "agents-host"} in event["data"]["entities"]
     assert {"kind": "ip", "value": SOURCE_IP} in event["data"]["entities"]
 
 

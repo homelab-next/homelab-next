@@ -191,6 +191,11 @@ SOURCES: dict[str, tuple[str, str]] = {
     "role:freshrss/freshrss_image": ("github", "FreshRSS/FreshRSS"),
     "role:research/research_image": ("github", "LearningCircuit/local-deep-research"),
     "role:gitea/gitea_image": ("github", "go-gitea/gitea"),
+    "role:update_relay/update_relay_image": (
+        "none",
+        "the Canonical-maintained squid image (docker.io/ubuntu/squid, tag <squid version>-<ubuntu release>_<channel>), "
+        "rebuilt for security fixes: compare its tags on the registry by hand and keep the stable channel",
+    ),
     "role:searxng/searxng_image": (
         "none",
         "the project publishes dated container builds (docker.io/searxng/searxng, tag <year>.<month>.<day>-<commit>) "
@@ -434,6 +439,10 @@ NOTES: dict[str, str] = {
         "an image (modules/caddy): bump the tag and its digest together, with product.version in "
         "modules/caddy/module.yml, the lab registry's version and the CI CADDY_VERSION/CADDY_SHA512"
     ),
+    "role:trivy/trivy_version": (
+        "moves with trivy_checksums_release and trivy_checksums (x86_64 and aarch64), taken from the "
+        "release's trivy_<version>_checksums.txt"
+    ),
     "role:caddy/caddy_lego_version": (
         "moves with caddy_lego_checksums and caddy_lego_checksums_release, and with role openbao's "
         "lego pin (tools/tests/test_pin_consistency.py holds them equal)"
@@ -642,6 +651,11 @@ NOTES: dict[str, str] = {
         "an image (modules/trino): bump the tag and its digest together, with product.version in "
         "modules/trino/module.yml and the lab registry's version; read the release notes of every "
         "version crossed (catalog properties and procedure options change between releases)"
+    ),
+    "role:update_relay/update_relay_image": (
+        "an image (modules/update-relay): bump the tag and its digest together, with the default in "
+        "the role's argument_specs; the relay keeps no data, so a bump needs no export and the role "
+        "only refuses a target that is not pinned by tag and digest of the same repository"
     ),
     "role:searxng/searxng_image": (
         "an image (modules/searxng): bump the tag and its digest together, with product.version in "

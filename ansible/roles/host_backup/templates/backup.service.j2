@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role host_backup, control backup); local changes are overwritten.
+[Unit]
+Description=homelabnext file-level host backup to the backup server (control backup)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile={{ host_backup_env_file }}
+# the job's last-run record (role last_run), written on start and again on stop, whatever
+# the outcome; a writer problem never changes the job's own result (the - prefix)
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ host_backup_last_run_dir }} --group {{ host_backup_last_run_group }} --job timer:host_backup/backup --unit %n --calendar "{{ host_backup_schedule }}" --delay 900
+ExecStart=/usr/local/libexec/homelabnext/host-backup
+Nice=10
+IOSchedulingClass=idle
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ host_backup_last_run_dir }} --group {{ host_backup_last_run_group }} --job timer:host_backup/backup --unit %n --calendar "{{ host_backup_schedule }}" --delay 900

@@ -52,7 +52,7 @@ BUS_USERS = [
 ]  # fmt: skip
 EVENTS = {
     "events_bus_logical_id": "events",
-    "events_bus_archive_url": "https://releases.example.internal/nats-server-v2.15.2-linux-amd64.tar.gz",
+    "events_bus_archive_url": "https://releases.example.internal/nats-server-v2.15.3-linux-amd64.tar.gz",
     "events_bus_archive_sha256": SHA,
     "events_bus_users": BUS_USERS,
     "events_bus_streams": [{"name": "LAB", "subject_prefix": "lab", "max_bytes": 1048576}],
@@ -175,7 +175,7 @@ def test_events_bus_refuses_bad_inputs(tmp_path):
         {"events_bus_listen_address": "0.0.0.0"},  # no-raw-endpoint: allow the refused wildcard
         # loopback only until the role has a TLS listener (a password would cross the wire)
         {"events_bus_listen_address": HUB_ADDR},
-        {"events_bus_archive_url": "http://releases.example.internal/nats-server-v2.15.2-linux-amd64.tar.gz"},
+        {"events_bus_archive_url": "http://releases.example.internal/nats-server-v2.15.3-linux-amd64.tar.gz"},
         {"events_bus_archive_url": "https://releases.example.internal/nats-server-v2.14.0-linux-amd64.tar.gz"},
         {"events_bus_archive_sha256": "0"},
         # the subject ceiling, token by token (not only the literal spellings)
@@ -690,6 +690,76 @@ def test_status_hub_on_loopback_needs_no_remote_flag(tmp_path):
     unit = _directives(files["hnx-hub.service"])
     assert "--allow-remote" not in unit["ExecStart"][0] and "SupplementaryGroups" not in unit
     assert "approvals" not in yaml.safe_load(files["agents.yml"])
+
+
+INGEST = {
+    **HUB,
+    "status_hub_secret_refs": [*HUB["status_hub_secret_refs"], "secret:status/agent-runs-token"],
+    "status_hub_ingest_senders": [
+        {
+            "name": "agent-runs",
+            "token_ref": "secret:status/agent-runs-token",
+            "runtimes": ["hermes"],
+        }
+    ],
+    "status_hub_ingest_plain_http": True,
+    "status_hub_ingest_allowed_hosts": ["status-ingest.lab.example"],
+}
+
+
+def test_status_hub_push_ingest_is_its_own_unit_with_summary_only_senders(tmp_path):
+    """The live view of agent runs: a second listener, `hnx status ingest`, whose sender names a
+    secret reference (never a token), reports the summary tier only and may only report the
+    runtimes it names. Without senders there is no unit and no agents.yml section."""
+    files = _render(tmp_path, "status_hub", INGEST)
+    unit = _directives(files["hnx-hub-ingest.service"])
+    argv = unit["ExecStart"][0].split()
+    assert argv[:4] == ["/opt/hnx/bin/hnx", "status", "ingest", "--agents"]
+    assert argv[argv.index("--bind") + 1] == HUB_ADDR and "--allow-remote" in argv
+    assert argv[argv.index("--port") + 1] == "8098" and "--plain-http" in argv
+    assert argv[argv.index("--allowed-host") + 1] == "status-ingest.lab.example"
+    assert unit["User"] == ["hnx-hub"] and unit["NoNewPrivileges"] == ["yes"]
+    assert unit["EnvironmentFile"] == ["-/etc/hnx-hub/secrets.env"]
+    agents = yaml.safe_load(files["agents.yml"])
+    assert agents["ingest"] == {
+        "rate_per_min": 120,
+        "senders": [{"name": "agent-runs", "token": "secret:status/agent-runs-token",
+                     "detail": False, "runtimes": ["hermes"]}],
+    }  # fmt: skip
+    import jsonschema
+
+    jsonschema.validate(
+        agents, json.loads((ROOT / "schemas/status/agents.schema.json").read_text())
+    )
+    tls = _render(tmp_path / "tls", "status_hub", {**INGEST, **{
+        k: v for k, v in HUB_TLS.items() if k not in HUB or k.startswith("status_hub_tls")
+        or k.startswith("status_hub_client")}, "status_hub_ingest_plain_http": False})  # fmt: skip
+    targv = _directives(tls["hnx-hub-ingest.service"])["ExecStart"][0].split()
+    assert "--client-ca" in targv and "--plain-http" not in targv
+    # the explicit plain-HTTP opt-in wins over the hub's certificates (a runner cannot present one)
+    both = _render(tmp_path / "both", "status_hub", {**HUB_TLS, **{
+        k: v for k, v in INGEST.items() if k.startswith("status_hub_ingest")
+        or k == "status_hub_secret_refs"}})  # fmt: skip
+    bargv = _directives(both["hnx-hub-ingest.service"])["ExecStart"][0].split()
+    assert "--plain-http" in bargv and "--tls-cert" not in bargv
+    none = yaml.safe_load(_render(tmp_path / "none", "status_hub", HUB)["agents.yml"])
+    assert "ingest" not in none
+
+
+def test_status_hub_push_ingest_refuses_bad_inputs(tmp_path):
+    ok = INGEST["status_hub_ingest_senders"][0]
+    _refusals(tmp_path, "status_hub", INGEST, [
+        {"status_hub_ingest_senders": [{**ok, "name": "Agent Runs"}]},
+        {"status_hub_ingest_senders": [{**ok, "token_ref": "secret:status/not-delivered"}]},
+        {"status_hub_ingest_senders": [{**ok, "token_ref": "plain"}]},
+        {"status_hub_ingest_senders": [ok, {**ok, "name": "other"}]},  # one token, two senders
+        {"status_hub_ingest_senders": [{**ok, "token": "inline-token-value"}]},
+        {"status_hub_ingest_senders": [{**ok, "runtimes": ["Hermes"]}]},
+        {"status_hub_ingest_bind_address": "0.0.0.0"},  # no-raw-endpoint: allow the refused wildcard
+        {"status_hub_ingest_port": 80},
+        {"status_hub_ingest_plain_http": False},  # off loopback: TLS or the explicit opt-in
+        {"status_hub_ingest_allowed_hosts": []},  # off loopback: the names senders use
+    ])  # fmt: skip
 
 
 #: a client that publishes nothing (subscribe_only): refused (round 6) -- in an account of its

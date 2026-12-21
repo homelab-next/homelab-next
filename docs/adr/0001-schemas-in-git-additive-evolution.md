@@ -14,8 +14,11 @@ summary_of: outline:sha256:45d346fa6c32983a
   registry reads only the live major. Decision 3 now says what is done; decision 1 no longer
   lists a fixed set of directories; decision 4 names the draft and defs-only markers and the
   append-only baselines.
-- **Status note (2026-11-01):** decision 2's lint for a hand-written table name outside
-  `schemas/` is specified, not built.
+- **Built (2026-12-19):** decision 2's lint is `tools/table_name_lint.py`, in `make gates`: it
+  reads each live schema's `x-lake.table` and fails a line that writes `ocsf.<table>` by hand
+  outside `schemas/` (docs and prose excepted). Seven test files carry a literal as a fixture;
+  they are listed with counts in `tools/table_name.allow.yml`, which only shrinks, and its entry
+  count is held by `tools/allowlist_counts.yml`. A module's own tables are not read by it.
 
 ## Context
 

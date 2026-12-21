@@ -89,7 +89,14 @@ provides:
       conformance:
         target: conformance/target.yml
       migration: {formats: [jsonl], export: role:orchestration, import: role:orchestration}
-egress: none
+# a per-site OPTION (docs/modules/egress.md, `optional: true`): the agent runs' live state to the status hub's push
+# ingest (docs/status.md "Agent activity"); a site that turns it on opts in with
+# `grants.egress.orchestration.server: [svc:status-hub]`, a site that grants nothing reports nothing
+egress:
+  - host: server
+    to: [svc:status-hub]
+    optional: true
+    purpose: each agent run reports its live state (summary tier, never a prompt or tool output) to the status hub's push ingest, when the site grants it
 contributes:
   roles:
     - file: roles/orchestration

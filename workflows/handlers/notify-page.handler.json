@@ -1,7 +1,7 @@
 {
   "action": "notify.page",
   "audit": true,
-  "description": "Publish one page to the notify service's page topic (the alert id as its title, the params as its message).",
+  "description": "Publish one page to the notify service's page topic (the alert id as its title, the params as its message; a page about an agent run adds agent, run_id, reason and, for a resubmit, new_run_id or refusal).",
   "handler": "handlers/notify-page.sh",
   "handler_digest": "sha256:faa103021d0e45b3df778c7ca5e220d332898c13768c5114a43150e8fe0441b1",
   "idempotent": false,
@@ -28,6 +28,44 @@
           "pattern": "\\{\\{|\\{%|<%|%>"
         },
         "description": "what is wrong, one line; never a template marker"
+      },
+      "agent": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "description": "the agent a page is about"
+      },
+      "run_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "description": "the run a page is about"
+      },
+      "new_run_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "description": "the run a resubmit queued, when the controller named it"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "not": {
+          "pattern": "\\{\\{|\\{%|<%|%>"
+        },
+        "description": "why the run failed (the controller's failure class)"
+      },
+      "refusal": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200,
+        "not": {
+          "pattern": "\\{\\{|\\{%|<%|%>"
+        },
+        "description": "why a resubmit was refused, when the controller said"
       }
     },
     "required": [

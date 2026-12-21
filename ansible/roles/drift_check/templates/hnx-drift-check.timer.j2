@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role drift_check); local changes are overwritten.
+[Unit]
+Description=Role drift check, daily (every service playbook in check mode)
+
+[Timer]
+OnCalendar={{ drift_check_timer_calendar }}
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

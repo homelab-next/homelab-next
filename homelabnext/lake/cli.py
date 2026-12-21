@@ -84,7 +84,7 @@ from homelabnext._secretfile import SecretFileError, read_secret_file
 from .census import CensusConfig, CensusError, census, config_from, dark
 from .errors import LakeError
 
-__all__ = ["TITLE_CLEAN", "TITLE_FLAGGED", "fixture_schema", "main", "page"]
+__all__ = ["TITLE_CLEAN", "TITLE_FLAGGED", "fixture_schema", "main", "open_engine", "page"]
 
 #: constant, count-free titles: the pair is contributed by the module (notify_pairs)
 TITLE_FLAGGED = "Source census: source(s) flagged"
@@ -171,18 +171,25 @@ class _Engine:
 
     sql_dialect = "struct"
 
-    def __init__(self, live: Mapping[str, Any], password: str) -> None:
+    def __init__(
+        self,
+        live: Mapping[str, Any],
+        password: str,
+        *,
+        credential_ref: str = CREDENTIAL_REF,
+        default_user: str = "analyzer:source-census",
+    ) -> None:
         from homelabnext.conform.adapters._env import AdapterConfigError
         from homelabnext.conform.adapters.lake import make_clients
         from homelabnext.registry.model import secret_env_name
 
-        os.environ[secret_env_name(CREDENTIAL_REF)] = password
+        os.environ[secret_env_name(credential_ref)] = password
         try:
             engine, _catalog = make_clients(
                 domain=live["domain"],
                 warehouse=live["warehouse"],
-                user=live.get("user", "analyzer:source-census"),
-                credential=CREDENTIAL_REF,
+                user=live.get("user", default_user),
+                credential=credential_ref,
                 ca_file=live.get("ca_file"),
             )
         except (AdapterConfigError, LakeError, LookupError, ValueError) as exc:
@@ -195,6 +202,18 @@ class _Engine:
 
         text, args = to_qmark(sql, check_params(sql, params))
         return self._engine.execute(text, args).rows
+
+
+def open_engine(live: Mapping[str, Any], *, credential_ref: str, default_user: str) -> _Engine:
+    """The read-only engine client for another reader of the lake (the risk scorer): ``live`` is
+    the settings' ``lake`` section; its ``credential_file`` is read here (owner-only, 0600) and the
+    password is kept in the process environment under ``credential_ref``, never in an argument.
+    A bad file or an unreachable registry raises ``LakeError``."""
+    try:
+        password = _secret_from_file(live["credential_file"], "lake.credential_file")
+        return _Engine(live, password, credential_ref=credential_ref, default_user=default_user)
+    except _Usage as exc:
+        raise LakeError(str(exc)) from None
 
 
 def _sender(notify: Mapping[str, Any], domain: str | None):

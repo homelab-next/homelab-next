@@ -24,7 +24,7 @@ this module **deploys** it, it does not define it.
                                                                                                         |
  st2web (nginx: UI, /api/ -> st2api, /auth/ -> st2auth) --> st2api --> RabbitMQ --> rules engine / timers engine
                                                                           |-> scheduler -> workflow engine -> action runner
- action runner --pack virtualenv (CPython 3.11)--> admit / step --shadow: record only; live: ssh -L socket--> broker
+ action runner --pack virtualenv (CPython 3.11)--> admit / step --shadow: record only; live: local socket, one ssh login per call (stdio relay)--> broker
  MongoDB (state), Redis (locks only, no persistence)
 ```
 
@@ -114,20 +114,17 @@ hashes from the package index's JSON API, and regenerate `roles/stackstorm/files
    `auth: own`); the status hub and the operator use `https://<public hostname>`. The module
    still cannot check a firewall rule, so the guest admits the edge only.
 
-   On the **broker host**: a **dedicated account** for the forward (`stackstorm_broker_ssh_user`),
-   used for nothing else, a member of no group that can reach another socket (never `docker`, never
-   the group of any other service's socket), mapped to `profile:workflow-agents` (the binding's
-   `actor`) in the broker's manifest. Its `authorized_keys` line is
-   `restrict,port-forwarding,permitopen="<the broker socket path>",command="/bin/false" <key>`
-   (path form, e.g. `permitopen="/run/hnx-broker/broker.sock"`; needs OpenSSH 8.9 or newer for
-   unix-socket targets, and the rehearsal must confirm a `-L` to any other socket is refused).
-   `restrict,port-forwarding` alone stops a shell but still lets the key holder (the key is on this
-   guest, readable by root and by `hnx-st2-broker`) ask sshd to forward to any socket that account
-   can open: `permitopen` is what limits it to the broker's. On the **guest** the forward's
-   socket is group-owned by gid **104** (StackStorm's `st2` group, the same gid the containers run
-   as): **any local process in gid 104 reaches the broker as the pack's actor**, so no other
-   service, user or container on this guest may run with that gid (the role fails if another group
-   already owns it). On the **bus**: the bridge's user (a pull durable per `bridge.json` subject,
+   On the **broker host**: a **dedicated account** for the link (`stackstorm_broker_ssh_user`), used for
+   nothing else and mapped to `profile:workflow-agents` (the binding's `actor`) in the broker's manifest.
+   Declare it in the broker role's `broker_remote_peers` (`user`, `from: [<this guest's address>/32]`,
+   the public key): the role builds the account with a forced `socat` stdio relay to the broker's
+   socket and `DisableForwarding yes`, so the login can do nothing else (docs/broker.md, "Remote
+   agents"). No `permitopen` line is written and no `-L` forward is used: sshd cannot limit a forward
+   to one socket path. On the **guest** the link is a local socket (`<stackstorm_broker_socket_dir>/broker.sock`)
+   owned by a **system group of its own** (`hnx-st2-clients`, numbered by the guest, never a fixed
+   number): the action runner gets that group by number (`group_add`), and **any local process in it
+   reaches the broker as the pack's actor**, so no other service, user or container may be put in it
+   (the role refuses a group that has st2's own number). On the **bus**: the bridge's user (a pull durable per `bridge.json` subject,
    `max_deliver: 100`, `ack_wait: 30`; docs/stackstorm.md).
 6. **Secrets** (OpenBao KV v2, field `value`; the role refuses a missing one by name, before any
    file is written; every secret is a different value):
@@ -212,13 +209,17 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
   `stackstorm_webhook_key_ref`): durable consumers, ack after a 2xx, poison to the dead-letter
   stream, posting to the web front on the guest's own address. Its secrets are in an owner-only environment file
   under the names the bridge resolves.
-* `hnx-st2-broker-tunnel` is `ssh -N -L <socket dir>/broker.sock:<broker socket>` as a service user,
-  the broker's own remote-agent path: the broker sees the forwarding `sshd`'s user on its host and
-  maps it to the pack's actor. The host key is **pinned** (never trust on first use), the socket
-  is group-owned by StackStorm's numeric group (mode 0660), and its directory is created by
-  `tmpfiles.d` so a restart of the forward does not invalidate the container's mount. The socket
-  inside the action runner is `/run/hnx-broker/broker.sock`, the path the rendered config names (the
-  role refuses a pack whose config names another).
+* `hnx-st2-broker.socket` is the broker link: a local socket (`<socket dir>/broker.sock`, mode 0660,
+  group the system group above, at most `stackstorm_broker_max_connections` connections) with
+  `Accept=yes`. Each connection starts `hnx-st2-broker@.service`, one `ssh -T` login as
+  `stackstorm_broker_ssh_user` whose stdin and stdout are the connection: the broker host's key forces
+  the stdio relay (the broker's own remote-agent path), so the broker sees the relay's user on its
+  host and maps it to the pack's actor. A call is one login (the pack's A02 rule makes two per
+  firing). The host key is **pinned** (never trust on first use); the socket's directory is created
+  by `tmpfiles.d` so a restart does not invalidate the container's mount. The socket inside the
+  action runner is `/run/hnx-broker/broker.sock`, the path the rendered config names (the role
+  refuses a pack whose config names another). An older `hnx-st2-broker-tunnel.service` (`ssh -L`)
+  is stopped and removed on the next run.
 
 ## Health, backup, restore, upgrade
 
@@ -227,8 +228,9 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
   rules, enabled only as named, every pack in shadow mode; the pack's runtime imports on 3.11; a
   `core.noop` execution goes API -> scheduler -> action runner to `succeeded` (the equivalent of a
   one-shot local command run, without exposing a shell action); the status key lists executions
-  and is refused starting one; the bridge's key is refused reading; the bridge and the forward
-  run and the socket is there.
+  and is refused starting one; the bridge's key is refused reading; the bridge runs, the broker link's
+  socket is active, and one read-only `actions` round trip through it, from inside the action runner,
+  returns a list that holds every action a live pin calls.
 * **Backup / export**: `mongodump` of the `st2` database inside its container (password via a 0600
   config in the container, never an argument), renamed into `export/mongo/st2.archive.gz` when
   complete, with `listing.jsonl` (size, sha256). The previous archive is kept as
@@ -257,13 +259,10 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
 
 ## Moving invariant R-09 out of experimental
 
-`docs/checklist.md` R-09 ("StackStorm is the when-engine for pinned packs") and the component
-`stackstorm` in `tools/experimental.yml` stay as they are in this change: its `until` is "a lab host
-runs StackStorm against the rendered pack". **When the module is live on the guest and the health
-hook passes**, one change flips it: delete the `stackstorm` entry of `tools/experimental.yml`, remove
-`R-09` from `EXPERIMENTAL_INVARIANTS` in the `Makefile`, move `python -m homelabnext.cli workflows st2
-check` and the two st2 test files into `make check`/CI's required jobs, and drop the "Experimental"
-paragraph of `docs/stackstorm.md`. There is no conformance suite for the automation slot yet
+`docs/checklist.md` R-09 ("StackStorm is the when-engine for pinned packs") left the experimental
+set on 2026-12-19: the `stackstorm` entry of `tools/experimental.yml` is gone, `R-09` runs in
+`make invariants` (whose R-09 runs `workflows st2 check`), and the two st2 test files run in
+the blocking test job. There is no conformance suite for the automation slot yet
 (`conformance/` has none), so the module declares no `conformance/target.yml`.
 
 ## Defects found while deploying the rendered pack

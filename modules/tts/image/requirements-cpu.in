@@ -9,6 +9,6 @@
 # is --no-deps.
 coqui-tts[cpu,codec]==0.28.0
 transformers>=5.10
-torch>=2.11,<2.12
+torch>=2.13,<2.14
 torchaudio>=2.11,<2.12
 soundfile

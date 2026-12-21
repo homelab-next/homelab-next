@@ -44,6 +44,12 @@ class _ApprovalsMixin:
     """Mixed into :class:`~homelabnext.broker.service.BrokerService`; not used on its own."""
 
     # ---------------------------------------------------------------- approvals
+    @staticmethod
+    def _gate_held(record: Mapping[str, Any] | None) -> bool | None:
+        """:func:`decide`'s ``approval_required`` for a stored request: True when the risk gate
+        held what the manifest lets run, else None (the manifest's rule)."""
+        return True if record and record.get("gate_held") else None
+
     def _latest_approval(self, request_id: str) -> dict[str, Any] | None:
         approved = [a for a in self.state.approvals(request_id) if a["decision"] == "approved"]
         return approved[-1] if approved else None
@@ -66,6 +72,7 @@ class _ApprovalsMixin:
             approval,
             now=_stamp(self._now()),
             store=self.approvals,
+            approval_required=self._gate_held(self.state.get_request(request_id)),
         )
         return _APPROVAL_STATES.get(probe["reason"], "invalid")
 
@@ -119,6 +126,30 @@ class _ApprovalsMixin:
             {k: r[k] for k in fields}
             for r in self._open_rows(lambda rec: rec["verdict"] == "needs-approval")
         ]
+
+    def approvals_waiting(self, viewer: str | None = None) -> list[dict[str, Any]]:
+        """The requests waiting for an approver, for a caller that may only look (manifest 1.12
+        ``approvals_view``): the rows :meth:`pending` lists, with only ``request_id``, ``action``,
+        ``actor``, ``target``, ``created``, ``approved`` and ``approval_state``: never the params,
+        the digest or a note.  Unlike :meth:`pending` it pages no one (``poll_pages`` is the
+        relay's poll).  With ``viewer`` (the asking profile) the answer is audited, operation
+        ``approvals-waiting``; the record names no request."""
+        fields = (
+            "request_id",
+            "action",
+            "actor",
+            "target",
+            "created",
+            "approved",
+            "approval_state",
+        )
+        rows = [
+            {k: r[k] for k in fields}
+            for r in self._open_rows(lambda rec: rec["verdict"] == "needs-approval")
+        ]
+        if viewer is not None:
+            self._audit(viewer, "", "approvals-waiting", "ok")
+        return rows
 
     def pending_for(self, caller: str) -> list[dict[str, Any]]:
         """``caller``'s own requests still ``pending`` (awaiting approval, or approved and not yet
@@ -244,6 +275,7 @@ class _ApprovalsMixin:
                 doc,
                 now=doc["approved_at"],
                 store=self.approvals,
+                approval_required=self._gate_held(rec),
             )["reason"]
             refused = None if refused == "approved" else refused
         else:

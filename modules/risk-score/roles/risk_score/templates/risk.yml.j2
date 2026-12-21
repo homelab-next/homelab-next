@@ -1,0 +1,5 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module risk-score, role risk_score); local changes are overwritten.
+# No secret is in this file: the credential is an owner-only file beside it.
+{% set doc = risk_score_settings | combine({'lake': {'ca_file': risk_score_lake_ca_file}} if risk_score_lake_ca_file != '' else {}, recursive=True) | combine({'expected_change': risk_score_expected_change_settings} if risk_score_expected_change_applies_file != '' else {}) -%}
+{{ doc | to_nice_yaml(indent=2) }}

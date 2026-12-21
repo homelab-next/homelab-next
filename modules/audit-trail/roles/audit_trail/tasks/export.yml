@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# The exit copy, in an open format: the spool's files (newline-delimited JSON) under <data root>/export/<stamp>/.
+# Built beside its final name and renamed into place, so a half-written export is never mistaken for a
+# finished one. The staged objects and the lake's rows are the object store's and the lake's, exported there.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Create the directories
+      ansible.builtin.include_tasks: dirs.yml
+    - name: Name this export
+      ansible.builtin.set_fact:
+        audit_trail_export_stamp: "{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
+    - name: List the spool
+      ansible.builtin.find:
+        paths: "{{ audit_trail_spool_dir }}"
+        file_type: file
+        hidden: true
+      register: audit_trail_spool_listing
+    - name: The spool is this module's form (an export of a foreign file is refused)
+      ansible.builtin.include_tasks: state_check.yml
+    - name: Build the export beside its final name
+      ansible.builtin.file:
+        path: "{{ audit_trail_export_dir }}/.{{ audit_trail_export_stamp }}.incoming"
+        state: directory
+        owner: "{{ audit_trail_owner }}"
+        group: "{{ audit_trail_owner_group }}"
+        mode: "0700"
+    - name: Copy the spool's files into it
+      ansible.builtin.copy:
+        src: "{{ item.path }}"
+        dest: "{{ audit_trail_export_dir }}/.{{ audit_trail_export_stamp }}.incoming/{{ item.path | basename }}"
+        remote_src: true
+        owner: "{{ audit_trail_owner }}"
+        group: "{{ audit_trail_owner_group }}"
+        mode: "0600"
+      loop: "{{ audit_trail_spool_listing.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+    - name: Rename it into place
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ audit_trail_export_dir }}/.{{ audit_trail_export_stamp }}.incoming", "{{ audit_trail_export_dir }}/{{ audit_trail_export_stamp }}"]
+      changed_when: true
+  tags: [export]

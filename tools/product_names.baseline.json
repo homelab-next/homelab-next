@@ -47,7 +47,7 @@
    "suricata": 1
   },
   "ansible/roles/suricata_enroll/tasks/main.yml": {
-   "suricata": 36
+   "suricata": 34
   },
   "ansible/roles/suricata_enroll/tasks/readiness.yml": {
    "suricata": 9
@@ -630,17 +630,13 @@
    "stackstorm": 28
   },
   "homelabnext/workflows/st2.py": {
-   "stackstorm": 78
+   "stackstorm": 77
   },
   "homelabnext/workflows/st2_bridge.py": {
    "stackstorm": 18
   },
   "homelabnext/workflows/st2_runtime.py": {
    "stackstorm": 12
-  },
-  "pyproject.toml": {
-   "trino": 2,
-   "wazuh": 1
   },
   "schemas/events/examples/project.changed.openproject.json": {
    "openproject": 3
@@ -1807,7 +1803,7 @@
    "stackstorm": 27
   },
   "tests/workflows/test_workflows_st2.py": {
-   "stackstorm": 222
+   "stackstorm": 203
   },
   "tools/caddy_lint.py": {
    "caddy": 165
@@ -1844,13 +1840,16 @@
    "stackstorm": 1
   },
   "workflows/stackstorm/bridge.json": {
-   "stackstorm": 4
+   "stackstorm": 6
   },
   "workflows/stackstorm/configs/homelabnext.yaml": {
    "stackstorm": 1
   },
   "workflows/stackstorm/homelabnext/actions/admit.py": {
    "stackstorm": 4
+  },
+  "workflows/stackstorm/homelabnext/actions/container_crash_triage.py": {
+   "stackstorm": 1
   },
   "workflows/stackstorm/homelabnext/actions/step.py": {
    "stackstorm": 4
@@ -1861,10 +1860,19 @@
   "workflows/stackstorm/homelabnext/rules/on_agent_job_retry.yaml": {
    "stackstorm": 1
   },
+  "workflows/stackstorm/homelabnext/rules/on_alert_diagnose.yaml": {
+   "stackstorm": 1
+  },
   "workflows/stackstorm/homelabnext/rules/on_approved_run.yaml": {
    "stackstorm": 1
   },
+  "workflows/stackstorm/homelabnext/rules/on_crash_loop_triage.yaml": {
+   "stackstorm": 1
+  },
   "workflows/stackstorm/homelabnext/rules/on_proposal_validate.yaml": {
+   "stackstorm": 1
+  },
+  "workflows/stackstorm/homelabnext/rules/on_proposal_validate_vault.yaml": {
    "stackstorm": 1
   }
  },

@@ -16,7 +16,7 @@ runs on are the overlay's; the module holds none of them.
  timer (weekly, Tue 03:00 UTC) --> scan unit: hnx-prowler-export --> prowler aws (read-only API calls, every region)
                                           |                         |  json-ocsf report (output/, replaced each run)
                                           v                         v
-                          /var/log/prowler-findings.json  <-- summary line + one flat line per FAILING check
+                          /var/log/prowler/prowler-findings.json  <-- summary line + one flat line per FAILING check
                                           |
                       SIEM agent localfile / log pipeline --> lake writer --> the lake's compliance-finding table
 ```
@@ -33,8 +33,12 @@ runs on are the overlay's; the module holds none of them.
 
 ## The findings file
 
-`prowler_findings_path` (default `/var/log/prowler-findings.json`) holds JSON lines, replaced whole and
-atomically by every scan:
+`prowler_findings_path` (default `/var/log/prowler/prowler-findings.json`) holds JSON lines, replaced whole and
+atomically by every scan. The role creates `/var/log/prowler` (owned by the scan user, group
+`prowler_findings_group`, mode 0750) because the export writes a `.tmp` beside the file and renames it, and
+`/var/log` itself is root-only; the unit's `ReadWritePaths` is that directory alone. A SIEM agent
+`localfile` source that tails the old path `/var/log/prowler-findings.json` must move to the new one (in the
+overlay) when this default changes:
 
 1. one `pw_kind: summary` line: `pw_passed`, `pw_failed`, `pw_muted`, `pw_total`, `pw_score` (over the
    verdicts acted on: muted findings are on neither side), `pw_version`, `pw_account`, `pw_scanned_at`;
@@ -108,12 +112,16 @@ turns into a forgotten one. A blanket `'.*'` resource is only accepted on a defe
 module ships an empty mutelist; the overlay carries its own (the old lab's two deferred root-MFA entries
 and its decoy's five port entries are site facts, not module facts).
 
+Set `prowler_held_reason` to a short printable reason to stop and disable the scan timer, remove its shared
+last-run record and skip scan-age health checks while the hold is active. Clear it to lift the hold; the
+next converge enables and starts the timer again.
+
 ## Running it one-off
 
 ```
 sudo systemctl start hnx-<id>-scan.service          # the full scan, as the timer would
 journalctl -u hnx-<id>-scan.service -n 50            # one line: "prowler <ver>: N failed / M passed / K muted of T checks"
-sudo head -n1 /var/log/prowler-findings.json        # the summary line
+sudo head -n1 /var/log/prowler/prowler-findings.json        # the summary line
 sudo cat /var/lib/hnx-modules/<id>/state/last-run.json
 ```
 

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The update relay: an allowlisting Squid forward proxy as one compose_app container, its configuration rendered from the site's clients, stateless."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

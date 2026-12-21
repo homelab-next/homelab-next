@@ -1,6 +1,6 @@
 ---
 summary: 'The event seam: what goes on the bus, the envelope, validation, the idempotent publisher, the forwarder contract and intake, consumers, contract tests.'
-summary_of: outline:sha256:33de456ede7e72a8
+summary_of: outline:sha256:f3d4d152c84a14dd
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Events: envelope, validation and the idempotent publisher
@@ -39,6 +39,7 @@ stays typed RPC. Every type under `schemas/events/` has its class here
 | `homelabnext.swap.step` | reaction |
 | `homelabnext.agent.job.failed` | reaction |
 | `homelabnext.agent.handoff.requested` | reaction |
+| `homelabnext.ops.alert.firing` | reaction |
 | `homelabnext.agent.activity` | record |
 | `homelabnext.agent.job.finished` | record |
 | `homelabnext.project.changed` | record |
@@ -140,6 +141,18 @@ is the only identity that publishes what it accepts.
 * It serves plain HTTP: it binds loopback or an edge link address (`hnx_edge_bind_problem`), and a
   caller on another host reaches it through the edge's TLS (the controller refuses a token over
   plain http to anything but loopback).
+
+### Alert events (`homelabnext.ops.alert.firing`)
+
+The metrics service's alert forwarder (`modules/prometheus`, "Alert events") is an intake caller of
+its own: a publisher entry with `types: [homelabnext.ops.alert.firing]` and `sources: [svc:metrics]`
+and a token it holds as `prometheus_event_intake_auth_ref`. It is not one of the in-order outbox
+producer sets above: it sends one type, keeps the episodes it has had accepted, and retries an owed
+one with the same id, so a `403` does not hold other events. It posts `application/cloudevents+json`
+with `Idempotency-Key` and treats `200`/`202` as accepted and `409` as final. The event is one per
+firing episode and names only the alert (`alert_ref`, name, instance, severity label, start time):
+the schema is closed and never carries alert text, because the event starts an agent
+(`schemas/events/ops.alert.firing.schema.json`; the rule: [stackstorm.md](stackstorm.md), D01).
 
 ## Testing
 

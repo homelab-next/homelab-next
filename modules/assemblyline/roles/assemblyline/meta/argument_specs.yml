@@ -4,6 +4,10 @@ argument_specs:
     short_description: Render and start upstream's compose appliance at pinned digests, configure the services, install the
       export timers.
     options: &id001
+      assemblyline_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {datastore: {engine: search, method: search-snapshot, schedule: 24h, retain: 14, rto: 8h, rpo: 24h}}
       assemblyline_logical_id: &id002
         type: str
         description: The instance's id (e.g. triage).
@@ -48,6 +52,10 @@ argument_specs:
         type: str
         description: 'The REGISTRY prefix the service images are templated with (an offline mirror): empty, or ending in /.'
         default: ''
+      assemblyline_update_proxy: &id012proxy
+        type: str
+        description: "A forward proxy (http://address:port) for the updater and the analysis services' update containers; empty for none. It opens nothing by itself."
+        default: ''
       assemblyline_domain: &id013
         type: str
         description: 'The name the front''s certificate and the UI carry (default: the inventory''s name for the guest).'
@@ -91,7 +99,11 @@ argument_specs:
       assemblyline_core_mem_limit: &id023
         type: str
         description: Memory limit of each core component.
-        default: 1g
+        default: 2g
+      assemblyline_ui_mem_limit: &id023ui
+        type: str
+        description: Memory limit of the UI and API container.
+        default: 4g
       assemblyline_filestore_mem_limit: &id024
         type: str
         description: The filestore container's memory limit.
@@ -142,9 +154,9 @@ argument_specs:
           repository: cccs/assemblyline-service-oletools
         - name: PDFId
           repository: cccs/assemblyline-service-pdfid
-        - name: Frankenstrings
+        - name: FrankenStrings
           repository: cccs/assemblyline-service-frankenstrings
-        - name: Yara
+        - name: YARA
           repository: cccs/assemblyline-service-yara
         - name: Safelist
           repository: cccs/assemblyline-service-safelist
@@ -152,8 +164,9 @@ argument_specs:
           repository: cccs/assemblyline-service-badlist
       assemblyline_cape_backend: &id033
         type: dict
-        description: 'The dynamic-analysis backend: empty (CAPE service not installed, any copy disabled) or exactly {url:
-          http://host[:port], api_token_secret_name}; https is refused because the upstream CAPE service speaks plain http.'
+        description: 'The dynamic-analysis backend: empty (CAPE service not installed, any copy disabled) or {url:
+          http://host[:port], api_token_secret_name, windows_x64_images (optional: the names of the 64-bit Windows analysis
+          machines, each also a tag of its machine in CAPE)}; https is refused because the upstream CAPE service speaks plain http.'
         default: {}
       assemblyline_ghidra_handoff: &id034
         type: dict
@@ -171,6 +184,10 @@ argument_specs:
         - executable/windows/dll64
         - executable/linux/elf32
         - executable/linux/elf64
+        - executable/linux/pie32
+        - executable/linux/pie64
+        - executable/linux/so32
+        - executable/linux/so64
       assemblyline_ghidra_handoff_min_score: &id036
         type: int
         description: The lowest submission max score whose files are handed off.
@@ -256,6 +273,10 @@ argument_specs:
   restore:
     short_description: Check an export snapshot and write the results summaries it holds that are missing.
     options:
+      assemblyline_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {datastore: {engine: search, method: search-snapshot, schedule: 24h, retain: 14, rto: 8h, rpo: 24h}}
       assemblyline_logical_id: *id002
       assemblyline_release: *id003
       assemblyline_core_image: *id004
@@ -267,6 +288,7 @@ argument_specs:
       assemblyline_redis_image: *id010
       assemblyline_nginx_image: *id011
       assemblyline_registry_prefix: *id012
+      assemblyline_update_proxy: *id012proxy
       assemblyline_domain: *id013
       assemblyline_bind: *id014
       assemblyline_port: *id015
@@ -278,6 +300,7 @@ argument_specs:
       assemblyline_elastic_heap_mb: *id021
       assemblyline_elastic_mem_limit: *id022
       assemblyline_core_mem_limit: *id023
+      assemblyline_ui_mem_limit: *id023ui
       assemblyline_filestore_mem_limit: *id024
       assemblyline_broker_mem_limit: *id025
       assemblyline_service_min_instances: *id026
@@ -314,6 +337,10 @@ argument_specs:
   upgrade:
     short_description: Validate a release bump (the target release and its five image pins) and record it as pending.
     options:
+      assemblyline_recovery:
+        type: dict
+        description: "How the datastores are recovered: one entry per datastore (engine, method, schedule, retain, rto, rpo), the entries of the registry row's recovery block (ADR-0042 decision 2)."
+        default: {datastore: {engine: search, method: search-snapshot, schedule: 24h, retain: 14, rto: 8h, rpo: 24h}}
       assemblyline_logical_id: *id002
       assemblyline_release: *id003
       assemblyline_core_image: *id004
@@ -325,6 +352,7 @@ argument_specs:
       assemblyline_redis_image: *id010
       assemblyline_nginx_image: *id011
       assemblyline_registry_prefix: *id012
+      assemblyline_update_proxy: *id012proxy
       assemblyline_domain: *id013
       assemblyline_bind: *id014
       assemblyline_port: *id015
@@ -336,6 +364,7 @@ argument_specs:
       assemblyline_elastic_heap_mb: *id021
       assemblyline_elastic_mem_limit: *id022
       assemblyline_core_mem_limit: *id023
+      assemblyline_ui_mem_limit: *id023ui
       assemblyline_filestore_mem_limit: *id024
       assemblyline_broker_mem_limit: *id025
       assemblyline_service_min_instances: *id026

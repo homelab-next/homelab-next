@@ -34,6 +34,7 @@ SECRETS = {
     "HNX_SECRET_LAKE_WRITER_S3_SECRET_KEY": S3_KEY,
 }
 TABLES = [
+    "agent_audit",
     "authentication",
     "compliance_finding",
     "detection_finding",
@@ -140,6 +141,7 @@ def test_main_installs_the_writer_with_no_secret_in_any_world_readable_file(tmp_
     assert oct(script.stat().st_mode & 0o777) == "0o755"
     schemas = sorted(p.name for p in (tmp_path / "etc" / "schemas").iterdir())
     assert schemas == [
+        "agent_audit.v1.json",
         "compliance_finding.v1.json",
         "file_activity.v1.json",
         "http_activity.v1.json",

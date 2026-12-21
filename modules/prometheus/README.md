@@ -12,7 +12,7 @@ names a real host, address, VM id or secret value; those live only in the privat
 | Slot | `metrics`, provisional (no contract yet; see "The slot") |
 | Adapter | the shared `homelabnext.conform.adapters.metrics:make`, a read-only client of the query, alert, rule and target endpoints |
 | Product | Prometheus 3.15.1, `docker.io/prom/prometheus` pinned by tag and digest |
-| Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 1 GB, 40 GB |
+| Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 2 GB, 40 GB |
 | Role | `prometheus` (role interface v1), a wrapper of the core `compose_app` |
 | Beside it | the core role `node_exporter` (control `metrics-agent`), applied to every guest |
 | Requires | `cap:secrets` (the publish token, scrape credentials), `cap:notify` (the alerts) |
@@ -176,6 +176,38 @@ prometheus_alert_routes:
   `/etc/homelabnext/prometheus-route-<name>.auth` (0600) from the store, and removed when the route
   loses its webhook. The deploy's `--test` never calls a webhook.
 
+## Alert events
+
+Off by default. With **`prometheus_event_intake_url`** set (the events intake's POST URL, path
+`/v1/events`, [events](../../docs/events.md)) the forwarder publishes one
+`homelabnext.ops.alert.firing` event per **firing episode** of an alert, so that a StackStorm rule
+can start a diagnosis agent ([docs/stackstorm.md](../../docs/stackstorm.md), D01). With it unset
+the forwarder behaves exactly as before.
+
+- **Names only.** The event carries `alert_ref` (`alert:<AlertName>@<instance>`, or
+  `alert:<AlertName>`), the name, the instance and severity labels, and the time the episode began.
+  Never a summary, a description or another label: that text is chosen by whoever can write a
+  metric, and this event starts an agent. An alert whose name or instance is not in the strict
+  character set (letters, digits and `_ . : - /`, no spaces) is skipped and logged once, never
+  rewritten.
+- **One event per episode.** The id derives from the alert's key and its start (`activeAt`), so a
+  retry is a duplicate at the intake. The forwarder keeps its own state
+  (`<state dir>/events-state.json`, the episodes accepted, only while they fire). A post that failed
+  stays owed and is retried on the next run (exit 2); `200` and `202` are accepted, a `409` is
+  recorded and not retried, any other `4xx` stays owed and is logged without the token. At most
+  `prometheus_event_max_per_run` (10) events go out per run, oldest first. Events are posted last:
+  a failure here never stops or delays the notify posts, the routes or the heartbeat.
+- **Ignored alerts.** `prometheus_event_ignore_alertnames` (default `[AgentJobFailed,
+  "EventBridge*"]`, an entry ending in `*` is a prefix) keeps the alerts about agent jobs and the
+  event bridge from starting an agent, so a failed diagnosis cannot start another. A site that sets
+  the list replaces the default, so it keeps both.
+- **Credentials.** `prometheus_event_intake_auth_ref` (`secret:prometheus/event-intake-token`) is
+  read only when the URL is set, and written owner-only to
+  `/etc/homelabnext/prometheus-event-intake.auth`. The intake needs a publisher entry for it that
+  allows the type and `prometheus_event_source` (default `svc:metrics`, which the pack pins). Plain
+  http needs `prometheus_event_intake_allow_plain_http: true`, as the notify endpoint does.
+  The deploy's `--test` posts no event.
+
 ## Hardware alerts
 
 A rule group `hnx-hardware`, always rendered (a host without a family never fires its rules), on the
@@ -189,11 +221,13 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `GpuTemperatureHigh` / `Critical` | a GPU over 85 / 92 C (settings) | 5m / 1m | warning / critical |
 | `GpuPowerOverCap` | a GPU's draw (`hw:gpu_power_watts`: its reading, or the rate of its energy counter) over `prometheus_alert_gpu_power_cap_watts` (200) for the window (a spike during prefill is accepted) | 5m | warning |
 | `GpuPowerCapNotApplied` | a GPU's power limit in force is over the cap (a restarted guest whose cap script did not run) | 10m | critical |
-| `GpuLost` | the driver reports a card it cannot reach, or the host has more GPU PCI functions than the driver lists (fallen off the bus) | 2m | critical |
+| `GpuLost` | the driver reports a card it cannot reach, or the host has more GPU PCI functions than the driver lists (fallen off the bus; a display adapter the driver never lists is left out through the host's `gpu_ignore_pci_ids`) | 2m | critical |
 | `GpuCountDropped` | fewer GPUs are reachable than at any time in the last day | 5m | critical |
 | `GpuDriverError` | a new driver fault report (an Xid, a wedged device) in the kernel log; clears after `prometheus_alert_board_event_window` | 0 | critical |
 | `GpuNotComputing` | a host marked `expect_gpu_processes` has no process holding GPU memory: the inference server fell back to the CPU or stopped | `prometheus_alert_gpu_idle_for` (10m) | critical |
 | `PoolUnhealthy` / `PoolDataErrors` / `PoolDeviceErrors` | a pool not ONLINE / files with permanent errors / device error counters over 0 (until `zpool clear`) | 1m / 0 / 0 | critical / critical / warning |
+| `DiskReallocatedSectorsIncreasing` / `DiskPendingSectorsIncreasing` / `DiskOfflineUncorrectableIncreasing` / `DiskNvmeMediaErrorsIncreasing` | the SMART counter (`hw_smart_*`, hardware-metrics `smart` collector) rose within 2h: an increase, never a threshold, so a disk that is steadily bad stays quiet and one that is getting worse pages (LL-717) | 0 | critical |
+| `DiskSmartCriticalWarning` / `DiskSmartUnreadable` | an NVMe critical warning or a failed SMART overall verdict / the disk's SMART data could not be read | 0 / 30m | critical / warning |
 | `PoolAlmostFull` | a pool at `prometheus_alert_pool_used_percent` (85) or more | 15m | warning |
 | `BoardSensorCritical` / `Warning` | a board sensor past its critical (or non-critical) threshold, or a discrete sensor (a power supply) asserting a fault | 1m / 10m | critical / warning |
 | `FanFailed` / `FanReadingLost` | a fan under its critical speed or at 0 RPM / a fan that had a reading in the last day has none | 2m / 5m | critical |
@@ -206,6 +240,7 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `RuntimeServiceOnReplacedRelease` | a service still runs a homelab-next runtime release other than the current one (see Runtime release alerts below) | 10m | critical |
 | `EventBridgeEventsQuarantined` | an event bridge refused to forward an event, which is not retried (see Runtime release alerts below) | 0 | critical |
 | `HardwareMetricsStale` / `HardwareCollectorDown` | the metrics file is over 5 minutes old / a collector cannot read its source | 5m / 10m | warning |
+| `GpuWatchdogCannotPage` / `GpuWatchdogStale` | the GPU watchdog's textfile (role `gpu_watchdog`) says the host cannot page (`hnx_gpu_watchdog_can_page` 0) / its last tick is over 10 minutes old | 15m / 0 | critical / warning |
 
 All of them go through the same state-diffed forwarder as every other alert. The rules are proved
 with `promtool test rules`, each firing on its series, silent on the healthy twin, and the event
@@ -449,13 +484,13 @@ in the first lab), as root, naming the deployment ids as targets; Prometheus re-
 30 s, no reload:
 
 ```sh
-printf -- '- targets: [main-reasoner-2]\n  labels: {reason: "pm204 card1 bench", by: "operator", until: "2026-12-08T06:00Z"}\n' \
-  | sudo tee /var/lib/hnx-modules/prometheus/config/drain/main-reasoner-2.yml
+printf -- '- targets: [reasoner-b]\n  labels: {reason: "node-b card1 bench", by: "operator", until: "2026-12-08T06:00Z"}\n' \
+  | sudo tee /var/lib/hnx-modules/prometheus/config/drain/reasoner-b.yml
 # ... the work ...
-sudo rm /var/lib/hnx-modules/prometheus/config/drain/main-reasoner-2.yml
+sudo rm /var/lib/hnx-modules/prometheus/config/drain/reasoner-b.yml
 ```
 
-A drained deployment gets `up{job="gateway-backend-drain", deployment="main-reasoner-2"} == 1`, and
+A drained deployment gets `up{job="gateway-backend-drain", deployment="reasoner-b"} == 1`, and
 `GatewayBackendDown` and `GatewayBackendFailing` exclude it. An alert already firing when the drain is written
 clears (the forwarder posts it as resolved); one still firing when the drain is removed pages again. A drain is
 not forgotten silently: **`GatewayBackendDrainedTooLong`** (warning) fires when one is still in place after
@@ -519,7 +554,7 @@ controls:
 
 and listed in the baseline every guest names (`base`), with `with: {port: 9100}`.
 
-**The hypervisor (pm205 in the first lab) is a target too** and is not a module guest: it is
+**The hypervisor (node-a in the first lab) is a target too** and is not a module guest: it is
 covered by the same control through its own baseline. The `hypervisor` baseline (or whatever the
 overlay names the one its nodes use) lists `metrics-agent` with the same `port`; `hnx guests
 baselines` then shows the hypervisor covered, and the role runs on it as on any Debian-family
@@ -583,6 +618,7 @@ check refuses a row that gains a public route on its own.
 | `secret:prometheus/notify-token` | a publish token for the notify service (write-only is enough) | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-notify.auth` |
 | the secrets a registry row's `metrics.auth.secret` names | scrape credentials | the role at deploy; written under `<data root>/scrape-credentials/` |
 | each alert route's `webhook_auth_ref` (optional) | the route's webhook bearer token | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-route-<name>.auth` |
+| `prometheus_event_intake_auth_ref` (only with `prometheus_event_intake_url`) | the forwarder's token at the events intake | the role at deploy; the forwarder reads the owner-only copy `/etc/homelabnext/prometheus-event-intake.auth` |
 
 A missing entry is refused **by name before anything is written** (readiness, and `main` again): the
 message names every `secret:` reference the store has no value for. The notify token may be the
@@ -619,7 +655,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    <instance>`, `prometheus_registry: <absolute path of lab/services.yml on the controller>`,
    `prometheus_node_exporter_port: 9100`, `prometheus_network_subnet: <a CIDR of the site's own>` (and the guest's rule for it, above), and the `hnx` command (`prometheus_hnx_cli`, default
    `[hnx]`), optionally `prometheus_node_exporter_exclude`, `prometheus_retention_time`,
-   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), and `prometheus_notify_allow_plain_http: true`
+   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), `prometheus_event_intake_url` (alert events, above) and `prometheus_notify_allow_plain_http: true`
    while the notify service has no TLS (LAN only; the role says so in the run).
    **The dead-man's other half is in the notify module's variables** (`group_vars/mod_ntfy_server.yml`):
    `ntfy_deadman_beats: [{name: metrics, topic: <the same as prometheus_heartbeat_topic>,

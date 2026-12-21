@@ -318,7 +318,40 @@ class FakeGateway(_Fake):
         }
         if step.get("usage", True):
             doc["usage"] = {"prompt_tokens": tokens[0], "completion_tokens": tokens[1]}
+        if json.loads(body or b"{}").get(
+            "stream"
+        ):  # the runtime streams its model calls: answer as the gateway does, event by event
+            return _stream_reply(h, doc, finish)
         _reply(h, 200, doc)
+
+
+def _stream_reply(h: http.server.BaseHTTPRequestHandler, doc: dict[str, Any], finish: str) -> None:
+    """The completion ``doc`` as an OpenAI chat-completions event stream: one delta chunk, one
+    finish chunk, a usage chunk when the script gave usage, then ``[DONE]``."""
+    msg = doc["choices"][0]["message"]
+    delta: dict[str, Any] = {"role": "assistant"}
+    if msg.get("content"):
+        delta["content"] = msg["content"]
+    if msg.get("tool_calls"):
+        delta["tool_calls"] = [{"index": i, **c} for i, c in enumerate(msg["tool_calls"])]
+    base = {k: doc[k] for k in ("id", "created", "model")} | {"object": "chat.completion.chunk"}
+    chunks = [
+        {**base, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+        {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
+    ]
+    if "usage" in doc:
+        chunks.append({**base, "choices": [], "usage": doc["usage"]})
+    raw = (
+        b"".join(b"data: " + json.dumps(c).encode() + b"\n\n" for c in chunks) + b"data: [DONE]\n\n"
+    )
+    try:
+        h.send_response(200)
+        h.send_header("Content-Type", "text/event-stream")
+        h.send_header("Content-Length", str(len(raw)))
+        h.end_headers()
+        h.wfile.write(raw)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
 
 
 class FakeMCP(_Fake):

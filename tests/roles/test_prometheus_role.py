@@ -646,17 +646,17 @@ tests:
     interval: 1m
     input_series:
       # 25 hours of 1 (1500 1-minute samples), past the 24h window
-      - {series: 'host_reboot_required{instance="a", guest="hnx-core-01"}', values: '1x1500'}
+      - {series: 'host_reboot_required{instance="a", guest="core-host"}', values: '1x1500'}
       # 25 hours of 0 (never pending)
-      - {series: 'host_reboot_required{instance="b", guest="hnx-apps-01"}', values: '0x1500'}
+      - {series: 'host_reboot_required{instance="b", guest="apps-host"}', values: '0x1500'}
       # pending for 10h then cleared for the rest: no streak reaches 24h
-      - {series: 'host_reboot_required{instance="c", guest="hnx-edge-01"}', values: '1x600 0x900'}
+      - {series: 'host_reboot_required{instance="c", guest="edge-host"}', values: '1x600 0x900'}
     alert_rule_test:
       - eval_time: 25h
         alertname: HostRebootRequired
         exp_alerts:
-          - exp_labels: {severity: warning, instance: a, guest: hnx-core-01}
-            exp_annotations: {summary: "hnx-core-01 has had a reboot pending for over 24h: nothing has acted on it"}
+          - exp_labels: {severity: warning, instance: a, guest: core-host}
+            exp_annotations: {summary: "core-host has had a reboot pending for over 24h: nothing has acted on it"}
 """
 
 
@@ -986,6 +986,111 @@ def test_the_webhook_token_is_written_owner_only_and_removed_with_its_webhook(tm
     assert not token.exists() and (auth / "token").exists()
 
 
+# ----------------------------------------------------------------------------- alert events
+
+EVENT_REF = "secret:prometheus/event-intake-token"
+EVENT_TOKEN = "ev_fakefakefakefakefakefakefake2"
+EVENT_URL = "https://intake.example.internal/v1/events"
+EVENT_SECRETS = {**SECRETS, secret_env_name(EVENT_REF): EVENT_TOKEN}
+
+
+def test_events_are_off_by_default_and_need_no_token(tmp_path):
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path), SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_well_formed_events_setup_is_accepted_and_its_token_must_exist(tmp_path):
+    kw = {
+        "prometheus_event_intake_url": EVENT_URL,
+        "prometheus_event_ignore_alertnames": ["AgentJobFailed", "EventBridge*", "Other"],
+        "prometheus_event_max_per_run": 100,
+    }
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, **kw), EVENT_SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, **kw), SECRETS)  # the token is not in the store
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "secret store has no value" in out and EVENT_REF in out
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"prometheus_event_intake_url": "ftp://intake.example.internal/v1/events"},
+        {"prometheus_event_intake_url": "https://user:pw@intake.example.internal/v1/events"},
+        {"prometheus_event_intake_url": "intake.example.internal/v1/events"},
+        {"prometheus_event_intake_auth_ref": "plain-token-value"},
+        {"prometheus_event_source": "metrics"},
+        {"prometheus_event_source": "svc:Metrics"},
+        {"prometheus_event_ignore_alertnames": "AgentJobFailed"},
+        {"prometheus_event_ignore_alertnames": ["Agent Job"]},
+        {"prometheus_event_ignore_alertnames": ["*Failed"]},
+        {"prometheus_event_max_per_run": 0},
+        {"prometheus_event_max_per_run": 101},
+    ],
+    ids=lambda b: json.dumps(b)[:70],
+)
+def test_a_malformed_events_setting_is_refused(tmp_path, bad):
+    r = run_steps(tmp_path, ["validate"], pvars(tmp_path, **bad), EVENT_SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "alert events settings" in out, out
+
+
+def test_the_event_token_over_plain_http_needs_the_explicit_opt_in(tmp_path):
+    plain = EVENT_URL.replace("https:", "http:")
+    registry = _placement(tmp_path, "lake-core")
+    refused = _alerts(tmp_path, registry, prometheus_event_intake_url=plain)
+    out = refused.stdout + refused.stderr
+    assert refused.returncode != 0 and "is plain http" in out
+    assert not (tmp_path / "state").exists()  # nothing was written before the refusal
+
+
+def test_the_event_token_is_written_owner_only_read_by_the_forwarder_and_removed_when_off(tmp_path):
+    import grp
+
+    from rolerun import fake
+
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({"notify.svc.example.internal": [ELSEWHERE]}))
+    auth = tmp_path / "auth"
+    (tmp_path / "units").mkdir()
+
+    def apply(url):
+        extra = pvars(
+            tmp_path,
+            prometheus_unit_dir=str(tmp_path / "units"),
+            prometheus_notify_allow_plain_http=True,
+            prometheus_notify_auth_file=str(auth / "token"),
+            prometheus_event_auth_file=str(auth / "event-token"),
+            prometheus_route_auth_dir=str(auth),
+            prometheus_notify_test_on_change=False,
+            prometheus_alert_script=str(tmp_path / "bin" / "prometheus-alert-notify"),
+            prometheus_last_run_writer=str(tmp_path / "bin" / "hnx-last-run"),
+            prometheus_last_run_dir=str(tmp_path / "last-run"),
+            prometheus_last_run_group=grp.getgrgid(os.getgid()).gr_name,
+            prometheus_systemctl_cli=fake(tmp_path / "systemctl", "print('enabled')"),
+            prometheus_getent_cli=fake(
+                tmp_path / "getent", GETENT.replace("NAMES", repr(str(names)))
+            ),
+            prometheus_event_intake_url=url,
+        )
+        extra["hnx_registry_file"] = str(_placement(tmp_path, "lake-core"))
+        return run_role(tmp_path, ROLE, "alerts", extra, env=EVENT_SECRETS)
+
+    r = apply(EVENT_URL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    token = auth / "event-token"
+    assert token.read_text() == EVENT_TOKEN + "\n"
+    assert oct(token.stat().st_mode & 0o777) == "0o600"
+    script = (tmp_path / "bin" / "prometheus-alert-notify").read_text()
+    assert f'EVENT_URL = "{EVENT_URL}"' in script and EVENT_TOKEN not in script
+    assert 'EVENT_IGNORE = ["AgentJobFailed", "EventBridge*"]' in script
+    compile(script, "prometheus-alert-notify", "exec")
+    r = apply("")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not token.exists() and (auth / "token").exists()
+    assert 'EVENT_URL = ""' in (tmp_path / "bin" / "prometheus-alert-notify").read_text()
+
+
 # ----------------------------------------------------------------------------- HTTP(S) probes
 
 BLACKBOX_IMAGE = yaml.safe_load(
@@ -1206,7 +1311,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, exported_job: "timer:m/j", unit: j.service}
             exp_annotations: {summary: "a job timer:m/j failed on its last run (systemctl status j.service; journalctl -u j.service)"}
-  - name: a job past its due time for an hour warns; not one due later, nor one in a metrics file that stopped
+  - name: a job past its due time for an hour warns; not one due later, nor one in a metrics file that stopped, nor one that runs every minute
     interval: 1m
     input_series:
       - {series: 'hw_job_next_run_due_timestamp_seconds{instance="a", exported_job="timer:m/j", unit="j.service"}', values: '600x100'}
@@ -1215,6 +1320,9 @@ tests:
       - {series: 'hw_collector_last_run_timestamp_seconds{instance="b"}', values: '0+60x100'}
       - {series: 'hw_job_next_run_due_timestamp_seconds{instance="c", exported_job="timer:m/j", unit="j.service"}', values: '600x100'}
       - {series: 'hw_collector_last_run_timestamp_seconds{instance="c"}', values: '0x100'}
+      # every minute: the collector looked 50 s ago and the job was next due 20 s after that, so 30 s ago as of now
+      - {series: 'hw_job_next_run_due_timestamp_seconds{instance="d", exported_job="timer:m/j", unit="j.service"}', values: '-30+60x100'}
+      - {series: 'hw_collector_last_run_timestamp_seconds{instance="d"}', values: '-50+60x100'}
     alert_rule_test:
       - eval_time: 60m
         alertname: JobNotRunRecently
@@ -1443,6 +1551,29 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: p, pool: fast}
             exp_annotations: {summary: "p pool fast is 90% full (warning at 85%)"}
+  - name: disks - a rise in pending or reallocated sectors fires; a steady high count never does (LL-717)
+    interval: 1m
+    input_series:
+      - {series: 'hw_smart_pending_sectors{instance="p", device="/dev/sdf", model="M", serial="S1"}', values: '0x10 40x30'}
+      - {series: 'hw_smart_reallocated_sectors{instance="p", device="/dev/sdf", model="M", serial="S1"}', values: '8848x40'}
+      - {series: 'hw_smart_reallocated_sectors{instance="p", device="/dev/sda", model="M", serial="S2"}', values: '0x10 8x30'}
+      - {series: 'hw_smart_nvme_critical_warning{instance="p", device="/dev/nvme0", model="N", serial="S3"}', values: '0x5 1x10'}
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DiskPendingSectorsIncreasing
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: p, device: /dev/sdf, model: M, serial: S1}
+            exp_annotations: {summary: "p disk /dev/sdf (M S1) has more pending sectors than 2h ago: it is failing, plan a replacement now (smartctl -a)"}
+      - eval_time: 15m
+        alertname: DiskReallocatedSectorsIncreasing
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: p, device: /dev/sda, model: M, serial: S2}
+            exp_annotations: {summary: "p disk /dev/sda (M S2) has more reallocated sectors than 2h ago: it is failing, plan a replacement now (smartctl -a)"}
+      - eval_time: 10m
+        alertname: DiskSmartCriticalWarning
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: p, device: /dev/nvme0, model: N, serial: S3}
+            exp_annotations: {summary: "p disk /dev/nvme0 (N S3) reports a SMART failure (overall verdict failed, or an NVMe critical warning)"}
   - name: the board - a critical sensor, a stopped fan and a fan that lost its reading fire; an absent fan never does
     interval: 1m
     input_series:
@@ -1516,6 +1647,38 @@ tests:
       - eval_time: 5m
         alertname: LlmDecodeCollapsed
         exp_alerts: []
+  - name: a GPU watchdog that cannot page for 15 minutes fires and clears; a short outage and a healthy one do not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_gpu_watchdog_can_page{instance="a"}', values: '1x5 0x20 1x20'}
+      - {series: 'hnx_gpu_watchdog_can_page{instance="b"}', values: '1x45'}
+      - {series: 'hnx_gpu_watchdog_can_page{instance="c"}', values: '0x10 1x35'}
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GpuWatchdogCannotPage
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: GpuWatchdogCannotPage
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations: {summary: "a the GPU watchdog cannot page (the notify server is unreachable, its token is missing or a page failed and none has got through): a GPU fault here would go unannounced; run its --check-notify and read the problems it names"}
+      - eval_time: 40m
+        alertname: GpuWatchdogCannotPage
+        exp_alerts: []
+  - name: a GPU watchdog whose last tick is over 10 minutes old fires; a ticking one does not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_gpu_watchdog_last_tick_timestamp_seconds{instance="a"}', values: '0+60x45'}
+      - {series: 'hnx_gpu_watchdog_last_tick_timestamp_seconds{instance="b"}', values: '0+60x4 240x41'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GpuWatchdogStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: GpuWatchdogStale
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: b}
+            exp_annotations: {summary: "b the GPU watchdog has not run for over 10 minutes (its timer, journalctl -u on its service): nothing is repairing this host's GPUs or inference units"}
 """
 
 ON_TESTS = """\
@@ -1901,6 +2064,32 @@ def test_a_site_that_expects_siem_delivery_is_paged_when_every_siem_series_is_go
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_the_network_sensor_rules_alert_on_drop_ratio_reassembly_failures_and_a_blind_export(
+    tmp_path,
+):
+    r = render(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    by = {
+        x["alert"]: x
+        for g in rules["groups"]
+        if g["name"] == "hnx-network-sensor"
+        for x in g["rules"]
+    }
+    assert sorted(by) == [
+        "NetworkSensorKernelDropsHigh",
+        "NetworkSensorMetricsBlind",
+        "NetworkSensorStreamInsertFailures",
+    ]
+    drops = by["NetworkSensorKernelDropsHigh"]["expr"]
+    assert "increase(hnx_network_sensor_capture_kernel_drops[15m])" in drops and "0.05 *" in drops
+    assert (
+        "hnx_network_sensor_tcp_insert_data_normal_fail"
+        in by["NetworkSensorStreamInsertFailures"]["expr"]
+    )
+    assert "hnx_network_sensor_up == 0" in by["NetworkSensorMetricsBlind"]["expr"]
+
+
 def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a_blind_check(
     tmp_path,
 ):
@@ -1915,6 +2104,7 @@ def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a
         "LakeHealthExportMissing",
         "LakeTableMetadataBroken",
         "LakeWriterBacklogOld",
+        "LakeWriterCommitSlowerThanStaging",
         "LakeWriterNeverRan",
         "LakeWriterRejectBacklogAccumulating",
         "LakeWriterRowsSilentlyRejected",
@@ -2056,6 +2246,60 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, mountpoint: /data, fstype: ext4}
             exp_annotations: {summary: "a /data is filling at its recent rate and will be full within 24 h (-740B projected)"}
+  - name: a module slice the kernel keeps throttling at its MemoryHigh fires; a flat counter and one throttled only once do not (LL-735)
+    interval: 1m
+    input_series:
+      - {series: 'hw_slice_memory_high_events_total{instance="a", slice="hnx_m-server"}', values: '0+100x40'}
+      - {series: 'hw_slice_memory_high_events_total{instance="b", slice="hnx_m-server"}', values: '6500000x40'}
+      - {series: 'hw_slice_memory_high_events_total{instance="c", slice="hnx_m-server"}', values: '0x5 50x35'}
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SliceMemoryThrottled
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, slice: hnx_m-server}
+            exp_annotations: {summary: "a slice hnx_m-server was throttled at its MemoryHigh 1000 time(s) in 10 minutes: raise the module's memory_mb (its footprint) or lower its container limits"}
+  - name: a module slice that spends a tenth of five minutes waiting for memory fires; a calm one does not (LL-735)
+    interval: 1m
+    input_series:
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="a", slice="hnx_m-server"}', values: '0x5 25x35'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="b", slice="hnx_m-server"}', values: '4x40'}
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SliceMemoryPressure
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SliceMemoryPressure
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, slice: hnx_m-server}
+            exp_annotations: {summary: "a slice hnx_m-server spent 25% of the last five minutes waiting for memory"}
+  - name: a lake table committing more slowly than rows arrive fires after 30 minutes; one that keeps up, or within the estimate's slack, does not (LL-661)
+    interval: 1m
+    input_series:
+      # a: 60 rows a minute arrive, 10 a minute leave
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="a", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="a", table="t"}', values: '0+10x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="a", table="t"}', values: '0x120'}
+      # b: keeps up
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="b", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="b", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="b", table="t"}', values: '0x120'}
+      # c: 57 committed and 3 refused of every 60 that arrive; the refused rows left the queue too
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="c", table="t"}', values: '0+60x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="c", table="t"}', values: '0+57x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="c", table="t"}', values: '0+3x120'}
+      # d: nothing arrives and nothing leaves
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="d", table="t"}', values: '5x120'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="d", table="t"}', values: '5x120'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="d", table="t"}', values: '0x120'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LakeWriterCommitSlowerThanStaging
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: LakeWriterCommitSlowerThanStaging
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, table: t}
+            exp_annotations: {summary: "a lake table t: rows are being committed more slowly than they arrive (0.2 rows/s committed) for 30 minutes: a backlog is forming (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@t')"}
 """
 
 CERT_TESTS = """\

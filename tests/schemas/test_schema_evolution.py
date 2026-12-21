@@ -24,7 +24,11 @@ SCHEMAS = [
 DRAFTS = {
     "events/agent.handoff.requested.schema.json",  # the agent event triggers design: no producer ships yet
     "broker/risk_policy.schema.json",  # ADR-0054: the broker does not serve it yet
+    "broker/auto_decide.schema.json",  # the auto-decide plan, rung 2: nothing acts on it yet
+    "conform/contract_versions.schema.json",  # ADR-0041: the contract lock, draft until the gate (PR 5)
     "registers/cutover_row.schema.json",
+    "registers/cutover_revocation.schema.json",
+    "registers/agent_roster.schema.json",
     "platform/module.schema.json",
     "platform/lake_table.schema.json",
     "platform/module_selection.schema.json",
@@ -35,6 +39,7 @@ DRAFTS = {
     "platform/export_manifest.schema.json",
     "platform/module_inventory.schema.json",
     "platform/novelty_spec.schema.json",
+    "platform/ai_answer.schema.json",
     "platform/gateway_config.schema.json",
     "platform/orchestrator_profile.schema.json",
     "ocsf/novelty_finding.v1.json",
@@ -74,6 +79,7 @@ NEWER_THAN_1_0 = {
     "note.register-transition-legacy-code.md": "records/note 1.1: type register-transition",
     "site.tailnet-deploy.yml": "platform/site 1.2: tailnet.deploy",
     "model_store.speech.json": "platform/model_store 1.1: the tts-server engine",
+    "model_store.stt.json": "platform/model_store 1.2: the stt-server engine",
     "site.port-mirror.yml": "platform/site 1.3: port kind mirror, mirror_from",
     "decision.returned.agent-approved.json": "events/decision.returned 1.1: tier_used agent",
     "agent.job.failed.auto-retried.json": "events/agent.job.failed 1.1: auto_retry_scheduled",

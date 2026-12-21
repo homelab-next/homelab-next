@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Healthy means: the pinned release is installed (its marker holds the pinned sha256), the JDK is
-# the pinned major, the scripts and directories are in place, the path and the timer are active,
+# Healthy means: the pinned release is installed (its marker holds the pinned sha256), Ghidra's
+# launcher accepts the JDK, the scripts and directories are in place, the path and the timer are active,
 # the analysis unit is not failed and has no network (PrivateNetwork), and no file has sat in the
 # inbox longer than ghidra_stuck_minutes (an inbox that does not drain is a blind spot). Read-only.
 - block:
@@ -30,6 +30,8 @@
       ansible.builtin.assert:
         that: (ghidra_marker_read.content | b64decode | trim) == ghidra_sha256
         fail_msg: "ghidra: the installed tree was not verified against the pinned sha256 (run the install)"
+    - name: Check the JDK and the post-script against the installed release
+      ansible.builtin.include_tasks: launcher.yml
     - name: Ask systemd about the units
       ansible.builtin.command:
         argv: ["{{ ghidra_systemctl }}", "{{ item.verb }}", "{{ ghidra_unit }}.{{ item.unit }}"]

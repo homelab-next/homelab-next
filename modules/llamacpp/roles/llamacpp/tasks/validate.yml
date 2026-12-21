@@ -54,6 +54,20 @@
       - llamacpp_power_cap_attrs | reject('match', '^power[0-9]+_[a-z]+\Z') | list | length == 0
       - llamacpp_unit_name is match('^[A-Za-z0-9@._-]+[.]service\Z')
       - llamacpp_start_timeout_s | int >= 60 and llamacpp_start_timeout_s | int <= 86400
+      # the start-log check: each entry {line, every_match, timeout_s} of plain one-line patterns (a pattern that is
+      # not a regular expression is refused by the check itself, before the unit is written)
+      - llamacpp_startup_log_checks is sequence and llamacpp_startup_log_checks is not string and llamacpp_startup_log_checks is not mapping
+      - llamacpp_startup_log_checks | length <= 16
+      - llamacpp_startup_log_checks | select('mapping') | list | length == llamacpp_startup_log_checks | length
+      - llamacpp_startup_log_checks | map(attribute='line') | map('string') | reject('match', llamacpp_log_pattern) | list | length == 0
+      - llamacpp_startup_log_checks | map(attribute='every_match') | map('string') | reject('match', llamacpp_log_pattern) | list | length == 0
+      - llamacpp_startup_log_checks | map(attribute='timeout_s') | reject('integer') | list | length == 0
+      - llamacpp_startup_log_checks | map(attribute='timeout_s') | select('lt', 1) | list | length == 0
+      - llamacpp_startup_log_checks | map(attribute='timeout_s') | select('gt', llamacpp_start_timeout_s | int) | list | length == 0
+      - llamacpp_startup_log_until is string and llamacpp_startup_log_until is match(llamacpp_log_pattern)
+      - llamacpp_startcheck_bin is match(llamacpp_path_pattern)
+      - llamacpp_startcheck_config is match(llamacpp_path_pattern)
+      - llamacpp_journalctl_cli is match('^[A-Za-z0-9_./-]+\Z')
       # the throughput settings: named keys of the allow-list only, each of its own type
       - llamacpp_extra_args is mapping
       - llamacpp_extra_args.keys() | list | difference(llamacpp_extra_flags.keys() | list) | length == 0

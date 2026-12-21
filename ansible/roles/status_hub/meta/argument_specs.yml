@@ -141,6 +141,10 @@ argument_specs:
         type: path
         description: "A directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) the hub serves as pages (hnx status serve --registers); empty: none."
         default: ""
+      status_hub_hud_history:
+        type: path
+        description: "A file under the state directory where the collector keeps the value history the HUD's trend lines and normal ranges read (hnx status collect and serve --hud-history); 7 days are kept. Empty: no history, and the HUD says so."
+        default: ""
       status_hub_views_file:
         type: path
         description: "The lab's own views file on the controller, replacing the built-in two-entry menu; checked with hnx status views check."
@@ -170,6 +174,31 @@ argument_specs:
         type: bool
         description: "Serve plain HTTP off loopback (the explicit opt-in: tests, lab-in-a-box, or until the certificates exist); trust is then the source address alone. Exclusive with TLS."
         default: false
+      status_hub_ingest_senders: &ingsenders
+        type: list
+        elements: dict
+        description: "The push ingest's senders (agents that report from other hosts): each {name, token_ref (a secret: reference also in status_hub_secret_refs), runtimes (optional), detail (default false: summary tier only)}. Empty: no ingest listener."
+        default: []
+      status_hub_ingest_port: &ingport
+        type: int
+        description: "The push ingest's port."
+        default: 8098
+      status_hub_ingest_bind_address: &ingbind
+        type: str
+        description: "The push ingest's bind address (default: the hub's own)."
+      status_hub_ingest_allowed_hosts: &ingallowed
+        type: list
+        elements: str
+        description: "The Host names senders address the ingest by (the address or alias in their URL); required off loopback."
+        default: []
+      status_hub_ingest_plain_http: &ingplain
+        type: bool
+        description: "Serve the ingest over plain HTTP off loopback, whether or not the hub has certificates (the explicit opt-in: the senders' bearer tokens then cross the network in clear). Wins over the hub's own certificates for this listener."
+        default: false
+      status_hub_ingest_rate_per_min: &ingrate
+        type: int
+        description: "Events per minute each sender may push (shared by all of a sender's runs)."
+        default: 120
       status_hub_health_client_cert_ref: &hcert
         type: str
         description: "secret:<name> of the health and readiness hooks' own client certificate (signed by the client CA; optional). With it the hooks also GET /status.json over mTLS."

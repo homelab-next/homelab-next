@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Ready means: the settings hold and every module the option lines name is one this host ALREADY has
+# (modinfo finds it on disk, or /sys/module lists it: built in or loaded). Nothing is loaded to find out.
+- block:
+    - name: Validate the settings
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look up each named module (a read only)
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - '"$1" -n "$3" >/dev/null 2>&1 || [ -d "$2/$4" ]'
+          - sh
+          - "{{ kernel_module_options_modinfo_cli }}"
+          - "{{ kernel_module_options_sys_module_dir }}"
+          - "{{ item }}"
+          - "{{ item | replace('-', '_') }}"
+      loop: >-
+        {{ kernel_module_options_files | map(attribute='lines') | flatten
+           | map('regex_replace', '^options ([A-Za-z0-9_-]+) .*$', '\1') | unique | list }}
+      register: kernel_module_options_found
+      changed_when: false
+      failed_when: false
+      check_mode: false
+    - name: Refuse a module this host does not already have
+      ansible.builtin.assert:
+        that: kernel_module_options_missing | length == 0
+        fail_msg: >-
+          kernel_module_options: this host has no module {{ kernel_module_options_missing | join(', ') }}
+          (not on disk, not built in, not loaded); the role never adds a module, it only sets options of one
+          that is already here
+      vars:
+        kernel_module_options_missing: "{{ kernel_module_options_found.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+  tags: [readiness]

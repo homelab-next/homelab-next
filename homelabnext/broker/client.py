@@ -159,6 +159,10 @@ class BrokerClient:
     def pending_for_me(self) -> list[dict[str, Any]]:
         return self.request("pending-for-me")["requests"]
 
+    def approvals_waiting(self) -> list[dict[str, Any]]:
+        """Requests waiting for an approver, read-only (a caller with approvals_view)."""
+        return self.request("approvals-waiting")["requests"]
+
     # ---------------------------------------------------------------- an approval relay
     def approve(
         self,

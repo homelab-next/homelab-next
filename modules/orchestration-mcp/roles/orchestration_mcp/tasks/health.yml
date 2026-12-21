@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy: the settings, the token and the units are in place with the right modes, the server's own --check, run as
+# the service account, reads the queue and proves that a POST /jobs with its token is refused 403 (it serves
+# nothing), and the server unit is active. Reads only (the one POST is the --check probe, refused by the controller).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Stat the settings, the token and the unit files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ orchestration_mcp_config_file }}"
+        - "{{ orchestration_mcp_read_cred_file }}"
+        - "{{ orchestration_mcp_unit_dir }}/{{ orchestration_mcp_unit }}"
+        - "{{ orchestration_mcp_unit_dir }}/{{ orchestration_mcp_firewall_unit }}"
+        - "{{ orchestration_mcp_nft_file }}"
+      register: orchestration_mcp_stats
+    - name: They exist
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: "orchestration-mcp: {{ item.item }} is missing"
+      loop: "{{ orchestration_mcp_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+    - name: The token is 0600 (the server refuses anything wider)
+      ansible.builtin.assert:
+        that: orchestration_mcp_stats.results[1].stat.mode == '0600'
+        fail_msg: "orchestration-mcp: {{ orchestration_mcp_read_cred_file }} is not 0600"
+    # as the service account through runuser, not by becoming it: an unprivileged become makes Ansible hand its
+    # module files over with ACLs, which a guest without the acl tools refuses (as role lake_mcp found live)
+    - name: The server reads the queue and the controller refuses its write probe (as the service account)
+      ansible.builtin.command:
+        argv: "{{ (['runuser', '-u', orchestration_mcp_user, '--'] if orchestration_mcp_check_as_user | bool else [])
+                  + [orchestration_mcp_hnx_bin, 'orchestration', 'mcp', '--config', orchestration_mcp_config_file, '--check'] }}"
+      register: orchestration_mcp_check
+      changed_when: false
+      check_mode: false
+    - name: The server is active
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ orchestration_mcp_unit }}"]
+      changed_when: false
+      check_mode: false
+      when: orchestration_mcp_systemd_manage | bool
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ orchestration_mcp_check.stdout | trim }}"
+  tags: [health]

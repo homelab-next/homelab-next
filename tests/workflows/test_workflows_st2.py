@@ -37,7 +37,8 @@ from homelabnext.workflows import (
     st2_runtime,
     triggered,
 )
-from homelabnext.workflows.st2 import render, render_repo
+from homelabnext.workflows.st2 import evidence_tracked, render, render_repo
+from homelabnext.workflows.st2_runtime import encode
 from homelabnext.workflows.tables import TableError, read_table
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
@@ -266,7 +267,7 @@ def test_drift_is_reported_file_by_file(tmp_path):
 
 
 @pytest.mark.static
-def test_rendered_documents_have_the_fields_stackstorm_requires():
+def test_rendered_documents_have_the_fields_the_engine_requires():
     res = go(binding())
     kinds = {}
     for path, text in res.files.items():
@@ -391,26 +392,157 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 3 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 6 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
 
 
+def test_d01_starts_one_taskless_triage_job_per_window_from_the_metrics_source():
+    pack = all_packs()["alert-diagnose"]
+    (step,) = pack["steps"]
+    # no task: a task_description replaces the profile's standing task, which reads the alerts itself
+    assert step["params"] == {
+        "agent_key": "alert-triage",
+        "idempotency_key": "$event.id",
+        "priority": 70,
+    }
+    assert pack["trigger"]["where"] == [{"ref": "$event.source", "equals": "svc:metrics"}]
+    (d01,) = [r for r in binding()["rules"] if r["pack"] == "alert-diagnose"]
+    assert d01["id"] == "D01" and d01["mode"] == "shadow"
+    assert d01["coalesce"] == {"key": "$event.source", "window_s": 600}  # one job for a burst
+    rule = rules_of()["homelabnext/rules/on_alert_diagnose.yaml"]
+    assert rule["criteria"]["trigger.body.type"]["pattern"] == "homelabnext.ops.alert.firing"
+    # it is lower priority than the interactive default (50): a larger number yields
+    assert step["params"]["priority"] > 50
+
+
+def _promo(live_from, **more):
+    return {
+        "shadow_from": "2026-01-01",
+        "live_from": live_from,
+        "evidence": "docs/parity/a02.md",
+        **more,
+    }
+
+
+def _refused(b):
+    return any(c.endswith("-live") and n == "agent-job-retry" for c, n in _problems(b))
+
+
+def _schema_refused(b):
+    return any(c.endswith("-binding") for c, _ in _problems(b))
+
+
+A02_LIVE = ("st2-live", "agent-job-retry")
+RULING = {"by": "operator", "on": "2026-12-14", "why": "one day is enough for this rule"}
+
+
+def test_a_rule_may_ask_for_a_longer_window_without_a_ruling():
+    b = binding()
+    _a02(b)["mode"] = "live"
+    _a02(b)["promotion"] = _promo("2026-01-08", min_shadow_days=10)
+    assert _refused(b)
+    _a02(b)["promotion"] = _promo("2026-01-11", min_shadow_days=10)
+    assert go(b).problems == []
+
+
+def test_one_day_window_with_a_ruling_passes_and_without_one_fails():
+    b = binding()
+    _a02(b)["mode"] = "live"
+    _a02(b)["promotion"] = _promo("2026-01-02", min_shadow_days=1)
+    assert _refused(b)  # no ruling
+    _a02(b)["promotion"] = _promo("2026-01-02", min_shadow_days=1, ruling=RULING)
+    assert go(b).problems == []
+    assert go(b).files["homelabnext/pinned/agent_job_retry.json"]
+    # the rule's own minimum still binds: a same-day promotion is shorter than one day
+    _a02(b)["promotion"] = _promo("2026-01-01", min_shadow_days=1, ruling=RULING)
+    assert _refused(b)
+
+
+def test_a_zero_day_window_needs_a_ruling_and_never_a_backwards_one():
+    b = binding()
+    _a02(b)["mode"] = "live"
+    _a02(b)["promotion"] = _promo("2026-01-01", min_shadow_days=0)
+    assert _refused(b)  # below 7 and no ruling
+    assert not _schema_refused(b)
+    _a02(b)["promotion"] = _promo("2026-01-01", min_shadow_days=0, ruling=RULING)
+    assert go(b).problems == []  # live the day shadow began: the rule's own minimum is 0
+    _a02(b)["promotion"] = {**_promo("2025-12-31", min_shadow_days=0, ruling=RULING)}
+    assert _refused(b)  # live_from before shadow_from stays refused
+    _a02(b)["promotion"] = _promo("2026-01-01", min_shadow_days=0, ruling=RULING)
+    del _a02(b)["promotion"]["evidence"]
+    assert _schema_refused(b)  # evidence stays required
+
+
+def test_a_negative_or_non_integer_window_is_refused_even_with_a_ruling():
+    for bad in (-1, 1.5, "1", True):
+        b = binding()
+        _a02(b)["mode"] = "live"
+        _a02(b)["promotion"] = _promo("2026-02-01", min_shadow_days=bad, ruling=RULING)
+        assert _refused(b) or _schema_refused(b), bad  # the schema first, the check second
+
+
+def test_the_binding_schema_takes_a_zero_window_and_refuses_a_ruling_with_a_gap():
+    def errs(**more):
+        b = binding()
+        _a02(b)["mode"] = "live"
+        _a02(b)["promotion"] = _promo("2026-01-02", **more)
+        return _schema_refused(b)
+
+    assert not errs(min_shadow_days=1, ruling=RULING)
+    assert not errs(min_shadow_days=0, ruling=RULING)
+    assert errs(min_shadow_days=-1, ruling=RULING)
+    assert errs(min_shadow_days=1, ruling={"by": "operator"})
+
+
 def test_live_needs_a_week_of_shadow_and_tracked_evidence():
     b = binding()
     _a02(b)["mode"] = "live"
-    assert ("st2-live", "agent-job-retry") in _problems(b)
+    assert A02_LIVE in _problems(b)
     _a02(b)["promotion"] = {
         "shadow_from": "2026-01-01",
         "live_from": "2026-01-05",
         "evidence": "docs/parity/a02.md",
     }
-    assert ("st2-live", "agent-job-retry") in _problems(b)
+    assert A02_LIVE in _problems(b)
     _a02(b)["promotion"]["live_from"] = "2026-01-08"
-    assert ("st2-live", "agent-job-retry") in _problems(b, tracked=lambda _p: False)
+    assert A02_LIVE in _problems(b, tracked=lambda _p: False)
     assert go(b).problems == []
     assert json.loads(go(b).files["homelabnext/pinned/agent_job_retry.json"])["mode"] == "live"
+
+
+def _git(repo, *args):
+    import subprocess
+
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.test", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_evidence_of_a_binding_outside_the_checkout_is_looked_up_in_its_own_repository(tmp_path):
+    site = tmp_path / "site"
+    (site / "lab").mkdir(parents=True)
+    (site / "lab" / "binding.yml").write_text("x: 1\n")
+    (site / "lab" / "parity.md").write_text("evidence\n")
+    (site / "lab" / "untracked.md").write_text("not added\n")
+    _git(site, "init", "-q")
+    _git(site, "add", "lab/binding.yml", "lab/parity.md")
+    _git(site, "commit", "-q", "-m", "x")
+    tracked = evidence_tracked(ROOT, site / "lab" / "binding.yml")
+    assert tracked("lab/parity.md")
+    assert not tracked("lab/untracked.md")  # on disk, not in the index
+    own = BINDING.relative_to(ROOT).as_posix()
+    assert not tracked(own)  # the checkout's own files are not the site's
+    # a binding in the checkout is still looked up in the checkout's index
+    assert evidence_tracked(ROOT, BINDING)(own)
+    # a binding that no repository holds has no tracked evidence
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    (loose / "b.yml").write_text("x: 1\n")
+    assert not evidence_tracked(ROOT, loose / "b.yml")("b.yml")
 
 
 def test_agent_dispatch_must_coalesce_and_retries_must_be_bounded():
@@ -701,7 +833,7 @@ def test_shadow_logs_the_offline_request_and_submits_nothing(tmp_path):
         broker_factory=lambda _s: NoBroker(),
         pack=a01["pack"],
         step="submit",
-        event=st2_runtime.encode(fx["event"]),
+        event=encode(fx["event"]),
     )
     assert got["result"] == "shadow"
     [rec] = calls_of(got)
@@ -727,9 +859,9 @@ def _live_a02() -> dict:
 def test_live_calls_or_submits_through_the_broker_only(tmp_path):
     a02 = pack("agent-job-retry")
     ev = a02["fixtures"][0]["event"]
-    [st] = workflow_steps("agent-job-retry")
+    [st, *_] = workflow_steps("agent-job-retry")
     pdir = pinned_dir(tmp_path, _live_a02())
-    enc = st2_runtime.encode(ev)
+    enc = encode(ev)
     fb = FakeBroker()
     out = st2_runtime.step(
         {"broker_socket": "/s"},
@@ -761,6 +893,75 @@ def test_live_calls_or_submits_through_the_broker_only(tmp_path):
         st2_runtime.run_step(**(kw | {"mode": "dry-run"}))
     with pytest.raises(st2_runtime.UnsupportedStep):
         st2_runtime.run_step(**(kw | {"step": {"id": "d", "kind": "decide"}}))
+
+
+class AnsweringBroker(FakeBroker):
+    """A broker whose handler answered with ``output`` (the broker service's ``call`` result)."""
+
+    def __init__(self, output):
+        super().__init__()
+        self.output = output
+
+    def call(self, action, params=None, *, target=None):
+        super().call(action, params, target=target)
+        return {"exit_code": 0, "output": self.output}
+
+
+_run_step = next(
+    m.run_step
+    for n, m in sys.modules.items()
+    if n.startswith("homelabnext.workflows.") and n.endswith("_runtime") and hasattr(m, "run_step")
+)
+
+
+def _a02_pages(output, mode="live"):
+    a02 = pack("agent-job-retry")
+    ev = a02["fixtures"][0]["event"]
+    steps = {s["id"]: s for s in a02["steps"]}
+    kw = {"pack": a02["pack"], "actor": a02["actor"], "event": ev, "mode": mode}
+    bk = AnsweringBroker(output)
+    run = _run_step
+    got = run(step=steps["resubmit"], broker=bk, risky=False, **kw)
+    for sid in ("page-resubmitted", "page-refused"):
+        got = run(
+            step=steps[sid], steps=got["steps"], calls=got["calls"], broker=bk, risky=False, **kw
+        )
+    return [c for c in got["calls"] if c["action"] == "notify.page"]
+
+
+def test_a02_pages_the_operator_after_a_resubmit_with_the_new_run_id():
+    [page] = _a02_pages({"run_id": "run-0042"})
+    assert page["step"] == "page-resubmitted" and page["result"] == "executed"
+    assert page["params"] == {
+        "rota": "lab-watch",
+        "alert_id": "run-0001",
+        "title": "agent job resubmitted",
+        "agent": "triage",
+        "run_id": "run-0001",
+        "reason": "capacity",
+        "new_run_id": "run-0042",
+    }
+
+
+def test_a02_pages_the_operator_when_the_resubmit_is_refused():
+    [page] = _a02_pages({"refused": True, "status": 409, "reason": "retry_chain_spent"})
+    assert page["step"] == "page-refused"
+    assert page["params"]["refusal"] == "retry_chain_spent"
+    assert page["params"]["title"] == "agent job resubmit refused"
+
+
+def test_a02_back_pressure_skip_pages_nobody_and_shadow_records_the_page():
+    assert _a02_pages({"skipped": "back-pressure", "status": 429}) == []
+    pages = _a02_pages(None, mode="shadow")
+    assert [(p["step"], p["result"]) for p in pages] == [("page-resubmitted", "shadow")]
+
+
+def test_a02_pages_hold_no_secret_and_name_only_the_notify_action():
+    a02 = pack("agent-job-retry")
+    pages = [s for s in a02["steps"] if s["action"] == "notify.page"]
+    assert len(pages) == 2 and {s["target"] for s in pages} == {"svc:notify"}
+    text = json.dumps(pages).lower()
+    assert "token" not in text and "http" not in text
 
 
 def test_skipped_and_enrich_steps_match_the_offline_runner():
@@ -839,7 +1040,7 @@ def test_a_risky_action_is_held_and_the_broker_emits_decision_requested(tmp_path
 
 
 # ---------------------------------------------------------------- the shims
-def _load_shim(name: str, monkeypatch):
+def _load_shim(name: str, monkeypatch, cls: str | None = None):
     base = types.ModuleType("st2common.runners.base_action")
 
     class Action:
@@ -854,7 +1055,7 @@ def _load_shim(name: str, monkeypatch):
     spec = importlib.util.spec_from_file_location(f"st2shim_{name}", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return getattr(mod, name.title())
+    return getattr(mod, cls or name.title())
 
 
 def test_the_rendered_shims_delegate_to_the_runtime(monkeypatch, tmp_path):
@@ -874,10 +1075,10 @@ def test_the_rendered_shims_delegate_to_the_runtime(monkeypatch, tmp_path):
     admit = _load_shim("admit", monkeypatch)(config=KV_CONFIG, action_service=service)
     ev = a02["fixtures"][0]["event"]
     assert co["window_s"] == 600
-    enc = st2_runtime.encode(ev)
+    enc = encode(ev)
     first = admit.run(pack=a02["pack"], event=enc)  # the committed pack's pinned/ directory
     second = admit.run(pack=a02["pack"], event=enc)  # a redelivery: the same id
-    third = admit.run(pack=a02["pack"], event=st2_runtime.encode(ev | {"id": "evt-other"}))
+    third = admit.run(pack=a02["pack"], event=encode(ev | {"id": "evt-other"}))
     assert (first["reason"], second["reason"], third["reason"]) == (
         "admitted",
         "duplicate",
@@ -979,7 +1180,7 @@ def test_the_tree_check_refuses_raw_trigger_data_and_raw_task_expressions():
 
 def test_the_step_action_runs_only_a_pinned_step_in_its_pinned_mode(tmp_path):
     pdir = pinned_dir(tmp_path)  # shipped: shadow
-    ev = st2_runtime.encode(pack("agent-job-retry")["fixtures"][0]["event"])
+    ev = encode(pack("agent-job-retry")["fixtures"][0]["event"])
     kw = {"pack": "agent-job-retry", "pinned_dir": pdir, "broker_factory": lambda _s: NoBroker()}
     assert st2_runtime.step({}, step="resubmit", event=ev, **kw)["result"] == "shadow"
     with pytest.raises(TypeError):
@@ -990,7 +1191,7 @@ def test_the_step_action_runs_only_a_pinned_step_in_its_pinned_mode(tmp_path):
         st2_runtime.step({}, step="isolate", event=ev, **kw)
     with pytest.raises(st2_runtime.PinError):
         st2_runtime.step({}, step="resubmit", event=ev, **(kw | {"pack": "../../etc"}))
-    other = st2_runtime.encode(pack("agent-job-retry")["fixtures"][1]["event"])  # resubmits: 1
+    other = encode(pack("agent-job-retry")["fixtures"][1]["event"])  # resubmits: 1
     with pytest.raises(ValueError, match="triggers on"):
         st2_runtime.step({}, step="resubmit", event=other, **kw)
     f = pdir / "agent_job_retry.json"
@@ -1026,8 +1227,14 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
         handlers=lambda m, h: st2.handler_problem(root, m, h),
     )
     assert {(p.rule, p.detail.split(":")[0]) for p in res.problems} == {
-        ("st2-handler", "agent-job-retry"),
-        ("st2-handler", "proposal-validate"),
+        ("st2-handler", name)
+        for name in (
+            "agent-job-retry",
+            "alert-diagnose",
+            "crash-loop-triage",
+            "proposal-validate",
+            "proposal-validate-vault",
+        )
     }
 
 
@@ -1083,7 +1290,7 @@ def _held(svc, pdir, kv, i: int) -> str:
         broker_factory=lambda _s: ServiceAsClient(svc, "profile:triage"),
         pack="restart-queue",
         step="restart",
-        event=st2_runtime.encode(_job_failed(i)),
+        event=encode(_job_failed(i)),
     )
     [rec] = calls_of(out)
     assert (rec["result"], rec["recorded"]) == ("held", True)
@@ -1108,7 +1315,7 @@ def _run(pdir, kv, ev: dict, broker) -> dict:
         broker_factory=lambda _s: broker,
         pack="approved-run",
         step="run",
-        event=st2_runtime.encode(ev),
+        event=encode(ev),
     )
     [rec] = calls_of(out)
     assert out["result"] == rec["result"]
@@ -1184,11 +1391,11 @@ def test_an_approved_request_st2_submitted_runs_exactly_once(tmp_path):
     rid = _held(svc, pdir, kv, 1)
     svc.approve(rid, "sso:operator-one")
     bridge.poll()
-    [returned] = hook.events
+    [returned] = [e for e in hook.events if e["type"] == "homelabnext.decision.returned"]
     assert (returned["type"], returned["data"]["decision_id"]) == (st2_runtime.DECISION_EVENT, rid)
     assert st2_matches(rules_of()["homelabnext/rules/on_approved_run.yaml"], returned)
     admitted = st2_runtime.admit(
-        pack="approved-run", pinned_dir=pdir, event=st2_runtime.encode(returned), kv=kv
+        pack="approved-run", pinned_dir=pdir, event=encode(returned), kv=kv
     )
     assert admitted["admitted"]
     client = ServiceAsClient(svc, "profile:triage")
@@ -1196,9 +1403,7 @@ def test_an_approved_request_st2_submitted_runs_exactly_once(tmp_path):
     assert (rec["result"], rec["reason"], rec["pack"]) == ("executed", "approved", "restart-queue")
     assert svc.state.state_of(rid) == "done" and client.runs == 1
     # the same event again: admit drops it; a forged copy past admit runs nothing either
-    again = st2_runtime.admit(
-        pack="approved-run", pinned_dir=pdir, event=st2_runtime.encode(returned), kv=kv
-    )
+    again = st2_runtime.admit(pack="approved-run", pinned_dir=pdir, event=encode(returned), kv=kv)
     assert again["reason"] == "duplicate"
     rec = _run(pdir, kv, returned, client)
     assert (rec["result"], rec["reason"], client.runs) == ("refused", "not-pending", 1)
@@ -1233,10 +1438,10 @@ def test_a_forged_accept_runs_nothing_and_is_refused_with_a_reason(tmp_path, cap
     # a record whose request was changed since (not what was submitted) is refused
     rec_name = st2_runtime.submitted_name(pending)
     sub = st2_runtime.decode(kv.get(rec_name))
-    kv.set(rec_name, st2_runtime.encode(sub | {"fingerprint": "sha256:" + "0" * 64}), 60)
+    kv.set(rec_name, encode(sub | {"fingerprint": "sha256:" + "0" * 64}), 60)
     rec = _run(pdir, kv, _returned(pending), client)
     assert (rec["result"], rec["reason"]) == ("refused", "request-mismatch")
-    kv.set(rec_name, st2_runtime.encode(sub), 60)
+    kv.set(rec_name, encode(sub), 60)
     assert _run(pdir, kv, _returned(pending), client)["result"] == "executed"
 
 
@@ -1337,7 +1542,7 @@ def test_the_state_names_are_keyed_so_a_writer_cannot_forge_or_pre_seed_them(tmp
         "action": "service.restart",
         "fingerprint": st2_runtime.fingerprint(client.status(forged)["request"]),
     }
-    kv._write(st2_runtime.submitted_name(forged), st2_runtime.encode(record), 60)
+    kv._write(st2_runtime.submitted_name(forged), encode(record), 60)
     svc.approve(forged, "sso:operator-one")
     rec = _run(pdir, kv, _returned(forged), client)
     assert (rec["result"], rec["reason"]) == ("refused", "not-st2-submitted")
@@ -1392,9 +1597,7 @@ def test_the_approved_run_needs_a_live_bound_pack_and_shadow_never_opens_the_soc
     assert (rec["result"], rec["reason"]) == ("refused", "pack-not-bound")
     # a reject, or another producer, does not even reach the step
     for ev in (_returned(rid, verdict="reject"), _returned(rid) | {"source": "svc:decide"}):
-        got = st2_runtime.admit(
-            pack="approved-run", pinned_dir=pdir, event=st2_runtime.encode(ev), kv=kv
-        )
+        got = st2_runtime.admit(pack="approved-run", pinned_dir=pdir, event=encode(ev), kv=kv)
         assert got["reason"] == "not-triggered"
     assert svc.state.state_of(rid) == "pending"
 
@@ -1411,7 +1614,7 @@ def test_a_broker_run_step_runs_only_as_the_built_in_pack(tmp_path):
             broker_factory=lambda _s: NoBroker(),
             pack="sneaky",
             step="run",
-            event=st2_runtime.encode(_returned("restart-0001")),
+            event=encode(_returned("restart-0001")),
         )
 
 
@@ -1812,7 +2015,7 @@ def _watch_step(pdir, name: str, sid: str, ev: dict, state: str = "") -> dict:
         broker_factory=lambda _s: NoBroker(),
         pack=name,
         step=sid,
-        event=st2_runtime.encode(ev),
+        event=encode(ev),
         state=state,
     )
 
@@ -1940,3 +2143,31 @@ def test_an_unreadable_table_fails_the_run_and_never_reads_as_no_row(tmp_path):
     pin.write_text(json.dumps(doc))
     with pytest.raises(ValueError, match="does not declare"):
         _watch_step(pdir, "watch-honeypot-lake", "check", ev)
+
+
+# ---------------------------------------------------------------- the container crash triage action
+def test_the_triage_action_is_read_only_and_returns_the_classifier_result(monkeypatch):
+    action = _load_shim("container_crash_triage", monkeypatch, cls="ContainerCrashTriage")()
+    inspect_data = {
+        "RestartCount": 6,
+        "State": {"ExitCode": 1, "OOMKilled": False},
+        "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}},
+    }
+    result = action.run(
+        inspect_json=json.dumps(inspect_data),
+        log_tail="java.lang.OutOfMemoryError: Metaspace",
+    )
+    assert result["class"] == "jvm_oom_metaspace"
+    assert result["confidence"] == "high"
+    assert "metaspace" in result["suggested_change"].lower()
+    assert result["evidence"] == ["java.lang.OutOfMemoryError: Metaspace"]
+
+
+def test_the_triage_action_takes_only_observations():
+    meta = yaml.safe_load(
+        (OUT / "homelabnext" / "actions" / "container_crash_triage.yaml").read_text()
+    )
+    assert meta["runner_type"] == "python-script"
+    assert meta["enabled"] is True
+    assert set(meta["parameters"]) == {"inspect_json", "log_tail"}
+    assert all(item["required"] for item in meta["parameters"].values())

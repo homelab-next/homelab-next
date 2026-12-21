@@ -106,7 +106,7 @@ def test_main_renders_both_containers_pinned_with_no_secret_in_the_compose_file(
     text = (tmp_path / "app" / "docker-compose.yml").read_text()
     svcs = yaml.safe_load(text)["services"]
     assert sorted(svcs) == ["lakekeeper", "postgres"]
-    assert "sha256:22dcb6044c106a962c242b70051bd226bd50c9134c763121d8713c37fe9a70ec" in text
+    assert "sha256:44c71546537d905e6b0a4c4e0b754998e0f8c65b6eab0b7b3c40849082dfb628" in text
     assert "sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317" in text
     assert svcs["lakekeeper"]["command"] == ["serve"]
     assert svcs["lakekeeper"]["ports"] == [GUEST + ":8181:8181"]  # the guest's address, never all
@@ -136,7 +136,7 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
     "over, env",
     [
         ({"lakekeeper_image": "quay.io/lakekeeper/catalog:latest"}, {}),
-        ({"lakekeeper_image": "quay.io/lakekeeper/catalog:v0.15.1"}, {}),
+        ({"lakekeeper_image": "quay.io/lakekeeper/catalog:v0.15.3"}, {}),
         ({"lakekeeper_bind": "0.0.0.0"}, {}),
         ({"lakekeeper_bind": "lake.example.internal"}, {}),
         ({"lakekeeper_port": 0}, {}),

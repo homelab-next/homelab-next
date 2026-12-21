@@ -1,16 +1,28 @@
 {
-  "binding": "sha256:ab9565377324af28aaf3455f5810c612e56bd6aaee3fbec390f55e37b4012ea8",
+  "binding": "sha256:04fd85f379e317478af1968a3a5444e1a0bb89a0014ce338cc86655399c1dd3a",
   "packs": {
     "agent-job-retry": {
-      "digest": "sha256:c87319aa0a6a3ce2458f31dd6ee541fa1e0f858e11dce67e1e2f5a0fbb68af1d",
+      "digest": "sha256:b130f7166f49b906a63cfd21b854baec564bf3eb4576d8c07b39d0e8115b3d3a",
+      "mode": "shadow"
+    },
+    "alert-diagnose": {
+      "digest": "sha256:6a26844388673063c6f7752285cb6754f60ce0c8f5814aac0d901b9775b127cc",
       "mode": "shadow"
     },
     "approved-run": {
       "digest": "sha256:fc77d92bbf1f28a546b66c8a44de3acb5b99aa4c2612611917bb0550e1be4641",
       "mode": "shadow"
     },
+    "crash-loop-triage": {
+      "digest": "sha256:9657625797124b85dceaae2f778924faf36535c7dba68b4d7554166340012766",
+      "mode": "shadow"
+    },
     "proposal-validate": {
       "digest": "sha256:da650073ee0bc27b652bdbd6f45c5917c06cb4471208bc5c46f538e91367a0ce",
+      "mode": "shadow"
+    },
+    "proposal-validate-vault": {
+      "digest": "sha256:8188923164593f9fca9c7937385eace6b3c0715d6afba90933886df1afc47bcd",
       "mode": "shadow"
     }
   }

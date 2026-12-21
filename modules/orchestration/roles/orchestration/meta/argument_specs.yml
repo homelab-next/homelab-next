@@ -241,6 +241,10 @@ argument_specs:
         elements: str
         description: Addresses a run unit may reach besides the gateway's and its granted servers' (the site's resolvers, when the body resolves names itself).
         default: []
+      orchestration_activity_token_ref:
+        type: str
+        description: "'secret:' reference of the token every agent run reports its live state to the status hub with (sealed with the host's key for each profile and loaded by every run unit); empty: no run reports. Give the body --activity-url too, and allow the hub's address in orchestration_agent_resolver_addresses."
+        default: ''
       orchestration_agent_probe:
         type: bool
         description: Health starts a transient unit under the installed template's own address and syscall properties and asks the gateway's /healthz (tasks/agent_network_probe.yml), so a run unit that cannot reach the gateway is a failed health check, not an empty journal.
@@ -253,6 +257,30 @@ argument_specs:
         type: path
         description: The Python the probe's request is made with (standard library only).
         default: /usr/bin/python3
+      orchestration_agent_probe_mcp_calls:
+        type: dict
+        description: The probe's tools/call per granted network MCP server id, {name, arguments}; a server not listed is asked for the first tool its tools/list shows with no required argument (tasks/agent_mcp_probe.yml).
+        default: {}
+      orchestration_verdict_notify_timer:
+        type: str
+        description: The verdict notifier's timer unit the site installs; named, the role enables it only after the notifier's own --no-notify pass reads a verdict (tasks/verdict_notify_gate.yml). Empty, the role manages no notifier timer.
+        default: ''
+      orchestration_verdict_notify_user:
+        type: str
+        description: The user the notifier's dry pass runs as.
+        default: hnx-verdict-notify
+      orchestration_verdict_notify_config:
+        type: path
+        description: The notifier's settings file.
+        default: /etc/hnx/verdict-notify/settings.yml
+      orchestration_verdict_notify_hnx:
+        type: path
+        description: The hnx command that runs the notifier.
+        default: /opt/hnx/bin/hnx
+      orchestration_verdict_notify_runuser:
+        type: path
+        description: The runuser the dry pass is run through.
+        default: /usr/sbin/runuser
       orchestration_agent_gateway_container_addresses:
         type: list
         elements: str

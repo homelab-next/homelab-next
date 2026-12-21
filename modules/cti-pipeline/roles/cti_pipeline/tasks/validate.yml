@@ -92,11 +92,20 @@
       # the claude CLI: an absolute path the units' sandbox can see (ProtectHome=yes hides /home and /root)
       - cti_pipeline_claude_cli == '' or cti_pipeline_claude_cli is match(cti_pipeline_path_pattern)
       - cti_pipeline_claude_cli is not match('^/(home|root)(/|\Z)')
+      # a declared cloud CLI goes through the prompt guard: with it off there is no check on the way out
+      - cti_pipeline_prompt_guard is boolean
+      - cti_pipeline_claude_cli == '' or cti_pipeline_prompt_guard
+      - cti_pipeline_prompt_guard_mode in ['enforce', 'observe']
+      - cti_pipeline_prompt_guard_settings is mapping
+      - "'mode' not in cti_pipeline_prompt_guard_settings"
+      - cti_pipeline_prompt_guard_hnx is match(cti_pipeline_path_pattern)
     fail_msg: >-
       cti-pipeline: a handoff directory of its own (at least three components deep, canonical, apart from the
       data root, the install and the configuration directory), one read group per lane (distinct, plain
       names, never the module's or the dispatcher's group or root), 1 to 1000 kept items, a claude CLI that
-      is empty or an absolute path outside /home and /root (the units hide both)
+      is empty or an absolute path outside /home and /root (the units hide both); a declared claude CLI runs
+      through the prompt guard (cti_pipeline_prompt_guard true; enforce or observe; settings a mapping
+      without mode; an absolute hnx path)
   tags: [readiness, health, backup, restore, export, upgrade]
 
 - name: Validate the lanes, the lake schemas and the forced names
@@ -123,7 +132,7 @@
       - cti_pipeline_state_dirs is sequence and cti_pipeline_state_dirs is not string
       - cti_pipeline_state_dirs | length >= 1 and 'data' in cti_pipeline_state_dirs
       - cti_pipeline_state_dirs | reject('match', '^[a-z][a-z0-9_-]{0,31}\Z') | list | length == 0
-      - cti_pipeline_state_dirs | intersect(['publishable', 'dist', 'home', 'cache', cti_pipeline_runs_subdir, 'export']) | length == 0
+      - cti_pipeline_state_dirs | intersect(['publishable', 'dist', 'home', 'cache', cti_pipeline_runs_subdir, 'export', cti_pipeline_guard_records_subdir]) | length == 0
     fail_msg: >-
       cti-pipeline: lanes a subset of real and shadow (active lanes among them); a lake schema per
       lane, the shadow one ending in _shadow and the real one not, never the same; two distinct

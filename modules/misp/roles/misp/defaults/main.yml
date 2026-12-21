@@ -68,3 +68,36 @@ misp_restore_counts: {}
 # (the attachments and malware samples) are extracted, never configuration
 misp_restore_files_tar: ""
 misp_restore_files_sha256: ""
+# The audit-log export (README, "Who changed what: the audit-log export"): off by default. On, a timer
+# reads the database's audit_logs table read-only and appends new rows as JSON lines to
+# misp_audit_export_output, the file a SIEM agent tails (give the agent's group in _group).
+misp_audit_export_enabled: false
+misp_audit_export_oncalendar: "*-*-* *:0/10:00 UTC"
+misp_audit_export_output: /var/log/hnx-misp-audit/audit.json
+misp_audit_export_group: root
+misp_audit_export_state: /var/lib/hnx-misp-audit/state.json
+# true: a first run (no state file) starts at the table's first row; false: at its current end
+misp_audit_export_backfill: false
+# rows per query, and the most one run reads (a bigger backlog is finished by the next runs)
+misp_audit_export_batch_rows: 2000
+misp_audit_export_max_rows: 100000
+# ACTION:MODEL[:UID,UID] pairs written as one summary line per run and (action, model, user) instead
+# of row by row. A person's deletion is never listed: the soft delete of attributes counts only for
+# user 0, the platform's own system user (feed imports and background jobs).
+misp_audit_export_bulk:
+  - "add:Attribute"
+  - "add:GalaxyCluster"
+  - "add:GalaxyClusterRelation"
+  - "soft_delete:Attribute:0"
+misp_audit_export_logrotate_dir: /etc/logrotate.d
+misp_audit_export_logrotate_keep: 8
+misp_audit_export_logrotate_max_size: 1G
+# the host exporter's textfile directory (empty: no metrics) and the user that owns the metrics file
+misp_audit_export_textfile_dir: /var/lib/homelabnext-textfile
+misp_audit_export_textfile_owner: root
+misp_audit_export_last_run_dir: /var/lib/homelabnext/last-run
+misp_audit_export_last_run_group: root
+misp_audit_export_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
+misp_recovery:
+  db: {engine: sql, method: mysql-dump, schedule: 24h, retain: 14, rto: 12h, rpo: 24h}

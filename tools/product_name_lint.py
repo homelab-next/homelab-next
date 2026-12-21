@@ -7,8 +7,8 @@
 #   owner: maintainers
 #   trigger: [make:gates, make:product-names-baseline, make:ratchets]
 #   invariant: [X-11]
-#   inputs: the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base)
-#   outputs: one line per violation; --update rewrites the baseline when no product's total rises
+#   inputs: the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json
+#   outputs: one line per violation (with --identifiers, a product in a consumer-facing name or a stale reviewed entry); --update rewrites the baseline when no product's total rises
 #   exit:
 #     "0": clean
 #     "1": violations (a new name, a baseline entry above what is there, or a baseline that grew since the base)
@@ -65,9 +65,21 @@ rise (a copy never doubles debt), and no spelling linted there (a product, an al
 name, a model id) may stop being linted unless ``retired:`` in the vocabulary says why, so neither
 file can be loosened by hand.
 
+**The identifier mode** (``--identifiers``, ADR-0040 decision 4) reads the names a consumer
+resolves and refuses the product vocabulary in them: a registry row's name (so its DNS alias and
+its OIDC client id) and its ``public_hostname``, a secret name outside a provider's own
+namespace, an MCP tool name, the namespace of a lake table, and a manifest's declared
+identifiers.  A provider module's own namespace (``secret:<id>/...``, ``table:<id>.<name>``, an
+identifier named for the module itself) is exempt: those names go when the module goes.  Existing
+names are entries of ``tools/identifier_names.allow.yml`` (``path``, ``kind``, ``name``,
+``reason``), counted by the allowlist ratchet, so the list only shrinks; an entry that matches
+nothing fails, and so does a human-facing public hostname that names a product without one.
+
 Usage:
   python tools/product_name_lint.py [ROOT] [--overlay DIR] [--roles FILE] [--json]
                                     [--update | --init] [--base REV | --ci-base]
+  python tools/product_name_lint.py --identifiers [ROOT] [--overlay DIR] [--vocab-root DIR]
+                                    [--identifier-allow FILE] [--json]
 """
 
 from __future__ import annotations
@@ -95,6 +107,8 @@ if str(REPO_ROOT) not in sys.path:
 try:
     import yaml
 
+    from homelabnext import published_media
+    from homelabnext.allowlist import entries as allowlist_entries
     from homelabnext.state.store import atomic_write_text
 except ImportError as _exc:  # the lint cannot run: "could not measure", never a pass or a fail
     print(f"product_name_lint: cannot import {_exc.name}", file=sys.stderr)
@@ -113,6 +127,7 @@ ALWAYS_ALLOWED = (
     "*.md",  # fnmatch's * crosses /, so this is every Markdown file
     VOCABULARY,
     BASELINE,
+    "tools/identifier_names.allow.yml",  # the identifier lint's reviewed names (IDENTIFIER_ALLOW)
     ROLES,  # the role table is where model ids belong
 )
 #: YAML/JSON keys whose string value is prose, not configuration
@@ -585,7 +600,16 @@ def _git(root: Path, *args: str, text: bool = True) -> subprocess.CompletedProce
 
 def tree_files(root: Path) -> list[str]:
     """The tracked and untracked-but-not-ignored entries under ROOT (relative to it), or every
-    file outside a git work tree.  A submodule is listed by its path, for its name."""
+    file outside a git work tree, less published media (tools/published_media.json).  A submodule
+    is listed by its path, for its name."""
+    try:
+        media = published_media.prefixes(root)
+    except published_media.PublishedMediaError as exc:
+        raise LintError(str(exc)) from None
+    return [f for f in _tree_files(root) if not published_media.is_published(f, media)]
+
+
+def _tree_files(root: Path) -> list[str]:
     inside = _git(root, "rev-parse", "--is-inside-work-tree")
     if inside is not None and inside.returncode == 0 and inside.stdout.strip() == "true":
         r = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", text=False)
@@ -866,6 +890,157 @@ def against_base(
     return problems
 
 
+# ----------------------------------------------------------------------------- identifiers
+
+IDENTIFIER_ALLOW = "tools/identifier_names.allow.yml"
+#: a secret name, as ``secret:<namespace>/<path>``; the namespace is the module's own when it is a provider's
+_SECRET_REF = re.compile(r"\bsecret:([a-z0-9][a-z0-9_-]*)((?:/[^\s\"'`,;)\]}]*)?)")
+_TABLE_REF = re.compile(r"\btable:([a-z][a-z0-9_]*)\.[a-z][a-z0-9_]*\b")
+_DATA_SUFFIXES = (".yml", ".yaml", ".json")
+
+
+@dataclass(frozen=True)
+class Identifier:
+    path: str
+    kind: str
+    name: str
+
+
+def _provider_id(root: Path, rel: str, cache: dict[str, tuple[bool, str | None]]) -> str | None:
+    """The id of the provider module whose directory holds ``rel``; None outside one (the nearest
+    module directory decides: a feature module's files have no own namespace)."""
+    parts = rel.split("/")
+    for i in range(len(parts) - 1, 0, -1):
+        d = "/".join(parts[:i])
+        if d not in cache:
+            mf = root / d / "module.yml"
+            doc = _load_yaml(mf) if mf.is_file() else None
+            is_provider = isinstance(doc, dict) and doc.get("kind") == "provider"
+            cache[d] = (mf.is_file(), str(doc["id"]) if is_provider and "id" in doc else None)
+        if cache[d][0]:
+            return cache[d][1]
+    return None
+
+
+def identifiers_of(rel: str, doc: Any, own: str | None) -> list[Identifier]:
+    """The consumer-facing names of one parsed file, less a provider module's own namespace."""
+    out: list[Identifier] = []
+    base = rel.rsplit("/", 1)[-1]
+    if not isinstance(doc, dict):
+        return out
+    rows = doc.get("services")
+    if isinstance(rows, dict):
+        for name, row in rows.items():
+            if isinstance(row, dict) and "capability" in row:
+                out.append(Identifier(rel, "service-row", str(name)))
+                if isinstance(row.get("public_hostname"), str):
+                    out.append(Identifier(rel, "public-hostname", row["public_hostname"]))
+    if base == "module.yml":
+        for item in doc.get("identifiers") or []:
+            if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"] != own:
+                out.append(Identifier(rel, f"identifier:{item.get('kind')}", item["name"]))
+        for ds in doc.get("data") or []:
+            ref = ds.get("table") if isinstance(ds, dict) else None
+            if isinstance(ref, str):
+                out.extend(_table_ids(rel, ref, own))
+    if base.endswith(".table.yml") and isinstance(doc.get("id"), str):
+        out.extend(_table_ids(rel, doc["id"], own))
+    tools = doc.get("tools")
+    if "/mcp/" in f"/{rel}" and isinstance(tools, list):
+        out.extend(
+            Identifier(rel, "mcp-tool", t["name"])
+            for t in tools
+            if isinstance(t, dict) and isinstance(t.get("name"), str)
+        )
+    for text in _data_texts(doc):
+        for m in _SECRET_REF.finditer(text):
+            if own is None or m.group(1) != own:
+                out.append(Identifier(rel, "secret-name", m.group(0)))
+    return out
+
+
+def _table_ids(rel: str, ref: str, own: str | None) -> list[Identifier]:
+    m = _TABLE_REF.fullmatch(ref)
+    if m is None or (own is not None and m.group(1) == own.replace("-", "_")):
+        return []
+    return [Identifier(rel, "lake-namespace", m.group(1))]
+
+
+def identifier_allow(path: Path) -> list[dict[str, Any]]:
+    """The reviewed entries: each names a ``path`` glob, a ``kind``, a ``name`` and a ``reason``."""
+    got = allowlist_entries(path, LintError, " (an exemption must say why)")
+    for i, e in enumerate(got):
+        if not all(isinstance(e.get(k), str) and e[k].strip() for k in ("kind", "name")):
+            raise LintError(f"{path}: entry {i} ({e['path']}) needs a kind and a name")
+    return got
+
+
+def identifier_problems(
+    root: Path, vocab: Vocabulary, allow: list[dict[str, Any]]
+) -> tuple[list[str], list[str]]:
+    """(problems: a product in a consumer-facing name, stale: allow entries that match nothing)."""
+    cache: dict[str, tuple[bool, str | None]] = {}
+    used: set[int] = set()
+    problems: list[str] = []
+    for rel in tree_files(root):
+        if (
+            rel == IDENTIFIER_ALLOW
+            or not rel.endswith(_DATA_SUFFIXES)
+            or not (root / rel).is_file()
+        ):
+            continue
+        path = root / rel
+        try:
+            doc = _load_yaml(
+                path
+            )  # JSON is YAML; a file that does not parse is the fixture of another test
+        except LintError:
+            continue
+        if not isinstance(doc, dict):
+            continue
+        own = _provider_id(root, rel, cache)
+        for ident in sorted(set(identifiers_of(rel, doc, own)), key=lambda i: (i.kind, i.name)):
+            names = vocab.count([ident.name])
+            if not names:
+                continue
+            hit = [
+                i
+                for i, e in enumerate(allow)
+                if e["kind"] == ident.kind and e["name"] == ident.name and _matches(rel, e["path"])
+            ]
+            used.update(hit)
+            if not hit:
+                problems.append(
+                    f"{rel}: {ident.kind} {ident.name!r} names {', '.join(sorted(names))}: "
+                    "name the slot, not the product, or add a reviewed entry with a reason"
+                )
+    stale = [
+        f"{IDENTIFIER_ALLOW}: entry {i} ({e['kind']} {e['name']!r} in {e['path']}) matches no identifier: remove it"
+        for i, e in enumerate(allow)
+        if i not in used
+    ]
+    return problems, stale
+
+
+def _identifiers_main(args: argparse.Namespace, root: Path) -> int:
+    if args.update or args.init or args.base or args.ci_base:
+        raise LintError("--identifiers takes no baseline mode; its list is " + IDENTIFIER_ALLOW)
+    vroot = (args.vocab_root or root).resolve()
+    vocab = vocabulary(vroot, args.overlay, args.roles or vroot / ROLES)
+    allow = identifier_allow(args.identifier_allow or root / IDENTIFIER_ALLOW)
+    problems, stale = identifier_problems(root, vocab, allow)
+    if args.json:
+        print(json.dumps({"problems": problems, "stale": stale, "allowed": len(allow)}, indent=2))
+    else:
+        for line in problems + stale:
+            print(line)
+        print(
+            f"product_name_lint --identifiers: {len(problems)} new, {len(stale)} stale; "
+            f"{len(vocab.by_key)} name(s), {len(allow)} reviewed entr{'y' if len(allow) == 1 else 'ies'}"
+        )
+    return 1 if problems or stale else 0
+
+
 def write_baseline(path: Path, counts: dict[str, Any]) -> None:
     """Atomically, and never through a symbolic link."""
     if path.is_symlink():
@@ -904,6 +1079,17 @@ def _main(argv: list[str] | None) -> int:
     mode.add_argument(
         "--init", action="store_true", help="write the baseline from scratch (first adoption only)"
     )
+    ap.add_argument(
+        "--identifiers",
+        action="store_true",
+        help="lint the names a consumer resolves (rows, secrets, MCP tools, lake namespaces)",
+    )
+    ap.add_argument(
+        "--vocab-root",
+        type=Path,
+        help="with --identifiers: where the vocabulary is read from (default ROOT)",
+    )
+    ap.add_argument("--identifier-allow", type=Path, help=f"default ROOT/{IDENTIFIER_ALLOW}")
     base = ap.add_mutually_exclusive_group()
     base.add_argument("--base", help="a commit whose baseline and vocabulary may not be exceeded")
     base.add_argument(
@@ -913,10 +1099,13 @@ def _main(argv: list[str] | None) -> int:
     )
     args = ap.parse_args(argv)
     root = Path(args.root).resolve()
+    if args.identifiers:
+        return _identifiers_main(args, root)
     baseline = args.baseline or root / BASELINE
     vocab = vocabulary(root, args.overlay, args.roles or root / ROLES)
     globs = [*ALWAYS_ALLOWED, *(g for g, _ in allowlist(root))]
     hits = scan(root, vocab, globs, product_allowlist(root))
+    media = published_media.prefixes(root)  # tree_files has read it; a bad list raised there
     if args.init:
         if baseline.exists() or baseline.is_symlink():
             raise LintError(f"{baseline} exists; --init is for the first adoption")
@@ -974,6 +1163,8 @@ def _main(argv: list[str] | None) -> int:
             f"product_name_lint: {len(new)} new, {len(stale)} stale, {len(grew)} grown; "
             f"{len(vocab.by_key)} name(s), {total} baselined occurrence(s) in {len(hits)} path(s)"
         )
+        if media:
+            print(published_media.note("product_name_lint", media))
     return 1 if new or stale or grew else 0
 
 

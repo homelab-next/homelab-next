@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: every option file is in place with the checked content, and every value the running
+# module is expected to hold is held. A file in place with a stale running value is "reload owed": red
+# until the module is next loaded, and the role never loads it.
+- block:
+    - name: Validate the settings
+      ansible.builtin.include_tasks: validate.yml
+    - name: Run the check (read only, writes no metrics)
+      ansible.builtin.command:
+        argv: ["{{ kernel_module_options_script }}", --config, "{{ kernel_module_options_config }}", --check]
+      register: kernel_module_options_result
+      changed_when: false
+      failed_when: false
+      check_mode: false
+    - name: Fail unless every file is in place and every running value matches
+      ansible.builtin.assert:
+        that: kernel_module_options_result.rc == 0
+        fail_msg: >-
+          kernel_module_options: {{ (kernel_module_options_result.stdout | default('') | trim) or (kernel_module_options_result.stderr | default('') | trim) }}
+  tags: [health]

@@ -2,6 +2,17 @@
 - name: Install the results script and create the results directory
   ansible.builtin.include_tasks: results.yml
 
+# upstream's installer leaves a fresh web database empty (its migration runs only when it converts an older install)
+- name: Create or update the web database's tables
+  ansible.builtin.command:
+    argv: [/usr/local/bin/uv, run, --no-sync, python, manage.py, migrate, --noinput]
+    chdir: "{{ cape_root }}/web"
+  become: true
+  become_user: "{{ cape_user }}"
+  register: cape_web_migrate
+  changed_when: "'Applying ' in cape_web_migrate.stdout"
+  when: not ansible_check_mode
+
 - name: Set the web administrator at every converge (the password comes from the secret store)
   ansible.builtin.command:
     argv: [/usr/local/bin/uv, run, --no-sync, python, manage.py, shell]
@@ -35,8 +46,15 @@
       user.save()
       Token.objects.filter(user=user).delete()
       Token.objects.create(user=user, key=os.environ["CAPE_API_TOKEN"])
+      # the throttle a token meets is the user's own "subscription" (apiv2/throttling.py), 5/m when the
+      # profile is made, which refused AssemblyLine's polling with 429; the config file's limits do not reach it
+      from users.models import UserProfile
+      profile, _ = UserProfile.objects.get_or_create(user=user)
+      profile.subscription = os.environ["CAPE_API_RATELIMIT"]
+      profile.save()
   environment:
     CAPE_API_USER: "{{ cape_api_user }}"
+    CAPE_API_RATELIMIT: "{{ cape_api_ratelimit }}"
     CAPE_API_TOKEN: "{{ lookup('hnx_secret', cape_api_client_login_ref) }}"
   become_user: "{{ cape_user }}"
   changed_when: false

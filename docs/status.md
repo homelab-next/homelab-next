@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agent activity, the collector, the mTLS edge hop, Approvals and the register pages.'
-summary_of: outline:sha256:a2abca1cd516f58b
+summary_of: outline:sha256:55a8bcdd65f534e2
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -278,6 +278,10 @@ alias. Panels:
 - **sources**: the source table: state, kind, module, interval and staleness, last good read,
   error, what it reports.
 
+An optional top-level `hud:` block (views 1.12, `pins` in 1.13) maps the lab's sources onto the signed-in home
+page ([the HUD](#the-hud-the-signed-in-home-page)); it is read by the HUD only and never enters
+the status document.
+
 Every other `panel:` is a page of its own (section 6): the agent pages, strategy, projects,
 baselines, approvals, the generated maps and the directory pages Links, Schedule and Agent
 roster (views 1.7). Every page but the agent pages is withheld from the public view and sits in
@@ -288,7 +292,8 @@ the `private` group ([TLP ceilings and release transforms](#tlp-ceilings-and-rel
 `hnx status render --out DIR [--now TIME]` writes `index.html` (self-contained: inline CSS, no
 script, no CDN; the menu switches views with `#view-<id>` anchors and CSS `:target`) and
 `status.json`. The same input renders the same bytes. `hnx status serve` answers the same two
-documents live (`/`, `/index.html`, `/status.json`), **GET and HEAD only** (every other method is
+documents live (`/`, `/index.html`, `/status.json`; with a `hud:` block and a front door, `/`
+answers by the viewer's grant, see [the HUD](#the-hud-the-signed-in-home-page)), **GET and HEAD only** (every other method is
 405), building each response from the state file only, so no source can stall it (O-07). One
 build is reused while its input files (the state file, the activity store and its `-wal`) are
 unchanged and for at most 15 seconds (`homelabnext.status.serve.DocumentMemo`), so a burst of
@@ -330,6 +335,10 @@ the `status-public` release transform keeps (next section). A consumer of `statu
 public view, so it cannot rely on a withdrawn key being present.
 
 ### TLP ceilings and release transforms
+
+`/` is the one route with two readers: the public page (`clear`) and, for a signed-in viewer of a
+hub with a `hud:` block, the HUD (`red`). `/index.html` and `/status.json` are never the HUD, so
+a front-door grant still raises no public ceiling.
 
 The hub's data is the lab's own, so it is `red` ([ADR-0033](adr/0033-data-carries-tlp-every-reader-has-a-ceiling.md)
 decision 2). Every view and export is a reader with a TLP ceiling (decision 6), declared in
@@ -541,6 +550,45 @@ redacted copy, never a duplicate -- is also published as a `homelabnext.agent.ac
 separate listener: the console never accepts a write. Cloud sessions reach it through a separate edge site **without** forward auth (bearer
 only).
 
+### The agent runner's live view
+
+Every run of the agent runner (`modules/agent-runtime-hermes`, started per job by the orchestration
+controller) can report itself to this ingest, so the Agents page shows each running agent with its state
+and current step. It is **summary tier only** (`detail: false` on its sender): names, kinds, outcomes and
+token counts, never a prompt, a tool's input or output.
+
+| Who | Sends |
+|---|---|
+| the runner body (`runner_body.py`) | `session_start` before the runtime starts; `session_end` (outcome success) when the turn completed, or an `error` (outcome error) when it did not |
+| the usage plugin in the runtime | `prompt` (outcome pending) when a model call is sent, `usage` (tokens) when it is answered, `tool_start` / `tool_end` with the tool's name, `error` for a failed request, `heartbeat` while a *streaming* call delivers tokens (at most one per 30 s) |
+
+The session id is the controller's run id and the agent the profile's key, so a hub session is the same
+job the controller lists. What the Agents page then shows: `working` while events arrive (the last
+`prompt` is a model call in progress, the last `tool_start` the tool running), `waiting` never (a run has
+nobody to hand back to), `errored` when the run failed, `done` when it ended, and `stuck` when nothing
+arrived for the threshold (`stuck_after_s` in `agents.yml`, default 900 s; set `hermes` lower when the
+runs are short). **A model call that does not stream shows no progress**: the plugin sends a heartbeat
+only when streamed tokens arrive, never from a timer, so a long non-streaming call looks quiet for its
+whole length and is `stuck` after the threshold. Turning streaming on for the runs makes the call visible.
+A run killed before it can report (out of memory, the runtime ceiling) sends no end, so it turns `stuck`.
+
+How it travels: the plugin appends each step to the run's `$HNX_RUN_DIR/activity.jsonl` (bounded at 5000
+records and 1 MiB; one append, never the network), and a daemon thread in the runner body reads that file
+and POSTs batches (every 5 s, at most 50 events, a 3 s timeout) to `--activity-url`. The bearer token is the
+systemd credential `activity-token` (`orchestration_activity_token_ref`, sealed per profile like the gateway
+key), read by the body alone: the runtime, whose tools can read their environment, never holds it. A push
+that fails (refused, timed out, 429, a redirect, which is never followed) drops that batch, counts it,
+and the sender stays quiet for 15 s; the run does not wait, change or fail, and the body prints one
+`activity: sent N, dropped M, failed posts K` line at the end. The only wait is a final flush of at most
+5 s. The sender rebuilds every event from a whitelist (kind, tool name, outcome, counts), so a line a tool
+wrote into the spool cannot add a field. The unit's firewall (`IPAddressDeny=any`) allows the hub through
+`orchestration_agent_resolver_addresses`; the egress is the optional
+`grants.egress.orchestration.server: [svc:status-hub]`. The hub side is the status hub role's
+`status_hub_ingest_senders` (one sender, `detail: false`, `runtimes: [hermes]`) and its `hnx-hub-ingest`
+unit; off loopback the ingest serves TLS with client certificates, or plain HTTP only by the explicit
+opt-in `status_hub_ingest_plain_http` (and then `--activity-allow-plain-http` on the body: the token
+crosses the network in clear).
+
 ### The Claude Code hook
 
 `hooks/claude_code_activity.py` (standard library only; copy it anywhere) maps SessionStart,
@@ -592,12 +640,76 @@ blocks it, and the work linked to each strategy record. It reads the project fil
 
 ### Orchestration page
 
-`hnx status serve --orchestration DB` adds the Orchestration page, menu entry `panel:
+`hnx status serve --orchestration-source FILE` (a status source; `--orchestration DB` is a
+deprecated alias) adds the Orchestration page, menu entry `panel:
 orchestration` (views schema 1.9): agent jobs of the orchestration controller per profile, backend
 and lane (outcomes, p50/p95 wall time and queue wait, tokens, cache-read share, cost, retries,
 fallbacks, input vs output size), the trend by day, and one job's gateway turns. It reads the
-telemetry store `hnx orchestration` fills, names and numbers only; see
+status source `hnx orchestration status-source` writes from the telemetry store, names and numbers only; see
 [orchestration telemetry](orchestration-telemetry.md) ([[orchestration-telemetry]]).
+
+### The HUD: the signed-in home page
+
+With a `hud:` block in `views.yml` and a front door configured, `GET /` answers by the viewer's
+grant ([ADR-0013](adr/0013-status-hub.md) decision 1). A request that passes the trusted front
+door and holds a viewer group is granted `red` and gets the HUD. **Every other request gets
+today's public page, byte for byte**: not a 403, not a redirect, not a hint. That includes a
+forged identity header (stripped before the route sees it), a signed-in person outside the viewer
+groups, and every visitor when no HUD or front door is configured. `/index.html` and
+`/status.json` stay the public view for everyone, so a signed-in person still reaches the old
+page at `/index.html`. The signed-in left menu links its panels there and starts with a Home link.
+
+The HUD reads the built status document only (a request never calls a source). Layout: a top row
+of eight sections (Alarms, Decisions waiting, Cases, Findings, Agents and LLM, Data flowing,
+Hardware, Safety net); under it three columns: **Control plane** cards (every menu grid view with a
+`select`, plus the pages named in `hud.cards`) and Pinned; **Needs you now** and **What is running
+now** (lines of stations, each station a link; running work is listed as text); **Incoming**.
+Failing and blind readings go to Needs you now, warnings and never-read ones to Incoming; a
+source the hub cannot read is one item that stands for its readings. Its worded lists live under
+`/hud/list` (a withheld route: `403` without the front door, access-logged), and every link on the
+page goes to a page that exists.
+
+The `hud:` block (views schema 1.13) names, per lab: `sections` (the eight ids; `select`, `opens`
+or `page`, `noun`, `missing`), `cards`, `units` (source id to `seconds`, `count`, `percent`,
+`celsius`, `watts` or `bytes`, for values whose unit the hub cannot know), `pins` (at most 12 default
+pinned readings, each a source id and one of its items) and `lines` (at most 8
+lines of at most 10 stations: `title`, `select` with optional `item_prefix`, `opens` or `page`).
+`hnx status views check` refuses an unknown source, module, view or page. A link follows this
+order: the named `page` if served, else the named view's list, else the list filtered to the
+station's own sources.
+
+Every figure is written in words (`homelabnext.status.hud_words`): what it is, the value with its
+unit, a state word with a shape (OK ●, WATCH ▲, ACT ■, UNKNOWN ?), and what it means against its
+limit, which is the one the source's registry mapping already holds (`warn_after_s`,
+`fail_after_s`, `thresholds`). A value with no known unit shows no figure ("unit not declared").
+A section, card or station no source feeds says `no source yet` and reads UNKNOWN, never a number.
+The page reloads every 60 s with a meta refresh and has no script, form or `style=` attribute.
+
+**Pinned readings and trend lines.** The Pinned column shows one block per entry of `hud.pins`: the
+reading's name, its value with unit, state word, what the value means against its limit, a trend
+line, its limit and its normal range. A pin whose source cannot be read, or whose reading is gone,
+reads `? UNKNOWN` with "No reading since 14:02Z" (or "Never read."), never its last value. Trend
+lines and normal ranges need a **value history**: with `hnx status collect --hud-history FILE` the
+collector keeps one sample per reading with a finite value, at most one per five minutes, in one
+SQLite file (rollback journal, so two processes share it), and drops samples older than 7 days (data
+retention, not a reading changing state on a date); `hnx status serve --hud-history FILE` reads it,
+opens it per page and never writes (a GET leaves the file byte for byte as it was). A store error
+at collect time is a warning, never a failed run. The trend line is an inline SVG (attributes and
+fixed classes only; the CSP is unchanged) with its words beside it: "steady", "rising" or "falling
+over the last 6h 0m: from 30m to 31m, highest 40m" (steady when the first and last quarter differ by
+under 10 % of the limit, or of the range where there is no limit). The normal range is "usually 20m to
+40m (last 7 days)", the 5th to 95th percentile, shown only once the samples span 24 h and number 100;
+before that it says "not enough history yet (needs 24 h)", and without a history file "no history
+yet". The same trend and range show on each reading of the HUD's lists and on the status cards of
+Needs you now and Incoming. In the `status_hub` role, `status_hub_hud_history` (a path under the
+state directory; empty: off) is given to both the collector and the hub.
+
+Access log: the signed-in HUD view at `/` is written at most once per person per hour (per
+process: `AccessLog.append_throttled`; a restart may log one extra line), because the page reloads
+itself. Refusals, the HUD's list pages, and every Approvals decision are logged every time.
+
+Not yet: personal pins and a pin button, a predicted time to the limit, the log, buttons and forms, proposal
+cards, running jobs drawn on a line, and any reading no registered source feeds.
 
 ### Register pages: Kanban, Lessons, Runbooks, Invariants
 
@@ -609,21 +721,54 @@ register is edited in its repository, the hub only shows a snapshot of it.
 
 | File in `DIR` | Page | Shows |
 |---|---|---|
-| `kanban.yml` | `/kanban` | cards by column (Blocked, To Do, In Progress, Projects); a project (`PRJ-NNN`) with its steps and done count, step cards (`PRJ-NNN.M`), tags and dates; `?status=done` is the archive. The RFI column is generated from the task queue and is not in the snapshot |
-| `lessons.yml` | `/lessons` | per lesson: symptom, contributing factors, root cause, corrective action, preventive control, verification, status, recurrences, systems |
-| `runbooks.yml` | `/runbooks` | per runbook: summary, access, a checklist whose every step carries its own verify, key files, rollback, and every lesson sharing a systems tag (tags compared with `_` and `-` equal) |
-| `invariants.yml`, `invariants.results.json` | `/invariants` | per criterion: statement, observable, expected, and the live verdict from the results file (an `auto` criterion with no result is `untested`; a red one opens by default and shows its remediation, or says none is recorded). Without the results file the page says so |
+| `kanban.yml` | `/kanban` | a board: the file's open columns side by side, each coloured and headed by a count (`shown / total` while a filter is active), at most 30 cards a column with a `+N more` link to that column's list. A project (`PRJ-NNN`) card shows a `<progress>` bar, `done/total steps`, the next open step and when a step last closed; a step card (`PRJ-NNN.M`) names its project; every card carries an age badge (amber from 14 days, red from 30), priority/owner/type badges and a fold-out of its body and steps. Above the board, three lines answer *Moving*, *Stuck* and *Projects* (with no step closed in 14 days). `?status=<column>` (and `?id=`) is the paginated list; `?status=done` is the archive; `?owner=` keeps one owner. The RFI column is generated from the task queue and is not in the snapshot |
+| `lessons.yml` | `/lessons` | per lesson: symptom, contributing factors, root cause, corrective action, preventive control, verification, status, recurrences, systems. The default view is the work still to do: `open` and `partial` lessons of the default scope, with a header answering *Needs work* (counts, and how many bitten more than once), *New* (dated in the last 7 days) and *Register* (every lesson is kept, counted per scope); stat tiles for open, partial, controlled and retired; `?status=all` shows every status, `?scope=all` every scope, and `?id=` always opens its lesson (with the scope and why). A search with no hit in the view says how many hits are elsewhere. Sorted open, partial, the rest; most recurrences first, then newest |
+| `scopes.yml` (optional) | `/lessons`, `/runbooks` | scope rules for the Lessons page (below). Missing: nothing is scoped. Malformed: a banner, and every record is shown |
+| `runbooks.yml` | `/runbooks` | a header line (how many runbooks of each kind) and one tile per kind (`?status=<kind>`, with its checklist-step count); per runbook, a coloured kind badge, step count and how many lessons apply (how many of them open), then summary, access, **gotchas** (the register's `gotchas` list, shown before the checklist), a checklist whose every step carries its own verify, key files, rollback, and every lesson sharing a systems tag (tags compared with `_` and `-` equal). 20 runbooks a page, so a page stays under 400 kB |
+| `invariants.yml`, `invariants.results.json` | `/invariants` | a header (*Now*, *Criteria*, *Checked*, *Worst pillar*) over a grid with one row per pillar and one cell per criterion: pass is an outlined tick, fail a filled cross, error `!`, untested a dashed `?`, deferred a dotted dash (never colour alone), with `hold/live` per pillar. A cell links to `?id=<criterion>`, the drill-down: statement, why it matters, observable, expected, last result (status, `checked_at`, `last_seen`, evidence), check, and what to do (or a loud "No remediation recorded" on a red); the grid stays above it. Below the grid the list is sorted fail, error, untested, pass, deferred and every row is collapsed: a non-pass row shows the first line of its evidence, and a red with no remediation says so. An `auto` criterion with no result is `untested`; without the results file the page says so (a banner) and shows no red cells |
 | `meta.json` | every page | `{"commit", "fetched_at"}`: the git commit the files are a snapshot of and when they were fetched |
+
+**Scopes** (`scopes.yml`, optional). A register can be split into named scopes, for example two
+generations of one estate, so the Lessons page leads with live work and keeps the rest one click
+away, dimmed, never deleted. The patterns are data in the registers directory; nothing about a
+particular estate is in this repository. Generic example:
+
+```yaml
+schema_version: 1
+lessons:                      # one block per register ("runbooks" takes the same shape)
+  field: lab                  # optional: a lesson's own `lab:` value, when it names a scope, wins
+  default: current            # the scope shown when the address names none (default: the first)
+  fallback: legacy            # the scope of a lesson no rule places (default: the last)
+  scopes:                     # order matters
+    - id: current             # [a-z][a-z0-9-]{0,23}
+      label: Current          # at most 40 characters
+      systems: ["node-*", "platform"]   # globs over a lesson's systems tags
+      since: "2026-01-01"               # optional date
+    - id: legacy
+      label: Previous
+      dim: true               # shown dimmed, labelled "kept for reference, not worked"
+      systems: ["legacy-*"]
+```
+
+For one lesson the first hit wins: (1) the explicit `field`, when it names a scope; (2) the first
+scope, in order, with a glob matching one of its systems tags (lower case, `_` equal to `-`; a
+lesson naming systems of two scopes lands in the one listed first); (3) the first scope whose
+`since` is on or before the lesson's date; (4) the `fallback`. The page prints this rule and the
+loaded patterns under the list. At most 8 scopes of 200 globs (`[a-z0-9.*-]`, 64 characters);
+a violation is a banner naming the key, never an error page. On Runbooks, the lessons that apply
+list those of the default scope first and dim the rest. `?scope=<id>` or `all` picks a scope.
 
 **Snapshot, not live.** Each page shows the commit and `fetched_at`; a snapshot older than two
 hours, or whose age cannot be read, gets a loud `STALE` banner. Whatever syncs `DIR` from git
 owns that freshness; the hub never fetches.
 
-**Filters** are query strings only (the console's CSP allows no script and no form): `?q=` text
+**Filters** are query strings. Every page has a search box, a `GET` form back to the same page
+that keeps the active filters; these four routes send `form-action 'self'` (the one thing that
+sets them apart from the hub's other pages) and still allow no script. `?q=` text
 search, `?status=` (the column on Kanban, the runbook kind on Runbooks, `pass|fail|error|untested|
 deferred` on Invariants, the lesson status on Lessons), `?system=` (Lessons, Runbooks), `?pillar=`
-(Invariants), `?id=` (one record, opened) and `?page=`. A page holds at most 25 records (40
-cards on Kanban); chips under the title link the values.
+(Invariants), `?owner=` (Kanban), `?scope=` (Lessons), `?id=` (one record, opened) and `?page=`. A page holds at most 25 records (40
+cards on Kanban, 20 runbooks); chips under the title link the values.
 
 **Reading.** Each file is parsed once with the repository's budgeted unique-key YAML loader
 (nothing is executed; a file above 16 MiB is refused unread) and cached by mtime, size and
@@ -899,7 +1044,7 @@ keep a client-sent header the auth proxy omits) with the generated snippet, whic
 client-sent header whose name contains `auth-request` (any case, `-` or `_` at each separator)
 twice: first in the site, so no path of the site reaches the hub with one, and again inside the
 `route` before `forward_auth`; `tools/caddy_lint.py` fails CI on a pin or a config that does not.
-Every private view is appended to the access log (`private.access_log`, JSONL, mode 0600: `at`,
+Every private view is appended to the access log (the auto-refreshing HUD at `/`: at most one line per person per hour) (`private.access_log`, JSONL, mode 0600: `at`,
 `user`, `view`, `session`, `event`), which is itself a private page. Detail content is rendered as
 escaped text only (never HTML or markdown) and nothing in this code feeds it back into an agent's
 context.
@@ -1084,7 +1229,21 @@ never a disabled row of buttons. A request is approved or denied as filed, with 
 `<textarea>` of the proposal body, never the bridge's header block, and a note) whose form posts
 `decision=modify` with `modified_text` and `modified_param`; the hub sends the text and its sha256
 to the broker, which binds the approval to the request digest **and** that sha256
-([broker](broker.md#approval-with-changes)). Bulk approve is not offered (the
+([broker](broker.md#approval-with-changes)). Each card's header shows
+the proposal-validator's verdict as a coloured badge; spaces and underscores are read as hyphens
+and case is ignored, and a missing or unrecognised word is a dashed grey `unvalidated` (advisory
+only, never green):
+
+| verdict | colour | meaning |
+|---|---|---|
+| `VALIDATED` | green, filled | the claims check out |
+| `VALIDATED-WITH-CAVEATS` | lime | holds, with caveats to read |
+| `NOT-URGENT` | sky | valid, can wait |
+| `STALE` | yellow | the facts it rests on have aged |
+| `SCOPE-MISMATCH`, `DUPLICATE`, `SUPERSEDED` | orange | the request does not fit as filed: wrong scope, already asked, or replaced |
+| `CONTRADICTED` | red | the facts disagree with it |
+
+Bulk approve is not offered (the
 broker has no edit-then-approve and decides one digest at a time). Its menu
 entry is `panel: approvals` in `group: private` (views 1.4): it is listed only when `approvals:`
 is configured, only to a request through the front door in a viewer group, never on the

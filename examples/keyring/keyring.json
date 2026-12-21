@@ -1,12 +1,12 @@
 {
   "generated_from": {
     "broker": "sha256:329adee08662989613b59c3c85b509ad24a094c804dafa683f28b805d0ada2cc",
-    "classes": "sha256:5a15dd2d42ef62589600fe8d56561a246041bb690b053b3ac8499dc418e382f0",
+    "classes": "sha256:8ac6ec0843e0f648ad39462aa880f9fb41e4283589bfef29b82a3eda49c7fc7a",
     "profiles": {
       "profile:reader": "sha256:95bc28892ec6c046d214dbcba91400b3df7a4adf50ff45be3d6c77287123ba83",
       "profile:responder": "sha256:165cb64fbbf882c71e0697c3d2130f9f8bb7bf5217c42d0763c168f43e507d2e"
     },
-    "registry": "321219ce8ee5503e79277ffa30e39ffce761a4d8ba100bf259be0f8be6094168"
+    "registry": "a945ff46079480ef24571eca66a5ff61cfa16eba0cedb58927ff0806c64bafec"
   },
   "keyring_version": 1,
   "principals": [

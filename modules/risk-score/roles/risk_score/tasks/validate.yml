@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - risk_score_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+      - risk_score_lake_domain is match('^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z')
+      - risk_score_lake_namespace is match(risk_score_ident_pattern)
+      - risk_score_lake_warehouse is match(risk_score_ident_pattern)
+      - risk_score_lake_catalog is match(risk_score_ident_pattern)
+      - risk_score_lake_user is match('^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z')
+      # the list of hosts to prove: never empty (a scorer that proves nothing would read as all clear)
+      - risk_score_expected is sequence and risk_score_expected is not string
+      - risk_score_expected | length > 0
+      - risk_score_expected | select('mapping') | list | length == risk_score_expected | length
+      - risk_score_expected | map(attribute='name', default='') | reject('match', risk_score_host_pattern) | list | length == 0
+      - risk_score_expected | map(attribute='name', default='') | map('lower') | unique | list | length == risk_score_expected | length
+      - risk_score_expected | rejectattr('sensor', 'defined') | list | length == 0
+      - risk_score_expected | map(attribute='sensor', default='') | reject('boolean') | list | length == 0
+      - risk_score_expected | map('list') | flatten | unique | difference(risk_score_expected_keys) | length == 0
+      # a host declared without a sensor says why
+      - risk_score_expected | selectattr('sensor', 'defined') | rejectattr('sensor') | rejectattr('reason', 'defined') | list | length == 0
+      - risk_score_expected | selectattr('sensor', 'defined') | rejectattr('sensor') | selectattr('reason', 'defined') | map(attribute='reason') | map('string') | map('trim') | select('equalto', '') | list | length == 0
+      - risk_score_min_severity | int >= 1 and risk_score_min_severity | int <= 5
+      - risk_score_history_hours | int >= 24
+      - risk_score_overlap_hours | int >= 0
+      - risk_score_span_hours | int >= 1 and risk_score_span_hours | int <= 6
+      - risk_score_max_spans | int >= 1
+      - risk_score_max_rows | int >= 1
+      - risk_score_unattributed_rules is sequence and risk_score_unattributed_rules is not string
+      - risk_score_unattributed_rules | map('string') | reject('match', risk_score_rule_pattern) | list | length == 0
+      - risk_score_silence_hours | float > 0
+      - risk_score_stale_minutes | float > 0
+      - risk_score_max_unlisted | int >= 0
+      - risk_score_score is mapping
+      - risk_score_reader_cred is match(risk_score_ref_pattern)
+      - risk_score_user is match(risk_score_name_pattern)
+      - risk_score_group is match(risk_score_name_pattern)
+      - risk_score_oncalendar is match('^[A-Za-z0-9*:/,. -]{3,80} UTC\Z')
+      - >-
+        [risk_score_root, risk_score_config_dir, risk_score_hnx_bin, risk_score_export_dir]
+        | reject('match', risk_score_path_pattern) | list | length == 0
+      - risk_score_expected_change_applies_file == '' or risk_score_expected_change_applies_file is match(risk_score_path_pattern)
+      - risk_score_expected_change_lag_hours | float > 0 and risk_score_expected_change_lag_hours | float <= 72
+      - risk_score_expected_change_margin_minutes | float >= 0 and risk_score_expected_change_margin_minutes | float <= 120
+      - risk_score_expected_change_min_hosts | int >= 2
+      - risk_score_expected_change_max_rows | int >= 1
+      - risk_score_expected_change_live_paths is sequence and risk_score_expected_change_live_paths is not string
+      - risk_score_expected_change_live_paths | map('string') | reject('match', risk_score_path_pattern) | list | length == 0
+      - risk_score_expected_change_never_paths is sequence and risk_score_expected_change_never_paths is not string
+      - risk_score_expected_change_never_paths | map('string') | reject('match', risk_score_path_pattern) | list | length == 0
+      - risk_score_expected_change_live_lag_minutes | float > 0 and risk_score_expected_change_live_lag_minutes | float <= risk_score_expected_change_lag_hours | float * 60
+      - risk_score_lake_ca_file == '' or risk_score_lake_ca_file is match(risk_score_path_pattern)
+    fail_msg: >-
+      risk-score: a registry-style id, a lake domain, warehouse and catalog, an expected list that is
+      not empty (each host a plain name, unique, with sensor true or false, and a reason when it has
+      none), a severity from 1 to 5, at least 24 hours of history, spans of 1 to 6 hours, a secret
+      reference (never a value), a calendar ending in UTC and absolute canonical paths are required
+  tags: [health, backup, restore, export, upgrade, readiness]

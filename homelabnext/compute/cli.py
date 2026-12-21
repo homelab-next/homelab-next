@@ -17,7 +17,7 @@ import sys
 from collections.abc import Sequence
 
 from .baselines import coverage, coverage_text
-from .loader import load_fleet, load_registry_for, registry_placement
+from .loader import load_fleet, load_registry_for, registry_placement, registry_stateful
 from .model import ComputeError, ComputeUnreadable
 from .plan import plan as make_plan
 from .plan import read_tree
@@ -73,6 +73,7 @@ def _fleet(args: argparse.Namespace):
         site_addresses=facts["site_addresses"],
         delegated6=facts["delegated6"],
         placement=registry_placement(args.registry_doc),
+        stateful=registry_stateful(args.registry_doc),
     )
 
 
@@ -302,8 +303,8 @@ def build_parser() -> argparse.ArgumentParser:
         "records (a deploy that writes the real pvesh job reads it off the lab, not a hand list)",
     )
     _common(m)
-    m.add_argument("--policy", required=True, help="the backup policy name (e.g. pm205-daily)")
-    m.add_argument("--node", required=True, help="the hypervisor node (e.g. pm205)")
+    m.add_argument("--policy", required=True, help="the backup policy name (e.g. node-a-daily)")
+    m.add_argument("--node", required=True, help="the hypervisor node (e.g. node-a)")
     m.add_argument(
         "--json",
         action="store_true",

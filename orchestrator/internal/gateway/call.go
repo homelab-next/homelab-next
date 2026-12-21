@@ -37,6 +37,7 @@ type call struct {
 	unsupported  *apiError    // the first deployment that could not take the request said why
 	urlParts     *string      // urlPart, computed once
 	discarded    []spent      // attempts whose 2xx reply the gateway threw away
+	masked       int          // credential values masked in the request body (never the values)
 
 	// outcome, for the usage record
 	status     int
@@ -133,8 +134,19 @@ func (s *Server) parseCall(w http.ResponseWriter, r *http.Request, c *caller, ki
 	if role.Kind != kind {
 		return nil, badRequest("wrong_model_kind", "role "+model+" is a "+role.Kind+" role, not "+kind)
 	}
+	// every message the call carries is masked here, once, before admission and routing read the body
+	// and before any deployment is sent it (PRJ-083): the one point the Chat, Embeddings, decision and
+	// Messages routes all pass
+	masked, apiErr := s.maskBody(body)
+	if apiErr != nil {
+		return nil, apiErr
+	}
 	cl := &call{id: newRequestID(), start: s.now(), caller: c, kind: kind, alias: model, role: role,
-		body: body, bodyBytes: size, tlpFields: r.Header.Values("X-HNX-TLP")}
+		body: body, bodyBytes: size, tlpFields: r.Header.Values("X-HNX-TLP"), masked: masked}
+	if masked > 0 {
+		// the count only, never a value
+		s.log.Info("credentials masked", "request_id", cl.id, "caller", c.alias(), "model", model, "masked", masked)
+	}
 	if kind == "decision" {
 		// the one thing the gateway reads of a decision body: questions is the object the
 		// backend answers from (it forwards the rest as given)
@@ -636,4 +648,25 @@ func (s *Server) record(cl *call) {
 	if err := s.usage.Append(rec); err != nil {
 		s.log.Error("usage record not written", "request_id", cl.id, "err", err)
 	}
+}
+
+// maskBody masks credentials in every field of the body but model (a role alias the caller chose):
+// messages of every role, tool results, system text, embedding input, extra fields. It replaces the
+// fields in place and returns the number of values masked. The pattern list is credmask's.
+func (s *Server) maskBody(body map[string]json.RawMessage) (int, *apiError) {
+	total := 0
+	for k, raw := range body {
+		if k == "model" {
+			continue
+		}
+		out, n, err := s.masker.Field(k, raw)
+		if err != nil {
+			return 0, badRequest("invalid_json", "the request body could not be read for masking")
+		}
+		if n > 0 {
+			body[k] = out
+			total += n
+		}
+	}
+	return total, nil
 }

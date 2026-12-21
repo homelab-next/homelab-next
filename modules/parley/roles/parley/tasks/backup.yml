@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to backup (PARLEY keeps no data, nothing of a conversation is stored; its settings and units are re-rendered by main, its key is in the secret store)
+  ansible.builtin.debug:
+    msg: parley keeps no data of its own; re-running main writes the settings, the key and the units again
+  tags: [backup]

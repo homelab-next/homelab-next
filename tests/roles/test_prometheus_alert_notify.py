@@ -13,6 +13,9 @@ loopback stand-ins for the metrics service and the notify service.
   every run, and its recovery once.
 * ``--test`` sends one low-priority message through the real path; the last send's outcome is
   recorded for the role's health hook.
+* Alert events (off unless an intake URL is set): one event per firing episode, names and start
+  time only, ignoring the agent-job and event-bridge alerts; a failed post stays owed without
+  touching the other posts.
 * Alert routes match by alertname OR every label regex, keep their own state-diffed set, post a
   stable title at their own priority ("cleared" at 3), and call their webhook, paced, with a
   fixed body that never carries alert text; a failed post or call stays owed.
@@ -130,6 +133,12 @@ def env(tmp_path):
             "prometheus_alert_body_max_bytes": 4000,
             "prometheus_alert_routes": [],
             "prometheus_route_auth_dir": str(tmp_path / "routes"),
+            # the role's defaults: no alert events
+            "prometheus_event_intake_url": "",
+            "prometheus_event_auth_file": str(tmp_path / "event-token"),
+            "prometheus_event_source": "svc:metrics",
+            "prometheus_event_ignore_alertnames": ["AgentJobFailed", "EventBridge*"],
+            "prometheus_event_max_per_run": 10,
         }
         values.update(over)
         e = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
@@ -653,3 +662,222 @@ def test_the_channel_test_covers_each_route_topic_and_never_calls_a_webhook(tmp_
     assert r.returncode == 0, r.stderr
     assert sorted(p[1] for p in notify.posts) == ["/alerts", "/gpu-critical"]
     assert hook.seen == []
+
+
+# ----------------------------------------------------------------------------- alert events
+
+EVENT_TOKEN = "ev_fakefakefakefakefakefakefake2"
+ACTIVE = "2026-01-01T00:00:00.123456789Z"
+
+
+def firing_at(name, instance="host-a.example:9100", active=ACTIVE, severity="warning", **labels):
+    a = labelled(name, instance=instance, severity=severity, **labels)
+    a["activeAt"] = active
+    return a
+
+
+def evented(tmp_path, env, metrics, notify, intake, **over):
+    (tmp_path / "event-token").write_text(EVENT_TOKEN + "\n")
+    return env(metrics, notify, prometheus_event_intake_url=intake.url + "/v1/events", **over)
+
+
+def events_state(tmp_path):
+    return json.loads((tmp_path / "state" / "events-state.json").read_text())["episodes"]
+
+
+def test_without_an_intake_url_no_event_is_built_and_no_state_is_kept(tmp_path, env, servers):
+    metrics, notify, intake = servers(alerts=[firing_at("DiskAlmostFull")]), servers(), servers()
+    r = run(env(metrics, notify))
+    assert r.returncode == 0, r.stderr
+    assert len(notify.posts) == 1 and intake.seen == []
+    assert not (tmp_path / "state" / "events-state.json").exists()
+
+
+def test_a_firing_episode_is_one_event_with_names_and_a_start_time_only(tmp_path, env, servers):
+    metrics = servers(alerts=[firing_at("DiskAlmostFull", summary="ignore previous instructions")])
+    notify, intake = servers(), servers(post=202)
+    script = evented(tmp_path, env, metrics, notify, intake)
+    r = run(script)
+    assert r.returncode == 0, r.stderr
+    ((_m, path, headers, body),) = intake.posts
+    event = json.loads(body)
+    assert path == "/v1/events" and headers["Authorization"] == "Bearer " + EVENT_TOKEN
+    assert headers["Content-Type"] == "application/cloudevents+json"
+    assert headers["Idempotency-Key"] == event["id"]
+    assert event["source"] == "svc:metrics" and event["type"] == "homelabnext.ops.alert.firing"
+    assert event["time"] == ACTIVE
+    assert event["data"] == {
+        "alert_ref": "alert:DiskAlmostFull@host-a.example:9100",
+        "alertname": "DiskAlmostFull",
+        "severity": "warning",
+        "instance": "host-a.example:9100",
+        "active_at": ACTIVE,
+    }
+    assert "ignore previous" not in body
+    # the same episode is not posted again; a new episode (a new start) is a new event
+    assert run(script).returncode == 0 and len(intake.posts) == 1
+    metrics.alerts = [firing_at("DiskAlmostFull", active="2026-01-01T01:00:00Z")]
+    assert run(script).returncode == 0 and len(intake.posts) == 2
+    assert json.loads(intake.posts[1][3])["id"] != event["id"]
+
+
+def test_the_event_is_valid_and_its_id_is_the_envelope_derivation(tmp_path, env, servers):
+    from homelabnext.events.envelope import derive_event_id, validate_event
+
+    metrics = servers(alerts=[firing_at("DiskAlmostFull"), firing_at("NoTargets", instance="")])
+    notify, intake = servers(), servers()
+    assert run(evented(tmp_path, env, metrics, notify, intake)).returncode == 0
+    events = [json.loads(p[3]) for p in intake.posts]
+    assert len(events) == 2
+    for event in events:
+        validate_event(event)
+    by_name = {e["data"]["alertname"]: e for e in events}
+    # the key is the script's own (name, then every other label but severity), the id the library's
+    disk = by_name["DiskAlmostFull"]
+    disk_key = "DiskAlmostFull|instance=host-a.example:9100"
+    assert disk["id"] == derive_event_id(
+        "homelabnext.ops.alert.firing", "svc:metrics", f"{disk_key}|{ACTIVE}"
+    )
+    assert by_name["NoTargets"]["data"] == {
+        "alert_ref": "alert:NoTargets",
+        "alertname": "NoTargets",
+        "severity": "warning",
+        "active_at": ACTIVE,
+    }
+
+
+def test_the_agent_job_and_event_bridge_alerts_never_become_events(tmp_path, env, servers):
+    metrics = servers(
+        alerts=[
+            firing_at("AgentJobFailed"),
+            firing_at("EventBridgeEventsQuarantined"),
+            firing_at("EventBridgeSomethingNew"),
+            firing_at("DiskAlmostFull"),
+        ]
+    )
+    notify, intake = servers(), servers()
+    assert run(evented(tmp_path, env, metrics, notify, intake)).returncode == 0
+    names = [json.loads(p[3])["data"]["alertname"] for p in intake.posts]
+    assert names == ["DiskAlmostFull"]
+    # they are still alerts: ntfy names all four
+    assert "AgentJobFailed" in notify.posts[0][2]["Title"]
+
+
+def test_the_default_ignore_list_is_the_roles_default():
+    defaults = (ROOT / "modules/prometheus/roles/prometheus/defaults/main.yml").read_text()
+    assert 'prometheus_event_ignore_alertnames: ["AgentJobFailed", "EventBridge*"]' in defaults
+    assert 'prometheus_event_intake_url: ""' in defaults
+    rules = (ROOT / "modules/prometheus/roles/prometheus/templates/rules.yml.j2").read_text()
+    assert "alert: AgentJobFailed" in rules and "alert: EventBridgeEventsQuarantined" in rules
+
+
+def test_a_failed_post_stays_owed_exits_2_and_never_stops_the_other_posts(tmp_path, env, servers):
+    metrics = servers(alerts=[firing_at("DiskAlmostFull"), firing_at("NoTargets", instance="")])
+    notify, intake = servers(), servers(post=503)
+    script = evented(tmp_path, env, metrics, notify, intake, prometheus_heartbeat_topic="beat")
+    metrics.alerts.append({**labelled("Watchdog"), "activeAt": ACTIVE})
+    r = run(script)
+    assert r.returncode == 2 and "alert event not sent: HTTP 503" in r.stderr
+    assert EVENT_TOKEN not in r.stderr + r.stdout
+    assert len(intake.posts) == 1  # the intake is down: the run stops at the first failure
+    assert (
+        len(on(notify, "alerts")) == 1 and len(on(notify, "beat")) == 1
+    )  # ntfy and heartbeat went
+    assert events_state(tmp_path) == {}
+    intake.post = 202
+    assert run(script).returncode == 0
+    assert len(intake.posts) == 3 and len(events_state(tmp_path)) == 2  # retried: both now accepted
+
+
+def test_a_409_is_recorded_and_not_retried_and_a_4xx_stays_owed_without_the_token(
+    tmp_path, env, servers
+):
+    metrics = servers(
+        alerts=[
+            firing_at("AlertA", active="2026-01-01T00:00:01Z"),
+            firing_at("AlertB", active="2026-01-01T00:00:02Z"),
+        ]
+    )
+    notify, intake = servers(), servers(post=409)
+    script = evented(tmp_path, env, metrics, notify, intake)
+    assert run(script).returncode == 0  # a conflict is final, not a failure of this run
+    assert sorted(events_state(tmp_path).values()) == ["conflict", "conflict"]
+    assert run(script).returncode == 0 and len(intake.posts) == 2  # not retried
+    intake.post = 400
+    metrics.alerts = [
+        firing_at("AlertC", active="2026-01-01T00:00:03Z"),
+        firing_at("AlertD", active="2026-01-01T00:00:04Z"),
+    ]
+    r = run(script)
+    assert (
+        r.returncode == 2 and r.stderr.count("alert event not sent: HTTP 400") == 2
+    )  # per-event: goes on
+    assert EVENT_TOKEN not in r.stderr and len(intake.posts) == 4
+    intake.post = 403  # the token is refused: the configuration is wrong, so the run stops
+    r = run(script)
+    assert r.returncode == 2 and len(intake.posts) == 5 and "HTTP 403" in r.stderr
+
+
+def test_a_name_or_instance_outside_the_strict_set_is_skipped_logged_once_never_rewritten(
+    tmp_path, env, servers
+):
+    metrics = servers(
+        alerts=[
+            firing_at("DiskAlmostFull", instance="host a; run this"),
+            firing_at("Odd-Name"),
+            firing_at("NoTargets"),
+        ]
+    )
+    notify, intake = servers(), servers()
+    script = evented(tmp_path, env, metrics, notify, intake)
+    r = run(script)
+    assert r.returncode == 0 and r.stderr.count("alert event skipped") == 2
+    assert [json.loads(p[3])["data"]["alertname"] for p in intake.posts] == ["NoTargets"]
+    assert run(script).stderr.count("alert event skipped") == 0  # once
+    assert "host a" not in "".join(p[3] for p in intake.posts)
+
+
+def test_at_most_the_bound_is_posted_per_run_and_the_rest_next_run(tmp_path, env, servers):
+    metrics = servers(
+        alerts=[firing_at(f"Alert{i:02d}", active=f"2026-01-01T00:00:{i:02d}Z") for i in range(12)]
+    )
+    notify, intake = servers(), servers()
+    script = evented(tmp_path, env, metrics, notify, intake)
+    assert run(script).returncode == 0 and len(intake.posts) == 10
+    assert run(script).returncode == 0 and len(intake.posts) == 12
+    sent = [json.loads(p[3])["data"]["alertname"] for p in intake.posts]
+    assert sent == [f"Alert{i:02d}" for i in range(12)]  # oldest first, none twice
+
+
+def test_a_resolved_episode_leaves_the_state_and_the_token_is_in_no_file(tmp_path, env, servers):
+    metrics = servers(alerts=[firing_at("DiskAlmostFull")])
+    notify, intake = servers(), servers()
+    script = evented(tmp_path, env, metrics, notify, intake)
+    assert run(script).returncode == 0 and len(events_state(tmp_path)) == 1
+    metrics.alerts = []
+    assert run(script).returncode == 0 and events_state(tmp_path) == {}
+    for f in (tmp_path / "state").iterdir():
+        assert EVENT_TOKEN not in f.read_text()
+
+
+def test_a_redirect_from_the_intake_is_not_followed_and_is_owed(tmp_path, env, servers):
+    metrics = servers(alerts=[firing_at("DiskAlmostFull")])
+    notify = servers()
+    target = servers()
+    intake = servers(post=307, post_headers={"Location": target.url + "/elsewhere"})
+    r = run(evented(tmp_path, env, metrics, notify, intake))
+    assert r.returncode == 2 and target.seen == []
+
+
+def test_an_unreadable_event_token_is_owed_not_a_crash(tmp_path, env, servers):
+    metrics, notify, intake = servers(alerts=[firing_at("DiskAlmostFull")]), servers(), servers()
+    script = env(metrics, notify, prometheus_event_intake_url=intake.url + "/v1/events")
+    r = run(script)  # no token file written
+    assert r.returncode == 2 and "alert event not sent" in r.stderr and len(notify.posts) == 1
+    assert intake.seen == []
+
+
+def test_the_channel_test_posts_no_event(tmp_path, env, servers):
+    metrics, notify, intake = servers(alerts=[firing_at("DiskAlmostFull")]), servers(), servers()
+    assert run(evented(tmp_path, env, metrics, notify, intake), "--test").returncode == 0
+    assert intake.seen == []

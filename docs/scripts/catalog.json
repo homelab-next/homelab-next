@@ -3,6 +3,24 @@
   "scripts": [
     {
       "exit": {
+        "0": "done (for stage, rejected rows are reported in the summary, not an error)",
+        "2": "usage error, an unreadable database, a mismatching checkpoint or a failed upload"
+      },
+      "id": "agent-audit-backfill",
+      "inputs": "the archived audit database (opened read-only); a staging directory named on the command line; for upload, a bucket and prefix named on the command line, the object store endpoint and the key pair by environment variable name (HNX_ENDPOINT_OBJECT_STORE, HNX_AA_S3_REGION, HNX_AA_S3_ACCESS_KEY, HNX_AA_S3_SECRET_KEY; the names can be changed with HNX_AA_S3_*_VAR)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "for plan, the counts as JSON; for stage, gzip NDJSON objects under <out>/agent_audit/dt=YYYY-MM-DD/hour=HH/, a checkpoint, a rejected-rows file and a JSON summary; for upload, objects in the staging bucket and a JSON summary",
+      "owner": "maintainers",
+      "path": "tools/migrate/agent_audit_backfill.py",
+      "purpose": "Turn an archived agentmetry SQLite audit database into staged gzip NDJSON batches for the lake's agent_audit table (plan the archive, stage the batches in a local directory, upload them to the staging bucket), so the old audit events land in the same table the receiver fills.",
+      "status": "deprecated",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the step passed",
         "1": "a digest did not match, a check of the provider did not pass, or upstream as shipped passed a check the module exists for",
         "2": "usage error"
@@ -26,6 +44,23 @@
     },
     {
       "exit": {
+        "0": "not run as a program; the runner body imports it"
+      },
+      "id": "agent-runtime-hermes-activity-sender",
+      "inputs": "the run's activity spool ($HNX_RUN_DIR/activity.jsonl, written by the usage plugin); the ingest URL and the sender's bearer token from the runner body",
+      "kind": "job",
+      "language": "python",
+      "outputs": "POSTs to the hub's /ingest/agent-activity; nothing on stdout",
+      "owner": "platform",
+      "path": "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/activity.py",
+      "purpose": "Forward one agent run's live state (session start, each model call and tool, end) to the status hub's push ingest, summary tier only, never failing or slowing the run.",
+      "status": "active",
+      "trigger": [
+        "script:agent-runtime-hermes-usage-plugin"
+      ]
+    },
+    {
+      "exit": {
         "0": "not run as a program; the slot's adapter imports it"
       },
       "id": "agent-runtime-hermes-adapter",
@@ -44,7 +79,7 @@
     {
       "exit": {
         "0": "the turn answered",
-        "1": "the turn failed; the end record says how when a typed signal did",
+        "1": "the turn failed; the end record says how when a typed signal did (class Stalled when no chunk of a model reply came within the stall window)",
         "69": "a model call got no HTTP answer from the gateway",
         "70": "refused before the runtime ran (another gateway, a grants file off its pin, an unlisted server), or the runtime never ran the turn",
         "75": "the gateway refused for concurrency"
@@ -108,7 +143,7 @@
       "inputs": "the runtime's hook arguments; HNX_RUN_DIR, HNX_RUNNER_STATE, HNX_MODEL_ROLE and HNX_TOOL_MAP from the runner body",
       "kind": "job",
       "language": "python",
-      "outputs": "lines appended to $HNX_RUN_DIR/usage.jsonl and to $HNX_RUNNER_STATE",
+      "outputs": "lines appended to $HNX_RUN_DIR/usage.jsonl and to $HNX_RUNNER_STATE; with HNX_ACTIVITY_SPOOL set, summary steps appended to $HNX_RUN_DIR/activity.jsonl",
       "owner": "platform",
       "path": "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/__init__.py",
       "purpose": "Inside the agent runtime's own process, append one usage record per model call and per MCP tool call to the run's usage stream.",
@@ -207,7 +242,7 @@
       "outputs": "one HNX-<label> line on stdout",
       "owner": "operator",
       "path": "modules/assemblyline/roles/assemblyline/files/hnx-al-configure.py",
-      "purpose": "Inside the file-triage appliance's ui container, create the first account, point the CAPE service at its backend and enable it (or disable it), and report which services are enabled.",
+      "purpose": "Inside the file-triage appliance's ui container, create the first account, queue the wanted services that are missing, point the CAPE service at its backend and enable it (or disable it), and report which services are enabled.",
       "status": "active",
       "trigger": [
         "role:assemblyline"
@@ -233,6 +268,63 @@
         "role:assemblyline",
         "timer:assemblyline/hnx-assemblyline-handoff",
         "timer:assemblyline/hnx-assemblyline-results"
+      ]
+    },
+    {
+      "exit": {
+        "0": "stopped on SIGTERM (the spool was flushed when the store answered)",
+        "2": "refused to start (a setting is missing or malformed)"
+      },
+      "id": "audit-trail",
+      "inputs": "canonical agent audit events (JSON objects) posted to /api/v1/audit/ingest with an X-API-Key header, the spool directory, the object store endpoint HNX_ENDPOINT_OBJECT_STORE and the object store key pair in the root-only credentials file; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-audit-trail",
+      "kind": "service",
+      "language": "python",
+      "outputs": "one spool line per accepted event (fsynced before the 202), one gzip NDJSON object per flush under <prefix>agent_audit/dt=YYYY-MM-DD/hour=HH/ in the staging bucket, and journal lines",
+      "owner": "operator",
+      "path": "modules/audit-trail/roles/audit_trail/files/hnx_audit_trail.py",
+      "purpose": "Receive AI-agent tool-call audit events over an authenticated HTTP endpoint, tag each with its MITRE ATT&CK tactic and technique, keep it in a local spool and stage the spool as gzip NDJSON batches in the object store for the lake writer's agent_audit table.",
+      "status": "active",
+      "trigger": [
+        "role:audit_trail"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every file written",
+        "2": "the settings file is missing or malformed, or the brand extra is not installed"
+      },
+      "id": "brand-assets",
+      "inputs": "docs/brand/brand.yml; the fonts under tools/brand/fonts/; the brand extra (fonttools, cairosvg)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the files under docs/brand/ (mark, favicon, banner and social SVGs, the social preview PNGs, favicon.ico, apple-touch-icon.png, org-avatar.png from the 2x2 favicon)",
+      "owner": "maintainers",
+      "path": "tools/brand_assets.py",
+      "purpose": "Generate the logo mark, favicon, banner and social card (SVG, PNG, ICO) of the \"Registry\" brand from docs/brand/brand.yml, with the text converted to paths from the vendored fonts.",
+      "status": "active",
+      "trigger": [
+        "make:brand"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the runner answered with a result (its status says whether the program succeeded)",
+        "1": "the runner service refused the request",
+        "100": "the runner service could not be reached",
+        "2": "the request identity or the params are missing"
+      },
+      "id": "broker-example-codemode-execute",
+      "inputs": "the validated params as JSON on stdin; HNX_BROKER_REQUEST_ID and HNX_BROKER_ACTOR; the CODEMODE_RUNNER_SOCKET secret (the path of the runner service's listen socket)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the execution result (schemas/codemode/execution_result) as JSON on stdout",
+      "owner": "broker",
+      "path": "examples/broker/handlers/codemode-execute.sh",
+      "purpose": "Broker handler for codemode.execute; hands the execution request to the Code Mode runner service and prints its execution result.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -315,6 +407,24 @@
       "owner": "broker",
       "path": "examples/broker/handlers/service-status.sh",
       "purpose": "Example read-only broker handler for service.status; reports a stand-in state for the target.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the table was written",
+        "2": "usage error or a source that is not an enterprise-attack bundle"
+      },
+      "id": "build-attack-tactics",
+      "inputs": "a file the operator downloaded from github.com/mitre-attack/attack-stix-data (the path, the tag and the URL on the command line); no network here",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "homelabnext/risk/attack_tactics.json (or --out)",
+      "owner": "maintainers",
+      "path": "tools/build_attack_tactics.py",
+      "purpose": "Rebuild homelabnext/risk/attack_tactics.json, ATT&CK technique id to tactics, from a downloaded MITRE enterprise-attack STIX file.",
       "status": "active",
       "trigger": [
         "manual"
@@ -495,7 +605,7 @@
         "2": "usage error"
       },
       "id": "ci-runner-feeder",
-      "inputs": "--repo, --host, --ssh-key, --labels; the forge token from HNX_CI_FORGE_TOKEN, or the forge CLI's own stored login (--token-command)",
+      "inputs": "--repo, --host and --tag (or --pool TAG=USER@ADDRESS, repeatable), --ssh-key, --labels; the forge token from HNX_CI_FORGE_TOKEN, or the forge CLI's own stored login (--token-command)",
       "kind": "service",
       "language": "python",
       "outputs": "registrations pushed over SSH to the host's forced command; deleted orphan registrations; the runner-selection variable",
@@ -725,8 +835,9 @@
       "purpose": "Fail when a security-critical unit drops below its line-coverage floor from its own tests.",
       "status": "active",
       "trigger": [
-        "ci:ci/coverage",
-        "make:coverage"
+        "ci:ci/coverage-part",
+        "make:coverage",
+        "script:test-selection"
       ]
     },
     {
@@ -743,6 +854,25 @@
       "owner": "platform",
       "path": "modules/cti-pipeline/roles/cti_pipeline/files/cti_artefact.py",
       "purpose": "Install the pipeline's pinned app artefact as a release (sha256 first, a safe extract, an offline venv, then a rename), and prune old releases.",
+      "status": "active",
+      "trigger": [
+        "role:cti_pipeline"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the client ran and succeeded (otherwise the client's own exit code)",
+        "127": "the real client could not be started",
+        "3": "the prompt or the call shape was refused; the client was not started"
+      },
+      "id": "cti-pipeline-prompt-guard",
+      "inputs": "the prompt on stdin and the client's arguments; the guard's settings file",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the real client's output and exit code; one record line per call (no prompt text)",
+      "owner": "platform",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/templates/guard-wrapper.sh.j2",
+      "purpose": "Stand in for the cloud CLI on the CTI jobs' PATH and pass the prompt through hnx prompt-check exec before the real client runs.",
       "status": "active",
       "trigger": [
         "role:cti_pipeline"
@@ -807,6 +937,27 @@
     },
     {
       "exit": {
+        "0": "the research was judged ok and no alert post failed",
+        "1": "the run ended not ok (empty, engine_error, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written",
+        "143": "stopped by SIGTERM (the research is asked to terminate; no record)",
+        "2": "refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)"
+      },
+      "id": "cti-research",
+      "inputs": "the job table, the source lists and the prompt templates (the config directory), the research service's HTTP API (account from systemd credentials), the dispatcher's run file (through its reader)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-cti-research",
+      "kind": "job",
+      "language": "python",
+      "outputs": "<lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines",
+      "owner": "operator",
+      "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research.py",
+      "purpose": "Run one bounded research on the research service for a named subject and source list, judge the report against the floors, tag it by form and write one record and a last-run summary under the lane's root.",
+      "status": "active",
+      "trigger": [
+        "role:cti_research"
+      ]
+    },
+    {
+      "exit": {
         "0": "no reference remains",
         "1": "references remain",
         "2": "usage error"
@@ -841,6 +992,47 @@
       "status": "active",
       "trigger": [
         "role:technitium"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the records were listed",
+        "1": "refused input or an error from the server (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "dns-zone-read",
+      "inputs": "the API address as the one argument; the reader's session token in the environment variable HNX_DNS_READ_TOKEN",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"dns_records\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "modules/technitium/census/technitium_read.py",
+      "purpose": "List the dns provider's records by name and owner marker for the module census, through a read-only scoped identity (never a write, never a setting).",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the answer was printed (false is the answer to anything it cannot decide)",
+        "2": "usage error"
+      },
+      "id": "docs-lane",
+      "inputs": "the git diff between a base commit and HEAD (--base, --head); the event name; the labels on the pull request",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line, docs_only=true or docs_only=false",
+      "owner": "maintainers",
+      "path": "tools/docs_lane.py",
+      "purpose": "Decide whether a pull request's diff is documentation only (the docs fast lane): print docs_only=true or docs_only=false.",
+      "status": "active",
+      "trigger": [
+        "ci:ci/lane",
+        "ci:codeql/lane",
+        "ci:pr-guard/guard",
+        "script:pr-guard",
+        "script:test-selection"
       ]
     },
     {
@@ -1107,6 +1299,26 @@
     },
     {
       "exit": {
+        "0": "one tick ran (whatever it found), or a notify check or test succeeded",
+        "1": "the configuration could not be read, or the notify check or test failed"
+      },
+      "id": "gpu-watchdog",
+      "inputs": "the role's JSON configuration, the previous state file, nvidia-smi, the kernel log, systemctl show for each configured unit and each unit's health URL",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-gpu-watchdog",
+      "kind": "job",
+      "language": "python",
+      "outputs": "the state file, a node-exporter textfile, and notify messages on an action, an escalation or a unit stopped on request",
+      "owner": "platform",
+      "path": "ansible/roles/gpu_watchdog/files/hnx-gpu-watchdog.py",
+      "purpose": "Check a GPU host's cards, kernel Xid reports and inference units every minute and repair what it can within a budget (restart a unit, start a prerequisite, reboot the host or escalate), page on every action, and say whether the host can page at all.",
+      "status": "active",
+      "trigger": [
+        "timer:gpu_watchdog/hnx-gpu-watchdog",
+        "role:gpu_watchdog"
+      ]
+    },
+    {
+      "exit": {
         "0": "metrics written (a collector that failed says so in hw_collector_up, it does not fail the run)",
         "2": "the configuration could not be read or the metrics could not be written"
       },
@@ -1229,6 +1441,27 @@
     },
     {
       "exit": {
+        "0": "the snapshot was written and every required path was in it",
+        "1": "a required path was missing, or the client failed",
+        "2": "no credentials in the environment"
+      },
+      "id": "host-backup",
+      "inputs": "the role's rendered settings (baked into this file); the backup token's secret and the server certificate fingerprint from the owner-only environment file (PBS_PASSWORD, PBS_FINGERPRINT)",
+      "installs_to": "/usr/local/libexec/homelabnext/host-backup",
+      "kind": "job",
+      "language": "shell",
+      "outputs": "one snapshot on the backup server; last-run (exit status) under the role's state directory",
+      "owner": "platform",
+      "path": "ansible/roles/host_backup/templates/backup.sh.j2",
+      "purpose": "Copy a host's declared configuration and state paths into one file-level snapshot on the backup server (type host, the host's namespace), and record the run's exit status for the role's health hook.",
+      "status": "active",
+      "trigger": [
+        "timer:host_backup/backup",
+        "role:host_backup"
+      ]
+    },
+    {
+      "exit": {
         "0": "every entry refreshed",
         "1": "at least one entry failed (its previous token file is left as it was)",
         "2": "usage or configuration error"
@@ -1275,7 +1508,7 @@
         "1": "some file is not"
       },
       "id": "hygiene",
-      "inputs": "the tracked tree (git ls-files), from the repository root or ROOT",
+      "inputs": "the tracked tree (git ls-files), from the repository root or ROOT; tools/published_media.json",
       "kind": "check",
       "language": "python",
       "outputs": "one line per problem, or hygiene: clean",
@@ -1388,9 +1621,29 @@
     },
     {
       "exit": {
+        "0": "the clients were listed",
+        "1": "refused input or an error from the IdP (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "keycloak-read",
+      "inputs": "settings as one JSON document on stdin (address, server_name, cafile, realm); the reader's bearer token in the environment variable HNX_IDP_READ_TOKEN",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"sso_clients\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "modules/keycloak/census/keycloak_read.py",
+      "purpose": "List the realm's SSO clients by name and owner label for the module census, through a read-only scoped identity (never a secret, never a write).",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "safe to start",
         "3": "the compose configuration could not be resolved (nothing was run)",
-        "4": "refused"
+        "4": "refused",
+        "5": "a published port is already bound on this host (only with --ports, and in smoke.sh)"
       },
       "id": "lab-bind-guard",
       "inputs": "LAB_BIND and the credentials (environment, .env, .env.example), then the configuration docker compose resolves from them",
@@ -1453,13 +1706,13 @@
         "100": "the probe could not measure (bad usage, an unreadable record, the metrics API unreachable)"
       },
       "id": "lab-checks-probe",
-      "inputs": "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]",
+      "inputs": "http URL [--status N,N] [--ca FILE] [--timeout S] | tcp HOST PORT [--timeout S] | dns RESOLVER NAME [--type A] [--expect ADDR] [--timeout S] [--port N] | prom BASE_URL QUERY (--min N | --max N | --eq N) [--empty fail|zero|cant] | lastrun DIR JOB MAX_AGE_S [--now EPOCH] | lastpost FILE MAX_AGE_S [--now EPOCH] | notify-canary NOTIFY_JSON [--topic hnxconf-NAME] [--timeout S] | lake-table-fresh CATALOG_URL NAMESPACE TABLE --max-age-s N [--ca FILE] [--timeout S] [--now EPOCH] | lake-table-stats CATALOG_URL NAMESPACE TABLE [--ca FILE] [--timeout S]",
       "kind": "tool",
       "language": "python",
       "outputs": "one line of evidence on stdout (the reason on a failure)",
       "owner": "platform",
       "path": "modules/lab-checks/roles/lab_checks/files/hnx-lab-probe",
-      "purpose": "Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record, the alert forwarder's last post, a lake table's freshness or statistics coverage through the lake-catalog REST interface); each exits by the invariants runner's semantics.",
+      "purpose": "Small read-only probes a lab criterion's observable runs (an HTTP status, a TCP connect, a DNS answer, a metrics value, a last-run record, the alert forwarder's last post, a synthetic canary round trip through the notify service, a lake table's freshness or statistics coverage through the lake-catalog REST interface); each exits by the invariants runner's semantics.",
       "status": "active",
       "trigger": [
         "role:lab_checks"
@@ -1580,7 +1833,8 @@
         "1": "a service or check failed",
         "2": "usage",
         "3": "docker or compose missing, or the compose configuration could not be resolved",
-        "4": "refused a non-loopback LAB_BIND or published port"
+        "4": "refused a non-loopback LAB_BIND or published port",
+        "5": "a published port is already bound on this host"
       },
       "id": "lab-smoke",
       "inputs": "compose/lab-in-a-box settings (.env.example, .env, environment)",
@@ -1724,31 +1978,41 @@
         "timer:clamav/scan",
         "timer:compose_app/export",
         "timer:context/reindex",
+        "timer:drift_check/hnx-drift-check",
         "timer:ghidra/hnx-ghidra-analyze",
+        "timer:gpu_watchdog/hnx-gpu-watchdog",
         "timer:hardware_metrics/hnx-hardware-metrics",
         "timer:honeypot/lake",
         "timer:honeypot/report",
+        "timer:host_backup/backup",
         "timer:intel_ingest/intel-ingest",
+        "timer:kernel_module_options/hnx-module-options-check",
         "timer:lab_checks/lab-checks",
         "timer:lake_writer/lake-writer",
         "timer:lake_writer/lake-writer-health",
         "timer:lynis/scan",
         "timer:media_automation/cleanup-downloads",
+        "timer:media_automation/qbittorrent-ban-reset",
         "timer:media_automation/rename-cleanup",
         "timer:media_automation/stalled-repair",
+        "timer:misp/hnx-misp-audit-export",
         "timer:needrestart/check",
         "timer:needrestart/reboot",
         "timer:ntfy/deadman",
         "timer:nut_ups/hnx-nut-ups-check",
         "timer:openbao/acme-renew",
+        "timer:pci_reset_method/hnx-pci-reset-check",
         "timer:prometheus/alerts",
         "timer:prowler/scan",
         "timer:restore_drill/drill",
+        "timer:retro_hunt/retro-hunt-run",
+        "timer:risk_score/risk-score-run",
         "timer:rkhunter/scan",
         "timer:source_census/source-census-run",
         "timer:status_hub/hnx-hub-collect",
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
+        "timer:suricata/hnx-suricata-metrics",
         "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",
@@ -1767,7 +2031,7 @@
         "2": "misconfiguration"
       },
       "id": "leak-scan",
-      "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE",
+      "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json",
       "invariant": [
         "F-05",
         "F-18",
@@ -1786,6 +2050,7 @@
         "ci:release/build",
         "make:leak-scan",
         "make:leak-scan-history",
+        "make:ratchets",
         "make:secret-scan",
         "pre-commit:leak-scan",
         "pre-commit:secret-scan",
@@ -1846,6 +2111,26 @@
       "owner": "platform",
       "path": "modules/llamacpp/roles/llamacpp/files/hnx-llamacpp-precheck",
       "purpose": "Refuse to start the inference server unless the GPU's power cap is at or under the limit and the weights are the pinned bytes.",
+      "status": "active",
+      "trigger": [
+        "role:llamacpp"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every named line appeared and every occurrence of it matched",
+        "1": "a named line did not appear within its timeout, an occurrence did not match, the journal could not be read, or the server exited first",
+        "2": "usage error, an unreadable configuration or a pattern that is not a regular expression"
+      },
+      "id": "llamacpp-startcheck",
+      "inputs": "the role's JSON configuration (llamacpp_startup_log_checks), the unit's invocation id and main pid from the environment, and the journal of exactly that invocation",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-llamacpp-startcheck",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one line on stdout per check that passed; the refusal on stderr",
+      "owner": "platform",
+      "path": "modules/llamacpp/roles/llamacpp/files/hnx-llamacpp-startcheck",
+      "purpose": "After the inference server starts, read this start's own journal and fail the start unless each configured log line appears within its timeout and every occurrence of it matches the pattern the site requires (a server that loaded its model in the wrong shape never serves).",
       "status": "active",
       "trigger": [
         "role:llamacpp"
@@ -1967,6 +2252,26 @@
     },
     {
       "exit": {
+        "0": "restarted, or skipped because the VPN container is not healthy",
+        "1": "the restart failed"
+      },
+      "id": "media-qbittorrent-ban-reset",
+      "inputs": "the two container names (arguments), read through the docker command line",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-media-qbittorrent-ban-reset",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one container restart, and journal lines",
+      "owner": "operator",
+      "path": "modules/media-automation/roles/media_automation/files/qbittorrent-ban-reset.py",
+      "purpose": "Restart the torrent client's container once a day so its in-memory banned-peers list is cleared, but only while the VPN container it shares a network with is healthy.",
+      "status": "active",
+      "trigger": [
+        "timer:media_automation/qbittorrent-ban-reset",
+        "role:media_automation"
+      ]
+    },
+    {
+      "exit": {
         "0": "ran",
         "1": "a manager could not be asked (the renames of the other are not attempted)"
       },
@@ -2003,6 +2308,27 @@
       "trigger": [
         "timer:media_automation/stalled-repair",
         "role:media_automation"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the run finished (rows may remain: the next run continues) or this was the first run, which only seeds the state",
+        "1": "the database could not be read or its answer was malformed, or the audit table was found reset (state restarted from the table's first row; the next run exports)",
+        "2": "usage error, unsafe path or an unreadable state file"
+      },
+      "id": "misp-audit-export",
+      "inputs": "--compose-file FILE --state FILE --out FILE [--bulk ACTION:MODEL[:UID,UID]]... [--batch-rows N] [--max-rows N] [--backfill] [--textfile FILE --textfile-owner USER]; runs docker compose exec in the database container, whose own environment holds the account (nothing secret is read or logged here)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-misp-audit-export",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "JSON lines appended to --out (fsynced before the state moves); the state file (atomic rename, 0600); optional textfile metrics; a few lines on stdout; a reason on stderr (never a credential)",
+      "owner": "platform",
+      "path": "modules/misp/roles/misp/files/hnx_misp_audit_export.py",
+      "purpose": "Append the threat-intel platform's new audit-log rows to a JSON-lines file a SIEM agent tails (who changed what), reading the database read-only and keeping bulk feed imports to one summary line per run.",
+      "status": "active",
+      "trigger": [
+        "timer:misp/hnx-misp-audit-export",
+        "role:misp"
       ]
     },
     {
@@ -2063,6 +2389,27 @@
     },
     {
       "exit": {
+        "0": "the check ran (the metrics say what it found); with --check, every file is in place and every running value matches",
+        "1": "with --check, a file is missing or differs, or a running value does not match",
+        "2": "the configuration could not be read"
+      },
+      "id": "module-options-check",
+      "inputs": "the role's JSON configuration, the option files, and the running module's params file (a /proc/driver or /sys/module file)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-module-options-check",
+      "kind": "job",
+      "language": "python",
+      "outputs": "a report on stdout, and a node-exporter textfile (hnx_module_option_in_place, hnx_module_option_running_match)",
+      "owner": "platform",
+      "path": "ansible/roles/kernel_module_options/files/hnx-module-options-check.py",
+      "purpose": "Check that each kernel module option file is in place with exactly the checked lines, and that the running module holds the values it is expected to (reporting \"reload owed\" when a file is right and the running module is not), reading files only; it never loads or unloads a module.",
+      "status": "active",
+      "trigger": [
+        "timer:kernel_module_options/hnx-module-options-check",
+        "role:kernel_module_options"
+      ]
+    },
+    {
+      "exit": {
         "0": "checked (and alerted, if the set changed)",
         "1": "needrestart failed; the state file is not rewritten (or, with --test, the channel did not deliver)",
         "2": "the alert could not be sent; it stays owed to the next run"
@@ -2110,7 +2457,7 @@
         "2": "usage error or bad allowlist"
       },
       "id": "no-raw-endpoints",
-      "inputs": "the tree; tools/no_raw_endpoints.allow.yml",
+      "inputs": "the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.json",
       "invariant": [
         "X-01"
       ],
@@ -2308,6 +2655,27 @@
     },
     {
       "exit": {
+        "0": "the check ran (the metrics say what it found); with --check, every class is present and every device reports the configured method",
+        "1": "with --check, a class has no device on the host, or a device reports another method",
+        "2": "the configuration could not be read"
+      },
+      "id": "pci-reset-check",
+      "inputs": "the role's JSON configuration and the cached vendor, device and reset_method files under /sys/bus/pci/devices/*/",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-pci-reset-check",
+      "kind": "job",
+      "language": "python",
+      "outputs": "a report on stdout, and a node-exporter textfile (hnx_pci_reset_method_ok, hnx_pci_reset_method_devices)",
+      "owner": "platform",
+      "path": "ansible/roles/pci_reset_method/files/hnx-pci-reset-check.py",
+      "purpose": "Check that every PCI device of the configured vendor and device ids reports the configured reset method, and that each configured class has a device on the host, reading only the cached sysfs files vendor, device and reset_method.",
+      "status": "active",
+      "trigger": [
+        "timer:pci_reset_method/hnx-pci-reset-check",
+        "role:pci_reset_method"
+      ]
+    },
+    {
+      "exit": {
         "0": "inventory listed, or report written (pins that are behind are reported, never a failure)",
         "1": "inventory --check found a pin with no upstream source, or a source with no pin",
         "2": "usage error, an unreadable tree or an unwritable --out file"
@@ -2324,6 +2692,25 @@
       "trigger": [
         "ci:pin-freshness/report",
         "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the pull request is documentation only (and no guarded path changed), or every shard ran and passed",
+        "1": "a shard was skipped, cancelled or failed, or the wait ran out",
+        "2": "usage error"
+      },
+      "id": "pr-guard",
+      "inputs": "the git diff between a base and a head commit, the labels on the pull request, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), main's tools/docs_lane.py",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line per reason and a final verdict line on stdout",
+      "owner": "maintainers",
+      "path": "tools/pr_guard.py",
+      "purpose": "Hold a pull request to the full suite unless its whole diff is documentation: wait for the test shards on the head commit and require that they really ran and passed.",
+      "status": "active",
+      "trigger": [
+        "ci:pr-guard/guard"
       ]
     },
     {
@@ -2352,7 +2739,7 @@
         "2": "misconfiguration (not an overlay, unreadable .sops.yaml or marker)"
       },
       "id": "private-leak-check",
-      "inputs": "mode: private (the private overlay's CI) or public (this repository); a checkout root",
+      "inputs": "mode: private (the private overlay's CI) or public (this repository); a checkout root; tools/published_media.json",
       "invariant": [
         "F-21"
       ],
@@ -2375,13 +2762,13 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
-      "inputs": "the tracked tree; tools/product_names.yml; tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base)",
+      "inputs": "the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
       ],
       "kind": "check",
       "language": "python",
-      "outputs": "one line per violation; --update rewrites the baseline when no product's total rises",
+      "outputs": "one line per violation (with --identifiers, a product in a consumer-facing name or a stale reviewed entry); --update rewrites the baseline when no product's total rises",
       "owner": "maintainers",
       "path": "tools/product_name_lint.py",
       "purpose": "Fail when a product name appears in the core outside its provider module, beyond the shrinking baseline.",
@@ -2415,14 +2802,14 @@
       "exit": {
         "0": "checked (and alerted, if the firing set changed)",
         "1": "the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver)",
-        "2": "the alert, a route's alert or webhook call, or the heartbeat could not be sent; it stays owed to the next run"
+        "2": "the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run"
       },
       "id": "prometheus-alert-notify",
-      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; --test (post one channel-test message to the alert topic and to each route's topic); --self-test-storm (render a 60-alert storm, post nothing)",
+      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)",
       "installs_to": "/usr/local/libexec/homelabnext/prometheus-alert-notify",
       "kind": "job",
       "language": "python",
-      "outputs": "the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes)",
+      "outputs": "the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)",
       "owner": "platform",
       "path": "modules/prometheus/roles/prometheus/templates/alert-notify.py.j2",
       "purpose": "Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.",
@@ -2733,6 +3120,26 @@
     },
     {
       "exit": {
+        "0": "metrics written (hnx_network_sensor_up is 0 when the engine did not answer)",
+        "2": "the metrics could not be written"
+      },
+      "id": "suricata-metrics",
+      "inputs": "suricatasc's dump-counters output (read-only, over the engine's unix socket)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-suricata-metrics",
+      "kind": "job",
+      "language": "python",
+      "outputs": "hnx_suricata.prom in the textfile directory, written atomically",
+      "owner": "platform",
+      "path": "modules/suricata/roles/suricata/files/hnx-suricata-metrics.py",
+      "purpose": "Write the sensor's own capture counters (packets, kernel drops, stream reassembly insert failures) as node-exporter textfile metrics, so the metrics service can alert on a drop ratio or on reassembly failures.",
+      "status": "active",
+      "trigger": [
+        "timer:suricata/hnx-suricata-metrics",
+        "role:suricata"
+      ]
+    },
+    {
+      "exit": {
         "0": "sealed, checked, staged or pruned",
         "1": "the backup, the destination or the request is refused (the reason on stderr)",
         "2": "usage error"
@@ -2748,6 +3155,43 @@
       "status": "active",
       "trigger": [
         "role:synapse_cortex"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every file at its count",
+        "1": "a file with more hand-written table names than its count (or one not listed), or fewer (lower the count)",
+        "2": "usage error or a malformed allowlist"
+      },
+      "id": "table-name-lint",
+      "inputs": "schemas/**/*.json (each x-lake.table); the tracked text files outside schemas/ and docs/; tools/table_name.allow.yml",
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per file above or below its reviewed count",
+      "owner": "maintainers",
+      "path": "tools/table_name_lint.py",
+      "purpose": "Fail when a lake table's name is written by hand outside schemas/ (ADR-0001 decision 2), beyond the counts in tools/table_name.allow.yml.",
+      "status": "active",
+      "trigger": [
+        "make:gates"
+      ]
+    },
+    {
+      "exit": {
+        "0": "decided (anything that could not be decided is the full suite)"
+      },
+      "id": "test-selection",
+      "inputs": "git diff --no-renames --name-only of --base against --head (or the paths given); the role and module trees, the role and module tests and tools/coverage_floor.py of --repo",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "a summary, one line per decision; with --github-output, the lines mode, shards, keyorder_shards, ignore and coverage_parts",
+      "owner": "maintainers",
+      "path": "tools/test_selection.py",
+      "purpose": "Decide what a pull request's change can affect, so CI runs the role and module tests, the key-order rerun and the coverage floor for exactly that, and all of them for anything it cannot place.",
+      "status": "active",
+      "trigger": [
+        "ci:ci/lane",
+        "script:pr-guard"
       ]
     },
     {
@@ -2809,6 +3253,24 @@
       "status": "active",
       "trigger": [
         "make:tls-lint"
+      ]
+    },
+    {
+      "exit": {
+        "0": "always (a sender problem never fails the scan; the reason is on stderr)"
+      },
+      "id": "trivy-intake-send",
+      "inputs": "the root-only configuration file (url= and key=), the scan's reports (rootfs.json, images/*.json) and its last-run status under the role's state directory",
+      "installs_to": "/usr/local/libexec/homelabnext/trivy-intake-send",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one HTTPS POST (gzip JSON, X-API-Key) to the receiver and one journal line; no file is written",
+      "owner": "platform",
+      "path": "ansible/roles/trivy/files/trivy-intake-send.py",
+      "purpose": "After the nightly Trivy scan, post the host's whole scan (the root filesystem and every container image) as one snapshot to the vulnerability-intake receiver; never fail the scan, and do nothing when no configuration file exists.",
+      "status": "active",
+      "trigger": [
+        "role:trivy"
       ]
     },
     {
@@ -2981,6 +3443,25 @@
     },
     {
       "exit": {
+        "0": "stopped on SIGTERM (the spool was flushed when the store answered)",
+        "2": "refused to start (a setting is missing or malformed)"
+      },
+      "id": "vulnerability-intake",
+      "inputs": "scan snapshots (JSON objects, gzip allowed) posted to /api/v1/vulnerability/ingest with an X-API-Key header, the spool and scan-record directories, the object store endpoint HNX_ENDPOINT_OBJECT_STORE and the object store key pair in the root-only credentials file; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-vulnerability-intake",
+      "kind": "service",
+      "language": "python",
+      "outputs": "one fsynced spool write per accepted snapshot, one scan record file per host, one gzip NDJSON object per flush under <prefix>vulnerability_finding/dt=YYYY-MM-DD/hour=HH/ in the staging bucket, and journal lines",
+      "owner": "operator",
+      "path": "modules/vulnerability-intake/roles/vulnerability_intake/files/hnx_vulnerability_intake.py",
+      "purpose": "Receive each host's whole vulnerability scan (a snapshot) over an authenticated HTTP endpoint, make one row per host, image, CVE, package and version, keep the rows in a local spool and stage the spool as gzip NDJSON batches in the object store for the lake writer's vulnerability_finding table; record every scan, a clean one included.",
+      "status": "active",
+      "trigger": [
+        "role:vulnerability_intake"
+      ]
+    },
+    {
+      "exit": {
         "0": "ok",
         "1": "a failure",
         "2": "a usage or configuration error"
@@ -3110,6 +3591,24 @@
       "owner": "broker",
       "path": "workflows/handlers/agent-job-submit.sh",
       "purpose": "Broker handler for agent.job.submit; puts one job on the orchestration controller's queue.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the host was read; verdicts is empty when no container loops",
+        "1": "docker could not be read, or the collector is not installed"
+      },
+      "id": "workflow-broker-container-triage",
+      "inputs": "the validated params as JSON on stdin (the alert's instance label, for the record only)",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "one JSON document on stdout, schema and a list of verdicts (container and diagnosis each)",
+      "owner": "broker",
+      "path": "workflows/handlers/container-triage.sh",
+      "purpose": "Broker handler for container.triage; reads this host's crash-looping containers with docker ps, inspect and logs and prints the deterministic classifier's verdicts.",
       "status": "active",
       "trigger": [
         "manual"

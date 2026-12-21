@@ -39,10 +39,13 @@ EXPECTED = {
     "events/agent.handoff.requested.schema.json",
     "events/agent.job.finished.schema.json",
     "events/schedule.fired.schema.json",
+    "events/ops.alert.firing.schema.json",
     "records/note.schema.json",
     "registers/lesson.schema.json",
     "registers/runbook.schema.json",
     "registers/cutover_row.schema.json",
+    "registers/cutover_revocation.schema.json",
+    "registers/agent_roster.schema.json",
     "registers/invariant.schema.json",
     "registers/kanban_item.schema.json",
     "registers/register_event.schema.json",
@@ -71,6 +74,7 @@ EXPECTED = {
     "platform/module_inventory.schema.json",
     "platform/model_serving.schema.json",
     "platform/novelty_spec.schema.json",
+    "platform/ai_answer.schema.json",
     "platform/gateway_config.schema.json",
     "platform/orchestrator_profile.schema.json",
     "ocsf/authentication.v1.json",
@@ -156,6 +160,7 @@ def test_event_schemas_cover_reaction_seam_types():
             "agent.handoff.requested",
             "agent.job.finished",
             "schedule.fired",
+            "ops.alert.firing",
         )
     }
 

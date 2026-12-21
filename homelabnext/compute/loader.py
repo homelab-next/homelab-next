@@ -502,6 +502,7 @@ def load_fleet(
     site_addresses: Mapping[str, tuple[str, ...]] | None = None,
     delegated6: Any = None,
     placement: Mapping[str, frozenset[str]] | None = None,
+    stateful: Mapping[str, tuple[str, ...]] | None = None,
     lenient: list[Problem] | None = None,
 ) -> Fleet:
     """Load, schema- and semantically validate; raise ComputeError listing every problem.
@@ -526,7 +527,9 @@ def load_fleet(
     ``delegated6``: the site's ``delegated_prefixes6`` as read
     (:func:`homelabnext.compute.zones.site_delegated6`), the global IPv6 prefixes it declares its
     own.  ``placement``: the service registry's capabilities per host
-    (:func:`registry_placement`), which widen the capabilities a guest on that host may declare."""
+    (:func:`registry_placement`), which widen the capabilities a guest on that host may declare.
+    ``stateful``: the registry's stateful rows per host (:func:`registry_stateful`), which a
+    hypervisor that opts out of backup may not hold."""
     from .validate import validate
 
     d = Path(directory)
@@ -558,6 +561,7 @@ def load_fleet(
         site_addresses=dict(site_addresses or {}),
         delegated6=delegated6,
         placement=dict(placement or {}),
+        stateful=dict(stateful or {}),
     )
     found = validate(fleet, require_baselines=require_baselines)
     if lenient is not None and not problems:
@@ -592,6 +596,19 @@ def load_registry_for(site_path: str | Path, explicit: str | Path | None = None)
         raise ComputeUnreadable(str(exc)) from exc
     except SiteError as exc:
         raise ComputeError(str(exc)) from exc
+
+
+def registry_stateful(reg: Any) -> dict[str, tuple[str, ...]]:
+    """Registry host -> the names of its stateful rows, those that name a ``backup_job`` (the
+    registry's own mark that the row holds data a backup must carry: ADR-0042 decision 2 names
+    the module state class too, which is not built yet). A row of any standing counts."""
+    from homelabnext.registry.model import STANDINGS
+
+    out: dict[str, list[str]] = {}
+    for r in [] if reg is None else reg.rows(*STANDINGS):
+        if r.backup_job:
+            out.setdefault(r.host, []).append(r.name)
+    return {h: tuple(sorted(n)) for h, n in out.items()}
 
 
 def registry_placement(reg: Any) -> dict[str, frozenset[str]]:

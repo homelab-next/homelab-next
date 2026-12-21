@@ -97,6 +97,7 @@ CORE_TABLES = (
     "vulnerability_finding",
 )
 OWN_TABLES = (
+    "agent_audit",
     "compliance_finding",
     "file_activity",
     "http_activity",
@@ -217,7 +218,9 @@ def prepare(schema, data):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return [], [{"line": 0, "reason": "the object is not UTF-8 text", "text": ""}]
-    for n, line in enumerate(text.splitlines(), 1):
+    # "\n" alone ends a line: str.splitlines also cuts at U+2028, U+2029 and U+0085, which JSON
+    # allows inside a string
+    for n, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
@@ -538,10 +541,16 @@ class Writer:
             "stopped": None,
             "counts_exact": True,
         }
+        prev = self.record.get("last")
+        before = prev.get("totals") if isinstance(prev, dict) else None
+        before = before if isinstance(before, dict) else {}
+        res["totals"] = dict(before)  # carried, so a partial record keeps them too
+        n_before = None
         started, mark = self._monotonic(), [0]
         try:
             self.ingestor.start()  # a crash window: the lake is ahead of the checkpoint
             keys = self.pending()
+            n_before = len(keys)
             if self.max_batches:
                 keys = keys[: self.max_batches]
             group, rows, healthy = [], [], True
@@ -580,6 +589,7 @@ class Writer:
         res["ok"] = res["error"] is None and not (
             res["rows_rejected"] and not (res["rows_written"] or res["rows_skipped"])
         )
+        res["totals"] = _count_rows(before, res, n_before)
         if res["error"] is None and res["commits"]:
             self._expire(res)
         self._ensure_dir()
@@ -605,6 +615,36 @@ class Writer:
                 f"{type(exc).__name__}: {exc} (commit of {len(group)} objects)", 400
             )
             return False
+
+
+def _count_rows(before, res, n_before):
+    """The table's cumulative row counters after this run (LL-661): ``rows_committed`` (written plus
+    skipped: rows now in the lake), ``rows_rejected`` and ``rows_staged``, so a rule can compare the
+    rate rows arrive in staging with the rate they leave it.  Rows are only counted once an object
+    is read, so the staged figure is an estimate for objects not read yet: the objects that arrived
+    since the previous run ended (this run's deletes, plus what is pending now, less what was pending
+    then) times the mean rows of the objects read.  Both figures move in the same record, so their
+    rates over a window agree whatever the cadence.  A run that could not list its staging (error)
+    adds no arrivals; the next one counts them.  The first run counts none of the backlog it finds."""
+    pending = res.get("pending_after")
+    base = before.get("pending_after")
+    if base is None:
+        base = n_before if n_before is not None else pending
+    read_objects = res["batches"]
+    read_rows = res["rows_written"] + res["rows_skipped"] + res["rows_rejected"]
+    mean = round(read_rows / read_objects, 2) if read_objects else before.get("mean_rows", 0)
+    arrivals = (
+        max(0, read_objects + pending - base) if pending is not None and base is not None else 0
+    )
+    return {
+        "rows_staged": int(before.get("rows_staged", 0)) + round(arrivals * mean),
+        "rows_committed": int(before.get("rows_committed", 0))
+        + res["rows_written"]
+        + res["rows_skipped"],
+        "rows_rejected": int(before.get("rows_rejected", 0)) + res["rows_rejected"],
+        "pending_after": pending if pending is not None else before.get("pending_after"),
+        "mean_rows": mean,
+    }
 
 
 #: the writer a SIGTERM should tell to stop at its next object boundary (set by :func:`run_table`)
@@ -1122,6 +1162,23 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0):
             "hnx_lake_writer_rejected_objects",
             "objects accumulated in the table's <table>/_rejected/ lane in the staging bucket (standing backlog of refused batches)",
         )
+        # LL-661: cumulative rows per table, so "committing slower than staging" has a rate to read.
+        # The staged figure is an estimate for objects the writer has not read yet (_count_rows).
+        fam(
+            "hnx_lake_writer_rows_staged_total",
+            "rows that arrived in the table's staging since the writer first recorded totals (an estimate: arrivals times the mean rows of the objects read)",
+            "counter",
+        )
+        fam(
+            "hnx_lake_writer_rows_committed_total",
+            "rows the table's writer committed (written plus already stored), since it first recorded totals",
+            "counter",
+        )
+        fam(
+            "hnx_lake_writer_rows_rejected_total",
+            "rows the table's writer dead-lettered to <table>/_rejected/, since it first recorded totals",
+            "counter",
+        )
         for t in tables:
             r = lag[t]
             lab = f'table="{_label(t)}"'
@@ -1163,6 +1220,16 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0):
                 except (KeyError, ValueError, TypeError):
                     pass  # no readable time: no age series, never an invented one
                 L.append(f"hnx_lake_writer_run_budget_seconds{{{lab}}} {int(run_budget_s)}")
+                totals = last.get("totals")
+                if isinstance(totals, dict):
+                    for name, key in (
+                        ("staged", "rows_staged"),
+                        ("committed", "rows_committed"),
+                        ("rejected", "rows_rejected"),
+                    ):
+                        v = totals.get(key)
+                        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                            L.append(f"hnx_lake_writer_rows_{name}_total{{{lab}}} {v}")
                 L.append(
                     f"hnx_lake_writer_foreign_batch_total{{{lab}}} {int(last.get('foreign_batches') or 0)}"
                 )

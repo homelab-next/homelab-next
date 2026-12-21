@@ -15,6 +15,16 @@
       "subject": "homelabnext.agent.job.failed"
     },
     {
+      "durable": "st2-decision-requested",
+      "rules": [
+        "homelabnext.on_proposal_validate_vault"
+      ],
+      "sources": [
+        "svc:broker"
+      ],
+      "subject": "homelabnext.decision.requested"
+    },
+    {
       "durable": "st2-decision-returned",
       "rules": [
         "homelabnext.on_approved_run"
@@ -23,6 +33,17 @@
         "svc:broker"
       ],
       "subject": "homelabnext.decision.returned"
+    },
+    {
+      "durable": "st2-ops-alert-firing",
+      "rules": [
+        "homelabnext.on_alert_diagnose",
+        "homelabnext.on_crash_loop_triage"
+      ],
+      "sources": [
+        "svc:metrics"
+      ],
+      "subject": "homelabnext.ops.alert.firing"
     },
     {
       "durable": "st2-proposal-created",

@@ -27,11 +27,14 @@ decision specs. Changing the rule engine would then mean rewriting prose as well
    specs cite logical ids; a generated map resolves them to engine rule numbers. A raw rule
    number in prose or a spec is a lint failure.
 3. Alert severity at the automation seam is the OCSF `severity_id`, not an engine-specific level.
-   (Not implemented yet: rules carry Sigma's `level`, and only the engine stub maps it, to its
-   own levels.)
+   (Built: `homelabnext/detections/severity.py` holds the one table, from Sigma's `level`, the
+   alert event's `severity` and the engine rule level (0 to 15) to `severity_id` 0 to 6 and 99;
+   `Rule.severity_id` carries it, and the `alert.created` event (schema 1.3) carries an optional
+   `data.severity_id`, set by the SIEM integration and read by the alert intake, which returns it
+   with each alert and in the page.)
 4. A rule without fixtures fails the gate. Rules that cannot be expressed in Sigma stay native
-   with a stated reason. (The native-rule location and its lint are not implemented yet; until
-   then `compile` names each rule a backend cannot express, leaves it out of the bundle and
+   with a stated reason. (Built: native rules and their lint live in `homelabnext/detections/native.py`.
+   `compile` still names each rule a backend cannot express, leaves it out of the bundle and
    exits non-zero, never aborting the bundle.)
 
 ## Consequences

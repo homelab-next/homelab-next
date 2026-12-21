@@ -88,6 +88,20 @@ hnx-ci-feeder --repo <owner>/<name> --host <slots account>@<runner host> --ssh-k
   --known-hosts <file> --labels self-hosted,linux,x64,<pool label> --selection-var <SWITCH VARIABLE>
 ```
 
+One feeder can serve several runner hosts: give `--pool <tag>=<account>@<host>` once per host
+instead of `--host`/`--tag` (the two forms are exclusive; the key and known-hosts file are shared,
+tags are letters and digits and unique). Each host is fed from its own status and `--buffer`, its
+registrations are named `hnx-ci-<tag>-...`, and orphans and idle runners are judged only within
+that prefix, so one host's spooled registrations are never another host's orphans. A second
+repository (`--also`) is served on every host, with names `hnx-ci-<tag>-<also tag>-...`. The
+selection variable stays `on` while any host answers and goes `off` only when none has for
+`--down-after`; a host that fails does not stop the others' round (the round still reports it).
+
+```sh
+hnx-ci-feeder --repo <owner>/<name> --ssh-key <key> --known-hosts <file> \
+  --pool pma=<account>@<host a> --pool pmb=<account>@<host b> --selection-var <SWITCH VARIABLE>
+```
+
 The token comes from `HNX_CI_FORGE_TOKEN` or, by default, the forge CLI's stored login
 (`--token-command`); it needs administration of the repository's runners, never leaves the
 feeder's process and is never printed. Health on the host fails when no slot holds a registration
@@ -99,3 +113,44 @@ and none is spooled (the feeder is not running).
   image beside the old one. Old images are kept for the operator to delete.
 * **remove**: stops the slots and the table's unit, removes units, scripts, configuration and the
   feed key; the data root (the images) is kept. No data is owned, so nothing is exported.
+
+## Putting the test shards on the pool
+
+Two repository variables steer `.github/workflows/ci.yml`. `HNX_CI_POOL` (the feeder's switch above) sends the light
+jobs to the pool. `HNX_CI_SHARDS_POOL` is a second, manual switch for the 48 test shards and `test-ok`: while it is
+`on` **and** the pool conditions hold (a push, or a pull request from this repository, and `HNX_CI_POOL` `on`) they run
+on the pool; with it off or unset, or for a fork's pull request, they stay hosted. Use it when the hosted queue is
+deep (operator ruling 2026-12-19 18:40). The pool is two hosts with about 64 job slots: one run's 48 shards fit beside
+the pool's own jobs, and a second run at the same time queues behind them, so leave it off while the hosted runners
+start a job within seconds (500 at once since 2026-12-20). The operator or lead flips it:
+
+    gh variable set HNX_CI_SHARDS_POOL --body on -R homelab-next/homelab-next
+    gh variable set HNX_CI_SHARDS_POOL --body off -R homelab-next/homelab-next
+
+A shard takes about 13 minutes on the pool against 7 hosted, so the suite time budgets are multiplied by
+`suite_budget_pool_scale` in `pyproject.toml` (the one place, with the measured ratio and its date) whenever the shards
+ran there; `HNX_SHARDS_ON_POOL`, set once at the top of `ci.yml`, tells the shards and `test-ok` which case applies.
+
+Follow-up, not built:
+
+* Switch `HNX_CI_SHARDS_POOL` automatically from the hosted queue's depth (the feeder or a scheduled job sets it, with a
+  hysteresis so it does not flap).
+
+## pr-guard: the required workflow
+
+`.github/workflows/pr-guard.yml` is meant to be an organization-required workflow (ADR-0046 decision 2), so GitHub runs
+main's copy and a pull request cannot edit it. It runs main's `tools/pr_guard.py`, which holds a pull request to the full
+suite: unless the whole diff is documentation (main's `tools/docs_lane.py`, when main has it) and touches no workflow,
+composite action, `tools/docs_lane.py`, `tests/docs_readers.txt`, `tools/pr_guard.py` or `tools/test_selection.py`, the 48
+`test (3.13, n/48)` check runs on the head commit must have completed with success. Skipped is a failure. A shard that
+passed ran what ci selected for it: on a pull request that changes only roles, modules, test files or docs-lane files,
+`tools/test_selection.py` (main's copy) leaves out the role and module tests that name other roles, and the guard cannot
+tell that from a full run. The job starts together with `ci`,
+so it polls the checks API every minute for at most two hours (`WAIT_TIMEOUT_SECONDS`) and then fails, naming the shard.
+It is not required until the operator applies the organization ruleset.
+
+Canaries, to run once that ruleset is applied (each pull request is closed unmerged afterwards):
+
+* A pull request that edits `ci.yml` so `test-ok` passes with the shards skipped is not mergeable: pr-guard fails.
+* A pull request that deletes `pr-guard.yml` on its branch still gets the check, run from main.
+* A real documentation-only pull request passes.

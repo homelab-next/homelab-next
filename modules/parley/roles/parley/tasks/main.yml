@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+- name: The broker link, when a broker host is named
+  ansible.builtin.include_tasks: link.yml
+- name: Create the service account and the directories
+  ansible.builtin.include_tasks: dirs.yml
+- name: Write the model key and the registry copy
+  ansible.builtin.include_tasks: credentials.yml
+- name: Write the settings
+  ansible.builtin.include_tasks: config.yml
+- name: The edge admission table and the units
+  ansible.builtin.include_tasks: http.yml

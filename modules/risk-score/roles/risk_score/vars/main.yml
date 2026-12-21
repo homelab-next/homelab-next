@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# the owner of what only root may write (a role test runs unprivileged and sets its own)
+risk_score_root_owner: root
+risk_score_root: /var/lib/hnx-modules/risk-score
+risk_score_state_dir: "{{ risk_score_root }}/state"
+risk_score_config_dir: /etc/hnx-modules/risk-score
+risk_score_cred_dir: "{{ risk_score_config_dir }}/credentials"
+risk_score_config_file: "{{ risk_score_config_dir }}/risk.yml"
+risk_score_expected_file: "{{ risk_score_config_dir }}/expected.yml"
+risk_score_env_file: "{{ risk_score_config_dir }}/risk.env"
+risk_score_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
+risk_score_ident_pattern: '^[A-Za-z_][A-Za-z0-9_]*\Z'
+risk_score_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+)+\Z'
+risk_score_ref_pattern: '^secret:[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+\Z'
+# a host name as the scorer reads it: letters, digits, underscore, dot and hyphen; no space, no control character
+risk_score_host_pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\Z'
+risk_score_rule_pattern: '^[^\x00-\x1f\x7f]{1,200}\Z'
+risk_score_expected_keys: [name, sensor, reason, kind]
+risk_score_credentials:
+  - {name: reader-password, ref: "{{ risk_score_reader_cred }}"}
+risk_score_settings:
+  lake:
+    domain: "{{ risk_score_lake_domain }}"
+    warehouse: "{{ risk_score_lake_warehouse }}"
+    catalog: "{{ risk_score_lake_catalog }}"
+    namespace: "{{ risk_score_lake_namespace }}"
+    user: "{{ risk_score_lake_user }}"
+    credential_file: "{{ risk_score_cred_dir }}/reader-password"
+  state_dir: "{{ risk_score_state_dir }}"
+  expected: "{{ risk_score_expected_file }}"
+  intake:
+    min_severity: "{{ risk_score_min_severity | int }}"
+    history_hours: "{{ risk_score_history_hours | int }}"
+    overlap_hours: "{{ risk_score_overlap_hours | int }}"
+    span_hours: "{{ risk_score_span_hours | int }}"
+    max_spans: "{{ risk_score_max_spans | int }}"
+    max_rows: "{{ risk_score_max_rows | int }}"
+    unattributed_rules: "{{ risk_score_unattributed_rules }}"
+  coverage:
+    silence_hours: "{{ risk_score_silence_hours | float }}"
+    stale_minutes: "{{ risk_score_stale_minutes | float }}"
+    max_unlisted: "{{ risk_score_max_unlisted | int }}"
+  score: "{{ risk_score_score }}"
+# added to the settings only when the applies file is named (the section is absent otherwise)
+risk_score_expected_change_settings:
+  applies_file: "{{ risk_score_expected_change_applies_file }}"
+  lag_hours: "{{ risk_score_expected_change_lag_hours | float }}"
+  margin_minutes: "{{ risk_score_expected_change_margin_minutes | float }}"
+  min_hosts: "{{ risk_score_expected_change_min_hosts | int }}"
+  max_rows: "{{ risk_score_expected_change_max_rows | int }}"
+  live_paths: "{{ risk_score_expected_change_live_paths }}"
+  live_lag_minutes: "{{ risk_score_expected_change_live_lag_minutes | float }}"
+  never_paths: "{{ risk_score_expected_change_never_paths }}"

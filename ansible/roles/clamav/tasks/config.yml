@@ -16,6 +16,22 @@
   when: clamav_private_mirror | length > 0 or clamav_freshclam_stat.stat.exists
   notify: Restart freshclam
 
+- name: Write the known files (an exact copy of one is not reported)
+  ansible.builtin.copy:
+    dest: "{{ clamav_known_files_db }}"
+    content: |
+      {% for f in clamav_known_files %}
+      {{ f.sha256 }}:{{ f.size | int }}:known-file-{{ loop.index }}
+      {% endfor %}
+    mode: "0644"
+  when: clamav_known_files | length > 0
+
+- name: No known files, no exception database
+  ansible.builtin.file:
+    path: "{{ clamav_known_files_db }}"
+    state: absent
+  when: clamav_known_files | length == 0
+
 - name: Ensure the script directory exists
   ansible.builtin.file:
     path: "{{ clamav_script | dirname }}"

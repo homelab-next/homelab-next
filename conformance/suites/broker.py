@@ -44,6 +44,7 @@ SUITE = Suite(
     "broker",
     "allowlisted command execution with argument validation, a redacted audit trail and caller-bound requests",
     "conformance.protocols.broker:Broker",
+    version="1.0.0",
 )
 
 ARGS = {"name": ArgSpec("str"), "count": ArgSpec("int", required=False)}

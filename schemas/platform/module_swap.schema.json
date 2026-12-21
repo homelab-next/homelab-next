@@ -463,8 +463,7 @@
       "required": [
         "slot",
         "instance",
-        "role",
-        "evaluation"
+        "role"
       ],
       "properties": {
         "slot": {
@@ -483,10 +482,11 @@
           "enum": [
             "rebind",
             "add",
-            "remove"
+            "remove",
+            "extend"
           ],
           "default": "rebind",
-          "description": "what the leg does to the role: rebind (the default) moves one binding of a role both tables have, naming from and to; add brings a role only the table after has, with its one binding (to, no from); remove drops a role only the table before has (from, no to). Every kind pins the evaluation report for the table after, which must pass hnx golden pins check, live as the policy says; homelabnext.modules.swap.model_role_problems holds each kind to its fields"
+          "description": "what the leg does to the role: rebind (the default) moves one binding of a role both tables have, naming from and to; add brings a role only the table after has, with its one binding (to, no from); remove drops a role only the table before has (from, no to); extend adds one more deployment (to, no from) of a model the role already binds, every other binding unchanged. Every kind but extend pins the evaluation report for the table after, which must pass hnx golden pins check, live as the policy says; an extend's model is already evidenced in the role, so its evaluation is optional (checked when given), and its new binding may not leave the lab; homelabnext.modules.swap.model_role_problems holds each kind to its fields"
         },
         "from": {
           "$ref": "#/$defs/binding_ref",
@@ -494,7 +494,7 @@
         },
         "to": {
           "$ref": "#/$defs/binding_ref",
-          "description": "the binding in the role table after the swap (rebind, add)"
+          "description": "the binding in the role table after the swap (rebind, add, extend)"
         },
         "evaluation": {
           "type": "object",
@@ -515,7 +515,26 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "change": {
+                "const": "extend"
+              }
+            },
+            "required": [
+              "change"
+            ]
+          },
+          "else": {
+            "required": [
+              "evaluation"
+            ]
+          }
+        }
+      ]
     }
   }
 }

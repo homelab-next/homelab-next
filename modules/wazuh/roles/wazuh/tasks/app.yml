@@ -49,6 +49,8 @@
             image: "{{ wazuh_manager_repository }}"
             tag: "{{ wazuh_manager_tag }}"
             digest: "{{ wazuh_manager_digest }}"
+            # the manager names its own events (agent 000) after this: without it each new container is a new "host" downstream
+            hostname: wazuh-manager
             cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETUID, SETGID, KILL, NET_BIND_SERVICE, SYS_CHROOT, SETPCAP]
             depends_on: [indexer]
             environment:

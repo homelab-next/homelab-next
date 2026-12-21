@@ -115,7 +115,8 @@
       loop: >-
         {{ (['hnx-media-automation-cleanup-downloads'] if media_automation_helper_cleanup_enabled | bool else [])
            + (['hnx-media-automation-stalled-repair'] if media_automation_helper_stalled_enabled | bool else [])
-           + (['hnx-media-automation-rename-cleanup'] if media_automation_helper_rename_enabled | bool else []) }}
+           + (['hnx-media-automation-rename-cleanup'] if media_automation_helper_rename_enabled | bool else [])
+           + (['hnx-media-automation-qbittorrent-ban-reset'] if media_automation_helper_ban_reset_enabled | bool else []) }}
       changed_when: false
       check_mode: false
       when: media_automation_helpers_enabled | bool

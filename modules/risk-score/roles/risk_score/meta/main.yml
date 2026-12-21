@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The risk scorer: its settings, the expected host list, the reader credential as an owner-only file, the service user and the ten-minute timer."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

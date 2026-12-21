@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore ledger.db from <restore_source>/ledger.db, verified against its sha256 file first, by the
+# command as the service user; the command refuses a ledger that already holds runs (restoring over
+# it would lose them), a file that is not a ledger of this schema version and one that fails SQLite's
+# integrity check.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: A source is named
+      ansible.builtin.assert:
+        that: risk_score_restore_source is match(risk_score_path_pattern)
+        fail_msg: "risk-score: risk_score_restore_source is an absolute path"
+    - name: Hash the source ledger
+      ansible.builtin.stat:
+        path: "{{ risk_score_restore_source }}/ledger.db"
+        checksum_algorithm: sha256
+        get_checksum: true
+      register: risk_score_src_ledger
+    - name: Read the recorded hash
+      ansible.builtin.slurp:
+        src: "{{ risk_score_restore_source }}/ledger.sha256"
+      register: risk_score_src_sum
+    - name: The ledger is there and is the one that was exported
+      ansible.builtin.assert:
+        that:
+          - risk_score_src_ledger.stat.exists
+          - (risk_score_src_sum.content | b64decode).split()[0] == risk_score_src_ledger.stat.checksum
+        fail_msg: "risk-score: the source ledger is missing or does not match its sha256"
+    - name: Restore it
+      ansible.builtin.command:
+        argv: "{{ risk_score_as_service_user + [risk_score_hnx_bin, 'risk', 'restore', '--config', risk_score_config_file, '--from', risk_score_restore_source ~ '/ledger.db'] }}"
+      changed_when: true
+  tags: [restore]

@@ -2,7 +2,7 @@
 # hnx-script:
 #   id: assemblyline-configure
 #   kind: tool
-#   purpose: Inside the file-triage appliance's ui container, create the first account, point the CAPE service at its backend and enable it (or disable it), and report which services are enabled.
+#   purpose: Inside the file-triage appliance's ui container, create the first account, queue the wanted services that are missing, point the CAPE service at its backend and enable it (or disable it), and report which services are enabled.
 #   owner: operator
 #   trigger: [role:assemblyline]
 #   inputs: the mode and its settings in the environment (HNX_MODE and the others named below), the appliance's datastore
@@ -14,6 +14,8 @@
 # the datastore settings). Parameters come through the environment; it prints HNX-<label> lines.
 #   HNX_MODE=admin    create the first account when the datastore holds none (HNX_ADMIN_USER,
 #                     HNX_ADMIN_PASSWORD), the way upstream's own bootstrap does
+#   HNX_MODE=wanted   queue every service of the configured list that is not installed: the updater reads that
+#                     list only while the appliance is empty, so a service added later would never come
 #   HNX_MODE=cape     HNX_CAPE_BACKEND (json {host, port}) + HNX_CAPE_TOKEN: set the CAPE service's
 #                     remote host and enable it; HNX_CAPE_BACKEND empty: set an installed CAPE disabled
 #   HNX_MODE=report   print {service: enabled} for the installed services
@@ -50,6 +52,23 @@ if mode == "admin":
         ds.user_settings.save(user, UserSettings())
         print("HNX-ADMIN created")
 
+elif mode == "wanted":
+    from assemblyline.remote.datatypes import get_client
+    from assemblyline.remote.datatypes.hash import Hash
+
+    conf = forge.get_config()
+    installed = set(ds.service_delta.keys())
+    missing = [s for s in conf.core.updater.auto_install if s.name not in installed]
+    if not installed or not missing:
+        # an empty appliance is the updater's own job
+        print("HNX-WANTED nothing to queue")
+    else:
+        redis = conf.core.redis.persistent
+        queue = Hash("container-install", get_client(redis.host, redis.port, False))
+        for s in missing:
+            queue.add(s.name, {"image": s.image})
+        print("HNX-WANTED queued " + " ".join(sorted(s.name for s in missing)))
+
 elif mode == "cape":
     delta = ds.service_delta.get_if_exists("CAPE", as_obj=False)
     backend = os.environ.get("HNX_CAPE_BACKEND", "")
@@ -71,6 +90,14 @@ elif mode == "cape":
                 }
             ]
         }
+        images = list(be.get("images") or [])
+        if images:
+            # the service sends a file to a machine whose name holds one of these and asks CAPE for that tag
+            config["allowed_images"] = images
+            config["auto_architecture"] = {
+                "win": {"x64": images, "x86": []},
+                "ub": {"x64": [], "x86": []},
+            }
         want = True
     else:
         want = False
@@ -80,11 +107,19 @@ elif mode == "cape":
         delta["config"] = config
         delta["enabled"] = want
         ds.service_delta.save("CAPE", ds.service_delta.model_class(delta))
+        # what the UI sends after a change: the scaler restarts the service, which reads its settings only at start
+        from assemblyline.odm.messages.changes import Operation
+        from assemblyline.remote.datatypes.events import EventSender
+
+        redis = forge.get_config().core.redis.nonpersistent
+        EventSender("changes.services", host=redis.host, port=redis.port).send(
+            "CAPE", {"operation": Operation.Modified, "name": "CAPE"}
+        )
         print("HNX-CAPE %s" % ("enabled" if want else "disabled"))
 
 elif mode == "report":
+    # the merged view: a service's delta holds only what was changed, so often neither its name nor its state
     rows = {
-        d["name"]: bool(d.get("enabled"))
-        for d in ds.service_delta.stream_search("*", fl="*", as_obj=False)
+        d["name"]: bool(d.get("enabled")) for d in ds.list_all_services(as_obj=False, full=False)
     }
     print("HNX-SERVICES " + json.dumps(rows, sort_keys=True))

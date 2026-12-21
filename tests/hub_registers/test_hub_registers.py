@@ -4,6 +4,7 @@ YAML register files built here at run time, withheld like the other generated pa
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -55,7 +56,7 @@ def _lesson(n: int, **kw) -> dict:
 def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> None:
     root.mkdir(exist_ok=True)
     _dump(root / "lessons.yml", {"lessons": lessons or [
-        _lesson(1, systems=["lake", "siem_core"]),
+        _lesson(1, systems=["lake", "beta_core"]),
         _lesson(2, status="partial", title="needle in a haystack", systems=["alpha"]),
         _lesson(3, status="open", systems=["lake"]),
     ]})  # fmt: skip
@@ -75,10 +76,11 @@ def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> N
         ],
     })  # fmt: skip
     _dump(root / "runbooks.yml", {"runbooks": [
-        {"id": "RB-001", "name": "Alpha rules", "kind": "app", "systems": ["siem-core", "alpha"],
+        {"id": "RB-001", "name": "Alpha rules", "kind": "app", "systems": ["beta-core", "alpha"],
          "summary": "sum", "when_to_use": "when", "access": "acc",
          "checklist": [{"step": "do the thing", "verify": "see the thing"}],
          "verification": "done when", "identity": {"hostname": "host-a"},
+         "gotchas": ["mind the <code>gap</code>", "second gotcha"],
          "aids": {"tools": ["check.py"]}},
         {"id": "RB-002", "name": "Other flow", "kind": "flow", "systems": ["unrelated"],
          "summary": "s", "when_to_use": "w", "access": "a", "checklist": [],
@@ -91,7 +93,8 @@ def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> N
             {"id": "A-01", "pillar": "A", "statement": "auto passes", "observable": "run it",
              "expected": "exit 0", "evidence": "auto"},
             {"id": "A-02", "pillar": "A", "statement": "auto red", "observable": "run it",
-             "expected": "exit 0", "evidence": "auto"},
+             "expected": "exit 0", "evidence": "auto",
+             "why_it_matters": "drift hides", "remediation": "fix the drift"},
             {"id": "A-03", "pillar": "A", "statement": "auto unseen", "observable": "o",
              "expected": "e", "evidence": "auto"},
             {"id": "A-04", "pillar": "A", "statement": "manual", "observable": "o",
@@ -102,12 +105,27 @@ def _write(root, *, stamp: float | None = None, lessons=None, results=True) -> N
         (root / "invariants.results.json").write_text(json.dumps({
             "schema_version": 1, "last_run": "2026-11-22",
             "results": {"A-01": {"status": "pass", "evidence": "ok=1", "checked_at": "2026-11-22T01:00:00"},
-                        "A-02": {"status": "fail", "evidence": "drift=2", "checked_at": "2026-11-22T01:00:00"}},
+                        "A-02": {"status": "fail", "evidence": "drift=2\nsecond line", "checked_at": "2026-11-22T01:00:00",
+                                 "last_seen": "2026-11-23"}},
         }))  # fmt: skip
     fetched = T0 - 600 if stamp is None else stamp
     (root / "meta.json").write_text(
         json.dumps({"commit": "abc123def4567890", "fetched_at": iso(fetched)})
     )
+
+
+def _scopes(root, doc=None, *, label="Current", glob="node-*") -> None:
+    """A neutral ``scopes.yml``: ``current`` (``node-*``, since 2026-10-15) and a dimmed
+    ``legacy`` (``legacy-*``); ``doc`` replaces it (a dict is dumped, text is written as is)."""
+    doc = doc or {"schema_version": 1, "lessons": {
+        "field": "lab", "default": "current", "fallback": "legacy",
+        "scopes": [{"id": "current", "label": label, "systems": [glob], "since": "2026-10-15"},
+                   {"id": "legacy", "label": "Previous", "dim": True, "systems": ["legacy-*"]}],
+    }}  # fmt: skip
+    if isinstance(doc, str):
+        (root / "scopes.yml").write_text(doc)
+    else:
+        _dump(root / "scopes.yml", doc)
 
 
 @pytest.fixture
@@ -122,7 +140,7 @@ def _site(root) -> RegistersSite:
 
 
 def _get(site: RegistersSite, route: str, query: str = "") -> str:
-    code, ctype, raw = site.handle(route, query, _doc())
+    code, ctype, raw, _ = site.handle(route, query, _doc())
     assert (code, ctype) == (200, "text/html; charset=utf-8")
     return raw.decode()
 
@@ -166,25 +184,163 @@ def test_the_public_view_never_carries_a_register_page():
 
 
 # ---------------------------------------------------------------- the pages
+def _section(html: str, col: str) -> str:
+    """The HTML of one board column, from its ``<section>`` to the next one (or the board end)."""
+    start = html.index(f'<section class="kcol c-{col}">')
+    return html[start : html.index("</section>", start)]
+
+
+def _cards(root, cards, columns=None) -> None:
+    doc = {"cards": cards}
+    if columns is not None:
+        doc["columns"] = columns
+    _dump(root / "kanban.yml", doc)
+
+
+def _ago(days: int) -> str:
+    return (dt.datetime.fromtimestamp(T0, dt.UTC) - dt.timedelta(days=days)).strftime("%Y-%m-%d")
+
+
 def test_kanban_shows_cards_projects_and_steps(regs):
     html = _get(_site(regs), "/kanban")
     assert "<h2>Kanban</h2>" in html and "blocked card" in html and "a project" in html
-    assert "PRJ-001</code></a> &middot; 1/2" in html and "it worked" in html
+    assert ">PRJ-001</a>" in html and "it worked" in html
     assert "<code>file.py</code> &amp; <strong>this</strong>" in html
     assert "owner:claude" in html and "step two card" in html
     assert "archived thing" not in html  # the archive is ?status=done
-    assert html.index("Blocked</h3>") < html.index("To Do</h3>") < html.index("Projects (partial)")
+    assert html.index("Blocked <") < html.index("To Do <") < html.index("Projects (partial)")
     done = _get(_site(regs), "/kanban", "status=done")
     assert "archived thing" in done and "blocked card" not in done
+
+
+def test_kanban_is_a_board_of_columns_side_by_side(regs):
+    html = _get(_site(regs), "/kanban")
+    assert html.count('<div class="board">') == 1
+    starts = [html.index(f'<section class="kcol c-{c}">') for c in ("blocked", "todo", "partial")]
+    assert starts == sorted(starts) and html.count('<section class="kcol') == 3
+    assert "blocked card" in _section(html, "blocked")
+    assert "step two card" in _section(html, "todo")
+    assert "a project" in _section(html, "partial")
+    assert "blocked card" not in _section(html, "todo")
+    assert "archived thing" not in html and "<script" not in html and "style=" not in html
+
+
+def test_kanban_project_card_shows_step_progress(regs):
+    html = _get(_site(regs), "/kanban")
+    assert '<progress max="2" value="1">1/2</progress>' in html and "1/2 steps" in html
+    assert "next: 2. step two" in html
+    assert "no step closed yet" not in _section(html, "partial")
+    assert "last step closed" in _section(html, "partial")
+    assert "step of a project" in _section(html, "todo")
+    assert 'class="kc k-project"' in html and 'class="kc k-step"' in html
+
+
+def test_kanban_card_badges_by_type_and_age(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    tag = lambda cls, text: {"class": cls, "text": text}  # noqa: E731
+    _cards(root, [
+        {"title": "fresh", "column": "todo", "date": _ago(3)},
+        {"title": "watch", "column": "todo", "date": _ago(20),
+         "tags": [tag("tag-priority-high", "high")]},
+        {"title": "act", "column": "todo", "date": _ago(45),
+         "tags": [tag("evil-class", "odd"), tag("tag-owner", "owner:bob")]},
+        {"title": "typed", "column": "todo", "date": _ago(1), "owner": "carol", "tag": "bug"},
+    ])  # fmt: skip
+    html = _get(_site(root), "/kanban")
+    assert "<span>3 d</span>" in html
+    assert '<span class="age-1">2 wk</span>' in html and '<span class="age-3">6 wk</span>' in html
+    assert '<span class="bd sev-high">high</span>' in html
+    assert '<span class="bd sev-none">odd</span>' in html and "evil-class" not in html
+    assert '<span class="bd agent">owner:bob</span>' in html
+    assert '<span class="bd agent">owner:carol</span>' in html
+    assert reg._age_badge(0) == "<span>today</span>" and reg._age_badge(None) == ""
+    assert reg._age_text(130) == "4 mo" and reg._days("not a date", T0) is None
+    assert reg._days(_ago(7), T0) == 7
+
+
+def test_kanban_owner_filter_and_search_apply_to_the_board(regs):
+    site = _site(regs)
+    html = _get(site, "/kanban", "owner=claude")
+    assert "blocked card" in html and "step two card" not in html and "a project" not in html
+    assert '<span class="cnt">1 / 1</span>' in _section(html, "blocked")
+    assert '<span class="cnt">0 / 1</span>' in _section(html, "todo")
+    assert '<input type="hidden" name="owner" value="claude">' in html
+    narrowed = _get(site, "/kanban", "q=PROJECT")
+    assert "a project" in narrowed and "blocked card" not in narrowed
+    assert 'name="q" value="PROJECT"' in narrowed
+    assert "<b>claude (1)</b>" in _get(site, "/kanban", "owner=claude")
+    assert '<span class="cnt">1</span>' in _section(_get(site, "/kanban"), "blocked")
+
+
+def test_kanban_answer_block_counts_moving_stuck_and_stale_projects(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    _cards(root, [
+        {"title": "a", "column": "progress", "date": _ago(1)},
+        {"title": "b", "column": "todo", "date": _ago(2)},
+        {"title": "c", "column": "blocked", "date": _ago(40), "parked": True},
+        {"id": "PRJ-7", "title": "old project", "column": "partial", "date": _ago(90),
+         "steps": [{"n": 1, "text": "s", "status": "open"}]},
+        {"id": "PRJ-8", "title": "live project", "column": "partial", "date": _ago(90),
+         "steps": [{"n": 1, "text": "s", "status": "done", "date": _ago(2)}]},
+    ], columns=[{"id": "blocked", "title": "Blocked"}, {"id": "todo", "title": "To Do"},
+                {"id": "progress", "title": "In Progress"}, {"id": "partial", "title": "P"}])  # fmt: skip
+    html = _get(_site(root), "/kanban")
+    assert "1 In Progress, 1 To Do." in html
+    assert '1 Blocked; oldest <span class="age-3">5 wk</span>; 1 parked.' in html
+    assert "2 open; 1 with no step closed in 14 days: " in html
+    assert '<a href="/kanban?id=PRJ-7">PRJ-7</a>' in html and "PRJ-8</a>, " not in html
+
+
+def test_kanban_column_cap_links_to_the_column_list(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    _cards(root, [{"title": f"card {n:02d}", "column": "todo", "date": _ago(n % 9 + 1),
+                   "tags": [{"class": "tag-owner", "text": "owner:bob"}]} for n in range(35)],
+           columns=[{"id": "todo", "title": "To Do"}])  # fmt: skip
+    site = _site(root)
+    html = _get(site, "/kanban")
+    assert html.count('<div class="kc ') == reg.KANBAN_COLUMN_CAP
+    assert '<a href="/kanban?status=todo">+5 more</a>' in html
+    assert '<span class="cnt">35</span>' in html
+    assert "+5 more" not in _get(site, "/kanban", "q=card 0")
+    kept = _get(site, "/kanban", "owner=bob")
+    assert '<a href="/kanban?owner=bob&amp;status=todo">+5 more</a>' in kept
+    listing = _get(site, "/kanban", "status=todo")
+    assert 'class="board"' not in listing and "35 records, showing 1-35" in listing
+    assert listing.count('<div class="kc ') == 35
+
+
+def test_kanban_empty_declared_column_is_drawn(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    _cards(root, [{"title": "x", "column": "todo", "date": _ago(1)}],
+           columns=[{"id": "rfi", "title": "Open RFIs", "subtitle": "generated elsewhere"},
+                    {"id": "blocked", "title": "Blocked"}, {"id": "todo", "title": "To Do"},
+                    {"id": "done"}])  # fmt: skip
+    html = _get(_site(root), "/kanban")
+    assert '<section class="kcol c-rfi">' in html and "generated elsewhere" in html
+    assert '<section class="kcol c-blocked">' in html
+    assert 'class="muted">none</p>' in _section(html, "blocked")
+
+
+def test_kanban_undeclared_column_is_appended_and_classed_other(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    _cards(root, [{"title": "x", "column": "<b>weird</b>", "date": _ago(1)}])
+    html = _get(_site(root), "/kanban")
+    assert '<section class="kcol c-other">' in html and "&lt;b&gt;weird" in html
 
 
 def test_kanban_id_filter_shows_a_project_with_its_step_cards(regs):
     html = _get(_site(regs), "/kanban", "id=PRJ-001")
     assert "a project" in html and "step two card" in html and "blocked card" not in html
+    assert 'class="board"' not in html and "<details open>" in html
 
 
 def test_lessons_show_every_field_and_the_counts(regs):
-    html = _get(_site(regs), "/lessons")
+    html = _get(_site(regs), "/lessons", "status=all")
     for text in ("LL-001", "symptom 1", "root 1", "a control", "a test", "fixed", "a factor"):
         assert text in html
     assert "controlled (1)" in html and "partial (1)" in html and "bitten 1x" in html
@@ -197,7 +353,7 @@ def test_lesson_filters(regs):
     assert "LL-002" in q and "LL-001" not in q
     st = _get(site, "/lessons", "status=open")
     assert "LL-003" in st and "LL-001" not in st and "LL-002" not in st
-    sysf = _get(site, "/lessons", "system=siem-core")  # _ and - are the same tag
+    sysf = _get(site, "/lessons", "status=all&system=beta-core")  # _ and - are the same tag
     assert "LL-001" in sysf and "LL-002" not in sysf
     one = _get(site, "/lessons", "id=LL-002")
     assert "LL-002" in one and "LL-001" not in one and "<details open>" in one
@@ -208,13 +364,13 @@ def test_pagination_caps_rows_and_links_the_pages(tmp_path):
     root = tmp_path / "r"
     _write(root, lessons=[_lesson(n) for n in range(1, 61)])
     site = _site(root)
-    p1 = _get(site, "/lessons")
+    p1 = _get(site, "/lessons", "status=all")
     assert p1.count("<details") == reg.PAGE_SIZE and "60 records, showing 1-25 (page 1 of 3)" in p1
-    assert 'href="/lessons?page=2"' in p1 and "previous" not in p1
-    p3 = _get(site, "/lessons", "page=3")
+    assert 'href="/lessons?status=all&amp;page=2"' in p1 and "previous" not in p1
+    p3 = _get(site, "/lessons", "status=all&page=3")
     assert p3.count("<details") == 10 and "LL-060" in p3 and "next" not in p3
-    assert "page 3 of 3" in _get(site, "/lessons", "page=999")  # clamped
-    assert "page 1 of 3" in _get(site, "/lessons", "page=0")
+    assert "page 3 of 3" in _get(site, "/lessons", "status=all&page=999")  # clamped
+    assert "page 1 of 3" in _get(site, "/lessons", "status=all&page=0")
     kept = _get(site, "/lessons", "status=controlled&q=title")
     assert "page=2" in kept and "status=controlled" in kept and "q=title" in kept
 
@@ -222,7 +378,7 @@ def test_pagination_caps_rows_and_links_the_pages(tmp_path):
 def test_runbooks_show_checklists_with_verify_and_the_lessons_that_apply(regs):
     html = _get(_site(regs), "/runbooks")
     assert "do the thing" in html and "verify: see the thing" in html and "host-a" in html
-    assert 'href="/lessons?id=LL-001"' in html  # siem_core (lesson) == siem-core (runbook)
+    assert 'href="/lessons?id=LL-001"' in html  # beta_core (lesson) == beta-core (runbook)
     assert 'href="/lessons?id=LL-002"' in html and "LL-003" not in html.split("RB-002")[0]
     assert "Other flow" in html
     only = _get(_site(regs), "/runbooks", "status=flow")
@@ -230,16 +386,92 @@ def test_runbooks_show_checklists_with_verify_and_the_lessons_that_apply(regs):
     assert "RB-001" in _get(_site(regs), "/runbooks", "system=alpha")
 
 
-def test_invariants_merge_live_results_and_open_the_reds(regs):
+def test_runbooks_search_box_and_kind_tiles(regs):
+    html = _get(_site(regs), "/runbooks")
+    assert '<form class="search" method="get" action="/runbooks">' in html
+    assert "2 runbooks: 1 app, 1 flow" in html
+    assert 'href="/runbooks?status=app"' in html and "1 checklist steps" in html
+    assert '<span class="bd kind-act">app</span>' in html
+    assert '<span class="bd kind-prop">flow</span>' in html
+    assert "1 steps &middot; 2 lessons apply (0 open)" in html
+    found = _get(_site(regs), "/runbooks", "q=other")
+    assert "RB-002" in found and "RB-001" not in found.split("</div></div>")[-1]
+
+
+def test_runbook_gotchas_are_shown(regs):
+    html = _get(_site(regs), "/runbooks")
+    assert (
+        "<h4>Gotchas</h4><ul><li>mind the <code>gap</code></li><li>second gotcha</li></ul>" in html
+    )
+    assert html.index("Gotchas") < html.index("Checklist")
+    assert html.count("<h4>Gotchas") == 1  # RB-002 has none
+
+
+def test_invariants_merge_live_results_and_collapse_the_reds(regs):
     html = _get(_site(regs), "/invariants")
     assert "2 INVARIANT(S) NOT HOLDING" in html and "of 4 live criteria" in html
-    assert "drift=2" in html and "ok=1" in html and "No remediation recorded" in html
+    assert "drift=2" in html and "ok=1" in html
     assert "2 pass, 1 fail, 0 error, 1 untested, 0 deferred" in html
     assert "auto checks last run 2026-11-22" in html
-    assert "<details open><summary><code>A-02" in html
-    assert "<details><summary><code>A-01" in html
-    assert "A-02" not in _get(_site(regs), "/invariants", "status=pass")
+    assert "<details open>" not in html  # reds are no longer forced open
+    # the evidence's first line is in the summary of a non-pass row, not the second line
+    assert "</span> <code>drift=2</code></summary>" in html
+    assert html.index("<code>A-02") < html.index("<code>A-03") < html.index("<code>A-01")
+    assert "A-02" not in _get(_site(regs), "/invariants", "status=pass").split("</div></div>")[-1]
     assert "A-04" in _get(_site(regs), "/invariants", "pillar=A&status=pass")
+
+
+def test_invariants_grid_has_one_row_per_pillar_and_one_cell_per_criterion(regs):
+    html = _get(_site(regs), "/invariants")
+    assert html.count('<div class="prow ') == 1 and 'class="prow fail"' in html
+    assert "2/4 hold" in html and "<b>A</b> Foundation" in html
+    cells = re.findall(r'<a class="cell (\w+)" href="([^"]+)"', html)
+    assert [c for c, _ in cells] == ["pass", "fail", "untested", "pass"]
+    assert cells[1][1] == "/invariants?id=A-02#A-02"
+    assert ">01</a>" in html  # the pillar prefix is dropped from the short id
+
+
+def test_a_cell_links_to_its_criterion_and_the_drill_down_shows_every_field(regs):
+    html = _get(_site(regs), "/invariants", "id=A-02")
+    for text in ("auto red", "drift hides", "run it", "exit 0", "drift=2", "second line",
+                 "2026-11-22T01:00:00", "last seen 2026-11-23", "fix the drift"):  # fmt: skip
+        assert text in html, text
+    assert 'class="cell fail on"' in html and 'id="A-02"' in html
+    assert "id=A-03#A-03" in html  # the grid stays; the list does not
+    assert html.count('id="A-03"') == 0
+    assert "no criterion matches" in _get(_site(regs), "/invariants", "id=NOPE")
+
+
+def test_a_red_without_a_remediation_says_so(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    doc = yaml.safe_load((root / "invariants.yml").read_text())
+    for c in doc["criteria"]:
+        c.pop("remediation", None)
+    _dump(root / "invariants.yml", doc)
+    listing = _get(_site(root), "/invariants")
+    assert "no remediation</span>" in listing
+    assert "No remediation recorded" in _get(_site(root), "/invariants", "id=A-02")
+
+
+def test_a_criterion_of_an_undeclared_pillar_still_gets_a_row(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    doc = yaml.safe_load((root / "invariants.yml").read_text())
+    doc["criteria"].append({"id": "Z-01", "pillar": "Z", "statement": "s", "observable": "o",
+                            "expected": "e", "evidence": "manual", "status": "pass"})  # fmt: skip
+    _dump(root / "invariants.yml", doc)
+    html = _get(_site(root), "/invariants")
+    assert html.count('<div class="prow ') == 2 and "1/1 hold" in html
+
+
+def test_missing_results_show_a_banner_and_no_red_cells(tmp_path):
+    root = tmp_path / "r"
+    _write(root, results=False)
+    html = _get(_site(root), "/invariants")
+    assert "NO LIVE RESULTS" in html
+    assert 'class="cell fail' not in html and 'class="prow fail"' not in html
+    assert 'class="prow warn"' in html and html.count('class="cell untested"') == 3
 
 
 def test_invariants_all_holding_and_missing_results(tmp_path):
@@ -270,7 +502,7 @@ def test_hostile_values_are_escaped_on_every_page(tmp_path):
         contributing_factors=[bad], note=bad)]})  # fmt: skip
     _dump(root / "kanban.yml", {"cards": [
         {"id": "PRJ-9", "title": bad, "column": "todo", "date": bad,
-         "tags": [{"text": bad}], "body": [bad + '<a href="javascript:x()">link</a>'],
+         "tags": [{"text": bad, "class": bad}], "owner": bad, "body": [bad + '<a href="javascript:x()">link</a>'],
          "steps": [{"n": bad, "text": bad, "status": "done", "result": bad}]},
         {"title": "other", "column": bad},
     ]})  # fmt: skip
@@ -284,10 +516,12 @@ def test_hostile_values_are_escaped_on_every_page(tmp_path):
                         "expected": bad, "evidence": "manual", "status": bad, "check": bad,
                         "remediation": bad}]})  # fmt: skip
     (root / "meta.json").write_text(json.dumps({"commit": bad, "fetched_at": bad}))
+    _scopes(root, label="<script>x</script>", glob="*")
     site = _site(root)
     for route in ROUTES.values():
         for query in (
             "",
+            "scope=all&status=all",
             "status=done",
             "q=" + "%3Cscript%3E",
             "system=%3Cb%3E",
@@ -336,6 +570,11 @@ def test_hostile_values_are_escaped_on_every_page(tmp_path):
                 "tr",
                 "th",
                 "td",
+                "form",
+                "input",
+                "button",
+                "progress",
+                "section",
             }, (route, tags)
     assert "&lt;script&gt;" in _get(site, "/lessons", "id=LL-001")
 
@@ -375,7 +614,7 @@ def test_an_unreadable_snapshot_age_is_loud_too(regs, meta):
         (regs / "meta.json").unlink()
     else:
         (regs / "meta.json").write_text(meta)
-    html = _get(_site(regs), "/lessons")
+    html = _get(_site(regs), "/lessons", "status=all")
     assert "STALE?" in html and "unknown" in html and "LL-001" in html
 
 
@@ -405,7 +644,7 @@ def test_a_missing_file_is_a_banner_naming_the_file_and_not_the_directory(regs):
     (regs / "kanban.yml").unlink()
     html = _get(_site(regs), "/kanban")
     assert "kanban.yml not found in the register directory" in html and str(regs) not in html
-    assert "LL-001" in _get(_site(regs), "/lessons")
+    assert "LL-001" in _get(_site(regs), "/lessons", "status=all")
     missing = RegistersSite(regs / "nowhere", clock=lambda: T0)
     for route in ROUTES.values():
         assert "ERROR</b>" in _get(missing, route)
@@ -422,7 +661,7 @@ def test_an_unexpected_failure_while_rendering_is_still_not_a_500(regs, monkeypa
         raise RuntimeError("secret detail")
 
     monkeypatch.setattr(reg, "_lesson", boom)
-    html = _get(_site(regs), "/lessons")
+    html = _get(_site(regs), "/lessons", "status=all")
     assert "could not be rendered (RuntimeError)" in html and "secret detail" not in html
 
 
@@ -457,7 +696,7 @@ def test_a_file_is_parsed_once_until_it_changes(regs):
     assert site.parses == 2
     _dump(regs / "lessons.yml", {"lessons": [_lesson(7, title="fresh title")]})
     os.utime(regs / "lessons.yml", ns=(10**18, 10**18))
-    assert "fresh title" in _get(site, "/lessons") and site.parses == 3
+    assert "fresh title" in _get(site, "/lessons", "status=all") and site.parses == 3
 
 
 def test_a_malformed_file_is_not_re_parsed_per_request(regs):
@@ -479,8 +718,41 @@ def test_concurrent_requests_parse_a_file_once(regs):
 def test_a_large_register_renders_a_bounded_page(tmp_path):
     root = tmp_path / "r"
     _write(root, lessons=[_lesson(n, symptom="s" * 2000) for n in range(1, 801)])
-    html = _get(_site(root), "/lessons")
+    html = _get(_site(root), "/lessons", "status=all")
     assert html.count("<details") == reg.PAGE_SIZE and len(html) < 300_000
+
+
+def test_a_large_kanban_renders_a_bounded_board(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    cols = ["blocked", "todo", "progress", "partial"]
+    _cards(root, [{"title": f"card {n}", "column": cols[n % 4], "date": "2026-11-01",
+                   "body": "b" * 2000} for n in range(400)])  # fmt: skip
+    html = _get(_site(root), "/kanban")
+    assert html.count('<div class="kc ') == 4 * reg.KANBAN_COLUMN_CAP and len(html) < 600_000
+    assert len(_get(_site(root), "/kanban", "status=todo")) < 600_000
+
+
+def test_register_pages_allow_a_get_form_to_self_and_no_script(regs):
+    site = _site(regs)
+    for route in ROUTES.values():
+        code, _, raw, headers = site.handle(route, "", _doc())
+        csp = headers["Content-Security-Policy"]
+        assert code == 200 and "form-action 'self'" in csp
+        assert "script-src" not in csp and "unsafe-inline" not in csp and "connect-src" not in csp
+        html = raw.decode()
+        assert f'<form class="search" method="get" action="{route}">' in html
+        assert 'method="post"' not in html.lower() and "<script" not in html
+    html = _get(site, "/lessons", "status=open&system=lake&page=2&id=LL-003")
+    assert '<input type="hidden" name="status" value="open">' in html
+    assert '<input type="hidden" name="system" value="lake">' in html
+    assert 'name="page"' not in html and 'name="id"' not in html
+    assert "?q=" not in _get(site, "/lessons")  # the address-bar hint is gone
+
+
+def test_a_search_value_comes_back_only_inside_an_escaped_attribute(regs):
+    html = _get(_site(regs), "/kanban", "q=%22%3E%3Cscript%3E")
+    assert 'value="&quot;&gt;&lt;script&gt;"' in html and "<script" not in html
 
 
 # ---------------------------------------------------------------- served, front door only
@@ -561,3 +833,141 @@ def test_the_cli_builds_the_site_only_with_the_flag(tmp_path):
     assert _registers_site(SimpleNamespace(registers=None), lambda: T0) is None
     site = _registers_site(SimpleNamespace(registers=str(tmp_path)), lambda: T0)
     assert isinstance(site, RegistersSite)
+
+
+# ---------------------------------------------------------------- lesson scopes
+def _rules(**kw) -> reg._ScopeRules:
+    scopes = (reg._Scope("a", "A", ("node-*",), "2026-10-15", False),
+              reg._Scope("b", "B", ("legacy-*", "shared"), "", True))  # fmt: skip
+    return reg._ScopeRules(
+        **{"field": "lab", "default": "a", "fallback": "b", "scopes": scopes, **kw}
+    )
+
+
+@pytest.mark.parametrize(
+    ("record", "want"),
+    [
+        ({"lab": "b", "systems": ["node-1"], "date": "2026-11-01"}, ("b", "field lab")),
+        ({"lab": "nope", "systems": ["node-1"]}, ("a", "system tag node-1")),
+        ({"systems": ["Legacy_Box"]}, ("b", "system tag legacy-box")),
+        ({"systems": ["legacy-x", "node-2"]}, ("a", "system tag node-2")),  # first scope wins
+        ({"systems": ["other"], "date": "2026-10-15"}, ("a", "date on or after 2026-10-15")),
+        ({"systems": ["other"], "date": "2026-10-14"}, ("b", "fallback (no rule matched)")),
+        ({"systems": ["other"]}, ("b", "fallback (no rule matched)")),
+    ],
+)
+def test_scope_rule_order_field_then_system_then_date_then_fallback(record, want):
+    assert reg._scope_of(record, _rules()) == want
+
+
+def _scoped(root):
+    _write(root, lessons=[
+        _lesson(1, status="open", systems=["node-1"], recurrences=3, title="cur open"),
+        _lesson(2, status="partial", systems=["node-1"], title="cur partial"),
+        _lesson(3, status="controlled", systems=["node-1"], title="cur done"),
+        _lesson(4, status="open", systems=["legacy-box"], title="old open", date="2026-01-01"),
+        _lesson(5, status="retired", systems=["legacy-box"], title="old retired",
+                date="2026-01-01"),
+    ])  # fmt: skip
+    _scopes(root)
+    return _site(root)
+
+
+def test_lessons_default_to_the_current_scope_and_needs_work(tmp_path):
+    site = _scoped(tmp_path / "r")
+    html = _get(site, "/lessons")
+    assert "LL-001" in html and "LL-002" in html
+    assert "LL-003" not in html and "LL-004" not in html and "LL-005" not in html
+    assert "1 open (no control yet), 1 partial (control not proven) in Current" in html
+    assert "1 of them have bitten more than once" in html
+    assert "5 lessons are kept; none is ever removed" in html
+    assert "Previous</a>: 2 (kept for reference, not worked)" in html
+    assert "show every status" in html and "needs work (2)" in html
+    assert 'class="warn">bitten 3x' in html
+
+
+def test_scope_all_shows_legacy_dimmed_with_its_label(tmp_path):
+    site = _scoped(tmp_path / "r")
+    html = _get(site, "/lessons", "scope=all")
+    assert "LL-004" in html and "LL-001" in html and "LL-005" not in html
+    assert 'class="pane dim" id="LL-004"' in html and 'class="pane" id="LL-001"' in html
+    assert '<span class="bd sev-none">Previous</span>' in html
+    legacy = _get(site, "/lessons", "scope=legacy&status=all")
+    assert "LL-004" in legacy and "LL-005" in legacy and "LL-001" not in legacy
+    assert "all (5)" in _get(site, "/lessons", "scope=bogus")  # unknown -> default view
+
+
+def test_an_id_resolves_whatever_its_scope_or_status(tmp_path):
+    site = _scoped(tmp_path / "r")
+    html = _get(site, "/lessons", "id=LL-005")
+    assert "LL-005" in html and "<details open>" in html
+    assert "Scope: Previous, by system tag legacy-box" in html
+
+
+def test_a_search_says_when_the_matches_are_in_another_scope(tmp_path):
+    site = _scoped(tmp_path / "r")
+    html = _get(site, "/lessons", "q=old")
+    assert "no lesson matches" in html and "2 matches in other scopes or statuses" in html
+    assert 'href="/lessons?q=old&amp;scope=all&amp;status=all"' in html
+
+
+def test_without_scopes_file_nothing_is_scoped(tmp_path):
+    root = tmp_path / "r"
+    _write(root)
+    html = _get(_site(root), "/lessons")
+    assert "LL-002" in html and "LL-003" in html and "LL-001" not in html  # needs work only
+    assert "scope" not in html.replace("scopes", "") and "SCOPES" not in html
+    assert "LL-001" in _get(_site(root), "/lessons", "status=all")
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "lessons: [",
+        {"lessons": {"default": "zzz", "scopes": [{"id": "a"}]}},
+        {"lessons": {"scopes": [{"id": "a", "systems": ["bad glob"]}]}},
+        {"lessons": {"scopes": [{"id": f"s{n}"} for n in range(9)]}},
+        {"lessons": {"scopes": [{"id": "a", "since": "2026-13-45"}]}},
+        {"lessons": {"scopes": [{"id": "a"}, {"id": "a"}]}},
+        {"lessons": {"scopes": [{"id": "a", "label": "x" * 41}]}},
+    ],
+)
+def test_a_malformed_scopes_file_is_a_banner_and_hides_nothing(tmp_path, doc):
+    root = tmp_path / "r"
+    _write(root)
+    _scopes(root, doc)
+    html = _get(_site(root), "/lessons", "status=all")
+    assert "scope rules cannot be read: showing every record" in html
+    assert "LL-001" in html and "LL-002" in html and "LL-003" in html
+    assert "ERROR</b>" not in _get(_site(root), "/kanban")
+
+
+def test_scope_rules_are_shown_on_the_page(tmp_path):
+    html = _get(_scoped(tmp_path / "r"), "/lessons")
+    assert "How lessons are sorted into scopes" in html
+    assert "systems: node-*" in html and "since 2026-10-15" in html and "dimmed" in html
+
+
+def test_scopes_are_computed_once_per_file_pair(tmp_path):
+    site = _scoped(tmp_path / "r")
+    for q in ("", "q=old", "scope=all", "id=LL-001"):
+        _get(site, "/lessons", q)
+    _get(site, "/runbooks")
+    assert site.scope_runs == 1
+    _dump(tmp_path / "r" / "lessons.yml", {"lessons": [_lesson(9)]})
+    os.utime(tmp_path / "r" / "lessons.yml", ns=(10**18, 10**18))
+    _get(site, "/lessons", "status=all")
+    assert site.scope_runs == 2
+
+
+def test_runbooks_list_current_scope_lessons_first_and_dim_the_rest(tmp_path):
+    root = tmp_path / "r"
+    _write(root, lessons=[
+        _lesson(1, systems=["alpha", "legacy-box"], title="old one", date="2026-01-01"),
+        _lesson(2, systems=["alpha", "node-1"], title="new one"),
+    ])  # fmt: skip
+    _scopes(root)
+    html = _get(_site(root), "/runbooks", "id=RB-001")
+    part = html.split("Lessons that apply here")[1]
+    assert part.index("LL-002") < part.index("LL-001")
+    assert 'class="dim"><a href="/lessons?id=LL-001"' in part

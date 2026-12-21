@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# An example source list for threat-landscape briefs: well-known public sources, kept short on
+# purpose. A site replaces or extends it with cti_research_source_lists and
+# cti_research_source_list_entries (modules/cti-research/README.md).
+id: cti
+title: Threat-intelligence sources (example list)
+entries:
+  - {name: CISA advisories and the known-exploited-vulnerabilities catalog, url: "https://www.cisa.gov/news-events/cybersecurity-advisories", kind: government-advisory}
+  - {name: NCSC (UK) news and advisories, url: "https://www.ncsc.gov.uk/section/keep-up-to-date/threat-reports", kind: government-advisory}
+  - {name: MITRE ATT&CK, url: "https://attack.mitre.org", kind: knowledge-base}
+  - {name: NIST National Vulnerability Database, url: "https://nvd.nist.gov", kind: vulnerability-database}
+  - {name: Microsoft Security blog, domain: microsoft.com, kind: vendor-blog}
+  - {name: Google Threat Intelligence blog, domain: cloud.google.com, kind: vendor-blog}
+  - {name: Cisco Talos blog, domain: blog.talosintelligence.com, kind: vendor-blog}

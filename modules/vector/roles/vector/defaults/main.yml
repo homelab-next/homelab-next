@@ -5,7 +5,7 @@
 vector_image: "docker.io/timberio/vector:0.46.1-debian@sha256:ccf9c8ffcd1ffbe59e4d62bf44926664908ea1cb6b492b91634d1afd01e3376f"
 # the sidecar runs the module's code and the core's label rules on the standard library alone: the
 # smallest interpreter image the repository already pins for its own containers
-vector_sidecar_image: "docker.io/library/python:3.11.17-slim-trixie@sha256:b7a9e5f6a93d6d4a31f129bbd4bdee69efccb6ded0fb230d78aafaf37af98377"
+vector_sidecar_image: "docker.io/library/python:3.11.18-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34"
 # published on the guest's own address (the inventory's ansible_host), never on all interfaces;
 # the guest's firewall file admits each listener's senders and no one else
 vector_bind: "{{ ansible_host }}"

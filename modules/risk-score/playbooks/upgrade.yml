@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the scorer is code in the runtime release, so this proves the installed release answers
+# the risk command, records it, exports the ledger, then converges the settings and the units.
+#   ansible-playbook -i <inventory> modules/risk-score/playbooks/upgrade.yml
+- name: Upgrade the risk scorer
+  hosts: mod_risk_score_scorer
+  become: true
+  tasks:
+    - name: Prove the release and record it
+      ansible.builtin.include_role:
+        name: risk_score
+        tasks_from: upgrade
+    - name: Export the ledger first
+      ansible.builtin.include_role:
+        name: risk_score
+        tasks_from: export
+    - name: Converge
+      ansible.builtin.include_role:
+        name: risk_score

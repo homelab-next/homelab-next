@@ -10,6 +10,12 @@
 # an override) and no `resubmits` (the controller counts the lineage itself).  Its idempotency key
 # is the failed run's id, so every report of one failure is one resubmit (the controller refuses a
 # key reused for another run: 422 idempotency_key_mismatch).
+# Every retry pages the operator (notify.page, rota lab-watch; the broker holds the page topic and its
+# token by name, none is here): one page after a resubmit (agent, failed run, reason, new run id when
+# the controller named one) and one when the controller refused it for good (with its reason).  A
+# back-pressure skip (nothing resubmitted, nothing refused) and a broker denial are not paged here:
+# the first is a drop by design, the second is in the broker's audit.  In shadow both pages are
+# recorded as would-act, like the resubmit.  Operator ruling 2026-12-14.
 pack: agent-job-retry
 version: 1
 description: Resubmit an agent job once, at lower priority, when it failed for an environment reason.
@@ -37,6 +43,36 @@ steps:
       idempotency_key: $event.data.run_id  # stable per failed run, whatever event reports it
       priority: 90
       reason: $event.data.reason
+  - id: page-resubmitted
+    kind: action
+    action: notify.page
+    target: svc:notify
+    when:
+      - {ref: $steps.resubmit.result, in: [shadow, executed, submitted]}
+      - {ref: $steps.resubmit.output.refused, exists: false}
+      - {ref: $steps.resubmit.output.skipped, exists: false}
+    params:
+      rota: lab-watch
+      alert_id: $event.data.run_id
+      title: "agent job resubmitted"
+      agent: $event.data.agent_key
+      run_id: $event.data.run_id
+      reason: $event.data.reason
+      new_run_id: $steps.resubmit.output.run_id
+  - id: page-refused
+    kind: action
+    action: notify.page
+    target: svc:notify
+    when:
+      - {ref: $steps.resubmit.output.refused, equals: true}
+    params:
+      rota: lab-watch
+      alert_id: $event.data.run_id
+      title: "agent job resubmit refused"
+      agent: $event.data.agent_key
+      run_id: $event.data.run_id
+      reason: $event.data.reason
+      refusal: $steps.resubmit.output.reason
 fixtures:
   - name: capacity-failure-resubmitted
     event:
@@ -47,11 +83,17 @@ fixtures:
       time: "2026-01-01T00:00:00Z"
       subject: run-0001
       data: {run_id: run-0001, agent_key: triage, state: failed, reason: capacity, failure_class: capacity, attempts: 2, resubmits: 0}
+    outputs:
+      resubmit: {run_id: run-0011}
     expect:
       calls:
         - action: agent.job.submit
           target: svc:orchestrator
           params: {agent_key: triage, retry_of_run_id: run-0001, idempotency_key: run-0001, priority: 90, reason: capacity}
+          result: executed
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: run-0001, title: "agent job resubmitted", agent: triage, run_id: run-0001, reason: capacity, new_run_id: run-0011}
           result: executed
   - name: resubmitted-job-not-retried-again
     event:
@@ -116,6 +158,10 @@ fixtures:
           target: svc:orchestrator
           params: {agent_key: triage, retry_of_run_id: run-0007, idempotency_key: run-0007, priority: 90, reason: capacity}
           result: executed
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: run-0007, title: "agent job resubmitted", agent: triage, run_id: run-0007, reason: capacity, new_run_id: null}
+          result: executed
   - name: another-producer-not-retried
     event:
       specversion: "1.0"
@@ -128,3 +174,41 @@ fixtures:
     expect:
       triggered: false
       calls: []
+  - name: refused-resubmit-pages-with-the-controllers-reason
+    event:
+      specversion: "1.0"
+      id: evt-job-0009
+      source: svc:orchestrator
+      type: homelabnext.agent.job.failed
+      time: "2026-01-01T00:25:00Z"
+      subject: run-0009
+      data: {run_id: run-0009, agent_key: triage, state: failed, reason: stall, failure_class: stall, attempts: 1, resubmits: 0}
+    outputs:
+      resubmit: {refused: true, status: 409, reason: retry_chain_spent}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: triage, retry_of_run_id: run-0009, idempotency_key: run-0009, priority: 90, reason: stall}
+          result: executed
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: run-0009, title: "agent job resubmit refused", agent: triage, run_id: run-0009, reason: stall, refusal: retry_chain_spent}
+          result: executed
+  - name: back-pressure-skip-pages-nobody
+    event:
+      specversion: "1.0"
+      id: evt-job-0010
+      source: svc:orchestrator
+      type: homelabnext.agent.job.failed
+      time: "2026-01-01T00:35:00Z"
+      subject: run-0010
+      data: {run_id: run-0010, agent_key: triage, state: failed, reason: timeout, failure_class: timeout, attempts: 1, resubmits: 0}
+    outputs:
+      resubmit: {skipped: back-pressure, status: 429}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: triage, retry_of_run_id: run-0010, idempotency_key: run-0010, priority: 90, reason: timeout}
+          result: executed

@@ -478,7 +478,14 @@ def test_discovery_gates_the_go_job_and_one_check_sums_it_up():
     assert "tools/go_modules.py --github-output" in discover["run"]
     assert set(jobs["go-modules"]["outputs"]) == {"modules", "present"}
     ok = jobs["go-ok"]
-    assert ok["needs"] == ["go-modules", "go", "gateway-conformance", "orchestration-conformance"]
+    assert ok["needs"] == [
+        "precheck",
+        "lane",
+        "go-modules",
+        "go",
+        "gateway-conformance",
+        "orchestration-conformance",
+    ]
     assert ok["if"] == "always()"
     (verdict,) = ok["steps"]
     assert verdict["env"]["GATEWAY"] == "${{ needs.gateway-conformance.result }}"
@@ -495,8 +502,14 @@ def test_the_gateway_conformance_job_is_pinned_unconditional_and_builds_like_the
 
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
     job = jobs["gateway-conformance"]
-    # it waits only for precheck (the static gates), which every job needs
-    assert "if" not in job and job.get("needs") == "precheck" and "continue-on-error" not in job
+    # it waits only for the lane job (seconds), not for precheck: go-ok needs precheck and asks
+    # for its success.  The docs-only lane (ci.yml, tools/docs_lane.py) may skip it, and go-ok
+    # then requires it skipped
+    assert (
+        job.get("if") in (None, "needs.lane.outputs.docs_only != 'true'")
+        and job.get("needs") == "lane"
+    )
+    assert "continue-on-error" not in job
     assert job["env"] == {"GOFLAGS": "-mod=readonly", "GOTOOLCHAIN": "local", "GOWORK": "off"}
     steps = job["steps"]
     for step in steps:
@@ -1404,7 +1417,9 @@ def test_one_test_leg_installs_go_and_requires_it():
     assert [bool(leg.get("go")) for leg in legs].count(True) == 1  # the other legs prove no-Go
     (go,) = [s for s in job["steps"] if s.get("uses", "").startswith("actions/setup-go@")]
     (pinned,) = [s for s in go_job()["steps"] if s.get("uses", "").startswith("actions/setup-go@")]
-    assert go["uses"] == pinned["uses"] and go["if"] == "matrix.python.go"
+    assert go["uses"] == pinned["uses"] and go["if"] == (
+        "matrix.python.go && matrix.shard <= fromJSON(needs.lane.outputs.shards)"
+    )
     assert go["with"]["go-version"] == "${{ env.GO_VERSION }}"
     (pytest_step,) = [s for s in job["steps"] if "pytest" in s.get("run", "")]
     assert pytest_step["env"]["HNX_REQUIRE_GO"] == "${{ matrix.python.go && '1' || '' }}"

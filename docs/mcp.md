@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only stdio MCP server (hnx mcp serve) over this checkout: its tools, documents served in levels, its security model and the broker''s tool server.'
-summary_of: outline:sha256:cb3c60f92ec79fb0
+summary_of: outline:sha256:a1901fdc9037ad84
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # MCP server: the repository as structured answers
@@ -277,12 +277,18 @@ agents from each other, not an account from itself.
   `<findings_prefix><YYYY-MM-DD-HHMM>-<agent>.md` (UTC) with frontmatter `type`, `agent`, `date`,
   `time`, `status`, `severity`, `escalate`, `title`. Title at most 200 characters, body at most 64000
   bytes.
+* `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?)`: only for a lane with `verdicts: true` (which
+  then has no `write_finding`); files `<findings_prefix><proposal>` with a `verdict:` line, and
+  replaces the lane's own earlier verdict on that proposal, stamps `proposal_sha256` and `written_at`, and refuses a DUPLICATE without an existing `duplicate_of`; see [mcp-vault](mcp-vault.md).
+* `list_proposals_waiting()`: only for a lane with `proposals: true`; the notes of `proposed/`, newest
+  first, with the label of each one's verdict; see [mcp-vault](mcp-vault.md). `listen_loopback: true`
+  also binds the loopback address on the same port.
 * `write_proposal(type, status, title, body, severity?, related?)`: only for a lane whose `writable`
   covers `proposed/`; creates `proposed/<YYYY-MM-DD>-<agent>-<slug>.md` (frontmatter `type`,
   `producer_tier: local`, `status`, `agent`, `date`, `time`, `severity`, `title`, `related`, at most
   50 clean relative paths).
 
-A name already taken (in `outbox/` or `snapshot/`) gets `-2`, `-3`: a note is never overwritten.
+A name already taken (in `outbox/` or `snapshot/`) gets `-2`, `-3`: a note is never overwritten (the one exception is a verdict lane's own `write_verdict`).
 A write tool is listed only to a lane that may use it.
 
 Settings (YAML): `root` (holds `snapshot/`, the read-only copy kept by an external sync that the
@@ -352,6 +358,10 @@ empty list. Alert and note text comes from outside the lab: treat it as data.
 `--check` makes one alerts read (`per_page` 1) and prints `hnx cases mcp: ok (...)`: exit 0 when it
 answers, 100 when it could not be read, 2 for bad settings or a token file that is missing or
 readable by others.
+
+## The orchestrator-status server (`hnx orchestration mcp`)
+
+Read-only job-queue status over the orchestration controller's API, on a `read`-scope token: [mcp-orchestration](mcp-orchestration.md).
 
 ## The backup-recoverability server (`hnx backups mcp`)
 

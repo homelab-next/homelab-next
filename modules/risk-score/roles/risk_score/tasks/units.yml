@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# The service and the timer, with the endpoints the run reaches resolved from the registry into an
+# environment file (no secret). One timer, no OnFailure: a failed run is read from the last-run record.
+- name: The run's environment (endpoints by registry name; no secret)
+  ansible.builtin.copy:
+    dest: "{{ risk_score_env_file }}"
+    content: |
+      # Managed by homelabnext (module risk-score); the endpoints the scorer reaches.
+      HNX_ENDPOINT_LAKE_QUERY={{ lookup('hnx_registry', risk_score_lake_query_id, field='url') }}
+      HNX_ENDPOINT_LAKE_CATALOG={{ lookup('hnx_registry', risk_score_lake_catalog_id, field='url') }}
+    owner: "{{ risk_score_root_owner }}"
+    group: "{{ risk_score_group }}"
+    mode: "0644"
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ risk_score_last_run_dir }}"
+    last_run_group: "{{ risk_score_last_run_group }}"
+    last_run_writer: "{{ risk_score_last_run_writer }}"
+
+- name: The service and the timer
+  ansible.builtin.template:
+    src: "risk-score-run.{{ item }}.j2"
+    dest: "{{ risk_score_unit_dir }}/hnx-risk-score-run.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: risk_score_units
+
+- name: Reload systemd and arm the timer when a unit changed
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - ["{{ risk_score_systemctl_cli }}", daemon-reload]
+    - ["{{ risk_score_systemctl_cli }}", enable, --now, hnx-risk-score-run.timer]
+  when: risk_score_units is changed
+  changed_when: true

@@ -145,12 +145,33 @@ orchestration_agent_cpu_quota: "200%"
 # addresses a run unit may reach besides the gateway's and its granted servers', when the body
 # resolves names itself (the site's resolvers); empty: none
 orchestration_agent_resolver_addresses: []
+# The status hub's live view of every agent run (docs/status.md "Agent activity"): the `secret:` reference
+# of the bearer token the run units report with, sealed with the host's key for every profile and loaded by
+# every unit (unit.activity_token). Empty: no unit loads one and no run reports. The body must also be
+# given --activity-url (orchestration_agent_body) and the hub's address allowed through
+# orchestration_agent_resolver_addresses; a run with no URL reports nothing.
+orchestration_activity_token_ref: ""
 # The post-deploy probe (tasks/agent_network_probe.yml, run by health when the runner is chosen per
 # profile): a transient unit under the installed template's own address and syscall properties asks
 # the gateway's /healthz. On by default; the two commands are the host's (a test names its own).
 orchestration_agent_probe: true
 orchestration_agent_probe_systemd_run: /usr/bin/systemd-run
 orchestration_agent_probe_python: /usr/bin/python3
+# One tools/call on each network MCP server a profile is granted (LL-705), from a transient unit with that
+# profile's own address properties: the grants file lists the servers, a server's call is
+# {name, arguments} under its id here; none given, the first tool its tools/list shows with no required
+# argument is called, and a server with no such tool fails the probe naming this variable.
+orchestration_agent_probe_mcp_calls: {}
+# The verdict notifier's timer (LL-707), which the site installs (its own unit, user and settings file): a
+# timer name here makes units.yml enable it only after the notifier's own `--no-notify` pass, run as its
+# user once the controller is up, prints no `unmeasured (no verdict)` or `unmeasured (no run)` line (the
+# newest finished run's answer parses). A pass that does not stops the play before the timer is enabled.
+# Empty: the role does not manage a notifier timer.
+orchestration_verdict_notify_timer: ""
+orchestration_verdict_notify_user: hnx-verdict-notify
+orchestration_verdict_notify_config: /etc/hnx/verdict-notify/settings.yml
+orchestration_verdict_notify_hnx: /opt/hnx/bin/hnx
+orchestration_verdict_notify_runuser: /usr/sbin/runuser
 # the address(es) of the gateway's own container(s) on this host: a run unit's connection to the
 # gateway's published port is rewritten by docker (DNAT) to the container's address before the
 # unit's IPAddressAllow= sees it, so the unit must be allowed that address as well as the one the

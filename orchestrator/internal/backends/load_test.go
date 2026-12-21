@@ -67,6 +67,36 @@ func TestLoadRatio_UsesTheOwnCountWithoutAProbe(t *testing.T) {
 	}
 }
 
+func TestProbeHealth_LogsAllDownOnceAndRecovery(t *testing.T) {
+	p, clk := newPool(nil)
+	var lines []string
+	p.Log = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	p.noteProbeState("backend-a", true)
+	p.noteProbeState("backend-a", true)
+	if len(lines) != 1 {
+		t.Fatalf("all-down warnings = %d, want one", len(lines))
+	}
+	clk.add(failBackoff)
+	p.noteProbeState("backend-a", true)
+	p.noteProbeState("backend-a", false)
+	if len(lines) != 3 {
+		t.Fatalf("warning and recovery lines = %d, want three", len(lines))
+	}
+}
+
+func TestValidate_WarnsWhenProbesHaveNoConcurrencyLimit(t *testing.T) {
+	p, _ := newPool(nil, Backend{Name: "backend-a", LoadProbeURLs: []string{"https://host-a.example.test/metrics"}})
+	p.LoadMetrics = testLoadMetrics
+	var lines []string
+	p.Log = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	if err := p.Validate(); err != nil {
+		t.Fatalf("Validate = %v", err)
+	}
+	if len(lines) != 1 {
+		t.Fatalf("validation warnings = %v", lines)
+	}
+}
+
 // The probe sees other callers' traffic too: it wins when higher; the own count wins when the probe
 // lags behind it.
 func TestLoadRatio_TakesTheLargerOfProbeAndOwnCount(t *testing.T) {

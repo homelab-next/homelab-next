@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Code Mode runner as a service (ADR-0031 CM-8a): every execution request goes through the
+# handler's client over the service's Unix socket, and the runner speaks to the reference broker
+# over two broker sockets (its runner login and the sandbox's), the path the lab uses.  The
+# executor is still the test-only forking fake.
+#   hnx conform run codemode-runner --target codemode-runner-service
+name: codemode-runner-service
+capabilities:
+  codemode-runner:
+    adapter: conformance.fakes.codemode_runner_service:make

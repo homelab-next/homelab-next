@@ -12,12 +12,12 @@ ROLES := $(wildcard ansible/roles/*)
 PLAYBOOKS := $(wildcard ansible/playbooks/*.yml)
 REGISTERS_OUT := build/registers
 
-.PHONY: help check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-eval models-canary agent-lint prompts-lint memory-replay injection-check injection-report injection-eval workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check changelog-compile constraints clean lab-up lab-down lab-smoke lab-broker
+.PHONY: help check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-eval models-canary agent-lint prompts-lint memory-replay injection-check injection-report injection-eval workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check changelog-compile constraints brand clean lab-up lab-down lab-smoke lab-broker
 
 help:
 	@echo "targets: check lint fmt test coverage component-tests hermetic-lint schemas gates decide-lint decide-safety models-check models-report models-canary agent-lint prompts-lint memory-replay injection-check injection-report workflows detections registers ids-check conform conform-check spdx leak-scan secret-scan leak-scan-history changelog-check licence-check clean"
 	@echo "experimental and frozen components (tools/experimental.yml; never in check): experimental"
-	@echo "Code Mode golden suites (CM-6; frozen, run by experimental): codemode-golden-report"
+	@echo "Code Mode golden suites (CM-6; checked in gates): codemode-golden-report"
 	@echo "hygiene: helpers-lint dup-check tls-lint (and the F-23 edge lint) workstation-lint run-output-lint keyring-check keyring"
 	@echo "knowledge graph (local docs/graph/, integrity checked in gates): graph"
 	@echo "strategy to task (examples/strategy, docs/strategy.md; frozen, run by experimental): strategy"
@@ -54,9 +54,9 @@ test:
 
 # LL-615 (2026-11-30): run the role suite AGAIN with every mapping input alphabetized to the form
 # inventory rendering shows the role on a real apply.  A test that passes under `make test` but
-# fails here is hiding a key-order dependency in the role it exercises (the thermal_guard pm205
+# fails here is hiding a key-order dependency in the role it exercises (the thermal_guard node-a
 # first apply, PR #771; see tests/roles/conftest.py --hnx-sort-role-inputs and SORT_MAPPINGS in
-# rolerun.py).  `make test-role-keyorder` runs it; CI's test-role-keyorder job does too, as 8 shards
+# rolerun.py).  `make test-role-keyorder` runs it; CI's test-role-keyorder job does too, as 40 shards
 # (SHARD=I/N passes --shard I/N; unset runs the whole suite).
 .PHONY: test-role-keyorder
 test-role-keyorder:
@@ -96,13 +96,14 @@ hygiene:
 
 # The ratchets that hold a change to its base (BASE=<rev>; tools/precheck.sh sets it from CI's
 # event or the merge base with origin/main): the product-name and copy-paste baselines and the
-# allowlist counts never grow, tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each
-# changed module path's review tier and code owner, and a role-table change's swap record.  With
+# allowlist counts never grow, the leak scan reads every line BASE..HEAD added (LL-686),
+# tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each changed module path's review tier and code owner, and a role-table change's swap record.  With
 # no BASE every line is empty and the target does nothing.
 ratchets:
 	$(if $(BASE),$(PY) tools/product_name_lint.py --base $(BASE) .)
 	$(if $(BASE),$(PY) tools/allowlist_ratchet.py --base $(BASE) .)
 	$(if $(BASE),$(PY) tools/dup_check.py --base $(BASE) .)
+	$(if $(BASE),$(PY) tools/leak_scan.py --history $(BASE)..HEAD)
 	$(if $(BASE),$(PY) tools/experimental.py ratchet --base $(BASE) .)
 	$(if $(BASE),$(PY) -m homelabnext.cli modules review-tier --base $(BASE))
 	$(if $(BASE),$(PY) -m homelabnext.cli modules swap-gate --base $(BASE))
@@ -141,7 +142,9 @@ CODEMODE_GOLDEN := homelabnext/golden/examples/codemode/report.json
 gates:
 	$(PY) $(ENDPOINT_GATE) .
 	$(PY) tools/product_name_lint.py .
+	$(PY) tools/product_name_lint.py --identifiers .
 	$(PY) tools/yaml_loader_lint.py .
+	$(PY) tools/table_name_lint.py .
 	$(PY) tools/allowlist_ratchet.py .
 	$(PY) $(ROLE_LINT) $(ROLES)
 	$(PY) $(ROLE_LINT) --playbook $(PLAYBOOKS) --inventory ansible/inventory/example/hosts.yml
@@ -150,6 +153,8 @@ gates:
 	$(PY) -m homelabnext.cli docs capabilities check
 	$(PY) -m homelabnext.cli docs index check docs/README.md docs/adr/README.md
 	$(PY) -m homelabnext.cli docs facts check
+	$(PY) -m homelabnext.cli codemode gen --check
+	$(PY) -m homelabnext.cli golden codemode --check $(CODEMODE_GOLDEN)
 	$(PY) -m homelabnext.cli status catalog check
 	$(PY) -m homelabnext.cli status views check
 	$(PY) -m homelabnext.cli graph check
@@ -411,8 +416,8 @@ injection-eval:
 
 # R-01/R-03/R-04/R-07: every workflow pack in git validates offline (references resolve,
 # deterministic steps before any model, fixtures round-trip to the exact action calls, risky
-# actions bound to an approval of their payload digest) and the deploy pins match.  The StackStorm
-# render's check (`workflows st2 check`) is experimental: `make experimental` runs it
+# actions bound to an approval of their payload digest) and the deploy pins match.  The automation
+# slot's render check is invariant R-09, run by `make invariants` (CI's invariants job).
 workflows:
 	$(PY) -m homelabnext.cli workflows validate
 
@@ -481,7 +486,7 @@ projects:
 # The criteria of the components in tools/experimental.yml (its `invariants:`, held equal by
 # tools/tests/test_experimental.py) are skipped: `make experimental` runs their gates instead.
 INVARIANTS_OUT := build/invariants/results.json
-EXPERIMENTAL_INVARIANTS := R-09,P-08
+EXPERIMENTAL_INVARIANTS := P-08
 .PHONY: invariants
 invariants:
 	$(PY) -m homelabnext.invariants run examples/registers/invariants.yml --fast --no-notify --out $(INVARIANTS_OUT) --skip $(EXPERIMENTAL_INVARIANTS) $(INVARIANTS_ARGS)
@@ -512,10 +517,10 @@ spdx:
 # to also check run-time terms that must never be published (the file itself is never committed;
 # see CONTRIBUTING.md "The leak scan").
 leak-scan:
-	$(PY) tools/leak_scan.py .
+	$(PY) tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
 
 secret-scan:
-	$(PY) tools/leak_scan.py --groups secret .
+	$(PY) tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
 
 # the reverse guard of the public/private split (ADR-0021): nothing of a private overlay (its
 # marker, its layout paths, a .sops.yaml, SOPS ciphertext, a decryption key) is committed here.
@@ -619,7 +624,7 @@ CONSTRAINTS_FRESH ?=
 constraints:
 	$(if $(CONSTRAINTS_CUTOFF),,$(error CONSTRAINTS_CUTOFF is empty: GNU date -d is required (macOS: use gdate), or pass CONSTRAINTS_CUTOFF=YYYY-MM-DD))
 	uv pip compile pyproject.toml constraints/ci-tools.in --extra dev --extra test --extra lake \
-	  --extra core --extra nats --extra mcp --extra ansible --universal --python-version 3.11 --generate-hashes --no-header \
+	  --extra core --extra nats --extra mcp --extra speech --extra ansible --universal --python-version 3.11 --generate-hashes --no-header \
 	  --exclude-newer $(CONSTRAINTS_CUTOFF) \
 	  $(foreach e,$(CONSTRAINTS_FRESH),--exclude-newer-package $(e)) \
 	  -o constraints/ci.txt
@@ -639,7 +644,7 @@ LAB_COMPOSE := docker compose $(LAB_ENV) -f $(LAB_DIR)/docker-compose.yml
 # it) unless LAB_I_UNDERSTAND_UNAUTHENTICATED=1 and every credential differs from its .env.example
 # placeholder (lab-smoke runs it through smoke.sh)
 lab-up:
-	bash $(LAB_DIR)/bind_guard.sh
+	bash $(LAB_DIR)/bind_guard.sh --ports
 	$(LAB_COMPOSE) up -d --build --wait --wait-timeout 420
 
 lab-down:
@@ -655,3 +660,10 @@ lab-broker:
 	$(LAB_COMPOSE) up -d --build --wait --wait-timeout 180 broker status-hub broker-edge
 	$(LAB_COMPOSE) exec -T broker-edge python /src/compose/lab-in-a-box/broker_e2e.py run; \
 	  rc=$$?; $(LAB_COMPOSE) down --volumes --remove-orphans; exit $$rc
+
+# the logo, banner and social card, regenerated from docs/brand/brand.yml (needs the brand extra:
+# pip install -e '.[brand]'; not part of check, CI does not install it; tools/tests/test_brand_assets.py
+# proves a rerun is byte for byte the same where the extra is present)
+.PHONY: brand
+brand:
+	$(PY) tools/brand_assets.py

@@ -1,0 +1,165 @@
+{
+ "schema": "homelabnext.container-triage.incidents/1",
+ "description": "Recorded incidents of the lab replayed against the crash triage and the pulse gate (PRJ-067 steps 5 and 6). Names are generic. 'recorded' means the log text or inspect data came from the incident; 'reconstructed' means it was written from the incident's written description, to the same shape.",
+ "cases": [
+  {
+   "id": "query-engine-metaspace-loop",
+   "date": "2026-12-02",
+   "provenance": "recorded",
+   "summary": "The lake's query engine restarted six times in five hours: -XX:MaxMetaspaceSize=256M hard-coded, ExitOnOutOfMemoryError makes the JVM exit 0, Docker shows OOMKilled=false.",
+   "inspect_file": "query-engine-inspect.json",
+   "log_tail": "2026-12-03T00:14:58Z INFO  server started\n2026-12-03T00:15:01Z ERROR Terminating due to java.lang.OutOfMemoryError: Metaspace\n",
+   "expect": {
+    "class": "jvm_oom_metaspace",
+    "confidence": "high",
+    "suggested_change_mentions": "MaxMetaspaceSize",
+    "needs_human": false,
+    "diagnosis": "raise MaxMetaspaceSize"
+   },
+   "pulse": {
+    "wake": true,
+    "category": "container_crash"
+   }
+  },
+  {
+   "id": "catalog-service-oom-killed-hourly",
+   "date": "2026-11-25",
+   "provenance": "reconstructed",
+   "summary": "The lake catalog service was killed by the kernel's memory cgroup hourly at its 512m limit (13 restarts in 9 hours) while serving large table metadata.",
+   "inspect": {
+    "Name": "/catalog-service-1",
+    "RestartCount": 13,
+    "State": {
+     "Status": "running",
+     "Running": true,
+     "Restarting": false,
+     "OOMKilled": true,
+     "ExitCode": 137,
+     "StartedAt": "2026-11-25T08:00:01Z",
+     "FinishedAt": "2026-11-25T07:59:58Z"
+    },
+    "HostConfig": {
+     "RestartPolicy": {
+      "Name": "unless-stopped"
+     },
+     "Memory": 536870912
+    }
+   },
+   "log_tail": "2026-11-25T07:59:40Z INFO  serving table metadata for soc.raw_archive\n",
+   "expect": {
+    "class": "oom_killed",
+    "confidence": "high",
+    "suggested_change_mentions": null,
+    "needs_human": true,
+    "diagnosis": "container memory limit too small"
+   },
+   "pulse": {
+    "wake": true,
+    "category": "container_crash"
+   }
+  },
+  {
+   "id": "lake-writer-health-export-eperm",
+   "date": "2026-12-02",
+   "provenance": "reconstructed",
+   "summary": "The lake writer's health unit had an empty capability set, so the chown of its metrics file failed with EPERM on every run.",
+   "inspect": {
+    "Name": "/lake-writer-health",
+    "RestartCount": 0,
+    "State": {
+     "Status": "exited",
+     "Running": false,
+     "OOMKilled": false,
+     "ExitCode": 1
+    },
+    "HostConfig": {
+     "RestartPolicy": {
+      "Name": "no"
+     }
+    }
+   },
+   "log_tail": "Traceback (most recent call last):\n  File \"export.py\", line 88, in write_metrics\n    shutil.chown(tmp, user=owner)\nPermissionError: [Errno 1] Operation not permitted: '/run/metrics/lake-writer.prom.tmp'\n",
+   "expect": {
+    "class": "permission_denied",
+    "confidence": "medium",
+    "suggested_change_mentions": "permissions",
+    "needs_human": false,
+    "diagnosis": "the unit lacks the right to chown"
+   },
+   "pulse": {
+    "wake": true,
+    "category": "failed_unit"
+   }
+  },
+  {
+   "id": "intel-ingest-dependency-refused",
+   "date": "2026-12-02",
+   "provenance": "reconstructed",
+   "summary": "After a cold cycle cloud-init rewrote /etc/hosts, the ingest job's graph host name fell back to a wildcard and every run failed with connection refused.",
+   "inspect": {
+    "Name": "/intel-ingest",
+    "RestartCount": 0,
+    "State": {
+     "Status": "exited",
+     "Running": false,
+     "OOMKilled": false,
+     "ExitCode": 1
+    },
+    "HostConfig": {
+     "RestartPolicy": {
+      "Name": "no"
+     }
+    }
+   },
+   "log_tail": "2026-12-02T12:00:03Z ERROR cannot reach the graph store: connection refused\n",
+   "expect": {
+    "class": "dependency_refused",
+    "confidence": "medium",
+    "suggested_change_mentions": null,
+    "needs_human": true,
+    "diagnosis": "a dependency refused the connection"
+   },
+   "pulse": {
+    "wake": true,
+    "category": "failed_unit"
+   }
+  },
+  {
+   "id": "gateway-kv-pool-thrash",
+   "date": "2026-12-02",
+   "provenance": "reconstructed",
+   "summary": "The local inference tier was oversubscribed against the model server's KV pool: requests timed out and every deployment of a role failed. No container crashed, so crash triage has nothing to classify (unknown, a person decides); the pulse gate must still wake the agent.",
+   "inspect": {
+    "Name": "/gateway",
+    "RestartCount": 0,
+    "State": {
+     "Status": "running",
+     "Running": true,
+     "Restarting": false,
+     "OOMKilled": false,
+     "ExitCode": 0,
+     "Health": {
+      "Status": "healthy"
+     }
+    },
+    "HostConfig": {
+     "RestartPolicy": {
+      "Name": "unless-stopped"
+     }
+    }
+   },
+   "log_tail": "2026-12-02T16:52:10Z WARN  upstream timeout after 120s for role main-reasoner\n",
+   "expect": {
+    "class": "unknown",
+    "confidence": "low",
+    "suggested_change_mentions": null,
+    "needs_human": true,
+    "diagnosis": "no crash signature"
+   },
+   "pulse": {
+    "wake": true,
+    "category": "capacity"
+   }
+  }
+ ]
+}

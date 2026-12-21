@@ -243,3 +243,46 @@ def test_a_rename_refuses_a_link_and_a_folder_that_resolves_outside_the_library(
     (outside / "a.mkv").write_text("x")
     assert rn.rename_on_disk(str(lib / "shows" / "esc"), "a.mkv", "b.mkv") is False
     assert (outside / "a.mkv").is_file()
+
+
+# ----------------------------------------------------------------------------- the ban reset
+
+
+def _fake_docker(tmp_path, monkeypatch, health, restart_rc=0):
+    calls = []
+
+    def run(*args):
+        calls.append(args)
+        if args[0] == "inspect":
+            return subprocess.CompletedProcess(
+                args, 0 if health else 1, stdout=(health or "") + "\n", stderr=""
+            )
+        return subprocess.CompletedProcess(args, restart_rc, stdout="", stderr="boom")
+
+    mod = load("ban_reset", "qbittorrent-ban-reset.py")
+    monkeypatch.setattr(mod, "docker", run)
+    return mod, calls
+
+
+def test_ban_reset_restarts_only_the_client_when_the_vpn_is_healthy(tmp_path, monkeypatch):
+    mod, calls = _fake_docker(tmp_path, monkeypatch, "healthy")
+    assert mod.main(["--client", "app-qbittorrent-1", "--vpn", "app-gluetun-1"]) == 0
+    assert calls[-1] == ("restart", "app-qbittorrent-1")
+    assert not any(
+        "gluetun" in c for c in [a for call in calls if call[0] == "restart" for a in call]
+    )
+
+
+@pytest.mark.parametrize("health", ["unhealthy", "starting", None])
+def test_ban_reset_does_not_restart_unless_the_vpn_is_healthy(
+    tmp_path, monkeypatch, health, capsys
+):
+    mod, calls = _fake_docker(tmp_path, monkeypatch, health)
+    assert mod.main(["--client", "app-qbittorrent-1", "--vpn", "app-gluetun-1"]) == 0
+    assert all(c[0] == "inspect" for c in calls)
+    assert "not healthy" in capsys.readouterr().out
+
+
+def test_ban_reset_fails_when_the_restart_fails(tmp_path, monkeypatch):
+    mod, _ = _fake_docker(tmp_path, monkeypatch, "healthy", restart_rc=1)
+    assert mod.main(["--client", "c", "--vpn", "v"]) == 1

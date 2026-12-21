@@ -10,7 +10,7 @@
 #   outputs: $HNX_RUN_DIR/usage.jsonl and $HNX_RUN_DIR/answer
 #   exit:
 #     "0": the turn answered
-#     "1": the turn failed; the end record says how when a typed signal did
+#     "1": the turn failed; the end record says how when a typed signal did (class Stalled when no chunk of a model reply came within the stall window)
 #     "69": a model call got no HTTP answer from the gateway
 #     "70": refused before the runtime ran (another gateway, a grants file off its pin, an unlisted server), or the runtime never ran the turn
 #     "75": the gateway refused for concurrency
@@ -69,6 +69,16 @@ characters dropped) to its own stderr and to ``$HNX_RUN_DIR/body.log``, which th
 reads into the run's error text. It is advisory: nothing classifies from it (the ``end`` record is
 still typed signals only), and a run that completes writes none.
 
+**Live state for the status hub** (optional). With ``--activity-url URL`` and a credential
+``activity-token`` the body reports the run's live state to the hub's push ingest, summary tier
+only: ``session_start`` before the runtime starts, one step per model call, tool and heartbeat
+(the usage plugin writes them to ``$HNX_RUN_DIR/activity.jsonl``; ``plugin/hnx-usage/activity.py``
+is the sender, which runs in a thread of this process and holds the token, never the runtime),
+then ``session_end`` when the turn completed or an ``error`` event when it did not. The run id is
+the session id and the profile's agent key the agent, so a hub session is the controller's job.
+A push that fails is dropped and counted (one line on stderr at the end); it never fails, delays
+or changes the run. ``--activity-allow-plain-http`` opts in to an ``http://`` URL.
+
 ``--no-usage-plugin`` runs the runtime as upstream ships it. Its only usage report is one total
 per run, written by a one-shot mode that takes the prompt in argv, which the contract forbids; so
 the stream then holds no call record and no typed ending at all. The module's conformance run
@@ -80,11 +90,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -105,11 +117,28 @@ EXIT_CLASSES = {
 RUN_TOKEN_HEADER = "X-HNX-Run-Token"
 TAG_HEADER = "X-HNX-Tag"
 PLUGIN = "hnx-usage"
+#: the sender's credential in $CREDENTIALS_DIRECTORY (optional: without it nothing is reported)
+ACTIVITY_CREDENTIAL = "activity-token"
 #: seconds the runtime's own gateway process may idle before it exits by itself (default 600)
 IDLE_EXIT_S = 5
 STOP_WAIT_S = 10.0
 #: the context window assumed when the deploy names none
 CONTEXT_LENGTH = 131072
+# Model-call patience, set explicitly for the gateway. The runtime classes an endpoint as local only by
+# an IP, localhost, an undotted name or *.local; the lab's gateway is a dotted service name, so it fell to
+# the cloud default (150s for a context over 50k tokens, capped by the run budget) and a long reasoner
+# turn, sent NOT streamed, was cancelled mid-generation every time (j8-lead, 2026-12-13; 49 runs).
+#
+# The measure is progress, not elapsed time: the model call is streamed, and the runtime's own stream
+# watchdog cuts a call only when no chunk arrives for STALL_S seconds (``--stall-seconds``). Any chunk,
+# a reasoning or prompt-progress one included, restarts the window; a reply that keeps streaming is
+# never cut by a wall clock. The runtime has one window, so it covers the wait for the first chunk
+# (prompt processing of a large context) and the gaps between chunks alike. The controller's job limits
+# still bound the whole run.
+STALL_S = 180
+#: the socket read timeout of a call, between two bytes: only the outer bound behind the stall window,
+#: so it must stay above it (a reply that streams is never near it)
+GATEWAY_TIMEOUT_S = 900
 #: bytes of the runtime's stdout and of its stderr a failed turn's diagnostic keeps (the last ones)
 DIAG_TAIL = 2048
 #: the file in the run directory the launcher reads the diagnostic from
@@ -150,6 +179,51 @@ OFF: dict[str, Any] = {
     "mcp": {"auto_reload_on_config_change": False},
     "hooks_auto_accept": False,
 }
+
+
+def load_sender(plugin_dir: str):
+    """The activity module of the usage plugin's directory (not a package: loaded by path)."""
+    spec = importlib.util.spec_from_file_location(
+        "hnx_activity", os.path.join(plugin_dir, "activity.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def start_activity(argv: list[str], plugin_dir: str, spec: dict[str, Any], run_dir: str):
+    """The run's activity sender, started, or None when reporting is off or cannot be set up.
+    Never raises: the run does not depend on it."""
+    try:
+        url = argv[argv.index("--activity-url") + 1] if "--activity-url" in argv else ""
+        if not url:
+            return None
+        with open(
+            os.path.join(os.environ["CREDENTIALS_DIRECTORY"], ACTIVITY_CREDENTIAL), "rb"
+        ) as f:
+            token = f.read().decode().strip()
+        mod = load_sender(plugin_dir)
+        host = socket.gethostname().split(".")[0]
+        sender = mod.Sender(
+            url,
+            token,
+            run_dir,
+            {
+                "session_id": str(spec.get("run_id") or ""),
+                "agent": str(spec.get("agent_key") or ""),
+                "model": str((spec.get("target") or {}).get("model_role") or ""),
+                "host": host,
+                "runtime": "hermes",
+            },
+            allow_plain_http="--activity-allow-plain-http" in argv,
+        )
+        if not sender.enabled:
+            return None
+        sender.emit("session_start")
+        sender.start()
+        return sender
+    except Exception:
+        return None
 
 
 def refuse(why: str) -> int:
@@ -194,6 +268,7 @@ def render_config(
     run_token: bool,
     context_length: int = CONTEXT_LENGTH,
     reasoning_effort: str | None = None,
+    stall_s: int = STALL_S,
 ) -> dict[str, Any]:
     """The run's config file (JSON, which the runtime reads as YAML): no secret in it."""
     headers = {TAG_HEADER: spec["gateway_tag"], "traceparent": spec["trace"]}
@@ -207,7 +282,7 @@ def render_config(
         "provider": "custom",
         "base_url": gateway.rstrip("/") + "/v1",
         "key_env": "HNX_GATEWAY_KEY",
-        "streaming": False,
+        "streaming": True,
         "context_length": context_length,
         "extra_headers": headers,
     }
@@ -220,6 +295,12 @@ def render_config(
     if reasoning_effort:
         cfg["agent"]["reasoning_effort"] = reasoning_effort
     cfg["fallback_providers"] = []
+    cfg["providers"] = {
+        "custom": {
+            "request_timeout_seconds": max(GATEWAY_TIMEOUT_S, 2 * stall_s),
+            "stale_timeout_seconds": stall_s,
+        }
+    }
     cfg["gateway"] = {"unmanaged_idle_exit_seconds": IDLE_EXIT_S}
     cfg["plugins"] = {
         "enabled": [PLUGIN] if plugin else [],
@@ -280,8 +361,23 @@ def backend_absent(events: list[dict[str, Any]]) -> bool:
     )
 
 
+def stalled(error: dict[str, Any], stall_s: int) -> bool:
+    """A failed model call that got no HTTP answer and ran the whole stall window: the runtime's
+    no-chunk timer cut it. The runtime's own reason is no evidence (it words a refused connection
+    ``timeout`` too); the time the call ran is, because a refusal or a reset ends at once."""
+    if error.get("status") is not None:
+        return False
+    took = error.get("duration_s")
+    return isinstance(took, (int, float)) and not isinstance(took, bool) and took >= stall_s - 1
+
+
 def conclude(
-    rc: int, events: list[dict[str, Any]], turns: int, session_id: str | None, answered: bool
+    rc: int,
+    events: list[dict[str, Any]],
+    turns: int,
+    session_id: str | None,
+    answered: bool,
+    stall_s: int = STALL_S,
 ) -> tuple[dict[str, Any] | None, int]:
     """``(the end record or None, the exit status)`` from typed signals: the gateway's error code
     and HTTP status of the last failed request, and the runtime's exit reason for the turn."""
@@ -302,6 +398,8 @@ def conclude(
         return {**end, "budget_exhausted": code.get("budget") or "tool_calls"}, EXIT_REPORTED
     if code.get("code") == "upstream_rejected" and code.get("status") == 400:
         return {**end, "class": "ContextExceeded"}, EXIT_REPORTED
+    if errors and stalled(errors[-1], stall_s):
+        return {**end, "class": "Stalled"}, EXIT_REPORTED
     if errors and errors[-1].get("status") is None:
         return None, EXIT_BACKEND  # no HTTP answer at all: refused, reset or timed out
     if turn is None and not errors:
@@ -367,6 +465,10 @@ def main(argv: list[str]) -> int:
     if not context.isdigit() or int(context) < 1:
         return refuse("--context-length is not a positive integer")
 
+    stall = opt("--stall-seconds") or str(STALL_S)
+    if not stall.isdigit() or int(stall) < 10:
+        return refuse("--stall-seconds is not an integer of at least 10")
+
     effort = opt("--reasoning-effort")
     if effort is not None and effort not in REASONING_EFFORTS:
         return refuse(f"--reasoning-effort is not one of {', '.join(REASONING_EFFORTS)}")
@@ -396,6 +498,8 @@ def main(argv: list[str]) -> int:
     # one home per run, never shared and never linked to another's (the runtime keeps its
     # gateway lock, socket and state there); a short path, because its socket lives in it
     home = tempfile.mkdtemp(prefix="hnx-", dir=tempfile.gettempdir())
+    sender = None
+    reported = False
     try:
         os.mkdir(os.path.join(home, "tmp"), 0o700)
         state = os.path.join(home, "runner-state.jsonl")
@@ -408,6 +512,7 @@ def main(argv: list[str]) -> int:
             run_token=bool(token),
             context_length=int(context),
             reasoning_effort=effort,
+            stall_s=int(stall),
         )
         with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=1)
@@ -437,6 +542,9 @@ def main(argv: list[str]) -> int:
         }
         if token:
             env["HNX_RUN_TOKEN"] = token
+        sender = start_activity(argv, plugin_dir, spec, run_dir)
+        if sender is not None and use_plugin:
+            env["HNX_ACTIVITY_SPOOL"] = "1"
         # how the plugin turns the runtime's name for a tool back into (server id, tool)
         with open(tool_map, "w", encoding="utf-8") as f:
             json.dump({tool_prefix(s): s for s in wanted}, f)
@@ -463,6 +571,7 @@ def main(argv: list[str]) -> int:
             _records(stream, "call"),
             None,
             bool(answer),
+            int(stall),
         )
         if status == 0:
             with open(os.path.join(run_dir, "answer"), "w", encoding="utf-8") as f:
@@ -487,6 +596,12 @@ def main(argv: list[str]) -> int:
                 open(os.path.join(run_dir, DIAG_FILE), "w", encoding="utf-8") as f,
             ):
                 f.write(why + "\n")
+        if sender is not None:
+            sender.emit(
+                "session_end" if status == 0 else "error",
+                outcome="success" if status == 0 else "error",
+            )
+            reported = True
         if backend_absent(events):
             with open(stream, "a", encoding="utf-8") as f:
                 f.write('{"type":"signal","signal":"backend_absent"}\n')
@@ -495,6 +610,16 @@ def main(argv: list[str]) -> int:
                 f.write(json.dumps(end, separators=(",", ":")) + "\n")
         return status
     finally:
+        if sender is not None:
+            with contextlib.suppress(Exception):
+                if not reported:  # the body itself failed: the hub should not show a live run
+                    sender.emit("error", outcome="error")
+                sender.close()
+                print(
+                    f"activity: sent {sender.sent}, dropped {sender.dropped}, "
+                    f"failed posts {sender.failed_posts}",
+                    file=sys.stderr,
+                )
         _stop_gateway(home)
         shutil.rmtree(home, ignore_errors=True)
 

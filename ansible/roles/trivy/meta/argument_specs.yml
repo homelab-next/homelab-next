@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 argument_specs:
   main:
-    short_description: Install Trivy from the vendor repository and scan on a timer.
+    short_description: Install Trivy from the vendor's release package and scan on a timer.
     options:
       trivy_severity: &severity
         type: str
@@ -9,17 +9,22 @@ argument_specs:
         required: true
       trivy_version: &version
         type: str
-        description: "Pinned package version x.y.z, installed and held (the pinned install may move it); required, never empty."
-        default: "0.76.1"
-      trivy_repository: &repo
+        description: "Pinned release x.y.z, installed and held; required, never empty. Moves with the two checksum settings."
+        default: "0.77.0"
+      trivy_release_url: &release_url
         type: str
-        description: "Vendor package repository root (https); a lab mirror may stand in for it."
-        default: https://get.trivy.dev/deb
-      trivy_key_fingerprints: &fpr
-        type: list
-        elements: str
-        description: "Primary-key fingerprints (40 upper-case hex digits) the repository's signing key must carry; the key is refused otherwise."
-        default: ["825AD9036F7C850E6A6FED4935B8ACA44FD9CA9F"]
+        description: "Release download root (https); a lab mirror with the same layout may stand in for it."
+        default: https://github.com/aquasecurity/trivy/releases/download
+      trivy_checksums_release: &sums_release
+        type: str
+        description: "The version trivy_checksums belongs to; refused unless it equals trivy_version."
+        default: "0.77.0"
+      trivy_checksums: &sums
+        type: dict
+        description: "The sha256 of the release's .deb per architecture (x86_64 and aarch64), from its checksums file."
+        default:
+          x86_64: 3f33e06f2c6b6b287de5b5dcfd0d901d0f58d96551bd7cb6d461ad17792e7d77
+          aarch64: f09233ab6d8cd95cf11182f90e87a05f2d0962154201b1fef8345fbb23048ee5
       trivy_max_findings: &max
         type: int
         description: "The health hook fails with more findings than this."
@@ -36,6 +41,10 @@ argument_specs:
         type: bool
         description: "Never download the vulnerability database (offline; it must be provided)."
         default: false
+      trivy_timeout: &timeout
+        type: str
+        description: "The limit of each trivy call, a Go duration (30m, 1h, 1h30m); trivy's own 5m fails a very large image."
+        default: 30m
       trivy_db_repository: &dbrepo
         type: str
         description: "An OCI mirror of the vulnerability database; empty = the vendor's."
@@ -45,6 +54,22 @@ argument_specs:
         elements: path
         description: "Directories the root filesystem scan skips."
         default: [/proc, /sys, /dev, /run, /var/lib/docker, /var/lib/containers]
+      trivy_intake_url: &intake_url
+        type: str
+        description: "The vulnerability-intake receiver's ingest address (https, ending /api/v1/vulnerability/ingest). Set with trivy_intake_key_ref, the role installs the sender that posts each night's whole scan after the scan; empty (the default) = no sender."
+        default: ""
+      trivy_intake_key_ref: &intake_key
+        type: str
+        description: "secret: reference of the receiver's ingest key (written to the root-only configuration file, never to a unit or the journal); empty with an empty trivy_intake_url."
+        default: ""
+      trivy_intake_config: &intake_config
+        type: path
+        description: "The sender's root-only configuration file (url= and key=); the sender does nothing when it is absent."
+        default: /etc/homelabnext/trivy-intake.conf
+      trivy_intake_host: &intake_host
+        type: str
+        description: "The host name the sender puts in each snapshot (empty = the short host name, as the other lake tables carry it)."
+        default: ""
       trivy_cli: &cli
         type: str
         description: "The trivy command."
@@ -85,11 +110,17 @@ argument_specs:
       trivy_scan_containers: *images
       trivy_skip_db_update: *skipdb
       trivy_db_repository: *dbrepo
+      trivy_timeout: *timeout
       trivy_skip_dirs: *skip
+      trivy_intake_url: *intake_url
+      trivy_intake_key_ref: *intake_key
+      trivy_intake_config: *intake_config
+      trivy_intake_host: *intake_host
       trivy_cli: *cli
       trivy_version: *version
-      trivy_repository: *repo
-      trivy_key_fingerprints: *fpr
+      trivy_release_url: *release_url
+      trivy_checksums_release: *sums_release
+      trivy_checksums: *sums
       trivy_schedule: *schedule
       trivy_systemctl_cli: *systemctl
       trivy_unit_dir: *units

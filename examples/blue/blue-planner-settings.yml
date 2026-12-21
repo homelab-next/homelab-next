@@ -20,6 +20,8 @@ hunt:
   # the lab's own names and networks: never an indicator, however often a lead mentions them
   ignore_domains: [example.internal]
   ignore_networks: [192.0.2.0/24]
+  # generic names, CDN addresses and common file names are left out of hunts; false keeps them
+  ignore_generic: true
 proposals:
   dir: /var/lib/blue/outbox
   agent: blue-planner

@@ -27,6 +27,10 @@ WHEEL_ALLOW = re.compile(
     r"^(?:homelabnext/(?!.*/\.)[\w/.-]+\.(?:py|tmpl|yml)"
     r"|homelabnext/agent/terms\.md"  # the terms every agent session pack carries
     r"|homelabnext/status/maps/static/maps\.(?:js|css)"  # the interactive maps' script and style
+    # the ATT&CK technique to tactic table the risk scorer reads (tools/build_attack_tactics.py)
+    r"|homelabnext/risk/attack_tactics\.json"
+    # the credential shapes the prompt masker reads (PRJ-083, homelabnext/credential_patterns.json)
+    r"|homelabnext/credential_patterns\.json"
     r"|homelabnext/_data/(?:schemas|profiles|examples)/(?!.*/\.)[\w/.-]+\.(?:json|ya?ml|md|txt|j2)"
     # the example broker manifest pins these handlers by digest; without them it does not validate
     r"|homelabnext/_data/examples/broker/handlers/[\w-]+\.sh"

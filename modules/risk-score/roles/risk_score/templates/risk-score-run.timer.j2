@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module risk-score): the ten-minute run, on the calendar, never an interval.
+[Unit]
+Description=Risk scorer, every ten minutes
+
+[Timer]
+OnCalendar={{ risk_score_oncalendar }}
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

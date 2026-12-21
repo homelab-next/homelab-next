@@ -13,6 +13,7 @@ Nothing here reads real hardware.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -26,6 +27,14 @@ pytestmark = pytest.mark.requires_tool("ansible-playbook")
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "ansible/roles/hardware_metrics/files/hnx-hardware-metrics.py"
+_spec = importlib.util.spec_from_file_location("hnx_hardware_metrics", SCRIPT)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+
+
+def parse_for_test(docs):
+    return {dev: _mod.parse_smart_json(json.loads(doc)) for dev, doc in docs.items()}
+
 
 ZPOOL_LIST = "fast\t1000\t900\t100\t90\tONLINE\nbulk\t5000\t500\t4500\t10\tDEGRADED\n"
 ZPOOL_STATUS = """\
@@ -85,6 +94,30 @@ KERNEL = (
     "NVRM: Xid (PCI:0000:03:00): 79, GPU has fallen off the bus.\n"
     "NVRM: Xid (PCI:0000:01:00): 154, GPU recovery action changed\n"
 )
+SMART_SCAN = (
+    "/dev/sda -d scsi # /dev/sda, SCSI device\n/dev/sdf -d scsi # /dev/sdf, SCSI device\n"
+    "/dev/nvme0 -d nvme # /dev/nvme0, NVMe device\n/dev/sdz -d scsi # /dev/sdz, SCSI device\n"
+)
+
+
+def _ata(model, serial, realloc, pending, uncorr, passed=True):
+    attrs = [{"id": 5, "name": "Reallocated_Sector_Ct", "raw": {"value": realloc}},
+             {"id": 9, "name": "Power_On_Hours", "raw": {"value": 1797}},
+             {"id": 197, "name": "Current_Pending_Sector", "raw": {"value": pending}},
+             {"id": 198, "name": "Offline_Uncorrectable", "raw": {"value": uncorr}}]  # fmt: skip
+    return json.dumps({"model_name": model, "serial_number": serial, "smart_status": {"passed": passed},
+                       "ata_smart_attributes": {"table": attrs}})  # fmt: skip
+
+
+# /dev/sdf is the real failing disk of LL-717 (smartctl exits 64 on it: findings are a bit mask, not an error);
+# /dev/sdz is a device smartctl cannot read
+SMART_DOCS = {
+    "/dev/sda": _ata("ST10000VN000", "AAA", 0, 0, 0),
+    "/dev/sdf": _ata("ST1000LM049", "ZGS1RCWB", 8848, 40, 40),
+    "/dev/nvme0": json.dumps({"model_name": "KCM6", "serial_number": "NV1", "smart_status": {"passed": True},
+                              "nvme_smart_health_information_log": {"critical_warning": 0, "media_errors": 3}}),
+}  # fmt: skip
+
 GUESTS = [
     {
         "vmid": 101,
@@ -148,6 +181,12 @@ def _fakes(tmp_path: Path) -> dict[str, str]:
     journal = fake(b / "journal", "import sys, re\n"
                    f"lines = [ln for ln in {KERNEL!r}.splitlines() if re.search(sys.argv[-1], ln)]\n"
                    "print('\\n'.join(lines)); sys.exit(0 if lines else 1)\n")  # fmt: skip
+    smartctl = fake(b / "smartctl", "import sys\n"
+                    f"SCAN, DOCS = {SMART_SCAN!r}, {SMART_DOCS!r}\n"
+                    "if sys.argv[1] == '--scan':\n    sys.stdout.write(SCAN); sys.exit(0)\n"
+                    "dev = sys.argv[-1]\n"
+                    "sys.stdout.write(DOCS.get(dev, 'not json'))\n"
+                    "sys.exit(64 if dev == '/dev/sdf' else 0)\n")  # fmt: skip
     guests = fake(b / "guest-list", _printer(json.dumps(GUESTS)))
     qemu, lxc = tmp_path / "conf/qemu", tmp_path / "conf/lxc"
     qemu.mkdir(parents=True, exist_ok=True)
@@ -172,7 +211,7 @@ def _fakes(tmp_path: Path) -> dict[str, str]:
         d.mkdir(parents=True, exist_ok=True)
         (d / fd).write_text(f"pos:\t0\ndrm-driver:\txe\ndrm-client-id:\t{client}\ndrm-pdev:\t0000:05:00.0\n"
                             f"drm-total-vram0:\t{vram}\n")  # fmt: skip
-    return {"zpool": zpool, "ipmitool": ipmi, "smi": smi, "guests": guests, "journal": journal,
+    return {"zpool": zpool, "smartctl": smartctl, "ipmitool": ipmi, "smi": smi, "guests": guests, "journal": journal,
             "conf": [str(qemu), str(lxc)], "pci": str(pci), "proc": str(proc)}  # fmt: skip
 
 
@@ -212,7 +251,7 @@ def _collect(tmp_path: Path, collectors, **over) -> tuple[subprocess.CompletedPr
     cfg = {"collectors": collectors, "textfile_dir": str(out), "zpool_cli": f["zpool"],
            "ipmitool_cli": f["ipmitool"], "nvidia_smi_cli": f["smi"], "guests_cli": f["guests"],
            "guest_conf_dirs": f["conf"], "drm_dir": str(_sysfs(tmp_path)), "node": "node1",
-           "pci_dir": f["pci"], "proc_dir": f["proc"], "journal_cli": f["journal"]}  # fmt: skip
+           "pci_dir": f["pci"], "proc_dir": f["proc"], "journal_cli": f["journal"], "smartctl_cli": f["smartctl"]}  # fmt: skip
     cfg.update(over)
     (tmp_path / "cfg.json").write_text(json.dumps(cfg))
     r = subprocess.run([sys.executable, str(SCRIPT), "--config", str(tmp_path / "cfg.json")],
@@ -238,6 +277,37 @@ def test_the_pool_collector_writes_capacity_health_and_error_counters(tmp_path):
     assert 'hw_zfs_pool_data_errors{pool="fast"} 1' in prom
     assert 'hw_zfs_pool_data_errors{pool="bulk"} 0' in prom
     assert 'hw_collector_up{collector="zfs"} 1' in prom
+
+
+def test_the_smart_collector_writes_the_leading_indicators_of_every_disk(tmp_path):
+    r, prom = _collect(tmp_path, ["smart"])
+    assert r.returncode == 0, r.stderr
+    sdf = 'device="/dev/sdf",model="ST1000LM049",serial="ZGS1RCWB"'
+    assert f"hw_smart_reallocated_sectors{{{sdf}}} 8848" in prom
+    assert f"hw_smart_pending_sectors{{{sdf}}} 40" in prom
+    assert f"hw_smart_offline_uncorrectable{{{sdf}}} 40" in prom
+    assert f"hw_smart_up{{{sdf}}} 1" in prom
+    assert 'hw_smart_pending_sectors{device="/dev/sda",model="ST10000VN000",serial="AAA"} 0' in prom
+    nv = 'device="/dev/nvme0",model="KCM6",serial="NV1"'
+    assert f"hw_smart_nvme_media_errors{{{nv}}} 3" in prom
+    assert f"hw_smart_nvme_critical_warning{{{nv}}} 0" in prom
+    assert f"hw_smart_passed{{{nv}}} 1" in prom
+    # a disk smartctl cannot read is reported, never silently dropped, and the others are still written
+    assert 'hw_smart_up{device="/dev/sdz"} 0' in prom
+    assert 'hw_collector_up{collector="smart"} 1' in prom
+
+
+def test_the_smart_collector_reports_a_failed_overall_verdict_and_a_missing_smartctl(tmp_path):
+    docs = dict(SMART_DOCS, **{"/dev/sda": _ata("X", "Y", 0, 0, 0, passed=False)})
+    r, prom = _collect(tmp_path, ["smart"], smartctl_cli=_fakes(tmp_path)["smartctl"])
+    assert r.returncode == 0
+    from_docs = parse_for_test(docs)
+    assert from_docs["/dev/sda"]["passed"] is False
+    r, prom = _collect(tmp_path, ["zfs", "smart"], smartctl_cli=str(tmp_path / "missing"))
+    assert (
+        'hw_collector_up{collector="smart"} 0' in prom
+        and 'hw_collector_up{collector="zfs"} 1' in prom
+    )
 
 
 def test_the_board_collector_reads_sensors_and_counts_only_critical_events(tmp_path):
@@ -353,6 +423,40 @@ def test_a_card_the_tool_cannot_reach_is_counted_lost_and_the_others_still_repor
     assert "hw_gpu_processes_expected" not in prom  # not asked for
 
 
+def _two_display_functions(tmp_path: Path) -> str:
+    pci = tmp_path / "pci2"
+    for addr, dev in (("0000:01:00.0", "0x2204"), ("0000:07:00.0", "0x1234")):
+        (pci / addr).mkdir(parents=True)
+        (pci / addr / "vendor").write_text("0x10de\n")
+        (pci / addr / "class").write_text("0x030000\n")
+        (pci / addr / "device").write_text(dev + "\n")
+    return str(pci)
+
+
+def test_an_ignored_display_adapter_is_not_counted_among_the_pci_devices(tmp_path):
+    pci = _two_display_functions(tmp_path)
+    r, prom = _collect(tmp_path, ["nvidia"], pci_dir=pci, gpu_ignore_pci_ids=["0x10de:0x1234"])
+    assert r.returncode == 0, r.stderr
+    assert 'hw_gpu_pci_devices{driver="nvidia"} 1' in prom
+    assert 'hw_gpu_pci_ignored{driver="nvidia"} 1' in prom
+
+
+def test_without_the_ignore_list_every_display_function_counts(tmp_path):
+    pci = _two_display_functions(tmp_path)
+    r, prom = _collect(tmp_path, ["nvidia"], pci_dir=pci)
+    assert r.returncode == 0, r.stderr
+    assert 'hw_gpu_pci_devices{driver="nvidia"} 2' in prom
+    assert 'hw_gpu_pci_ignored{driver="nvidia"} 0' in prom
+
+
+def test_the_ignore_list_reaches_the_collector_configuration(tmp_path):
+    v = _vars(tmp_path, hardware_metrics_gpu_ignore_pci_ids=["0x10de:0x1234"])
+    r = run_role(tmp_path, "hardware_metrics", "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = json.loads((tmp_path / "etc/hardware-metrics.json").read_text())
+    assert cfg["gpu_ignore_pci_ids"] == ["0x10de:0x1234"]
+
+
 def test_the_sysfs_gpu_collector_counts_the_processes_holding_device_memory(tmp_path):
     r, prom = _collect(tmp_path, ["xe"])
     assert r.returncode == 0, r.stderr
@@ -456,7 +560,8 @@ def test_a_setting_that_could_add_a_line_or_name_no_collector_is_refused(tmp_pat
         {"hardware_metrics_collectors": []},
         {"hardware_metrics_collectors": "zfs"},
         {"hardware_metrics_collectors": ["zfs", "zfs"]},
-        {"hardware_metrics_collectors": ["zfs", "smart"]},
+        {"hardware_metrics_collectors": ["zfs", "everything"]},
+        {"hardware_metrics_smartctl_cli": "smartctl; true"},
         {"hardware_metrics_textfile_dir": "relative/dir"},
         {"hardware_metrics_textfile_dir": "/var/lib/../etc"},
         {"hardware_metrics_interval": "*-*-* *:*:00\nExecStart=/bin/sh"},
@@ -468,6 +573,9 @@ def test_a_setting_that_could_add_a_line_or_name_no_collector_is_refused(tmp_pat
         {"hardware_metrics_guest_conf_dirs": ["/etc/../tmp"]},
         {"hardware_metrics_runtime_prefix": "/opt/../etc"},
         {"hardware_metrics_event_bridge_stats_files": ["stats.json"]},
+        {"hardware_metrics_gpu_ignore_pci_ids": ["0000:01:00.0"]},  # an address, not an id
+        {"hardware_metrics_gpu_ignore_pci_ids": ["10de:1234"]},
+        {"hardware_metrics_gpu_ignore_pci_ids": "0x10de:0x1234"},
         # the collector without a file to read would report nothing for ever
         {"hardware_metrics_collectors": ["event_bridge"]},
     ]
@@ -573,3 +681,60 @@ def test_the_last_runs_collector_is_configured_and_a_host_without_records_is_hea
     )
     r = run_role(tmp_path, "hardware_metrics", "health", v)
     assert r.returncode != 0 and "source: last_runs" in r.stdout
+
+
+# ---- the slices collector (LL-735): a module slice throttled at its MemoryHigh ----------------------
+
+
+def _cgroup(tmp_path: Path) -> Path:
+    cg = tmp_path / "cgroup"
+    s = cg / "hnx.slice" / "hnx_lake.slice" / "hnx_lake-server.slice"
+    s.mkdir(parents=True)
+    # the shapes a cgroup v2 kernel writes (cgroup-v2 documentation)
+    (s / "memory.events").write_text(
+        "low 0\nhigh 6500000\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n"
+    )
+    (s / "memory.current").write_text("23622320128\n")
+    (s / "memory.high").write_text("23622320128\n")
+    (s / "memory.pressure").write_text(
+        "some avg10=12.50 avg60=9.00 avg300=4.25 total=123456\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+    )
+    free = cg / "hnx.slice" / "hnx_x.slice" / "hnx_x-server.slice"
+    free.mkdir(parents=True)
+    (free / "memory.events").write_text("low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+    (free / "memory.high").write_text("max\n")
+    return cg
+
+
+def test_the_slices_collector_reads_high_events_use_limit_and_pressure_of_each_module_slice(
+    tmp_path,
+):
+    r, prom = _collect(tmp_path, ["slices"], cgroup_dir=str(_cgroup(tmp_path)))
+    assert r.returncode == 0, r.stderr
+    lake = 'slice="hnx_lake-server"'
+    assert f"hw_slice_memory_high_events_total{{{lake}}} 6500000" in prom
+    assert f"hw_slice_memory_current_bytes{{{lake}}} 23622320128" in prom
+    assert f"hw_slice_memory_high_bytes{{{lake}}} 23622320128" in prom
+    assert f"hw_slice_memory_pressure_some_avg300{{{lake}}} 4.25" in prom
+    # a slice at "max" has no high limit to export, and none without pressure accounting
+    assert 'hw_slice_memory_high_events_total{slice="hnx_x-server"} 0' in prom
+    assert 'hw_slice_memory_high_bytes{slice="hnx_x-server"}' not in prom
+    assert 'hw_slice_memory_pressure_some_avg300{slice="hnx_x-server"}' not in prom
+    assert 'hw_collector_up{collector="slices"} 1' in prom
+
+
+def test_a_host_without_module_slices_exports_nothing_of_the_slices_collector(tmp_path):
+    cg = tmp_path / "empty-cgroup"
+    cg.mkdir()
+    r, prom = _collect(tmp_path, ["slices", "zfs"], cgroup_dir=str(cg))
+    assert r.returncode == 0, r.stderr
+    assert "hw_slice_" not in prom and 'collector="slices"' not in prom
+    assert 'hw_collector_up{collector="zfs"} 1' in prom
+
+
+def test_a_slice_whose_events_cannot_be_read_fails_the_collector_and_says_so(tmp_path):
+    cg = _cgroup(tmp_path)
+    (cg / "hnx.slice" / "hnx_lake.slice" / "hnx_lake-server.slice" / "memory.events").unlink()
+    _r, prom = _collect(tmp_path, ["slices"], cgroup_dir=str(cg))
+    assert 'hw_collector_up{collector="slices"} 0' in prom
+    assert "hw_slice_memory_high_events_total" not in prom

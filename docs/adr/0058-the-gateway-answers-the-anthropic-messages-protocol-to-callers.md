@@ -4,7 +4,7 @@ summary_of: outline:sha256:0a7bf32e7356f0b2
 ---
 # ADR-0058: The gateway answers the Anthropic Messages protocol to callers
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-12-12
 - **Related:** ADR-0007 (model role aliases), ADR-0022 (LiteLLM), ADR-0026 (the gateway is part of this repository), ADR-0033
   (TLP on data), ADR-0038 (the lab's own gateway), ADR-0045 (per-principal credentials), [gateway](../gateway.md)

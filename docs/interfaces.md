@@ -22,7 +22,7 @@ hardware that is not part of the first drop: document the interface and ship a f
 | `homelabnext/registry/ homelabnext/generators/ generators/ examples/services.yml tools/no_raw_endpoints.py` | W4 | `registry/models.py` is W7 |
 | `homelabnext/{notify,state,records}/ tests/{notify,state,records}/` | W5 | |
 | `conformance/ homelabnext/conform/ homelabnext/cli.py` | W6 | `hnx conform` |
-| `homelabnext/{decide,golden}/ homelabnext/registry/models.py tests/{decide,golden}/ conformance/fakes/openai_server.py` | W7 | |
+| `homelabnext/{decide,golden}/ homelabnext/provenance.py schemas/platform/ai_answer.schema.json homelabnext/registry/models.py tests/{decide,golden}/ conformance/fakes/openai_server.py` | W7 | |
 | `docs/role-interface.md ansible/ homelabnext/generators/fleet_units.py tools/role_lint.py homelabnext/scaffold/` | W8 | |
 | `detections/ homelabnext/detections/ tests/detections/` | W9 | |
 | `homelabnext/{registers,invariants}/ tools/register_ids.py docs/checklist.md examples/registers/` | W10 | |
@@ -34,10 +34,12 @@ hardware that is not part of the first drop: document the interface and ship a f
 | `homelabnext/{swap,parity}/ tools/decommission_check.py tests/swap/` | W11 | |
 | `compose/lab-in-a-box/ .github/workflows/nightly.yml docs/build-order.md docs/architecture.md` | W12 | |
 | `conformance/{protocols,suites}/codemode_executor.py conformance/fakes/{code_executor,code_executor_child}.py conformance/codemode-executor/` | codemode | ADR-0031 decision 10; docs/codemode.md CM-4 |
-| `homelabnext/codemode/{runner,journal,mcp_tools}.py conformance/{protocols,suites}/codemode_runner.py conformance/fakes/codemode_runner.py conformance/codemode-runner/ examples/mcp/hnx-codemode.yml` | codemode | ADR-0031 decisions 3, 7 and 10; docs/codemode.md CM-5b |
+| `homelabnext/codemode/{runner,journal,mcp_tools,service,client}.py conformance/{protocols,suites}/codemode_runner.py conformance/fakes/{codemode_runner,codemode_runner_service}.py conformance/codemode-runner/ examples/mcp/hnx-codemode.yml` | codemode | ADR-0031 decisions 3, 7 and 10; docs/codemode.md CM-5b |
 | `homelabnext/projects/ conformance/{protocols,suites}/projects.py conformance/fakes/{project_store,openproject_api}.py docs/projects.md tests/projects/ examples/projects/` | projects | `hnx projects`; ADR-0020 |
 | `homelabnext/novelty/ schemas/platform/novelty_spec.schema.json schemas/ocsf/novelty_finding.v1.json docs/novelty.md tests/novelty/ examples/novelty/` | novelty | `hnx novelty`; ADR-0036 |
 | `homelabnext/{lake/census.py,lake/cli.py,logbursts.py} modules/source-census/ tests/{lake/test_source_census*.py,logbursts/} tests/modules/test_source_census_module.py tests/roles/test_source_census_role.py` | source-census | `hnx lake`, `hnx logbursts`; ADR-0049 decisions 8 and 9 |
+| `homelabnext/risk/ modules/risk-score/ docs/risk.md tests/risk/ tests/modules/test_risk_score_module.py tests/roles/test_risk_score_role.py` | risk-score | `hnx risk`; ADR-0060 |
+| `homelabnext/retro/ tests/retro/ docs/retro.md modules/retro-hunt/ tests/modules/test_retro_hunt_module.py tests/roles/test_retro_hunt_role.py` | retro-hunt | `hnx retro sweep`, `run`, `self-test`, `check`, `status`; ADR-0063; PRJ-076 |
 
 Rules that apply to every task: Python >= 3.11, standard library first; an SPDX header on every
 source file; no network in tests; clocks and randomness injected; no real identifiers (see
@@ -167,11 +169,11 @@ Check = Callable[[Mapping[str, Any]], Result]                           # the pl
 
 `hnx` sub-commands are rows in `COMMANDS` in `homelabnext/cli.py` (name, one-line help, handler that
 imports its package lazily). Current names, in that order: `registry`, `new`, `gen`, `detections`,
-`registers`, `invariants`, `lab`, `strategy`, `projects`, `records`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
+`registers`, `invariants`, `lab`, `strategy`, `projects`, `records`, `parley`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
 `golden`,
 `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
-`ssh-ca`, `lake`, `metrics`, `clients`, `dns`, `vault`, `cases`, `backups`, `repo`, `ghidra`, `logbursts`, `novelty`.
+`ssh-ca`, `lake`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `retro`, `github-usage`, `drift`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
 check itself could not measure.
@@ -273,6 +275,7 @@ handle_decide(cascades, doc)                                 # the /v1/systemone
 Cascade(spec, tiers, scanner, corroborators={name: fn})      # noise_gate specs: de-escalate only with a reference (K-08)
 ModelTier(...).decide(item)                                  # schema-validated reply, retried once, then invalid -> escalate (A-04)
 annotate(records, cascade) -> [records + decide_* columns]   # batch/ingest: records in == records out (K-13)
+provenance.from_decision(decision) -> dict                  # the ai_answer record (ADR-0061): source, producer, model_role, why; names only
 safety.check() -> [SpecResult]                               # hnx decide safety: REQUIRED safety specs pass their cases (K-15)
 
 # homelabnext.golden
@@ -509,10 +512,11 @@ change until its ADR is accepted):
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
-| `broker/audit` | 1.5 | `schemas/broker/audit.schema.json` | stable |
+| `broker/audit` | 1.7 | `schemas/broker/audit.schema.json` | stable |
+| `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
-| `broker/manifest` | 1.11 | `schemas/broker/manifest.schema.json` | stable |
+| `broker/manifest` | 1.12 | `schemas/broker/manifest.schema.json` | stable |
 | `broker/request` | 1.1 | `schemas/broker/request.schema.json` | stable |
 | `broker/risk_policy` | 1.0 | `schemas/broker/risk_policy.schema.json` | draft |
 | `codemode/execution_request` | 1.0 | `schemas/codemode/execution_request.schema.json` | draft |
@@ -520,16 +524,18 @@ change until its ADR is accepted):
 | `codemode/journal_step` | 1.0 | `schemas/codemode/journal_step.schema.json` | draft |
 | `codemode/token` | 1.0 | `schemas/codemode/token.schema.json` | draft |
 | `conform/capabilities` | 1.0 | `schemas/conform/capabilities.schema.json` | stable |
+| `conform/contract_versions` | 1.0 | `schemas/conform/contract_versions.schema.json` | draft |
 | `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.2 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.job.failed` | 1.4 | `schemas/events/agent.job.failed.schema.json` | stable |
 | `events/agent.job.finished` | 1.2 | `schemas/events/agent.job.finished.schema.json` | stable |
-| `events/alert.created` | 1.2 | `schemas/events/alert.created.schema.json` | stable |
+| `events/alert.created` | 1.3 | `schemas/events/alert.created.schema.json` | stable |
 | `events/case.opened` | 1.2 | `schemas/events/case.opened.schema.json` | stable |
 | `events/decision.requested` | 1.2 | `schemas/events/decision.requested.schema.json` | stable |
 | `events/decision.returned` | 1.3 | `schemas/events/decision.returned.schema.json` | stable |
 | `events/deploy.changed` | 1.2 | `schemas/events/deploy.changed.schema.json` | stable |
 | `events/envelope` | 1.2 | `schemas/events/envelope.schema.json` | stable |
+| `events/ops.alert.firing` | 1.0 | `schemas/events/ops.alert.firing.schema.json` | stable |
 | `events/project.changed` | 1.2 | `schemas/events/project.changed.schema.json` | stable |
 | `events/proposal.created` | 1.2 | `schemas/events/proposal.created.schema.json` | stable |
 | `events/proposal.decided` | 1.2 | `schemas/events/proposal.decided.schema.json` | stable |
@@ -545,21 +551,22 @@ change until its ADR is accepted):
 | `ocsf/dns_activity` | 1.2 | `schemas/ocsf/dns_activity.v1.json` | stable |
 | `ocsf/network_activity` | 1.1 | `schemas/ocsf/network_activity.v1.json` | stable |
 | `ocsf/novelty_finding` | 1.0 | `schemas/ocsf/novelty_finding.v1.json` | draft |
-| `ocsf/vulnerability_finding` | 1.1 | `schemas/ocsf/vulnerability_finding.v1.json` | stable |
+| `ocsf/vulnerability_finding` | 1.2 | `schemas/ocsf/vulnerability_finding.v1.json` | stable |
 | `platform/agent_profile` | 1.2 | `schemas/platform/agent_profile.schema.json` | stable |
+| `platform/ai_answer` | 1.0 | `schemas/platform/ai_answer.schema.json` | draft |
 | `platform/baseline_set` | 1.2 | `schemas/platform/baseline_set.schema.json` | stable |
 | `platform/broker_action` | 1.0 | `schemas/platform/broker_action.schema.json` | stable |
 | `platform/capability` | 1.0 | `schemas/platform/capability.schema.json` | stable |
 | `platform/customization` | 1.2 | `schemas/platform/customization.schema.json` | stable |
 | `platform/export_manifest` | 1.0 | `schemas/platform/export_manifest.schema.json` | draft |
 | `platform/gateway_config` | 1.0 | `schemas/platform/gateway_config.schema.json` | draft |
-| `platform/guest` | 1.10 | `schemas/platform/guest.schema.json` | stable |
+| `platform/guest` | 1.11 | `schemas/platform/guest.schema.json` | stable |
 | `platform/interface` | 1.0 | `schemas/platform/interface.schema.json` | draft |
 | `platform/lake_table` | 1.0 | `schemas/platform/lake_table.schema.json` | draft |
 | `platform/mcp_server` | 1.4 | `schemas/platform/mcp_server.schema.json` | stable |
 | `platform/model_roles` | 1.5 | `schemas/platform/model_roles.json` | stable |
 | `platform/model_serving` | 2.0 | `schemas/platform/model_serving.schema.json` | stable |
-| `platform/model_store` | 1.1 | `schemas/platform/model_store.schema.json` | stable |
+| `platform/model_store` | 1.2 | `schemas/platform/model_store.schema.json` | stable |
 | `platform/module` | 1.0 | `schemas/platform/module.schema.json` | draft |
 | `platform/module_inventory` | 1.0 | `schemas/platform/module_inventory.schema.json` | draft |
 | `platform/module_lock` | 1.0 | `schemas/platform/module_lock.schema.json` | draft |
@@ -569,11 +576,13 @@ change until its ADR is accepted):
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
 | `platform/script_header` | 1.0 | `schemas/platform/script_header.schema.json` | stable |
-| `platform/service` | 2.16 | `schemas/platform/service.json` | stable |
+| `platform/service` | 2.17 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/note` | 1.4 | `schemas/records/note.schema.json` | stable |
+| `registers/agent_roster` | 1.0 | `schemas/registers/agent_roster.schema.json` | draft |
+| `registers/cutover_revocation` | 1.0 | `schemas/registers/cutover_revocation.schema.json` | draft |
 | `registers/cutover_row` | 1.0 | `schemas/registers/cutover_row.schema.json` | draft |
 | `registers/decision_spec` | 1.3 | `schemas/registers/decision_spec.json` | stable |
 | `registers/invariant` | 1.0 | `schemas/registers/invariant.schema.json` | stable |
@@ -583,7 +592,7 @@ change until its ADR is accepted):
 | `registers/runbook` | 2.3 | `schemas/registers/runbook.schema.json` | stable |
 | `runner/grants` | 1.0 | `schemas/runner/grants.schema.json` | stable |
 | `runner/session` | 1.0 | `schemas/runner/session.schema.json` | stable |
-| `runner/usage_record` | 1.0 | `schemas/runner/usage_record.schema.json` | stable |
+| `runner/usage_record` | 1.1 | `schemas/runner/usage_record.schema.json` | stable |
 | `status/agent_activity` | 1.0 | `schemas/status/agent_activity.schema.json` | stable |
 | `status/agent_activity_detail` | 1.0 | `schemas/status/agent_activity_detail.schema.json` | stable |
 | `status/agents` | 1.4 | `schemas/status/agents.schema.json` | stable |
@@ -591,7 +600,7 @@ change until its ADR is accepted):
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
 | `status/orchestration_export` | 1.2 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
-| `status/views` | 1.11 | `schemas/status/views.schema.json` | stable |
+| `status/views` | 1.13 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |
 | `strategy/measure` | 2.0 | `schemas/strategy/measure.schema.json` | stable |
 | `strategy/objective` | 2.0 | `schemas/strategy/objective.schema.json` | stable |
@@ -599,8 +608,8 @@ change until its ADR is accepted):
 | `strategy/rfi` | 2.0 | `schemas/strategy/rfi.schema.json` | stable |
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
-| `workflows/pack` | 1.1 | `schemas/workflows/pack.schema.json` | stable |
-| `workflows/stackstorm` | 1.2 | `schemas/workflows/stackstorm.schema.json` | stable |
+| `workflows/pack` | 1.2 | `schemas/workflows/pack.schema.json` | stable |
+| `workflows/stackstorm` | 1.4 | `schemas/workflows/stackstorm.schema.json` | stable |
 <!-- /hnx:gen -->
 
 ## 6. Version policy

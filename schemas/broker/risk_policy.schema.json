@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/broker/risk_policy/1.0",
-  "x-draft": "ADR-0054 (the broker's risk gate) while its implementation steps are open: homelabnext.broker.risk reads it; no broker serves it yet, so the format may still change.",
+  "x-draft": "ADR-0054 (the broker's risk gate) while its implementation steps are open: homelabnext.broker.risk reads it and a broker configured with risk_policy applies it; the format may still change.",
   "title": "Broker risk policy",
   "description": "What the risk gate does with an action's four 0-3 attributes: the weights of the score, the band thresholds, floors, per-action overrides, the hard-deny list, the rate limit, the emergency switch's exemptions and the gate's mode. Owned by the site. The operator's decisions are ceilings here: a score of 6 or more always needs the hub approval (notify_max at most 5) and 9 or more is never run (approve_max at most 8). Also checked by homelabnext.broker.risk: thresholds increase, nothing is listed twice, and no override names a hard-denied action.",
   "type": "object",

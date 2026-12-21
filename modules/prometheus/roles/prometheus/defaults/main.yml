@@ -89,6 +89,24 @@ prometheus_heartbeat_allow_unresolved: false
 # title, counts in the body) and, while that set is not empty, POSTs the webhook a fixed body
 # {"event":"<name>"} with the bearer token: no alert text ever reaches the webhook.
 prometheus_alert_routes: []
+# Alert events (README "Alert events"), off by default. With prometheus_event_intake_url set (the
+# events intake's POST URL, path /v1/events) the forwarder publishes one homelabnext.ops.alert.firing
+# event per firing episode of an alert, so that a StackStorm rule (pack alert-diagnose) can start a
+# diagnosis agent. The event carries the alert's name, instance, severity label and start time and
+# no other text: alert text is chosen by whoever can write a metric. Unset, the forwarder behaves
+# exactly as before. The token's reference is read only when the URL is set; plain http needs the
+# same explicit opt-in as the notify endpoint. The source is the event's `source`: the intake's
+# publisher entry for this token lists it and the pack pins it.
+prometheus_event_intake_url: ""
+prometheus_event_intake_auth_ref: secret:prometheus/event-intake-token
+prometheus_event_intake_allow_plain_http: false
+prometheus_event_source: "svc:metrics"
+# Alert names that never become an event (an entry ending in * is a prefix): the alerts about agent
+# jobs and about the event bridge, so that a failed diagnosis, or an event lost on the way, cannot
+# start another agent. A site that sets this list replaces the default and keeps both.
+prometheus_event_ignore_alertnames: ["AgentJobFailed", "EventBridge*"]
+# the most events one run posts; the rest are posted by the next run
+prometheus_event_max_per_run: 10
 # The forwarder's timer (OnCalendar, ending in UTC): every minute, or every 30 seconds. The seconds
 # between its runs (prometheus_alert_interval_seconds, vars/main.yml) are derived from it, so the
 # unreachable counter can never disagree with the timer.

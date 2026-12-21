@@ -41,14 +41,47 @@
   changed_when: true
   when: cape_net_xml is changed or cape_net_info.rc != 0
 
+- name: Read the network's state after the definition
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", net-info, "{{ cape_analysis_network_name }}"]
+  environment: {LC_ALL: C}
+  register: cape_net_state
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
 - name: Start the network now and at every boot
   ansible.builtin.command:
-    argv: [virsh, -c, "qemu:///system", "{{ item }}", "{{ cape_analysis_network_name }}"]
-  loop: [net-autostart, net-start]
-  register: cape_net_start
-  changed_when: cape_net_start.rc == 0
-  failed_when: cape_net_start.rc != 0 and 'already' not in cape_net_start.stderr
-  when: not ansible_check_mode
+    argv: [virsh, -c, "qemu:///system", "{{ item.verb }}", "{{ cape_analysis_network_name }}"]
+  loop:
+    - {verb: net-autostart, done: 'Autostart:\s+yes'}
+    - {verb: net-start, done: 'Active:\s+yes'}
+  loop_control:
+    label: "{{ item.verb }}"
+  changed_when: true
+  when: not ansible_check_mode and cape_net_state.stdout is not search(item.done)
+
+# upstream's libvirt command installs the dnsmasq package for its program; libvirt runs its own, and the packaged service
+# cannot have port 53 beside it: it stays failed and keeps an alert standing
+- name: Read whether the packaged dnsmasq service is wanted or failed
+  ansible.builtin.command:
+    argv: [systemctl, show, dnsmasq.service, -p, "LoadState,UnitFileState,ActiveState"]
+  register: cape_dnsmasq
+  changed_when: false
+  check_mode: false
+
+- name: Keep the packaged dnsmasq service off
+  ansible.builtin.systemd:
+    name: dnsmasq.service
+    enabled: false
+    state: stopped
+  when: "'LoadState=loaded' in cape_dnsmasq.stdout and 'UnitFileState=enabled' in cape_dnsmasq.stdout"
+
+- name: Clear its failed state
+  ansible.builtin.command:
+    argv: [systemctl, reset-failed, dnsmasq.service]
+  changed_when: true
+  when: "'ActiveState=failed' in cape_dnsmasq.stdout and not ansible_check_mode"
 
 - name: The defined network has the reach that was chosen
   ansible.builtin.include_tasks: network_reach.yml

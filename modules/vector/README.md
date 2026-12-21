@@ -40,7 +40,7 @@ live only in the private overlay.
    is a constant of the configuration; the peer is the socket source's own field; the line is the
    raw text. The stamp reads **no field of the event body** (a test holds every stamp to that).
 3. **Label and remap** (the sidecar, `roles/vector/files/hnx_modules/vector/sidecar.py` and `ocsf.py`).
-   - `labels.hnx_runtime` and `labels.hnx_tlp` are set by the core library's own rules,
+   - `labels.hnx_runtime`, `labels.hnx_known` and `labels.hnx_tlp` are set by the core library's own rules,
      `homelabnext.logpipeline.enrich` and `enrich_tlp`, from the rendered `runtime-labels.json` and
      `tlp-sources.json` (see below). The role copies the library's files **verbatim**
      (`homelabnext/tlp.py`, `homelabnext/logpipeline/*`) beside the sidecar; a test proves the list is
@@ -98,10 +98,15 @@ One event gives its labelled raw row and one row per class it maps to (a Wazuh a
 gives `raw_archive`, `detection_finding` and `authentication`). Row ids (`uid`) are the SHA-256 of the
 table, the route and the event: the same event always has the same id, which is the lake's replay key.
 
+The manager writes every alert to both of its streams, so the two routes split the tables: the alert
+stream writes `detection_finding` only, the archive stream (a superset of the alerts) writes everything
+else. An event below the manager's alert level therefore has a raw row and its activity rows, and no
+finding. A line that is not JSON keeps its raw row on either route.
+
 | Table | class_uid | Fed by |
 |---|---|---|
 | `detection_finding` | 2004 | manager alerts; sensor alerts |
-| `authentication` | 3002 | manager alerts and archives (sshd, pam and the authentication groups); a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog |
+| `authentication` | 3002 | manager archives (sshd, pam and the authentication groups); a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog |
 | `vulnerability_finding` | 2002 | the manager's vulnerability detector |
 | `compliance_finding` | 2003 | the manager's configuration assessment |
 | `file_activity` | 1001 | file integrity events |
@@ -114,10 +119,12 @@ table, the route and the event: the same event always has the same id, which is 
 The first five (authentication, detection_finding, dns_activity, network_activity,
 vulnerability_finding) are written in exactly the columns of the pinned lake schemas
 (`schemas/ocsf/*.v1.json`; a test validates the golden rows against them). `compliance_finding`,
-`file_activity`, `http_activity` and `process_activity` have **no pinned schema yet**: their rows
-follow the same flat conventions and are staged under their own table names for the lake writer to take
-once a schema is pinned (an undecided item in the PR). `raw_archive` is the source census's table; its
+`file_activity`, `http_activity` and `process_activity` are pinned by the lake writer
+(`modules/lake-writer/roles/lake_writer/files/schemas/*.v1.json`, one table each); their rows follow the same flat
+conventions and are staged under their own table names for the lake writer to take. `raw_archive` is the source census's table; its
 columns are the module's contract.
+
+Command-line values in `process_activity` are redacted at write, and the table stays TLP red.
 
 **Severity** is OCSF's `severity_id` (1 informational, 2 low, 3 medium, 4 high, 5 critical), derived from
 the severity the **source** grades, through a documented band table, never a rule level copied across
@@ -140,7 +147,8 @@ and the rule number stays in `finding_uid`: a detection id is never an engine ru
 - Bucket `vector_s3_bucket`, prefix `vector_s3_prefix` (default `lake-writer/staging/`); key
   `<prefix><table>/dt=%Y-%m-%d/hour=%H/<id>.ndjson.gz`. `dt` and `hour` are the **write** time (UTC),
   not the event's; the row's `time` is the event's.
-- A line is one JSON object: the row. Each row has `labels` (`hnx_tlp`, and `hnx_runtime` when set).
+- A line is one JSON object: the row. Each row has `labels` (`hnx_tlp`, `hnx_known`, and
+  `hnx_runtime` when set).
   The lake writer turns it into the lake row with `homelabnext.lake.rows.row_from_event` (the row's
   `tlp` is `labels.hnx_tlp`, never an event field) and refuses a row without a canonical label.
 - Delivery is **at least once**: a replayed line is the same `uid`, and the lake's content key makes it

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the job is code in the runtime release, so this proves the installed release answers
+# the retro command, records it, exports the state, then converges the settings and the units.
+#   ansible-playbook -i <inventory> modules/retro-hunt/playbooks/upgrade.yml
+- name: Upgrade the retro hunt
+  hosts: mod_retro_hunt_job
+  become: true
+  tasks:
+    - name: Prove the release and record it
+      ansible.builtin.include_role:
+        name: retro_hunt
+        tasks_from: upgrade
+    - name: Export the state first
+      ansible.builtin.include_role:
+        name: retro_hunt
+        tasks_from: export
+    - name: Converge
+      ansible.builtin.include_role:
+        name: retro_hunt

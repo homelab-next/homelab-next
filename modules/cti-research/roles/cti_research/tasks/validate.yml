@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Refuse a bad input before anything is read or written: the names that end up in unit names, paths
+# and the job table are checked here, so no later task has to trust them. The driver's own `validate`
+# command checks the installed files again.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - cti_research_logical_id is match('^[a-z][a-z0-9-]{0,14}\Z')
+      - cti_research_research_id is match('^[a-z][a-z0-9-]{0,62}\Z')
+      - cti_research_notify_id == '' or cti_research_notify_id is match('^[a-z][a-z0-9-]{0,62}\Z')
+      - cti_research_notify_topic is match('^[A-Za-z0-9_-]{1,64}\Z')
+      - cti_research_username_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - cti_research_passphrase_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - cti_research_username_ref != cti_research_passphrase_ref
+      - cti_research_notify_token_ref == '' or cti_research_notify_token_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - cti_research_lanes | length > 0
+      - cti_research_lanes | difference(['real', 'shadow']) | length == 0
+      - cti_research_jobs is mapping and cti_research_jobs | length > 0
+      - cti_research_jobs.keys() | reject('match', '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z') | list | length == 0
+      - cti_research_jobs.values() | map(attribute='report_type', default='') | difference(cti_research_report_types) | length == 0
+      - cti_research_jobs.values() | map(attribute='list', default='') | difference(cti_research_list_ids) | length == 0
+      - cti_research_jobs.values() | map(attribute='template', default='') | difference(cti_research_prompt_names) | length == 0
+      - cti_research_jobs.values() | map(attribute='tlp', default='amber') | difference(cti_research_tlps) | length == 0
+      - cti_research_jobs.values() | map(attribute='subject', default='') | reject('match', '^[^{}\x00-\x1f]{1,200}\Z') | list | length == 0
+      - cti_research_jobs.values() | map(attribute='max_age_s', default=0) | map('int', 0) | select('lt', 60) | list | length == 0
+      - cti_research_jobs.values() | map(attribute='max_runtime_s', default=1) | map('int', 0) | select('lt', 1) | list | length == 0
+      - cti_research_source_lists is mapping and cti_research_source_list_entries is mapping and cti_research_prompts is mapping
+      - cti_research_source_list_entries.keys() | difference(cti_research_list_ids) | length == 0
+      - cti_research_min_report_chars | int >= 1 and cti_research_min_sources | int >= 0
+      - cti_research_poll_interval_s | int >= 1
+      - >-
+        [cti_research_config_dir, cti_research_data_root, cti_research_bin_dir]
+        | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z') | list | length == 0
+    fail_msg: >-
+      cti-research: an input is invalid (the instance id of at most 15 characters, the registry ids, secret
+      references, the lanes, and every job: a slug name, a known report type, an existing source list and
+      prompt template, a known TLP, a subject of 1 to 200 characters without braces, max_age_s of at least 60)
+  tags: [readiness, health, backup, export, restore, upgrade]

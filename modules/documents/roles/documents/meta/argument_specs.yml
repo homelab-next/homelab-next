@@ -12,7 +12,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 3.4.2).
-        default: ghcr.io/paperless-ngx/paperless-ngx:3.4.2@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84
+        default: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
       documents_broker_image:
         type: str
         description: repository:tag@sha256:<digest> of the broker image.
@@ -199,7 +199,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 3.4.2).
-        default: ghcr.io/paperless-ngx/paperless-ngx:3.4.2@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84
+        default: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
       documents_broker_image:
         type: str
         description: repository:tag@sha256:<digest> of the broker image.
@@ -370,7 +370,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 3.4.2).
-        default: ghcr.io/paperless-ngx/paperless-ngx:3.4.2@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84
+        default: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
       documents_broker_image:
         type: str
         description: repository:tag@sha256:<digest> of the broker image.
@@ -540,7 +540,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 3.4.2).
-        default: ghcr.io/paperless-ngx/paperless-ngx:3.4.2@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84
+        default: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
       documents_broker_image:
         type: str
         description: repository:tag@sha256:<digest> of the broker image.
@@ -711,7 +711,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 3.4.2).
-        default: ghcr.io/paperless-ngx/paperless-ngx:3.4.2@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84
+        default: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
       documents_broker_image:
         type: str
         description: repository:tag@sha256:<digest> of the broker image.
@@ -886,7 +886,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 3.4.2).
-        default: ghcr.io/paperless-ngx/paperless-ngx:3.4.2@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84
+        default: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
       documents_broker_image:
         type: str
         description: repository:tag@sha256:<digest> of the broker image.
@@ -1061,7 +1061,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 3.4.2).
-        default: ghcr.io/paperless-ngx/paperless-ngx:3.4.2@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84
+        default: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
       documents_broker_image:
         type: str
         description: repository:tag@sha256:<digest> of the broker image.

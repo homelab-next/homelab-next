@@ -18,7 +18,9 @@ The runtime label:
   one event per record, in order.
 * Each returned event's ``hnx_runtime`` label is the table's value for the observed address
   (``model`` or ``none``); an address the table does not hold, an absent one, or a value that is
-  not a bare IP address (a port, a zone id, a host name) gives an event **without** the label.
+  not a bare IP address (a port, a zone id, a host name) gives an event **without** that label.
+  ``hnx_known`` is ``true`` for an address in the table and ``false`` for every other value,
+  including an absent or invalid observed address.
   The event's own label, nested (``labels.hnx_runtime``) or as the flat dotted key
   (``"labels.hnx_runtime"``, which the engine also reads), is never kept, nor is any spelling of
   either that differs only in case or surrounding white space (a back end that folds field names

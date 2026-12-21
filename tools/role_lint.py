@@ -56,6 +56,7 @@ RULES = {
     "RL012": "a task uses the shell/raw module, or gives command a templated free-form string",
     "RL013": "a task or variable turns TLS certificate validation off (validate_certs: false)",
     "RL014": "a privileged container, a container-runtime socket mount or an interpolated bind source appears in defaults/vars/templates",
+    "RL015": "a role runs a known database image but declares no <role>_recovery entry (ADR-0042)",
     "PB001": "a playbook targets a hostname instead of a capability group",
     "PB002": "a playbook has no hosts: pattern",
 }
@@ -551,6 +552,36 @@ def _check_container_escape(role: Path, defaults: dict[str, Any], findings: list
                     )
 
 
+# A database engine the export job and the recovery block know by image name (ADR-0042 decision 2).
+DB_IMAGE = re.compile(
+    r"^(?:pg-|pg_|postgres|postgis|pgvector|timescaledb|percona|mariadb|mysql|opensearch|elasticsearch)"
+)
+
+
+def _check_recovery(role: Path, defaults: dict[str, Any], findings: list[Finding]) -> None:
+    """RL015: a role that runs a known database image names how it is recovered, as a non-empty
+    ``<role>_recovery`` mapping (the entries of the registry row's ``recovery`` block)."""
+    if defaults.get(f"{role.name}_recovery", (None, None))[1]:
+        return
+    for sub in ("defaults", "vars", "templates"):
+        base = role / sub
+        if not base.is_dir():
+            continue
+        for f in sorted(p for p in base.rglob("*") if p.is_file()):
+            for n, line in _strip_comments(f.read_text(encoding="utf-8", errors="replace")):
+                m = re.search(r"\bimage:\s*['\"]?([^\s'\"#{]+)", line) or re.search(
+                    r"_image\w*:\s*['\"]?([^\s'\"#{]+)", line
+                )
+                if m and DB_IMAGE.match(m.group(1).rsplit("/", 1)[-1]):
+                    findings.append(
+                        Finding(
+                            "RL015",
+                            f"{f}:{n}",
+                            f"database image '{m.group(1)}' with no {role.name}_recovery entry",
+                        )
+                    )
+
+
 def lint_role(role: Path) -> list[Finding]:
     findings: list[Finding] = []
     role = Path(role)
@@ -562,6 +593,7 @@ def lint_role(role: Path) -> list[Finding]:
     _check_images(role, findings)
     _check_tasks(role, findings)
     _check_container_escape(role, defaults, findings)
+    _check_recovery(role, defaults, findings)
     return findings
 
 

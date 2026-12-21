@@ -32,6 +32,12 @@ func TestEffectivePriority_MatchesSpecFormula(t *testing.T) {
 	}
 }
 
+func TestEffectivePriority_FutureCreatedAtDoesNotInflatePriority(t *testing.T) {
+	if got := EffectivePriority(50, -3600); got != 50 {
+		t.Fatalf("EffectivePriority with future CreatedAt = %d, want 50", got)
+	}
+}
+
 func TestPickNext_LowerEffectivePriorityWinsSeqTieBreaks(t *testing.T) {
 	now := time.Now()
 	old := &store.Job{RunID: "old", Priority: 60, Seq: 2, CreatedAt: now.Add(-3600 * time.Second)} // 60 - 20 = 40
@@ -393,5 +399,23 @@ func TestKeyOf_ComparesTasksByDigest(t *testing.T) {
 	old2 := &store.Job{RunID: "o2", AgentKey: "watcher", SubmittedBy: "alice"}
 	if keyOf(old1) == keyOf(old2) {
 		t.Fatal("two rows without a digest were taken for one task")
+	}
+}
+
+// An agent's latest finished job is what tells a failure a later job answered from one nothing did.
+func TestCounters_LastByAgentIsTheLatestFinishedJob(t *testing.T) {
+	sch := &Scheduler{}
+	sch.counters.record("triage", store.StateFailed, 1)
+	sch.counters.record("other", store.StateDone, 1)
+	got := sch.Counters().LastByAgent
+	if !got["triage"].Failed || got["other"].Failed || got["triage"].At.IsZero() {
+		t.Fatalf("after one failure: %+v", got)
+	}
+	sch.counters.record("triage", store.StateDone, 1) // the retry answered it
+	if got := sch.Counters().LastByAgent; got["triage"].Failed {
+		t.Fatalf("a later success left the agent failed: %+v", got)
+	}
+	if sch.Counters().FailedByAgent["triage"] != 1 {
+		t.Fatalf("the failure count must still hold the failure: %+v", sch.Counters())
 	}
 }

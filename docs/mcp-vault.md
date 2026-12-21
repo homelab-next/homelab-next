@@ -1,6 +1,6 @@
 ---
-summary: "The scoped vault server: reads by line, section and search, newest-first paged listing, and compare-and-swap state writes with the sync's outbox record."
-summary_of: outline:sha256:620201a4904fc409
+summary: "The scoped vault server: line, section and search reads, newest-first listing, verdicts, proposals waiting, a loopback listener and state writes."
+summary_of: outline:sha256:d33e193f955ff910
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -52,6 +52,93 @@ may see under that prefix, outbox and snapshot together), `offset`, `next_offset
 the next page, `null` when done) and `truncated` (more entries follow). To reach the oldest,
 page on `next_offset`; the newest are on the first page. Scope is the same as before: a prefix
 outside the caller's readable prefixes is refused, and pending outbox notes are listed.
+
+## Verdicts: `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?)`
+
+For an adjudicator (a validator that fact-checks the proposals waiting for a person). The readers
+of an adjudication (the approvals console, the validator's own "already judged" test) find it by
+**the proposal's file name**, not by the time a note was written, which is what `write_finding`
+names it. A lane opts in with `verdicts: true`; it then has `write_verdict` **instead of**
+`write_finding` (so the only note it can file is a verdict), needs a `findings_prefix`, and cannot
+also write `proposed/`:
+
+```yaml
+lanes:
+  real:
+    findings_prefix: agents/findings/adjudication/
+    writable: [agents/findings/adjudication/]
+    readable: [proposed/, agents/findings/]
+    verdicts: true
+```
+
+* **Name.** The note is `<findings_prefix><proposal>`. `proposal` is a plain file name (no `/`,
+  no leading dot, at most 200 characters, ending `.md`) of a note that is in `proposed/` of the
+  snapshot at that moment; anything else is refused and nothing is written. A proposal decided
+  meanwhile (moved out of `proposed/`) is refused the same way.
+* **Front matter.** `type: finding`, `agent`, `date`, `time`, `verdict: LABEL` (unquoted, a line of
+  its own: the console reads it with a line-anchored `[A-Z][A-Z-]+`), `status: "LABEL"`,
+  `severity`, `title` and `proposal` (both the proposal's name). `LABEL` is one of `VALIDATED`,
+  `VALIDATED-WITH-CAVEATS`, `STALE`, `SCOPE-MISMATCH`, `DUPLICATE`, `SUPERSEDED`, `NOT-URGENT`,
+  `CONTRADICTED` (the set the validator uses; any other label is refused).
+* **Stamp (server-side).** The server adds `proposal_sha256` (sha256 of the proposal's bytes in
+  `proposed/` of the snapshot as it read them for this call) and `written_at` (UTC,
+  `YYYY-MM-DDTHH:MM:SSZ`), both double-quoted. A caller cannot set them; an argument of that name
+  is ignored. A reader that wants "this verdict judged this text" compares the sha with its own
+  sha of the proposal: an edit after the verdict shows as a mismatch.
+* **Structured fields (optional).** `duplicate_of`, `superseded_by` and `new_items` are lists of
+  at most 10 one-line strings (200 characters each), written as YAML block lists after the stamp.
+  `duplicate_of` entries are a file name (looked for in `proposed/`, then each folder under
+  `human/`), `proposed/<name>` or `human/<folder>/<name>`; the note keeps the resolved path. A
+  `DUPLICATE` verdict without a non-empty `duplicate_of` is refused, and so is any entry that
+  names no plain file there, or the proposal itself, so the model must name real files.
+  `SUPERSEDED` likewise needs `superseded_by`: files as above, or `event: <text>`. `new_items` is
+  what the proposal adds that the duplicates do not cover. Readers treat all of these fields, and
+  the stamp, as optional: verdicts filed before they existed have none.
+* **Replacing.** A second verdict on the same proposal replaces this lane's own earlier note: a
+  hidden temporary file in the same directory, `fsync`, then a `rename`, so a reader sees the old
+  note or the new one, never half. This is the only overwrite the server makes. A name that exists
+  only in `snapshot/` (a verdict from before, or one already carried into the vault) is refused
+  ("already has a verdict"), and a link at the destination is refused, not followed.
+* **What the sync must do.** The outbox-to-vault sync of this lab delivers each note once, by path
+  and content hash, and refuses a changed copy ("delivered before with different content"), so a
+  replaced verdict is not carried into the vault until that sync accepts a replacement of a lane's
+  own verdict. An adjudicator should therefore skip a proposal that already has a verdict and
+  replace one only when asked to.
+
+## Proposals waiting: `list_proposals_waiting()`
+
+For a reader that only has to say what is waiting on a person (PARLEY, the voice agent). A lane
+opts in with `proposals: true`; the tool takes no argument, so there is nothing to word a request
+with, and it reads only `proposed/` and `agents/findings/adjudication/`: the lane needs no `readable`
+entry (and gets no other read from the flag). The lane below can do nothing else but this:
+
+```yaml
+lanes:
+  real: {writable: [], proposals: true}
+```
+
+* **Which notes.** The plain `.md` files directly in `proposed/` of `outbox/` and `snapshot/`
+  (a link, a sub-folder or another extension is skipped), newest first, at most 50; `total` counts
+  all of them and `truncated` says more exist. Only the 200 newest names are read, and only the
+  first 4096 bytes of each (its front matter), so a large note costs the same as a small one.
+* **Each row.** `name` (the file name), `title` (the front matter's, else the name), `type`,
+  `severity`, `status`, `created` (UTC: the front matter's `date` and `time`, else the file's
+  modification time), `age_s` (seconds from `created` to now) and `verdict`: the label of the
+  verdict filed as `agents/findings/adjudication/<name>` (a `verdict: LABEL` line, or `Verdict:
+  LABEL`; `LABEL` is `[A-Z][A-Z-]+`), or `""` when there is none, so the proposal is not yet
+  validated. The label is not checked against the verdict set above: a person is the judge.
+* **Text is data.** A title is written by an agent; a client that passes it on treats it as
+  untrusted text.
+
+## Loopback for a caller that may only use loopback: `listen_loopback`
+
+`listen_host` stays the one address the server binds. `listen_loopback: true` (only with a
+`listen_host` that is not itself loopback) also binds the loopback address on the same `listen_port`, with
+the same vault, callers and lanes: one more listener, nothing else changes. Who is asking works
+as before, because a loopback connection has a table entry too (local = the peer, remote = the
+server, both loopback). PARLEY's settings accept only loopback server URLs, so its server URL is
+`http://<loopback address>:<listen_port>/mcp`; the deployment's firewall must not open the port to other
+hosts on loopback's behalf (loopback is not reachable from another host).
 
 ## State files: `write_state_file(path, body, expected_revision)`
 

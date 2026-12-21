@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every value lands in a udev rule, where a stray quote or newline is a second rule: only a plain PCI id
+# (0x and four hex digits - never an address) and a known method of the kernel's own list are accepted.
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - pci_reset_method_devices is defined
+      - pci_reset_method_devices is sequence and pci_reset_method_devices is not string
+      - pci_reset_method_devices | length > 0
+      - pci_reset_method_devices | select('mapping') | list | length == pci_reset_method_devices | length
+      - pci_reset_method_devices | map(attribute='vendor') | map('string') | reject('match', pci_reset_method_id_pattern) | list | length == 0
+      - pci_reset_method_devices | map(attribute='device') | map('string') | reject('match', pci_reset_method_id_pattern) | list | length == 0
+      - pci_reset_method_devices | map(attribute='method') | map('string') | difference(pci_reset_method_known_methods) | length == 0
+      - >-
+        (pci_reset_method_devices | map(attribute='vendor') | map('lower')
+         | zip(pci_reset_method_devices | map(attribute='device') | map('lower'))
+         | map('join', ':') | list | unique | length) == pci_reset_method_devices | length
+      - pci_reset_method_sysfs_dir is match(pci_reset_method_path_pattern)
+      - pci_reset_method_rules_dir is match(pci_reset_method_path_pattern)
+      - pci_reset_method_textfile_dir is match(pci_reset_method_path_pattern)
+      - pci_reset_method_conf_dir is match(pci_reset_method_path_pattern)
+      - pci_reset_method_libexec_dir is match(pci_reset_method_path_pattern)
+      - pci_reset_method_systemd_dir is match(pci_reset_method_path_pattern)
+      - pci_reset_method_last_run_dir is match(pci_reset_method_path_pattern)
+      - pci_reset_method_last_run_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - pci_reset_method_udevadm_cli is match(pci_reset_method_cli_pattern)
+      - pci_reset_method_systemctl_cli is match(pci_reset_method_cli_pattern)
+      - pci_reset_method_interval is match(pci_reset_method_calendar_pattern)
+    fail_msg: >-
+      pci_reset_method: devices must be a non-empty list of {vendor, device, method} with PCI ids of the form
+      0x1234 (never an address), one of {{ pci_reset_method_known_methods | join(', ') }} as method, and no
+      class twice; plain absolute paths and command names and a plain systemd calendar
+  tags: [health, readiness]

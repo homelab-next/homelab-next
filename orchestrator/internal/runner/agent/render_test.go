@@ -127,3 +127,29 @@ func TestRender_TheDigestFollowsTheProfile(t *testing.T) {
 		t.Fatal("the grants file does not follow the profile")
 	}
 }
+
+// The status hub's token is a sealed credential of every unit when the deploy asks, and in no
+// unit otherwise (a unit whose credential file is missing does not start).
+func TestRender_TheActivityTokenIsASealedCredentialOnlyWhenAsked(t *testing.T) {
+	line := "LoadCredentialEncrypted=activity-token:/etc/credstore.encrypted/hnx-agent-triage.activity-token\n"
+	off, err := RenderUnits(renderCfg(), []UnitProfile{{Slug: "triage"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(off["etc/systemd/system/hnx-agent-triage@.service"].Data), "activity-token") {
+		t.Fatal("the token is loaded without being asked for")
+	}
+	cfg := renderCfg()
+	cfg.ActivityToken = true
+	on, err := RenderUnits(cfg, []UnitProfile{{Slug: "triage"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := string(on["etc/systemd/system/hnx-agent-triage@.service"].Data)
+	if !strings.Contains(tmpl, line) {
+		t.Fatalf("the unit lacks %q:\n%s", line, tmpl)
+	}
+	if strings.Count(tmpl, "activity-token") != 2 {
+		t.Fatalf("the token is named outside its one line:\n%s", tmpl)
+	}
+}

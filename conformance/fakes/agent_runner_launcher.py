@@ -64,7 +64,7 @@ MAX_ANSWER_BYTES = 1 << 20
 GATEWAY_WAIT_S = 2.0
 POLL_S = 0.05
 #: the classes an ``end`` record may claim, and which of them the gateway must corroborate
-CLAIMABLE = ("ContextExceeded", "ToolCallParse", "TurnCap", "ConcurrencyLimited")
+CLAIMABLE = ("ContextExceeded", "ToolCallParse", "TurnCap", "ConcurrencyLimited", "Stalled")
 
 
 def _depth(v: Any, d: int = 1) -> int:

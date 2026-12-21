@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# The update relay (modules/update-relay): one Squid container, no state, no secret.
+# update_relay_bind (required): the guest's own IPv4 address the relay listens on (never all interfaces)
+# update_relay_clients: the clients, each {name, address, domains}; empty means the relay refuses everybody
+update_relay_clients: []
+# the official Canonical-maintained squid image (docker.io/ubuntu/squid, a chiselled build run by
+# pebble as a non-root user), pinned by tag and digest
+update_relay_image: "docker.io/ubuntu/squid:7.2-26.04_stable@sha256:0f742e6877a7f1dfd8cd0d1af4911fda2f917fe89f7efde733b30c2b8a7ee8dd"
+update_relay_port: 3128
+update_relay_dir: /opt/compose/update-relay
+update_relay_owner: root
+update_relay_group: root
+# the module's data root on its host: etc/ holds the rendered squid.conf (the container's /etc/squid)
+update_relay_data_root: /var/lib/hnx-modules/update-relay
+# the image's own non-root user and group (pebble runs squid as it)
+update_relay_uid: 584792
+update_relay_gid: 584792
+# the container limit; the guest's footprint (1024 MB) is above it
+update_relay_mem_limit: 512m
+update_relay_start: true
+update_relay_validate_with_docker: true
+update_relay_health_timeout: 15

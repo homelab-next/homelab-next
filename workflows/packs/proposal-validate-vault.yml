@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# A04: a vault proposal that lands at the broker (the vault bridge files each one as a `vault.gate`
+# request that needs a person's approval) starts one proposal-validator job at once, instead of on
+# the next timer tick.  A01 covers the records-inbox lane (`proposal.file`); the vault bridge does
+# not use that lane, so no `proposal.created` event exists for these proposals.  The broker does
+# emit `homelabnext.decision.requested` for every request it holds for approval, naming the action,
+# so this pack keys on that event with action `vault.gate`.
+# The event carries the broker request id and not the proposal's file name, so the step sends NO
+# task_description (the profile's standing task picks the oldest proposal still without a verdict,
+# as the hourly fallback does) and one job is enough for a burst: the rule coalesces on the source
+# (workflows/stackstorm.yml).  A job per file name needs the name in the event, which is a change
+# to the broker's emission (operator-only paths).  The event id is the idempotency key, so a
+# redelivered event cannot queue a second job.  Priority 40 matches A01.
+pack: proposal-validate-vault
+version: 1
+description: Queue one proposal-validator job when a vault proposal lands at the broker for approval.
+trigger:
+  event: homelabnext.decision.requested
+  where:
+    - {ref: $event.source, equals: "svc:broker"}  # the producer: the broker's approval hold
+    - {ref: $event.data.action, equals: "vault.gate"}  # the vault bridge's filing action
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: proposal-validator
+      idempotency_key: $event.id
+      priority: 40
+fixtures:
+  - name: vault-proposal-queues-a-validator-job
+    event:
+      specversion: "1.0"
+      id: evt-vault-0001
+      source: svc:broker
+      type: homelabnext.decision.requested
+      time: "2026-01-01T00:00:00Z"
+      subject: req-0001
+      data:
+        decision_id: req-0001
+        spec: broker-approval
+        subject: requests/req-0001.json
+        action: vault.gate
+        actor: profile:vault
+        request_digest: "0000000000000000000000000000000000000000000000000000000000000000"
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params:
+            agent_key: proposal-validator
+            idempotency_key: evt-vault-0001
+            priority: 40
+          result: executed
+  - name: another-held-action-ignored
+    event:
+      specversion: "1.0"
+      id: evt-vault-0002
+      source: svc:broker
+      type: homelabnext.decision.requested
+      time: "2026-01-01T00:05:00Z"
+      subject: req-0002
+      data:
+        decision_id: req-0002
+        spec: broker-approval
+        subject: requests/req-0002.json
+        action: deploy.run
+        actor: profile:workflow-agents
+        request_digest: "0000000000000000000000000000000000000000000000000000000000000000"
+    expect:
+      triggered: false
+      calls: []

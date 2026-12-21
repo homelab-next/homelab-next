@@ -32,6 +32,7 @@ ROLE_RULES = [
     "RL012",
     "RL013",
     "RL014",
+    "RL015",
 ]
 
 
@@ -61,18 +62,23 @@ SHIPPED = [
     "aide",
     "auditd",
     "broker",
+    "broker_link",
     "chrony",
     "clamav",
     "compose_app",
     "config_leak_scan",
     "disk_encryption_check",
     "docker_engine",
+    "drift_check",
     "etckeeper",
     "events_bus",
     "example_service",
+    "gpu_watchdog",
     "greenbone_target",
     "hardware_metrics",
     "hnx_runtime",
+    "host_backup",
+    "kernel_module_options",
     "last_run",
     "lynis",
     "model_store",
@@ -83,6 +89,7 @@ SHIPPED = [
     "nvidia_container_toolkit",
     "open_webui",
     "os_hardening",
+    "pci_reset_method",
     "restore_drill",
     "rkhunter",
     "rsyslog_forward",
@@ -427,3 +434,26 @@ def _task(module, args):
 def test_rl005_skips_a_package_name_and_still_catches_a_hostname(tmp_path, tasks, defaults, bad):
     found = mutate(tmp_path, main_tasks=tasks, defaults=defaults)
     assert ("RL005" in rules(found)) is bad, found
+
+
+@pytest.mark.parametrize(
+    "template, defaults, bad",
+    [
+        ("services:\n  db:\n    image: postgres:16@sha256:" + "0" * 64 + "\n", "", True),
+        ("services:\n  db:\n    image: docker.io/library/mariadb:11\n", "", True),
+        ("services:\n  db:\n    image: pgvector/pgvector:pg16\n", "", True),
+        (None, 'demo_role_db_image: "opensearch:2"\n', True),
+        (
+            "services:\n  db:\n    image: postgres:16\n",
+            "demo_role_recovery:\n  main: {method: pg-dump}\n",
+            False,
+        ),
+        ("services:\n  db:\n    image: postgres:16\n", "demo_role_recovery: {}\n", True),
+        ("services:\n  app:\n    image: example/app:1\n", "", False),
+        ("services:\n  db:\n    image: {{ demo_role_db_image }}\n", "", False),
+        ("# image: postgres:16 is named in a comment only\nservices: {}\n", "", False),
+    ],
+)  # fmt: skip
+def test_rl015_a_database_image_needs_a_recovery_entry(tmp_path, template, defaults, bad):
+    found = mutate(tmp_path, template=template, defaults=defaults)
+    assert ("RL015" in rules(found)) is bad, found

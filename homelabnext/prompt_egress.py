@@ -1,0 +1,481 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Prompt check: look at the text of a prompt before it leaves for a cloud model.
+
+TLP admission (``tlp_egress``) judges the *label* of a request; this looks at the *text*. The
+whole prompt is scanned and any hit refuses it. Nothing is cleaned or cut, and neither the
+verdict nor its record ever holds the prompt, a matched value or a deny-list term: only class
+names, counts, line numbers, the prompt's SHA-256 and its size.
+
+Classes: ``private-key``, ``jwt``, ``token``, ``secret`` and ``denylist`` (from
+:meth:`homelabnext.agent.screen.Screener.find`, reused as it is), ``private-address`` (RFC 1918,
+CGNAT, link-local, loopback and ULA addresses; public and documentation addresses pass),
+``raw-log`` (plain counting of log-shaped lines), ``unscannable`` (not UTF-8, or larger than the
+bound), ``call-shape`` (the guarded client was called with an argument shape the guard does not
+allow, see :func:`parse_client_call`) and ``error`` (a fault inside the check, a settings file that cannot be read).
+
+It fails closed: any error is a refusal. ``mode: observe`` reports what would be refused and
+lets the call through (verdict ``observed``); it exists for the first days on real prompts.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from homelabnext.agent.screen import Screener
+
+#: bump when a class or a detector changes meaning; it is written on every record
+RULE_VERSION = "1"
+
+ALLOWED, REFUSED, OBSERVED = "allowed", "refused", "observed"
+MODES = ("enforce", "observe")
+CLASSES = (
+    "private-key",
+    "jwt",
+    "token",
+    "secret",
+    "denylist",
+    "private-address",
+    "raw-log",
+    "unscannable",
+    "call-shape",
+    "error",
+)
+#: the classes the screener names itself
+_SCREEN_CLASSES = ("private-key", "jwt", "token", "secret", "denylist")
+#: line numbers kept per class in a record (the count is always whole)
+MAX_LINES_LISTED = 20
+
+
+class SettingsError(ValueError):
+    """The settings file or a value in it cannot be used (the check then refuses)."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The site's settings for the check. The numbers are settings, not constants of the rule."""
+
+    mode: str = "enforce"
+    #: a prompt larger than this many bytes is refused as unscannable
+    max_bytes: int = 1_000_000
+    #: a prompt with this many log-shaped lines or more is refused as a raw log
+    raw_log_max_lines: int = 20
+    #: ... or with this share of its non-empty lines log-shaped, once it has the lines below
+    raw_log_max_share: float = 0.5
+    raw_log_share_min_lines: int = 5
+    #: deny-list lines (a literal term, or ``re:<regex>``), as the leak scanner reads them
+    denylist: tuple[str, ...] = ()
+    #: exact values known to be public (a vendor's example key); each lets that value through
+    allow: tuple[str, ...] = field(default=(), repr=False)
+
+    def __post_init__(self) -> None:
+        if self.mode not in MODES:
+            raise SettingsError(f"mode must be one of {list(MODES)}")
+        for name in ("max_bytes", "raw_log_max_lines", "raw_log_share_min_lines"):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise SettingsError(f"{name} must be a positive integer")
+        share = self.raw_log_max_share
+        if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1:
+            raise SettingsError("raw_log_max_share must be a number above 0 and at most 1")
+        for name in ("denylist", "allow"):
+            v = getattr(self, name)
+            if not isinstance(v, tuple) or not all(isinstance(x, str) and x for x in v):
+                raise SettingsError(f"{name} must be a list of non-empty strings")
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any]) -> Settings:
+        known = {
+            "mode",
+            "max_bytes",
+            "raw_log_max_lines",
+            "raw_log_max_share",
+            "raw_log_share_min_lines",
+            "denylist",
+            "denylist_file",
+            "allow",
+        }
+        unknown = set(raw) - known
+        if unknown:
+            raise SettingsError(f"unknown settings {sorted(unknown)}")
+        kw: dict[str, Any] = {k: v for k, v in raw.items() if k not in ("denylist_file",)}
+        terms: list[str] = []
+        for key in ("denylist", "allow"):
+            if key in kw:
+                v = kw[key]
+                if not isinstance(v, list):
+                    raise SettingsError(f"{key} must be a list of non-empty strings")
+                kw[key] = tuple(v)
+        if "denylist" in kw:
+            terms.extend(kw["denylist"])
+        if "denylist_file" in raw:
+            path = raw["denylist_file"]
+            if not isinstance(path, str) or not path:
+                raise SettingsError("denylist_file must be a path")
+            try:
+                lines = Path(path).read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeError) as exc:
+                raise SettingsError(f"denylist_file cannot be read ({type(exc).__name__})") from exc
+            terms.extend(s.strip() for s in lines if s.strip() and not s.lstrip().startswith("#"))
+        if terms:
+            kw["denylist"] = tuple(terms)
+        return cls(**kw)
+
+    @classmethod
+    def load(cls, path: str | Path) -> Settings:
+        """Read a JSON settings file; anything unreadable raises :class:`SettingsError`."""
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise SettingsError(f"settings cannot be read ({type(exc).__name__})") from exc
+        if not isinstance(raw, dict):
+            raise SettingsError("settings must be a JSON object")
+        return cls.from_mapping(raw)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """The outcome of one check. Holds no prompt text and no matched value."""
+
+    verdict: str  # allowed | refused | observed
+    classes: dict[str, dict[str, Any]]  # class -> {"count": n, "lines": [...]}
+    sha256: str
+    size: int
+    mode: str = "enforce"
+    rule_version: str = RULE_VERSION
+
+    @property
+    def refused(self) -> bool:
+        return self.verdict == REFUSED
+
+    def record(
+        self,
+        *,
+        caller: str = "",
+        provider: str = "",
+        model: str = "",
+        release_id: str | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """The one JSON-serialisable line written per decision."""
+        stamp = (now or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="seconds")
+        return {
+            "time": stamp,
+            "caller": caller,
+            "destination": {"provider": provider, "model": model},
+            "sha256": self.sha256,
+            "size": self.size,
+            "verdict": self.verdict,
+            "mode": self.mode,
+            "classes": self.classes,
+            "rule_version": self.rule_version,
+            "release_id": release_id,
+        }
+
+
+# ------------------------------------------------------------------ detectors
+Hits = dict[str, list[int]]  # class -> line numbers (1-based), one entry per hit
+
+_TS_RE = re.compile(r"^\s*\[?\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}")
+_SYSLOG_RE = re.compile(
+    r"^\s*(?:<\d{1,3}>)?[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\S+\s+\S+"
+)
+_JSON_TIME_RE = re.compile(r'"(?:@?timestamp|time|ts|datetime)"\s*:')
+_KV_RE = re.compile(r"(?<![\w.-])[A-Za-z_][\w.-]{0,40}=(?:\"[^\"]*\"|\S+)")
+_KV_DENSE = 4
+
+
+def _log_shaped(line: str) -> bool:
+    if _TS_RE.match(line) or _SYSLOG_RE.match(line):
+        return True
+    s = line.strip()
+    if s.startswith("{") and s.endswith("}") and _JSON_TIME_RE.search(s):
+        return True
+    return len(_KV_RE.findall(line)) >= _KV_DENSE
+
+
+def _line_of(starts: list[int], pos: int) -> int:
+    lo, hi = 0, len(starts)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if starts[mid] <= pos:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+def _line_starts(text: str) -> list[int]:
+    starts = [0]
+    starts.extend(m.end() for m in re.finditer("\n", text))
+    return starts
+
+
+def _detect_screen(text: str, settings: Settings, starts: list[int]) -> Hits:
+    out: Hits = {}
+    screener = Screener(types=_SCREEN_CLASSES, denylist=list(settings.denylist))
+    allow = set(settings.allow)
+    for s, e, typ, value in screener.find(text):
+        if text[s:e] in allow or value in allow:
+            continue
+        out.setdefault(typ, []).append(_line_of(starts, s))
+    return out
+
+
+def _detect_private_address(text: str, settings: Settings, starts: list[int]) -> Hits:
+    every = Screener(types=["ip"], redact_private_ips=True).find(text)
+    public = {
+        (s, e) for s, e, _t, _v in Screener(types=["ip"], redact_private_ips=False).find(text)
+    }
+    allow = set(settings.allow)
+    lines = [
+        _line_of(starts, s)
+        for s, e, _t, v in every
+        if (s, e) not in public and text[s:e] not in allow and v not in allow
+    ]
+    return {"private-address": lines} if lines else {}
+
+
+def _detect_raw_log(text: str, settings: Settings, starts: list[int]) -> Hits:
+    shaped: list[int] = []
+    non_empty = 0
+    for n, line in enumerate(text.split("\n"), 1):
+        if not line.strip():
+            continue
+        non_empty += 1
+        if _log_shaped(line):
+            shaped.append(n)
+    too_many = len(shaped) >= settings.raw_log_max_lines
+    too_dense = (
+        non_empty >= settings.raw_log_share_min_lines
+        and len(shaped) / non_empty >= settings.raw_log_max_share
+    )
+    return {"raw-log": shaped} if shaped and (too_many or too_dense) else {}
+
+
+#: the detectors, run in order; each returns class -> line numbers. A fault in one refuses.
+DETECTORS: tuple[Callable[[str, Settings, list[int]], Hits], ...] = (
+    _detect_screen,
+    _detect_private_address,
+    _detect_raw_log,
+)
+
+
+def _summarise(hits: Hits) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for cls in CLASSES:
+        lines = hits.get(cls)
+        if lines:
+            out[cls] = {"count": len(lines), "lines": sorted(set(lines))[:MAX_LINES_LISTED]}
+    return out
+
+
+def _verdict(hits: Hits, sha: str, size: int, settings: Settings) -> Verdict:
+    classes = _summarise(hits)
+    if not classes:
+        return Verdict(ALLOWED, {}, sha, size, settings.mode)
+    verdict = OBSERVED if settings.mode == "observe" else REFUSED
+    return Verdict(verdict, classes, sha, size, settings.mode)
+
+
+def check(prompt: str | bytes, settings: Settings | None = None) -> Verdict:
+    """Check one whole prompt (system text plus user text). Never raises: a fault refuses."""
+    sha, size = "", 0
+    try:
+        settings = settings if settings is not None else Settings()
+        raw = prompt.encode("utf-8", "surrogatepass") if isinstance(prompt, str) else bytes(prompt)
+        sha, size = hashlib.sha256(raw).hexdigest(), len(raw)
+        if size > settings.max_bytes:
+            return Verdict(REFUSED, _summarise({"unscannable": [0]}), sha, size, settings.mode)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return Verdict(REFUSED, _summarise({"unscannable": [0]}), sha, size, settings.mode)
+        starts = _line_starts(text)
+        hits: Hits = {}
+        for detector in DETECTORS:
+            for cls, lines in detector(text, settings, starts).items():
+                hits.setdefault(cls, []).extend(lines)
+        return _verdict(hits, sha, size, settings)
+    except Exception:  # fail closed: the cause is not echoed, it could carry the prompt
+        mode = settings.mode if isinstance(settings, Settings) else "enforce"
+        return Verdict(REFUSED, _summarise({"error": [0]}), sha, size, mode)
+
+
+def failed(reason_class: str = "error") -> Verdict:
+    """The verdict for a refusal before any prompt was read (for instance, unreadable settings)."""
+    if reason_class not in CLASSES:
+        reason_class = "error"
+    return Verdict(REFUSED, _summarise({reason_class: [0]}), "", 0, "enforce")
+
+
+# ------------------------------------------------------------------ the CLI guard (door A)
+#: exit code of a refused call: the client was not started
+EXIT_REFUSED = 3
+#: exit code when the client could not be started after an allowed check
+EXIT_NO_CLIENT = 127
+
+_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$")
+
+
+@dataclass(frozen=True)
+class ClientShape:
+    """The one argument shape a guarded client may be called with: the prompt is on stdin.
+
+    ``bare`` flags take no value, ``valued`` flags take one short plain token, and ``required``
+    names flags of which at least one must be present. Anything else (a positional word, an unknown
+    flag, a value that is not a short plain token, a repeated flag) is outside the shape, because
+    a prompt given as an argument would never be seen by the check.
+    """
+
+    bare: tuple[str, ...]
+    valued: tuple[str, ...]
+    required: tuple[str, ...]
+    model_flag: str = "--model"
+
+
+#: by the client's file name
+CLIENT_SHAPES: dict[str, ClientShape] = {
+    "claude": ClientShape(
+        bare=("-p", "--print"),
+        valued=("--model", "--output-format", "--max-turns"),
+        required=("-p", "--print"),
+    ),
+}
+
+
+class ShapeError(ValueError):
+    """The client call is outside the allowed shape (the message never holds an argument)."""
+
+
+def parse_client_call(client: str, args: Sequence[str]) -> str:
+    """Check ``args`` against the client's shape; return the model name (``""`` when not given)."""
+    shape = CLIENT_SHAPES.get(os.path.basename(client))
+    if shape is None:
+        raise ShapeError("no allowed argument shape for this client")
+    seen: set[str] = set()
+    model = ""
+    items = list(args)
+    i = 0
+    while i < len(items):
+        tok = items[i]
+        i += 1
+        name, eq, inline = tok.partition("=")
+        if name in shape.bare and not eq:
+            flag, value = name, None
+        elif name in shape.valued:
+            flag = name
+            if eq:
+                value = inline
+            elif i < len(items):
+                value = items[i]
+                i += 1
+            else:
+                raise ShapeError("a flag has no value")
+        else:
+            raise ShapeError("an argument is outside the allowed shape")
+        if flag in seen:
+            raise ShapeError("a flag is repeated")
+        seen.add(flag)
+        if value is not None:
+            if not _VALUE_RE.match(value):
+                raise ShapeError("a flag value is not a short plain token")
+            if flag == shape.model_flag:
+                model = value
+    if not seen.intersection(shape.required):
+        raise ShapeError("the prompt must be read from stdin (print mode)")
+    return model
+
+
+@dataclass(frozen=True)
+class GuardResult:
+    """What one guarded call did: the verdict, its record, and the exit code to return."""
+
+    verdict: Verdict
+    record: dict[str, Any]
+    exit_code: int
+    started: bool
+
+
+def _stderr_line(line: str) -> None:
+    try:
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+    except OSError:  # a sink that is gone must not change the verdict
+        pass
+
+
+def append_record(path: str, line: str) -> bool:
+    """Append one record line (``O_APPEND``, so lines from two calls never interleave)."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+    return True
+
+
+def guard(
+    client: str,
+    args: Sequence[str],
+    prompt: bytes,
+    settings: Settings | None,
+    *,
+    caller: str = "",
+    provider: str = "",
+    record_file: str | None = None,
+    release_id: str | None = None,
+    now: datetime | None = None,
+    run: Callable[..., Any] = subprocess.run,
+    emit: Callable[[str], None] = _stderr_line,
+) -> GuardResult:
+    """Check ``prompt``, write one record, and only then start ``client`` with the same bytes.
+
+    ``settings`` of ``None`` (a settings file that could not be read) refuses in either mode. A
+    shape outside :data:`CLIENT_SHAPES` refuses in ``enforce`` mode (the check cannot see a prompt
+    given as an argument). In ``observe`` mode a shape or content refusal is recorded as
+    ``observed`` and the client runs: observe is the first days on real calls, and a call shape
+    the table does not know yet must be found there, not stop the job.
+    """
+    model = ""
+    shape_ok = True
+    try:
+        model = parse_client_call(client, args)
+    except ShapeError:
+        shape_ok = False
+    if settings is None:
+        verdict = failed("error")
+    elif not shape_ok:
+        sha = hashlib.sha256(prompt).hexdigest()
+        shape_verdict = OBSERVED if settings.mode == "observe" else REFUSED
+        verdict = Verdict(
+            shape_verdict, _summarise({"call-shape": [0]}), sha, len(prompt), settings.mode
+        )
+    else:
+        verdict = check(prompt, settings)
+    record = verdict.record(
+        caller=caller, provider=provider, model=model, release_id=release_id, now=now
+    )
+    line = json.dumps(record, sort_keys=True)
+    if not (record_file and append_record(record_file, line)):
+        emit(line)
+    if verdict.refused:
+        return GuardResult(verdict, record, EXIT_REFUSED, False)
+    try:
+        done = run([client, *args], input=prompt, check=False)
+    except OSError:
+        return GuardResult(verdict, record, EXIT_NO_CLIENT, False)
+    code = done.returncode
+    return GuardResult(verdict, record, code if code >= 0 else 128 - code, True)

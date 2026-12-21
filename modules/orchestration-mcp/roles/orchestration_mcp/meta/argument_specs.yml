@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: The read-only orchestrator-status MCP server's settings, its read-scope token, the service account, the client admission table and the systemd unit.
+    options: &opts
+      orchestration_mcp_logical_id:
+        type: str
+        description: "The instance's id (the module's selection instance)."
+        required: true
+      orchestration_mcp_user:
+        type: str
+        description: "The service account the server runs as."
+        default: "hnx-orchestration-mcp"
+      orchestration_mcp_group:
+        type: str
+        description: "The service account's group."
+        default: "hnx-orchestration-mcp"
+      orchestration_mcp_config_dir:
+        type: str
+        description: "Where the settings, the credential, the CA and the admission table are written."
+        default: "/etc/hnx-modules/orchestration-mcp"
+      orchestration_mcp_hnx_bin:
+        type: str
+        description: "The hnx command of the runtime release (role hnx_runtime); the server is `hnx orchestration mcp`."
+        default: "/opt/hnx/bin/hnx"
+      orchestration_mcp_controller_id:
+        type: str
+        description: "The registry row of the orchestration controller (its URL is the endpoint when orchestration_mcp_endpoint is empty)."
+        default: "orchestration"
+      orchestration_mcp_endpoint:
+        type: str
+        description: "An explicit http(s) endpoint of the controller (empty resolves the registry row at deploy time)."
+        default: ""
+      orchestration_mcp_read_cred:
+        type: str
+        description: "The secret reference of the server's own caller token on the controller (scope read only)."
+        default: "secret:orchestration-mcp/read-token"
+      orchestration_mcp_ca_ref:
+        type: str
+        description: "The secret reference of a private CA certificate that verifies an https endpoint (empty uses the system roots)."
+        default: ""
+      orchestration_mcp_timeout_s:
+        type: int
+        description: "The time limit of one controller answer, seconds (1-120)."
+        default: 20
+      orchestration_mcp_listen_host:
+        type: str
+        description: "The one address the server binds (an address of this host; never 0.0.0.0 or ::). Required; there is no default."
+        default: ""
+      orchestration_mcp_listen_port:
+        type: int
+        description: "The TCP port the server listens on (1024-65535). Required; there is no default."
+        default: 0
+      orchestration_mcp_path:
+        type: str
+        description: "The URL path the server answers on."
+        default: "/mcp"
+      orchestration_mcp_clients:
+        type: list
+        elements: str
+        description: "The client addresses or CIDRs admitted to the port; every other source is dropped. At least one."
+        default: []
+      orchestration_mcp_root_owner:
+        type: str
+        description: "The owner of what only root may write (a role test runs unprivileged and sets its own)."
+        default: "root"
+      orchestration_mcp_check_as_user:
+        type: bool
+        description: "Health runs the server's --check as the service account (a role test sets false)."
+        default: true
+      orchestration_mcp_unit_dir:
+        type: str
+        description: "Where the systemd units are written."
+        default: "/etc/systemd/system"
+      orchestration_mcp_systemd_manage:
+        type: bool
+        description: "The role starts and enables the units and loads the firewall table (a role test sets false)."
+        default: true
+      orchestration_mcp_nft_bin:
+        type: str
+        description: "The nft command that validates and loads the admission table."
+        default: "/usr/sbin/nft"
+  health:
+    short_description: "Fail unless the files and units are in place, the server reads the queue and the controller refuses its write probe, and the unit is active."
+    options: *opts
+  readiness:
+    short_description: "Fail unless the host has the runtime release with the server and every credential is set."
+    options: *opts
+  backup:
+    short_description: "Nothing to back up (no data of its own)."
+    options: *opts
+  restore:
+    short_description: "Nothing to restore (re-run main)."
+    options: *opts
+  upgrade:
+    short_description: "Prove the installed release answers the server command and record it."
+    options: *opts
+  export:
+    short_description: "Nothing to export (no data of its own)."
+    options: *opts

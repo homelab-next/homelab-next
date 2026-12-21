@@ -510,6 +510,108 @@ def test_runners_idle_past_the_ttl_are_released_keeping_the_buffer():
     assert sorted(main.deleted) == [0, 1, 2]
 
 
+def _two_hosts(st_a, st_b, forge=None, **kw):
+    forge = forge or FakeForge()
+    ha, hb = FakeHost(st_a), FakeHost(st_b)
+    now = [0.0]
+    f = feeder.Feeder(forge, [("pma", ha), ("pmb", hb)], _args(**kw), clock=lambda: now[0])
+    return f, forge, ha, hb, now
+
+
+def test_one_host_s_spooled_registration_is_not_an_orphan_for_the_other():
+    st_a = _status(["waiting"], spooled=["hnx-ci-pma-1-aa"])
+    st_b = _status(["waiting"], spooled=["hnx-ci-pmb-1-bb"])
+    runners = [
+        {"id": 1, "name": "hnx-ci-pma-1-aa", "status": "offline", "busy": False},
+        {"id": 2, "name": "hnx-ci-pmb-1-bb", "status": "offline", "busy": False},
+        {"id": 3, "name": "hnx-ci-pma-0-dead", "status": "offline", "busy": False},
+    ]
+    forge = _IdleForge(runners)
+    f, _, _, _, _ = _two_hosts(st_a, st_b, forge=forge, buffer=0)
+    f.round()
+    assert forge.deleted == [3]  # only host A's own dead one; B's spooled one is left alone
+    assert feeder.orphans(runners, feeder.held(st_a), "hnx-ci-pma-") == [runners[2]]
+    assert feeder.orphans(runners, feeder.held(st_b), "hnx-ci-pmb-") == []
+    # the unscoped prefix would have taken A's spooled registration for an orphan of B
+    assert runners[0] in feeder.orphans(runners, feeder.held(st_b))
+
+
+def test_each_host_is_fed_with_its_own_tag_and_buffer():
+    f, _, ha, hb, _ = _two_hosts(_status(["waiting"] * 2), _status(["running"]), buffer=1)
+    f.round()
+    assert len(ha.puts) == 2 and all(n.startswith("hnx-ci-pma-") for n, _ in ha.puts)
+    assert len(hb.puts) == 1 and all(n.startswith("hnx-ci-pmb-") for n, _ in hb.puts)
+
+
+def test_the_switch_stays_on_while_one_of_two_hosts_answers_and_goes_off_when_none_does():
+    f, forge, ha, hb, now = _two_hosts(_status(["waiting"]), _status(["waiting"]))
+    f.round()
+    assert forge.vars["POOL"] == "on"
+    ha.st = RuntimeError("no route")
+    now[0] = 500.0  # host A silent past down-after, B answering
+    with pytest.raises(RuntimeError):
+        f.round()
+    assert forge.vars["POOL"] == "on" and len(hb.puts) >= 1  # B was still fed
+    hb.st = RuntimeError("no route")
+    now[0] = 550.0  # B silent, but only for 50 s
+    with pytest.raises(RuntimeError):
+        f.round()
+    assert forge.vars["POOL"] == "on"
+    now[0] = 700.0
+    with pytest.raises(RuntimeError):
+        f.round()
+    assert forge.vars["POOL"] == "off"
+
+
+def test_also_registrations_are_named_and_counted_per_host():
+    other = _OtherForge(2)
+    labels = ["self-hosted", "ov"]
+    f, _, ha, hb, _ = _two_hosts(_status(["waiting"] * 4), _status(["waiting"] * 4),
+                                     buffer=0, extras=[(other, labels, "ov")])  # fmt: skip
+    f.round()
+    assert [n for n, _ in ha.puts if n.startswith("hnx-ci-pma-ov-")]
+    assert [n for n, _ in hb.puts if n.startswith("hnx-ci-pmb-ov-")]
+
+
+def test_idle_runners_are_released_only_from_their_own_host():
+    runners = _idle(2, "hnx-ci-pma-") + [
+        {"id": 10 + i, "name": f"hnx-ci-pmb-{i}", "status": "online", "busy": False}
+        for i in range(2)
+    ]
+    forge = _IdleForge(runners)
+    f, _, _, _, _ = _two_hosts(_status(["running"] * 2), _status(["running"] * 2),
+                                 forge=forge, buffer=0, idle_ttl=1.0, reap_every=2)  # fmt: skip
+    f.rounds = 1
+    f.round()  # first sight
+    f.targets[0].seen = dict.fromkeys(f.targets[0].seen, -10.0)
+    f.targets[1].seen = dict.fromkeys(f.targets[1].seen, -10.0)
+    f.rounds = 3
+    f.round()
+    assert sorted(forge.deleted) == [0, 1, 10, 11]
+    assert feeder.idle_runners(runners, "hnx-ci-pma-") == runners[:2]
+
+
+def test_pool_and_single_host_cli_forms():
+    a = feeder.parse(["--repo", "o/r", "--host", "u@h", "--ssh-key", "k"])
+    assert a.pools == [("pool", "u@h")] and a.tag == "pool"
+    a = feeder.parse(["--repo", "o/r", "--host", "u@h", "--tag", "pma", "--ssh-key", "k"])
+    assert a.pools == [("pma", "u@h")]
+    a = feeder.parse(["--repo", "o/r", "--ssh-key", "k",
+                      "--pool", "pma=u@host-a", "--pool", "pmb=u@host-b"])  # fmt: skip
+    assert a.pools == [("pma", "u@host-a"), ("pmb", "u@host-b")]
+    base = ["--repo", "o/r", "--ssh-key", "k"]
+    for bad in (
+        ["--pool", "pma=u@a", "--host", "u@b"],
+        ["--pool", "pma=u@a", "--tag", "x"],
+        ["--pool", "pma=u@a", "--pool", "pma=u@b"],
+        ["--pool", "u@a"],
+        ["--pool", "p-a=u@a"],
+        [],
+    ):
+        with pytest.raises(SystemExit):
+            feeder.parse(base + bad)
+
+
 # ----------------------------------------------------------------------------- the job-started hook
 HOOK = FILES / "hnx_ci_job_started.sh"
 POOL_REPO = "owner-fake/repo-fake"

@@ -62,3 +62,10 @@
       Docker rewrites a connection to a published port to the container's own address before the unit's filter sees it:
       set orchestration_agent_gateway_container_addresses to the gateway module's gateway_container_address
       (a fixed address on its pinned network), so every run is allowed that one address.
+
+# And each granted network MCP server, from each profile's own unit properties (LL-705).
+- name: Ask every profile's granted network MCP servers for one tool call
+  ansible.builtin.include_tasks: agent_mcp_probe.yml
+  loop: "{{ orchestration_agent_profile_keys }}"
+  loop_control:
+    loop_var: orchestration_mcp_key

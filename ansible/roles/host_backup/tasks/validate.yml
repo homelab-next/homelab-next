@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every value reaches the backup script, a unit file or the client's command line.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - host_backup_schedule is match('^[A-Za-z0-9*:,./~ -]+ UTC\Z')
+      - host_backup_max_age_hours | int > 0
+      - host_backup_paths | length > 0
+      - host_backup_paths | selectattr('name', 'defined') | selectattr('name', 'match', '^[a-z0-9][a-z0-9_-]*\Z') | list | length == host_backup_paths | length
+      - host_backup_paths | map(attribute='name') | unique | list | length == host_backup_paths | length
+      - host_backup_paths | selectattr('path', 'defined') | selectattr('path', 'match', '^/[A-Za-z0-9._/-]+\Z') | list | length == host_backup_paths | length
+      - host_backup_excludes | select('match', '^[A-Za-z0-9._/*?-]+\Z') | list | length == host_backup_excludes | length
+      - host_backup_pbs_authid is match('^[A-Za-z0-9._-]+@[a-z]+![A-Za-z0-9._-]+\Z')
+      - host_backup_pbs_host is match('^[A-Za-z0-9.-]+\Z')
+      - host_backup_client_cli is match('^[A-Za-z0-9._-]+\Z') or host_backup_client_cli is match('^/[A-Za-z0-9._/-]+\Z')
+      - host_backup_pbs_port | int > 0
+      - host_backup_datastore is match('^[a-z0-9][a-z0-9_-]*\Z')
+      - host_backup_namespace is match('^[A-Za-z0-9_-]+\Z')
+      - (host_backup_backup_id | default('', true)) is match('^[A-Za-z0-9_-]*\Z')
+      - host_backup_install_client | bool is false or (host_backup_client_repo_url is match('^https?://[A-Za-z0-9./_-]+\Z') and host_backup_client_keyring_url is match('^https?://[A-Za-z0-9./_-]+\Z') and host_backup_client_keyring_sha256 is match('^[0-9a-f]{64}\Z'))
+      - host_backup_env_file is match('^/[A-Za-z0-9._/-]+\Z') and host_backup_state_dir is match('^/[A-Za-z0-9._/-]+\Z')
+    fail_msg: >-
+      host_backup: an OnCalendar schedule ending in UTC; paths as {name, path} with a plain name and an absolute
+      path; plain exclude globs; the backup server's token id (user@realm!token), host, port, datastore and
+      namespace; and, to install the client, its repository and a pinned signing key

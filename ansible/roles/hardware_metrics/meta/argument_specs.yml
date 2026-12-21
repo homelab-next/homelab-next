@@ -7,7 +7,7 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge and slices (required).
       hardware_metrics_textfile_dir: &id001
         type: path
         description: The node exporter's textfile directory the metrics file is written to (control metrics-agent's textfile_dir).
@@ -24,6 +24,10 @@ argument_specs:
         type: str
         description: The board tool the ipmi collector reads (sensor list and event log only, in-band).
         default: ipmitool
+      hardware_metrics_smartctl_cli: &id090
+        type: str
+        description: The disk tool the smart collector reads (a scan and a read-only attribute and health query).
+        default: smartctl
       hardware_metrics_nvidia_smi_cli: &id005
         type: str
         description: The GPU tool the nvidia collector reads (a query only).
@@ -100,6 +104,10 @@ argument_specs:
         type: path
         description: Where role hnx_runtime keeps its releases, its current link and bin/hnx-release-procs (the runtime_release collector).
         default: /opt/hnx
+      hardware_metrics_cgroup_dir: &id040
+        type: path
+        description: The cgroup v2 mount the slices collector reads the module slices' memory files from.
+        default: /sys/fs/cgroup
       hardware_metrics_event_bridge_stats_files: &id031
         type: list
         elements: path
@@ -109,6 +117,11 @@ argument_specs:
         type: str
         description: The journal tool the GPU collectors read this boot's kernel log with (driver error reports).
         default: journalctl
+      hardware_metrics_gpu_ignore_pci_ids: &id032
+        type: list
+        elements: str
+        description: Display-class PCI functions the compute driver never lists, as 0xVENDOR:0xDEVICE ids, left out of hw_gpu_pci_devices (counted in hw_gpu_pci_ignored).
+        default: []
       hardware_metrics_expect_gpu_processes: &id021
         type: bool
         description: A workload is expected to compute on this host's GPUs at all times (an alert fires when none does).
@@ -120,11 +133,12 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge and slices (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
+      hardware_metrics_smartctl_cli: *id090
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
       hardware_metrics_docker_cli: *id022
@@ -143,8 +157,10 @@ argument_specs:
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
       hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_cgroup_dir: *id040
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
+      hardware_metrics_gpu_ignore_pci_ids: *id032
       hardware_metrics_expect_gpu_processes: *id021
   health:
     short_description: Fail unless the metrics file is fresh and every chosen collector read its source.
@@ -153,11 +169,12 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge and slices (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
+      hardware_metrics_smartctl_cli: *id090
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
       hardware_metrics_docker_cli: *id022
@@ -176,8 +193,10 @@ argument_specs:
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
       hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_cgroup_dir: *id040
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
+      hardware_metrics_gpu_ignore_pci_ids: *id032
       hardware_metrics_expect_gpu_processes: *id021
   readiness:
     short_description: Fail unless the settings hold and every chosen collector's command is on this host.
@@ -186,11 +205,12 @@ argument_specs:
         type: list
         elements: str
         required: true
-        description: The collectors to run on this host, a non-empty list of zfs, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release and event_bridge (required).
+        description: The collectors to run on this host, a non-empty list of zfs, smart, ipmi, nvidia, xe, hypervisor, containers, last_runs, runtime_release, event_bridge and slices (required).
       hardware_metrics_textfile_dir: *id001
       hardware_metrics_interval: *id002
       hardware_metrics_zpool_cli: *id003
       hardware_metrics_ipmitool_cli: *id004
+      hardware_metrics_smartctl_cli: *id090
       hardware_metrics_nvidia_smi_cli: *id005
       hardware_metrics_guests_cli: *id006
       hardware_metrics_docker_cli: *id022
@@ -209,8 +229,10 @@ argument_specs:
       hardware_metrics_pci_dir: *id018
       hardware_metrics_proc_dir: *id019
       hardware_metrics_runtime_prefix: *id030
+      hardware_metrics_cgroup_dir: *id040
       hardware_metrics_event_bridge_stats_files: *id031
       hardware_metrics_journal_cli: *id020
+      hardware_metrics_gpu_ignore_pci_ids: *id032
       hardware_metrics_expect_gpu_processes: *id021
   backup:
     short_description: Nothing to back up (no data of its own).

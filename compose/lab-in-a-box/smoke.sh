@@ -5,13 +5,17 @@
 # each service directly (the broker end to end included), run `hnx conform` where it exists,
 # write a report, tear down.
 #
-#   compose/lab-in-a-box/smoke.sh [--keep] [--no-build] [--report-dir DIR]
+#   compose/lab-in-a-box/smoke.sh [--keep] [--no-build] [--require-conformance] [--report-dir DIR]
 #
 # Exit codes: 0 all good; 1 a service or check failed; 2 usage; 3 docker or compose missing, or the
 # bind guard could not resolve the compose configuration (nothing was run); 4 refused a
-# non-loopback LAB_BIND or published port (see bind_guard.sh; nothing was run).
+# non-loopback LAB_BIND or published port (see bind_guard.sh; nothing was run); 5 a published
+# port is already bound on this host (nothing was started).
 # The conformance step degrades gracefully: with no `hnx conform` it is reported as "skipped"
-# and does not fail the run.  Settings: .env.example, overridden by .env, overridden by the
+# and does not fail the run, unless --require-conformance is given: then every expected
+# capability (HNX_CONFORM_CAPS) must have run (against a fake or the real container) and passed,
+# or the run exits 1 and report.json says which capability did not run and why
+# (conformance.missing).  The nightly and CI gates give the flag (LL-548).  Settings: .env.example, overridden by .env, overridden by the
 # environment (the order docker compose itself uses).
 # hnx-script:
 #   id: lab-smoke
@@ -27,17 +31,20 @@
 #     "2": usage
 #     "3": docker or compose missing, or the compose configuration could not be resolved
 #     "4": refused a non-loopback LAB_BIND or published port
+#     "5": a published port is already bound on this host
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 keep=0
 build=1
+require_conformance=0
 report_dir="$repo/build/lab-smoke"
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep) keep=1 ;;
     --no-build) build=0 ;;
+    --require-conformance) require_conformance=1 ;;
     --report-dir) shift; report_dir="${1:?--report-dir needs a path}" ;;
     -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "smoke.sh: unknown option $1" >&2; exit 2 ;;
@@ -58,6 +65,9 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
   exit 3
 fi
 
+# never start while something else holds a published port: it would answer the checks (LL-550)
+lab_port_preflight || exit $?
+
 mkdir -p "$report_dir"
 env_args=(--env-file "$here/.env.example")
 [ -f "$here/.env" ] && env_args+=(--env-file "$here/.env")
@@ -68,6 +78,7 @@ dc() { docker compose "${env_args[@]}" -f "$here/docker-compose.yml" "$@"; }
 lab_export_effective_env
 
 status=0
+conform_caps="${HNX_CONFORM_CAPS:-lake-query lake-catalog object-store events secrets notify inference cases}"
 conform_state="skipped"
 conform_note=""
 # one "<capability> <real|fake> <pass|fail|no-suite>" line per conformance run (report.json)
@@ -126,8 +137,37 @@ teardown() {
   fi
 }
 
+# conform_required_check: with --require-conformance, one "<capability> <reason>" line in
+# conform-missing.txt for every expected capability that did not run (and passed or failed on its
+# own); a failed run of one is already a failure and is not listed here
+conform_required_check() {
+  local cap row result reason
+  : >"$report_dir/conform-missing.txt"
+  [ "$require_conformance" -eq 1 ] || return 0
+  for cap in $conform_caps; do
+    row="$(grep -E "^$cap " "$conform_caps_file" | tail -n 1)"
+    result="${row##* }"
+    reason=""
+    if [ -z "$row" ]; then
+      if [ "$conform_state" = "skipped" ]; then
+        reason="hnx conform did not run (not available in this environment, or the stack failed before conformance)"
+      else
+        reason="no conformance run was recorded for it"
+      fi
+    elif [ "$result" = "no-suite" ]; then
+      reason="no conformance suite is shipped for it"
+    fi
+    [ -z "$reason" ] || echo "$cap $reason" >>"$report_dir/conform-missing.txt"
+  done
+  if [ -s "$report_dir/conform-missing.txt" ]; then
+    echo "smoke.sh: --require-conformance: these capabilities did not run conformance:" >&2
+    sed 's/^/smoke.sh:   /' "$report_dir/conform-missing.txt" >&2
+    status=1
+  fi
+}
+
 write_report() {
-  python3 - "$report_dir" "$status" "$conform_state" "$conform_note" <<'PY'
+  python3 - "$report_dir" "$status" "$conform_state" "$conform_note" "$require_conformance" <<'PY'
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
 checks = d / "checks.json"
@@ -136,17 +176,37 @@ caps_file = d / "conform-caps.txt"
 rows = caps_file.read_text().split("\n") if caps_file.exists() else []
 # which capabilities ran against a real container and which only against the built-in fake
 caps = {r.split()[0]: {"subject": r.split()[1], "result": r.split()[2]} for r in rows if r.strip()}
+# --require-conformance: every capability that did not run, with the reason (conform-missing.txt)
+missing_file = d / "conform-missing.txt"
+missing = {}
+for r in missing_file.read_text().split("\n") if missing_file.exists() else []:
+    if r.strip():
+        cap, _, why = r.partition(" ")
+        missing[cap] = why
 report = {
     "ok": sys.argv[2] == "0",
     "checks": doc["checks"],
-    "conformance": {"state": sys.argv[3], "note": sys.argv[4], "capabilities": caps},
+    "conformance": {
+        "state": sys.argv[3],
+        "note": sys.argv[4],
+        "required": sys.argv[5] == "1",
+        "missing": missing,
+        "capabilities": caps,
+    },
 }
 (d / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 print(f"smoke.sh: report written to {d / 'report.json'}")
 PY
 }
 
-trap 'collect_logs; teardown; write_report' EXIT
+finish() {
+  collect_logs
+  teardown
+  conform_required_check
+  write_report
+  exit "$status"
+}
+trap finish EXIT
 
 up_args=(up -d --wait --wait-timeout 420)
 [ "$build" -eq 1 ] && up_args+=(--build)
@@ -186,7 +246,6 @@ endpoints="$report_dir/endpoints.env"
   echo "HNX_ENDPOINT_LLM_GATEWAY=http://${LAB_BIND}:${LAB_PORT_GATEWAY}"
 } >"$endpoints"
 
-conform_caps="${HNX_CONFORM_CAPS:-lake-query lake-catalog object-store events secrets notify inference cases}"
 conform_cmd="${HNX_CONFORM_CMD:-hnx conform run}"
 if ${conform_cmd%% run*} --help >/dev/null 2>&1; then
   conform_state="pass"

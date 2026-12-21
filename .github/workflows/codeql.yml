@@ -20,7 +20,44 @@ concurrency:
 # Action pins below are full commit SHAs; the trailing comment names the release.
 
 jobs:
+  # The docs-only lane (tools/docs_lane.py, the same base-commit classifier as ci.yml's precheck):
+  # `analyze (python)` and `analyze (actions)` are required checks, and a matrix job skipped at job
+  # level reports one check under its unexpanded name that a required name would wait for forever.
+  # So every analyze job still runs and reports, and each of its steps skips itself in the lane.
+  lane:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.lane.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the base commit
+          persist-credentials: false
+      - name: docs-only lane (does the pull request change documentation only?)
+        id: lane
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -uo pipefail
+          docs_only=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=$(python3 -m homelabnext.gitbase) || base=
+            if [ -n "$base" ] && git cat-file -e "$base:tools/docs_lane.py" 2>/dev/null \
+                && git worktree add --detach "$RUNNER_TEMP/judge" "$base"; then
+              answer=$(python3 -I "$RUNNER_TEMP/judge/tools/docs_lane.py" --repo "$GITHUB_WORKSPACE" \
+                --event "$GITHUB_EVENT_NAME" --base "$base" --head HEAD --labels "$LABELS") || answer=
+              [ "$answer" = docs_only=true ] && docs_only=true
+            else
+              echo "docs lane: the base has no tools/docs_lane.py (or no base): the analysis runs"
+            fi
+          fi
+          echo "docs lane: docs_only=$docs_only (base ${base:-none})"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   analyze:
+    needs: lane
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -33,13 +70,16 @@ jobs:
         language: [python, actions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: needs.lane.outputs.docs_only != 'true'
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        if: needs.lane.outputs.docs_only != 'true'
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        if: needs.lane.outputs.docs_only != 'true'
         with:
           category: /language:${{ matrix.language }}

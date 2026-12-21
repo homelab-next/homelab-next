@@ -116,6 +116,31 @@ def test_the_credential_is_written_only_by_a_task_that_never_logs_it_and_is_root
     assert "AWS_ACCESS_KEY_ID=" in env and "AWS_SECRET_ACCESS_KEY=" in env
 
 
+def test_the_findings_get_their_own_directory_the_scan_user_owns_and_the_unit_may_write():
+    path = DEFAULTS["prowler_findings_path"]
+    directory = path.rsplit("/", 1)[0]
+    assert directory not in ("", "/var", "/var/log")  # /var/log is root-only: the .tmp rename fails
+    spec = yaml.safe_load((ROLE / "meta" / "argument_specs.yml").read_text())["argument_specs"][
+        "main"
+    ]["options"]
+    assert spec["prowler_findings_path"]["default"] == path
+    unit = (ROLE / "templates" / "scan.service.j2").read_text()
+    rw = [ln for ln in unit.splitlines() if ln.startswith("ReadWritePaths=")]
+    assert len(rw) == 1 and "prowler_findings_path | dirname" in rw[0]
+    assert "/var/log " not in rw[0] + " " and "prowler_findings_path }}" not in rw[0]
+    tasks = yaml.safe_load((ROLE / "tasks" / "config.yml").read_text())
+    dirs = [
+        t["ansible.builtin.file"]
+        for t in tasks
+        if "ansible.builtin.file" in t
+        and t["ansible.builtin.file"].get("state") == "directory"
+        and "prowler_findings_path | dirname" in t["ansible.builtin.file"]["path"]
+    ]
+    assert len(dirs) == 1
+    assert dirs[0]["owner"] == "{{ prowler_user }}"
+    assert dirs[0]["mode"] in ("0700", "0750")
+
+
 def test_the_mutelist_demands_a_reason_and_a_resource_for_every_entry():
     validate = (ROLE / "tasks" / "validate.yml").read_text()
     assert "prowler_mutelist" in validate and "description" in validate
@@ -216,6 +241,51 @@ def test_without_the_egress_grant_the_overlay_is_refused(tmp_path, capsys):
     code = mcli.main(["check", *_args(ov)])
     out = capsys.readouterr().out
     assert code != 0 and "egress" in out
+
+
+def test_an_owner_hold_stops_the_timer_and_removes_the_shared_record():
+    tasks = yaml.safe_load((ROLE / "tasks" / "timer.yml").read_text())
+    by_name = {task["name"]: task for task in tasks}
+    stop = by_name["Stop and disable the scan timer for the hold"]
+    unit = stop["ansible.builtin.systemd_service"]
+    assert unit["name"] == "{{ prowler_scan_timer }}"
+    assert unit["enabled"] is False and unit["state"] == "stopped"
+    assert "prowler_held_reason | length > 0" in stop["when"]
+    assert "changed_when" not in stop  # a stop is reported as the change it is
+    remove = by_name["Remove the held scan's shared last-run record"]
+    assert remove["ansible.builtin.file"]["state"] == "absent"
+    assert "prowler_scan_job_record" in remove["ansible.builtin.file"]["path"]
+    record_path = (ROLE / "vars" / "main.yml").read_text()
+    assert "replace(':', '%3A')" in record_path and "replace('/', '%2F')" in record_path
+
+
+def test_a_hold_is_lifted_by_normal_timer_convergence_and_health_reports_the_hold():
+    config = yaml.safe_load((ROLE / "tasks" / "config.yml").read_text())
+    enable = next(
+        t["ansible.builtin.systemd_service"]
+        for t in config
+        if "Enable the timer" in t.get("name", "")
+    )
+    assert enable["enabled"] is True
+    assert enable["state"] == "{{ 'restarted' if prowler_units.changed else 'started' }}"
+    enable_task = next(t for t in config if "Enable the timer" in t.get("name", ""))
+    assert "prowler_held_reason == ''" in enable_task["when"]
+    health = yaml.safe_load((ROLE / "tasks" / "health.yml").read_text())[0]["block"]
+    hold = next(t for t in health if "Report the owner hold" in t.get("name", ""))
+    assert hold["ansible.builtin.debug"]["msg"] == "prowler held: {{ prowler_held_reason }}"
+    assert hold["when"] == "prowler_held_reason | length > 0"
+    age = next(t for t in health if "last scan succeeded" in t.get("name", ""))
+    assert "prowler_held_reason == ''" in age["when"]
+
+
+def test_validation_refuses_a_held_reason_with_a_newline():
+    text = (ROLE / "tasks" / "validate.yml").read_text()
+    assert "prowler_held_reason" in text and "[ -~]{1,200}" in text
+    assert "prowler_held_reason == ''" in text
+    reason_pattern = re.compile(r"^[ -~]{1,200}\Z")
+    assert reason_pattern.fullmatch("owner review")
+    assert not reason_pattern.fullmatch("owner hold\nsecond line")
+    assert not reason_pattern.fullmatch("x" * 201)
 
 
 # ----------------------------------------------------------------------------- lint

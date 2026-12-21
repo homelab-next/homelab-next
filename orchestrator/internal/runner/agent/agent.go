@@ -666,6 +666,10 @@ func (r *Runner) classify(ctx context.Context, h *run, rec supervisorRecord, rec
 			return runner.ToolCallParse, "the end record's class"
 		case "TurnCap":
 			return runner.TurnCap, "the end record's class"
+		case "Stalled":
+			// the runtime's own no-progress timer (no chunk of a streamed reply within its window):
+			// a fault of the environment the queue classes as stall, which a resubmit may fix
+			return runner.Stalled, "the end record's class (the runtime saw no chunk within its window)"
 		case "ConcurrencyLimited":
 			return runner.ConcurrencyLimited, "the end record's class (never corroborated: the gateway records no 429)"
 		}

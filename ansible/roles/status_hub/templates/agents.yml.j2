@@ -2,6 +2,11 @@
 # Managed by homelabnext (role status_hub); local changes are overwritten.
 # schemas/status/agents.schema.json; secrets are references, read at run time from HNX_SECRET_*.
 # private.trusted_proxies: status_hub_trusted_proxies, each resolved to its registry host name.
+{% set _senders = [] %}
+{% for s in status_hub_ingest_senders %}
+{% set _ = _senders.append({'name': s.name, 'token': s.token_ref, 'detail': s.detail | default(false) | bool}
+                           | combine({'runtimes': s.runtimes} if s.runtimes | default([]) | length > 0 else {})) %}
+{% endfor %}
 {{ ({'agents_version': 1,
      'store': 'activity.db',
      'retention_days': status_hub_retention_days | int,
@@ -11,4 +16,7 @@
     | combine({'approvals': {'socket': status_hub_approvals_socket, 'issuer': status_hub_approvals_issuer,
                              'public_origin': status_hub_public_origin}
                             | combine({'csrf_key': status_hub_approvals_csrf_key_ref} if status_hub_approvals_csrf_key_ref else {})}
-              if status_hub_approvals_socket else {})) | to_nice_yaml(indent=2, sort_keys=true) }}
+              if status_hub_approvals_socket else {})
+    | combine({'ingest': {'rate_per_min': status_hub_ingest_rate_per_min | int,
+                          'senders': _senders}}
+              if status_hub_ingest_senders | length > 0 else {})) | to_nice_yaml(indent=2, sort_keys=true) }}

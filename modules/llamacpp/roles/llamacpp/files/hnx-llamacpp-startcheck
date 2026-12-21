@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: llamacpp-startcheck
+#   kind: job
+#   purpose: After the inference server starts, read this start's own journal and fail the start unless each configured log line appears within its timeout and every occurrence of it matches the pattern the site requires (a server that loaded its model in the wrong shape never serves).
+#   owner: platform
+#   trigger: [role:llamacpp]
+#   inputs: the role's JSON configuration (llamacpp_startup_log_checks), the unit's invocation id and main pid from the environment, and the journal of exactly that invocation
+#   outputs: one line on stdout per check that passed; the refusal on stderr
+#   installs_to: /usr/local/libexec/homelabnext/hnx-llamacpp-startcheck
+#   exit:
+#     "0": every named line appeared and every occurrence of it matched
+#     "1": a named line did not appear within its timeout, an occurrence did not match, the journal could not be read, or the server exited first
+#     "2": usage error, an unreadable configuration or a pattern that is not a regular expression
+"""The unit's ExecStartPost (role llamacpp): the start is refused while the server's own log says it
+loaded the model wrongly.
+
+A check is ``{line, every_match, timeout_s}``.  ``line`` is a regular expression (``re.search``) that
+selects the log lines of interest, ``every_match`` another that EVERY selected line must also match,
+and ``timeout_s`` how long the first selected line may take to appear.  The check reads only this
+start's journal (``_SYSTEMD_INVOCATION_ID``), so a previous start's lines never count.  It ends as soon
+as every check has seen a line and the configured ``until`` line (the server is listening) appeared,
+else when the longest timeout has run out.  A line that does not match fails at once; the server
+exiting first fails; nothing here ever stops, restarts or signals anything (a failed ExecStartPost is
+what stops the unit).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+
+class Refuse(Exception):
+    """A check failed: exit 1."""
+
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    checks = []
+    for i, c in enumerate(cfg["checks"]):
+        checks.append(
+            {
+                "line": re.compile(c["line"]),
+                "every_match": re.compile(c["every_match"]),
+                "timeout_s": float(c["timeout_s"]),
+                "text": c["line"],
+            }
+        )
+    if not checks:
+        raise ValueError("no checks")
+    until = re.compile(cfg["until"]) if cfg.get("until") else None
+    return checks, until, cfg.get("journalctl") or "journalctl"
+
+
+def alive(pid):
+    """True while the process exists and is not a zombie."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def journal(cli, invocation_id):
+    r = subprocess.run(
+        [cli, f"_SYSTEMD_INVOCATION_ID={invocation_id}", "-o", "cat", "--no-pager", "-q"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=60,
+    )
+    if r.returncode != 0:
+        raise Refuse(f"cannot read the journal of invocation {invocation_id}: {r.stderr.strip() or r.returncode}")
+    return r.stdout.splitlines()
+
+
+def run(checks, until, cli, invocation_id, main_pid, poll, clock=time.monotonic, sleep=time.sleep):
+    start = clock()
+    deadline = max(c["timeout_s"] for c in checks)
+    consumed = 0
+    seen = [0] * len(checks)
+    listening = until is None
+    while True:
+        lines = journal(cli, invocation_id)
+        for ln in lines[consumed:]:
+            for i, c in enumerate(checks):
+                if c["line"].search(ln):
+                    seen[i] += 1
+                    if not c["every_match"].search(ln):
+                        raise Refuse(
+                            f"log line {c['text']!r}: {ln.strip()!r} does not match every_match {c['every_match'].pattern!r}"
+                        )
+            if until is not None and until.search(ln):
+                listening = True
+        consumed = len(lines)
+        elapsed = clock() - start
+        if main_pid and not alive(main_pid):
+            raise Refuse(f"the server exited before the start check finished (after {elapsed:.0f} s)")
+        if all(seen) and listening:
+            break
+        for i, c in enumerate(checks):
+            if not seen[i] and elapsed >= c["timeout_s"]:
+                raise Refuse(f"log line {c['text']!r} did not appear within {c['timeout_s']:g} s")
+        if elapsed >= deadline:
+            break  # every line seen, the server just never said it was listening: the lines are what is checked
+        sleep(poll)
+    return [f"log line {c['text']!r}: {n} occurrence(s), every one matches {c['every_match'].pattern!r}" for c, n in zip(checks, seen, strict=True)]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Check the server's own start log (the unit's ExecStartPost).")
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--validate", action="store_true", help="only check the configuration and its patterns")
+    ap.add_argument("--invocation-id", default=os.environ.get("INVOCATION_ID", ""))
+    ap.add_argument("--main-pid", type=int, default=int(os.environ.get("MAINPID") or 0))
+    ap.add_argument("--poll", type=float, default=1.0, help="seconds between journal reads")
+    a = ap.parse_args(argv)
+    try:
+        checks, until, cli = load(a.config)
+    except (OSError, ValueError, KeyError, TypeError, re.error) as e:
+        print(f"[!] unusable configuration: {e}", file=sys.stderr)
+        return 2
+    if a.validate:
+        return 0
+    if not a.invocation_id:
+        print("[!] no invocation id (run from the unit, or pass --invocation-id)", file=sys.stderr)
+        return 2
+    try:
+        for ln in run(checks, until, cli, a.invocation_id, a.main_pid, max(a.poll, 0.05)):
+            print(ln)
+    except (Refuse, subprocess.SubprocessError, OSError) as e:
+        print(f"[!] start check refused: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

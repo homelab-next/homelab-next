@@ -23,6 +23,7 @@ lake_writer_manage_accounts: true
 
 # the tables this instance writes (a subset splits the writers over guests; each table has one writer)
 lake_writer_tables:
+  - agent_audit
   - authentication
   - compliance_finding
   - detection_finding

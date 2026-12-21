@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# Values reach a unit file, a JSON configuration, a command line and HTTP headers: refuse anything that could add a line.
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - gpu_watchdog_dry_run is boolean
+      - gpu_watchdog_notify_allow_plain_http is boolean
+      - gpu_watchdog_notify_test_on_change is boolean
+      - gpu_watchdog_expected_cards is sequence and gpu_watchdog_expected_cards is not string
+      - gpu_watchdog_units is sequence and gpu_watchdog_units is not string
+      - gpu_watchdog_prereq_units is sequence and gpu_watchdog_prereq_units is not string
+      - gpu_watchdog_gpu_fault_action in gpu_watchdog_fault_actions
+      - gpu_watchdog_reboot_xids is sequence and gpu_watchdog_reboot_xids is not string
+      - gpu_watchdog_watch_xids is sequence and gpu_watchdog_watch_xids is not string
+      - (gpu_watchdog_reboot_xids + gpu_watchdog_watch_xids) | map('string') | reject('match', '^[0-9]{1,4}\Z') | list | length == 0
+      - gpu_watchdog_grace_seconds | int >= 0
+      - gpu_watchdog_boot_settle_seconds | int >= 0
+      - gpu_watchdog_max_reboots | int >= 0
+      - gpu_watchdog_reboot_window_seconds | int >= 60
+      - gpu_watchdog_max_restarts | int >= 0
+      - gpu_watchdog_restart_window_seconds | int >= 60
+      - gpu_watchdog_remind_seconds | int >= 60
+      - gpu_watchdog_stopped_reminder_seconds | int >= 60
+      - gpu_watchdog_require_start_post is string
+      - gpu_watchdog_require_start_post is match('^[A-Za-z0-9_./:=+-]{0,200}\Z')
+      - gpu_watchdog_notify_url is defined
+      - gpu_watchdog_notify_url is match('^https?://[A-Za-z0-9._:/-]+\Z')
+      - gpu_watchdog_notify_topics is sequence and gpu_watchdog_notify_topics is not string
+      - gpu_watchdog_notify_topics | length > 0
+      - gpu_watchdog_notify_topics | reject('match', '^[A-Za-z0-9_-]{1,64}\Z') | list | length == 0
+      - gpu_watchdog_notify_priority | int >= 1 and gpu_watchdog_notify_priority | int <= 5
+      - gpu_watchdog_notify_fallback_addr is match('^(([A-Za-z0-9.-]+)|(\[[0-9A-Fa-f:]+\]))(:[0-9]{1,5})?\Z') or gpu_watchdog_notify_fallback_addr == ''
+      - gpu_watchdog_notify_auth_ref == '' or gpu_watchdog_notify_auth_ref is match('^secret:[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*\Z')
+      - gpu_watchdog_notify_auth_ref == '' or (gpu_watchdog_notify_url is match('^https://') and gpu_watchdog_notify_fallback_addr == '') or gpu_watchdog_notify_allow_plain_http | bool
+      - gpu_watchdog_unit is match('^[A-Za-z0-9_-]{1,64}\Z')
+      - gpu_watchdog_interval is match(gpu_watchdog_calendar_pattern)
+      - gpu_watchdog_pause_file is match(gpu_watchdog_path_pattern)
+      - gpu_watchdog_textfile_dir is match(gpu_watchdog_path_pattern)
+      - gpu_watchdog_state_dir is match(gpu_watchdog_path_pattern)
+      - gpu_watchdog_conf_dir is match(gpu_watchdog_path_pattern)
+      - gpu_watchdog_libexec_dir is match(gpu_watchdog_path_pattern)
+      - gpu_watchdog_systemd_dir is match(gpu_watchdog_path_pattern)
+      - gpu_watchdog_last_run_dir is match(gpu_watchdog_path_pattern)
+      - gpu_watchdog_last_run_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - gpu_watchdog_systemctl_cli is match(gpu_watchdog_cli_pattern)
+      - gpu_watchdog_nvidia_smi_cli is match(gpu_watchdog_cli_pattern)
+      - gpu_watchdog_journalctl_cli is match(gpu_watchdog_cli_pattern)
+      - gpu_watchdog_health_max_age_seconds | int >= 30
+    fail_msg: >-
+      gpu_watchdog: booleans for dry_run, notify_allow_plain_http and notify_test_on_change; gpu_fault_action escalate or
+      reboot; Xid numbers; non-negative counts and windows of at least a minute; a required notify url (http or https)
+      with at least one topic of [A-Za-z0-9_-], a priority of 1 to 5, an optional fallback address (host or IP, optional
+      port), a secret:<name> token only over https without a fallback address unless allow_plain_http; plain
+      absolute paths, command names and unit name; a plain systemd calendar
+  tags: [health, readiness]
+
+- name: Validate every expected card
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.serial is defined and item.serial is string and item.serial is match('^[A-Za-z0-9_-]{1,64}\Z')
+      - item.bus is defined and item.bus is string and item.bus is match('^([0-9A-Fa-f]{4}:)?[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-7]\Z')
+    fail_msg: "gpu_watchdog: an expected card needs a serial of [A-Za-z0-9_-] and a bus such as 01:00.0"
+  loop: "{{ gpu_watchdog_expected_cards }}"
+  loop_control:
+    label: "{{ (item.serial | default('?')) if item is mapping else '?' }}"
+  tags: [health, readiness]
+
+- name: Validate every unit and its health address
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.unit is defined and item.unit is string and item.unit is match(gpu_watchdog_unit_pattern)
+      - item.health is defined and item.health is string and item.health is match('^https?://[A-Za-z0-9._:/\[\]-]+\Z')
+    fail_msg: "gpu_watchdog: a unit needs a name ending in .service and an http(s) health address"
+  loop: "{{ gpu_watchdog_units }}"
+  loop_control:
+    label: "{{ (item.unit | default('?')) if item is mapping else '?' }}"
+  tags: [health, readiness]
+
+- name: Validate every prerequisite unit
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.unit is defined and item.unit is string and item.unit is match(gpu_watchdog_unit_pattern)
+      - item.before is defined and item.before is string and item.before is match(gpu_watchdog_unit_pattern)
+    fail_msg: "gpu_watchdog: a prerequisite needs a unit and the unit it guards (before), both ending in .service"
+  loop: "{{ gpu_watchdog_prereq_units }}"
+  loop_control:
+    label: "{{ (item.unit | default('?')) if item is mapping else '?' }}"
+  tags: [health, readiness]

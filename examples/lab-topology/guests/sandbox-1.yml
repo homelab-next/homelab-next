@@ -20,3 +20,4 @@ tags: [lab]
 lifecycle:
   requires_root_steps: ["create the guest by hand from the lab template, then join it to the lab zone"]
 owners: {primary: platform-team}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}

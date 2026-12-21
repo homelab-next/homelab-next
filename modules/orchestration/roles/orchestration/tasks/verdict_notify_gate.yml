@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# The verdict notifier's timer, enabled only once its verdict can be read (LL-707). The first pass of the
+# notifier paged "Agent could not measure" minutes after its own deploy: the timer was enabled in the same run
+# that installed it, and the only finished run still carried the old prompt, with no VERDICT line. So the
+# notifier's own `--no-notify` pass (judges and prints, pages nobody, keeps no state) runs first, as the
+# notifier's user, and the timer is enabled only when no agent reads `unmeasured (no verdict)` or
+# `unmeasured (no run)`: the newest finished run's answer parses. Otherwise the play stops here and the
+# timer is left as it was; run one agent, then the play again.
+- name: The notifier's own dry pass (judges and prints, pages nobody, keeps no state)
+  ansible.builtin.command:
+    argv:
+      - "{{ orchestration_verdict_notify_runuser }}"
+      - -u
+      - "{{ orchestration_verdict_notify_user }}"
+      - --
+      - "{{ orchestration_verdict_notify_hnx }}"
+      - orchestration
+      - verdict
+      - notify
+      - --config
+      - "{{ orchestration_verdict_notify_config }}"
+      - --no-notify
+  register: orchestration_verdict_dry
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The newest finished run's answer parses before the timer is enabled
+  ansible.builtin.assert:
+    that:
+      - orchestration_verdict_dry.rc == 0
+      - >-
+        orchestration_verdict_dry.stdout_lines | select('search', ': unmeasured [(](no verdict|no run)[)]') | list | length == 0
+    fail_msg: >-
+      orchestration: {{ orchestration_verdict_notify_timer }} is not enabled: the notifier's --no-notify pass exited
+      {{ orchestration_verdict_dry.rc }} and read {{ orchestration_verdict_dry.stdout_lines | select('search', ': unmeasured') | list | join('; ') | truncate(300) }}
+      {{ orchestration_verdict_dry.stderr | default('') | truncate(200) }}.
+      Run each judged agent once with the current prompt (its answer ends in a VERDICT: line), then run this play again.
+
+- name: Ask whether the timer is enabled
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", is-enabled, "{{ orchestration_verdict_notify_timer }}"]
+  register: orchestration_verdict_timer_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable and start the timer
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", enable, --now, "{{ orchestration_verdict_notify_timer }}"]
+  changed_when: true
+  when: orchestration_verdict_timer_enabled.rc != 0

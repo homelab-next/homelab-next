@@ -13,8 +13,10 @@
     hnx orchestration export --db FILE [--out FILE|-]
     hnx orchestration import --db FILE EXPORT.jsonl|-
     hnx orchestration verdict notify --config FILE [--no-notify] [--now T]
+    hnx orchestration mcp --config FILE [--check]
 
-``consume`` drains ``homelabnext.agent.job.finished`` from the bus (``HNX_ENDPOINT_EVENTS``) into
+``mcp`` is the read-only orchestrator-status MCP server (:mod:`homelabnext.orchestration_mcp`:
+it reads the controller's job API, not the store).  ``consume`` drains ``homelabnext.agent.job.finished`` from the bus (``HNX_ENDPOINT_EVENTS``) into
 the store, one pass (a timer runs it); ``ingest`` stores events from a JSON-lines file (one event
 per line: a backfill, or a replay of the controller's outbox).  Both count a record that finished
 before the retention window as ``expired``: acknowledged, not stored, not an error.  ``turns`` reads the gateway's
@@ -195,6 +197,12 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export", help="the whole store as JSON lines (export/1)")
     store_opts(p)
     p.add_argument("--out", default="-", help="the file to write, or - for stdout (the default)")
+    p = sub.add_parser(
+        "status-source", help="write the hub's read-only status source (status-source/1)"
+    )
+    store_opts(p)
+    p.add_argument("--out", required=True, type=Path, help="the file to write, whole")
+    p.add_argument("--days", type=int, default=7, help="the window, 1 to 90 days (default 7)")
     p = sub.add_parser("import", help="load an export (JSON lines) into the store")
     store_opts(p)
     p.add_argument("export", help="the file, or - for stdin")
@@ -238,6 +246,14 @@ def _export(a, store: TelemetryStore) -> int:
             file=sys.stderr,
         )
         return 1
+    return 0
+
+
+def _status_source(a, store: TelemetryStore) -> int:
+    from .source import snapshot_text
+
+    _write_whole(a.out, snapshot_text(store, days=a.days), store.path)
+    print(f"orchestration status-source: written to {a.out}", file=sys.stderr)
     return 0
 
 
@@ -559,6 +575,10 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
         from .verdict import main as verdict_main
 
         return verdict_main(list(argv or [])[1:])
+    if list(argv or [])[:1] == ["mcp"]:  # the read-only status server: the controller's job API
+        from homelabnext.orchestration_mcp import main as mcp_main
+
+        return mcp_main(list(argv or []))
     a = _parser().parse_args(argv)
     try:
         sources = a.source or [
@@ -571,10 +591,13 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
             clock=clock,
             retention_days=a.retention_days,
             sources=sources,
-            read_only=a.cmd == "export",  # an export creates, migrates and purges nothing
+            read_only=a.cmd
+            in ("export", "status-source"),  # an export creates, migrates and purges nothing
         )
         if a.cmd == "export":
             return _export(a, store)
+        if a.cmd == "status-source":
+            return _status_source(a, store)
         if a.cmd == "import":
             return _import(a, store)
         if a.cmd == "ingest":

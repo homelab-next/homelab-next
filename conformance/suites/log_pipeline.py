@@ -13,6 +13,7 @@ from conformance.fakes.log_pipeline import (
     JoinsOnEventSourcePipeline,
     KeepsCaseVariantPipeline,
     KeepsFlatKeyPipeline,
+    KeepsKnownLabelPipeline,
     KeepsUnknownLabelPipeline,
     MergesTablesPipeline,
     MissingObservedFromHostPipeline,
@@ -35,7 +36,14 @@ from conformance.fakes.log_pipeline import (
 from conformance.protocols.log_pipeline import Observed
 from homelabnext import tlp
 from homelabnext.conform.core import Mutant, Suite
-from homelabnext.logpipeline import FLAT_KEY, LABEL, RuntimeTable, SourceTable, table_doc
+from homelabnext.logpipeline import (
+    FLAT_KEY,
+    KNOWN_LABEL,
+    LABEL,
+    RuntimeTable,
+    SourceTable,
+    table_doc,
+)
 from homelabnext.logpipeline import tlp_labels as tl
 
 from ._util import ip
@@ -46,6 +54,7 @@ SUITE = Suite(
     " labels.hnx_tlp from the route's declaration",
     "conformance.protocols.log_pipeline:LogPipeline",
     tier="extended",
+    version="1.0.0",
 )
 
 RUNTIME = ip(130, 1)  # a model runtime (cap:inference)
@@ -223,7 +232,7 @@ def _(t):
 
 @SUITE.check(
     "other-fields-unchanged",
-    "every other field, other labels included, leaves exactly as it came",
+    "every other field leaves exactly as it came alongside the two runtime labels",
 )
 def _(t):
     event = _dns(
@@ -236,7 +245,27 @@ def _(t):
         got["labels"].pop(tl.LABEL, None)  # the TLP label's own checks are below
     want = copy.deepcopy(event)
     want["labels"][LABEL] = "model"
+    want["labels"][KNOWN_LABEL] = "true"
     assert got == want, f"event changed beyond the label: {got!r}"
+
+
+@SUITE.check(
+    "known-label",
+    "the pipeline replaces event claims with true for table addresses and false otherwise",
+)
+def _(t):
+    table = _table()
+
+    def known(event, observed):
+        got = _one(t, event, observed)
+        labels = got.get("labels")
+        actual = labels.get(KNOWN_LABEL) if isinstance(labels, dict) else None
+        want = "true" if table.lookup(observed) is not None else "false"
+        assert actual == want, f"{KNOWN_LABEL} is {actual!r}, expected {want!r}: {got!r}"
+
+    known(_dns(), RUNTIME)
+    known(_dns(), UNKNOWN)
+    known(_dns(labels={KNOWN_LABEL: "true"}), UNKNOWN)
 
 
 @SUITE.check("input-not-modified", "the records passed in are not changed")
@@ -449,6 +478,9 @@ MUTANTS = {
     ),
     "replaces-labels": Mutant(
         ReplacesLabelsPipeline, "other-fields-unchanged", "the event's other labels are lost"
+    ),
+    "keeps-known-label": Mutant(
+        KeepsKnownLabelPipeline, "known-label", "the event's hnx_known claim is kept"
     ),
     "mutates-input": Mutant(
         MutatesInputPipeline, "input-not-modified", "the caller's event is labelled in place"

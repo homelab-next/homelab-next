@@ -27,6 +27,7 @@ python:
   anyio: {spdx: MIT, kind: linked}
   arrow: {spdx: Apache-2.0, kind: linked}
   attrs: {spdx: MIT, kind: linked}
+  av: {spdx: BSD-3-Clause, kind: linked}
   boolean-py: {spdx: BSD-2-Clause, kind: linked}
   build: {spdx: MIT, kind: linked}
   cachecontrol: {spdx: Apache-2.0, kind: linked}
@@ -39,18 +40,23 @@ python:
   colorama: {spdx: BSD-3-Clause, kind: linked}
   coverage: {spdx: Apache-2.0, kind: linked}
   cryptography: {spdx: Apache-2.0 OR BSD-3-Clause, kind: linked}
+  ctranslate2: {spdx: MIT, kind: linked}
   cyclonedx-bom: {spdx: Apache-2.0, kind: linked}
   cyclonedx-python-lib: {spdx: Apache-2.0, kind: linked}
   defusedxml: {spdx: PSF-2.0, kind: linked}
   duckdb: {spdx: MIT, kind: linked}
   execnet: {spdx: MIT, kind: linked}
+  faster-whisper: {spdx: MIT, kind: linked}
   filelock: {spdx: MIT, kind: linked}
+  flatbuffers: {spdx: Apache-2.0, kind: linked}
   fqdn: {spdx: MPL-2.0, kind: linked}
   fsspec: {spdx: BSD-3-Clause, kind: linked}
   h11: {spdx: MIT, kind: linked}
+  hf-xet: {spdx: Apache-2.0, kind: linked}
   httpcore2: {spdx: BSD-3-Clause, kind: linked}
   httpx2: {spdx: BSD-3-Clause, kind: linked}
   httpx2-jsfetch: {spdx: BSD-3-Clause, kind: linked}
+  huggingface-hub: {spdx: Apache-2.0, kind: linked}
   idna: {spdx: BSD-3-Clause, kind: linked}
   iniconfig: {spdx: MIT, kind: linked}
   isoduration: {spdx: ISC, kind: linked}
@@ -69,6 +75,8 @@ python:
   mmh3: {spdx: MIT, kind: linked}
   msgpack: {spdx: Apache-2.0, kind: linked}
   nats-py: {spdx: Apache-2.0, kind: linked}
+  numpy: {spdx: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0, kind: linked}
+  onnxruntime: {spdx: MIT, kind: linked}
   opentelemetry-api: {spdx: Apache-2.0, kind: linked}
   packageurl-python: {spdx: MIT, kind: linked}
   packaging: {spdx: Apache-2.0 OR BSD-2-Clause, kind: linked}
@@ -78,6 +86,7 @@ python:
   pip-requirements-parser: {spdx: MIT, kind: linked}
   platformdirs: {spdx: MIT, kind: linked}
   pluggy: {spdx: MIT, kind: linked}
+  protobuf: {spdx: BSD-3-Clause, kind: linked}
   py-serializable: {spdx: Apache-2.0, kind: linked}
   pyarrow: {spdx: Apache-2.0, kind: linked}
   pycparser: {spdx: BSD-3-Clause, kind: linked}
@@ -114,8 +123,10 @@ python:
   starlette: {spdx: BSD-3-Clause, kind: linked}
   strictyaml: {spdx: MIT, kind: linked}
   tenacity: {spdx: Apache-2.0, kind: linked}
+  tokenizers: {spdx: Apache-2.0, kind: linked}
   tomli: {spdx: MIT, kind: linked}
   tomli-w: {spdx: MIT, kind: linked}
+  tqdm: {spdx: MPL-2.0 AND MIT, kind: linked}
   truststore: {spdx: MIT, kind: linked}
   typing-extensions: {spdx: PSF-2.0, kind: linked}
   typing-inspection: {spdx: MIT, kind: linked}

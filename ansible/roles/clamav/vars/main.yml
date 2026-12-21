@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not a setting: where the scan script is installed (the service's ExecStart names it).
 clamav_script: /usr/local/libexec/homelabnext/clamav-scan
+# Fixed, not a setting: the exception database (ClamAV reads every *.sfp in its database directory;
+# freshclam leaves files it did not download alone).
+clamav_known_files_db: "{{ clamav_database_dir }}/hnx-known-files.sfp"
 # Fixed, not a setting: where the shared last-run writer (role last_run) is installed (the
 # service's ExecStartPre= and ExecStopPost= name it).
 clamav_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

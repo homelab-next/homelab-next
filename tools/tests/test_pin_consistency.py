@@ -290,7 +290,8 @@ METRICS_SERVED: dict[str, dict] = {
         # (METRICS__PORT), Prometheus text on /metrics and as the fallback for every other path;
         # it also answers "OK" on /health there, which is liveness, not metrics, so the "not"
         # rule below still holds for a metrics block
-        "versions": {"0.5.2", "0.14.1", "0.15.1"},
+        # 0.15.3: metrics.rs is the same file as at v0.15.1, and the default port is still 9000
+        "versions": {"0.5.2", "0.14.1", "0.15.1", "0.15.3"},
         "port": "listener",
         "default_port": 9000,
         "paths": None,

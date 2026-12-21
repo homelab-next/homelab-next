@@ -14,7 +14,7 @@ assemblyline_filetype_pattern: '^[a-z0-9]+(/[a-z0-9._+-]+)+\Z'
 # a password safe in an env_file and in a URL userinfo (config.yml carries two of them in URLs)
 assemblyline_cred_form_pattern: '^[A-Za-z0-9._~-]{16,128}\Z'
 assemblyline_cape_url_pattern: '^http://(?P<host>[a-z0-9]([a-z0-9.-]*[a-z0-9])?)(:(?P<port>[0-9]{1,5}))?/?\Z'
-assemblyline_handoff_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+/?\Z'
+assemblyline_handoff_path_pattern: '^(/|(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+/?)\Z'
 assemblyline_hostkey_pattern: '^[a-z0-9.-]+(:[0-9]+)? (ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+\Z'
 # the compose project and the network its name makes: the scaler starts the analysis services' containers
 # on <project>_default, and reads their configuration from the docker volume named below
@@ -24,6 +24,8 @@ assemblyline_service_config_volume: assemblyline_service_config
 assemblyline_container_service_config: /mount/service_config
 assemblyline_sysctl_file: /etc/sysctl.d/90-hnx-assemblyline.conf
 assemblyline_data_dirs: [es, filestore, redis, config, service_config, results, export, handoff]
+# the core image's own group (assemblyline)
+assemblyline_core_gid: 1000
 # components of the core image that are named in the compose project
 assemblyline_core_components:
   alerter: python -m assemblyline_core.alerter.run_alerter
@@ -78,6 +80,12 @@ assemblyline_cape_port: "{{ (assemblyline_cape_backend.url | regex_replace('^htt
 # the services the updater installs: the configured set, plus CAPE only with a backend
 assemblyline_install_services: >-
   {{ assemblyline_services + ([{'name': 'CAPE', 'repository': 'cccs/assemblyline-service-cape'}] if assemblyline_cape_backend | length > 0 else []) }}
+# the names that never go through assemblyline_update_proxy: the appliance's containers, each service's update container and
+# the CAPE backend (the service takes the proxy too, and the proxy answers only in an update window, so every analysis failed)
+assemblyline_no_proxy: >-
+  {{ ['localhost', 'service_server', 'service-server', 'elasticsearch', 'redis', 'filestore', 'ui', 'socketio']
+     + (['al_'] | product(assemblyline_install_services | map(attribute='name') | map('lower'), ['_updates']) | map('join') | list)
+     + ([assemblyline_cape_host] if assemblyline_cape_backend | length > 0 else []) }}
 # the export script's configuration (paths and numbers; the credential stays in its 0600 file)
 assemblyline_export_cfg:
   compose: "{{ assemblyline_dir }}/docker-compose.yml"
@@ -110,7 +118,12 @@ assemblyline_service_api_var: SERVICE_API_KEY
 # the datastore's and the service API's own ports, and the address the services reach the service API at
 assemblyline_es_port: 9200
 assemblyline_service_api_port: 5003
+# the port the front end's static server listens on inside its container
+assemblyline_frontend_listen: 3000
 assemblyline_service_api_url: "http://service_server:{{ assemblyline_service_api_port }}"
+# the scaler joins the service API to each analysis service's own network under this name (assemblyline_core docker_ctl.py); the compose
+# name above resolves only on the project's network
+assemblyline_service_api_scaled_url: "http://service-server:{{ assemblyline_service_api_port }}"
 # the export script, installed beside the other homelabnext scripts, and the shared last-run writer the
 # two timers report through (role last_run, docs/role-interface.md section 8)
 assemblyline_scripts_dir: /usr/local/libexec/homelabnext

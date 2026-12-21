@@ -18,11 +18,13 @@ ALL = (
     "phishing-report",
     "case-opened-notify",
     "proposal-validate",
+    "proposal-validate-vault",
     "agent-job-retry",
     "agent-handoff",
     "agent-stale-rerun",
     "agent-escalate",
     "agent-job-escalate",
+    "alert-diagnose",
 )
 
 
@@ -251,6 +253,9 @@ RUNNABLE = (
     "agent-job-retry",
     "agent-handoff",
     "agent-stale-rerun",
+    "proposal-validate-vault",
+    "alert-diagnose",
+    "crash-loop-triage",
     *(_cti.pack_name(t[0]) for t in _cti.TIMERS),
     "watch-cti-freshness",
     "watch-honeypot-lake",

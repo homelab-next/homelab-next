@@ -55,6 +55,7 @@ contributes:
   roles:
     - file: roles/lake_writer
   lake_tables:
+    - file: lake/agent_audit.table.yml
     - file: lake/authentication.table.yml
     - file: lake/compliance_finding.table.yml
     - file: lake/detection_finding.table.yml

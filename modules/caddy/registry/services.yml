@@ -11,7 +11,7 @@
 services:
   edge:
     capability: edge
-    impl: caddy  # caddy-lint: allow a provider's row never repeats its version; the site binds product.version (2.11.7) into it
+    impl: caddy  # caddy-lint: allow a provider's row never repeats its version; the site binds product.version (2.11.9) into it
     host: edge
     protocol: https
     port: 443

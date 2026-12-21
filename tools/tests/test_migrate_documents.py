@@ -79,7 +79,7 @@ class Host:
             dict.fromkeys(OTHERS, 0) | {"users": 2, "tags": 4, "notes": 1} | (others or {})
         )
         self.version = 1
-        self.product_version = "3.4.2"
+        self.product_version = "3.5.1"
         for i in range(1, documents + 1):
             self.add_doc(i, algo)
         self.dirs: set[str] = set()
@@ -994,24 +994,24 @@ def _from_version(private, product_version):
 
 
 def test_the_pinned_version_is_the_modules_product_version():
-    assert mt.pinned_version() == "3.4.2"
+    assert mt.pinned_version() == "3.5.1"
 
 
-@pytest.mark.parametrize("source", ["3.4.2", "3.4.1", "3.3.0", "2.20.13"])
+@pytest.mark.parametrize("source", ["3.5.1", "3.5.0", "3.4.2", "2.20.13"])
 def test_restore_accepts_a_source_that_is_the_pinned_version_or_older(private, source):
     out, manifest = _from_version(private, source)
     assert manifest["version"] == source
     target = Host(documents=0, others=dict.fromkeys(OTHERS, 0))
     report = mt.restore(dst_ep(), out, _ctx=ctx_for(target))
     assert report["documents_verified"] == 3 and report["source_version"] == source
-    assert report["target_version"] == "3.4.2"
+    assert report["target_version"] == "3.5.1"
 
 
-@pytest.mark.parametrize("source", ["3.5.0", "3.5.1", "3.4.3", "4.0.0"])
+@pytest.mark.parametrize("source", ["3.6.0", "3.5.2", "3.5.10", "4.0.0"])
 def test_restore_refuses_a_source_newer_than_the_pinned_version_before_writing(private, source):
     out, _ = _from_version(private, source)
     target = Host(documents=0, others=dict.fromkeys(OTHERS, 0))
-    with pytest.raises(mt.MigrateError, match=rf"{source}.*newer than.*3\.4\.2.*downgrade"):
+    with pytest.raises(mt.MigrateError, match=rf"{source}.*newer than.*3\.5\.1.*downgrade"):
         mt.restore(dst_ep(), out, _ctx=ctx_for(target))
     assert target.log == []
 
@@ -1029,8 +1029,8 @@ def test_source_version_overrides_a_missing_record_and_can_refuse(private):
     ok = Host(documents=0, others=dict.fromkeys(OTHERS, 0))
     assert mt.restore(dst_ep(), out, source_version="3.4.2", _ctx=ctx_for(ok))["source_version"] == "3.4.2"  # fmt: skip
     bad = Host(documents=0, others=dict.fromkeys(OTHERS, 0))
-    with pytest.raises(mt.MigrateError, match=r"3\.5\.1.*newer"):
-        mt.restore(dst_ep(), out, source_version="3.5.1", _ctx=ctx_for(bad))
+    with pytest.raises(mt.MigrateError, match=r"3\.5\.2.*newer"):
+        mt.restore(dst_ep(), out, source_version="3.5.2", _ctx=ctx_for(bad))
     assert bad.log == []
 
 
@@ -1041,7 +1041,7 @@ def test_source_version_that_is_not_a_version_is_refused(private):
 
 
 def test_the_newer_of_the_recorded_and_the_given_source_version_decides(private):
-    out, _ = _from_version(private, "3.5.1")
+    out, _ = _from_version(private, "3.5.2")
     target = Host(documents=0, others=dict.fromkeys(OTHERS, 0))
     with pytest.raises(mt.MigrateError, match="newer"):
         mt.restore(dst_ep(), out, source_version="3.4.2", _ctx=ctx_for(target))
@@ -1049,15 +1049,15 @@ def test_the_newer_of_the_recorded_and_the_given_source_version_decides(private)
 
 
 def test_cli_passes_source_version_and_the_refusal_exits_2(private, capsys):
-    out, _ = _from_version(private, "3.5.1")
+    out, _ = _from_version(private, "3.5.2")
     argv = ["restore", "--app-container", "c", "--src-dir", SRC_DIR, "--staging-dir", STAGING,
-            "--dir", str(out), "--source-version", "3.5.1"]  # fmt: skip
+            "--dir", str(out), "--source-version", "3.5.2"]  # fmt: skip
     assert mt.main(argv) == 2
     assert "newer than" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
-    "recorded", ["v3.9.0", "3.5.1-rc1", "3.5.1rc1", " 3.5.1 ", "V3.5.1+build7"]
+    "recorded", ["v3.9.0", "3.5.2-rc1", "3.5.2rc1", " 3.5.2 ", "V3.5.2+build7"]
 )
 @pytest.mark.parametrize("given", [None, "3.4.2"])
 def test_a_newer_recorded_version_in_any_spelling_is_refused_and_never_overridden(
@@ -1065,12 +1065,12 @@ def test_a_newer_recorded_version_in_any_spelling_is_refused_and_never_overridde
 ):
     out, _ = _from_version(private, recorded)
     target = Host(documents=0, others=dict.fromkeys(OTHERS, 0))
-    with pytest.raises(mt.MigrateError, match=r"newer than the target 3\.4\.2"):
+    with pytest.raises(mt.MigrateError, match=r"newer than the target 3\.5\.1"):
         mt.restore(dst_ep(), out, source_version=given, _ctx=ctx_for(target))
     assert target.log == []
 
 
-@pytest.mark.parametrize("recorded", ["v3.4.2", "3.4.2-rc1", " 3.4.1 "])
+@pytest.mark.parametrize("recorded", ["v3.5.1", "3.5.1-rc1", " 3.4.1 "])
 def test_an_older_or_equal_recorded_version_in_any_spelling_is_accepted(private, recorded):
     out, _ = _from_version(private, recorded)
     target = Host(documents=0, others=dict.fromkeys(OTHERS, 0))

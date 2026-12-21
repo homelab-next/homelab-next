@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: PARLEY's settings, its model key, the service account, the edge admission table and the systemd unit.
+    options: &opts
+      parley_logical_id:
+        type: str
+        description: The instance's id (the module's selection instance).
+        required: true
+      parley_user:
+        type: str
+        description: The service account the unit runs as.
+        default: hnx-parley
+      parley_group:
+        type: str
+        description: The service account's group.
+        default: hnx-parley
+      parley_config_dir:
+        type: str
+        description: Where the settings, the credential, the registry copy and the admission table are written.
+        default: /etc/hnx-modules/parley
+      parley_hnx_bin:
+        type: str
+        description: The hnx command of the runtime release (role hnx_runtime).
+        default: /opt/hnx/bin/hnx
+      parley_python:
+        type: str
+        description: The runtime release's interpreter (readiness proves it imports the speech packages).
+        default: /opt/hnx/current/bin/python
+      parley_user_name:
+        type: str
+        description: The user of a typed question sent without the edge's identity header.
+        default: operator
+      parley_public_url:
+        type: str
+        description: The page's address at the edge, https, no path (the only Host and Origin accepted). Required.
+        default: ''
+      parley_listen_host:
+        type: str
+        description: The one address the page binds (an address of this host; never 0.0.0.0 or ::). Required.
+        default: ''
+      parley_listen_port:
+        type: int
+        description: The TCP port the page listens on (1024-65535). Required.
+        default: 0
+      parley_clients:
+        type: list
+        description: The edge's address(es) or CIDRs admitted to the port; every other source is dropped. At least one.
+        default: []
+        elements: str
+      parley_llm_service:
+        type: str
+        description: The registry row of the model endpoint (inference capability). Required.
+        default: ''
+      parley_llm_model:
+        type: str
+        description: The model or role alias. Required.
+        default: ''
+      parley_llm_key_ref:
+        type: str
+        description: The secret reference of PARLEY's own key on the model endpoint.
+        default: secret:parley/llm-key
+      parley_llm_tlp_ceiling:
+        type: str
+        description: The endpoint's declared TLP ceiling (red lets the case tools in); empty is below red.
+        default: ''
+      parley_servers:
+        type: dict
+        description: The MCP servers on loopback and the exact tools granted (at least one).
+        default: {}
+      parley_tts_service:
+        type: str
+        description: The registry row of the voice (the tts module installed for PARLEY alone); empty gives text answers only.
+        default: ''
+      parley_tts_speed:
+        type: float
+        description: The speech speed, 0.5 to 2.0.
+        default: 1.0
+      parley_tts_pause_ms:
+        type: int
+        description: The pause between two sentences, 0 to 2000.
+        default: 300
+      parley_tts_timeout_s:
+        type: int
+        description: One sentence's synthesis time limit, 1 to 120.
+        default: 10
+      parley_store_root:
+        type: str
+        description: The model store's root.
+        default: /srv/models
+      parley_stt_service:
+        type: str
+        description: The registry row of the speech-to-text service; empty keeps the in-process engine (and then the weights below are required).
+        default: ''
+      parley_stt_repo:
+        type: str
+        description: The hub repository of the speech-to-text weights (the model store entry's source).
+        default: Systran/faster-whisper-small
+      parley_stt_revision:
+        type: str
+        description: The pinned 40-hex revision of the weights (never all zeros). Required.
+        default: ''
+      parley_stt_device:
+        type: str
+        description: cpu or cuda.
+        default: cpu
+      parley_stt_compute_type:
+        type: str
+        description: The engine's compute type, e.g. int8.
+        default: int8
+      parley_stt_timeout_s:
+        type: int
+        description: One talk window's transcription limit, 1 to 60.
+        default: 5
+      parley_models_group:
+        type: str
+        description: The model store's group, which the unit joins to read the weights.
+        default: models
+      parley_notify_socket:
+        type: str
+        description: 'The broker''s socket for notify.post (empty: details on the page only).'
+        default: ''
+      parley_approvals_socket:
+        type: str
+        description: 'The broker''s socket for the tool list_approvals_waiting, the read-only approvals-waiting (empty: no such tool; the manifest''s caller entry needs approvals_view).'
+        default: ''
+      parley_approvals_proposal_actions:
+        type: list
+        elements: str
+        description: 'Broker actions that file a waiting proposal again for its verdict: counted with the proposals, not listed as approvals too.'
+        default: []
+      parley_health_from:
+        type: str
+        description: 'The inventory host (the edge) the health check probes /health from; the admission table drops every other source (empty: the check confirms the listener only).'
+        default: ''
+      parley_llm_loopback_url:
+        type: str
+        description: 'The model on this guest''s loopback (an http URL of the loopback address and a port), set as parley_llm_endpoint_env for the unit and the --check (empty: the registry''s address).'
+        default: ''
+      parley_llm_endpoint_env:
+        type: str
+        description: 'The registry''s override variable for the model''s endpoint (HNX_ENDPOINT_ and the capability).'
+        default: HNX_ENDPOINT_INFERENCE
+      parley_notify_channel:
+        type: str
+        description: The notify channel's name.
+        default: parley
+      parley_broker_group:
+        type: str
+        description: 'The group that may use the broker''s socket (empty: none).'
+        default: ''
+      parley_broker_link_host:
+        type: str
+        description: 'The broker host: set, the shared role broker_link runs a local socket to its relay, the unit joins the link''s group and parley_approvals_socket defaults to the link''s socket (empty: no link).'
+        default: ''
+      parley_broker_link_ssh_user:
+        type: str
+        description: 'The login on the broker host that its manifest maps to PARLEY (a broker_remote_peers entry there).'
+        default: hnx-parley
+      parley_broker_link_ssh_port:
+        type: int
+        description: The broker host's ssh port.
+        default: 22
+      parley_broker_link_host_key:
+        type: str
+        description: 'The broker host''s public key line (`name ssh-ed25519 AAAA...`), pinned; required with the link.'
+        default: ''
+      parley_broker_link_key_ref:
+        type: str
+        description: 'secret:<name> of the link''s OpenSSH private key.'
+        default: secret:parley/broker-ssh-key
+      parley_broker_link_group:
+        type: str
+        description: 'The link socket''s system group; the unit joins it.'
+        default: hnx-parley-broker
+      parley_broker_link_user:
+        type: str
+        description: 'The link relay''s local system user.'
+        default: hnx-parley-broker
+      parley_broker_link_state_dir:
+        type: path
+        description: Where the link's key and pinned known_hosts file are kept.
+        default: /var/lib/hnx-parley-broker
+      parley_tmpfiles_dir:
+        type: path
+        description: Where the link's tmpfiles.d entry is written.
+        default: /etc/tmpfiles.d
+      parley_talk:
+        type: dict
+        description: Optional talk settings (key, max_talk_s, idle_close_s).
+        default: {}
+      parley_limits:
+        type: dict
+        description: Optional limits (see the settings header of homelabnext/parley/settings.py).
+        default: {}
+      parley_pronunciation:
+        type: dict
+        description: >-
+          Optional site pronunciation list (letters, lead, spell, designators, words, replace), written to
+          pronunciation.yml and applied only to the text sent to the voice. Empty: no file, no change.
+        default: {}
+      parley_registry:
+        type: str
+        description: The lab's registry file on the controller, copied to the guest. Required.
+        default: ''
+      parley_unit_dir:
+        type: str
+        description: Where the systemd units are written.
+        default: /etc/systemd/system
+      parley_systemd_manage:
+        type: bool
+        description: The role starts and enables the units and loads the table (a role test sets false).
+        default: true
+      parley_nft_bin:
+        type: str
+        description: The nft command that validates and loads the admission table.
+        default: /usr/sbin/nft
+      parley_root_owner:
+        type: str
+        description: The owner of what only root may write (a role test runs unprivileged and sets its own).
+        default: root
+      parley_check_as_user:
+        type: bool
+        description: Health runs the command's --check as the service account (a role test sets false).
+        default: true
+  health:
+    short_description: "Fail unless the files and units are in place, PARLEY's own check passes, the page answers and the unit is active."
+    options: *opts
+  readiness:
+    short_description: "Fail unless the host has the runtime release with PARLEY and its speech packages, the pinned weights, the registry file and the key."
+    options: *opts
+  backup:
+    short_description: "Nothing to back up (no data of its own)."
+    options: *opts
+  restore:
+    short_description: "Nothing to restore (re-run main)."
+    options: *opts
+  upgrade:
+    short_description: "Prove the installed release answers the command and record it."
+    options: *opts
+  export:
+    short_description: "Nothing to export (no data of its own)."
+    options: *opts

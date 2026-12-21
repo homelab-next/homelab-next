@@ -49,6 +49,7 @@
   loop:
     - {src: cleanup-downloads.py, dest: hnx-media-cleanup-downloads, mode: "0755"}
     - {src: stalled-torrent-repair.py, dest: hnx-media-stalled-repair, mode: "0755"}
+    - {src: qbittorrent-ban-reset.py, dest: hnx-media-qbittorrent-ban-reset, mode: "0755"}
     - {src: rename_cleanup.py, dest: hnx-media-rename-cleanup, mode: "0755"}
     - {src: qbittorrent-excluded-file-names.txt, dest: hnx-media-excluded-file-names.txt, mode: "0644"}
   loop_control:
@@ -65,7 +66,7 @@
     mode: "0600"
   no_log: true
 
-- name: Describe the three helpers
+- name: Describe the helpers
   ansible.builtin.set_fact:
     media_automation_helper_table:
       - {id: cleanup-downloads, script: cleanup-downloads.py, what: remove completed downloads already hardlinked into the library, calendar: "*-*-* 04:30:00 UTC",
@@ -74,6 +75,8 @@
          enabled: "{{ media_automation_helper_stalled_enabled }}"}
       - {id: rename-cleanup, script: rename_cleanup.py, what: clean release-style file names in the library, calendar: "*-*-* 05:30:00 UTC", args: "",
          enabled: "{{ media_automation_helper_rename_enabled }}"}
+      - {id: qbittorrent-ban-reset, script: qbittorrent-ban-reset.py, what: restart the torrent client to clear its banned-peers list, calendar: "*-*-* 12:00:00 UTC", args: "",
+         enabled: "{{ media_automation_helper_ban_reset_enabled }}"}
 
 - name: Install the shared last-run writer and the record directory (role last_run)
   ansible.builtin.include_role:

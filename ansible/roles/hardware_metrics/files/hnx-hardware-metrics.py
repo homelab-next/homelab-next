@@ -25,6 +25,12 @@ Families (the metrics service's hardware rules read them):
   pools:   hw_zfs_pool_{size,allocated,free}_bytes, hw_zfs_pool_capacity_percent, hw_zfs_pool_healthy,
            hw_zfs_pool_health_info{health}, hw_zfs_pool_device_errors{kind=read|write|checksum},
            hw_zfs_pool_data_errors
+  smart (every disk smartctl --scan lists; labels device, model, serial): the LEADING indicators, so an
+           alert can fire on an increase long before the pool faults the disk (LL-717):
+           hw_smart_up (1 when the disk's SMART data was read), hw_smart_passed (the drive's own overall
+           verdict), hw_smart_reallocated_sectors, hw_smart_pending_sectors, hw_smart_offline_uncorrectable
+           (ATA raw values of attributes 5, 197, 198), hw_smart_nvme_media_errors,
+           hw_smart_nvme_critical_warning (NVMe health log; critical_warning is a bit field, 0 is healthy)
   board:   hw_ipmi_sensor_state{sensor,kind} (0 ok, 1 non-critical, 2 critical, 3 non-recoverable),
            hw_ipmi_temperature_celsius, hw_ipmi_fan_rpm, hw_ipmi_voltage_volts, hw_ipmi_power_watts,
            hw_ipmi_sel_entries, hw_ipmi_sel_critical_events_total, hw_ipmi_sel_last_critical_info{sensor,event}
@@ -61,6 +67,12 @@ Families (the metrics service's hardware rules read them):
            retry), hw_event_bridge_dead_lettered_total, hw_event_bridge_state (0 ok, 1 warn, 2 fail),
            hw_event_bridge_stats_age_seconds. No file named: nothing is exported; a named file that
            cannot be read is a failed collector.
+  slices (each <cgroup dir>/hnx.slice/<module>.slice/<role>.slice, the module slices of limits.py; label slice):
+           hw_slice_memory_high_events_total (memory.events "high": how often the kernel throttled the
+           slice at its MemoryHigh; a counter), hw_slice_memory_current_bytes, hw_slice_memory_high_bytes
+           (absent while the limit is "max"), hw_slice_memory_pressure_some_avg300 (percent of the last five
+           minutes some task waited for memory; absent without pressure accounting). A host without
+           hnx.slice exports nothing of these and no hw_collector_up for it.
 """
 
 from __future__ import annotations
@@ -79,7 +91,7 @@ import sys
 import time
 
 COLLECTORS = (
-    "zfs", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs", "runtime_release", "event_bridge",
+    "zfs", "smart", "ipmi", "nvidia", "xe", "hypervisor", "containers", "last_runs", "runtime_release", "event_bridge", "slices",
 )  # fmt: skip
 TIMEOUT = 25
 
@@ -216,6 +228,99 @@ def collect_zfs(cfg, o):
             o.add(
                 "hw_zfs_pool_data_errors", st["data_errors"], lb, "files with permanent data errors"
             )
+
+
+# ---------------------------------------------------------------------------------- disks (SMART)
+
+ATA_ATTRS = {
+    5: ("hw_smart_reallocated_sectors", "Reallocated_Sector_Ct raw value"),
+    197: ("hw_smart_pending_sectors", "Current_Pending_Sector raw value"),
+    198: ("hw_smart_offline_uncorrectable", "Offline_Uncorrectable raw value"),
+}
+NVME_FIELDS = {
+    "media_errors": ("hw_smart_nvme_media_errors", "NVMe media and data integrity errors"),
+    "critical_warning": (
+        "hw_smart_nvme_critical_warning",
+        "NVMe critical warning bit field (0 is healthy)",
+    ),
+}
+
+
+def parse_smart_scan(text):
+    """`smartctl --scan`: -> [(device, type)]; a line is '/dev/sda -d scsi # comment'."""
+    out = []
+    for line in text.splitlines():
+        f = line.split("#", 1)[0].split()
+        if not f or not f[0].startswith("/dev/"):
+            continue
+        t = f[f.index("-d") + 1] if "-d" in f and f.index("-d") + 1 < len(f) else None
+        out.append((f[0], t))
+    return out
+
+
+def parse_smart_json(doc):
+    """One `smartctl -a --json` document -> {"labels", "passed", "metrics": {family: (help, value)}}, or None
+    when the document holds no SMART data (the disk does not support it, or smartctl could not open it)."""
+    if not isinstance(doc, dict):
+        return None
+    labels = {
+        "model": str(doc.get("model_name", ""))[:64],
+        "serial": str(doc.get("serial_number", ""))[:64],
+    }
+    metrics = {}
+    for a in (doc.get("ata_smart_attributes") or {}).get("table", []):
+        if a.get("id") in ATA_ATTRS:
+            name, h = ATA_ATTRS[a["id"]]
+            raw = (a.get("raw") or {}).get("value")
+            # these raw values are a plain count in the low 32 bits (some vendors pack flags above it)
+            if isinstance(raw, int):
+                metrics[name] = (h, raw & 0xFFFFFFFF)
+    log = doc.get("nvme_smart_health_information_log")
+    if isinstance(log, dict):
+        for key, (name, h) in NVME_FIELDS.items():
+            if isinstance(log.get(key), int):
+                metrics[name] = (h, log[key])
+    passed = (doc.get("smart_status") or {}).get("passed")
+    if not metrics and passed is None:
+        return None
+    return {"labels": labels, "passed": passed, "metrics": metrics}
+
+
+def collect_smart(cfg, o):
+    """smartctl only reads. Its exit status is a bit mask of findings (a failing disk is a non-zero
+    exit with perfectly good JSON), so the document, not the exit code, says whether it was read."""
+    cli = cfg.get("smartctl_cli", "smartctl")
+    devices = parse_smart_scan(run([cli, "--scan"]))
+    if not devices:
+        raise Skip  # no disk smartctl can see (a VM without passthrough)
+    for dev, typ in devices:
+        # `--scan` says "-d scsi" for a SATA disk; forcing it hides the ATA attributes, so a plain SCSI/ATA
+        # device is left to smartctl's own detection (SAT) and only other transports (nvme, megaraid,...) are named
+        argv = (
+            [cli, "-a", "--json=c"]
+            + (["-d", typ] if typ and typ not in ("scsi", "ata", "sat") else [])
+            + [dev]
+        )
+        base = {"device": dev}
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
+            info = parse_smart_json(json.loads(r.stdout))
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            info = None
+        if info is None:
+            o.add("hw_smart_up", 0, base, "1 when the disk's SMART data was read")
+            continue
+        lb = {**base, **info["labels"]}
+        o.add("hw_smart_up", 1, lb, "1 when the disk's SMART data was read")
+        if info["passed"] is not None:
+            o.add(
+                "hw_smart_passed",
+                info["passed"],
+                lb,
+                "1 when the drive's own SMART overall assessment is PASSED",
+            )
+        for name, (h, v) in info["metrics"].items():
+            o.add(name, v, lb, h)
 
 
 # ---------------------------------------------------------------------------------- board
@@ -379,14 +484,21 @@ def parse_compute_apps(text):
 
 def pci_gpus(cfg, vendor):
     """Display-class PCI functions of a vendor, whatever driver holds them (or none): what the
-    host was given, to compare with what the driver can still reach."""
-    n = 0
+    host was given, to compare with what the driver can still reach. -> (counted, ignored): a
+    function whose vendor:device is in gpu_ignore_pci_ids (a display adapter the compute driver
+    never lists, e.g. a legacy console card) is not counted but is reported as ignored."""
+    ignore = {i.lower() for i in cfg.get("gpu_ignore_pci_ids", [])}
+    n = skipped = 0
     for d in glob.glob(os.path.join(cfg.get("pci_dir", "/sys/bus/pci/devices"), "*")):
         if read_or(os.path.join(d, "vendor")) == vendor and (
             read_or(os.path.join(d, "class")) or ""
         ).startswith("0x03"):
-            n += 1
-    return n
+            device = (read_or(os.path.join(d, "device")) or "").lower()
+            if f"{vendor}:{device}".lower() in ignore:
+                skipped += 1
+            else:
+                n += 1
+    return n, skipped
 
 
 def kernel_errors(cfg, driver):
@@ -411,11 +523,18 @@ def gpu_common(cfg, o, driver, listed, lost, pci_vendor):
     lb = {"driver": driver}
     o.add("hw_gpu_count", listed, lb, "GPUs the driver can reach")
     o.add("hw_gpu_lost", lost, lb, "GPUs the driver reports it cannot reach")
+    pci_n, pci_skipped = pci_gpus(cfg, pci_vendor)
     o.add(
         "hw_gpu_pci_devices",
-        pci_gpus(cfg, pci_vendor),
+        pci_n,
         lb,
-        "display-class PCI functions of the GPU vendor on this host",
+        "display-class PCI functions of the GPU vendor on this host (less the ignored ids)",
+    )
+    o.add(
+        "hw_gpu_pci_ignored",
+        pci_skipped,
+        lb,
+        "display-class PCI functions left out of hw_gpu_pci_devices (gpu_ignore_pci_ids)",
     )
     try:
         o.add(
@@ -550,7 +669,7 @@ def collect_xe(cfg, o):
             "processes holding at least 64 MiB of the GPU's memory",
         )
         o.add("hw_gpu_process_memory_bytes", b, lb, "GPU memory held by processes")
-    lost = max(0, pci_gpus(cfg, "0x8086") - found)
+    lost = max(0, pci_gpus(cfg, "0x8086")[0] - found)
     if not found and not lost:
         raise RuntimeError("no xe GPU found")
     gpu_common(cfg, o, "xe", found, lost, "0x8086")
@@ -919,8 +1038,67 @@ def collect_event_bridge(cfg, o):
               "seconds since the bridge last wrote its statistics")  # fmt: skip
 
 
+# ---------------------------------------------------------------------------------- module slices
+SLICE_FILE_MAX = 4096
+
+
+def _slice_file(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(SLICE_FILE_MAX).decode("ascii", "replace")
+    except OSError:
+        return None
+
+
+def parse_events(text):
+    """memory.events: ``low 0\\nhigh 12\\nmax 0 ...`` as a dict of counts."""
+    out = {}
+    for line in (text or "").splitlines():
+        k, _, v = line.partition(" ")
+        if v.strip().isdigit():
+            out[k] = int(v)
+    return out
+
+
+def parse_some_avg300(text):
+    for line in (text or "").splitlines():
+        if line.startswith("some "):
+            for kv in line.split()[1:]:
+                k, _, v = kv.partition("=")
+                if k == "avg300":
+                    try:
+                        return float(v)
+                    except ValueError:
+                        return None
+    return None
+
+
+def collect_slices(cfg, o):
+    top = os.path.join(cfg.get("cgroup_dir", "/sys/fs/cgroup"), "hnx.slice")
+    if not os.path.isdir(top):
+        raise Skip  # no module slices on this host
+    for path in sorted(glob.glob(os.path.join(top, "*.slice", "*.slice"))):
+        name = os.path.basename(path)
+        lb = {"slice": name[: -len(".slice")][:128]}
+        events = parse_events(_slice_file(os.path.join(path, "memory.events")))
+        if "high" not in events:
+            raise RuntimeError(f"{name}: memory.events unreadable")
+        o.add("hw_slice_memory_high_events_total", events["high"], lb,
+              "how often the kernel throttled the slice at its MemoryHigh, since it was created", "counter")  # fmt: skip
+        for fname, metric, what in (
+            ("memory.current", "hw_slice_memory_current_bytes", "memory the slice uses now"),
+            ("memory.high", "hw_slice_memory_high_bytes", "the slice's MemoryHigh"),
+        ):
+            v = (_slice_file(os.path.join(path, fname)) or "").strip()
+            o.add(metric, int(v) if v.isdigit() else None, lb, what)
+        o.add("hw_slice_memory_pressure_some_avg300",
+              parse_some_avg300(_slice_file(os.path.join(path, "memory.pressure"))), lb,
+              "percent of the last five minutes some task of the slice waited for memory")  # fmt: skip
+
+
 FUNCS = {
     "zfs": collect_zfs,
+    "smart": collect_smart,
     "ipmi": collect_ipmi,
     "nvidia": collect_nvidia,
     "xe": collect_xe,
@@ -929,6 +1107,7 @@ FUNCS = {
     "last_runs": collect_last_runs,
     "runtime_release": collect_runtime_release,
     "event_bridge": collect_event_bridge,
+    "slices": collect_slices,
 }
 
 

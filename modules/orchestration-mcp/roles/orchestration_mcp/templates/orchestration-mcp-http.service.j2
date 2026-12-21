@@ -1,0 +1,44 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module orchestration-mcp, instance {{ orchestration_mcp_logical_id }}); local changes are overwritten.
+# The read-only orchestrator-status MCP server over streamable HTTP, on one address, as its own service account with
+# its read-scope token. Who may connect is the firewall table's ({{ orchestration_mcp_firewall_unit }}).
+[Unit]
+Description=Read-only orchestrator-status MCP server (streamable HTTP, {{ orchestration_mcp_logical_id }})
+Wants=network-online.target
+After=network-online.target {{ orchestration_mcp_firewall_unit }}
+Requires={{ orchestration_mcp_firewall_unit }}
+
+[Service]
+Type=simple
+User={{ orchestration_mcp_user }}
+Group={{ orchestration_mcp_group }}
+ExecStart={{ orchestration_mcp_hnx_bin }} orchestration mcp --config {{ orchestration_mcp_config_file }}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# it reads its settings and its token and writes nothing
+ReadOnlyPaths={{ orchestration_mcp_config_dir }}
+
+[Install]
+WantedBy=multi-user.target

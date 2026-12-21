@@ -86,8 +86,8 @@ make check                  # precheck's gates plus the whole suite and the cove
 
 ### Before you push: `make precheck`
 
-**Run `make precheck` before every push** (agents included: it is the first thing CI runs, and
-every other job waits for it). It runs every static gate in one parallel `make -k -j` run
+**Run `make precheck` before every push** (agents included: CI runs it beside the test matrix, and a red
+precheck fails the pull request whatever the matrix says). It runs every static gate in one parallel `make -k -j` run
 (`tools/precheck.sh`, the Makefile's `precheck-run` target): ruff check and format, the schema
 and generated-docs checks (`docs facts`, systems and capability pages, the scripts catalog and
 `scripts reality`), the allowlist, product-name, copy-paste and `tools/experimental.yml` ratchets
@@ -98,7 +98,11 @@ ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming ea
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
 so. `tools/install-prepush-hook.sh` installs it as the git pre-push hook of the clone or worktree
-it runs in (`git push --no-verify` skips it).
+it runs in (`git push --no-verify` skips it). The precheck also reads every line your commits added
+(`leak_scan.py --history BASE..HEAD`, in the ratchets), so a private address committed and deleted
+again fails the push, as it fails CI; and a new file git does not track yet fails the static run by
+name (`tools/tests/test_no_untracked_files.py`), because the git-based gates cannot see it: `git add`
+it first (`HNX_ALLOW_UNTRACKED=1` waives the rule for one run).
 
 A **`static` test** is a pytest rule that only reads the repository and runs no product: a grep
 or parse of the tree (no template reads a naive UTC `now()`, every role timer writes a last-run
@@ -229,6 +233,14 @@ and an entry that no longer excuses anything fails the lint.
   CODEOWNERS rule), and, as a follow-up, the other inline markers (`run-output: allow`,
   `# hermetic: allow`, `gitleaks:allow` and the edge-config, workstation-ref and tls-verify
   lints' own); a `tools/*.baseline.json` in neither table fails its tests.
+- `tools/published_media.json`: the one list of published-media path prefixes (`docs/explorer/`, the
+  self-contained HTML explorers, and `docs/video/`, the narrated videos), each with a `reason`.
+  Published as-is, those files are not read by the content checks: `no_raw_endpoints`, `leak_scan`
+  (path scans and the added lines of `--history`), `private_leak_check`, `product_name_lint` (X-11)
+  and `hygiene` each skip them, all through `homelabnext/published_media.py`, and each prints a
+  `skipped published media under ...` line, so the skip is never silent. Prefixes only, no globs, a
+  malformed list is an error; `tools/tests/test_published_media.py` holds the list to exactly those two
+  folders, so a third is a reviewed change to that test and to the code-owned `tools/`.
 - `make keyring-check` (M-12): `examples/keyring/keyring.json` is exactly what
   `hnx agent keyring build examples/keyring/sources.yml` generates (`make keyring` rebuilds it).
 
@@ -275,10 +287,21 @@ and an entry that no longer excuses anything fails the lint.
   module's) together, one per CPU and at most 8 at once, and `run_cases(..., parallel=True)`
   splits a long list of stand-alone cases over as many processes; `HNX_ROLERUN_WORKERS=N` sets the number (any positive integer of up to four
   digits: an explicit value is not capped), and a bad value stops the session at start.
-- **Shards.** CI runs the suite as twelve jobs per Python version: `pytest --shard I/12
-  --shard-report FILE` runs the tests whose node id hashes to the I-th twelfth and writes what it
+- **Change-aware selection.** On a pull request whose every changed path lies in a role
+  (`ansible/roles/<role>/`, `modules/<module>/roles/<role>/`), a module, a `test_*.py` or the docs
+  lane, CI leaves out the files of `tests/roles` and `tests/modules` that name other roles and
+  modules, reruns the key-order check (`test-role-keyorder`) for the same files only, and runs
+  the coverage floor only for the units the change touches. Anything else (`homelabnext/`,
+  `tools/`, a `conftest.py` or test helper, `pyproject.toml`, the workflows, a path nobody
+  placed) runs everything, and so do the `full-ci` label, every push to main and the nightly.
+  `tools/test_selection.py` holds the rules and their limits; CI runs main's copy
+  (`python tools/test_selection.py --repo . --shards 48 --keyorder-shards 40 --coverage-parts 17 PATH...`
+  shows what a change would select). What a selection wrongly leaves out is found by the full
+  run on main after the merge.
+- **Shards.** CI runs the suite as 48 jobs: `pytest --shard I/48
+  --shard-report FILE` runs the tests whose node id hashes to the I-th of the 48 parts and writes what it
   collected, ran and timed. Each shard holds the budgets on its own share of each suite; the `test-ok` job
-  (`python -m tests.shard_report --groups 3.11,3.12 DIR`) fails unless every shard passed, together
+  (`python -m tests.shard_report --groups 3.13 DIR`) fails unless every shard passed, together
   they ran each collected test exactly once, and each suite's time summed over the shards is
   within its budget. A module- or session-scoped fixture runs, and is timed, once per shard that
   uses it, so the summed time can exceed a whole run's; a module marked
@@ -288,8 +311,8 @@ and an entry that no longer excuses anything fails the lint.
 
 ## Keeping pins current
 
-Every third-party version is pinned exactly where it can be (the exceptions, such as uv and
-trivy, are reported as unpinned below): actions by commit SHA with a version comment,
+Every third-party version is pinned exactly where it can be (the exceptions, such as uv,
+are reported as unpinned below): actions by commit SHA with a version comment,
 packages by hash (`constraints/ci.txt`), images by `tag@sha256`, downloaded tools by version and
 checksum. A release younger than 14 days is left alone (dependabot's `cooldown`, `make
 constraints`' `--exclude-newer`), so a bad release has time to be pulled first.
@@ -322,7 +345,7 @@ constraints`' `--exclude-newer`), so a bad release has time to be pulled first.
   SHAs, a version a document names). A dependabot pull request that moves one copy fails it;
   finish it in the same pull request.
 - **What dependabot cannot parse** (role `*_version`/`*_image` defaults, CI `*_VERSION` and
-  checksum pairs, `GO_VERSION`, the Terraform provider constraint, unpinned uv and trivy):
+  checksum pairs, `GO_VERSION`, the Terraform provider constraint, unpinned uv):
   `tools/pin_freshness.py report` compares each with its upstream past the same cooldown, and the
   weekly `pin-freshness` workflow keeps the result in one issue ("Pin freshness"). It never fails
   a pull request. A new pin of that kind needs its upstream in `SOURCES` in that file
@@ -440,6 +463,8 @@ changelog, above) first runs `python3 tools/changelog_compile.py`: it puts the e
 of their group in `## [Unreleased]` and deletes the fragments; `--check` only validates them (an optional argument names another changelog file).
 
 ## Pull requests
+
+A new or changed component gets a [threat model](docs/threat-models/README.md) (15 minutes, from the template), and a security-sensitive pull request runs `/security-review` on its branch.
 
 Small, one concern, green `make precheck` before every push (CI's first job), green `make check`
 before review. Describe what a reviewer can run. The maintainers read each

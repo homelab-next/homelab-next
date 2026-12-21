@@ -13,6 +13,17 @@ fleet_unit_specs:
   - "**/fleet_units/*.yml"
 # active scripts with no caller in the tree
 uncalled:
+  broker-example-codemode-execute: >-
+    the broker runs it as codemode.execute's handler, pinned by examples/broker/handlers/codemode-execute.handler.json
+    and named in examples/broker/manifest.codemode.yml (a manifest handler, not a call in the tree)
+  keycloak-read: >-
+    the IdP's half of the labelled census (ADR-0040 step 10), run by the operator by hand until
+    the role hook that writes its listing into the host's census answer lands (the next step;
+    docs/modules/census.md, "The provider read adapters")
+  dns-zone-read: >-
+    the DNS provider's half of the labelled census (ADR-0040 step 10), run by the operator by hand
+    until the role hook that writes its listing into the host's census answer lands (the next step;
+    docs/modules/census.md, "The provider read adapters")
   agent-runtime-hermes-adapter: >-
     it is imported, never run: the provider module's slot adapter (modules/agent-runtime-hermes/module.yml,
     provides.slots.agent-runtime.adapter), which a site's launcher configuration reads the runner body's
@@ -36,6 +47,10 @@ uncalled:
     catalog's file and the two catalogs' APIs (modules/lakekeeper/README.md, "Taking over a lake
     that already has tables"); no timer or make target runs it, because it moves one catalog's
     pointers to another once
+  build-attack-tactics: >-
+    the maintainer runs it by hand when a new MITRE ATT&CK release is adopted, on a file downloaded
+    from the public attack-stix-data repository (docs/risk.md); it rewrites the packaged
+    technique to tactic table of the risk scorer once; no unit, workflow or make target runs it
   decommission-check: >-
     the operator runs it by hand at step 8 of a service swap (docs/swap.md), with the retired
     service's names as arguments; the swap runner calls the same scanner as a library
@@ -70,6 +85,11 @@ uncalled:
     workflows/broker.manifest.json (pinned by workflows/handlers/agent-job-submit.handler.json) when
     a StackStorm rule in live mode submits agent work; a manifest is data, not a caller the scanner
     reads
+  workflow-broker-container-triage: >-
+    the workflow broker's handler for container.triage: the broker runs it through
+    workflows/broker.manifest.json (pinned by workflows/handlers/container-triage.handler.json) when
+    a workflow rule in live mode triages a container crash-loop alert (D02); a manifest is data,
+    not a caller the scanner reads
   workflow-broker-notify-page: >-
     the workflow broker's handler for notify.page: the broker runs it through
     workflows/broker.manifest.json (pinned by workflows/handlers/notify-page.handler.json) when a
@@ -96,6 +116,9 @@ not_in_runner:
   yaml-loader-lint: >-
     a review of the package source (which YAML loaders it calls), not a property of a running
     fleet; make gates and CI run it on every change, and its baseline only shrinks
+  table-name-lint: >-
+    a review of the tracked source (which lake table names it writes by hand), not a property of a
+    running fleet; make gates and CI run it on every change, and its baseline only shrinks
   licence-check: >-
     a review of the repository's own pins and compose images against tools/licences.yml (ADR-0011),
     not a property of a running fleet; make check and CI run it whenever either changes

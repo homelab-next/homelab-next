@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: every configured device class has at least one device on this host, and every such device
+# reports the configured reset method (the cached sysfs files only: never config space, never lspci).
+- block:
+    - name: Validate the settings
+      ansible.builtin.include_tasks: validate.yml
+    - name: Run the check (cached sysfs files only, writes no metrics)
+      ansible.builtin.command:
+        argv: ["{{ pci_reset_method_script }}", --config, "{{ pci_reset_method_config }}", --check]
+      register: pci_reset_method_result
+      changed_when: false
+      failed_when: false
+      check_mode: false
+    - name: Fail unless every configured class is present with the configured reset method
+      ansible.builtin.assert:
+        that: pci_reset_method_result.rc == 0
+        fail_msg: >-
+          pci_reset_method: {{ (pci_reset_method_result.stdout | default('') | trim) or (pci_reset_method_result.stderr | default('') | trim) }}
+  tags: [health]

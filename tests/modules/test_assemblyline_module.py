@@ -68,7 +68,7 @@ def test_the_manifest_is_a_feature_on_one_isolated_role_with_bounded_install_egr
     assert [h["role"] for h in hosts] == ["server"]
     assert hosts[0]["exposure"] == "isolated" and hosts[0]["roles"] == ["role:assemblyline"]
     assert hosts[0]["kind"] == "vm"
-    assert hosts[0]["footprint"] == {"cpu": 4, "memory_mb": 12288, "disk_gb": 100}
+    assert hosts[0]["footprint"] == {"cpu": 4, "memory_mb": 16384, "disk_gb": 100}
     egress = m["egress"]
     assert len(egress) == 1 and egress[0]["host"] == "server"
     assert egress[0]["to"] == ["internet"] and egress[0]["optional"] is True
@@ -388,6 +388,57 @@ def test_the_default_project_pins_every_service_and_publishes_only_the_front(tmp
 
 
 @ansible
+def test_what_the_first_run_on_a_guest_found(tmp_path):
+    """2026-12-17: each of these stopped the appliance, or left it healthy and not working."""
+    proxy = f"http://{GUEST}:{3128}"
+    r = _render(tmp_path, assemblyline_update_proxy=proxy)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    config = tmp_path / "data" / "config"
+    text = (config / "config.yml").read_text()
+    # the rust components substitute variables in comments too, and stop on an unknown one
+    assert set(re.findall(r"\$\{([A-Z_]+)\}", text)) == {
+        "REGISTRY",
+        "ELASTIC_PASSWORD",
+        "FILESTORE_PASSWORD",
+    }
+    assert "unrestricted" in yaml.safe_load((config / "classification.yml").read_text())
+    services = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]
+    stores = {"elasticsearch", "filestore", "redis", "frontend", "nginx"}
+    for name in COMPONENTS - stores:
+        assert any("classification.yml" in v for v in services[name]["volumes"]), name
+        assert len(services[name]["environment"]["HNX_CONFIG_SHA256"]) == 64, name
+    for name in ("dispatcher", "ingester", "plumber"):
+        assert "python" not in " ".join(services[name]["healthcheck"]["test"]), name
+    for name in ("scaler", "updater"):
+        assert services[name]["user"] == "0:1000", name
+        env = services[name]["environment"]
+        assert env["https_proxy"] == proxy
+        skipped = env["no_proxy"].split(",")
+        assert {"al_yara_updates", "service-server", "service_server"} <= set(skipped)
+        assert not [n for n in skipped if not re.fullmatch(r"[a-z0-9._-]+", n)]
+    assert services["scaler"]["environment"]["SERVICE_API_HOST"] == VARS[
+        "assemblyline_service_api_scaled_url"
+    ].replace("{{ assemblyline_service_api_port }}", str(VARS["assemblyline_service_api_port"]))
+    assert (
+        services["updater"]["environment"]["AL_REGISTRATION_NETWORK"]
+        == VARS["assemblyline_core_network"]
+    )
+
+
+@ansible
+def test_a_changed_configuration_changes_every_reader(tmp_path):
+    seen = []
+    for n in (0, 1):
+        d = tmp_path / str(n)
+        d.mkdir()
+        assert _render(d, assemblyline_service_min_instances=n).returncode == 0
+        services = yaml.safe_load((d / "app" / "docker-compose.yml").read_text())["services"]
+        seen.append(services["ui"]["environment"])
+    assert seen[0]["HNX_CONFIG_SHA256"] != seen[1]["HNX_CONFIG_SHA256"]
+    assert "https_proxy" not in seen[0]
+
+
+@ansible
 def test_cape_is_off_unless_a_backend_is_set_and_no_credential_is_in_a_rendered_file(tmp_path):
     off = tmp_path / "off"
     off.mkdir()
@@ -447,6 +498,9 @@ REFUSALS = {
             "inbox_path": "/srv/inbox",
             "ssh_key_secret_name": "secret:assemblyline/handoff-key",
         }
+    },
+    "a proxy with credentials in it": {
+        "assemblyline_update_proxy": "http://user:pass@proxy.example.org:3128"
     },
     "two credentials the same": {
         "assemblyline_elastic_login_ref": "secret:assemblyline/admin-password"
@@ -546,3 +600,136 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    ("installed", "line", "queued"),
+    [
+        (["Extract"], "HNX-WANTED queued CAPE", ["CAPE"]),
+        (["CAPE", "Extract"], "HNX-WANTED nothing to queue", []),
+        ([], "HNX-WANTED nothing to queue", []),  # an empty appliance: the updater's own start
+    ],
+)
+def test_a_service_added_later_is_queued_for_the_updater(
+    monkeypatch, capsys, installed, line, queued
+):
+    import runpy
+    import sys
+    import types
+
+    seen = []
+
+    def module(name, **attrs):
+        m = types.ModuleType(name)
+        for key, value in attrs.items():
+            setattr(m, key, value)
+        monkeypatch.setitem(sys.modules, name, m)
+
+    ns = types.SimpleNamespace
+    wanted = [ns(name=n, image=f"registry.example.org/{n.lower()}") for n in ("Extract", "CAPE")]
+    persistent = ns(host="redis", port=6379)
+    config = ns(core=ns(updater=ns(auto_install=wanted), redis=ns(persistent=persistent)))
+    store = ns(service_delta=ns(keys=lambda: iter(installed)))
+    forge = ns(get_config=lambda: config, get_datastore=lambda: store)
+
+    class Queue:
+        def __init__(self, name, client):
+            assert name == "container-install" and client == ("redis", 6379, False)
+
+        def add(self, name, value):
+            seen.append(name)
+            assert value == {"image": f"registry.example.org/{name.lower()}"}
+
+    module("assemblyline")
+    module("assemblyline.common", forge=forge)
+    module("assemblyline.remote")
+    module("assemblyline.remote.datatypes", get_client=lambda *a: a)
+    module("assemblyline.remote.datatypes.hash", Hash=Queue)
+    monkeypatch.setenv("HNX_MODE", "wanted")
+    runpy.run_path(str(ROLE / "files" / "hnx-al-configure.py"))
+    assert capsys.readouterr().out.strip() == line
+    assert seen == queued
+
+
+@ansible
+def test_the_cape_backend_is_reached_directly_not_through_the_update_proxy(tmp_path):
+    """2026-12-17: the CAPE service took the update proxy, which answers only in a window: every analysis failed."""
+    r = _render(
+        tmp_path,
+        assemblyline_update_proxy=f"http://{GUEST}:{3128}",
+        assemblyline_cape_backend={"url": "http://" + "cape.example.org" + ":8000", "api_token_secret_name": "secret:cape/api-token"},
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    services = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]
+    for name in ("scaler", "updater"):
+        assert {"cape.example.org"} <= set(services[name]["environment"]["no_proxy"].split(",")), (
+            name
+        )
+
+
+@pytest.mark.parametrize(("images", "allowed"), [(["cape-win1"], ["cape-win1"]), ([], None)])
+def test_the_backend_names_the_machines_the_service_may_pick(monkeypatch, capsys, images, allowed):
+    """2026-12-17: with an empty allowed list every file came back "Requested Image Does Not Exist"."""
+    import runpy
+    import sys
+    import types
+
+    saved = {}
+
+    class Delta(dict):
+        pass
+
+    def save(name, obj):
+        saved[name] = obj
+
+    ns = types.SimpleNamespace
+    store = ns(
+        service_delta=ns(
+            get_if_exists=lambda name, as_obj=False: {
+                "name": "CAPE",
+                "enabled": False,
+                "config": {},
+            },
+            save=save,
+            model_class=Delta,
+        )
+    )
+    mod = types.ModuleType("assemblyline.common")
+    mod.forge = ns(get_datastore=lambda: store)
+    monkeypatch.setitem(sys.modules, "assemblyline", types.ModuleType("assemblyline"))
+    mod.forge.get_config = lambda: ns(core=ns(redis=ns(nonpersistent=ns(host="redis", port=6379))))
+    monkeypatch.setitem(sys.modules, "assemblyline.common", mod)
+    sent = []
+
+    class Sender:
+        def __init__(self, channel, host, port):
+            assert (channel, host, port) == ("changes.services", "redis", 6379)
+
+        def send(self, name, data):
+            sent.append((name, data["operation"], data["name"]))
+
+    for name, attrs in {
+        "assemblyline.odm": {},
+        "assemblyline.odm.messages": {},
+        "assemblyline.odm.messages.changes": {"Operation": ns(Modified="modified")},
+        "assemblyline.remote": {},
+        "assemblyline.remote.datatypes": {},
+        "assemblyline.remote.datatypes.events": {"EventSender": Sender},
+    }.items():
+        m = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(m, k, v)
+        monkeypatch.setitem(sys.modules, name, m)
+    monkeypatch.setenv("HNX_MODE", "cape")
+    monkeypatch.setenv("HNX_CAPE_TOKEN", "capetokenexample05")
+    monkeypatch.setenv(
+        "HNX_CAPE_BACKEND", json.dumps({"host": "cape.example.org", "port": 8000, "images": images})
+    )
+    runpy.run_path(str(ROLE / "files" / "hnx-al-configure.py"))
+    assert capsys.readouterr().out.strip() == "HNX-CAPE enabled"
+    config = saved["CAPE"]["config"]
+    assert config.get("allowed_images") == allowed
+    if allowed:
+        assert config["auto_architecture"]["win"]["x64"] == allowed
+    assert config["remote_host_details"]["hosts"][0]["port"] == 8000
+    assert sent == [("CAPE", "modified", "CAPE")]  # the running service is told, so it restarts

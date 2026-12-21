@@ -79,7 +79,7 @@ requires:
   hosts:
     - role: server
       kind: vm
-      footprint: {cpu: 4, memory_mb: 6144, disk_gb: 30}
+      footprint: {cpu: 4, memory_mb: 7168, disk_gb: 30}
       guest:
         baselines: [base]
       roles: [role:dfir_iris]

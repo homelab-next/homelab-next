@@ -18,3 +18,4 @@ capability: cap:cases
 capability_groups: [cap_cases]
 tags: [prod]
 owners: {primary: platform-team}
+backup: {policy: none, reason: "Example guest with no data of its own; rebuilt from its configuration."}

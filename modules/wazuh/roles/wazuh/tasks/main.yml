@@ -46,11 +46,13 @@
     compose_app_bind_roots: ["{{ wazuh_dir }}", "{{ wazuh_data_root }}"]
   no_log: true
 
-# A mounted file is read at start: a change takes a restart of the service that mounts it. Only
-# when the stack was already installed: on a first install the containers were just created.
-- name: Restart the services whose mounted configuration changed
+# A change takes a NEW container of the service that mounts the file, not a restart: the manager's image
+# copies the mounted files into its own etc on a container's first start, and on a restart its init stops
+# before that copy, so the old configuration stays in use. Only when the stack was already installed:
+# on a first install the containers were just created.
+- name: Recreate the services whose mounted configuration changed
   ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ wazuh_dir }}/docker-compose.yml", restart, "{{ item }}"]
+    argv: [docker, compose, -f, "{{ wazuh_dir }}/docker-compose.yml", up, -d, --force-recreate, --no-deps, "{{ item }}"]
   loop: "{{ wazuh_restart_services }}"
   changed_when: true
   when: wazuh_start | bool and wazuh_installed.stat.exists and not ansible_check_mode
@@ -123,9 +125,9 @@
         group: "{{ wazuh_group }}"
         mode: "0644"
 
-    - name: Restart the manager so it reads the exclusion
+    - name: Recreate the manager so it reads the exclusion
       ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ wazuh_dir }}/docker-compose.yml", restart, manager]
+        argv: [docker, compose, -f, "{{ wazuh_dir }}/docker-compose.yml", up, -d, --force-recreate, --no-deps, manager]
       changed_when: true
 
     - name: Wait for the manager's API again

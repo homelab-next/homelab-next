@@ -41,16 +41,23 @@
       ansible.builtin.assert:
         that: prowler_active.rc == 0
         fail_msg: "prowler: the scan timer is not active ({{ prowler_active.stdout | default('') }})"
+      when: prowler_held_reason == ''
+    - name: Report the owner hold
+      ansible.builtin.debug:
+        msg: "prowler held: {{ prowler_held_reason }}"
+      when: prowler_held_reason | length > 0
     - name: Read the last scan's record
       ansible.builtin.slurp:
         src: "{{ prowler_state_dir }}/last-run.json"
       register: prowler_last_run
       failed_when: false
+      when: prowler_held_reason == ''
     - name: Look at the last scan's age and the findings file
       ansible.builtin.stat:
         path: "{{ item }}"
       register: prowler_ages
       loop: ["{{ prowler_state_dir }}/last-run.json", "{{ prowler_findings_path }}"]
+      when: prowler_held_reason == ''
     - name: The last scan succeeded, lately, and the findings are no older
       ansible.builtin.assert:
         that:
@@ -64,7 +71,7 @@
           prowler: no successful scan in {{ prowler_scan_max_age_h }} h, or the findings file is older
           (the scan failed, never ran, or the credential was refused: journalctl -u {{ prowler_scan_unit }}).
           A failed scan leaves the previous findings in place on purpose, so a stale file is the signal
-      when: prowler_scan_max_age_h | int > 0
+      when: prowler_held_reason == '' and prowler_scan_max_age_h | int > 0
     - name: No deferred mutelist entry is past its review month
       ansible.builtin.assert:
         that: item.review | default('9999-12') >= now(utc=true).strftime('%Y-%m')

@@ -1,0 +1,4 @@
+---
+group: Added
+---
+`hnx grounding check --answer FILE --evidence FILE... [--known FILE] [--floor N]` and `homelabnext.grounding.check()`: the indicators an AI answer cites (IPv4, IPv6, MD5, SHA-1, SHA-256, URLs, host names and domains, mail addresses, `DOMAIN\user` accounts, CVE and ATT&CK ids, and names from a caller list) are looked for in the evidence it was given, after both are made plain with the PARLEY indicator reader. The result is JSON and the exit code is the outcome: 0 `grounded`, 10 `review` (an indicator is not in the evidence), 11 `no-claims` (the answer cites nothing checkable; not a pass), 12 `error` (no evidence or a fault; treated as review). A sub-technique in the evidence grounds its parent and a name under a domain grounds the domain, not the reverse; an ATT&CK id outside the pinned table is never grounded. Nothing calls it yet.

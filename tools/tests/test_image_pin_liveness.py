@@ -141,6 +141,6 @@ def test_the_scanner_image_pin_is_the_live_stable_digest():
     ).read_text()
     assert "f5e4e447" not in text  # pruned upstream 2026-11-29
     assert (
-        "openvas-scanner:stable@sha256:4bdb0b37e720e9009cf3c09aa1064893357b045aa4c3effa8da5069b807f5ab6"
+        "openvas-scanner:stable@sha256:02e2e2cd7e4c55ebc5c59ea808663aa4acd9cb162da85090258ab7bf57e24955"
         in text
     )

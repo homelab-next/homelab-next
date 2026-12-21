@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Kernel module options (control driver-options, applied per host): writes /etc/modprobe.d/<name>.conf
+# files whose every line is `options <module> <key>=<value>...`, for a module the host ALREADY has.
+#   * refuses any other line (blacklist, install, remove, softdep, alias, a comment, a blank line);
+#   * refuses a module the host does not already have (`modinfo -n` finds nothing and /sys/module has
+#     no such directory): a new, untested kernel module on a hypervisor is how a host gets corrupted;
+#   * NEVER loads, unloads or reloads a module and NEVER rebuilds an initramfs: a changed file takes
+#     effect at the next module load, and the role says so ("reload owed") instead of forcing it.
+# kernel_module_options_files (required): [{name, lines}] - name is the file's name without `.conf`.
+# kernel_module_options_expect_running: [{path, key, value}] - the value the RUNNING module must hold,
+# read from a `Key: value` line of the file at path (a /proc/driver/<module>/params file) or, for a path
+# that ends in /parameters/<key>, from the whole file (/sys/module/<module>/parameters/<key>).
+kernel_module_options_expect_running: []
+kernel_module_options_modprobe_dir: /etc/modprobe.d
+kernel_module_options_sys_module_dir: /sys/module
+kernel_module_options_modinfo_cli: modinfo
+kernel_module_options_textfile_dir: /var/lib/homelabnext-textfile
+# the check's timer (every five minutes); it reads files only
+kernel_module_options_interval: "*-*-* *:0/5:00 UTC"
+kernel_module_options_conf_dir: /etc/homelabnext
+kernel_module_options_libexec_dir: /usr/local/libexec/homelabnext
+kernel_module_options_systemd_dir: /etc/systemd/system
+kernel_module_options_systemctl_cli: systemctl
+kernel_module_options_last_run_dir: /var/lib/homelabnext/last-run
+kernel_module_options_last_run_group: root

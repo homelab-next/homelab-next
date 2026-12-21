@@ -22,7 +22,7 @@ ANSIBLE = ROOT / "ansible"
 #: so ``extra_vars`` (a Python dict the test built in some order) reached Ansible in that order
 #: and a role check that read ``mapping.keys()`` in iteration order got a different ladder in
 #: tests than on a real apply (inventory rendering sorts mapping keys alphabetically; the
-#: first real pm205 apply of thermal_guard failed on a correct ladder, PR #771).  Setting this
+#: first real node-a apply of thermal_guard failed on a correct ladder, PR #771).  Setting this
 #: flag (``--hnx-sort-role-inputs`` on pytest; ``HNX_SORT_ROLE_INPUTS=1`` in the environment)
 #: sort_keys the JSON extra-vars dump recursively, which is what production sees.  Any role
 #: test that fails only with the flag set is relying on its own dict insertion order and is

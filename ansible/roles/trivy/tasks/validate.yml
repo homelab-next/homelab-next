@@ -7,11 +7,18 @@
       - trivy_max_age_hours | int > 0
       - trivy_severity in trivy_severities
       - trivy_version is match('^[0-9]+\.[0-9]+\.[0-9]+\Z')
-      - trivy_repository is match('^https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~-]+)*\Z')
-      - trivy_key_fingerprints | length > 0
-      - trivy_key_fingerprints | select('match', '^[0-9A-F]{40}\Z') | list | length == trivy_key_fingerprints | length
+      - trivy_checksums_release == trivy_version
+      - trivy_checksums | dict2items | map(attribute='key') | sort == ['aarch64', 'x86_64']
+      - trivy_checksums.values() | select('match', '^[0-9a-f]{64}\Z') | list | length == 2
+      - trivy_release_url is match('^https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~-]+)*\Z')
       - trivy_max_findings | int >= 0
       - trivy_db_repository == '' or trivy_db_repository is match('^[A-Za-z0-9][A-Za-z0-9./:@_-]*\Z')
+      - trivy_timeout is match('^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+\Z')
+      - trivy_intake_url == '' or trivy_intake_url is match('^https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~-]+)*\Z')
+      - trivy_intake_key_ref == '' or trivy_intake_key_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - (trivy_intake_url == '') == (trivy_intake_key_ref == '')
+      - trivy_intake_effective_host is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,251}\Z')
+      - trivy_intake_config is match('^/[A-Za-z0-9._/-]+\Z') and '..' not in trivy_intake_config
       - trivy_skip_dirs | select('match', '^/[A-Za-z0-9._/-]*\Z') | list | length == trivy_skip_dirs | length
     fail_msg: >-
-      trivy: an OnCalendar schedule ending in UTC, a severity among UNKNOWN LOW MEDIUM HIGH CRITICAL, a pinned version x.y.z, an https repository and its key's fingerprints (40 upper-case hex digits), a database mirror reference, and plain absolute skip directories
+      trivy: an OnCalendar schedule ending in UTC, a severity among UNKNOWN LOW MEDIUM HIGH CRITICAL, a pinned version x.y.z, a Go duration for the scan timeout (30m, 1h), its release's sha256 sums for x86_64 and aarch64 (trivy_checksums_release equal to trivy_version), an https release root, a database mirror reference, plain absolute skip directories, and a receiver address (https) together with its key's secret reference, or neither, and a host name of letters, digits, '.', '_' and '-'

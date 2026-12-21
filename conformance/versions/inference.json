@@ -1,0 +1,1080 @@
+{
+  "capability": "inference",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "chat-echoes-requested-model",
+            "severity": "must",
+            "summary": "the reply names the model that was asked for",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "chat-returns-text",
+            "severity": "must",
+            "summary": "a chat completion has non-empty text and a finish reason",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "deterministic-at-temperature-zero",
+            "severity": "must",
+            "summary": "the same request twice gives the same text",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "embeddings-deterministic-and-distinct",
+            "severity": "must",
+            "summary": "same text same vector; different text different vector",
+            "requires": [
+              "embeddings"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "embeddings-fixed-dimension",
+            "severity": "must",
+            "summary": "every embedding has the same length",
+            "requires": [
+              "embeddings"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "fallback-refused-at-admission-skipped",
+            "severity": "must",
+            "summary": "when every deployment of a role fails, a fallback refused at admission (by its own limit: no rendered config can make one TLP-refused) is skipped, never called, and a later fallback serves the call under the requested alias; with the target's turn records, the call's turn names the deployment that must have served it",
+            "requires": [
+              "gateway",
+              "tlp-admit"
+            ],
+            "skippable": true,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "gateway-limit-throttles",
+            "severity": "must",
+            "summary": "on a key limited to n requests, the first n chat calls are served and call n+1 is a 429",
+            "requires": [
+              "gateway"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "gateway-models-match-roles",
+            "severity": "must",
+            "summary": "/v1/models lists exactly the declared role aliases (no backend ids, no extras)",
+            "requires": [
+              "gateway"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "gateway-refuses-role-above-key-ceiling",
+            "severity": "must",
+            "summary": "a key whose sending TLP ceiling is above a cloud role's ceiling is refused that role with a 401 or 403 on the chat, and is still served on a role it may call",
+            "requires": [
+              "gateway",
+              "tlp-ceiling"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "gateway-rejects-bad-key",
+            "severity": "must",
+            "summary": "a chat call with a wrong key and with no key is each a 401 that says so, never a 5xx or a store error",
+            "requires": [
+              "gateway"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-accepts-both-key-headers",
+            "severity": "must",
+            "summary": "the same per-caller key is accepted as x-api-key and as Authorization: Bearer",
+            "requires": [
+              "anthropic-messages"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-error-envelope",
+            "severity": "must",
+            "summary": "refusals are Messages errors ({type: error, error: {type, message}}): an unknown model is a 404 not_found_error, a request with no max_tokens a 400 invalid_request_error",
+            "requires": [
+              "anthropic-messages"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-rejects-bad-key",
+            "severity": "must",
+            "summary": "a wrong key and no key are each a 401 authentication_error in the Messages envelope",
+            "requires": [
+              "anthropic-messages"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-returns-message",
+            "severity": "must",
+            "summary": "POST /v1/messages with a role alias as model answers a Messages message: type message, role assistant, the model asked for, text content, a stop_reason, and input and output tokens",
+            "requires": [
+              "anthropic-messages"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-stream-event-sequence",
+            "severity": "must",
+            "summary": "stream: true answers the Messages event sequence: message_start, then each content block as start, deltas and stop, then message_delta with the stop_reason and the output tokens, then message_stop; every event named as its type",
+            "requires": [
+              "anthropic-messages"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-system-and-sampling-accepted",
+            "severity": "must",
+            "summary": "a request with a system prompt (string or text blocks), stop_sequences, temperature and top_p is served, not refused for fields the protocol defines",
+            "requires": [
+              "anthropic-messages"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-tlp-refused-as-chat",
+            "severity": "must",
+            "summary": "TLP admission holds on the Messages route as on chat: no X-HNX-TLP field to a role that leaves the lab is a 403 permission_error tlp_refused (unlabelled), a label above its ceiling too (above-ceiling), a label within it is served, and a role that stays in the lab is served unlabelled",
+            "requires": [
+              "anthropic-messages",
+              "tlp-admit"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-tool-use-round-trip",
+            "severity": "must",
+            "summary": "a request with a tool is answered with a tool_use block (id, name, input object) and stop_reason tool_use; the tool_result sent back is answered with text",
+            "requires": [
+              "anthropic-messages",
+              "anthropic-tools"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "messages-tool-use-stream",
+            "severity": "must",
+            "summary": "streamed, a tool call is a tool_use content block whose input arrives as input_json_delta pieces that join to a JSON object, and message_delta says stop_reason tool_use",
+            "requires": [
+              "anthropic-messages",
+              "anthropic-tools"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "models-lists-the-served-model",
+            "severity": "must",
+            "summary": "/v1/models lists the model the target serves",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "stream-matches-completion",
+            "severity": "should",
+            "summary": "streamed pieces add up to the non-streamed text",
+            "requires": [
+              "streaming"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-admit-above-ceiling-refused",
+            "severity": "must",
+            "summary": "a label above the ceiling of a role that leaves the lab, or one that is not a label at all (unknown, a doubled prefix, a non-ASCII look-alike), is a 403 above-ceiling",
+            "requires": [
+              "gateway",
+              "tlp-admit"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-admit-empty-field-is-red",
+            "severity": "must",
+            "summary": "an empty X-HNX-TLP field is a label that reads as red: refused as above-ceiling, not as unlabelled (one field differs from no field)",
+            "requires": [
+              "gateway",
+              "tlp-admit"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-admit-judged-at-key-ceiling",
+            "severity": "must",
+            "summary": "for a role that leaves the lab, a label below the key's sending ceiling is judged at that ceiling: a key whose ceiling is above the role's is refused (above-ceiling) whatever label it sends",
+            "requires": [
+              "gateway",
+              "tlp-admit"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-admit-two-fields-are-red",
+            "severity": "must",
+            "summary": "two X-HNX-TLP fields read as red, even when each is within the ceiling: refused as above-ceiling",
+            "requires": [
+              "gateway",
+              "tlp-admit"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-admit-unlabelled-refused",
+            "severity": "must",
+            "summary": "a request with no X-HNX-TLP field to a role that leaves the lab is a 403 unlabelled, never served by a fallback; the same unlabelled request to a role that stays in the lab is served",
+            "requires": [
+              "gateway",
+              "tlp-admit"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tlp-admit-within-ceiling-served",
+            "severity": "must",
+            "summary": "a label within the ceiling of a role that leaves the lab, from a key whose sending ceiling is within it too, is served by that role; any accepted spelling of the label reads the same",
+            "requires": [
+              "gateway",
+              "tlp-admit"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "turn-records-are-neutral",
+            "severity": "must",
+            "summary": "every turn of a window known to hold some is exactly the neutral turn record (15 fields, each of its kind): nothing else of the gateway's log",
+            "requires": [
+              "turn-records"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "turn-records-in-the-window",
+            "severity": "must",
+            "summary": "every turn started inside the window asked for (whole seconds), and a window before any gives none",
+            "requires": [
+              "turn-records"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "turn-records-only-the-asked-tags",
+            "severity": "must",
+            "summary": "every turn carries one of the tags asked for; a tag no request used gives no turns, and each tag alone gives exactly that tag's turns",
+            "requires": [
+              "turn-records"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "turn-records-stable-ids",
+            "severity": "must",
+            "summary": "reading the same window twice gives the same turn ids, once each (a re-read rewrites, never adds)",
+            "requires": [
+              "turn-records"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-model-rejected",
+            "severity": "must",
+            "summary": "an unserved model id is a client error (4xx), not a guess",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "usage-adds-up",
+            "severity": "should",
+            "summary": "usage totals equal prompt plus completion tokens",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "GatewayClient.chat",
+            "kind": "method",
+            "signature": "def chat(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n    temperature: float = 0.0,\n) -> ChatResult",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayClient.chat_stream",
+            "kind": "method",
+            "signature": "def chat_stream(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n) -> Iterator[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayClient.declared_models",
+            "kind": "method",
+            "signature": "def declared_models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayClient.embed",
+            "kind": "method",
+            "signature": "def embed(model: str, texts: Sequence[str]) -> list[list[float]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayClient.models",
+            "kind": "method",
+            "signature": "def models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayClient.throttled",
+            "kind": "method",
+            "signature": "def throttled() -> tuple[InferenceClient, str, int]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "GatewayClient.with_key",
+            "kind": "method",
+            "signature": "def with_key(token: str | None) -> InferenceClient",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "InferenceClient.chat",
+            "kind": "method",
+            "signature": "def chat(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n    temperature: float = 0.0,\n) -> ChatResult",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "InferenceClient.chat_stream",
+            "kind": "method",
+            "signature": "def chat_stream(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n) -> Iterator[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "InferenceClient.embed",
+            "kind": "method",
+            "signature": "def embed(model: str, texts: Sequence[str]) -> list[list[float]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "InferenceClient.models",
+            "kind": "method",
+            "signature": "def models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LabelledClient.chat",
+            "kind": "method",
+            "signature": "def chat(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n    temperature: float = 0.0,\n) -> ChatResult",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LabelledClient.chat_fields",
+            "kind": "method",
+            "signature": "def chat_fields(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    fields: Sequence[tuple[str, str]],\n    *,\n    max_tokens: int = 64,\n) -> ChatResult",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LabelledClient.chat_stream",
+            "kind": "method",
+            "signature": "def chat_stream(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n) -> Iterator[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LabelledClient.embed",
+            "kind": "method",
+            "signature": "def embed(model: str, texts: Sequence[str]) -> list[list[float]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "LabelledClient.models",
+            "kind": "method",
+            "signature": "def models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.chat",
+            "kind": "method",
+            "signature": "def chat(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n    temperature: float = 0.0,\n) -> ChatResult",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.chat_stream",
+            "kind": "method",
+            "signature": "def chat_stream(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n) -> Iterator[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.declared_models",
+            "kind": "method",
+            "signature": "def declared_models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.embed",
+            "kind": "method",
+            "signature": "def embed(model: str, texts: Sequence[str]) -> list[list[float]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.messages_client",
+            "kind": "method",
+            "signature": "def messages_client() -> MessagesClient",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.messages_tlp",
+            "kind": "method",
+            "signature": "def messages_tlp() -> tuple[MessagesClient, str, str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.models",
+            "kind": "method",
+            "signature": "def models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.throttled",
+            "kind": "method",
+            "signature": "def throttled() -> tuple[InferenceClient, str, int]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "MessagesGateway.with_key",
+            "kind": "method",
+            "signature": "def with_key(token: str | None) -> InferenceClient",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.chat",
+            "kind": "method",
+            "signature": "def chat(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n    temperature: float = 0.0,\n) -> ChatResult",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.chat_stream",
+            "kind": "method",
+            "signature": "def chat_stream(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n) -> Iterator[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.declared_models",
+            "kind": "method",
+            "signature": "def declared_models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.embed",
+            "kind": "method",
+            "signature": "def embed(model: str, texts: Sequence[str]) -> list[list[float]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.models",
+            "kind": "method",
+            "signature": "def models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.refused_fallback",
+            "kind": "method",
+            "signature": "def refused_fallback() -> tuple[LabelledClient, str, str | None] | None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.throttled",
+            "kind": "method",
+            "signature": "def throttled() -> tuple[InferenceClient, str, int]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.tlp_admit",
+            "kind": "method",
+            "signature": "def tlp_admit() -> tuple[LabelledClient, LabelledClient, str, str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpAdmitGateway.with_key",
+            "kind": "method",
+            "signature": "def with_key(token: str | None) -> InferenceClient",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpCeilingGateway.chat",
+            "kind": "method",
+            "signature": "def chat(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n    temperature: float = 0.0,\n) -> ChatResult",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpCeilingGateway.chat_stream",
+            "kind": "method",
+            "signature": "def chat_stream(\n    model: str,\n    messages: Sequence[dict[str, str]],\n    *,\n    max_tokens: int = 64,\n) -> Iterator[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpCeilingGateway.declared_models",
+            "kind": "method",
+            "signature": "def declared_models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpCeilingGateway.embed",
+            "kind": "method",
+            "signature": "def embed(model: str, texts: Sequence[str]) -> list[list[float]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpCeilingGateway.models",
+            "kind": "method",
+            "signature": "def models() -> list[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpCeilingGateway.over_ceiling",
+            "kind": "method",
+            "signature": "def over_ceiling() -> tuple[InferenceClient, str, str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpCeilingGateway.throttled",
+            "kind": "method",
+            "signature": "def throttled() -> tuple[InferenceClient, str, int]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TlpCeilingGateway.with_key",
+            "kind": "method",
+            "signature": "def with_key(token: str | None) -> InferenceClient",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TurnRecordsGateway.turn_records",
+            "kind": "method",
+            "signature": "def turn_records() -> tuple[TurnSource, float, float, list[str]]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "TurnSource.turns",
+            "kind": "method",
+            "signature": "def turns(start: float, end: float, tags: Collection[str]) -> Iterable[Mapping[str, Any]]",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "ChatResult",
+            "kind": "dataclass",
+            "module": "homelabnext.conform.adapters.openai_compat",
+            "fields": [
+              {
+                "name": "content",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "finish_reason",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "model",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "prompt_tokens",
+                "type": "int | None",
+                "default": "`None`"
+              },
+              {
+                "name": "completion_tokens",
+                "type": "int | None",
+                "default": "`None`"
+              },
+              {
+                "name": "total_tokens",
+                "type": "int | None",
+                "default": "`None`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "InferenceError",
+            "kind": "exception",
+            "module": "homelabnext.conform.adapters.openai_compat",
+            "base": "Exception"
+          },
+          {
+            "name": "TurnSourceError",
+            "kind": "exception",
+            "module": "conformance.protocols.inference",
+            "base": "RuntimeError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "TLP_REASONS",
+            "value": "('unlabelled', 'above-ceiling')"
+          },
+          {
+            "name": "TURN_FIELDS",
+            "value": "('turn_id', 'gateway_tag', 'started_at', 'duration_ms', 'ttft_ms', 'model_role', 'model', 'call_type', 'status', 'error_code', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_hit', 'cost_usd')"
+          }
+        ],
+        "features": [
+          "anthropic-messages",
+          "anthropic-tools",
+          "embeddings",
+          "gateway",
+          "streaming",
+          "tlp-admit",
+          "tlp-ceiling",
+          "turn-records"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "3f61fd81f65b8b906a07c0f98a48e01c7b87e38898ee8f2446ab14d75d31e04f",
+          "closure": [
+            "conformance.fakes.inference_target",
+            "conformance.fakes.openai_server",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.inference",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.inference",
+            "homelabnext",
+            "homelabnext._generated",
+            "homelabnext._http",
+            "homelabnext._schema_text",
+            "homelabnext._sqlite",
+            "homelabnext._tempfile",
+            "homelabnext._version",
+            "homelabnext._yaml",
+            "homelabnext.agent",
+            "homelabnext.agent.access",
+            "homelabnext.agent.compiler",
+            "homelabnext.agent.deny",
+            "homelabnext.agent.digest",
+            "homelabnext.agent.errors",
+            "homelabnext.agent.handoff",
+            "homelabnext.agent.include",
+            "homelabnext.agent.keyring",
+            "homelabnext.agent.memory",
+            "homelabnext.agent.pack",
+            "homelabnext.agent.readers",
+            "homelabnext.agent.report",
+            "homelabnext.agent.resolved",
+            "homelabnext.agent.schemas",
+            "homelabnext.agent.screen",
+            "homelabnext.agent.template",
+            "homelabnext.agent.terms",
+            "homelabnext.allowlist",
+            "homelabnext.broker",
+            "homelabnext.broker.client",
+            "homelabnext.broker.execute",
+            "homelabnext.broker.lanes",
+            "homelabnext.broker.mcp_tools",
+            "homelabnext.broker.risk",
+            "homelabnext.broker.state",
+            "homelabnext.broker.tokens",
+            "homelabnext.broker.validation",
+            "homelabnext.capability_names",
+            "homelabnext.compute",
+            "homelabnext.compute.baselines",
+            "homelabnext.compute.gen",
+            "homelabnext.compute.gen._text",
+            "homelabnext.compute.gen.backup_jobs",
+            "homelabnext.compute.gen.baseline_playbook",
+            "homelabnext.compute.gen.cloudinit",
+            "homelabnext.compute.gen.firewall_rules",
+            "homelabnext.compute.gen.inventory",
+            "homelabnext.compute.gen.libvirt",
+            "homelabnext.compute.gen.node_mirror",
+            "homelabnext.compute.gen.node_notify",
+            "homelabnext.compute.gen.pve_host_firewall",
+            "homelabnext.compute.gen.registry_hosts",
+            "homelabnext.compute.gen.runtime_labels",
+            "homelabnext.compute.gen.tailscale_acl",
+            "homelabnext.compute.gen.terraform_proxmox",
+            "homelabnext.compute.loader",
+            "homelabnext.compute.model",
+            "homelabnext.compute.plan",
+            "homelabnext.compute.render",
+            "homelabnext.compute.validate",
+            "homelabnext.compute.zones",
+            "homelabnext.context",
+            "homelabnext.context.levels",
+            "homelabnext.context.model",
+            "homelabnext.context.repo",
+            "homelabnext.context.store",
+            "homelabnext.customization",
+            "homelabnext.customization.apply",
+            "homelabnext.customization.links",
+            "homelabnext.customization.lint",
+            "homelabnext.customization.loader",
+            "homelabnext.customization.model",
+            "homelabnext.customization.register",
+            "homelabnext.customization.resolve",
+            "homelabnext.customization.universe",
+            "homelabnext.decide",
+            "homelabnext.decide.adapter",
+            "homelabnext.decide.cascade",
+            "homelabnext.decide.faults",
+            "homelabnext.decide.grounded",
+            "homelabnext.decide.impact_scan",
+            "homelabnext.decide.lint",
+            "homelabnext.decide.replay",
+            "homelabnext.decide.spec",
+            "homelabnext.decide.tiers",
+            "homelabnext.detections",
+            "homelabnext.detections.engine",
+            "homelabnext.detections.fixtures",
+            "homelabnext.detections.lint",
+            "homelabnext.detections.native",
+            "homelabnext.detections.severity",
+            "homelabnext.detections.sigma",
+            "homelabnext.edge_identity",
+            "homelabnext.endpoints_scan",
+            "homelabnext.events",
+            "homelabnext.events.consumer",
+            "homelabnext.events.contract",
+            "homelabnext.events.envelope",
+            "homelabnext.events.forwarder",
+            "homelabnext.events.publisher",
+            "homelabnext.generators",
+            "homelabnext.generators.builtin",
+            "homelabnext.generators.core",
+            "homelabnext.generators.fleet_units",
+            "homelabnext.generators.realm_format",
+            "homelabnext.generators.safe",
+            "homelabnext.generators.templates",
+            "homelabnext.grants",
+            "homelabnext.graph",
+            "homelabnext.graph.build",
+            "homelabnext.graph.model",
+            "homelabnext.graph.query",
+            "homelabnext.graph.sources",
+            "homelabnext.graph.views",
+            "homelabnext.graph.vocab",
+            "homelabnext.grounding",
+            "homelabnext.identity",
+            "homelabnext.identity.aliases",
+            "homelabnext.identity.numbers",
+            "homelabnext.identity.types",
+            "homelabnext.identity.uid",
+            "homelabnext.ids",
+            "homelabnext.ids.grammar",
+            "homelabnext.ids.lint",
+            "homelabnext.ids.resolver",
+            "homelabnext.invariants",
+            "homelabnext.invariants.api",
+            "homelabnext.invariants.plugins",
+            "homelabnext.invariants.plugins.pillar_x",
+            "homelabnext.invariants.runner",
+            "homelabnext.lake",
+            "homelabnext.lake.base",
+            "homelabnext.lake.cassette",
+            "homelabnext.lake.checkpoint",
+            "homelabnext.lake.ddl",
+            "homelabnext.lake.duck",
+            "homelabnext.lake.endpoints",
+            "homelabnext.lake.errors",
+            "homelabnext.lake.fake",
+            "homelabnext.lake.iceberg",
+            "homelabnext.lake.protocol",
+            "homelabnext.lake.sqlparams",
+            "homelabnext.lake.tables",
+            "homelabnext.lake.trino",
+            "homelabnext.lake.validate",
+            "homelabnext.logpipeline",
+            "homelabnext.logpipeline.runtime_labels",
+            "homelabnext.logpipeline.tlp_labels",
+            "homelabnext.mcp",
+            "homelabnext.mcp.catalog",
+            "homelabnext.mcp.clients",
+            "homelabnext.mcp.credentials",
+            "homelabnext.mcp.scope",
+            "homelabnext.mcp.server",
+            "homelabnext.mcp.servers",
+            "homelabnext.modules",
+            "homelabnext.modules.apply",
+            "homelabnext.modules.authority",
+            "homelabnext.modules.egress",
+            "homelabnext.modules.lake_access",
+            "homelabnext.modules.limits",
+            "homelabnext.modules.rules",
+            "homelabnext.modules.scope",
+            "homelabnext.modules.supply",
+            "homelabnext.network",
+            "homelabnext.network.adapters",
+            "homelabnext.network.adapters.base",
+            "homelabnext.network.adapters.dnsmasq",
+            "homelabnext.network.adapters.linux",
+            "homelabnext.network.adapters.opnsense",
+            "homelabnext.network.adapters.unifi",
+            "homelabnext.network.adapters.zonefile",
+            "homelabnext.network.ir",
+            "homelabnext.network.loader",
+            "homelabnext.network.validate",
+            "homelabnext.notify",
+            "homelabnext.notify.ceiling",
+            "homelabnext.notify.core",
+            "homelabnext.notify.core_pairs",
+            "homelabnext.notify.senders",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.model",
+            "homelabnext.orchestration.store",
+            "homelabnext.parley",
+            "homelabnext.parley.indicators",
+            "homelabnext.paths",
+            "homelabnext.power",
+            "homelabnext.provenance",
+            "homelabnext.published_media",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.inbox",
+            "homelabnext.records.notes",
+            "homelabnext.registers",
+            "homelabnext.registers.due",
+            "homelabnext.registers.events",
+            "homelabnext.registers.ids",
+            "homelabnext.registers.records",
+            "homelabnext.registers.render",
+            "homelabnext.registers.schema",
+            "homelabnext.registers.transitions",
+            "homelabnext.registers.write",
+            "homelabnext.registry",
+            "homelabnext.registry.dns",
+            "homelabnext.registry.model",
+            "homelabnext.registry.model_tlp",
+            "homelabnext.registry.models",
+            "homelabnext.registry.resolver",
+            "homelabnext.registry.standing",
+            "homelabnext.reviews",
+            "homelabnext.risk",
+            "homelabnext.risk.tactics",
+            "homelabnext.schema_registry",
+            "homelabnext.scripts",
+            "homelabnext.scripts.catalog",
+            "homelabnext.scripts.header",
+            "homelabnext.scripts.reality",
+            "homelabnext.shapes",
+            "homelabnext.sop",
+            "homelabnext.sop.capabilities",
+            "homelabnext.sop.pages",
+            "homelabnext.sops",
+            "homelabnext.state",
+            "homelabnext.state.keyed",
+            "homelabnext.state.store",
+            "homelabnext.status",
+            "homelabnext.status.agents",
+            "homelabnext.status.agents.auth",
+            "homelabnext.status.agents.config",
+            "homelabnext.status.agents.model",
+            "homelabnext.status.agents.sources",
+            "homelabnext.status.agents.store",
+            "homelabnext.status.collectors",
+            "homelabnext.status.hub",
+            "homelabnext.status.mapping",
+            "homelabnext.status.maps",
+            "homelabnext.status.maps.architecture",
+            "homelabnext.status.maps.assets",
+            "homelabnext.status.maps.cadence",
+            "homelabnext.status.maps.dataflow",
+            "homelabnext.status.maps.lab",
+            "homelabnext.status.maps.links",
+            "homelabnext.status.maps.mcp",
+            "homelabnext.status.maps.mdtables",
+            "homelabnext.status.maps.pages",
+            "homelabnext.status.maps.roadmap",
+            "homelabnext.status.maps.roster",
+            "homelabnext.status.maps.schedule",
+            "homelabnext.status.maps.svg",
+            "homelabnext.status.maps.topology",
+            "homelabnext.status.model",
+            "homelabnext.status.nut",
+            "homelabnext.status.power",
+            "homelabnext.status.products",
+            "homelabnext.status.release",
+            "homelabnext.status.render",
+            "homelabnext.status.scheduler",
+            "homelabnext.status.views",
+            "homelabnext.strategy",
+            "homelabnext.strategy.doctrine",
+            "homelabnext.strategy.measure",
+            "homelabnext.strategy.records",
+            "homelabnext.strategy.rfis",
+            "homelabnext.strategy.rules",
+            "homelabnext.tailnet",
+            "homelabnext.tlp",
+            "homelabnext.tlp_egress",
+            "homelabnext.workflows",
+            "homelabnext.workflows.pack",
+            "homelabnext.workflows.runner",
+            "homelabnext.workflows.validate"
+          ],
+          "date": "2026-12-19",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

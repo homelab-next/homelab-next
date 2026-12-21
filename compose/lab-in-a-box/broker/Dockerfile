@@ -5,7 +5,7 @@
 # example production manifest maps (examples/broker/manifest.production.yml).  Build context is
 # the repository root:
 #   docker build -f compose/lab-in-a-box/broker/Dockerfile .
-FROM python:3.15.2-slim-bookworm@sha256:96599df822d0e1c6bb700014a05c7f3c8cabc6e0f7ff3c4f9f69cee033b4b5d9
+FROM python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONPATH=/src
 WORKDIR /src
 COPY constraints/bootstrap.txt constraints/ci.txt /src/constraints/
@@ -33,6 +33,8 @@ RUN groupadd --system --gid 10020 hnx-broker-clients \
  && useradd --system --uid 10012 --gid 10012 -G hnx-broker-clients --no-create-home hnx-hub \
  && groupadd --system --gid 10014 hnx-agent-reader \
  && useradd --system --uid 10014 --gid 10014 -G hnx-broker-clients --no-create-home hnx-agent-reader \
+ && groupadd --system --gid 10016 hnx-voice \
+ && useradd --system --uid 10016 --gid 10016 -G hnx-broker-clients --no-create-home hnx-voice \
  && groupadd --system --gid 10015 hnx-broker-relay \
  && useradd --system --uid 10015 --gid 10015 --no-create-home hnx-broker-relay \
  && install -d -o hnx-broker -g hnx-broker-clients -m 0750 /run/hnx-broker \

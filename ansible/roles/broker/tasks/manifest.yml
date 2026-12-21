@@ -58,17 +58,38 @@
     mode: "0640"
   register: broker_manifest_staged
 
+- name: Stage the risk policy beside them
+  ansible.builtin.copy:
+    src: "{{ broker_risk_policy }}"
+    dest: "{{ broker_config_dir }}/staged/risk-policy.yml"
+    owner: "{{ broker_config_owner }}"
+    group: "{{ broker_group }}"
+    mode: "0640"
+  register: broker_policy_staged
+  when: broker_risk_policy | length > 0
+
 # in --check a changed manifest or handler is not staged (nothing is written), so there is
 # nothing new to validate; an unchanged set is validated as it stands
 - name: Note whether --check left anything unstaged
   ansible.builtin.set_fact:
-    broker_staging_pending: "{{ ansible_check_mode and (broker_manifest_staged is changed or broker_handlers_staged is changed or broker_staged_pruned is changed) }}"
+    broker_staging_pending: "{{ ansible_check_mode and (broker_manifest_staged is changed or broker_handlers_staged is changed or broker_staged_pruned is changed or broker_policy_staged is changed) }}"
 
 - name: Validate the staged manifest and its handlers with the running release
   ansible.builtin.command:
-    argv: ["{{ broker_hnx_bin }}", broker, validate, "{{ broker_config_dir }}/staged/manifest.yml"]
+    argv: >-
+      {{ [broker_hnx_bin, 'broker', 'validate', broker_config_dir ~ '/staged/manifest.yml']
+         + (['--risk-policy', broker_config_dir ~ '/staged/risk-policy.yml']
+            if broker_risk_policy | length > 0 else []) }}
   changed_when: false
   check_mode: false  # read-only: it runs in --check too
+  when: not broker_staging_pending | bool
+
+# `hnx broker validate` checks the manifest, not this host's accounts; the broker itself refuses a
+# caller with no account ("no such user") when it starts, and a restart onto such a manifest
+# crash-loops it (LL-724). The accounts are created before this file runs (main.yml), so a missing one
+# is real: stop here, with the live manifest, handlers and broker untouched.
+- name: Check that every account the staged manifest names exists on this host
+  ansible.builtin.include_tasks: manifest_users.yml
   when: not broker_staging_pending | bool
 
 - name: Install the validated handlers
@@ -93,6 +114,17 @@
     mode: "0640"
   register: broker_manifest_file
   when: not broker_staging_pending | bool
+
+# the broker re-reads the policy on every request: a changed one needs no restart
+- name: Install the validated risk policy
+  ansible.builtin.copy:
+    src: "{{ broker_config_dir }}/staged/risk-policy.yml"
+    dest: "{{ broker_config_dir }}/risk-policy.yml"
+    remote_src: true
+    owner: "{{ broker_config_owner }}"
+    group: "{{ broker_group }}"
+    mode: "0640"
+  when: broker_risk_policy | length > 0 and not broker_staging_pending | bool
 
 - name: Report the manifest and handlers as changing (--check, new ones are not staged)
   ansible.builtin.set_fact:

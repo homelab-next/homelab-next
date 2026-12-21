@@ -1,0 +1,23 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role broker_link, link {{ broker_link_name }}); local changes are overwritten.
+[Unit]
+Description=homelabnext broker link {{ broker_link_name }} connection %i (ssh to the broker host's stdio relay)
+
+[Service]
+User={{ broker_link_user }}
+Group={{ broker_link_group }}
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# The broker has no network listener; the peer it sees is the relay process of this login's user on its
+# own host, which its manifest maps to the caller. The host key is pinned (never trusted on first
+# use). No remote command is given: the broker host's key forces the relay, and no forwarding is asked.
+ExecStart=/usr/bin/ssh -T -p {{ broker_link_ssh_port | int }} \
+  -i {{ broker_link_state_dir }}/broker.key -o IdentitiesOnly=yes -o BatchMode=yes \
+  -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ broker_link_state_dir }}/known_hosts -o GlobalKnownHostsFile=/dev/null \
+  -o ClearAllForwardings=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+  {{ broker_link_ssh_user }}@{{ broker_link_host }}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

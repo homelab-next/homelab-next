@@ -3,7 +3,7 @@
 ---
 version: 1.0
 description: Resubmit an agent job once, at lower priority, when it failed for an environment reason.
-  (workflow pack agent-job-retry sha256:c87319aa0a6a3ce2458f31dd6ee541fa1e0f858e11dce67e1e2f5a0fbb68af1d)
+  (workflow pack agent-job-retry sha256:b130f7166f49b906a63cfd21b854baec564bf3eb4576d8c07b39d0e8115b3d3a)
 input:
 - event
 vars:
@@ -33,6 +33,34 @@ tasks:
     input:
       pack: agent-job-retry
       step: resubmit
+      event: <% ctx(event) %>
+      state: <% ctx(state) %>
+    next:
+    - when: <% succeeded() %>
+      publish:
+      - state: <% result().result.state %>
+      do: step_page_resubmitted
+    - when: <% failed() %>
+      do: fail
+  step_page_resubmitted:
+    action: homelabnext.step
+    input:
+      pack: agent-job-retry
+      step: page-resubmitted
+      event: <% ctx(event) %>
+      state: <% ctx(state) %>
+    next:
+    - when: <% succeeded() %>
+      publish:
+      - state: <% result().result.state %>
+      do: step_page_refused
+    - when: <% failed() %>
+      do: fail
+  step_page_refused:
+    action: homelabnext.step
+    input:
+      pack: agent-job-retry
+      step: page-refused
       event: <% ctx(event) %>
       state: <% ctx(state) %>
     next:

@@ -25,8 +25,8 @@ inbox whose name is its own sha256 (64 lowercase hex digits) and whose content h
 name; anything else (a link, a directory, a wrong name or hash, too large) is moved to the
 rejected directory and never opened by Ghidra. A hand-over sidecar ``<sha256>.json`` ({sid, sha256, submitted_utc, source}; the sender writes it
 BEFORE the file) is read with its file, its sid is carried into the summary, and it is removed with
-the file. Files younger than ``--settle-s`` are left for the
-next run (a sender may still be writing). Each analysis runs under a hard timeout in its own
+the file. A file younger than ``--settle-s`` is waited for, or left
+for the next run when that takes long (a sender may still be writing). Each analysis runs under a hard timeout in its own
 process group, with no shell and a minimal environment, and writes ``<sha256>.json`` (sha256,
 size, format, arch, function, import and string counts, start and end in UTC, outcome) after its
 output directory is complete. The analysed file is deleted afterwards (moved to ``--keep-dir``
@@ -53,6 +53,9 @@ SHA = re.compile(r"[0-9a-f]{64}\Z")
 SIDECAR = re.compile(r"[0-9a-f]{64}\.json\Z")
 SID = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
 SIDECAR_MAX = 4096
+# a run waits for a settling file at most this long at a time, this many times; then the sweep has it
+SETTLE_WAIT_MAX_S = 60
+SETTLE_PASSES = 10
 DATASETS = {"results": "results", "projects": "projects"}
 SCRIPT = "HnxExport.java"
 FILES = ("meta.json", "functions.jsonl", "imports.jsonl", "strings.jsonl")
@@ -118,6 +121,7 @@ def analyse(sha: str, src: Path, a: argparse.Namespace, size: int, hand_over: di
     out = results / f"{sha}.partial"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(mode=0o750, parents=True)
+    tail = b""
     summary: dict = {"sha256": sha, "size": size, "analysis_start": now(), "outcome": "error",
                      "ghidra_dir": Path(a.ghidra_dir).resolve().name,
                      "sid": hand_over.get("sid"), "submitted_utc": hand_over.get("submitted_utc"),
@@ -159,6 +163,7 @@ def analyse(sha: str, src: Path, a: argparse.Namespace, size: int, hand_over: di
         meta = {}
     if summary["outcome"] == "ok" and not meta:
         summary["outcome"], summary["detail"] = "error", "the post-script wrote no meta.json"
+        print(tail[-4000:].decode("utf-8", "replace"), file=sys.stderr)
     for key in ("format", "language_id", "arch", "bits", "endian", "compiler", "decompiled_count",
                 "strings_truncated", "decompile_truncated"):  # fmt: skip
         summary[key] = meta.get(key)
@@ -180,6 +185,21 @@ def run(a: argparse.Namespace) -> int:
     for d in (a.projects, a.results):
         Path(d).mkdir(parents=True, exist_ok=True)
     done = 0
+    for _ in range(SETTLE_PASSES):
+        analysed, wait = sweep(a, inbox, rejected)
+        done += analysed
+        if wait is None or wait > SETTLE_WAIT_MAX_S:
+            break  # nothing is settling, or it takes so long that the next run is the better place
+        time.sleep(wait)
+    print(f"ghidra: {done} file(s) analysed")
+    return 0
+
+
+def sweep(a: argparse.Namespace, inbox: Path, rejected: Path) -> tuple[int, float | None]:
+    """One pass over the inbox: how many files were analysed, and the seconds until the first file
+    that is still settling may be read (None when there is none). The delivery itself starts the
+    run, so without waiting here a new file would always be left for the timer's sweep."""
+    done, wait = 0, None
     for entry in sorted(inbox.iterdir()):
         name = entry.name
         if name.startswith(".") or name.endswith(".part"):
@@ -200,7 +220,9 @@ def run(a: argparse.Namespace) -> int:
             reject(entry, rejected)
             print(f"ghidra: rejected {name[:80]!r}", file=sys.stderr)
             continue
-        if time.time() - info.st_mtime < a.settle_s:
+        settling = info.st_mtime + a.settle_s - time.time()
+        if settling > 0:
+            wait = settling if wait is None else min(wait, settling)
             continue
         if sha256_of(entry) != name:
             reject(entry, rejected)
@@ -222,8 +244,7 @@ def run(a: argparse.Namespace) -> int:
         else:
             entry.unlink()
         done += 1
-    print(f"ghidra: {done} file(s) analysed")
-    return 0
+    return done, wait
 
 
 # ----------------------------------------------------------------------------- the object tree

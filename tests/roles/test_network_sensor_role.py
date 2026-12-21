@@ -8,6 +8,7 @@ no packets and an eve log that stopped growing; readiness refuses an address on 
 
 from __future__ import annotations
 
+import grp
 import ipaddress
 import json
 import os
@@ -90,6 +91,12 @@ def sv(tmp: Path, **kw) -> dict:
         "siem_agent_conf": str(tmp / "ossec" / "ossec.conf"),
         "install_packages": False,
         "service_manage": False,
+        "textfile_dir": "",  # the metrics timer is off unless a test turns it on
+        "systemd_dir": str(tmp / "units"),
+        "metrics_script": str(tmp / "libexec" / f"hnx-{MID}-metrics"),
+        "last_run_dir": str(tmp / "last-run"),
+        "last_run_group": grp.getgrgid(os.getgid()).gr_name,
+        "last_run_writer": str(tmp / "libexec" / "hnx-last-run"),
     }
     v.update(kw)
     return {P + k: x for k, x in v.items()}
@@ -302,3 +309,24 @@ def test_upgrade_refuses_a_target_that_is_not_a_package_version(tmp_path):
 def test_the_module_has_no_secret_and_renders_no_credential():
     files = [p for p in Path(ROLE).rglob("*") if p.is_file()]
     assert not any("hnx_secret" in p.read_text() for p in files)
+
+
+def test_the_metrics_timer_installs_its_units_and_a_second_run_changes_nothing(tmp_path):
+    """With a textfile directory the role installs the metrics script and its units (the node
+    exporter reads the file through the unit's umask, never a world-readable chmod), and a
+    second run changes nothing; service_manage false leaves systemctl alone."""
+    kw = case(tmp_path, textfile_dir=str(tmp_path / "textfile"))
+    r = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=kw["env"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    script = tmp_path / "libexec" / f"hnx-{MID}-metrics"
+    assert script.stat().st_mode & 0o111
+    unit = (tmp_path / "units" / f"hnx-{MID}-metrics.service").read_text()
+    assert (
+        f"ExecStart=/usr/local/libexec/homelabnext/{script.name} --out {tmp_path}/textfile/hnx_{MID}.prom"
+        in unit
+    )
+    assert "UMask=0022" in unit
+    assert (tmp_path / "units" / f"hnx-{MID}-metrics.timer").exists()
+    assert "systemctl" not in (tmp_path / "calls.log").read_text()  # service_manage is false
+    again = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=kw["env"])
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout

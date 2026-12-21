@@ -462,6 +462,6 @@ def test_readiness_refuses_a_table_directory_that_is_missing_or_a_file(tmp_path)
 def test_the_runner_gets_the_table_volumes_groups_and_listed_binds():
     app = (ROLE / "tasks" / "app.yml").read_text()
     assert f"+ {ID}_table_volumes }}}}" in app
-    assert f'group_add: "{{{{ {ID}_table_gids }}}}"' in app
+    assert f'group_add: "{{{{ {ID}_table_gids + {ID}_broker_gids }}}}"' in app
     assert f"+ {ID}_table_binds }}}}" in app
     assert "tables.yml" in app and "tables.yml" in (ROLE / "tasks" / "readiness.yml").read_text()

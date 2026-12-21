@@ -1,6 +1,6 @@
 ---
 summary: 'StackStorm decides when workflow packs run: ownership, pack mapping, lookup tables, automations, approved requests, CTI schedules and watches, shadow, secrets.'
-summary_of: outline:sha256:bc62a7e3bcee7907
+summary_of: outline:sha256:b42c6e16807b28db
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # StackStorm: when workflow packs run
@@ -10,12 +10,10 @@ decides *when*: it takes events from the bus and ticks from its own clock, filte
 criteria, holds a burst back, and starts one run per admitted event. Everything a run changes goes
 through the [broker](broker.md) ([[broker]]). StackStorm holds no credential for any target.
 
-**Experimental** (operator decision, 2026-10-31; `tools/experimental.yml`, component
-`stackstorm`): no lab host runs StackStorm yet, so `hnx workflows st2 check` and the StackStorm
-tests (`tests/workflows/test_workflows_st2.py`, `tests/workflows/test_st2_bridge.py`) are out of
-`make check` and CI's required jobs, and `make invariants` skips invariant R-09. They still run, in
-`make experimental` and CI's non-blocking `experimental` job, so the render does not rot; they
-return to the blocking set when a lab host runs the rendered pack. The packs themselves stay the
+**Blocking** (back in the blocking set since 2026-12-19; it was experimental from 2026-10-31): `hnx workflows st2
+check` runs as invariant R-09 in `make invariants` (CI's invariants job and the precheck), the StackStorm tests
+(`tests/workflows/test_workflows_st2.py`, `tests/workflows/test_st2_bridge.py`) run in the blocking
+test job. The packs themselves stay the
 product-neutral spec ([workflows](workflows.md)), and the orchestration controller stays the
 agent-session scheduler: the two do different jobs (the table below).
 
@@ -23,7 +21,7 @@ Command: `hnx workflows st2 render | check | bridge`. Library: `homelabnext.work
 and its checks), `homelabnext.workflows.st2_runtime` (what a run executes) and
 `homelabnext.workflows.st2_bridge` (the event bridge). Binding:
 `workflows/stackstorm.yml` (`schemas/workflows/stackstorm`). Rendered pack, committed:
-`workflows/stackstorm/`. `make experimental` (not `make workflows`, since 2026-10-31) fails when
+`workflows/stackstorm/`. `make invariants` (R-09) fails when
 that tree drifts from its inputs.
 
 ## Who owns what
@@ -47,7 +45,8 @@ risk), never a burst of agent processes.
 | File | From | What it is |
 |---|---|---|
 | `homelabnext/pack.yaml`, `config.schema.yaml`, `requirements.txt` | the binding | the StackStorm pack (`st2_pack`, `version`) |
-| `homelabnext/actions/admit.{yaml,py}`, `step.{yaml,py}` | fixed | the only two Python actions: shims over `st2_runtime.admit` and `st2_runtime.step` |
+| `homelabnext/actions/admit.{yaml,py}`, `step.{yaml,py}` | fixed | Python shims over `st2_runtime.admit` and `st2_runtime.step` |
+| `homelabnext/actions/container_crash_triage.{yaml,py}` | fixed | read-only classifier action: accepts Docker inspect JSON and a bounded log tail, returns the structured deterministic diagnosis |
 | `homelabnext/actions/<pack>.yaml` | each bound pack | an `orquesta` action with one string input: `event` (the encoded webhook body) or `fired_at` |
 | `homelabnext/actions/workflows/<pack>.yaml` | each bound pack | task `admit`, then one task per pack step, in order. A task names its pack and step id; it never carries a step document, a mode or event data in clear. |
 | `homelabnext/pinned/<pack>.json` | each bound rule | what the actions run: the pack document and its digest, the rule's `mode`, each step's risk, the coalesce window and the schedule |
@@ -170,8 +169,11 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | Id | Pack | Trigger | Does | Replaces |
 |---|---|---|---|---|
 | A01 | `proposal-validate` | `homelabnext.proposal.created`, which the broker emits when a note is filed through the records-inbox lane (`proposal.file`) | `agent.job.submit` of one `proposal-validator` job whose `task_description` is the note's path in the records inbox, the event id as idempotency key | the proposal-validator dispatch timer |
+| A04 | `proposal-validate-vault` | `homelabnext.decision.requested` from the broker with action `vault.gate`: the vault bridge filed a proposal for approval (A01 covers only the records-inbox lane, which the vault bridge does not use) | `agent.job.submit` of one `proposal-validator` job at priority 40, the event id as idempotency key, **no task** (the event names the broker request, not the proposal's file); one job per ten minutes | the interim per-proposal dispatcher timer on the agents guest |
 | A02 | `agent-job-retry` | `homelabnext.agent.job.failed` from `svc:orchestrator` or, for the overlap, `svc:llm-orchestrator`, with `reason` (the failure class) in capacity, stall, timeout, backend-down, `resubmits` = 0, and neither `auto_retry_scheduled` (the scheduler retried it itself) nor `retried_by_run_id` | `agent.job.submit` again, at priority 90, with `retry_of_run_id`, `reason` and the failed run's id as idempotency key, and no payload: the controller replays the parent's | ad-hoc reruns of failed jobs |
 | A03 | `approved-run` (built in) | `homelabnext.decision.returned` from the broker: a person approved a request | `run` of that request, only one a live step here submitted ([below](#running-an-approved-request-a03)) | running held requests by hand as the StackStorm user |
+| D01 | `alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:metrics`: a metrics alert started firing (the forwarder of `modules/prometheus`, off until a site sets its intake URL) | `agent.job.submit` of one `alert-triage` job at priority 70, the event id as idempotency key, **no task** (the profile's standing task reads the firing alerts itself); one job per ten minutes, however many alerts start | a person reading the alert page and opening an agent session |
+| D02 | `crash-loop-triage` | `homelabnext.ops.alert.firing` from `svc:metrics` for `ContainerCrashLooping` or `ContainerRestartingRepeatedly`, with an instance | `container.triage` (broker tier `read`): the handler reads the crash-looping containers of its host (`docker ps`, `inspect`, `logs --tail`) and returns the deterministic classifier's verdict per container (`homelabnext.container_triage`); one triage per instance per ten minutes. Nothing acts on the verdict: it is evidence for a person and for the watch-keeper agent (PRJ-067) | a person running `docker inspect` and `docker logs` on the host |
 
 **Hand-offs.**
 
@@ -215,6 +217,18 @@ run), or 409 `already_retried` or `retry_chain_spent`, and
 `input` (400 `input_unsupported`), so a dispatch step never sends either, and a resubmit sends no
 `task_description` (`st2-bound`).
 
+**A02 pages the operator on every retry.** After the resubmit, `page-resubmitted` sends one
+`notify.page` (`svc:notify`, rota `lab-watch`) with the agent, the failed run id, the failure
+reason and the new run id (the `run_id` of the controller's answer, when it names one), and
+`page-refused` sends one when the controller refused the resubmit for good, with its reason. A
+back-pressure skip (nothing resubmitted, nothing refused) and a broker denial are not paged: the
+first is a drop by design, the second is in the broker's audit. In shadow both pages are recorded
+as would-act, like the resubmit. The page topic and its publish token are the broker's secrets,
+resolved by name for the handler; the pack carries none. A later step reads an earlier action's
+handler answer as `$steps.<id>.output.<path>` (the object its stdout parses to; in a pack
+fixture, the `outputs` key gives it). `notify.page` takes the optional params `agent`, `run_id`,
+`reason`, `new_run_id` and `refusal` for this.
+
 **Bounds the renderer enforces:**
 
 - `st2-coalesce`: a rule whose pack dispatches agent work has a coalesce window.
@@ -223,6 +237,53 @@ run), or 409 `already_retried` or `retry_chain_spent`, and
   and `retried_by_run_id` to be absent, and carries `retry_of_run_id: $event.data.run_id` and the
   same run id as `idempotency_key`; no dispatch step sends `input` or `resubmits`, a
   resubmit sends no `task_description`, and `reason` goes only with `retry_of_run_id`.
+
+## Diagnosing a firing alert (D01)
+
+D01 (`alert-diagnose`) starts a diagnosis agent when a metrics alert starts firing. The metrics
+service's alert forwarder (`modules/prometheus`, "Alert events") publishes one
+`homelabnext.ops.alert.firing` event per firing episode, and the rule queues one `alert-triage` job
+through the broker's `agent.job.submit`. The forwarder only does so when a site sets
+`prometheus_event_intake_url`; until then no such event exists and D01 never fires.
+
+**The job gets no task.** A job's `task_description` replaces the profile's default task
+(`orchestrator/internal/queue/execute.go`), so a step that sent the alert's name would strip the
+agent of its instructions. D01 sends only `agent_key`, `idempotency_key` and `priority`; the
+`alert-triage` profile's standing task reads every firing alert from the metrics service itself and
+diagnoses the ones it has no finding for. One job therefore covers a burst, and the rule coalesces
+on `$event.source` (the same for every alert) with a window of 600 s: the first event starts a job,
+the others inside the window fold into it. The event still names its episode (`alert_ref`,
+`active_at`) for the dedupe, the logs and later rules. An alert that starts after the job has read
+the metrics service waits for the next event past the window, not for the next day; the
+forwarder's retry of an owed event keeps the same id, so it is a duplicate, not a second job.
+
+**The event is names only.** `data` is closed: `alert_ref`, `alertname`, `severity`, `instance`,
+`active_at`. It carries no summary, description or other label, because alert text is chosen by
+anyone who can write a metric and this event starts an agent (`schemas/events/ops.alert.firing.schema.json`).
+The forwarder skips an alert whose name or instance is outside the schema's character set, and
+never sends the alerts about agent jobs or the event bridge (`AgentJobFailed`, `EventBridge*`), so
+a failed diagnosis cannot start another. The pack pins `$event.source` to `svc:metrics`, the
+forwarder's default `prometheus_event_source`.
+
+**What a site declares.** The bridge file is generated (`bridge.json`: durable
+`st2-ops-alert-firing`, subject `homelabnext.ops.alert.firing`, source `svc:metrics`, rule
+`homelabnext.on_alert_diagnose`). The site adds:
+
+- **Intake**: a publisher entry for the forwarder, `{name: <slug>, token: secret:<name>, types:
+  [homelabnext.ops.alert.firing], sources: [svc:metrics]}` ([events](events.md#the-intake-the-forwarder-that-publishes-hnx-events-intake)),
+  and the same token as the role's `prometheus_event_intake_auth_ref`.
+- **Stream**: its subjects must cover `<prefix>.homelabnext.ops.alert.firing`.
+- **Durable**: one pull durable for `hnx-st2-bridge` in `events_bus_durables`, name
+  `st2-ops-alert-firing`, filter `<prefix>.homelabnext.ops.alert.firing`, `max_deliver: 100`,
+  `ack_wait: 30`, `replay_s: 86400`, explicit acks, no `deliver_subject`.
+- **ACL**: the bridge's `CONSUMER.INFO` and `CONSUMER.MSG.NEXT` on `<stream>.st2-ops-alert-firing` and
+  its two `$JS.ACK` forms (v1 and v2, as above) for that durable, no `CONSUMER.CREATE`. Publish on
+  `<prefix>.homelabnext.ops.>` goes to the intake's bus user only and is denied to every other
+  user, the bridge's included: otherwise anyone on the bus can start the agent.
+- **Agent**: the `alert-triage` profile and its standing task are the site's.
+
+It ships in shadow (`mode: shadow`, rule D01 in `workflows/stackstorm.yml`): it records the request
+it would make and submits nothing, until a reviewed promotion.
 
 ## Running an approved request (A03)
 
@@ -535,7 +596,7 @@ its result carries `result: shadow` and the encoded state with the call record (
 them for `stackstorm_retention_days`. The status hub counts them per rule
 (`poll-stackstorm` with `builtin: automation-shadow`, [status](status.md) section 7, the
 module's source `stackstorm-shadow`): would-act, quiet and failed runs and the first and latest
-record over 7 days, which is what a promotion review reads before it writes the parity evidence.
+record over the source's window (7 days by default), which is what a promotion review reads before it writes the parity evidence.
 
 To promote a rule, change `mode: live` in `workflows/stackstorm.yml` and add:
 
@@ -543,14 +604,31 @@ To promote a rule, change `mode: live` in `workflows/stackstorm.yml` and add:
 promotion: {shadow_from: "2026-01-01", live_from: "2026-01-08", evidence: docs/parity/a02.md}
 ```
 
-`st2-live` requires a shadow window of at least 7 days and evidence that git tracks: the parity
-comparison that justified the change. Re-render and commit the tree in the same change. Retire the
+`st2-live` requires a shadow window of at least the rule's own minimum and evidence that git
+tracks: the parity comparison that justified the change. The minimum is 7 days unless the
+promotion says otherwise with `min_shadow_days` (an integer of at least 0; longer than 7 needs
+nothing). A minimum below 7, 0 included, needs a `ruling` (`by`, `on`, `why`: who decided it, when and why), and
+the check refuses one without it:
+
+```yaml
+promotion:
+  shadow_from: "2026-12-14"
+  live_from: "2026-12-15"
+  evidence: docs/parity/a02.md
+  min_shadow_days: 1
+  ruling: {by: operator, on: "2026-12-14", why: "one day of shadow is enough for the A02 resubmit"}
+```
+
+The hub's shadow counter stays a fixed rolling window (7 days, `mapping.window_s` of its source
+when the site sets one): one source reads every rule over one window, and the window is what the
+counter shows, not the gate. A rule with a shorter minimum is read in the same counter and the
+review reads its first and latest record against its own `shadow_from`. Re-render and commit the tree in the same change. Retire the
 timer that the rule replaces only after the rule has run in shadow beside it and matched it.
 
 ## Secrets
 
 The pack's actions talk only to the broker's Unix socket. The broker takes the caller from the
-peer's credentials (the manifest maps the StackStorm runner's user to the binding's `actor`), so the
+peer's credentials (the manifest maps the StackStorm runner's user, or for a remote guest the login's user on the broker host, to the binding's `actor`), so the
 pack needs no token. A `config` entry is a literal (`{value: ...}`) or a datastore key
 (`{st2kv: name}`). A datastore key is rendered as `{{ st2kv.system.<name> }}` and marked
 `secret: true` in `config.schema.yaml`: StackStorm decrypts a value so marked itself and refuses the
@@ -646,7 +724,7 @@ data never reaches them in clear (above).
 ## Installing the rendered pack
 
 The deployed way is the automation provider module, `modules/stackstorm/` (its README): the
-containerised 3.9 stack, this tree mounted read-only, the bridge and the broker forward. What follows
+containerised 3.9 stack, this tree mounted read-only, the bridge and the broker link (a local socket; each connection is one ssh login to the broker host's stdio relay, declared there in `broker_remote_peers`, no `permitopen` and no `-L`). What follows
 is the manual path on a host that has StackStorm packages. Either way the pack's actions need
 **Python 3.11**: `homelabnext` imports `tomllib`, `datetime.UTC` and possessive regex quantifiers,
 and StackStorm 3.9's images and Ubuntu 22.04 packages carry 3.10, so point `[actionrunner]
@@ -826,10 +904,18 @@ excerpt drifts from it):
                          "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-decision-returned",
                          "$JS.ACK.HNXLAB_BROKER.st2-decision-returned.*.*.*.*.*",
                          "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-decision-returned.*.*.*.*.>",
+                         "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-ops-alert-firing",
+                         "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-ops-alert-firing",
+                         "$JS.ACK.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.*",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-ops-alert-firing.*.*.*.*.>",
                          "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-proposal-created",
+                         "JS.HNX.API.CONSUMER.INFO.HNXLAB_BROKER.st2-decision-requested",
                          "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-proposal-created",
+                         "JS.HNX.API.CONSUMER.MSG.NEXT.HNXLAB_BROKER.st2-decision-requested",
                          "$JS.ACK.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.*",
-                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.>"]},
+                         "$JS.ACK.HNXLAB_BROKER.st2-decision-requested.*.*.*.*.*",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-proposal-created.*.*.*.*.>",
+                         "$JS.ACK._.hKkTAyOX.HNXLAB_BROKER.st2-decision-requested.*.*.*.*.>"]},
    "subscribe": {"allow": ["_INBOX.hnx-st2-bridge.>"]}}}
 ]
 ```

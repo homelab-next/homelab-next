@@ -30,7 +30,7 @@
       "tier": "write",
       "handler": "handlers/notify-post.sh",
       "requires_approval": false,
-      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 0, "reach": 1}
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 0, "reach": 1, "class": "notify"}
     },
     {
       "action": "dns.block-domains",
@@ -52,10 +52,18 @@
       "handler": "handlers/escalation-file.sh",
       "requires_approval": false,
       "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 1, "reach": 0}
+    },
+    {
+      "action": "container.triage",
+      "tier": "read",
+      "handler": "handlers/container-triage.sh",
+      "requires_approval": false,
+      "risk": {"reversibility": 0, "blast_radius": 0, "sensitivity": 1, "reach": 0}
     }
   ],
   "handler_docs": [
     "handlers/agent-job-submit.handler.json",
+    "handlers/container-triage.handler.json",
     "handlers/notify-page.handler.json"
   ],
   "grants": [
@@ -74,6 +82,7 @@
       "actions": [
         "agent.job.submit",
         "escalation.file",
+        "container.triage",
         "notify.page"
       ],
       "max_tier": "write"

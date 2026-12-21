@@ -35,41 +35,6 @@
 #   code       optional: modules of its own inside a security-critical unit, which the coverage
 #              floor (tools/coverage_floor.py) leaves out of that unit, as it leaves out the tests
 components:
-  stackstorm:
-    status: experimental
-    decided: 2026-10-31
-    why: >-
-      No lab host runs StackStorm yet. The playbook packs stay a product-neutral spec
-      (workflows/, hnx workflows validate, which stays blocking); the StackStorm render, bridge
-      and runtime are one engine for them and leave the blocking gates until they run somewhere.
-    until: a lab host runs StackStorm against the rendered pack
-    docs: [docs/stackstorm.md, docs/workflows.md]
-    tests:
-      - tests/workflows/test_workflows_st2.py
-      - tests/workflows/test_st2_bridge.py
-    gates:
-      - python -m homelabnext.cli workflows st2 check
-    invariants: [R-09]
-    code:
-      - homelabnext/workflows/st2.py
-      - homelabnext/workflows/st2_bridge.py
-      - homelabnext/workflows/st2_runtime.py
-  code-mode:
-    status: frozen
-    decided: 2026-10-31
-    why: >-
-      Frozen at CM-6 (CM-7 and CM-8 are not built). Agents use normal broker actions meanwhile;
-      the code stays and is not deleted.
-    until: the core lab runs (docs/build-order.md, "The v0 slice")
-    docs: [docs/codemode.md, docs/adr/0031-code-mode-through-the-broker.md]
-    tests:
-      - tests/codemode
-      - tests/golden/test_golden_codemode.py
-    gates:
-      - python -m homelabnext.cli codemode gen --check
-      - python -m homelabnext.cli golden codemode --check homelabnext/golden/examples/codemode/report.json
-      - python -m homelabnext.cli conform report --capability codemode-executor --capability codemode-runner
-    conform: [codemode-executor, codemode-runner]
   strategy:
     status: frozen
     decided: 2026-10-31

@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - parley_logical_id is match(parley_id_pattern)
+      - parley_llm_service is match(parley_id_pattern)
+      - parley_llm_model is match('^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}\Z')
+      - parley_llm_key_ref is match(parley_ref_pattern)
+      - parley_llm_tlp_ceiling in ['', 'clear', 'green', 'amber', 'amber+strict', 'red']
+      - parley_tts_service == '' or parley_tts_service is match(parley_id_pattern)
+      - parley_tts_speed | float >= 0.5 and parley_tts_speed | float <= 2.0
+      - parley_tts_pause_ms | int >= 0 and parley_tts_pause_ms | int <= 2000
+      - parley_tts_timeout_s | int >= 1 and parley_tts_timeout_s | int <= 120
+      - parley_stt_repo is match(parley_repo_pattern)
+      # the weights are the model store's at a pinned commit; an all-zero revision is the unpinned template
+      # (not needed when the speech-to-text service does the work)
+      - parley_stt_service == '' or parley_stt_service is match(parley_id_pattern)
+      - parley_stt_service != '' or parley_stt_revision is match('^[0-9a-f]{40}\Z')
+      - parley_stt_service != '' or parley_stt_revision != '0000000000000000000000000000000000000000'
+      - parley_stt_device in ['cpu', 'cuda']
+      - parley_stt_compute_type is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z')
+      - parley_stt_timeout_s | int >= 1 and parley_stt_timeout_s | int <= 60
+      - parley_models_group is match(parley_name_pattern)
+      - parley_notify_socket == '' or (parley_notify_socket is match(parley_path_pattern))
+      - parley_approvals_socket == '' or (parley_approvals_socket is match(parley_path_pattern))
+      - parley_approvals_proposal_actions is sequence and parley_approvals_proposal_actions is not string
+      - parley_approvals_proposal_actions | reject('match', '^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+\Z') | list | length == 0
+      # loopback only: the point is that the key never leaves the guest over plain http
+      - parley_llm_loopback_url == '' or (parley_llm_loopback_url is match('^http://127\.0\.0\.1:[0-9]{2,5}/?\Z'))
+      - parley_llm_endpoint_env is match('^HNX_ENDPOINT_[A-Z0-9_]{1,64}\Z')
+      - parley_health_from is string and (parley_health_from == '' or parley_health_from is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,252}\Z'))
+      - parley_notify_channel is match(parley_id_pattern)
+      - parley_broker_group == '' or parley_broker_group is match(parley_name_pattern)
+      - parley_broker_link_host is string
+      - parley_tmpfiles_dir is match(parley_path_pattern)
+      - parley_broker_link_state_dir is match(parley_path_pattern)
+      - parley_talk is mapping and parley_limits is mapping
+      - parley_user_name is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z')
+      - parley_user is match(parley_name_pattern)
+      - parley_group is match(parley_name_pattern)
+      - >-
+        [parley_config_dir, parley_hnx_bin, parley_python, parley_store_root, parley_unit_dir]
+        | reject('match', parley_path_pattern) | list | length == 0
+      - parley_registry is match('^/?[A-Za-z0-9._/-]+\Z') and '..' not in parley_registry
+    fail_msg: >-
+      parley: a registry-style instance id, registry rows for the model and the voice, a secret reference (never a
+      value), a pinned 40-hex revision of the speech-to-text weights that is not all zeros (unless parley_stt_service names a service), plain numbers in range,
+      plain account and group names and absolute canonical paths are required
+  tags: [health, backup, restore, export, upgrade, readiness]
+# The link's own inputs are checked by broker_link; here only what PARLEY decides: it is all or nothing, and the
+# unit's broker group is the link's (the socket is reachable by that group alone).
+- name: Validate the broker link
+  ansible.builtin.assert:
+    that:
+      - parley_broker_link_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*\Z')
+      - parley_broker_link_host_key is match('^[A-Za-z0-9.,:\[\]-]+ ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+\Z')
+      - parley_broker_link_key_ref is match(parley_ref_pattern)
+      - parley_broker_link_ssh_user is match(parley_name_pattern)
+      - parley_broker_link_ssh_port | int >= 1 and parley_broker_link_ssh_port | int <= 65535
+      - parley_broker_link_group is match(parley_name_pattern)
+      - parley_broker_link_user is match(parley_name_pattern)
+      - parley_broker_group in ['', parley_broker_link_group]
+      - parley_approvals_socket in ['', parley_link_socket_dir ~ '/broker.sock']
+    fail_msg: >-
+      parley: the broker link needs the broker host, its pinned public key line (`name ssh-ed25519 AAAA...`), a
+      secret reference for the key, plain login, user and group names and a port; parley_broker_group and
+      parley_approvals_socket stay empty (or name the link's own group and socket) when the link is set
+  when: parley_broker_link_host != ''
+  tags: [health, backup, restore, export, upgrade, readiness]
+- name: Validate the tools
+  ansible.builtin.assert:
+    that:
+      - parley_servers is mapping and parley_servers | length > 0
+      - parley_servers | dict2items | map(attribute='key') | reject('match', '^[a-z][a-z0-9_-]{0,31}\Z') | list | length == 0
+      - parley_servers.values() | map(attribute='url') | reject('match', parley_mcp_url_pattern) | list | length == 0
+      - parley_servers.values() | map(attribute='tools') | select('string') | list | length == 0
+      - parley_servers.values() | map(attribute='tools') | map('length') | select('lt', 1) | list | length == 0
+      - parley_servers.values() | map(attribute='tools') | flatten | reject('match', parley_tool_pattern) | list | length == 0
+      # case text goes only to an endpoint declared red (PARLEY refuses to register the case tools otherwise)
+      - parley_servers.values() | selectattr('case_text', 'defined') | selectattr('case_text') | list | length == 0 or parley_llm_tlp_ceiling == 'red'
+    fail_msg: >-
+      parley: servers is a map of at least one loopback http URL with the exact tool names granted; a server whose
+      tools return case text needs the model endpoint declared red (parley_llm_tlp_ceiling)
+  tags: [health, backup, restore, export, upgrade, readiness]
+# The pronunciation list is checked in shape here; PARLEY's own loader checks it again when it starts.
+- name: Validate the pronunciation list
+  ansible.builtin.assert:
+    that:
+      - parley_pronunciation is mapping
+      - parley_pronunciation | list | difference(['letters', 'lead', 'spell', 'designators', 'words', 'replace']) | length == 0
+      - parley_pronunciation.values() | map('length') | select('gt', 500) | list | length == 0
+      - parley_pronunciation.letters | default({}) is mapping and parley_pronunciation.lead | default({}) is mapping and parley_pronunciation.words | default({}) is mapping
+      - parley_pronunciation.spell | default([]) is sequence and parley_pronunciation.spell | default([]) is not string
+      - parley_pronunciation.designators | default([]) is sequence and parley_pronunciation.designators | default([]) is not string
+      - parley_pronunciation.replace | default([]) is sequence and parley_pronunciation.replace | default([]) is not string
+      - parley_pronunciation.letters | default({}) | list | reject('match', '^[A-Z]\Z') | list | length == 0
+      - parley_pronunciation.lead | default({}) | list | reject('match', '^[A-Z]\Z') | list | length == 0
+      - parley_pronunciation.letters | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - parley_pronunciation.letters | default({}) | dict2items | map(attribute='value') | reject('match', parley_say_pattern) | list | length == 0
+      - parley_pronunciation.lead | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - parley_pronunciation.lead | default({}) | dict2items | map(attribute='value') | reject('match', parley_say_pattern) | list | length == 0
+      - parley_pronunciation.words | default({}) | list | reject('match', '^[!-~]{1,40}\Z') | list | length == 0
+      - parley_pronunciation.words | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - parley_pronunciation.words | default({}) | dict2items | map(attribute='value') | reject('match', parley_say_pattern) | list | length == 0
+      - parley_pronunciation.spell | default([]) | reject('string') | list | length == 0
+      - parley_pronunciation.spell | default([]) | reject('match', '^[A-Z]{1,8}\Z') | list | length == 0
+      - parley_pronunciation.designators | default([]) | select('mapping') | list | length == parley_pronunciation.designators | default([]) | length
+      - parley_pronunciation.designators | default([]) | map('list') | map('sort') | reject('eq', ['digits', 'prefix']) | list | length == 0
+      - parley_pronunciation.designators | default([]) | map(attribute='prefix') | reject('string') | list | length == 0
+      - parley_pronunciation.designators | default([]) | map(attribute='prefix') | reject('match', '^[A-Z]{1,8}\Z') | list | length == 0
+      - parley_pronunciation.designators | default([]) | map(attribute='digits') | reject('in', ['number', 'each']) | list | length == 0
+      - parley_pronunciation.replace | default([]) | select('mapping') | list | length == parley_pronunciation.replace | default([]) | length
+      - parley_pronunciation.replace | default([]) | map('list') | map('sort') | reject('eq', ['kind', 'say']) | list | length == 0
+      - parley_pronunciation.replace | default([]) | map(attribute='kind') | reject('in', ['cve', 'ipv4']) | list | length == 0
+      - parley_pronunciation.replace | default([]) | map(attribute='say') | reject('string') | list | length == 0
+      - parley_pronunciation.replace | default([]) | map(attribute='say') | reject('match', parley_say_pattern) | list | length == 0
+    fail_msg: >-
+      parley: parley_pronunciation is a map with only the keys letters, lead (a capital letter to plain text of at most 80
+      characters), spell (1 to 8 capital letters each), designators ([{prefix, digits: number or each}]), words (a token to
+      plain text) and replace ([{kind: cve or ipv4, say}]), at most 500 entries in each
+  tags: [health, backup, restore, export, upgrade, readiness]
+# The page needs its public name, a real bind address, a port and at least one admitted client (the edge): with
+# no client the port would be dropped for everyone, with no name nothing could be refused by Origin.
+- name: Validate the page
+  ansible.builtin.assert:
+    that:
+      - parley_public_url is match(parley_url_pattern)
+      - parley_listen_host is match(parley_host_pattern)
+      - parley_listen_host not in ['0.0.0.0', '::']
+      - parley_listen_port | int >= 1024 and parley_listen_port | int <= 65535
+      - parley_clients is sequence and parley_clients is not string
+      - parley_clients | length > 0
+      - parley_clients | reject('match', parley_from_pattern) | list | length == 0
+    fail_msg: >-
+      parley: needs parley_public_url (https://name, no path), parley_listen_host (one plain address of this host, never
+      0.0.0.0 or ::), parley_listen_port (1024-65535) and parley_clients (the edge's address or CIDR, at least one)
+  tags: [health, backup, restore, export, upgrade, readiness]

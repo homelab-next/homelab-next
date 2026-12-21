@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/workflows/stackstorm/1.2",
+  "$id": "https://schemas.example.internal/homelabnext/workflows/stackstorm/1.4",
   "title": "StackStorm binding of workflow packs",
   "description": "When pinned workflow packs run on StackStorm: the rendered pack's name and version, the webhook the event bridge posts to, the broker socket its actions call, and one rule per pack - shadow or live, an optional coalesce window, an optional cron schedule for a pack triggered by homelabnext.schedule.fired, the built-in approved-run rule, and the tables a lookup step may read. `hnx workflows st2 render` turns this file, the deploy pins and the packs into a StackStorm pack; rules JSON Schema cannot express (the pack is pinned, its steps run on StackStorm, a live rule carries shadow evidence, agent dispatch is coalesced and bounded, secrets are datastore references) are enforced by `hnx workflows st2 check` (docs/stackstorm.md).",
   "type": "object",
@@ -212,6 +212,24 @@
             },
             "evidence": {
               "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/rel_path"
+            },
+            "min_shadow_days": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "this rule's own minimum shadow window in days (live_from - shadow_from); absent means 7. Below 7, 0 included (1.4: a rule that may go live the day its shadow begins), needs a ruling. st2-live enforces it."
+            },
+            "ruling": {
+              "type": "object",
+              "description": "who decided a shadow window shorter than 7 days, when and why; required when min_shadow_days is below 7",
+              "properties": {
+                "by": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\r\\n]+$"},
+                "on": {
+                  "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/date"
+                },
+                "why": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\r\\n]+$"}
+              },
+              "required": ["by", "on", "why"],
+              "additionalProperties": false
             }
           },
           "required": [

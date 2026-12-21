@@ -120,6 +120,11 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 6. **Apply**: `docker_engine` on the module group, then the rendered `modules.yml` twice (the
    second `changed=0`), then `checks/technitium.yml`.
 
+Set `technitium_query_log_enabled: true` to install and configure the optional Query Logs (Sqlite)
+app. Query logs show which names each device asked for, so they can help explain unexpected
+connections; treat them as household activity data and keep the retention short with
+`technitium_query_log_max_days` (1–365, default 14).
+
 ## Cutover from a running DNS server (parallel run, then address swap)
 
 The server is the whole house's resolver, so the order matters and every step has a check:

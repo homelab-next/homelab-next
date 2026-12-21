@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Read the last run's status
+      ansible.builtin.stat:
+        path: "{{ host_backup_state_dir }}/last-run"
+      register: host_backup_last
+    - name: Read its exit status
+      ansible.builtin.slurp:
+        src: "{{ host_backup_state_dir }}/last-run"
+      register: host_backup_last_rc
+      when: host_backup_last.stat.exists
+    - name: Fail unless a backup finished recently
+      ansible.builtin.assert:
+        that:
+          - host_backup_last.stat.exists
+          - (now().timestamp() - host_backup_last.stat.mtime) < host_backup_max_age_hours | int * 3600
+        fail_msg: "host_backup: no host backup in the last {{ host_backup_max_age_hours }}h ({{ host_backup_state_dir }}/last-run is missing or older)"
+    - name: Fail unless the last backup succeeded
+      ansible.builtin.assert:
+        that: (host_backup_last_rc.content | b64decode | trim) == '0'
+        fail_msg: "host_backup: the last backup exited {{ host_backup_last_rc.content | b64decode | trim }}; read the unit's journal (hnx-host-backup.service)"
+
+  tags: [health]

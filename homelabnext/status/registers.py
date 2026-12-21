@@ -21,10 +21,16 @@ and when they were fetched; every page shows both and a loud STALE banner when t
 older than :data:`STALE_AFTER_S`.  The pages are withheld (ADR-0033 decision 8): private group,
 ``red``, only through the trusted front door; they are in no public view.
 
-Filters are query-string only (the console's CSP allows no form and no script): ``?q=`` text
-search, ``?status=`` (the column on Kanban, the kind on Runbooks, the verdict on Invariants),
-``?system=`` (Lessons, Runbooks), ``?pillar=`` (Invariants), ``?id=`` (one record, opened), and
-``?page=``.  A page holds at most :data:`PAGE_SIZE` records.
+Filters are query-string only, and the only form is a ``GET`` search box back to the same page
+(these routes send ``form-action 'self'``; there is still no script): ``?q=`` text search,
+``?status=`` (the column on Kanban, the kind on Runbooks, the verdict on Invariants),
+``?system=`` (Lessons, Runbooks), ``?pillar=`` (Invariants), ``?owner=`` (Kanban), ``?id=`` (one
+record, opened), and ``?page=``.  A page holds at most :data:`PAGE_SIZE` records.
+
+An optional ``scopes.yml`` splits the Lessons into named scopes (for example two generations of
+one estate) so the page can lead with the work that is still live; see :class:`_ScopeRules` for
+the shape and :func:`_scope_of` for the four-step rule.  Without it, or when it is malformed,
+nothing is scoped and nothing is hidden.
 
 Reading: each file is parsed once with the repository's budgeted unique-key loader (a file above
 :data:`MAX_FILE_BYTES` is refused unread) and cached by (mtime, size, inode); a request never
@@ -37,6 +43,7 @@ links included, is shown as text.
 from __future__ import annotations
 
 import datetime as dt
+import fnmatch
 import html
 import json
 import re
@@ -52,12 +59,18 @@ import yaml
 
 from homelabnext._yaml import UniqueKeyStrDateLoader
 
-from .render import _e, nav_html, shell_html
+from .render import _e, nav_html, shell_html, style_hash
 
 __all__ = ["MAX_FILE_BYTES", "PAGE_SIZE", "ROUTES", "STALE_AFTER_S", "RegistersSite"]
 
-Response = tuple[int, str, bytes]
+Response = tuple[int, str, bytes, dict[str, str]]
 HTML = "text/html; charset=utf-8"
+#: the hub's CSP with a form allowed to ``GET`` back to the hub (the search box); still no script
+CSP = (
+    f"default-src 'none'; style-src {style_hash()}; img-src 'self' data:; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+_PAGE_HEADERS = {"Content-Security-Policy": CSP}
 ROUTES = ("/kanban", "/lessons", "/runbooks", "/invariants")
 FILES = {
     "/kanban": "kanban.yml",
@@ -66,16 +79,33 @@ FILES = {
     "/invariants": "invariants.yml",
 }
 RESULTS_FILE = "invariants.results.json"
+SCOPES_FILE = "scopes.yml"
 META_FILE = "meta.json"
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_META_BYTES = 64 * 1024
 #: a snapshot older than this is shown with a loud STALE banner
 STALE_AFTER_S = 2 * 3600
 PAGE_SIZE = 25
+NEW_DAYS = 7  # "new" on the Lessons page: dated within this many days
+MAX_SCOPES = 8
+MAX_GLOBS = 200
 KANBAN_PAGE_SIZE = 40
+#: runbooks per page: each carries its checklist and up to 30 lessons, 18 kB a row, so 20 keep
+#: a page under 400 kB on the real register
+RUNBOOK_PAGE_SIZE = 20
+#: cards drawn per board column; the rest are one link away (``?status=<column>``)
+KANBAN_COLUMN_CAP = 30
+#: a card or a project with no closed step this old is "watch" (class ``age-1``) ...
+AGE_WATCH_DAYS = 14
+#: ... and this old is "act" (class ``age-3``)
+AGE_ACT_DAYS = 30
 MAX_TEXT = 20_000
 MAX_Q = 100
 _VALUE = re.compile(r"[A-Za-z0-9._:/@ -]{1,64}")
+_SCOPE_ID = re.compile(r"[a-z][a-z0-9-]{0,23}")
+_SCOPE_GLOB = re.compile(r"[a-z0-9.*-]{1,64}")
+_SCOPE_FIELD = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _ALLOWED_TAG = re.compile(r"</?(?:code|strong|b|em|i)>")
 _STRIP_TAG = re.compile(r"</?a\b[^>]*>", re.IGNORECASE)
 _CLASS = {
@@ -192,8 +222,8 @@ def _params(query: str) -> dict[str, str]:
         elif k == "page":
             if v.isdigit() and len(v) <= 6:
                 out["page"] = v
-        elif k in ("status", "system", "id", "pillar") and _VALUE.fullmatch(v):
-            out[k] = v.strip()
+        elif k in ("status", "system", "id", "pillar", "owner", "scope") and _VALUE.fullmatch(v):
+            out[k] = v.strip().lower() if k in ("owner", "scope") else v.strip()
     return out
 
 
@@ -245,13 +275,137 @@ def _pager(route: str, params: Mapping[str, str], page: int, pages: int, total: 
     )
 
 
-def _filter_note(route: str, params: Mapping[str, str]) -> str:
-    active = {k: v for k, v in params.items() if k in ("q", "status", "system", "id", "pillar")}
-    if not active:
-        return (
-            '<p class="muted">Search: add <code>?q=text</code> to the address (the console '
-            "allows no form).</p>"
+_FILTERS = ("q", "status", "system", "id", "pillar", "owner", "scope")
+
+
+def _search(route: str, params: Mapping[str, str], placeholder: str) -> str:
+    """The search box: a ``GET`` form to the page's own route that keeps the active filters
+    (never the page or the opened record)."""
+    keep = "".join(
+        f'<input type="hidden" name="{k}" value="{_e(params[k])}">'
+        for k in ("status", "system", "pillar", "owner", "scope")
+        if k in params
+    )
+    return (
+        f'<form class="search" method="get" action="{_e(route)}">{keep}'
+        f'<input type="search" name="q" value="{_e(params.get("q", ""))}" maxlength="{MAX_Q}" '
+        f'placeholder="{_e(placeholder)}" aria-label="{_e(placeholder)}">'
+        "<button>Search</button></form>"
+    )
+
+
+def _answer(lines: Sequence[tuple[str, str]]) -> str:
+    """The page header: one labelled line per question the page answers.  The label is escaped
+    here; the value is HTML the caller has already escaped."""
+    rows = "".join(f"<div><i>{_e(label)}</i> {body}</div>" for label, body in lines)
+    return f'<div class="answer">{rows}</div>'
+
+
+def _stat(label: str, value: int | str, state: str, meaning: str, href: str) -> str:
+    """One tile: a count is never shown without its name and one line of what it means."""
+    st = state if state in ("ok", "warn", "fail", "unknown", "stale") else "unknown"
+    return (
+        f'<a class="stat {st}" href="{_e(href)}"><b>{_e(value)}</b>{_e(label)}'
+        f"<span>{_e(meaning)}</span></a>"
+    )
+
+
+def _stats(items: Sequence[str]) -> str:
+    return f'<div class="stats">{"".join(items)}</div>' if items else ""
+
+
+def _days(date_text: Any, now: float) -> int | None:
+    """Whole days from a ``YYYY-MM-DD`` text to ``now`` (UTC), or None when it is not a date."""
+    s = _t(date_text, 20)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return None
+    try:
+        then = dt.date.fromisoformat(s)
+    except ValueError:
+        return None
+    return (dt.datetime.fromtimestamp(now, dt.UTC).date() - then).days
+
+
+def _age_text(days: int) -> str:
+    if days < 1:
+        return "today"
+    if days < AGE_WATCH_DAYS:
+        return f"{days} d"
+    if days < 90:
+        return f"{days // 7} wk"
+    return f"{days // 30} mo"
+
+
+def _age_badge(days: int | None, *, ago: bool = False) -> str:
+    """How old, as ``today`` / ``3 d`` / ``5 wk`` / ``4 mo``; coloured ``age-1`` from
+    :data:`AGE_WATCH_DAYS` days and ``age-3`` from :data:`AGE_ACT_DAYS`.  Empty for no date."""
+    if days is None:
+        return ""
+    cls = "age-3" if days >= AGE_ACT_DAYS else "age-1" if days >= AGE_WATCH_DAYS else ""
+    text = _age_text(days) + (" ago" if ago and days >= 1 else "")
+    return f'<span class="{cls}">{text}</span>' if cls else f"<span>{text}</span>"
+
+
+def _choice_chips(
+    route: str,
+    params: Mapping[str, str],
+    key: str,
+    name: str,
+    items: Sequence[tuple[str | None, str]],
+    current: str | None,
+) -> str:
+    """Links that each set ``key`` to one value (``None`` clears it), in the given order, the
+    current one in bold."""
+    parts = [f'<span class="muted">{_e(name)}:</span> ']
+    for value, text in items:
+        if value == current:
+            parts.append(f"<b>{_e(text)}</b>")
+        else:
+            href = _href(route, params, **{key: value, "page": None, "id": None})
+            parts.append(f'<a href="{_e(href)}">{_e(text)}</a>')
+    return f'<div class="chips">{"".join(parts)}</div>'
+
+
+def _recurrences(d: Mapping[str, Any]) -> int:
+    try:
+        return max(0, int(d.get("recurrences") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _status_rank(status: str, order: Mapping[str, int]) -> int:
+    return {"open": 0, "partial": 1}.get(status, 2 + order.get(status, 0))
+
+
+def _scope_rules_note(rules: _ScopeRules) -> str:
+    """The rule the page applies, and the patterns loaded, so the page states how it sorts."""
+    rows = []
+    for sc in rules.scopes:
+        bits = [f"systems: {', '.join(sc.globs) or 'none'}"]
+        if sc.since:
+            bits.append(f"since {sc.since}")
+        if sc.dim:
+            bits.append("dimmed")
+        rows.append(
+            f"<li><b>{_e(sc.label)}</b> (<code>{_e(sc.id)}</code>): {_e('; '.join(bits))}</li>"
         )
+    fld = f"field <code>{_e(rules.field)}</code> naming a scope" if rules.field else "no field"
+    return (
+        "<details><summary>How lessons are sorted into scopes</summary>"
+        "<p>For one lesson, the first hit wins:</p><ol>"
+        f"<li>Explicit field: {fld}.</li>"
+        "<li>System tag: the first scope, in the order below, with a pattern matching one of the "
+        "lesson's systems (lower case, <code>_</code> equals <code>-</code>).</li>"
+        "<li>Date: the first scope whose since date is on or before the lesson's date.</li>"
+        f"<li>Fallback: <code>{_e(rules.fallback)}</code>.</li></ol>"
+        f"<p>Default view: <code>{_e(rules.default)}</code>.</p><ul>{''.join(rows)}</ul></details>"
+    )
+
+
+def _filter_note(route: str, params: Mapping[str, str]) -> str:
+    active = {k: v for k, v in params.items() if k in _FILTERS}
+    if not active:
+        return ""
     shown = ", ".join(f"{_e(k)} = <code>{_e(v)}</code>" for k, v in active.items())
     return f'<p>Filtered by {shown} &middot; <a href="{_e(route)}">clear</a></p>'
 
@@ -342,6 +496,104 @@ def _load_invariants(path: Path) -> _Loaded:
     return _Loaded(rows, {"pillars": pillars, **{k: doc.get(k) for k in keep}})
 
 
+@dataclass(frozen=True)
+class _Scope:
+    id: str
+    label: str
+    globs: tuple[str, ...]
+    since: str
+    dim: bool
+
+
+@dataclass(frozen=True)
+class _ScopeRules:
+    """One register's scope rules: ``field`` (a per-record scope id that wins), the scope shown
+    by default, the scope of a record no rule places, and the scopes in priority order."""
+
+    field: str
+    default: str
+    fallback: str
+    scopes: tuple[_Scope, ...]
+
+    def get(self, sid: str) -> _Scope:
+        return next(sc for sc in self.scopes if sc.id == sid)
+
+
+def _parse_scope_block(key: str, block: Any) -> _ScopeRules:
+    def bad(why: str) -> RegisterError:
+        return RegisterError(f"{SCOPES_FILE}: '{key}' {why}")
+
+    if not isinstance(block, Mapping) or not isinstance(block.get("scopes"), list):
+        raise bad("needs a mapping with a 'scopes' list")
+    raw = block["scopes"]
+    if not 1 <= len(raw) <= MAX_SCOPES:
+        raise bad(f"needs 1 to {MAX_SCOPES} scopes")
+    scopes: list[_Scope] = []
+    for sc in raw:
+        sid = _t(sc.get("id"), 64) if isinstance(sc, Mapping) else ""
+        if not _SCOPE_ID.fullmatch(sid) or any(x.id == sid for x in scopes):
+            raise bad(f"has a missing, invalid or repeated scope id ({sid[:30]!r})")
+        label = _t(sc.get("label"), 200) or sid
+        if len(label) > 40:
+            raise bad(f"scope '{sid}': label is longer than 40 characters")
+        globs = [_norm(_t(g, 100)) for g in _list(sc.get("systems"))]
+        if len(globs) > MAX_GLOBS or not all(_SCOPE_GLOB.fullmatch(g) for g in globs):
+            raise bad(f"scope '{sid}': systems must be up to {MAX_GLOBS} patterns of [a-z0-9.*-]")
+        since = _t(sc.get("since"), 20)
+        if since:
+            try:
+                dt.date.fromisoformat(since)
+            except ValueError:
+                since = ""
+            if not _ISO_DATE.fullmatch(since):
+                raise bad(f"scope '{sid}': since must be a YYYY-MM-DD date")
+        if not isinstance(sc.get("dim", False), bool):
+            raise bad(f"scope '{sid}': dim must be true or false")
+        scopes.append(_Scope(sid, label, tuple(globs), since, bool(sc.get("dim", False))))
+    ids = [x.id for x in scopes]
+    default = _t(block.get("default"), 64) or ids[0]
+    fallback = _t(block.get("fallback"), 64) or ids[-1]
+    if default not in ids or fallback not in ids:
+        raise bad("default and fallback must each name a declared scope")
+    fld = _t(block.get("field"), 64)
+    if fld and not _SCOPE_FIELD.fullmatch(fld):
+        raise bad("field is not a plain field name")
+    return _ScopeRules(fld, default, fallback, tuple(scopes))
+
+
+def _load_scopes(path: Path) -> dict[str, _ScopeRules]:
+    """``{register key: rules}`` from ``scopes.yml``; strict and bounded, any violation is a
+    :class:`RegisterError` naming the key."""
+    doc = _parse_yaml(path)
+    if not isinstance(doc, Mapping):
+        raise RegisterError(f"{SCOPES_FILE} is not a mapping")
+    if doc.get("schema_version", 1) != 1:
+        raise RegisterError(f"{SCOPES_FILE}: schema_version must be 1")
+    return {k: _parse_scope_block(k, doc[k]) for k in ("lessons", "runbooks") if k in doc}
+
+
+def _scope_of(d: Mapping[str, Any], rules: _ScopeRules) -> tuple[str, str]:
+    """The scope id of one record and the reason, first hit wins: (1) its explicit ``field``
+    when that names a scope; (2) the first scope, in order, with a glob matching one of its
+    ``systems`` tags (compared lower-cased, ``_`` equal to ``-``); (3) the first scope whose
+    ``since`` is on or before its ``date``; (4) the fallback scope."""
+    if rules.field:
+        v = _t(d.get(rules.field), 64).lower()
+        if any(sc.id == v for sc in rules.scopes):
+            return v, f"field {rules.field}"
+    tags = [_norm(t) for t in _systems(d)]
+    for sc in rules.scopes:
+        for t in tags:
+            if any(fnmatch.fnmatchcase(t, g) for g in sc.globs):
+                return sc.id, f"system tag {t}"
+    date = _date_key(d)
+    if date:
+        for sc in rules.scopes:
+            if sc.since and sc.since <= date:
+                return sc.id, f"date on or after {sc.since}"
+    return rules.fallback, "fallback (no rule matched)"
+
+
 _LOADERS = {
     "/kanban": _load_kanban,
     "/lessons": _load_lessons,
@@ -363,8 +615,46 @@ class RegistersSite:
         self._locks = {r: threading.Lock() for r in ROUTES}
         self._cache: dict[str, tuple[tuple, _Loaded | RegisterError]] = {}
         self.parses = 0
+        self.scope_runs = 0  # how many times records were sorted into scopes (a test counter)
+        self._scopes_lock = threading.Lock()
+        self._scopes_cache: tuple[tuple, dict[str, _ScopeRules] | RegisterError] | None = None
+        self._scope_memo: tuple[_Loaded, _ScopeRules, list[tuple[str, str]]] | None = None
 
     # -- cache --
+
+    def _scope_rules(self, key: str) -> tuple[_ScopeRules | None, str | None]:
+        """The rules of register ``key`` and a problem text.  No file, or no block for the key:
+        ``(None, None)``.  A malformed file: ``(None, banner)``, never an error page."""
+        path = self.root / SCOPES_FILE
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            return None, None
+        except OSError as exc:
+            return None, f"{SCOPES_FILE} cannot be read: {exc.strerror or 'I/O'}"
+        sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with self._scopes_lock:
+            hit = self._scopes_cache
+            if hit is None or hit[0] != sig:
+                self.parses += 1
+                try:
+                    value: dict[str, _ScopeRules] | RegisterError = _load_scopes(path)
+                except RegisterError as exc:
+                    value = exc
+                self._scopes_cache = hit = (sig, value)
+        if isinstance(hit[1], RegisterError):
+            return None, str(hit[1])
+        return hit[1].get(key), None
+
+    def _classified(self, loaded: _Loaded, rules: _ScopeRules) -> list[tuple[str, str]]:
+        """``(scope id, reason)`` per row of ``loaded``, computed once per (file, rules) pair."""
+        with self._scopes_lock:
+            memo = self._scope_memo
+            if memo is None or memo[0] is not loaded or memo[1] is not rules:
+                self.scope_runs += 1
+                memo = (loaded, rules, [_scope_of(r.d, rules) for r in loaded.rows])
+                self._scope_memo = memo
+            return memo[2]
 
     def _load(self, route: str) -> _Loaded:
         path = self.root / FILES[route]
@@ -474,107 +764,343 @@ class RegistersSite:
             )
         main = f"<h2>{_e(title)}</h2>{self._snapshot()}{body}"
         html_ = shell_html(doc, title, main, nav=nav_html(doc, live=True, private=True))
-        return 200, HTML, html_.encode("utf-8")
+        return 200, HTML, html_.encode("utf-8"), dict(_PAGE_HEADERS)
 
     # -- kanban --
 
     def _kanban(self, route: str, params: Mapping[str, str]) -> str:
+        """The board (no ``status``, no ``id``): the open columns side by side.  The list
+        (``?status=<column>``, ``done`` included, or ``?id=``): the paginated records."""
         loaded = self._load(route)
-        cols = [
-            (str(c["id"]), _t(c.get("title"), 120) or str(c["id"]))
-            for c in loaded.extra["columns"]
-            if isinstance(c, Mapping) and c.get("id")
-        ] or list(DEFAULT_COLUMNS)
-        order = {cid: i for i, (cid, _) in enumerate(cols)}
+        now = self.clock()
+        cols, subtitles = [], {}
+        for c in loaded.extra["columns"]:
+            if isinstance(c, Mapping) and c.get("id"):
+                cid = _t(c["id"], 64)
+                cols.append((cid, _t(c.get("title"), 120) or cid))
+                if c.get("subtitle"):
+                    subtitles[cid] = _t(c["subtitle"], 300)
+        cols = cols or list(DEFAULT_COLUMNS)
         titles = dict(cols)
+        projects = {
+            _t(r.d.get("id"), 40): _t(r.d.get("title"), 80)
+            for r in loaded.rows
+            if _is_project(r.d) and r.d.get("id")
+        }
         counts = Counter(_t(r.d.get("column")) or "?" for r in loaded.rows)
         want = params.get("status")
+        listing = bool(want) or "id" in params
+        owner_counts = Counter(
+            o
+            for r in loaded.rows
+            if (_t(r.d.get("column")) or "?") != "done"
+            and (o := _owner(r.d))
+            and _VALUE.fullmatch(o)
+        )
+        visible = {c: n for c, n in counts.items() if c != "done"}
+        out = []
+        if not listing:
+            out.append(self._kanban_answer(loaded.rows, titles, now))
+        out += [
+            _search(route, params, "Search cards"),
+            _chips(route, params, "owner", owner_counts),
+            _chips(route, params, "status", {**visible, "done": counts.get("done", 0)}),
+            _filter_note(route, params),
+        ]
+        if listing:
+            out += self._kanban_list(route, params, loaded.rows, cols, titles, projects, now)
+        else:
+            out.append(_board(route, params, loaded.rows, cols, subtitles, projects, now, counts))
+        return "".join(out)
+
+    def _kanban_answer(self, rows: Sequence[_Row], titles: Mapping[str, str], now: float) -> str:
+        """Moving / Stuck / Projects, over the open cards before any filter."""
+        live = [r.d for r in rows if (_t(r.d.get("column")) or "?") != "done"]
+        by = Counter(_t(d.get("column")) or "?" for d in live)
+
+        def name(col: str) -> str:
+            return _e(titles.get(col, col))
+
+        blocked = [d for d in live if _t(d.get("column")) == "blocked"]
+        ages = [a for d in blocked if (a := _days(d.get("date"), now)) is not None]
+        stuck = f"{by.get('blocked', 0)} {name('blocked')}"
+        if ages:
+            stuck += f"; oldest {_age_badge(max(ages))}"
+        parked = sum(1 for d in live if d.get("parked"))
+        if parked:
+            stuck += f"; {parked} parked"
+        stale = []
+        for d in live:
+            if _is_project(d) and d.get("id"):
+                age = _project_idle_days(d, now)
+                if age is None or age >= AGE_WATCH_DAYS:
+                    stale.append((age, _t(d.get("id"), 40)))
+        stale.sort(key=lambda t: (t[0] is not None, -(t[0] or 0)))
+        links = ", ".join(
+            f'<a href="{_e(_href("/kanban", {}, id=pid))}">{_e(pid)}</a>' for _, pid in stale[:5]
+        )
+        projects = sum(1 for d in live if _is_project(d))
+        proj = f"{projects} open; {len(stale)} with no step closed in {AGE_WATCH_DAYS} days"
+        if links:
+            proj += f": {links}"
+        return _answer(
+            [
+                (
+                    "Moving",
+                    f"{by.get('progress', 0)} {name('progress')}, {by.get('todo', 0)} "
+                    f"{name('todo')}.",
+                ),
+                ("Stuck", stuck + "."),
+                ("Projects", proj + "."),
+            ]
+        )
+
+    def _kanban_list(
+        self,
+        route: str,
+        params: Mapping[str, str],
+        all_rows: Sequence[_Row],
+        cols: Sequence[tuple[str, str]],
+        titles: Mapping[str, str],
+        projects: Mapping[str, str],
+        now: float,
+    ) -> list[str]:
+        order = {cid: i for i, (cid, _) in enumerate(cols)}
+        want = params.get("status")
         rows = []
-        for r in loaded.rows:
+        for r in all_rows:
             col = _t(r.d.get("column")) or "?"
             if (want and col != want) or (not want and col == "done"):
                 continue
             if "q" in params and params["q"].lower() not in r.hay:
+                continue
+            if "owner" in params and _owner(r.d) != params["owner"]:
                 continue
             if "id" in params and not _kanban_has_id(r.d, params["id"]):
                 continue
             rows.append((col, r))
         rows.sort(key=lambda cr: _date_key(cr[1].d), reverse=True)
         rows.sort(key=lambda cr: order.get(cr[0], len(order)))
-        total = len(rows)
         page_rows, page, pages = _paginate(rows, params, KANBAN_PAGE_SIZE)
-        visible = {c: n for c, n in counts.items() if c != "done"}
         out = [
-            _chips(route, params, "status", {**visible, "done": counts.get("done", 0)}),
-            _filter_note(route, params),
             '<p class="muted">The RFI column is generated from the task queue and is not part '
             "of this snapshot. Completed cards are the archive: <code>?status=done</code>.</p>",
-            _pager(route, params, page, pages, total, KANBAN_PAGE_SIZE),
+            _pager(route, params, page, pages, len(rows), KANBAN_PAGE_SIZE),
         ]
         last = None
+        opened = "id" in params
         for col, r in page_rows:
             if col != last:
                 out.append(f"<h3>{_e(titles.get(col, col))}</h3>")
                 last = col
-            out.append(_card(r.d, col))
+            out.append(_card(r.d, col, now=now, projects=projects, opened=opened))
         if not page_rows:
             out.append('<p class="muted">no card matches</p>')
-        return "".join(out)
+        return out
 
     # -- lessons --
 
     def _lessons(self, route: str, params: Mapping[str, str]) -> str:
+        """Lessons, scoped by ``scopes.yml`` when it exists.  The default view is the work
+        still to do (``open`` and ``partial``) in the default scope; ``?scope=all`` and
+        ``?status=all`` widen it, and ``?id=`` always resolves."""
         loaded = self._load(route)
-        statuses = Counter(_t(r.d.get("status")) or "?" for r in loaded.rows)
-        systems = Counter(s for r in loaded.rows for s in _systems(r.d))
-        rows = _filter(loaded.rows, params, status_of=lambda d: _t(d.get("status")))
-        rows = [r for r in rows if _has_system(r.d, params.get("system"))]
-        page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
-        opened = "id" in params
-        out = [
-            _chips(route, params, "status", statuses),
-            _chips(route, params, "system", systems),
-            _filter_note(route, params),
-            _pager(route, params, page, pages, len(rows), PAGE_SIZE),
+        rules, problem = self._scope_rules("lessons")
+        now = self.clock()
+        marks = self._classified(loaded, rules) if rules else [("", "")] * len(loaded.rows)
+        pairs = list(zip(loaded.rows, marks, strict=True))
+        want = params.get("scope", "")
+        active = want if rules and (want == "all" or want in {x.id for x in rules.scopes}) else ""
+        active = active or (rules.default if rules else "all")
+        eff = {**params, "scope": active} if rules else dict(params)
+        in_scope = [p for p in pairs if active == "all" or p[1][0] == active]
+        by_status = Counter(_t(r.d.get("status")) or "?" for r, _ in in_scope)
+        status = params.get("status", "")
+        needs = by_status["open"] + by_status["partial"]
+        label = rules.get(active).label if rules and active != "all" else "every scope"
+        out = []
+        if problem:
+            out.append(
+                '<div class="pane private"><b class="s fail">SCOPES</b> scope rules cannot be '
+                f"read: showing every record ({_e(problem)}).</div>"
+            )
+        out.append(self._lessons_answer(in_scope, rules, pairs, label, now, by_status))
+        if rules:
+            out.append(_choice_chips(route, eff, "scope", "scope", [
+                *[(x.id, f"{x.label} ({sum(1 for _, m in pairs if m[0] == x.id)})")
+                  for x in rules.scopes], ("all", f"all ({len(pairs)})")], active))  # fmt: skip
+        st_items: list[tuple[str | None, str]] = [(None, f"needs work ({needs})")]
+        st_items += [(k, f"{k} ({n})") for k, n in by_status.most_common()]
+        st_items.append(("all", f"all ({len(in_scope)})"))
+        stats = [
+            ("Open", "open", "fail", "no control exists yet"),
+            ("Partial", "partial", "warn", "a control exists; not yet proven on a real case"),
+            ("Controlled", "controlled", "ok", "recurrence is prevented or loudly detected"),
+            ("Retired", "retired", "unknown", "superseded by a mechanism"),
         ]
-        out += [_lesson(r.d, opened) for r in page_rows]
+        out.append(_stats([
+            _stat(lbl, by_status[k], st, why, _href(route, eff, status=k, page=None, id=None))
+            for lbl, k, st, why in stats]))  # fmt: skip
+        out.append(_search(route, eff if rules else params, "Search lessons"))
+        out.append(_choice_chips(route, eff, "status", "status", st_items, status or None))
+        systems = Counter(s for r, _ in in_scope for s in _systems(r.d))
+        out.append(_chips(route, eff, "system", systems))
+        out.append(_filter_note(route, params))
+        # which records: an id resolves anywhere; otherwise scope, then status, then system
+        text = {k: v for k, v in params.items() if k in ("q", "id")}
+        hits = [p for p in pairs if _match(p[0], text)]
+        if "id" in params:
+            shown = hits
+        else:
+            shown = [p for p in hits if active == "all" or p[1][0] == active]
+            if not status:
+                shown = [p for p in shown if _t(p[0].d.get("status")) in ("open", "partial")]
+                out.append(
+                    '<p class="muted">showing open and partial: '
+                    f'<a href="{_e(_href(route, eff, status="all", page=None))}">show every '
+                    "status</a></p>"
+                )
+            elif status != "all":
+                shown = [p for p in shown if _t(p[0].d.get("status")) == status]
+            shown = [p for p in shown if _has_system(p[0].d, params.get("system"))]
+        order = {}
+        for r, _ in pairs:
+            order.setdefault(_t(r.d.get("status")), len(order))
+        shown.sort(key=lambda p: _date_key(p[0].d), reverse=True)
+        shown.sort(key=lambda p: -_recurrences(p[0].d))
+        shown.sort(key=lambda p: _status_rank(_t(p[0].d.get("status")), order))
+        page_rows, page, pages = _paginate(shown, params, PAGE_SIZE)
+        out.append(_pager(route, params, page, pages, len(shown), PAGE_SIZE))
+        opened = "id" in params
+        for r, (sid, why) in page_rows:
+            sc = rules.get(sid) if rules and sid else None
+            out.append(_lesson(r.d, opened, sc, why, show_scope=active == "all" or opened))
         if not page_rows:
             out.append('<p class="muted">no lesson matches</p>')
+            if "q" in params and "id" not in params:
+                n = sum(1 for p in hits if _has_system(p[0].d, params.get("system")))
+                if n:
+                    all_href = _href(route, eff, scope="all" if rules else None, status="all",
+                                     page=None)  # fmt: skip
+                    out.append(
+                        f'<p>{n} matches in other scopes or statuses: <a href="{_e(all_href)}">'
+                        "search all</a></p>"
+                    )
+        if rules:
+            out.append(_scope_rules_note(rules))
         return "".join(out)
+
+    def _lessons_answer(
+        self,
+        in_scope: Sequence[tuple[_Row, tuple[str, str]]],
+        rules: _ScopeRules | None,
+        pairs: Sequence[tuple[_Row, tuple[str, str]]],
+        label: str,
+        now: float,
+        by_status: Counter,
+    ) -> str:
+        bitten = sum(
+            1
+            for r, _ in in_scope
+            if _t(r.d.get("status")) in ("open", "partial") and _recurrences(r.d) >= 2
+        )
+        fresh = sum(
+            1
+            for r, _ in in_scope
+            if (a := _days(r.d.get("date"), now)) is not None and 0 <= a <= NEW_DAYS
+        )
+        where = f" in {_e(label)}" if rules else ""
+        lines = [
+            (
+                "Needs work",
+                f"{by_status['open']} open (no control yet), {by_status['partial']} partial "
+                f"(control not proven){where}. {bitten} of them have bitten more than once.",
+            ),
+            ("New", f"{fresh} lessons dated in the last {NEW_DAYS} days{where}."),
+        ]
+        reg = f"{len(pairs)} lessons are kept; none is ever removed."
+        if rules:
+            parts = []
+            for sc in rules.scopes:
+                n = sum(1 for _, m in pairs if m[0] == sc.id)
+                href = _href("/lessons", {}, scope=sc.id)
+                note = " (kept for reference, not worked)" if sc.dim else ""
+                parts.append(f'<a href="{_e(href)}">{_e(sc.label)}</a>: {n}{note}')
+            reg += " " + "; ".join(parts) + "."
+        lines.append(("Register", reg))
+        return _answer(lines)
 
     # -- runbooks --
 
     def _runbooks(self, route: str, params: Mapping[str, str]) -> str:
         loaded = self._load(route)
         kinds = Counter(_t(r.d.get("kind")) or "?" for r in loaded.rows)
+        step_n: Counter[str] = Counter()
+        for r in loaded.rows:
+            step_n[_t(r.d.get("kind")) or "?"] += len(_steps_of_runbook(r.d))
         systems = Counter(s for r in loaded.rows for s in _systems(r.d))
         rows = _filter(loaded.rows, params, status_of=lambda d: _t(d.get("kind")))
         rows = [r for r in rows if _has_system(r.d, params.get("system"))]
-        page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
+        page_rows, page, pages = _paginate(rows, params, RUNBOOK_PAGE_SIZE)
         opened = "id" in params
         lessons = self._lessons_by_system() if page_rows else {}
+        tiles = [
+            _stat(
+                f"{kind} runbooks",
+                n,
+                "unknown",
+                f"{step_n[kind]} checklist steps, each with its own verify",
+                _href(route, {}, status=kind),
+            )
+            for kind, n in kinds.most_common()
+        ]
         out = [
-            '<p class="muted">The status filter here is the runbook kind.</p>',
+            _answer(
+                [
+                    (
+                        "Register",
+                        f"{len(loaded.rows)} runbooks: "
+                        + ", ".join(f"{n} {_e(k)}" for k, n in kinds.most_common())
+                        + ".",
+                    ),
+                    (
+                        "Use",
+                        "open the runbook of a system before touching it; each step carries "
+                        "its own verify.",
+                    ),
+                ]
+            ),
+            _stats(tiles),
+            _search(route, params, "Search runbooks"),
             _chips(route, params, "status", kinds),
             _chips(route, params, "system", systems),
             _filter_note(route, params),
-            _pager(route, params, page, pages, len(rows), PAGE_SIZE),
+            _pager(route, params, page, pages, len(rows), RUNBOOK_PAGE_SIZE),
         ]
         out += [_runbook(r.d, opened, lessons) for r in page_rows]
         if not page_rows:
             out.append('<p class="muted">no runbook matches</p>')
         return "".join(out)
 
-    def _lessons_by_system(self) -> dict[str, list[tuple[str, str, str]]]:
-        """``{normalised system: [(id, title, status)]}`` from the lessons register, empty when
-        that file cannot be read (the runbook page does not fail for it)."""
+    def _lessons_by_system(self) -> dict[str, list[tuple[str, str, str, bool]]]:
+        """``{normalised system: [(id, title, status, dimmed)]}`` from the lessons register, empty
+        when that file cannot be read (the runbook page does not fail for it); ``dimmed`` is true
+        for a lesson in a dim scope."""
         try:
             loaded = self._load("/lessons")
         except RegisterError:
             return {}
-        idx: dict[str, list[tuple[str, str, str]]] = {}
-        for r in loaded.rows:
-            entry = (_t(r.d.get("id"), 40), _t(r.d.get("title"), 200), _t(r.d.get("status"), 40))
+        rules, _ = self._scope_rules("lessons")
+        marks = self._classified(loaded, rules) if rules else [("", "")] * len(loaded.rows)
+        idx: dict[str, list[tuple[str, str, str, bool]]] = {}
+        for r, (sid, _) in zip(loaded.rows, marks, strict=True):
+            dim = bool(rules and sid and rules.get(sid).dim)
+            entry = (
+                _t(r.d.get("id"), 40),
+                _t(r.d.get("title"), 200),
+                _t(r.d.get("status"), 40),
+                dim,
+            )
             for s in _systems(r.d):
                 idx.setdefault(_norm(s), []).append(entry)
         return idx
@@ -589,6 +1115,9 @@ class RegistersSite:
         pillars = Counter(_t(r.d.get("pillar")) or "?" for r in loaded.rows)
         live = [m for m, _ in merged if m["status"] != "deferred"]
         broken = [m for m in live if m["status"] != "pass"]
+        names = {_t(p.get("id")): _t(p.get("name"), 120) for p in loaded.extra["pillars"]}
+        order = [*names, *(p for p in pillars if p not in names)]
+        by_pillar = {p: [m for m, _ in merged if (_t(m.get("pillar")) or "?") == p] for p in order}
         out = []
         if problem:
             out.append(
@@ -596,34 +1125,64 @@ class RegistersSite:
                 f"{_e(problem)}: auto criteria show as untested.</div>"
             )
         if live and not broken:
-            out.append('<p><b class="s ok">ALL INVARIANTS HOLD</b></p>')
+            now = '<b class="s ok">ALL INVARIANTS HOLD</b>'
         else:
-            out.append(
-                f'<p><b class="s fail">{len(broken)} INVARIANT(S) NOT HOLDING</b> '
-                f"of {len(live)} live criteria</p>"
+            now = (
+                f'<b class="s fail">{len(broken)} INVARIANT(S) NOT HOLDING</b> '
+                f"of {len(live)} live criteria"
             )
+        worst = max(
+            ((sum(1 for m in ms if m["status"] not in ("pass", "deferred")), p)
+             for p, ms in by_pillar.items()),
+            default=(0, ""),
+            key=lambda t: t[0],
+        )  # fmt: skip
         counts = ", ".join(f"{tally.get(s, 0)} {s}" for s in INVARIANT_STATUSES)
-        out.append(
-            f'<p class="muted">{len(merged)} criteria: {_e(counts)}'
-            f"{' &middot; auto checks last run ' + _e(last_run) if last_run else ''}</p>"
-        )
+        lines = [
+            ("Now", f"{now}."),
+            ("Criteria", f"{len(merged)} criteria: {_e(counts)}."),
+            (
+                "Checked",
+                f"auto checks last run {_e(last_run)}." if last_run else "no auto check result.",
+            ),
+        ]
+        if worst[0]:
+            wp = worst[1]
+            lines.append(
+                (
+                    "Worst pillar",
+                    f'<a href="{_e(_href(route, {}, pillar=wp))}">{_e(wp)} '
+                    f"{_e(names.get(wp, ''))}</a>: {worst[0]} not holding.",
+                )
+            )
+        out.append(_answer(lines))
+        out.append(_pillar_grid(order, names, by_pillar, route, params.get("id", "")))
         if loaded.extra.get("definition"):
             out.append(f'<div class="pane">{_paras(loaded.extra["definition"])}</div>')
+        if "id" in params:
+            hit = [m for m, _ in merged if _t(m.get("id")) == params["id"]]
+            out.append(
+                _drill(hit[0], names) if hit else '<p class="muted">no criterion matches</p>'
+            )
+            out.append(f'<p><a href="{_e(route)}">all criteria</a></p>')
+            return "".join(out)
         rows = [
             (m, r)
             for m, r in merged
             if _match(r, params, status=m["status"])
             and ("pillar" not in params or _t(r.d.get("pillar")) == params["pillar"])
         ]
+        rank = {s: i for i, s in enumerate(("fail", "error", "untested", "pass", "deferred"))}
+        rows.sort(key=lambda t: rank[t[0]["status"]])
         page_rows, page, pages = _paginate(rows, params, PAGE_SIZE)
         out += [
+            _search(route, params, "Search criteria"),
             _chips(route, params, "status", {s: tally[s] for s in INVARIANT_STATUSES if tally[s]}),
             _chips(route, params, "pillar", pillars),
             _filter_note(route, params),
             _pager(route, params, page, pages, len(rows), PAGE_SIZE),
         ]
-        names = {_t(p.get("id")): _t(p.get("name"), 120) for p in loaded.extra["pillars"]}
-        out += [_criterion(m, names, "id" in params) for m, _ in page_rows]
+        out += [_criterion(m, names) for m, _ in page_rows]
         if not page_rows:
             out.append('<p class="muted">no criterion matches</p>')
         return "".join(out)
@@ -674,53 +1233,225 @@ def _human_age(seconds: float) -> str:
 # --- rendering one record --------------------------------------------------------------------
 
 
-def _card(c: Mapping[str, Any], column: str) -> str:
+_STEP_ID = re.compile(r"[A-Za-z]+-\d+\.\d+")
+_COLUMN_CLASS = frozenset({"rfi", "blocked", "todo", "progress", "partial", "done"})
+#: the kanban schema's tag classes -> hub badge classes; anything else is ``bd sev-none``, so
+#: a class name from the data never reaches a ``class=`` attribute
+_TAG_CLASS = {
+    "tag-priority-critical": "bd sev-critical", "tag-priority-high": "bd sev-high",
+    "tag-priority-medium": "bd sev-medium", "tag-priority-med": "bd sev-medium",
+    "tag-priority-low": "bd sev-low", "tag-owner": "bd agent", "tag-host": "bd kind-prop",
+    "tag-waiting": "bd kind-esc", "tag-bug": "bd sev-high", "tag-hw": "bd kind-done",
+    "tag-jcode": "bd kind-act", "tag-type": "bd kind-act",
+}  # fmt: skip
+
+
+def _steps_of(c: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [s for s in _list(c.get("steps")) if isinstance(s, Mapping)]
+
+
+def _is_project(c: Mapping[str, Any]) -> bool:
+    return bool(_steps_of(c))
+
+
+def _owner(c: Mapping[str, Any]) -> str:
+    """Who a card is for: the top-level ``owner``, else the first ``owner:`` tag; lower-cased."""
+    o = _t(c.get("owner"), 40).strip()
+    if not o:
+        for t in _list(c.get("tags")):
+            if isinstance(t, Mapping) and t.get("class") == "tag-owner":
+                o = _t(t.get("text"), 60).strip().removeprefix("owner:").strip()
+                break
+    return o.lower()[:40]
+
+
+def _project_idle_days(c: Mapping[str, Any], now: float) -> int | None:
+    """Days since the newest closed step (the card's own date when none is closed yet)."""
+    closed = [
+        d
+        for s in _steps_of(c)
+        if _t(s.get("status")) == "done" and (d := _days(s.get("date"), now)) is not None
+    ]
+    if closed:
+        return min(closed)
+    return _days(c.get("date"), now)
+
+
+def _board(
+    route: str,
+    params: Mapping[str, str],
+    rows: Sequence[_Row],
+    cols: Sequence[tuple[str, str]],
+    subtitles: Mapping[str, str],
+    projects: Mapping[str, str],
+    now: float,
+    counts: Mapping[str, int],
+) -> str:
+    """The open columns side by side: the file's order, then any column only cards name."""
+    board = [(cid, title) for cid, title in cols if cid != "done"]
+    known = {cid for cid, _ in board}
+    for col in counts:
+        if col != "done" and col not in known:
+            board.append((col, col))
+            known.add(col)
+    filtered = "q" in params or "owner" in params
+    grouped: dict[str, list[Mapping[str, Any]]] = {cid: [] for cid, _ in board}
+    totals: Counter[str] = Counter()
+    for r in rows:
+        col = _t(r.d.get("column")) or "?"
+        if col == "done":
+            continue
+        totals[col] += 1
+        if "q" in params and params["q"].lower() not in r.hay:
+            continue
+        if "owner" in params and _owner(r.d) != params["owner"]:
+            continue
+        grouped[col].append(r.d)
+    out = ['<div class="board">']
+    for i, (cid, title) in enumerate(board):
+        cards = grouped[cid]
+        cards.sort(key=_date_key, reverse=True)
+        cards.sort(key=lambda d: bool(d.get("parked")))
+        k = cid if cid in _COLUMN_CLASS else "other"
+        pill = f"{len(cards)} / {totals[cid]}" if filtered else str(totals[cid])
+        out.append(
+            f'<section class="kcol c-{k}"><h3>{_e(title)} <span class="cnt">{pill}</span></h3>'
+        )
+        if not cards:
+            sub = subtitles.get(cid) if i == 0 and not totals[cid] else None
+            out.append(f'<p class="muted">{_e(sub) if sub else "none"}</p>')
+        out += [
+            _card(d, cid, now=now, projects=projects, opened=False)
+            for d in cards[:KANBAN_COLUMN_CAP]
+        ]
+        if len(cards) > KANBAN_COLUMN_CAP:
+            link = _href(
+                route, {k2: v for k2, v in params.items() if k2 in ("q", "owner")}, status=cid
+            )
+            out.append(f'<p><a href="{_e(link)}">+{len(cards) - KANBAN_COLUMN_CAP} more</a></p>')
+        out.append("</section>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def _tag_badge(cls: Any, text: str) -> str:
+    return f'<span class="{_TAG_CLASS.get(_t(cls, 60), "bd sev-none")}">{_e(text)}</span>'
+
+
+def _card(
+    c: Mapping[str, Any],
+    column: str,
+    *,
+    now: float,
+    projects: Mapping[str, str],
+    opened: bool = False,
+) -> str:
+    """One card.  A project (it has ``steps``) shows its step progress and next step, a step
+    card names its project, a task is just a task; the body and the full step list fold."""
     cid = _t(c.get("id"), 40)
-    steps = [s for s in _list(c.get("steps")) if isinstance(s, Mapping)]
-    badge = ""
+    steps = _steps_of(c)
+    kind = "project" if steps else "step" if _STEP_ID.fullmatch(cid) else "task"
+    done_n = sum(1 for s in steps if _t(s.get("status")) == "done")
+    head = ""
     if cid:
-        done = sum(1 for s in steps if _t(s.get("status")) == "done")
         link = _href(
             "/kanban", {}, id=cid.split(".")[0], status=column if column == "done" else None
         )
-        extra = f" &middot; {done}/{len(steps)}" if steps else ""
-        badge = f'<a href="{_e(link)}"><code>{_e(cid)}</code></a>{extra} '
-    tags = " ".join(
-        f'<span class="s unknown">{_e(_t(t.get("text"), 60))}</span>'
-        for t in _list(c.get("tags"))
-        if isinstance(t, Mapping) and t.get("text")
-    )
-    parked = f" {_badge('parked', 'unknown')}" if c.get("parked") else ""
-    meta = f'<p class="muted">{_e(_t(c.get("date"), 20))}{parked} {tags}</p>'
-    body = "".join(f"<p>{_inline(p)}</p>" for p in _list(c.get("body")))
-    lines = []
-    for s in steps:
-        st = _t(s.get("status"), 20)
-        tail = ""
-        if st == "done" and (s.get("date") or s.get("result")):
-            tail = (
-                f' <span class="muted">({_e(_t(s.get("date"), 20))}'
-                f"{' - ' + _inline(s['result']) if s.get('result') else ''})</span>"
+        head = f'<a class="kid" href="{_e(link)}">{_e(cid)}</a>'
+    title = f'<span class="t">{_inline(_t(c.get("title"), 300))}</span>'
+    lines = [f"<div>{head}{title}</div>"]
+    if kind == "step" and projects.get(cid.split(".")[0]):
+        lines.append(f'<span class="muted">step of {_e(projects[cid.split(".")[0]])}</span>')
+    if kind == "project":
+        total = len(steps)
+        lines.append(
+            f'<progress max="{total}" value="{done_n}">{done_n}/{total}</progress>'
+            f'<span class="muted">{done_n}/{total} steps</span>'
+        )
+        nxt = next((s for s in steps if _t(s.get("status")) != "done"), None)
+        if nxt is not None:
+            lines.append(
+                f"<div>next: {_e(_t(nxt.get('n'), 6))}. {_inline(_t(nxt.get('text'), 160))}</div>"
             )
+        idle = [
+            d
+            for s in steps
+            if _t(s.get("status")) == "done" and (d := _days(s.get("date"), now)) is not None
+        ]
+        lines.append(
+            f'<div class="muted">last step closed {_age_badge(min(idle), ago=True)}</div>'
+            if idle
+            else '<div class="muted">no step closed yet</div>'
+        )
+    meta = []
+    date = _t(c.get("date"), 20)
+    if column != "done":
+        age = _age_badge(_days(date, now))
+        if age:
+            meta.append(age)
+    elif date:
+        meta.append(f"<span>{_e(date)}</span>")
+    seen = set()
+    for t in _list(c.get("tags")):
+        if isinstance(t, Mapping) and t.get("text"):
+            text = _t(t["text"], 60)
+            seen.add(text)
+            meta.append(_tag_badge(t.get("class"), text))
+    for key, cls in (("owner", "tag-owner"), ("tag", "tag-type")):
+        text = _t(c.get(key), 60).strip()
+        if text and text not in seen and f"{key}:{text}" not in seen:
+            meta.append(_tag_badge(cls, f"{key}:{text}" if key == "owner" else text))
+    if c.get("parked"):
+        meta.append(_badge("parked", "unknown"))
+    if meta:
+        lines.append(f'<div class="meta">{"".join(meta)}</div>')
+    fold = "".join(f"<p>{_inline(p)}</p>" for p in _list(c.get("body")))
+    if steps:
+        fold += _step_list(steps)
+    if fold:
+        lines.append(
+            f"<details{' open' if opened else ''}><summary>details</summary>{fold}</details>"
+        )
+    return f'<div class="kc k-{kind}{" parked" if c.get("parked") else ""}">{"".join(lines)}</div>'
+
+
+def _step_list(steps: Sequence[Mapping[str, Any]]) -> str:
+    items = []
+    for s in steps:
+        done = _t(s.get("status")) == "done"
+        tail = ""
+        if done and (s.get("date") or s.get("result")):
+            result = f" - {_inline(s['result'])}" if s.get("result") else ""
+            tail = f' <span class="muted">({_e(_t(s.get("date"), 20))}{result})</span>'
         elif s.get("result"):
             tail = f' <span class="muted">({_inline(s["result"])})</span>'
-        lines.append(
-            f"{_badge(st or '?', 'done' if st == 'done' else 'todo')} {_e(_t(s.get('n'), 6))}. "
-            f"{_inline(s.get('text'))}{tail}"
+        mark = "\u2611" if done else "\u2610"
+        cls = ' class="d"' if done else ""
+        items.append(
+            f"<li{cls}>{mark} {_e(_t(s.get('n'), 6))}. {_inline(s.get('text'))}{tail}</li>"
         )
-    return (
-        f'<div class="pane"><h4>{badge}{_inline(c.get("title"))}</h4>{meta}{body}'
-        f"{_ul(lines, lambda x: x)}</div>"
-    )
+    return f'<ul class="steps">{"".join(items)}</ul>'
 
 
-def _lesson(d: Mapping[str, Any], opened: bool) -> str:
+def _lesson(
+    d: Mapping[str, Any],
+    opened: bool,
+    scope: _Scope | None = None,
+    why: str = "",
+    *,
+    show_scope: bool = False,
+) -> str:
     lid, status = _t(d.get("id"), 40), _t(d.get("status"), 40)
     rec = d.get("recurrences")
+    bit = f"bitten {_e(_t(rec, 10) or '?')}x"
+    if _recurrences(d) >= 2:
+        bit = f'<span class="warn">{bit}</span>'
+    tag = f'<span class="bd sev-none">{_e(scope.label)}</span> ' if scope and show_scope else ""
     head = (
-        f"<summary><code>{_e(lid)}</code> {_badge(status or '?')} {_e(_t(d.get('title'), 300))} "
+        f"<summary><code>{_e(lid)}</code> {_badge(status or '?')} {tag}"
+        f"{_e(_t(d.get('title'), 300))} "
         f'<span class="muted">{_e(_t(d.get("date"), 20))} &middot; '
-        f"{_e(', '.join(_systems(d)))} &middot; bitten {_e(_t(rec, 10) or '?')}x</span></summary>"
+        f"{_e(', '.join(_systems(d)))} &middot; {bit}</span></summary>"
     )
     parts = [
         _field("Symptom: what it looks like", _paras(d.get("symptom"))),
@@ -736,28 +1467,57 @@ def _lesson(d: Mapping[str, Any], opened: bool) -> str:
             parts.append(_field(label, _paras(d[key])))
     if d.get("severity"):
         parts.append(f'<p class="muted">severity {_e(_t(d["severity"], 20))}</p>')
+    if opened and scope:
+        parts.append(f'<p class="muted">Scope: {_e(scope.label)}, by {_e(why)}</p>')
+    dim = " dim" if scope and scope.dim else ""
     return (
-        f'<div class="pane" id="{_e(lid)}"><details{" open" if opened else ""}>{head}'
+        f'<div class="pane{dim}" id="{_e(lid)}"><details{" open" if opened else ""}>{head}'
         f"{''.join(parts)}</details></div>"
     )
 
 
+#: runbook kind -> badge class; any other kind is the neutral badge, never a class from data
+_KIND_CLASS = {
+    "flow": "bd kind-prop", "host": "bd kind-done", "app": "bd kind-act", "skill": "bd kind-sup"
+}  # fmt: skip
+
+
+def _steps_of_runbook(d: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [s for s in _list(d.get("checklist")) if isinstance(s, Mapping)]
+
+
+def _applied_lessons(
+    d: Mapping[str, Any], lessons: Mapping[str, list[tuple[str, str, str, bool]]]
+) -> dict[str, tuple[str, str, bool]]:
+    """``{lesson id: (title, status, dimmed)}`` for every lesson that shares a system with the
+    runbook."""
+    applied: dict[str, tuple[str, str, bool]] = {}
+    for s in _systems(d):
+        for lid, title, status, dim in lessons.get(_norm(s), []):
+            applied[lid] = (title, status, dim)
+    return applied
+
+
 def _runbook(
-    d: Mapping[str, Any], opened: bool, lessons: Mapping[str, list[tuple[str, str, str]]]
+    d: Mapping[str, Any], opened: bool, lessons: Mapping[str, list[tuple[str, str, str, bool]]]
 ) -> str:
     rid, kind = _t(d.get("id"), 40), _t(d.get("kind"), 20)
+    applied = _applied_lessons(d, lessons)
+    n_open = sum(1 for _, st, _ in applied.values() if st == "open")
+    kind_cls = _KIND_CLASS.get(kind, "bd sev-none")
     head = (
-        f"<summary><code>{_e(rid)}</code> {_badge(kind or '?', 'unknown')} "
-        f'{_e(_t(d.get("name"), 300))} <span class="muted">{_e(", ".join(_systems(d)))}'
-        "</span></summary>"
+        f"<summary><code>{_e(rid)}</code> "
+        f'<span class="{kind_cls}">{_e(kind or "?")}</span> '
+        f'{_e(_t(d.get("name"), 300))} <span class="muted">'
+        f"{len(_steps_of_runbook(d))} steps &middot; {len(applied)} lessons apply "
+        f"({n_open} open) &middot; {_e(', '.join(_systems(d)))}</span></summary>"
     )
     steps = []
-    for s in _list(d.get("checklist")):
-        if isinstance(s, Mapping):
-            steps.append(
-                f'{_inline(s.get("step"))}<br><span class="muted">verify: '
-                f"{_inline(s.get('verify'))}</span>"
-            )
+    for s in _steps_of_runbook(d):
+        steps.append(
+            f'{_inline(s.get("step"))}<br><span class="muted">verify: '
+            f"{_inline(s.get('verify'))}</span>"
+        )
     parts = [
         _field("What this is", _paras(d.get("summary"))),
         _field("When to use it", _paras(d.get("when_to_use"))),
@@ -778,10 +1538,12 @@ def _runbook(
         )
     if d.get("dataflow"):
         parts.append(_field("Dataflow", _paras(d["dataflow"])))
+    if _list(d.get("gotchas")):
+        parts.append(_field("Gotchas", _ul(_list(d["gotchas"]))))
     parts.append(
         _field(
             "Checklist: every step has its own verify",
-            "<ol>" + "".join(f"<li>{s}</li>" for s in steps) + "</ol>"
+            '<ol class="rsteps">' + "".join(f"<li>{s}</li>" for s in steps) + "</ol>"
             if steps
             else '<p class="muted">no checklist</p>',
         )
@@ -810,17 +1572,14 @@ def _runbook(
         parts.append(
             _field("Aids", _ul(flat, lambda kv: f"{_e(kv[0])}: <code>{_e(_t(kv[1], 300))}</code>"))
         )
-    applied: dict[str, tuple[str, str]] = {}
-    for s in _systems(d):
-        for lid, title, status in lessons.get(_norm(s), []):
-            applied[lid] = (title, status)
     if applied:
-        shown = sorted(applied.items())[:30]
+        shown = sorted(applied.items(), key=lambda kv: (kv[1][2], kv[0]))[:30]  # dimmed last
         more = len(applied) - len(shown)
         items = [
+            f'<span class="{"dim" if dim else ""}">'
             f'<a href="{_e(_href("/lessons", {}, id=lid))}"><code>{_e(lid)}</code></a> '
-            f"{_badge(st or '?')} {_e(title)}"
-            for lid, (title, st) in shown
+            f"{_badge(st or '?')} {_e(title)}</span>"
+            for lid, (title, st, dim) in shown
         ]
         if more > 0:
             items.append(f'<span class="muted">and {more} more: filter /lessons by system</span>')
@@ -844,24 +1603,139 @@ def _merge(d: Mapping[str, Any], results: Mapping[str, Any]) -> dict[str, Any]:
         )
         out["evidence_text"] = _t(r.get("evidence"))
         out["checked_at"] = _t(r.get("checked_at"), 40)
+        out["last_seen"] = _t(r.get("last_seen"), 40)
     else:
         out["status"] = _t(d.get("status")) or "untested"
         out["evidence_text"] = _t(d.get("evidence_note"))
         out["checked_at"] = _t(d.get("last_checked"), 40)
+        out["last_seen"] = ""
     if out["status"] not in INVARIANT_STATUSES:
         out["status"] = "error"
     return out
 
 
-def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str], opened: bool) -> str:
+def _pillar_state(ms: Sequence[Mapping[str, Any]]) -> str:
+    """``fail`` if any live criterion fails, ``warn`` if any is errored or untested, ``ok`` if
+    all hold, ``unknown`` when none is live.  Deferred criteria do not count."""
+    live = [m["status"] for m in ms if m["status"] != "deferred"]
+    if not live:
+        return "unknown"
+    if "fail" in live:
+        return "fail"
+    return "warn" if any(x in ("error", "untested") for x in live) else "ok"
+
+
+def _short_id(cid: str, pillar: str) -> str:
+    prefix = f"{pillar}-"
+    return (cid[len(prefix) :] if pillar and cid.startswith(prefix) else cid)[:8]
+
+
+def _pillar_grid(
+    order: Sequence[str],
+    names: Mapping[str, str],
+    by_pillar: Mapping[str, Sequence[Mapping[str, Any]]],
+    route: str,
+    selected: str,
+) -> str:
+    """One row per pillar, one cell per criterion (status by colour, glyph and fill), each cell
+    a link to the criterion's drill-down."""
+    rows = []
+    for p in order:
+        ms = by_pillar.get(p, [])
+        live = [m for m in ms if m["status"] != "deferred"]
+        held = sum(1 for m in live if m["status"] == "pass")
+        cells = []
+        for m in ms:
+            cid = _t(m.get("id"), 40)
+            on = " on" if cid == selected else ""
+            tip = f"{cid}: {_t(m.get('statement'), 200)}"
+            href = _href(route, {}, id=cid) + "#" + urllib.parse.quote(cid)
+            cells.append(
+                f'<a class="cell {m["status"]}{on}" href="{_e(href)}" title="{_e(tip)}">'
+                f"{_e(_short_id(cid, p))}</a>"
+            )
+        rows.append(
+            f'<div class="prow {_pillar_state(ms)}"><div>'
+            f'<a href="{_e(_href(route, {}, pillar=p))}"><b>{_e(p)}</b> '
+            f"{_e(names.get(p, ''))}</a><br>"
+            f'<span class="muted">{held}/{len(live)} hold</span></div>'
+            f'<div class="cells">{"".join(cells)}</div></div>'
+        )
+    return f'<div class="pgrid">{"".join(rows)}</div>'
+
+
+def _evidence_line(m: Mapping[str, Any]) -> str:
+    """The first non-empty line of the evidence, 120 characters at most."""
+    lines = _t(m.get("evidence_text"), 4000).strip().splitlines()
+    return lines[0][:120] if lines else ""
+
+
+def _remediation_part(m: Mapping[str, Any]) -> list[str]:
+    if m.get("remediation"):
+        return [_field("What to do", _paras(m["remediation"]))]
+    if m["status"] in ("fail", "error"):
+        return [
+            '<p><b class="s fail">No remediation recorded</b> this criterion is red and does '
+            "not say what to do about it.</p>"
+        ]
+    return []
+
+
+def _check_and_remedy(m: Mapping[str, Any]) -> list[str]:
+    """The check script, what to do about a red, and the note: the end of every criterion."""
+    parts = []
+    if m.get("check"):
+        parts.append(_field("Check", f"<pre>{_e(_t(m['check'], 4000))}</pre>"))
+    parts += _remediation_part(m)
+    if m.get("note"):
+        parts.append(_field("Note", _paras(m["note"])))
+    return parts
+
+
+def _drill(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
+    """One criterion, fully open: statement, why it matters, observable, expected, the last
+    result with its evidence, the check, and what to do."""
     cid, status = _t(m.get("id"), 40), m["status"]
     pillar = _t(m.get("pillar"), 20)
+    parts = [
+        f"<h3><code>{_e(cid)}</code> {_badge(status.upper(), status)} "
+        f'<span class="muted">{_e(pillar)} {_e(pillars.get(pillar, ""))} &middot; '
+        f"{_e(_t(m.get('evidence'), 20))}{' &middot; slow' if m.get('slow') else ''}</span></h3>",
+        _field("Statement", _inline(m.get("statement")).join(("<p>", "</p>"))),
+    ]
+    if m.get("why_it_matters"):
+        parts.append(_field("Why it matters", _paras(m["why_it_matters"])))
+    parts += [
+        _field("Observable", _paras(m.get("observable"))),
+        _field("Expected", _paras(m.get("expected"))),
+    ]
+    when = f"checked {_e(m['checked_at'] or 'never')}"
+    if m.get("last_seen"):
+        when += f" &middot; last seen {_e(m['last_seen'])}"
+    result = f"<p>{_badge(status.upper(), status)} {when}</p>"
+    if m.get("evidence_text"):
+        result += f"<pre>{_e(_t(m['evidence_text'], 4000))}</pre>"
+    parts.append(_field("Last result", result))
+    parts += _check_and_remedy(m)
+    return f'<div class="pane" id="{_e(cid)}">{"".join(parts)}</div>'
+
+
+def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
+    """A list row, collapsed: a red one carries the first line of its evidence (and says when
+    it has no remediation) so that the list reads without opening anything."""
+    cid, status = _t(m.get("id"), 40), m["status"]
+    pillar = _t(m.get("pillar"), 20)
+    line = _evidence_line(m) if status != "pass" else ""
+    flag = ""
+    if status in ("fail", "error") and not m.get("remediation"):
+        flag = ' <span class="bd sev-none">no remediation</span>'
     head = (
         f"<summary><code>{_e(cid)}</code> {_badge(status.upper(), status)} "
         f'{_inline(m.get("statement"))} <span class="muted">{_e(pillar)} '
         f"{_e(pillars.get(pillar, ''))} &middot; {_e(_t(m.get('evidence'), 20))}"
         f"{' &middot; slow' if m.get('slow') else ''} &middot; "
-        f"{_e(m['checked_at'][:10])}</span></summary>"
+        f"{_e(m['checked_at'][:10])}</span>{flag}"
+        f"{' <code>' + _e(line) + '</code>' if line else ''}</summary>"
     )
     parts = [
         _field("Observable", _paras(m.get("observable"))),
@@ -869,20 +1743,7 @@ def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str], opened: bool) -
     ]
     if m.get("evidence_text"):
         parts.append(_field("Evidence", f"<pre>{_e(_t(m['evidence_text'], 4000))}</pre>"))
-    if m.get("check"):
-        parts.append(_field("Check", f"<pre>{_e(_t(m['check'], 4000))}</pre>"))
-    if m.get("remediation"):
-        parts.append(_field("What to do", _paras(m["remediation"])))
-    elif status in ("fail", "error"):
-        parts.append(
-            '<p><b class="s fail">No remediation recorded</b> this criterion is red and does '
-            "not say what to do about it.</p>"
-        )
-    if m.get("note"):
-        parts.append(_field("Note", _paras(m["note"])))
-    # a red or errored criterion is open by default: it is what the page is for
-    is_open = opened or status in ("fail", "error")
-    return (
-        f'<div class="pane" id="{_e(cid)}"><details{" open" if is_open else ""}>{head}'
-        f"{''.join(parts)}</details></div>"
-    )
+    parts += _check_and_remedy(m)
+    href = _e(_href("/invariants", {}, id=cid))
+    parts.append(f'<p><a href="{href}">open this criterion</a></p>')
+    return f'<div class="pane" id="{_e(cid)}"><details>{head}{"".join(parts)}</details></div>'

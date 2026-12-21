@@ -11,7 +11,8 @@ approvals bound to the exact request. Reference evaluator: `homelabnext.broker`.
 | `decision` | `allow`, `deny` or `needs-approval` with a closed `reason` vocabulary (1.1 adds the approver, time and replay reasons; 1.2 adds `not-request-owner` with the optional `operation` and `caller`, for a read or cancel of someone else's request); shadow mode records but does not enforce |
 | `approval` | an approver identity and the `request_digest` it approved; a changed request no longer matches. Single use: the broker consumes `approval_id` |
 | `audit` | one record per outcome of the broker service (`homelabnext.broker.service`): operation, outcome (`ok`, `denied`, `invalid`, `error`, `shadow`), machine reason (empty only for `ok`), request id and digest, arguments with secret ones redacted |
-| `risk_policy` | draft (ADR-0054): the risk gate's weights, thresholds, floors, overrides, hard-deny list, rate limit, emergency-switch exemptions and mode. Read by `homelabnext.broker.risk`; no broker serves it yet. Worked example: `examples/broker/risk/` |
+| `risk_policy` | draft (ADR-0054): the risk gate's weights, thresholds, floors, overrides, hard-deny list, rate limit, emergency-switch exemptions and mode. Read by `homelabnext.broker.risk`; a broker configured with `risk_policy` applies it. Worked example: `examples/broker/risk/` |
+| `auto_decide` | draft (the auto-decide plan, rung 2): the policy of the vault auto-decide evaluator: mode (`off`, `shadow`, `enforce`), classes, rules (first match wins; `shadow_only` can never act), what is never decided automatically, the verdict's own conditions. It can only add to the code's hard never-automatic list, and it has no caps. Read by `homelabnext.autodecide`; worked example: `examples/vault-auto-decide/` |
 
 Manifest 1.2 adds `lanes` (write lanes for the built-in lane handler), an action's `lane` and
 `handler_docs`; handler 1.1 adds `argv`, `secrets` (names resolved at run time) and
@@ -45,14 +46,21 @@ Manifest 1.8 adds `operators` (`[{uid | user}]`, empty by default): the peers th
 operator's read-only `agents` (the agent keys the broker serves, for the deploy's census); no peer
 is an operator unless listed, root included, and a peer is listed once across all five roles.
 Audit 1.4 adds the operation `agents`.
+Audit 1.6 adds `risk`, the risk gate's judgement, on the records of a call, submit or run by a broker
+whose gate is on.
 Manifest 1.10 adds an action's optional `risk` (ADR-0054): `reversibility`, `blast_radius`,
 `sensitivity` and `reach`, each 0 to 3 and all four required, plus `relaxable` and `class`
 (`notify` or `case_open`). A 1.9 manifest stays valid. A manifest that has a `risk` block cannot
-be loaded by a broker older than 1.10. No broker acts on it yet; see `docs/broker.md`, "Risk
+be loaded by a broker older than 1.10. A broker acts on it only with its risk gate on; see `docs/broker.md`, "Risk
 attributes in the manifest".
 Manifest 1.11 adds `quotas.pending_overrides` (`{profile:<id>: <n>}`): a profile's own limit on
 pending requests in place of `pending_per_actor`. A 1.10 manifest stays valid; a manifest that
 has it cannot be loaded by a broker older than 1.11.
+Manifest 1.12 adds a caller's optional `approvals_view` (boolean, default false): when true, that
+caller may ask the read-only `approvals-waiting` (the requests waiting for an approver: action,
+actor, target, created, approved, approval_state; never params, digest or notes). A 1.11 manifest
+stays valid; a manifest that has it cannot be loaded by a broker older than 1.12.
+Audit 1.7 adds the operation `approvals-waiting`.
 Audit 1.3 adds the operations `token-issue`, `token-pause` and `token-spend` and `token_id` and
 `execution_id`,
 carried by every record of a call made with a token (`docs/broker.md`, "Code Mode capability

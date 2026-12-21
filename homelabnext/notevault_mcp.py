@@ -14,8 +14,18 @@ and lane (a write tool is not even listed to a lane that may not use it):
 * ``list_vault_files(prefix, order?, offset?, limit?)``: the names (``dir/`` first, then files)
   directly under a directory prefix, newest first (name descending) by default, paged by
   ``offset``/``limit`` (at most ``list_max``), with ``total`` and ``next_offset``.
+* ``list_proposals_waiting()``: only for a lane with ``proposals: true``; no arguments. Every note
+  directly in ``proposed/``, newest first (at most :data:`PROPOSALS_MAX`), each with its title,
+  type, severity, status, creation time, age and the label of its adjudication verdict (``""``
+  when none). It reads only ``proposed/`` and ``agents/findings/adjudication/``, whatever the
+  lane's ``readable`` entries (:meth:`Vault.list_proposals_waiting`).
 * ``write_finding(title, status, body, severity?, escalate?)``: a new note under the lane's
   ``findings_prefix``.
+* ``write_verdict(proposal, verdict, body, severity?)``: only for a lane with ``verdicts: true``
+  (which also has no ``write_finding``); files the verdict on one proposal under the name of the
+  proposal itself, ``<findings_prefix><proposal>``, with a ``verdict:`` front-matter line, the
+  contract the approvals console and the adjudication readers key on. The one write that may
+  replace its own earlier note (:meth:`Vault.write_verdict`; docs/mcp-vault.md).
 * ``write_proposal(type, status, title, body, severity?, related?)``: a new note under
   ``proposed/``, only for a lane that may write there.
 * ``write_state_file(path, body, expected_revision)``: only for a lane with ``state_files: true``;
@@ -54,8 +64,10 @@ Why it cannot do more than it says:
 
 Settings (YAML, :func:`load_settings`): ``root``, ``listen_host``, ``listen_port``,
 ``read_max_bytes``, ``list_max``, ``timeout_s``, ``callers`` (a list of ``{user, agent, lanes}``;
-``lanes`` maps ``real`` or ``shadow`` to ``{findings_prefix?, writable, readable?, state_files?}``)
-and ``paths``
+``lanes`` maps ``real`` or ``shadow`` to
+``{findings_prefix?, writable, readable?, state_files?, verdicts?, proposals?}``),
+``listen_loopback`` (true: also answer on loopback at ``listen_port``, for a caller that may
+only use loopback) and ``paths``
 (URL path to lane name, default ``{"/mcp": "real"}``). ``agent`` is ``[a-z0-9][a-z0-9_-]{0,63}``
 and is never ``claude`` or ``claude-*``.
 """
@@ -63,6 +75,7 @@ and is never ``claude`` or ``claude-*``.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
 import hashlib
 import ipaddress
@@ -84,7 +97,7 @@ from urllib.parse import quote, unquote
 
 from homelabnext._mcp_serve import PROC_TABLES, peer_uid, socket_owner_user, user_name
 from homelabnext._settingsdoc import check_listener, read_settings_mapping
-from homelabnext._tempfile import write_temp
+from homelabnext._tempfile import replace_temp, write_temp
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
 __all__ = [
@@ -108,6 +121,7 @@ __all__ = [
 ]
 
 SERVER_NAME = "hnx-vault"
+LOOPBACK = str(ipaddress.IPv4Address(0x7F000001))
 READ_HARD_MAX = 64000
 BODY_MAX = 64000
 #: a whole file a line read, ``md_section``, ``md_find`` or a revision may take in (bytes)
@@ -126,6 +140,29 @@ PATTERN_MAX = 200
 HITS_MAX = 100
 TITLE_MAX = 200
 SEVERITIES = ("info", "low", "medium", "high", "critical")
+#: the labels of a verdict note: the validator's closed set (the approvals console reads the label
+#: with ``[A-Z][A-Z-]+``); BUILT and CORROBORATED are not here, the adjudicator no longer files them
+VERDICTS = (
+    "VALIDATED",
+    "VALIDATED-WITH-CAVEATS",
+    "STALE",
+    "SCOPE-MISMATCH",
+    "DUPLICATE",
+    "SUPERSEDED",
+    "NOT-URGENT",
+    "CONTRADICTED",
+)
+#: the most proposals ``list_proposals_waiting`` returns, the most notes it reads to find them, and
+#: the bytes of each note it reads (front matter only)
+PROPOSALS_MAX = 50
+PROPOSALS_SCAN = 200
+PROPOSAL_HEAD = 4096
+ADJUDICATION = "agents/findings/adjudication/"
+_PROPOSAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
+_VERDICT_LINE = re.compile(
+    r"^[ \t]*verdict[ \t]*:[ \t]*\"?([A-Za-z][A-Za-z-]{1,40})\"?[ \t]*$", re.I | re.M
+)
+_LABEL = re.compile(r"[A-Z][A-Z-]{1,40}")
 _AGENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 _LANE = re.compile(r"[a-z][a-z0-9_-]{0,15}")
@@ -153,6 +190,8 @@ class Lane:
     readable: tuple[str, ...] = ()
     findings_prefix: str | None = None
     state_files: bool = False
+    verdicts: bool = False
+    proposals: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,6 +211,7 @@ class Settings:
     list_max: int = 200
     timeout_s: int = 20
     paths: Mapping[str, str] = field(default_factory=lambda: {"/mcp": "real"})
+    listen_loopback: bool = False
 
 
 @dataclass(frozen=True)
@@ -180,7 +220,7 @@ class Scope:
 
     agent: str
     lane: str
-    lane_scope: Lane
+    lane_scope: Any  # this server's :class:`Lane`, or the lane type of a sibling server
 
 
 # ---------------------------------------------------------------------------------------------
@@ -245,9 +285,12 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
         "writable",
         "readable",
         "state_files",
+        "verdicts",
+        "proposals",
     }:
         raise SettingsError(
-            f"{path}: {who} is {{findings_prefix?, writable, readable?, state_files?}}"
+            f"{path}: {who} is "
+            "{findings_prefix?, writable, readable?, state_files?, verdicts?, proposals?}"
         )
     if "writable" not in raw:
         raise SettingsError(f"{path}: {who}: writable is required (it may be empty)")
@@ -271,10 +314,27 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
         raise SettingsError(f"{path}: {who}: state_files is true or false")
     if state_files and not writable:
         raise SettingsError(f"{path}: {who}: state_files needs a writable entry")
-    return Lane(writable, readable, prefix, state_files)
+    verdicts = raw.get("verdicts", False)
+    if type(verdicts) is not bool:
+        raise SettingsError(f"{path}: {who}: verdicts is true or false")
+    if verdicts and not prefix:
+        raise SettingsError(f"{path}: {who}: verdicts needs a findings_prefix")
+    if verdicts and matches(writable, "proposed/x.md"):
+        raise SettingsError(f"{path}: {who}: a verdicts lane cannot write proposals")
+    proposals = raw.get("proposals", False)
+    if type(proposals) is not bool:
+        raise SettingsError(f"{path}: {who}: proposals is true or false")
+    return Lane(writable, readable, prefix, state_files, verdicts, proposals)
 
 
-def _caller(path: Any, raw: Any, users: set[str], agents: set[str]) -> Caller:
+def _caller(
+    path: Any,
+    raw: Any,
+    users: set[str],
+    agents: set[str],
+    lane_parser: Callable[[Any, str, Any], Any] | None = None,
+) -> Caller:
+    """One caller; ``lane_parser(path, who, raw)`` reads a lane (default: this server's own)."""
     if not isinstance(raw, Mapping) or set(raw) != {"user", "agent", "lanes"}:
         raise SettingsError(f"{path}: a caller is {{user, agent, lanes}}")
     user, agent = raw["user"], raw["agent"]
@@ -300,36 +360,49 @@ def _caller(path: Any, raw: Any, users: set[str], agents: set[str]) -> Caller:
     for name, body in lanes.items():
         if not isinstance(name, str) or not _LANE.fullmatch(name):
             raise SettingsError(f"{path}: caller {agent}: a lane name is [a-z][a-z0-9_-]{{0,15}}")
-        out[name] = _lane(path, f"caller {agent} lane {name}", body)
+        out[name] = (lane_parser or _lane)(path, f"caller {agent} lane {name}", body)
     return Caller(user, agent, out)
 
 
 _LIMITS = {"read_max_bytes": (1, READ_HARD_MAX), "list_max": (1, 5000), "timeout_s": (1, 120)}
 
 
-def load_settings(path: str | Path) -> Settings:
-    doc = read_settings_mapping(path, SettingsError)
-    allowed = {"root", "listen_host", "listen_port", "callers", "paths", *_LIMITS}
+def check_keys(
+    path: Any, doc: Mapping[str, Any], allowed: set[str], error: type[Exception]
+) -> None:
+    """No setting outside ``allowed``, and the four every server needs are present."""
     if unknown := sorted(set(doc) - allowed):
-        raise SettingsError(f"{path}: unknown setting(s) {unknown}")
+        raise error(f"{path}: unknown setting(s) {unknown}")
     for need in ("root", "listen_host", "listen_port", "callers"):
         if doc.get(need) in (None, "", []):
-            raise SettingsError(f"{path}: {need} is required")
-    check_listener(path, doc, SettingsError)
+            raise error(f"{path}: {need} is required")
+
+
+def common_settings(
+    path: Any,
+    doc: Mapping[str, Any],
+    limits: Mapping[str, tuple[int, int]],
+    error: type[Exception],
+    lane_parser: Callable[[Any, str, Any], Any],
+) -> tuple[str, tuple[Caller, ...], dict[str, str]]:
+    """The part of a settings file every server of this family shares: the listener, ``root``, the
+    integer ``limits``, ``callers`` (lanes read by ``lane_parser``) and ``paths``. Returns
+    ``(root, callers, paths)``; ``error`` is raised for anything unsafe."""
+    check_listener(path, doc, error)
     root = doc["root"]
     if not isinstance(root, str) or not root.startswith("/") or "\x00" in root:
-        raise SettingsError(f"{path}: root is an absolute path")
-    for key, (lo, hi) in _LIMITS.items():
+        raise error(f"{path}: root is an absolute path")
+    for key, (lo, hi) in limits.items():
         if key in doc and not (type(doc[key]) is int and lo <= doc[key] <= hi):
-            raise SettingsError(f"{path}: {key} is an integer from {lo} to {hi}")
+            raise error(f"{path}: {key} is an integer from {lo} to {hi}")
     if not isinstance(doc["callers"], list):
-        raise SettingsError(f"{path}: callers is a list")
+        raise error(f"{path}: callers is a list")
     users: set[str] = set()
     agents: set[str] = set()
-    callers = tuple(_caller(path, c, users, agents) for c in doc["callers"])
+    callers = tuple(_caller(path, c, users, agents, lane_parser) for c in doc["callers"])
     paths = doc.get("paths", {"/mcp": "real"})
     if not isinstance(paths, Mapping) or not paths:
-        raise SettingsError(f"{path}: paths maps a URL path to a lane name")
+        raise error(f"{path}: paths maps a URL path to a lane name")
     for url, lane in paths.items():
         if not (
             isinstance(url, str)
@@ -338,13 +411,36 @@ def load_settings(path: str | Path) -> Settings:
             and isinstance(lane, str)
             and _LANE.fullmatch(lane)
         ):
-            raise SettingsError(f"{path}: paths maps an absolute URL path to a lane name")
+            raise error(f"{path}: paths maps an absolute URL path to a lane name")
+    return root, callers, dict(paths)
+
+
+def load_settings(path: str | Path) -> Settings:
+    doc = read_settings_mapping(path, SettingsError)
+    allowed = {
+        "root",
+        "listen_host",
+        "listen_port",
+        "listen_loopback",
+        "callers",
+        "paths",
+        *_LIMITS,
+    }
+    check_keys(path, doc, allowed, SettingsError)
+    root, callers, paths = common_settings(path, doc, _LIMITS, SettingsError, _lane)
+    host = ipaddress.ip_address(str(doc["listen_host"]))
+    loopback = doc.get("listen_loopback", False)
+    if type(loopback) is not bool:
+        raise SettingsError(f"{path}: listen_loopback is true or false")
+    if loopback and host.is_loopback:
+        raise SettingsError(f"{path}: listen_loopback is for a listen_host that is not loopback")
     return Settings(
         root=root,
-        listen_host=str(ipaddress.ip_address(str(doc["listen_host"]))),
+        listen_host=str(host),
+        listen_loopback=loopback,
         listen_port=doc["listen_port"],
         callers=callers,
-        paths=dict(paths),
+        paths=paths,
         **{k: doc[k] for k in _LIMITS if k in doc},
     )
 
@@ -482,6 +578,60 @@ def _severity(args: Mapping[str, Any]) -> str:
 
 def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80].strip("-") or "untitled"
+
+
+_LIST_MAX = 10
+_ITEM_MAX = 200
+_HUMAN = re.compile(r"human/[A-Za-z0-9._-]+/")
+
+
+def _str_list(value: Any, what: str) -> list[str]:
+    """An optional list of at most ``_LIST_MAX`` one-line strings (absent means empty)."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > _LIST_MAX:
+        raise ToolError(f"{what} is a list of at most {_LIST_MAX} short strings")
+    return [_line(v, f"each entry of {what}", _ITEM_MAX) for v in value]
+
+
+def _dir_names(snap: int, parts: Sequence[str]) -> list[str]:
+    try:
+        fd = _open_dir(snap, parts)
+    except (FileNotFoundError, NotADirectoryError, _Refused):
+        return []
+    try:
+        return sorted(os.listdir(fd))
+    finally:
+        os.close(fd)
+
+
+def _find_proposal_file(snap: int, ref: str, own: str) -> str | None:
+    """The vault path of the proposal file ``ref`` names, or None when no plain file is there.
+
+    ``ref`` is a bare file name (looked for in ``proposed/``, then in each folder under
+    ``human/``), ``proposed/<name>`` or ``human/<folder>/<name>``. The proposal being judged
+    is never its own duplicate.
+    """
+    if "/" not in ref:
+        if not _PROPOSAL.fullmatch(ref):
+            return None
+        where = ["proposed/"] + [f"human/{d}/" for d in _dir_names(snap, ["human"])]
+    else:
+        head, _, name = ref.rpartition("/")
+        head += "/"
+        if not _PROPOSAL.fullmatch(name) or not (head == "proposed/" or _HUMAN.fullmatch(head)):
+            return None
+        where = [head]
+    for head in where:
+        path = head + ref.rpartition("/")[2]
+        if path == "proposed/" + own:
+            continue
+        try:
+            os.close(_open_file(snap, path))
+        except (FileNotFoundError, NotADirectoryError, _Refused):
+            continue
+        return path
+    return None
 
 
 def _related(value: Any) -> list[str]:
@@ -715,8 +865,43 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
             },
         },
     }
+    if lane.proposals:
+        tools["list_proposals_waiting"] = {
+            "description": (
+                "The proposals waiting on the operator: every note directly in proposed/, newest "
+                f"first, at most {PROPOSALS_MAX}. Each has name, title, type, severity, status, "
+                "created (UTC), age_s and verdict (the label of its adjudication verdict, or '' "
+                "when it has none: not yet validated). No arguments; the answer has total and "
+                "truncated."
+            ),
+            "inputSchema": {**obj, "properties": {}},
+        }
     write = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False}
-    if lane.findings_prefix:
+    if lane.verdicts:
+        tools["write_verdict"] = {
+            "description": (
+                "File your verdict on ONE proposal. proposal is its exact file name (it must be "
+                "a note under proposed/); verdict is one of " + ", ".join(VERDICTS) + ". The "
+                "note is named after the proposal, so a reader finds it by that name; a second "
+                f"verdict on the same proposal replaces your first. body at most {BODY_MAX} "
+                "bytes. Returns the path."
+            ),
+            "annotations": {**write, "idempotentHint": True},
+            "inputSchema": {
+                **obj,
+                "properties": {
+                    "proposal": {"type": "string"},
+                    "verdict": {"type": "string", "enum": list(VERDICTS)},
+                    "body": {"type": "string"},
+                    "severity": {"type": "string", "enum": list(SEVERITIES)},
+                    "duplicate_of": {"type": "array", "items": {"type": "string"}},
+                    "superseded_by": {"type": "array", "items": {"type": "string"}},
+                    "new_items": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["proposal", "verdict", "body"],
+            },
+        }
+    elif lane.findings_prefix:
         tools["write_finding"] = {
             "description": (
                 "Create a new finding note (create-only; a taken name gets -2, -3). Returns the "
@@ -779,13 +964,14 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
     return tools
 
 
-class Vault:
-    """The vault's tools. ``lookup`` maps a connection to its owner's uid, ``user_of`` a uid to a
-    user name and ``now`` gives the time: each is a seam for a test."""
+class CallerAuth:
+    """Who is asking: ``lookup`` maps a connection to its owner's uid, ``user_of`` a uid to a user
+    name and ``now`` gives the time; each is a seam for a test. Shared by the servers of this family
+    (``hnx vault mcp``, ``hnx tasking mcp``), which differ in their lanes and tools."""
 
     def __init__(
         self,
-        settings: Settings,
+        settings: Any,
         lookup: Callable[[Sequence[Any], Sequence[Any]], int | None] = peer_uid,
         user_of: Callable[[int], str | None] = user_name,
         now: Callable[[], datetime] | None = None,
@@ -794,16 +980,26 @@ class Vault:
         self._by_user = {c.user: c for c in settings.callers}
         self._lookup, self._user_of = lookup, user_of
         self._now = now or (lambda: datetime.now(UTC))
-        self._state_lock = threading.Lock()
 
-    def authorize(self, handler: BaseHTTPRequestHandler) -> Scope | None:
+    def _scope(self, caller: Any, lane: str) -> Any:
+        return Scope(caller.agent, lane, caller.lanes[lane])
+
+    def authorize(self, handler: BaseHTTPRequestHandler) -> Any:
         """Who is asking over this connection, in the lane of the URL path; None to refuse."""
         lane = self.s.paths.get(handler.path)
         user = socket_owner_user(handler, self._lookup, self._user_of)
         caller = self._by_user.get(user) if user else None
         if caller is None or lane is None or lane not in caller.lanes:
             return None
-        return Scope(caller.agent, lane, caller.lanes[lane])
+        return self._scope(caller, lane)
+
+
+class Vault(CallerAuth):
+    """The vault's tools. The seams of :class:`CallerAuth` are each one for a test."""
+
+    def __init__(self, settings: Settings, *args: Any, **kwargs: Any) -> None:
+        super().__init__(settings, *args, **kwargs)
+        self._state_lock = threading.Lock()
 
     # -- reads
 
@@ -1045,6 +1241,106 @@ class Vault:
         return {"prefix": prefix, "entries": page, "total": len(ordered), "offset": offset,
                 "next_offset": end if more else None, "truncated": more}  # fmt: skip
 
+    # -- proposals waiting
+
+    @staticmethod
+    def _head(base: int, path: str) -> tuple[bytes, float] | None:
+        """``(first PROPOSAL_HEAD bytes, mtime)`` of a plain file, or None when there is none."""
+        try:
+            fd = _open_file(base, path)
+        except (FileNotFoundError, NotADirectoryError, _Refused):
+            return None
+        try:
+            return os.pread(fd, PROPOSAL_HEAD, 0), os.fstat(fd).st_mtime
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _front(head: bytes) -> dict[str, str]:
+        """The ``key: value`` lines of a note's front matter (none when it has none); a value
+        in double quotes is read as the JSON string the server wrote."""
+        lines = head.decode("utf-8", "replace").replace("\r", "").split("\n")
+        if lines[0].strip() != "---":
+            return {}
+        out: dict[str, str] = {}
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            key, sep, val = line.partition(":")
+            if not sep or not key or key != key.strip() or " " in key or key in out:
+                continue
+            val = val.strip()
+            if val.startswith('"'):
+                with contextlib.suppress(ValueError):
+                    val = str(json.loads(val))
+            out[key] = _NO_CTRL.sub(" ", val)[:TITLE_MAX]
+        return out
+
+    def _verdict_label(self, bases: Sequence[int], name: str) -> str:
+        """The label of the verdict filed under the proposal's own name ('' when none)."""
+        for base in bases:
+            got = self._head(base, ADJUDICATION + name)
+            if got is None:
+                continue
+            for key, val in self._front(got[0]).items():
+                if key.lower() == "verdict" and _LABEL.fullmatch(val):
+                    return val
+            m = _VERDICT_LINE.search(got[0].decode("utf-8", "replace"))
+            if m and _LABEL.fullmatch(m.group(1).upper()):
+                return m.group(1).upper()
+        return ""
+
+    @staticmethod
+    def _created(front: Mapping[str, str], mtime: float, now: datetime) -> datetime:
+        """From the front matter's ``date`` and ``time`` (``HHMMZ``), else the file's mtime."""
+        date = front.get("date", "")
+        clock = front.get("time", "").removesuffix("Z")
+        for text, fmt in ((f"{date} {clock}", "%Y-%m-%d %H%M"), (date, "%Y-%m-%d")):
+            try:
+                return datetime.strptime(text, fmt).replace(tzinfo=UTC)
+            except ValueError:
+                continue
+        try:
+            return datetime.fromtimestamp(mtime, UTC)
+        except (OSError, ValueError, OverflowError):
+            return now
+
+    def list_proposals_waiting(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
+        """The notes directly in ``proposed/`` (of ``outbox/`` and ``snapshot/``), newest first,
+        each with its front-matter facts and its adjudication label. Reads only ``proposed/`` and
+        :data:`ADJUDICATION`: at most :data:`PROPOSALS_SCAN` front matters of at most
+        :data:`PROPOSAL_HEAD` bytes; returns at most :data:`PROPOSALS_MAX`."""
+        if not scope.lane_scope.proposals:
+            raise ToolError("this lane cannot list proposals")
+        now = self._now().astimezone(UTC)
+        names: set[str] = set()
+        rows: list[dict[str, Any]] = []
+        with _trees(self.s.root) as (snap, out):
+            for base in (out, snap):
+                try:
+                    names.update(n for n in _scan(base, "proposed/") if _PROPOSAL.fullmatch(n))
+                except (FileNotFoundError, NotADirectoryError, _Refused):
+                    continue
+            for name in sorted(names, reverse=True)[:PROPOSALS_SCAN]:
+                got = self._head(out, "proposed/" + name) or self._head(snap, "proposed/" + name)
+                if got is None:
+                    continue
+                front = self._front(got[0])
+                created = self._created(front, got[1], now)
+                rows.append({
+                    "name": name,
+                    "title": front.get("title") or name,
+                    "type": front.get("type", ""),
+                    "severity": front.get("severity", ""),
+                    "status": front.get("status", ""),
+                    "created": created.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "age_s": max(0, int((now - created).total_seconds())),
+                    "verdict": self._verdict_label((out, snap), name),
+                })  # fmt: skip
+        rows.sort(key=lambda r: (r["created"], r["name"]), reverse=True)
+        return {"proposals": rows[:PROPOSALS_MAX], "total": len(names),
+                "truncated": len(names) > PROPOSALS_MAX}  # fmt: skip
+
     # -- writes
 
     def _create(self, scope: Scope, directory: str, stem: str, ext: str, text: str) -> str:
@@ -1254,6 +1550,118 @@ class Vault:
         rel = self._create(scope, prefix, stem, ".md", f"---\n{fm}---\n\n{body}\n")
         return {"path": rel}
 
+    def write_verdict(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
+        """File the verdict on one proposal as ``<findings_prefix><proposal name>``.
+
+        The consumers of an adjudication (the approvals console, the validator's own "already
+        judged" test) look for a file of the proposal's own name, so this is the one note that is
+        named by what it judges and not by the time. ``proposal`` is a plain file name ending
+        ``.md`` of a note that is in ``proposed/`` of the snapshot now. Created whole (a hidden
+        temporary file, then a rename), it replaces this lane's own earlier verdict on the same
+        proposal and nothing else: a file of that name that exists only in ``snapshot/`` (a
+        verdict from before, or one already carried into the vault) is refused, because the sync
+        into the vault delivers each name once and would refuse the second copy.
+        """
+        lane = scope.lane_scope
+        prefix = lane.findings_prefix
+        if not (lane.verdicts and prefix):
+            raise ToolError("this lane cannot write verdicts")
+        name = args.get("proposal")
+        if not isinstance(name, str) or not _PROPOSAL.fullmatch(name):
+            raise ToolError("proposal is the exact file name of a note in proposed/ (ends .md)")
+        verdict = args.get("verdict")
+        if verdict not in VERDICTS:
+            raise ToolError(f"verdict is one of {', '.join(VERDICTS)}")
+        body, severity = _body(args.get("body")), _severity(args)
+        duplicate_of = _str_list(args.get("duplicate_of"), "duplicate_of")
+        superseded_by = _str_list(args.get("superseded_by"), "superseded_by")
+        new_items = _str_list(args.get("new_items"), "new_items")
+        if verdict == "DUPLICATE" and not duplicate_of:
+            raise ToolError(
+                "a DUPLICATE verdict must name duplicate_of: the proposal files it repeats"
+            )
+        if verdict == "SUPERSEDED" and not superseded_by:
+            raise ToolError(
+                "a SUPERSEDED verdict must name superseded_by: a proposal file, or 'event: <text>'"
+            )
+        rel = prefix + name
+        if not _allowed(lane, rel, write=True):
+            raise ToolError("path is outside this caller's write scope")
+        now = self._now().astimezone(UTC)
+        with self._state_lock, _trees(self.s.root) as (snap, out):
+            try:
+                # the server, not the model, says which text was judged
+                judged = hashlib.sha256(_read_whole(_open_file(snap, "proposed/" + name)))
+            except (FileNotFoundError, NotADirectoryError):
+                raise ToolError("no such proposal in proposed/") from None
+            except _Refused:
+                raise ToolError("the proposal is refused (a link or not a plain file)") from None
+            dup_paths = []
+            for ref in duplicate_of:
+                found = _find_proposal_file(snap, ref, name)
+                if found is None:
+                    raise ToolError(
+                        f"duplicate_of names a file that does not exist in proposed/ or "
+                        f"human/*: {ref!r}"
+                    )
+                dup_paths.append(found)
+            sup_paths = []
+            for ref in superseded_by:
+                if ref.startswith("event:") and ref[6:].strip():
+                    sup_paths.append(ref)
+                    continue
+                found = _find_proposal_file(snap, ref, name)
+                if found is None:
+                    raise ToolError(
+                        f"superseded_by names a file that does not exist in proposed/ or "
+                        f"human/*: {ref!r} (or write 'event: <text>')"
+                    )
+                sup_paths.append(found)
+            fm = (
+                f"type: finding\nagent: {_q(scope.agent)}\ndate: {now:%Y-%m-%d}\n"
+                f"time: {now:%H%M}Z\nverdict: {verdict}\nstatus: {_q(verdict)}\n"
+                f"severity: {severity}\ntitle: {_q(name)}\nproposal: {_q(name)}\n"
+                f"proposal_sha256: {_q(judged.hexdigest())}\n"
+                f"written_at: {_q(now.strftime('%Y-%m-%dT%H:%M:%SZ'))}\n"
+            )
+            for key, items in (
+                ("duplicate_of", dup_paths),
+                ("superseded_by", sup_paths),
+                ("new_items", new_items),
+            ):
+                if items:
+                    fm += f"{key}:\n" + "".join(f"  - {_q(i)}\n" for i in items)
+            data = f"---\n{fm}---\n\n{body}\n".encode()
+            try:
+                os.close(_open_file(out, rel))
+                own = True
+            except (FileNotFoundError, NotADirectoryError):
+                own = False
+            except _Refused:
+                raise ToolError(
+                    "the verdict path is refused (a link or not a plain file)"
+                ) from None
+            if not own:
+                try:
+                    os.close(_open_file(snap, rel))
+                except (FileNotFoundError, NotADirectoryError):
+                    pass
+                except _Refused:
+                    raise ToolError("the verdict path is refused (a link)") from None
+                else:
+                    raise ToolError(
+                        "this proposal already has a verdict in the vault: not replaced"
+                    )
+            try:
+                parent = _open_dir(out, [s for s in prefix.split("/") if s], create=True)
+            except _Refused:
+                raise ToolError("the destination is refused (a link)") from None
+            try:
+                replace_temp(name, data, dir_fd=parent, mode=0o600)
+            finally:
+                os.close(parent)
+        return {"path": rel, "replaced": own}
+
     def write_proposal(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         if not matches(scope.lane_scope.writable, "proposed/x.md"):
             raise ToolError("this lane cannot write proposals")
@@ -1298,7 +1706,7 @@ def make_server(settings: Settings, vault: Vault | None = None) -> ThreadingHTTP
     )
 
 
-def check(settings: Settings) -> int:
+def check_trees(settings: Any, label: str) -> int:
     """The health hook: ``snapshot/`` and ``outbox/`` are real directories under ``root`` and the
     outbox is writable by this user. 0 when so, 100 when not (one ok line per caller)."""
     problems = []
@@ -1314,14 +1722,12 @@ def check(settings: Settings) -> int:
         elif name == "outbox" and not os.access(p, os.W_OK | os.X_OK):
             problems.append("outbox/ is not writable by this user")
     for msg in problems:
-        print(f"hnx vault mcp: {msg}", file=sys.stderr)
+        print(f"{label}: {msg}", file=sys.stderr)
     if problems:
         return 100
     for c in settings.callers:
         known = "" if _known_user(c.user) else " (no such OS user on this host)"
-        print(
-            f"hnx vault mcp: caller {c.agent} (user {c.user}) lanes {','.join(c.lanes)} ok{known}"
-        )
+        print(f"{label}: caller {c.agent} (user {c.user}) lanes {','.join(c.lanes)} ok{known}")
     return 0
 
 
@@ -1333,11 +1739,10 @@ def _known_user(user: str) -> bool:
     return True
 
 
-def serve(settings: Settings) -> int:
-    """Answer on the settings' listener until stopped."""
-    server = make_server(settings)
+def serve_until_stopped(server: ThreadingHTTPServer, settings: Any, label: str) -> int:
+    """Answer on ``server`` until stopped."""
     print(
-        f"hnx vault mcp: serving {', '.join(settings.paths)} on "
+        f"{label}: serving {', '.join(settings.paths)} on "
         f"{settings.listen_host}:{settings.listen_port}",
         file=sys.stderr,
     )
@@ -1350,21 +1755,49 @@ def serve(settings: Settings) -> int:
     return 0
 
 
-def main(argv: list[str]) -> int:
-    """``hnx vault mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
-    usage or settings, 100 when ``--check`` finds ``snapshot/`` or ``outbox/`` missing, a link or
-    not writable."""
+def run_cli(
+    argv: list[str],
+    label: str,
+    load: Callable[[str], Any],
+    error: type[Exception],
+    serve_fn: Callable[[Any], int],
+    check_fn: Callable[[Any], int],
+    usage_doc: str | None,
+) -> int:
+    """``mcp --config FILE [--check]`` for one server: 0 (served until stopped, or checked), 2 on
+    usage or settings, 100 when ``--check`` finds a tree missing, a link or not writable."""
     if {"-h", "--help"} & set(argv):
-        print(main.__doc__)
+        print(usage_doc)
         return 0
     if not (
         len(argv) in (3, 4) and argv[:2] == ["mcp", "--config"] and argv[3:] in ([], ["--check"])
     ):
-        print("usage: hnx vault mcp --config FILE [--check]", file=sys.stderr)
+        print(f"usage: {label} --config FILE [--check]", file=sys.stderr)
         return 2
     try:
-        settings = load_settings(argv[2])
-    except SettingsError as exc:
-        print(f"hnx vault mcp: {exc}", file=sys.stderr)
+        settings = load(argv[2])
+    except error as exc:
+        print(f"{label}: {exc}", file=sys.stderr)
         return 2
-    return check(settings) if len(argv) == 4 else serve(settings)
+    return check_fn(settings) if len(argv) == 4 else serve_fn(settings)
+
+
+def check(settings: Settings) -> int:
+    """The health hook of ``hnx vault mcp --check`` (see :func:`check_trees`)."""
+    return check_trees(settings, "hnx vault mcp")
+
+
+def serve(settings: Settings) -> int:
+    """Answer on the settings' listener until stopped; with ``listen_loopback`` also on loopback."""
+    vault = Vault(settings)
+    if settings.listen_loopback:
+        extra = make_server(dataclasses.replace(settings, listen_host=LOOPBACK), vault)
+        threading.Thread(target=extra.serve_forever, daemon=True).start()
+    return serve_until_stopped(make_server(settings, vault), settings, "hnx vault mcp")
+
+
+def main(argv: list[str]) -> int:
+    """``hnx vault mcp --config FILE [--check]``: exit 0 (served until stopped, or checked), 2 on
+    usage or settings, 100 when ``--check`` finds ``snapshot/`` or ``outbox/`` missing, a link or
+    not writable."""
+    return run_cli(argv, "hnx vault mcp", load_settings, SettingsError, serve, check, main.__doc__)

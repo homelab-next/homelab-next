@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role pci_reset_method, control pci-reset-method); local changes are overwritten.
+[Unit]
+Description=homelabnext pci reset method check (control pci-reset-method)
+
+[Timer]
+OnCalendar={{ pci_reset_method_interval }}
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -9,7 +9,7 @@ behind the agent-runner contract
 | Part | What it is |
 |---|---|
 | `runtime/runner_body.py` | the runner body: one session spec in, one run of the runtime, the contract's usage stream and answer out. Standard library only, run as `python3 -I` |
-| `runtime/plugin/hnx-usage/` | a runtime plugin: one `call` record per model call and one `tool_call` record per MCP tool call, written as they happen |
+| `runtime/plugin/hnx-usage/` | a runtime plugin: one `call` record per model call and one `tool_call` record per MCP tool call, written as they happen; with `--activity-url`, also the run's live steps for the status hub (`activity.py`, [docs/status.md](../../docs/status.md) "The agent runner's live view") |
 | `patches/0001-mcp-call-meta.patch` | the one source change (listed in `module.yml`, see [Patches](#patches)) |
 | `runtime/pin.yml`, `runtime/requirements.txt` | what "1.0.0" is, by hash, and the interpreter it runs on, by hash |
 | `roles/agent_runtime_hermes/`, `playbooks/` | the install on a guest (see [Installing on a guest](#installing-on-a-guest)) |
@@ -206,6 +206,18 @@ does not take that level answers 400 (the gateway's `upstream_rejected`, which t
 a malformed request; the lab's Qwen4 takes low, high and xhigh). `--reasoning-effort LEVEL` (the
 runtime's own levels: none, minimal, low, medium, high, xhigh, max, ultra) sets `agent.reasoning_effort`
 for every run of the deploy's body; an unknown level is refused before anything runs.
+
+The model call is streamed, and **no progress is the measure, not elapsed time**. The runtime's own
+stream watchdog cuts a call only when no chunk arrives for `--stall-seconds` (default 180; at least
+10): any chunk restarts the window, so a reply that keeps streaming has no wall-clock cap beyond the
+job's own limits. The runtime has one window, so it covers the wait for the first chunk (prompt
+processing of a large context) and the gaps between chunks alike; it is configuration
+(`providers.custom.stale_timeout_seconds`), not a patch. A call cut that way, with no HTTP answer, ends
+the run with the `end` record's class `Stalled` (the plugin notes how long the failed call ran; a
+call that ran the whole window is a stall, an instant refusal is not, whatever reason the runtime
+words it with), which the controller records as the failure class `stall` and publishes as the reason of
+`homelabnext.agent.job.failed`. A non-streamed call could only be guarded by a wall clock, which
+cancelled long reasoner turns (49 runs, 2026-12-13).
 
 A turn that does not complete says why. The body writes a bounded diagnostic (the runtime's exit
 status, the gateway's last typed error with the upstream's `type`, `code` and `param` the gateway

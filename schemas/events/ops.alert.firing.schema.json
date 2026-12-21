@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/events/ops.alert.firing/1.0",
+  "title": "Event homelabnext.ops.alert.firing",
+  "description": "One firing episode of a metrics alert, published by the metrics service's alert forwarder (modules/prometheus) so that a StackStorm rule can start a diagnosis agent (docs/stackstorm.md, D01). The id derives from the alert's key and its activeAt, so a retried post is the same event. data is closed on purpose and carries only names the alert rules define: the alert name, the instance label, the severity label and when the episode began. It never carries a summary, a description or any other label or annotation, because that text is chosen by anyone who can write a metric (a scrape target controls its own labels), and this event starts an agent: a consumer must read the alert itself from the metrics service, never from the event. alert_ref is `alert:<AlertName>@<instance>`, or `alert:<AlertName>` for an alert with no instance label, in a strict character set (letters, digits and _ . : - / only, no spaces); a producer skips an alert whose name or instance does not fit, it never rewrites one.",
+  "allOf": [
+    {
+      "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "homelabnext.ops.alert.firing"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "alert_ref": {
+              "type": "string",
+              "maxLength": 210,
+              "pattern": "^alert:[A-Za-z0-9_.:/-]{1,100}(@[A-Za-z0-9_.:/-]{1,100})?$(?!\\n)",
+              "description": "the alert's identity: alert:<AlertName>@<instance>, or alert:<AlertName> with no instance. It repeats alertname and instance; a producer builds it from them."
+            },
+            "alertname": {
+              "type": "string",
+              "pattern": "^[A-Za-z_:][A-Za-z0-9_:]{0,99}$(?!\\n)"
+            },
+            "severity": {
+              "enum": [
+                "info",
+                "warning",
+                "critical"
+              ],
+              "description": "the alert's severity label as the rules set it; absent when the alert has none of these three"
+            },
+            "instance": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:/-]{1,100}$(?!\\n)"
+            },
+            "active_at": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp",
+              "description": "when this firing episode began (the metrics service's activeAt); a new episode of the same alert is a new event"
+            }
+          },
+          "required": [
+            "alert_ref",
+            "alertname",
+            "active_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "data"
+      ]
+    }
+  ]
+}

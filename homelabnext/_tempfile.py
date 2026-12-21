@@ -17,11 +17,12 @@ def write_temp(name: str, data: bytes, *, dir_fd: int, mode: int = 0o600) -> str
     """Write ``data`` to a new temporary file beside ``name`` in the directory ``dir_fd`` and
     fsync it; returns the temporary name.  Callers then link (exclusive) or rename (replace) it
     into place and unlink the temporary name.  If the write or fsync fails the temporary file is
-    removed before the error propagates.  ``mode`` is the new file's (less the umask)."""
+    removed before the error propagates.  ``mode`` is the new file's exact mode (set with fchmod, so the umask does not reduce it)."""
     tmp = f".{name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
     try:
         try:
+            os.fchmod(fd, mode)  # exactly ``mode``: os.open's mode is reduced by the umask
             view = memoryview(data)
             while view:
                 view = view[os.write(fd, view) :]

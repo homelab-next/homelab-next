@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# The broker link (docs/broker.md, "Remote agents"): a caller reaches the broker only through a local socket
+# whose every connection runs one `ssh` login as the broker host's own user for it; that login's forced
+# command is the stdio relay to the broker's socket (the broker role's `broker_remote_peers`). No forwarding
+# is asked of sshd. The socket's group is the one the caller's unit is given, so it can open the socket and
+# nobody else can.
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: The group and the relay's user
+  ansible.builtin.include_tasks: account.yml
+  when: broker_link_accounts | bool
+
+- name: The key, the pinned host key, the socket's directory, the units and the socket
+  ansible.builtin.include_tasks: files.yml

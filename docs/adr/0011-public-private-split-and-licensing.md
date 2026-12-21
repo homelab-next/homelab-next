@@ -4,7 +4,7 @@ summary_of: outline:sha256:bf87496b641e22c5
 ---
 # ADR-0011: What is public, what stays private, and the licence rule
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-18)
 - **Date:** 2026-10-15
 - **Related:** `CONTRIBUTING.md`, `SECURITY.md`, `NOTICE`, `tools/leak_scan.py`; extended by
   ADR-0021 (the private overlay, credentials and deploys)

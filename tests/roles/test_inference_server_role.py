@@ -16,6 +16,7 @@ The product's name never appears here: the role's variables are the module id's 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pwd
 import subprocess
@@ -1247,3 +1248,71 @@ def test_the_data_hooks_say_there_is_nothing_to_do(tmp_path, hook):
     r = run_role(tmp_path, ROLE, hook, role_vars(tmp_path))
     assert r.returncode == 0, r.stdout + r.stderr
     assert not (tmp_path / "app").exists() and not list((tmp_path / "units").glob("*.service"))
+
+
+# ----------------------------------------------------------------------------- the start-log check
+
+BAD_START_LOG_CHECKS = [
+    pytest.param([{"line": "(", "every_match": "x", "timeout_s": 10}], id="not-a-regex"),
+    pytest.param(
+        [{"line": "x", "every_match": "[", "timeout_s": 10}], id="every-match-not-a-regex"
+    ),
+    pytest.param([{"line": "a\nb", "every_match": "x", "timeout_s": 10}], id="newline"),
+    pytest.param([{"line": "", "every_match": "x", "timeout_s": 10}], id="empty"),
+    pytest.param([{"line": "x", "every_match": "y", "timeout_s": 0}], id="zero-timeout"),
+    pytest.param([{"line": "x", "every_match": "y", "timeout_s": "10"}], id="string-timeout"),
+    pytest.param(
+        [{"line": "x", "every_match": "y", "timeout_s": 99999}], id="beyond-start-timeout"
+    ),
+    pytest.param([{"line": "x", "timeout_s": 10}], id="no-every-match"),
+    pytest.param("x", id="not-a-list"),
+]
+
+
+def _startcheck_vars(tmp_path: Path, **kw) -> dict:
+    return role_vars(
+        tmp_path,
+        startcheck_bin=str(tmp_path / "bin" / "startcheck"),
+        startcheck_config=str(tmp_path / "etc" / "startcheck.json"),
+        **kw,
+    )
+
+
+def test_main_without_start_log_checks_changes_nothing_in_the_unit(tmp_path):
+    r = run_role(tmp_path, ROLE, "main", _startcheck_vars(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    unit = next((tmp_path / "units").glob("*.service")).read_text()
+    assert "ExecStartPost" not in unit
+    # the unit is what it was before the option existed: the start check follows ExecStart directly
+    lines = unit.splitlines()
+    assert lines[lines.index(next(x for x in lines if x.startswith("ExecStart=")))+ 1].startswith("ExecStop=")  # fmt: skip
+    assert not (tmp_path / "bin" / "startcheck").exists()
+    assert not (tmp_path / "etc" / "startcheck.json").exists()
+
+
+def test_main_with_start_log_checks_renders_the_exec_start_post_and_converges(tmp_path):
+    checks = [{"line": "splits = [0-9]+", "every_match": r"splits = 1\b", "timeout_s": 600}]
+    v = _startcheck_vars(tmp_path, startup_log_checks=checks)
+    r = run_role(tmp_path, ROLE, "main", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    unit = next((tmp_path / "units").glob("*.service")).read_text()
+    post = [x for x in unit.splitlines() if x.startswith("ExecStartPost=")]
+    assert post == [
+        f"ExecStartPost={tmp_path / 'bin' / 'startcheck'} --config {tmp_path / 'etc' / 'startcheck.json'}"
+    ]
+    # after the main command, before the stop command: systemd runs it once the server is started
+    assert unit.index("ExecStart=") < unit.index("ExecStartPost=") < unit.index("ExecStop=")
+    cfg = json.loads((tmp_path / "etc" / "startcheck.json").read_text())
+    assert cfg["checks"] == checks and cfg["until"] == "server is listening"
+    assert oct((tmp_path / "bin" / "startcheck").stat().st_mode & 0o777) == "0o755"
+    again = run_role(tmp_path, ROLE, "main", v)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+@pytest.mark.parametrize("bad", BAD_START_LOG_CHECKS)
+def test_main_refuses_a_start_log_check_that_is_not_usable_before_the_unit_is_written(
+    tmp_path, bad
+):
+    r = run_role(tmp_path, ROLE, "main", _startcheck_vars(tmp_path, startup_log_checks=bad))
+    assert r.returncode != 0
+    assert list((tmp_path / "units").glob("*.service")) == []

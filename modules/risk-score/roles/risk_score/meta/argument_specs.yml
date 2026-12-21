@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: The risk scorer, its settings, its expected list, its credential, its service user and its ten-minute timer.
+    options: &opts
+      risk_score_logical_id:
+        type: str
+        description: The instance's id (the module's selection instance).
+        required: true
+      risk_score_lake_domain:
+        type: str
+        description: The registry domain the lake-query endpoint resolves under.
+        required: true
+      risk_score_lake_warehouse:
+        type: str
+        description: The lake catalog's warehouse name (the shared lake client needs it to be built).
+        required: true
+      risk_score_lake_catalog:
+        type: str
+        description: The query engine's catalog name the soc namespace lives in.
+        required: true
+      risk_score_expected:
+        type: list
+        description: 'The hosts the scorer must be able to see, each {name, sensor, reason}: sensor is true or false,
+          and a host without one says why. Never empty.'
+        default: []
+        elements: dict
+      risk_score_user:
+        type: str
+        description: The system user the run uses.
+        default: hnx-risk-score
+      risk_score_group:
+        type: str
+        description: The system group the run uses.
+        default: hnx-risk-score
+      risk_score_hnx_bin:
+        type: str
+        description: The hnx command of the runtime release (role hnx_runtime), which holds the scorer; the scheduled
+          run is `hnx risk run`.
+        default: /opt/hnx/bin/hnx
+      risk_score_lake_namespace:
+        type: str
+        description: The lake namespace of the SOC tables (a fresh one, never a migrated one).
+        default: soc
+      risk_score_lake_user:
+        type: str
+        description: The reader id the scorer signs in as.
+        default: risk-score
+      risk_score_lake_ca_file:
+        type: str
+        description: A private CA file that verifies the query endpoint (empty means the system roots).
+        default: ''
+      risk_score_reader_cred:
+        type: str
+        description: The secret reference of the reader's engine password (a name, never a value).
+        default: secret:risk-score/reader-password
+      risk_score_min_severity:
+        type: int
+        description: Findings below this OCSF severity are read only when they carry an ATT&CK technique (1 to 5).
+        default: 2
+      risk_score_history_hours:
+        type: int
+        description: How far back a first run reads, in hours (at least 24).
+        default: 168
+      risk_score_overlap_hours:
+        type: int
+        description: Each run re-reads from this many hours before where the last stopped (late rows).
+        default: 3
+      risk_score_span_hours:
+        type: int
+        description: The longest span one statement reads, in hours (1 to 6).
+        default: 6
+      risk_score_max_spans:
+        type: int
+        description: The most spans one run reads; after an outage the next runs catch up.
+        default: 12
+      risk_score_max_rows:
+        type: int
+        description: The most buckets one statement may return; more is an error, never a short answer.
+        default: 20000
+      risk_score_unattributed_rules:
+        type: list
+        description: 'Rule keys (product:finding id) that describe somebody else''s traffic: counted, never scored.'
+        default: []
+        elements: str
+      risk_score_silence_hours:
+        type: float
+        description: A host with a sensor silent for longer than this is dark.
+        default: 6
+      risk_score_stale_minutes:
+        type: float
+        description: When the newest finding is older than this, nothing can be said about any host.
+        default: 60
+      risk_score_max_unlisted:
+        type: int
+        description: The most unlisted names kept (the rest are counted and alarmed).
+        default: 50
+      risk_score_expected_change_applies_file:
+        type: str
+        description: 'An absolute path of the applies file (JSON lines, one apply per line: host, started, finished, id), which
+          something else places. File changes that the same rollout explains on at least two applied hosts get no points; they
+          stay visible in explain. Empty means off: nothing is read and every score is as without the feature.'
+        default: ''
+      risk_score_expected_change_lag_hours:
+        type: float
+        description: How late the periodic integrity scan may report a change, in hours (more than 0, at most 72).
+        default: 13
+      risk_score_expected_change_margin_minutes:
+        type: float
+        description: An apply counts from this many minutes before it started (0 to 120).
+        default: 5
+      risk_score_expected_change_min_hosts:
+        type: int
+        description: The hosts that must show the same change, the changed host included (at least 2).
+        default: 2
+      risk_score_expected_change_max_rows:
+        type: int
+        description: The most rows one statement of this feature may return; more means nothing is expected, never a short answer.
+        default: 20000
+      risk_score_expected_change_live_paths:
+        type: list
+        description: 'Absolute path prefixes, matched on whole path components, that the sensor reports at once. For a change
+          under one, the apply must cover it within live_lag_minutes instead of lag_hours. Empty by default: a site knows its sensor.'
+        default: []
+        elements: str
+      risk_score_expected_change_live_lag_minutes:
+        type: float
+        description: The lag, in minutes, that condition 1 uses for a live path (more than 0, at most lag_hours).
+        default: 15
+      risk_score_expected_change_never_paths:
+        type: list
+        description: 'Absolute path prefixes (whole components) whose changes are never expected. authorized_keys and
+          authorized_keys2 files are never expected whatever this says.'
+        default:
+        - /etc/passwd
+        - /etc/shadow
+        - /etc/group
+        - /etc/gshadow
+        - /etc/sudoers
+        - /etc/sudoers.d
+        - /etc/ssh
+        - /etc/pam.d
+        elements: str
+      risk_score_score:
+        type: dict
+        description: 'The score''s own numbers: confidence, rule_confidence, rule_weight, weights, half_life_hours, technique_cap,
+          tactic_cap and the others of homelabnext.risk.settings; the command refuses an unknown one.'
+        default: {}
+      risk_score_export_dir:
+        type: str
+        description: Where the export writes the ledger copy.
+        default: /var/lib/hnx-modules/risk-score/export
+      risk_score_restore_source:
+        type: str
+        description: A directory holding ledger.db and ledger.sha256 to restore (restore hook).
+        default: ''
+      risk_score_as_service_user:
+        type: list
+        description: The command prefix that runs the check, the export and the restore as the service user.
+        default:
+        - runuser
+        - -u
+        - hnx-risk-score
+        - --
+        elements: str
+      risk_score_oncalendar:
+        type: str
+        description: The timer's calendar (ending in UTC).
+        default: '*-*-* *:00/10:00 UTC'
+      risk_score_lake_query_id:
+        type: str
+        description: The registry row of the lake query service.
+        default: lake-query
+      risk_score_lake_catalog_id:
+        type: str
+        description: The registry row of the lake catalog.
+        default: lake-catalog
+      risk_score_unit_dir:
+        type: path
+        description: Where the units are written.
+        default: /etc/systemd/system
+      risk_score_systemctl_cli:
+        type: str
+        description: systemctl.
+        default: systemctl
+      risk_score_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      risk_score_last_run_group:
+        type: str
+        description: The group that reads the last-run records.
+        default: root
+      risk_score_last_run_writer:
+        type: path
+        description: The shared last-run writer.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
+  health:
+    short_description: Fail unless the settings, the expected list, the credential file and the command are in place.
+    options: *opts
+  readiness:
+    short_description: Fail unless the host has the runtime release with the scorer and every credential is set.
+    options: *opts
+  backup:
+    short_description: Declare what a backup captures (the exported ledger).
+    options: *opts
+  restore:
+    short_description: Restore the ledger from a directory, never over a ledger that holds runs.
+    options: *opts
+  upgrade:
+    short_description: Prove the installed release answers the risk command and record it.
+    options: *opts
+  export:
+    short_description: Write a consistent copy of the ledger with its sha256.
+    options: *opts

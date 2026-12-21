@@ -11,6 +11,7 @@ from homelabnext.registers import (
     RegisterError,
     build_all,
     load_register,
+    render,
     render_invariants,
     render_lessons,
     render_runbooks,
@@ -247,3 +248,25 @@ def test_lessons_and_runbooks_have_no_tombstones(lessons):
     lessons["retired"] = {"LL-099": {"reason": "merged into another lesson on review"}}
     with pytest.raises(RegisterError, match=r"unknown key\(s\) \['retired'\]"):
         validate_lessons(lessons)
+
+
+def test_repo_root_skips_an_empty_git_directory(tmp_path, monkeypatch):
+    # an empty .git left in a shared temporary directory made builds below it resolve
+    # retired_by paths against that directory (tests/cli test_invariants_and_registers_reachable)
+    (tmp_path / ".git").mkdir()
+    src = tmp_path / "a" / "src"
+    src.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "a")
+    assert render.repo_root(src) == tmp_path / "a"
+
+
+def test_repo_root_takes_a_real_git_directory_and_a_worktree_file(tmp_path):
+    real = tmp_path / "real"
+    (real / ".git").mkdir(parents=True)
+    (real / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (real / "src").mkdir()
+    assert render.repo_root(real / "src") == real
+    wt = tmp_path / "wt"
+    (wt / "src").mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: /elsewhere/.git/worktrees/wt\n")
+    assert render.repo_root(wt / "src") == wt

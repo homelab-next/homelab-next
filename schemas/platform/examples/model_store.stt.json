@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "root": "/srv/models",
+  "models": {
+    "whisper-small": {
+      "description": "UNPINNED TEMPLATE: the speech-to-text weights of modules/parley (faster-whisper small, CTranslate2 format). The revision, every sha256 and every size below are placeholders (all zeros, 1): before the first apply, replace them with the real commit of the repository and the hashes of its files as the mirror serves them (modules/parley/README.md, 'The speech-to-text weights'); the parley role refuses an all-zero pin.",
+      "format": "hf",
+      "quant": "int8",
+      "source": {
+        "repo": "Systran/faster-whisper-small",
+        "revision": "0000000000000000000000000000000000000000"
+      },
+      "license": "MIT",
+      "served_model_name": "whisper-small",
+      "engines": [
+        "stt-server"
+      ],
+      "files": [
+        {
+          "path": "config.json",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1
+        },
+        {
+          "path": "model.bin",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1
+        },
+        {
+          "path": "preprocessor_config.json",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1
+        },
+        {
+          "path": "tokenizer.json",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1
+        },
+        {
+          "path": "vocabulary.json",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1
+        }
+      ]
+    }
+  }
+}

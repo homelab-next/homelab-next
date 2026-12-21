@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "PARLEY (hnx parley), the read-only push-to-talk voice agent: its settings, the model key as an owner-only file, the service account, the edge admission table and the systemd unit."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

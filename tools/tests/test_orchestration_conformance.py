@@ -368,7 +368,11 @@ def _ci() -> dict:
 
 def test_the_ci_job_runs_the_check_and_the_strict_suite_on_loopback():
     job = _ci()["jobs"]["orchestration-conformance"]
-    assert "if" not in job and "continue-on-error" not in job
+    # the docs-only lane (tools/docs_lane.py) may skip the whole job, never a step of it
+    assert (
+        job.get("if") in (None, "needs.lane.outputs.docs_only != 'true'")
+        and "continue-on-error" not in job
+    )
     assert not any("continue-on-error" in step or "if" in step for step in job["steps"])
     runs = [s.get("run", "") for s in job["steps"]]
     assert any("make controller-check" in r for r in runs)
@@ -480,7 +484,8 @@ def test_a_prebuilt_controller_is_used_and_never_silently_rebuilt(tmp_path, monk
 def test_the_go_test_leg_builds_the_controller_once_for_its_shards():
     job = _ci()["jobs"]["test"]
     (build,) = [s for s in job["steps"] if "go build" in s.get("run", "")]
-    assert build["if"] == "matrix.python.go" and build["working-directory"] == "orchestrator"
+    assert build["if"] == "matrix.python.go && matrix.shard <= fromJSON(needs.lane.outputs.shards)"
+    assert build["working-directory"] == "orchestrator"
     assert (
         build["run"] == 'go mod download && go build -o "$RUNNER_TEMP/controller" ./cmd/controller'
     )

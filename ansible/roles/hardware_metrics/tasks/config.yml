@@ -27,6 +27,7 @@
       textfile_dir: "{{ hardware_metrics_textfile_dir }}"
       zpool_cli: "{{ hardware_metrics_zpool_cli }}"
       ipmitool_cli: "{{ hardware_metrics_ipmitool_cli }}"
+      smartctl_cli: "{{ hardware_metrics_smartctl_cli }}"
       nvidia_smi_cli: "{{ hardware_metrics_nvidia_smi_cli }}"
       guests_cli: "{{ hardware_metrics_guests_cli }}"
       docker_cli: "{{ hardware_metrics_docker_cli }}"
@@ -38,10 +39,12 @@
       pci_dir: "{{ hardware_metrics_pci_dir }}"
       proc_dir: "{{ hardware_metrics_proc_dir }}"
       journal_cli: "{{ hardware_metrics_journal_cli }}"
+      gpu_ignore_pci_ids: "{{ hardware_metrics_gpu_ignore_pci_ids }}"
       expect_gpu_processes: "{{ hardware_metrics_expect_gpu_processes | bool }}"
       node: "{{ hardware_metrics_node | string }}"
       systemctl_cli: "{{ hardware_metrics_systemctl_cli }}"
       runtime_prefix: "{{ hardware_metrics_runtime_prefix }}"
+      cgroup_dir: "{{ hardware_metrics_cgroup_dir }}"
       event_bridge_stats_files: "{{ hardware_metrics_event_bridge_stats_files }}"
 
 - name: Install the shared last-run writer and the record directory (role last_run)

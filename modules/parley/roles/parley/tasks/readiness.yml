@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the host can run PARLEY, before anything is written.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The runtime release's hnx command, the registry file and the speech-to-text weights
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ [parley_hnx_bin] + ([parley_stt_dir ~ '/model.bin'] if parley_stt_service == '' else []) }}"
+      register: parley_have
+    - name: The command is installed
+      ansible.builtin.assert:
+        that: parley_have.results[0].stat.exists and parley_have.results[0].stat.executable | default(false)
+        fail_msg: >-
+          parley: {{ parley_hnx_bin }} is missing. PARLEY is `hnx parley`, from the homelab-next runtime release:
+          apply the hnx_runtime role to this guest first
+    - name: The pinned weights are in the model store (at the pinned revision, never fetched at run time)
+      when: parley_stt_service == ''
+      ansible.builtin.assert:
+        that: parley_have.results[1].stat.exists
+        fail_msg: >-
+          parley: {{ parley_stt_dir }}/model.bin is missing. Apply the model_store role with the speech-to-text entry
+          (modules/parley/README.md) at revision {{ parley_stt_revision }} before this module
+    - name: The runtime has the command
+      ansible.builtin.command:
+        argv: ["{{ parley_hnx_bin }}", parley, --help]
+      register: parley_help
+      changed_when: false
+      check_mode: false
+      failed_when: false
+    - name: It answers
+      ansible.builtin.assert:
+        that: parley_help.rc == 0
+        fail_msg: >-
+          parley: `{{ parley_hnx_bin }} parley --help` failed (exit {{ parley_help.rc }}): the installed runtime
+          release does not carry PARLEY; bump the hnx_runtime pin to a release that does
+    - name: The runtime's interpreter has the speech packages (without them a talk window is "not understood"; not needed with a speech-to-text service)
+      ansible.builtin.command:
+        argv: ["{{ parley_python }}", -c, "import faster_whisper, numpy"]
+      register: parley_speech
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      when: parley_stt_service == ''
+    - name: They import
+      when: parley_stt_service == ''
+      ansible.builtin.assert:
+        that: parley_speech.rc == 0
+        fail_msg: >-
+          parley: {{ parley_python }} cannot import faster_whisper and numpy: the runtime release was installed
+          without the speech packages (add `speech` to the host's hnx_runtime_extras); the typed page would work, the talk button would not
+    - name: The registry file is on the controller
+      ansible.builtin.stat:
+        path: "{{ parley_registry }}"
+      delegate_to: localhost
+      become: false
+      register: parley_registry_stat
+    - name: It exists
+      ansible.builtin.assert:
+        that: parley_registry_stat.stat.exists
+        fail_msg: "parley: parley_registry {{ parley_registry }} does not exist on the controller"
+    - name: The key is set in the secret store
+      ansible.builtin.assert:
+        that: (lookup('hnx_secret', parley_llm_key_ref, errors='ignore') or '') | string | length > 0
+        fail_msg: "parley: {{ parley_llm_key_ref }} is not set in the secret store"
+      no_log: true
+  tags: [readiness]

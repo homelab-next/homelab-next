@@ -14,7 +14,7 @@ overlay.
 | Slot | `inference` (contract `conformance/protocols/inference.py`), stateless |
 | Adapter | the shared `homelabnext.conform.adapters.llm_gateway:make`, features `streaming`, `gateway`, `turn-records`, `anthropic-messages` |
 | Product | the lab's own gateway, `orchestrator/cmd/gateway`, as the image `image/Dockerfile` builds |
-| Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 512 MB, 10 GB |
+| Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 1 GB, 10 GB |
 | Role | `gateway` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the keys, read by name at deploy time) |
 | Egress | `internet`, for the one cloud provider host the site allows |
@@ -90,7 +90,8 @@ two), it speaks the OpenAI protocol and Anthropic's Messages protocol (to caller
   file). It listens on 4100 inside; the host publishes it on the guest's own address only
   (`gateway_bind`; all interfaces is refused). The listen is plain http with `-allow-plaintext`: the
   callers reach it on a trusted segment behind the guest's firewall, as every internal service of
-  the lab (registry `tls: none`); keys cross that segment in clear.
+  the lab (registry `tls: none`); keys cross that segment in clear. `gateway_bind_loopback: true` also
+  publishes it on loopback, for a caller on the same guest that sends its key to loopback only (PARLEY).
 - **A fixed container address, when a caller's address filter needs one.** A caller on the gateway's own
   guest that reaches the published port goes through docker's DNAT, which rewrites the destination to the
   container's address before a cgroup address filter (a systemd unit's `IPAddressAllow=`, the agent runner's
