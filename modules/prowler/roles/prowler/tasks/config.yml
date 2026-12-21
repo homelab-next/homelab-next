@@ -48,6 +48,14 @@
     group: "{{ prowler_owner_group }}"
     mode: "0644"
 
+- name: Create the findings directory (the scan user renames a temporary file beside the findings file)
+  ansible.builtin.file:
+    path: "{{ prowler_findings_path | dirname }}"
+    state: directory
+    owner: "{{ prowler_user }}"
+    group: "{{ prowler_findings_group }}"
+    mode: "0750"
+
 - name: Create the findings file before the agent tails it
   ansible.builtin.file:
     path: "{{ prowler_findings_path }}"
