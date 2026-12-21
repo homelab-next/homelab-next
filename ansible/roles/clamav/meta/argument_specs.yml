@@ -43,6 +43,10 @@ argument_specs:
         type: path
         description: "freshclam's configuration."
         default: /etc/clamav/freshclam.conf
+      clamav_clamd_config: &clamd
+        type: path
+        description: "clamd's configuration; without it freshclam's NotifyClamd line is dropped (the role installs no clamd)."
+        default: /etc/clamav/clamd.conf
       clamav_database_dir: &db
         type: path
         description: "Where freshclam keeps the signatures."
@@ -88,6 +92,7 @@ argument_specs:
       clamav_database_dir: *db
       clamav_private_mirror: *mirror
       clamav_freshclam_config: *freshclam
+      clamav_clamd_config: *clamd
       clamav_cli: *cli
       clamav_schedule: *schedule
       clamav_systemctl_cli: *systemctl

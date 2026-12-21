@@ -40,9 +40,23 @@
   loop: [clamav-freshclam-once.timer, clamav-freshclam-once.service]
   when: clamav_freshclam_once.stat.exists
 
-- name: Clear the one-shot updater's failed state
+# Masking does not clear a failed state: the timer ended "masked, failed (Result: resources)" after its last run, and reset-failed
+# on the service alone left the timer red (host-health alert, 2026-12-21). Ask each unit, reset only the ones that are failed.
+- name: Ask whether the one-shot updater units are failed
   ansible.builtin.command:
-    argv: ["{{ clamav_systemctl_cli }}", reset-failed, clamav-freshclam-once.service]
+    argv: ["{{ clamav_systemctl_cli }}", is-failed, "{{ item }}"]
+  register: clamav_once_failed
   changed_when: false
   failed_when: false
+  check_mode: false
+  loop: [clamav-freshclam-once.timer, clamav-freshclam-once.service]
   when: clamav_freshclam_once.stat.exists
+
+- name: Clear the one-shot updater's failed state (only the units that are failed)
+  ansible.builtin.command:
+    argv: ["{{ clamav_systemctl_cli }}", reset-failed, "{{ item.item }}"]
+  loop: "{{ clamav_once_failed.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | default('') }}"
+  changed_when: true
+  when: clamav_freshclam_once.stat.exists and (item.stdout | default('') | trim) == 'failed'
