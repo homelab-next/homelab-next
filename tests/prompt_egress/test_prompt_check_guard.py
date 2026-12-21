@@ -272,3 +272,193 @@ def test_the_record_file_is_not_followed_through_a_link(tmp_path):
     os.symlink(target, link)
     assert pe.append_record(str(link), "{}") is False
     assert target.read_text() == "keep"
+
+
+# ------------------------------------------------------------------ observe: record, never block
+def _observe_settings(tmp_path, mode="observe"):
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps({"mode": mode}))
+    return path
+
+
+def test_observe_records_content_classes_of_an_unknown_shape_too(
+    client, tmp_path, monkeypatch, capfd
+):
+    path, out = client
+    rec = tmp_path / "rec.jsonl"
+    prompt = b"leak " + _token().encode()
+    code, _ = _run(
+        monkeypatch,
+        capfd,
+        prompt,
+        [
+            "--settings",
+            str(_observe_settings(tmp_path)),
+            "--record-file",
+            str(rec),
+            "--",
+            str(path),
+            "--odd",
+        ],
+    )
+    assert code == 7 and (out / "stdin").read_bytes() == prompt
+    (line,) = _lines(rec)
+    assert line["verdict"] == "observed" and line["checked"] is False  # an argument was unseen
+    assert {"call-shape", "token"} <= set(line["classes"])
+    assert _token().encode() not in rec.read_bytes()
+
+
+def test_observe_an_unreadable_prompt_is_recorded_as_not_checked_and_the_call_goes(
+    client, tmp_path, monkeypatch, capfd
+):
+    path, out = client
+    rec = tmp_path / "rec.jsonl"
+    code, _ = _run(
+        monkeypatch,
+        capfd,
+        b"\xff\xfe\x00",
+        [
+            "--settings",
+            str(_observe_settings(tmp_path)),
+            "--record-file",
+            str(rec),
+            "--",
+            str(path),
+            "-p",
+        ],
+    )
+    assert code == 7 and (out / "marker").exists()
+    (line,) = _lines(rec)
+    assert line["verdict"] == "observed" and line["checked"] is False
+    assert set(line["classes"]) == {"unscannable"}
+
+
+def test_observe_a_fault_in_the_check_is_not_checked_never_clean(
+    client, tmp_path, monkeypatch, capfd
+):
+    path, out = client
+
+    def boom(*_a):
+        raise RuntimeError("detector fault " + _token())
+
+    monkeypatch.setattr(pe, "DETECTORS", (boom,))
+    rec = tmp_path / "rec.jsonl"
+    code, cap = _run(
+        monkeypatch,
+        capfd,
+        CLEAN,
+        [
+            "--settings",
+            str(_observe_settings(tmp_path)),
+            "--record-file",
+            str(rec),
+            "--",
+            str(path),
+            "-p",
+        ],
+    )
+    assert code == 7 and (out / "marker").exists()
+    (line,) = _lines(rec)
+    assert line["verdict"] != "allowed" and line["checked"] is False
+    assert set(line["classes"]) == {"error"}
+    assert _token() not in cap.err + cap.out + rec.read_text()
+
+
+def test_enforce_still_refuses_an_unreadable_prompt_and_says_not_checked(
+    client, tmp_path, monkeypatch, capfd
+):
+    path, out = client
+    rec = tmp_path / "rec.jsonl"
+    code, _ = _run(
+        monkeypatch,
+        capfd,
+        b"\xff\xfe",
+        [
+            "--settings",
+            str(_observe_settings(tmp_path, "enforce")),
+            "--record-file",
+            str(rec),
+            "--",
+            str(path),
+            "-p",
+        ],
+    )
+    assert code == pe.EXIT_REFUSED and not (out / "marker").exists()
+    (line,) = _lines(rec)
+    assert line["verdict"] == "refused" and line["checked"] is False
+
+
+# ------------------------------------------------------------------ the report-only door
+def _observe(monkeypatch, capfd, stdin: bytes, argv: list[str]):
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin)))
+    code = cli.main(["prompt-check", "observe", *argv])
+    return code, capfd.readouterr()
+
+
+def test_the_observe_door_records_a_would_be_refusal_and_exits_zero_even_with_enforce_settings(
+    tmp_path, monkeypatch, capfd
+):
+    rec = tmp_path / "rec.jsonl"
+    prompt = b"leak " + _token().encode()
+    code, cap = _observe(
+        monkeypatch,
+        capfd,
+        prompt,
+        [
+            "--settings",
+            str(_observe_settings(tmp_path, "enforce")),
+            "--record-file",
+            str(rec),
+            "--caller",
+            "builder:test",
+            "--provider",
+            "claude-cli",
+            "--model",
+            "m1",
+        ],
+    )
+    assert code == 0
+    (line,) = _lines(rec)
+    assert line["verdict"] == "observed" and line["mode"] == "observe" and line["checked"] is True
+    assert "token" in line["classes"] and line["caller"] == "builder:test"
+    assert line["destination"] == {"provider": "claude-cli", "model": "m1"}
+    assert _token().encode() not in rec.read_bytes() + cap.out.encode() + cap.err.encode()
+
+
+def test_the_observe_door_clean_prompt_is_allowed_and_checked(tmp_path, monkeypatch, capfd):
+    rec = tmp_path / "rec.jsonl"
+    code, _ = _observe(monkeypatch, capfd, CLEAN, ["--record-file", str(rec)])
+    assert code == 0
+    (line,) = _lines(rec)
+    assert line["verdict"] == "allowed" and line["checked"] is True
+
+
+def test_the_observe_door_unreadable_settings_is_not_checked_and_does_not_refuse(
+    tmp_path, monkeypatch, capfd
+):
+    rec = tmp_path / "rec.jsonl"
+    code, _ = _observe(
+        monkeypatch,
+        capfd,
+        CLEAN,
+        ["--settings", str(tmp_path / "missing.json"), "--record-file", str(rec)],
+    )
+    assert code == 0
+    (line,) = _lines(rec)
+    assert line["verdict"] == "observed" and line["checked"] is False
+    assert set(line["classes"]) == {"error"}
+
+
+def test_the_observe_door_reports_a_record_it_could_not_write(tmp_path, monkeypatch, capfd):
+    code, cap = _observe(
+        monkeypatch, capfd, CLEAN, ["--record-file", str(tmp_path / "no-dir" / "rec.jsonl")]
+    )
+    assert code == 4
+    assert json.loads(cap.err.splitlines()[0])["verdict"] == "allowed"  # the line went to stderr
+
+
+def test_the_observe_door_prints_to_stderr_without_a_record_file(monkeypatch, capfd):
+    code, cap = _observe(monkeypatch, capfd, b"\xff\xfe", [])
+    assert code == 0
+    line = json.loads(cap.err.splitlines()[0])
+    assert line["verdict"] == "observed" and line["checked"] is False
