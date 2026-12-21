@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0
+name: pages
+
+# The public docs site (tools/docs_site.py): OVERVIEW.md, docs/ and every module README as static
+# HTML, each module's video inline.  No video is in git: the videos are the .mp4 assets of the
+# GitHub release that docs/site/videos.yml names (`release:`), which the maintainer creates by hand
+# (the steps are in the pull request that added this workflow).
+#
+# Runs on a push to the default branch and on manual dispatch only, never on a pull request, so
+# nothing a fork sends ever gets the pages or id-token permissions; a pull request's links are
+# checked by `make precheck` (docs-site) in ci.yml with read-only permissions.
+#
+# Until the release exists the run ends green with a notice and deploys nothing, so merging this
+# workflow before the maintainer has created the release and switched Pages on (Settings, Pages,
+# Source: GitHub Actions) neither blocks nor alarms.  Once the release exists, a sha256 or size
+# that differs from videos.yml fails the build job, and nothing is deployed.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+# Action pins below are full commit SHAs; the trailing comment names the release.
+
+jobs:
+  build:
+    if: github.repository == 'homelab-next/homelab-next' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read  # the checkout, and the release's assets (a public repository's release)
+    outputs:
+      ready: ${{ steps.release.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # the release is looked up by its tag: only a 404 means "not created yet"; any other
+      # failure (the API down, a bad token) fails the job rather than passing for it
+      - name: is the media release there
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(sed -n 's/^release: *\([A-Za-z0-9._-]*\) *$/\1/p' docs/site/videos.yml)
+          [ -n "$tag" ] || { echo "::error::docs/site/videos.yml has no release: tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$REPO/releases/tags/$tag" --silent 2> "$RUNNER_TEMP/gh.err"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/gh.err"; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The media release $tag does not exist yet: the docs site was not built or deployed."
+            echo "The media release \`$tag\` does not exist yet, so the docs site was not built or deployed. Create it and upload the videos, then run this workflow again." >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat "$RUNNER_TEMP/gh.err" >&2
+            exit 1
+          fi
+      - uses: ./.github/actions/python-deps
+        if: steps.release.outputs.ready == 'true'
+        with:
+          python-version: "3.13"
+          extras: docs
+          install-project: "false"
+      - name: download the videos
+        if: steps.release.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: gh release download "$TAG" --repo "$REPO" --pattern '*.mp4' --dir "$RUNNER_TEMP/media"
+      - name: every video is the file videos.yml records
+        if: steps.release.outputs.ready == 'true'
+        run: python tools/docs_site.py verify-media "$RUNNER_TEMP/media"
+      - name: build the site
+        if: steps.release.outputs.ready == 'true'
+        run: python tools/docs_site.py build --media "$RUNNER_TEMP/media" --out "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+        if: steps.release.outputs.ready == 'true'
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write  # publish the artifact
+      id-token: write  # the Pages deployment proves its origin with an OIDC token
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

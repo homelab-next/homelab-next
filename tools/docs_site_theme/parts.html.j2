@@ -1,0 +1,28 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+{% macro brand(project, link, src, dark, credit, disclaimer) -%}
+<aside class="brand">
+{% if src %}<a class="brand-logo" href="{{ link }}" rel="noopener">{% if dark %}<picture><source media="(prefers-color-scheme: dark)" srcset="{{ dark }}"><img src="{{ src }}" alt="{{ project }} logo"></picture>{% else %}<img src="{{ src }}" alt="{{ project }} logo">{% endif %}</a>
+{% endif %}<p class="credit">{{ credit }}{% if disclaimer %} {{ disclaimer }}{% endif %}</p>
+</aside>
+{%- endmacro %}
+
+{% macro video(v, src, duration, chapters, credit, size_mb) -%}
+<section class="video" id="video-{{ v.id }}">
+<h2 class="video-title">{{ v.title }}</h2>
+{% if v.description %}<p class="video-desc">{{ v.description }}</p>
+{% endif %}
+{% if src %}<video id="player-{{ v.id }}" controls preload="metadata" src="{{ src }}">
+Your browser cannot play this video{% if v.youtube %}; <a href="{{ v.youtube }}">watch it on YouTube</a>{% endif %}.
+</video>
+{% else %}<div class="video-missing" role="note">The video ({{ duration }}, {{ size_mb }} MB) is added when the site is published from the media release; this build has no media.</div>
+{% endif %}
+<p class="video-meta">{{ duration }}{% if v.youtube %} &middot; <a class="youtube" href="{{ v.youtube }}" rel="noopener">Watch on YouTube</a>{% endif %}</p>
+{% if chapters %}<details class="chapters" open><summary>Chapters</summary>
+<ol>
+{% for label, secs, title in chapters %}<li><a href="#player-{{ v.id }}" data-player="player-{{ v.id }}" data-seek="{{ secs }}">{{ label }}</a> {{ title }}</li>
+{% endfor %}</ol>
+</details>
+{% endif %}
+{% if credit %}<p class="credit">{{ credit }}</p>
+{% endif %}</section>
+{%- endmacro %}
