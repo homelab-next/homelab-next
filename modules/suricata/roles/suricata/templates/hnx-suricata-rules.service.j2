@@ -1,0 +1,19 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role suricata, instance {{ suricata_logical_id }}); local changes are overwritten.
+[Unit]
+Description=suricata {{ suricata_logical_id }}: fetch the ruleset, test it, reload
+Wants=network-online.target
+After=network-online.target suricata.service
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ suricata_last_run_dir }} --group {{ suricata_last_run_group }} --job timer:suricata/hnx-suricata-rules --unit %n --calendar "{{ suricata_rules_oncalendar }}" --delay 1800
+ExecStart=/usr/local/libexec/homelabnext/hnx-suricata-rules --suricata-conf {{ suricata_config_dir }}/{{ suricata_config_file }} --data-dir {{ suricata_lib_dir }} --suricata-update {{ suricata_update_cli }} --suricatasc {{ suricata_suricatasc_cli }} --systemctl {{ suricata_systemctl_cli }}
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ suricata_last_run_dir }} --group {{ suricata_last_run_group }} --job timer:suricata/hnx-suricata-rules --unit %n --calendar "{{ suricata_rules_oncalendar }}" --delay 1800
+Nice=10
+# The test load and the rules file are readable as the package left them.
+UMask=0022
+TimeoutStartSec=2400
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

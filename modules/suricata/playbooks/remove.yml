@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Remove: stop and disable the sensor and take the managed files off.
-# The package, the rule data under /var/lib/suricata and the eve logs are kept (the logs are a
-# rotating buffer, the package may serve another use); safe to run again, or on a half-removed
+# The package, the rule data under /var/lib/suricata, the eve logs and their rotation rule are kept
+# (the logs are a rotating buffer and the package may serve another use; the role removed the
+# package's own rule, so without this one nothing would bound them, LL-145); safe to run again, or on a half-removed
 # host. The decommission audit (module.yml lifecycle.remove.audit) checks nothing still names
 # the service.
 - name: Remove the network sensor
@@ -13,13 +14,19 @@
         name: "{{ item }}"
         state: stopped
         enabled: false
-      loop: [suricata.service]
+      loop: [suricata.service, hnx-suricata-rules.timer]
       failed_when: false
     - name: Delete the files the module manages
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
       loop:
-        - /etc/logrotate.d/hnx-suricata
+        - /etc/systemd/system/hnx-suricata-rules.service
+        - /etc/systemd/system/hnx-suricata-rules.timer
+        - /usr/local/libexec/homelabnext/hnx-suricata-rules
         - /etc/suricata/hnx-address-groups.yaml
         - /etc/suricata/suricata.yaml.hnx
+    - name: Forget the removed units
+      ansible.builtin.systemd:
+        daemon_reload: true
+      failed_when: false

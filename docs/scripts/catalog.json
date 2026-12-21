@@ -2171,6 +2171,7 @@
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
         "timer:suricata/hnx-suricata-metrics",
+        "timer:suricata/hnx-suricata-rules",
         "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",
@@ -3314,6 +3315,27 @@
       "status": "active",
       "trigger": [
         "timer:suricata/hnx-suricata-metrics",
+        "role:suricata"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the rules were fetched and tested, and the running engine (if any) re-read them",
+        "1": "the fetch or the engine's test failed; the previous rules are still in place",
+        "2": "the new rules are on disk but the running engine did not re-read them"
+      },
+      "id": "suricata-rules",
+      "inputs": "the enabled rule sources (fetched from their publishers) and the live suricata.yaml",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-suricata-rules",
+      "kind": "job",
+      "language": "python",
+      "outputs": "rules/suricata.rules under the engine's data directory, rewritten on every successful run, so its modification time says when the rules were last fetched",
+      "owner": "platform",
+      "path": "modules/suricata/roles/suricata/files/hnx-suricata-rules.py",
+      "purpose": "Fetch the sensor's upstream ruleset with suricata-update, which loads it with suricata -T before it keeps it, and have a running engine re-read it without a restart.",
+      "status": "active",
+      "trigger": [
+        "timer:suricata/hnx-suricata-rules",
         "role:suricata"
       ]
     },

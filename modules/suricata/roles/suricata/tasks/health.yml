@@ -43,6 +43,20 @@
           {{ suricata_max_insert_data_fail }}); a reassembly memcap that is too small or a flow whose
           sequence state was lost to capture drops
         success_msg: "suricata: tcp.insert_data_normal_fail is {{ _fail }}"
+    - name: Look at the ruleset
+      ansible.builtin.stat:
+        path: "{{ suricata_lib_dir }}/rules/suricata.rules"
+      register: suricata_health_rules
+      when: suricata_rules_update | bool
+    - name: The ruleset was fetched within the bound
+      when: suricata_rules_update | bool  # off: rules are fetched at install only, by choice
+      ansible.builtin.assert:
+        that:
+          - suricata_health_rules.stat.exists
+          - (now().timestamp() | int) - (suricata_health_rules.stat.mtime | int) <= (suricata_rules_max_age_hours | int) * 3600
+        fail_msg: >-
+          suricata: {{ suricata_lib_dir }}/rules/suricata.rules is missing or older than
+          {{ suricata_rules_max_age_hours }} hours; see `journalctl -u hnx-suricata-rules.service`
     - name: Look at the eve log
       ansible.builtin.stat:
         path: "{{ suricata_log_dir }}/{{ suricata_eve_file }}"
