@@ -299,8 +299,12 @@ and an entry that no longer excuses anything fails the lint.
   shows what a change would select). What a selection wrongly leaves out is found by the full
   run on main after the merge.
 - **Shards.** CI runs the suite as 48 jobs: `pytest --shard I/48
-  --shard-report FILE` runs the tests whose node id hashes to the I-th of the 48 parts and writes what it
-  collected, ran and timed. Each shard holds the budgets on its own share of each suite; the `test-ok` job
+  --shard-report FILE` runs the I-th of the 48 parts and writes what it
+  collected, ran and timed (and what each test took). The parts are dealt out from the recorded seconds in
+  `tests/shard_timings.json` (longest test first, to the shard with the least work so far), so they take about
+  equally long; a test the file does not know weighs its `default`, and with no file the split is the node id
+  hash. Refresh the file from a green run's shard reports (the `shard-3.13-*` artifacts, downloaded into one
+  folder) with `python -m tests.shard_report --write-timings tests/shard_timings.json DIR`. Each shard holds the budgets on its own share of each suite; the `test-ok` job
   (`python -m tests.shard_report --groups 3.13 DIR`) fails unless every shard passed, together
   they ran each collected test exactly once, and each suite's time summed over the shards is
   within its budget. A module- or session-scoped fixture runs, and is timed, once per shard that

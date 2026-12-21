@@ -517,6 +517,9 @@ def _pytest(tmp_path, *extra, env=None, plugin=True):
         "PYTHONPATH": ROOT,
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HNX_TODAY": "2026-01-01",
+        "HNX_SHARD_TIMINGS": os.environ.get(
+            "HNX_SHARD_TIMINGS", "/nonexistent/timings.json"
+        ),  # else the hash split
     }
     e.update(env or {})
     return subprocess.run(
@@ -727,10 +730,11 @@ def test_timings_come_from_the_durations_the_shards_recorded(tmp_path):
         {"durations": {"b::t3": 3.0, "b::t4": 0.4}},
     ]
     data = shard_report.timings_from(reports)
-    assert data["seconds"] == {"a::t1": 12.3, "b::t3": 3.0} and data["default"] == 0.3
+    key = shard_report.timing_key
+    assert data["seconds"] == {key("a::t1"): 12.3, key("b::t3"): 3.0} and data["default"] == 0.3
     path = tmp_path / "t.json"
     path.write_text(__import__("json").dumps(data))
-    assert shard_report.load_timings(path) == ({"a::t1": 12.3, "b::t3": 3.0}, 0.3)
+    assert shard_report.load_timings(path) == ({key("a::t1"): 12.3, key("b::t3"): 3.0}, 0.3)
     assert shard_report.load_timings(tmp_path / "none.json") is None
 
 
@@ -776,6 +780,25 @@ def test_shards_run_every_test_once_end_to_end(tmp_path):
     assert "3 shards" in out and "  a  (+ " in out
     rc, out = _merge(reports, "--groups", "3.11,3.12,3.13,3.14")
     assert rc == 1 and "expected" in out
+
+
+def test_shards_dealt_by_recorded_seconds_still_run_every_test_once(tmp_path, monkeypatch):
+    timings = tmp_path / "timings.json"
+    heavy = {f"a/test_a_one.py::test_{k}": 9.0 for k in range(4)}
+    seconds = {shard_report.timing_key(k): v for k, v in heavy.items()}
+    timings.write_text(json.dumps({"format": 1, "default": 0.1, "seconds": seconds}))
+    monkeypatch.setenv("HNX_SHARD_TIMINGS", str(timings))
+    procs, reports = _shards(tmp_path, 3, **SHARDED)
+    assert all(p.returncode == 0 for p in procs), [p.stdout for p in procs]
+    rc, out = _merge(reports, "--groups", "{}.{}".format(*sys.version_info[:2]))
+    assert rc == 0, out
+    sel = [json.loads(f.read_text())["selected"] for f in sorted(reports.glob("*.json"))]
+    assert sorted(n for r in sel for n in r) == sorted(
+        f"{s}/test_{s}_{n}.py::test_{k}" for s in "ab" for n in ("one", "two") for k in range(5)
+    )
+    assert (
+        max(len([n for n in r if n in heavy]) for r in sel) <= 2
+    )  # four heavy tests, three shards
 
 
 WHOLE = "import pytest\n\npytestmark = pytest.mark.shard_by_module\n\n" + "".join(
@@ -1250,3 +1273,11 @@ def test_shards_of_a_selected_run_still_add_up(tmp_path):
     assert proc.returncode == 0
     rc, out = _merge(reports)
     assert rc == 1 and "did not collect the same tests" in out
+
+
+def test_the_recorded_timings_file_loads_and_covers_the_heavy_tests():
+    loaded = shard_report.load_timings(shard_report.TIMINGS_FILE)
+    assert loaded is not None, "tests/shard_timings.json is missing or not format 1"
+    seconds, default = loaded
+    assert len(seconds) > 1000 and 0 < default < 1.0
+    assert all(len(k) == 12 and v >= 1.0 for k, v in seconds.items())

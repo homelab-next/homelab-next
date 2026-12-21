@@ -597,13 +597,12 @@ class _Shard:
         st = _state(self.config)
         index, count = st["shard"]
         nodeids = [item.nodeid for item in items]
-        timings = shard_report.load_timings(shard_report.TIMINGS_FILE) if count > 1 else None
+        path = Path(os.environ.get("HNX_SHARD_TIMINGS") or shard_report.TIMINGS_FILE)
+        timings = shard_report.load_timings(path) if count > 1 else None
         weights = None
-        if (
-            timings is not None
-        ):  # the recorded seconds: shards of near equal time, not only of count
+        if timings is not None:  # the recorded seconds: shards of near equal time, not of count
             seconds, default = timings
-            weights = [seconds.get(item.nodeid, default) for item in items]
+            weights = [seconds.get(shard_report.timing_key(i.nodeid), default) for i in items]
         keep = shard_report.select([shard_key(item) for item in items], index, count, weights)
         st["collected"] = nodeids
         st["selected"] = [n for n, k in zip(nodeids, keep, strict=True) if k]

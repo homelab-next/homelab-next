@@ -88,8 +88,14 @@ def select(
     return [k in mine for k in keys]
 
 
+def timing_key(nodeid: str) -> str:
+    """How the timings file names a test: a short digest of its node id (the file stays small, and
+    the repository's text lints, which read every node id in it as prose, have nothing to flag)."""
+    return hashlib.sha256(nodeid.encode()).hexdigest()[:12]
+
+
 def load_timings(path: Path) -> tuple[dict[str, float], float] | None:
-    """``(seconds per node id, the weight of a test with no entry)`` from the recorded timings file,
+    """``(seconds per :func:`timing_key`, the weight of a test with no entry)`` from the recorded timings file,
     or None when there is none (the split then hashes node ids).  A test the file does not know
     (new, renamed, or too quick to be recorded) weighs the file's ``default``."""
     try:
@@ -103,13 +109,13 @@ def load_timings(path: Path) -> tuple[dict[str, float], float] | None:
 
 def timings_from(reports: list[dict], floor: float = 1.0) -> dict:
     """The timings file's content from shard reports that carry ``durations``: every test that took
-    at least ``floor`` seconds (the rest weigh ``default``, the mean of those that did not)."""
+    at least ``floor`` seconds, by :func:`timing_key` (the rest weigh ``default``, the mean of those that did not)."""
     seconds: dict[str, float] = {}
     quick: list[float] = []
     for r in reports:
         for node, secs in (r.get("durations") or {}).items():
             if secs >= floor:
-                seconds[node] = round(secs, 1)
+                seconds[timing_key(node)] = round(secs, 1)
             else:
                 quick.append(secs)
     default = round(sum(quick) / len(quick), 3) if quick else 0.1
