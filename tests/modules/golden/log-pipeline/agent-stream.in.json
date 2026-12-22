@@ -120,6 +120,7 @@
       "event": "modified",
       "path": "/etc/pam.d/example",
       "sha256_after": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+      "size_after": "6903",
       "uname_after": "root"
     },
     "timestamp": "2026-11-22T10:03:00.000+0000"
@@ -417,5 +418,101 @@
     "full_log": "{\"ts\":1795390804.0,\"uid\":\"CDnsMd0003\",\"id.orig_h\":\"198.51.100.251\",\"id.orig_p\":5353,\"id.resp_h\":\"203.0.113.251\",\"id.resp_p\":5353,\"proto\":\"udp\",\"trans_id\":0,\"query\":\"printer-1.example\",\"rcode\":0,\"rcode_name\":\"NOERROR\",\"AA\":true,\"TC\":false,\"RD\":false,\"RA\":false,\"Z\":0,\"answers\":[\"198.51.100.40\",\"TXT 3 a=0 TXT 24 n=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"],\"TTLs\":[3600,3600],\"rejected\":false}",
     "location": "/var/log/network-monitor/mirror/dns.log",
     "timestamp": "2026-11-22T10:20:12.000+0000"
+  },
+  {
+    "agent": {
+      "id": "018",
+      "ip": "198.51.100.113",
+      "name": "ids-sensor"
+    },
+    "data": {
+      "uid": "CConnOk0004"
+    },
+    "decoder": {
+      "name": "monitor-conn"
+    },
+    "full_log": "{\"ts\":1795390805.25,\"uid\":\"CConnOk0004\",\"id.orig_h\":\"198.51.100.74\",\"id.orig_p\":52675,\"id.resp_h\":\"203.0.113.66\",\"id.resp_p\":443,\"proto\":\"tcp\",\"service\":\"ssl\",\"duration\":0.13145995140075684,\"orig_bytes\":44,\"resp_bytes\":191,\"conn_state\":\"SF\",\"local_orig\":true,\"local_resp\":false,\"history\":\"ShADadFf\"}",
+    "location": "/var/log/network-monitor/mirror/conn.log",
+    "timestamp": "2026-11-22T23:40:10.000+0000"
+  },
+  {
+    "agent": {
+      "id": "018",
+      "ip": "198.51.100.113",
+      "name": "ids-sensor"
+    },
+    "data": {
+      "uid": "CHttpOk0005"
+    },
+    "decoder": {
+      "name": "monitor-http"
+    },
+    "full_log": "{\"ts\":1795390806.5,\"uid\":\"CHttpOk0005\",\"id.orig_h\":\"198.51.100.74\",\"id.orig_p\":51428,\"id.resp_h\":\"198.51.100.141\",\"id.resp_p\":8001,\"method\":\"GET\",\"host\":\"service.example.net:8001\",\"uri\":\"/health\",\"user_agent\":\"probe/1\",\"request_body_len\":0,\"response_body_len\":15,\"status_code\":200}",
+    "location": "/var/log/network-monitor/mirror/http.log",
+    "timestamp": "2026-11-22T23:40:10.000+0000"
+  },
+  {
+    "agent": {
+      "id": "023",
+      "ip": "198.51.100.23",
+      "name": "desk-example"
+    },
+    "data": {
+      "win": {
+        "eventdata": {
+          "commandLine": "cmd.exe /c ver",
+          "image": "C:\\Windows\\System32\\cmd.exe",
+          "parentImage": "C:\\Windows\\explorer.exe",
+          "parentProcessId": "4100",
+          "processId": "4242",
+          "user": "DESK\\alice"
+        },
+        "system": {
+          "channel": "Microsoft-Windows-Sysmon/Operational",
+          "eventID": "1"
+        }
+      }
+    },
+    "decoder": {
+      "name": "windows_eventchannel"
+    },
+    "location": "EventChannel",
+    "timestamp": "2026-11-22T23:41:00.000+0000"
+  },
+  {
+    "agent": {
+      "id": "023",
+      "ip": "198.51.100.23",
+      "name": "desk-example"
+    },
+    "data": {
+      "win": {
+        "eventdata": {
+          "ipAddress": "198.51.100.74",
+          "ipPort": "52680",
+          "logonType": "10",
+          "targetUserName": "alice"
+        },
+        "system": {
+          "channel": "Security",
+          "eventID": "4624"
+        }
+      }
+    },
+    "decoder": {
+      "name": "windows_eventchannel"
+    },
+    "location": "EventChannel",
+    "rule": {
+      "description": "Windows logon success.",
+      "groups": [
+        "windows",
+        "windows_security",
+        "authentication_success"
+      ],
+      "id": "60106",
+      "level": 3
+    },
+    "timestamp": "2026-11-22T23:42:00.000+0000"
   }
 ]

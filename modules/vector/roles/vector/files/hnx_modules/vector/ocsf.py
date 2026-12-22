@@ -185,12 +185,28 @@ def _s(value: Any, limit: int = 256) -> str | None:
 
 
 def _int(value: Any) -> int | None:
+    """An integer the lake can hold (64 bits, signed), else None: one column out of range would have
+    the lake writer refuse the whole row."""
     if isinstance(value, bool):
         return None
     try:
-        return int(str(value).strip())
+        n = int(str(value).strip())
     except (TypeError, ValueError):
         return None
+    return n if -(2**63) <= n < 2**63 else None
+
+
+def _win_address(value: Any) -> str | None:
+    """A Windows logon's ``ipAddress`` or ``ipPort``: ``-`` and port 0 mean there is none."""
+    text = _s(value)
+    return None if text in ("-", "0") else text
+
+
+def _rule_level(value: Any) -> int | None:
+    """The manager's rule level, 0 to 16; anything else is left out (the lake refuses the whole raw
+    row for a value outside it, and ``raw`` still holds what was sent)."""
+    n = _int(value)
+    return n if n is not None and 0 <= n <= 16 else None
 
 
 def _first(*values: Any) -> Any:
@@ -200,8 +216,8 @@ def _first(*values: Any) -> Any:
 _EXECVE_KEY = re.compile(r"a(\d+)(?:\[(\d+)\])?")
 
 
-def _process_name(path: Any) -> str | None:
-    """The base name of an executable path (POSIX or Windows separators), or None."""
+def _base_name(path: Any) -> str | None:
+    """The base name of a path (POSIX or Windows separators), or None."""
     text = _s(path, 4096)
     if not text:
         return None
@@ -237,8 +253,8 @@ def parse_time(value: Any, fallback: datetime) -> str:
     collector's receive time when the event has none (never a time from the future of that)."""
     when: datetime | None = None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        secs = float(value) / 1000.0 if value > 1e11 else float(value)
         try:
+            secs = float(value) / 1000.0 if value > 1e11 else float(value)
             when = datetime.fromtimestamp(secs, UTC)
         except (OverflowError, OSError, ValueError):
             when = None
@@ -402,6 +418,18 @@ def _monitor_ids(rec: Mapping[str, Any]) -> tuple[Any, Any, Any, Any]:
     return rec.get("id.orig_h"), rec.get("id.orig_p"), rec.get("id.resp_h"), rec.get("id.resp_p")
 
 
+def _monitor_row(
+    kind: str, table: str, rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime,
+    activity: int, status: int, message: Any, log_source: Any,
+) -> dict[str, Any]:  # fmt: skip
+    """The common part of a row made of one Zeek record: its time is the record's own ``ts`` and its
+    seed the record alone, never the pipeline's own keys, so every copy of a record is one row."""
+    own = {k: v for k, v in rec.items() if k not in ("_time", "labels")}
+    seed = f"monitor-{kind}\0" + json.dumps(own, sort_keys=True, separators=(",", ":"), default=str)
+    ev = {"_time": parse_time(rec.get("ts"), now), "labels": event.get("labels")}
+    return _row(table, ev, seed, now, activity, 1, status, message, log_source, "network-monitor")
+
+
 def monitor_dns(
     rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime, log_source: Any
 ) -> dict[str, Any] | None:
@@ -430,13 +458,9 @@ def monitor_dns(
         ][:DNS_MAX_ANSWERS] or None
     else:
         answers = None
-    # the seed is Zeek's record only, never the pipeline's own keys
-    own = {k: v for k, v in rec.items() if k not in ("_time", "labels")}
-    seed = "monitor-dns\0" + json.dumps(own, sort_keys=True, separators=(",", ":"), default=str)
-    ev = {"_time": parse_time(rec.get("ts"), now), "labels": event.get("labels")}
-    row = _row(
-        "dns_activity", ev, seed, now, 1 if rcode is None else 6, 1,
-        0 if rcode is None else (1 if rcode == 0 else 2), None, log_source, "network-monitor",
+    row = _monitor_row(
+        "dns", "dns_activity", rec, event, now, 1 if rcode is None else 6,
+        0 if rcode is None else (1 if rcode == 0 else 2), None, log_source,
     )  # fmt: skip
     src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
     row.update(
@@ -447,19 +471,117 @@ def monitor_dns(
     return _drop_none(row)
 
 
-def _siem_monitor_dns(event: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """The Zeek ``dns.log`` record a SIEM event carries, or None.  The sensor's agent ships Zeek's
-    JSON logs to the SIEM, so the record is the event's ``full_log`` verbatim (whichever decoder the
-    manager chose: ``zeek-dns`` keeps only a few fields in ``data``, ``json`` keeps them all as
-    strings, so the line itself is the one complete, typed copy)."""
+# Zeek's conn_state: an established connection, one that never was, and (OTH, or none) not known
+_CONN_UP = frozenset({"SF", "S1", "S2", "S3", "RSTO", "RSTR"})
+_CONN_FAILED = frozenset({"S0", "REJ", "RSTOS0", "RSTRH", "SH", "SHR"})
+
+
+def _is_monitor_conn(rec: Any) -> bool:
+    """A Zeek ``conn.log`` record: a protocol and a connection's own fields."""
+    return (
+        isinstance(rec, Mapping)
+        and "proto" in rec
+        and any(k in rec for k in ("conn_state", "orig_bytes", "duration"))
+    )
+
+
+def _is_monitor_http(rec: Any) -> bool:
+    """A Zeek ``http.log`` record: a method and what was asked for (``sip.log`` has both too, and a
+    call id)."""
+    return (
+        isinstance(rec, Mapping)
+        and "call_id" not in rec
+        and _s(rec.get("method"), 16) is not None
+        and ("uri" in rec or "host" in rec)
+    )
+
+
+def _monitor_direction(rec: Mapping[str, Any]) -> int:
+    """1 inbound, 2 outbound, 3 lateral (both ends in the site's own networks), else 0."""
+    orig, resp = rec.get("local_orig"), rec.get("local_resp")
+    if not isinstance(orig, bool) or not isinstance(resp, bool):
+        return 0
+    return {(False, True): 1, (True, False): 2, (True, True): 3}.get((orig, resp), 0)
+
+
+def monitor_conn(
+    rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime, log_source: Any
+) -> dict[str, Any] | None:
+    """One Zeek ``conn.log`` record as an OCSF Network Activity (4001) row, or None without two
+    addresses.  The source is the side that opened the connection, ``bytes_out`` what it sent and
+    ``bytes_in`` what it got back.  ``status_id`` is 1 for an established connection, 2 for one that
+    was refused or never answered; the state itself, the service and the duration are in ``message``."""
+    orig, oport, resp, rport = _monitor_ids(rec)
+    if not _s(orig) or not _s(resp):
+        return None
+    src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
+    state = _s(rec.get("conn_state"), 16)
+    took = rec.get("duration")
+    if isinstance(took, float):
+        took = round(took, 3)
+    parts = (("service", _s(rec.get("service"), 128)), ("state", state), ("duration", took))
+    row = _monitor_row(
+        "conn", "network_activity", rec, event, now, 6,
+        1 if state in _CONN_UP else (2 if state in _CONN_FAILED else 0),
+        " ".join(f"{k}={v}" for k, v in parts if v not in (None, "")) or None, log_source,
+    )  # fmt: skip
+    row.update(
+        src_endpoint=src, dst_endpoint=dst, protocol_name=_s(rec.get("proto"), 32),
+        connection_uid=_s(rec.get("uid"), 128), direction_id=_monitor_direction(rec),
+        bytes_out=_int(rec.get("orig_bytes")), bytes_in=_int(rec.get("resp_bytes")),
+    )  # fmt: skip
+    return _drop_none(row)
+
+
+def monitor_http(
+    rec: Mapping[str, Any], event: Mapping[str, Any], now: datetime, log_source: Any
+) -> dict[str, Any] | None:
+    """One Zeek ``http.log`` record as an OCSF HTTP Activity (4002) row, or None without two
+    addresses.  As in the edge's rows, ``bytes_out`` is the response's body."""
+    orig, oport, resp, rport = _monitor_ids(rec)
+    if not _s(orig) or not _s(resp):
+        return None
+    src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
+    status = _int(rec.get("status_code"))
+    row = _monitor_row("http", "http_activity", rec, event, now, 0, 0, None, log_source)
+    row.update(
+        http_method=_s(rec.get("method"), 16), url=_s(rec.get("uri"), 2048),
+        http_status=status if status and 100 <= status <= 599 else None,
+        user_agent=_s(rec.get("user_agent"), 512), src_endpoint=src, dst_endpoint=dst,
+        host_name=_s(rec.get("host"), 253),
+        bytes_in=_int(rec.get("request_body_len")), bytes_out=_int(rec.get("response_body_len")),
+    )  # fmt: skip
+    return _drop_none(row)
+
+
+def monitor_record(
+    rec: Any, event: Mapping[str, Any], now: datetime, log_source: Any
+) -> tuple[str, dict[str, Any]] | None:
+    """(table, row) of one Zeek record of a kind the lake has a table for, or None."""
+    for test, table, build in (
+        (_is_monitor_dns, "dns_activity", monitor_dns),
+        (_is_monitor_http, "http_activity", monitor_http),
+        (_is_monitor_conn, "network_activity", monitor_conn),
+    ):
+        if test(rec):
+            row = build(rec, event, now, log_source)
+            return (table, row) if row else None
+    return None
+
+
+def _siem_monitor_record(event: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The Zeek record a SIEM event carries, or None.  The sensor's agent ships Zeek's JSON logs to
+    the SIEM, so the record is the event's ``full_log`` verbatim (whichever decoder the manager
+    chose: ``zeek-dns`` keeps only a few fields in ``data``, ``json`` keeps them all as strings, so
+    the line itself is the one complete, typed copy)."""
     line = event.get("full_log")
-    if not isinstance(line, str) or not line.startswith("{") or '"query"' not in line:
+    if not isinstance(line, str) or not line.startswith("{") or 'orig_h"' not in line:
         return None
     try:
         rec = json.loads(line)
     except ValueError:
         return None
-    return rec if _is_monitor_dns(rec) and _monitor_ids(rec)[0] is not None else None
+    return rec if isinstance(rec, Mapping) and _monitor_ids(rec)[0] is not None else None
 
 
 def siem(
@@ -514,11 +636,9 @@ def siem(
         "authentication_failures",
         "invalid_login",
     } or decoder in {"sshd", "pam"}:
-        user = _first(
-            data.get("dstuser"),
-            data.get("srcuser"),
-            _get(data, "win", "eventdata", "targetUserName"),
-        )
+        logon = _get(data, "win", "eventdata")  # a Windows logon (Security 4624, 4625)
+        logon = logon if isinstance(logon, Mapping) else {}
+        user = _first(data.get("dstuser"), data.get("srcuser"), logon.get("targetUserName"))
         ok = "authentication_success" in gset or "accepted" in (full or "").lower()
         fail = bool(gset & {"authentication_failed", "authentication_failures", "invalid_login"})
         if _s(user):
@@ -536,8 +656,12 @@ def siem(
             )
             row.update(
                 user_name=_s(user, 128),
-                src_endpoint=_endpoint(data.get("srcip"), data.get("srcport")),
+                src_endpoint=_endpoint(
+                    _first(data.get("srcip"), _win_address(logon.get("ipAddress"))),
+                    _first(data.get("srcport"), _win_address(logon.get("ipPort"))),
+                ),
                 auth_protocol=decoder or None,
+                logon_type_id=_int(logon.get("logonType")),
             )
             out.append(("authentication", _drop_none(row)))
 
@@ -603,7 +727,8 @@ def siem(
             "siem",
         )
         row.update(
-            file_path=_s(sc.get("path"), 1024), file_hash_sha256=_s(sc.get("sha256_after")),
+            file_path=_s(sc.get("path"), 1024), file_name=_base_name(sc.get("path")),
+            file_hash_sha256=_s(sc.get("sha256_after")), file_size=_int(sc.get("size_after")),
             user_name=_s(sc.get("uname_after")), host_name=_s(agent_name),
         )  # fmt: skip
         out.append(("file_activity", _drop_none(row)))
@@ -617,9 +742,7 @@ def siem(
     exe = _first(_get(audit, "exe"), _get(win, "image"))
     # the lake requires process_name: the executable's base name, else the command line's argv[0]
     # (an auditd EXECVE record without its SYSCALL half carries a0..aN and no exe)
-    name = _process_name(exe) or _process_name(
-        _first(_get(audit, "execve", "a0"), _argv0(_s(cmd, 4096)))
-    )
+    name = _base_name(exe) or _base_name(_first(_get(audit, "execve", "a0"), _argv0(_s(cmd, 4096))))
     if name:
         row = _row(
             "process_activity",
@@ -637,6 +760,11 @@ def siem(
             process_name=name,
             process_path=_s(exe, 1024), process_cmd_line=redact_command_line(_s(cmd, 4096)),
             process_pid=_int(_first(_get(audit, "pid"), _get(win, "processId"))),
+            # auditd carries only the parent's pid; Sysmon (parentImage) and Security 4688 also its path
+            parent_process_name=_base_name(
+                _first(_get(win, "parentImage"), _get(win, "parentProcessName"))
+            ),
+            parent_process_pid=_int(_first(_get(audit, "ppid"), _get(win, "parentProcessId"))),
             user_name=_s(_first(_get(audit, "auid"), _get(win, "user"))), host_name=_s(agent_name),
         )  # fmt: skip
         out.append(("process_activity", _drop_none(row)))
@@ -645,13 +773,13 @@ def siem(
     if access:
         out.append(("http_activity", access))
 
-    # Zeek's dns.log reaches the lake through the SIEM (the sensor's agent ships it), not through the
-    # sensor stream; before this nothing mapped it and soc.dns_activity stayed empty.
-    mon = _siem_monitor_dns(event)
+    # Zeek's logs reach the lake through the SIEM (the sensor's agent ships them), not through the
+    # sensor stream; a record nothing maps here leaves its table empty.
+    mon = _siem_monitor_record(event)
     if mon is not None:
-        dns = monitor_dns(mon, event, now, _first(agent_name, "network-monitor"))
-        if dns:
-            out.append(("dns_activity", dns))
+        made = monitor_record(mon, event, now, _first(agent_name, "network-monitor"))
+        if made:
+            out.append(made)
 
     if (
         decoder in {"web-accesslog", "json"}
@@ -836,46 +964,8 @@ def sensor(
             return [("network_activity", _drop_none(row))]
         return []
     # Zeek (JSON logs)
-    orig, resp = event.get("id.orig_h"), event.get("id.resp_h")
-    if orig is None and isinstance(event.get("id"), Mapping):
-        orig, resp = _get(event, "id", "orig_h"), _get(event, "id", "resp_h")
-        oport, rport = _get(event, "id", "orig_p"), _get(event, "id", "resp_p")
-    else:
-        oport, rport = event.get("id.orig_p"), event.get("id.resp_p")
-    if _is_monitor_dns(event):
-        row = monitor_dns(event, event, now, "network-monitor")
-        return [("dns_activity", row)] if row else []
-    src, dst = _endpoint(orig, oport), _endpoint(resp, rport)
-    if not src or not dst:
-        return []
-    if "method" in event and ("uri" in event or "host" in event):
-        row = _row(
-            "http_activity", event, seed, now, 0, 1, 0, None, "network-monitor", "network-monitor"
-        )
-        row.update(
-            http_method=_s(event.get("method"), 16), url=_s(event.get("uri"), 2048), http_status=_int(event.get("status_code")),
-            user_agent=_s(event.get("user_agent"), 512), src_endpoint=src, dst_endpoint=dst, host_name=_s(event.get("host")),
-        )  # fmt: skip
-        return [("http_activity", _drop_none(row))]
-    if "proto" in event and ("conn_state" in event or "orig_bytes" in event or "duration" in event):
-        row = _row(
-            "network_activity",
-            event,
-            seed,
-            now,
-            6,
-            1,
-            1,
-            None,
-            "network-monitor",
-            "network-monitor",
-        )
-        row.update(
-            src_endpoint=src, dst_endpoint=dst, protocol_name=_s(event.get("proto"), 32), connection_uid=_s(event.get("uid"), 128),
-            direction_id=0, bytes_out=_int(event.get("orig_bytes")), bytes_in=_int(event.get("resp_bytes")),
-        )  # fmt: skip
-        return [("network_activity", _drop_none(row))]
-    return []
+    made = monitor_record(event, event, now, "network-monitor")
+    return [made] if made else []
 
 
 MAPPERS = {"siem": siem, "syslog": syslog, "sensor": sensor}
@@ -917,7 +1007,9 @@ def map_event(
         "decoder_name": _s(_get(event, "decoder", "name"), 128),
         "agent_id": _s(_get(event, "agent", "id"), 64),
         "agent_name": _s(_get(event, "agent", "name"), 256),
+        "agent_ip": _s(_get(event, "agent", "ip"), 45),
         "rule_id": _s(_get(event, "rule", "id"), 64),
+        "rule_level": _rule_level(_get(event, "rule", "level")),
         "full_log": _s(event.get("full_log"), 8192),
         "raw": json.dumps({k: v for k, v in event.items() if k != "labels"}, sort_keys=True, separators=(",", ":"), default=str)[:65536],
         "labels": _labels(event),
