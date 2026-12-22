@@ -6,8 +6,18 @@ argument_specs:
       auditd_rule_groups: &groups
         type: list
         elements: str
-        description: "The rule groups to load: identity, privilege, sshd, modules, time (all five is the documented set), and on request commands (root's commands in a non-root account's login session, with their arguments)."
+        description: "The rule groups to load: identity, privilege, sshd, modules, time (all five is the documented set), and on request commands (root's commands in a non-root account's login session, with their arguments) and log_tamper (logs and shell history deleted, renamed or cut short)."
         required: true
+      auditd_log_tamper_writers: &writers
+        type: list
+        elements: str
+        description: "Group log_tamper: programs whose own work under /var/log is not recorded."
+        default: [/usr/sbin/logrotate, /usr/lib/systemd/systemd-journald, /usr/sbin/rsyslogd, /usr/bin/dpkg]
+      auditd_log_tamper_history_files: &histories
+        type: list
+        elements: str
+        description: "Group log_tamper: shell history files whose removal is recorded."
+        default: [/root/.bash_history]
       auditd_max_log_file: &max
         type: int
         description: Rotate the audit log at this size (MB).

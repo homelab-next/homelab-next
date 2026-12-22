@@ -3178,6 +3178,28 @@ def test_auditd_health_looks_for_the_commands_key(first):
     assert "no rule is loaded for privileged_exec" in results[1][1]
 
 
+def _first(tmp_path):
+    v = auditd_vars(tmp_path, auditd_rule_groups=["log_tamper"])
+    return {"role": "auditd", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_auditd_log_tamper_group_leaves_the_log_writers_out_before_it_records(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    lines = [
+        line
+        for line in (tmp_path / "50-homelabnext.rules").read_text().splitlines()
+        if line.startswith("-")
+    ]
+    never = [i for i, line in enumerate(lines) if line.startswith("-a never,exit")]
+    keyed = [i for i, line in enumerate(lines) if line.endswith("-k log_tamper")]
+    assert len(never) == 4 and len(keyed) == 5 and max(never) < min(keyed)
+    # one exe field to a rule: the kernel refuses a second
+    assert all(line.count("-F exe") <= 1 for line in lines)
+    assert "-F path=/root/.bash_history -F exe!=/usr/bin/bash" in lines[-1]
+
+
 AUDIT_STATES = [
     ("-w /etc/passwd -p wa -k hnx-identity\n-a always,exit -S adjtimex -F key=hnx-time\n", "enabled 1\n", True),
     ("-w /etc/passwd -p wa -k hnx-identity\n", "enabled 1\n", False),
