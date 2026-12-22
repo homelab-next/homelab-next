@@ -30,7 +30,9 @@ front and lets in only the groups of `roles`) and is public only where the overl
 The newest FlareSolverr release (v3.5.2) holds a Chromium older than the fixes for CVE-2026-87491 and
 CVE-2026-125350. `image/Dockerfile` builds the same upstream image (same reference and digest) with only
 Debian's `chromium` packages upgraded to one exact version, and moves the new driver to where the
-application reads it. Using it is optional: with the upstream pin the role works as before.
+application reads it. It also adds one line to the application, so the browser starts on `about:blank`:
+chromedriver attaching to Chromium 156 on its new tab page gets no answer and FlareSolverr does not start.
+Using it is optional: with the upstream pin the role works as before.
 
 **Build** (a checkout of this repository, on a machine with the network and the containerd image store):
 

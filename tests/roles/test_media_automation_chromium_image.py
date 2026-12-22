@@ -77,6 +77,12 @@ def test_the_dockerfile_builds_on_the_image_the_role_pins():
     assert [x for x in lines if x.startswith("USER ")] == ["USER root", "USER flaresolverr"]
 
 
+def test_the_browser_starts_on_a_blank_page():
+    # without it chromedriver never answers on Chromium 156's new tab page and the container does not start
+    text = (MODULE / "image" / "Dockerfile").read_text()
+    assert "options.add_argument('about:blank')" in text and "did not go into utils.py" in text
+
+
 def test_the_derived_reference_is_accepted_and_rendered(tmp_path):
     r = run_role(tmp_path, ROLE, "main", mv(tmp_path, **{VAR: DERIVED}), env=SECRETS)
     assert r.returncode == 0, r.stdout + r.stderr

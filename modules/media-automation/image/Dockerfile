@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # The upstream FlareSolverr image with only its Chromium upgraded (modules/media-automation/README.md,
 # "Own image with a newer Chromium"): the upstream's newest release holds a Chromium older than the
-# fixes for CVE-2026-87491 and CVE-2026-125350. Everything else, the application, its version, user,
-# entrypoint, command and ports, is the upstream's. FROM is the reference the role's default pins
+# fixes for CVE-2026-87491 and CVE-2026-125350. One line is added to the application (utils.py): the
+# browser starts on about:blank, because chromedriver attaching to Chromium 156 on its new tab page
+# never gets an answer and FlareSolverr does not start. Everything else, the application, its version,
+# user, entrypoint, command and ports, is the upstream's. FROM is the reference the role's default pins
 # (tests hold the two together); move them in one change.
 #   docker build --provenance=false --sbom=false -t <repository>:<tag> modules/media-automation/image
 FROM ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
@@ -33,6 +35,8 @@ RUN set -eu; \
     done; \
     listing | awk '$1 != "chromium"' > /tmp/other.after; \
     cmp /tmp/other.before /tmp/other.after || { echo "a package other than Chromium's changed"; exit 1; }; \
+    sed -i "s/^\( *\)options\.add_argument('--no-sandbox')$/&\n\1options.add_argument('about:blank')/" /app/utils.py; \
+    [ "$(grep -c "options.add_argument('about:blank')" /app/utils.py)" = 1 ] || { echo "the start page line did not go into utils.py"; exit 1; }; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /tmp/other.before /tmp/other.after
 USER flaresolverr
