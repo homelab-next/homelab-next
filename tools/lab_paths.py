@@ -14,7 +14,7 @@
 #     "2": the changed paths could not be read
 """Which changes can affect the lab-in-a-box smoke (``compose/lab-in-a-box/smoke.sh``).
 
-CI's ``lab-in-a-box`` job brings the real stack up on a pull request (and a push to main) only
+CI's ``lab-in-a-box`` job brings the real stack up on a pull request (and in the merge queue, and on a push to main the queue did not run green) only
 when the change touches one of :data:`LAB_PATHS`, and ``lab-gateway`` its optional LLM gateway
 profile on the same decision (the profile's services are in the compose file, so the derivation
 below covers them too); ``lab-ok`` is the one check that sums both up, so a change that touches

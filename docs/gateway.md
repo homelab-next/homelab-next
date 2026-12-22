@@ -325,8 +325,8 @@ usage record apply, and the usage record is a `chat` call under the caller's key
 ## Conformance in CI
 
 CI's `gateway-conformance` job (`.github/workflows/ci.yml`, ADR-0038 decision 7 as ADR-0026
-amends it) runs the `inference` suite against this binary on every pull request and every push to
-`main`, and `go-ok` (the Go modules' one stable check) passes only when it passed. Its steps are
+amends it) runs the `inference` suite against this binary on every pull request and in the merge
+queue (and on a push to `main` the queue did not run green), and `go-ok` (the Go modules' one stable check) passes only when it passed. Its steps are
 [`tools/gateway_conformance.sh`](../tools/gateway_conformance.sh):
 
 1. build `orchestrator/cmd/gateway` with the Go version `orchestrator/go.mod` names

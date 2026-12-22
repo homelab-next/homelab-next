@@ -156,7 +156,8 @@ def test_fast_cli_gates_pass_on_the_repository_in_ci_s_invariants_job():
     jobs = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())["jobs"]
     runs = [s.get("run", "") for s in jobs["precheck"]["steps"]]
     assert any(r.strip().startswith("make precheck") for r in runs), runs
-    assert "if" not in jobs["precheck"]
+    # its one condition: skipped on a push to main whose commit the merge queue already ran green
+    assert jobs["precheck"]["if"] == "${{ !cancelled() && needs.lane.outputs.proven != 'true' }}"
     assert "invariants run examples/registers/invariants.yml --fast" in precheck_commands()
 
 
