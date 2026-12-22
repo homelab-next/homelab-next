@@ -21,7 +21,7 @@ to read sudoers). The key and the sudo line go away when the public key is set b
 
 ## Output
 
-`/var/lib/hnx-modules/identity-roster/roster.json` on the collector, and `hnx_identity_roster_*`
+`/var/lib/hnx-modules/identity-roster/roster.json` on the collector (readable by the collector user and root), and `hnx_identity_roster_*`
 gauges in the node exporter's textfile directory (something must scrape them).
 
 - A host that did not answer is in `not_measured`, and **every** fleet total is `null`.

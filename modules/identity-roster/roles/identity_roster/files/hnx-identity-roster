@@ -139,7 +139,8 @@ def write(path, text):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(text)
-    os.chmod(tmp, 0o640)
+    # the collector user's alone: root publishes the textfile copy, nothing else reads either file
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 

@@ -140,6 +140,12 @@ def test_an_answer_that_is_not_exactly_the_counts_is_no_answer(answer):
     assert roster.parse(answer) is None
 
 
+def test_a_written_document_is_the_collectors_alone(tmp_path):
+    path = tmp_path / "roster.json"
+    roster.write(str(path), "{}")
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
 def test_a_run_writes_both_documents_and_pins_the_host_key(tmp_path, monkeypatch):
     seen = []
 
