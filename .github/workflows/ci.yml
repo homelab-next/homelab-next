@@ -617,6 +617,83 @@ jobs:
           # the hosted sudo ignores -E: HNX_REQUIRE_TOOLS is handed to env by name, or a missing tool skips here
           sudo -E env "PATH=$PATH" "HOME=$HOME" "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" python -m pytest -q -rs -m "not experimental" "$ROOT_TESTS"
 
+  # The way back to a root token (LL-566), rehearsed against the secret store's real pinned release:
+  # the archive the role installs, refused unless its sha256 is the role's own.  It runs only when
+  # the role (the pin and its checksums with it), the test or this job changes; otherwise the decide
+  # step says so and the job passes with nothing run, so it always reports under its name.  A skip
+  # of the test is a failure here.
+  secret-store-recovery:
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the base commit
+          persist-credentials: false
+      - name: does the change touch the role, the test or this job?
+        id: decide
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HNX_PUSH_BEFORE: ${{ github.event.before }}
+          RECOVERY_PATHS: 'tests/roles/test_secret_store_recovery\.py|tests/suite_policy\.py|\.github/workflows/ci\.yml'
+        run: |
+          set -euo pipefail
+          base=$(python3 -m homelabnext.gitbase)
+          # read the whole list first: grep -q closing the pipe early would read as "not affected"
+          changed=$(git diff --name-only "$base" HEAD)
+          # the secret store's role, found as the test finds it: the one with the admin socket option
+          defaults=$(grep -l '_admin_socket:' ansible/roles/*/defaults/main.yml)
+          role=${defaults%/defaults/main.yml}
+          test -d "$role"
+          if grep -Eq "^($role/|($RECOVERY_PATHS)\$)" <<< "$changed"; then
+            echo "affected=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "affected=false" >> "$GITHUB_OUTPUT"
+            echo "nothing the rehearsal reads changed: it is not run"
+          fi
+      - uses: ./.github/actions/python-deps
+        if: steps.decide.outputs.affected == 'true'
+        with:
+          python-version: "3.13"
+          extras: test,ansible
+      - name: fetch the pinned release, refused unless its sha256 is the role's
+        if: steps.decide.outputs.affected == 'true'
+        run: |
+          set -euo pipefail
+          pin=$(python3 - <<'PIN'
+          import pathlib
+
+          import yaml
+
+          roles = sorted(pathlib.Path("ansible/roles").glob("*/defaults/main.yml"))
+          d = yaml.safe_load(next(p for p in roles if "_admin_socket:" in p.read_text()).read_text())
+          (name,) = [k.removesuffix("_admin_socket") for k in d if k.endswith("_admin_socket")]
+          v = d[f"{name}_version"]
+          assert d[f"{name}_checksums_release"] == v, "the checksums are another release's"
+          print(f'{d[f"{name}_release_repository"]}/v{v}/{name}_{v}_linux_amd64.tar.gz', d[f"{name}_checksums"]["amd64"])
+          PIN
+          )
+          read -r url sum <<< "$pin"
+          mkdir "$RUNNER_TEMP/secret-store"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/secret-store/release.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/secret-store/release.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/secret-store/release.tar.gz" -C "$RUNNER_TEMP/secret-store" bao
+      - name: the recovery rehearsal against the pinned release; may not skip
+        if: steps.decide.outputs.affected == 'true'
+        env:
+          HNX_REQUIRE_TOOLS: bao
+          RECOVERY_TESTS: tests/roles/test_secret_store_recovery.py
+        # the report is read back, so a skip for any reason fails this step
+        run: |
+          set -euo pipefail
+          export HNX_BAO="$RUNNER_TEMP/secret-store/bao"
+          report="$RUNNER_TEMP/secret-store-recovery.xml"
+          python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "$RECOVERY_TESTS"
+          grep -Eq 'errors="0" failures="0" skipped="0" tests="[1-9][0-9]*"' "$report" ||
+            { echo "::error::the recovery rehearsal did not run whole"; exit 1; }
+
   # The broker role's handler units, for real (ADR-0054 step 8): accounts, root-owned units and a
   # probe handler that runs as its own user under the hardened units.  Hosted only: the job
   # changes its host, so it never runs on the self-hosted pool.
