@@ -101,6 +101,9 @@ def _blind_sentences(s: Mapping[str, Any]) -> list[str]:
         return ["Who reported could not be read."]
     if status == "empty":
         return ["No sender reported anything in the last 24 hours."]
+    if status == "stale":
+        newest = s["newest"][:16].replace("T", " ")
+        return [f"Nothing has arrived from any sender since {newest} UTC."]
     quiet = len(s["silent"]) + s["silent_more"]
     gone = (
         "none that reported earlier this week went silent"

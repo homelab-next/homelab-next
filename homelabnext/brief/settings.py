@@ -20,6 +20,7 @@ password is a file, named here, that only its owner may read.
             private_hosts: [host-x]}   # their findings are counted; titles are not copied
     blind_spots:               # all optional
       max_names: 2000
+      stale_hours: 2           # no event from anyone for this long before the end is stale
       not_covered:             # written by the operator; shown as theirs
         - "Router logs arrive as plain syslog."
 """
@@ -55,6 +56,7 @@ class FiredConfig:
 @dataclass(frozen=True)
 class BlindConfig:
     max_names: int = 2000
+    stale_hours: int = 2
     not_covered: tuple[str, ...] = ()
 
 
@@ -110,7 +112,9 @@ def settings_from(doc: Any) -> BriefSettings:
     private = fired.get("private_hosts", [])
     if not isinstance(private, list) or not all(isinstance(x, str) and x for x in private):
         raise SettingsError("fired.private_hosts is a list of host names")
-    blind = _section(top.get("blind_spots", {}), "blind_spots", {"max_names", "not_covered"})
+    blind = _section(
+        top.get("blind_spots", {}), "blind_spots", {"max_names", "not_covered", "stale_hours"}
+    )
     lines = blind.get("not_covered", [])
     if (
         not isinstance(lines, list)
@@ -134,6 +138,7 @@ def settings_from(doc: Any) -> BriefSettings:
         blind=BlindConfig(
             max_names=_int(blind, "max_names", 2000, 1, 100000, "blind_spots"),
             not_covered=tuple(x.strip() for x in lines),
+            stale_hours=_int(blind, "stale_hours", 2, 1, 24, "blind_spots"),
         ),
     )
 

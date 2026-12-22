@@ -25,8 +25,8 @@ them with the seven days before. A written date is left alone unless `--replace`
 | Honeypot | the decoy's event table | no source yet |
 | Our own agents | the agent audit table | no source yet |
 
-A section is `ok`, `empty` (the source holds nothing for the window), `stale` (the newest finding is
-older than `stale_hours` at the window's end), `failed` (the read failed or hit its row limit) or
+A section is `ok`, `empty` (the source holds nothing for the window), `stale` (the newest event is
+older than `stale_hours` at the window's end: 6 for findings, 2 for the raw archive), `failed` (the read failed or hit its row limit) or
 `no_source`. None of the last four is shown as a zero or as all clear.
 
 "Who reported" can only compare with itself: a sender that was never seen this week is not listed,
@@ -50,6 +50,7 @@ or provider, and the schema refuses one that does not.
 
 ## Commands
 
+A written date that says a source could not be read is written again by the next `write`.
 `write` exits 0 (written, or already written), 1 (written, but a source could not be read), 2
 (nothing written: settings, lake login or disk), 100 (unexpected). `check` loads the settings.
 `show` prints a stored brief as text.

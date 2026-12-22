@@ -148,6 +148,7 @@
                 "rows",
                 "more",
                 "new",
+                "new_high",
                 "left_out",
                 "bar",
                 "history_days"
@@ -274,6 +275,10 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 7
+                },
+                "new_high": {
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
             },
@@ -377,6 +382,7 @@
                 "status": {
                   "enum": [
                     "ok",
+                    "stale",
                     "empty"
                   ]
                 },

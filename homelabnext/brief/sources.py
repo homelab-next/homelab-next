@@ -108,17 +108,17 @@ def _query(lake: Any, sql: str, params: dict[str, Any], what: str) -> list[dict[
         raise SourceError(f"the {what} read failed ({type(exc).__name__})") from None
 
 
-def _table(catalog: str, name: str) -> str:
+def _table(space: str, name: str) -> str:
     try:
-        return quote_table(f"{catalog}.soc.{name}")
+        return quote_table(f"{space}.{name}")
     except LakeError:
-        raise SourceError("the catalog name is not a plain identifier") from None
+        raise SourceError("the catalog or namespace name is not a plain identifier") from None
 
 
-def fired_sql(dialect: str, catalog: str, max_rows: int) -> tuple[str, str]:
+def fired_sql(dialect: str, space: str, max_rows: int) -> tuple[str, str]:
     """(the grouped read, the count of what it leaves out); values ``:since``, ``:until``,
     ``:bar``."""
-    table = _table(catalog, "detection_finding")
+    table = _table(space, "detection_finding")
     host, product, uid, time, title, _hour = finding_columns(dialect)
     if dialect == "json-text":
         techs = 'group_concat("attack_techniques")'
@@ -143,9 +143,9 @@ def fired_sql(dialect: str, catalog: str, max_rows: int) -> tuple[str, str]:
 
 
 def read_fired(
-    lake: Any, catalog: str, window: tuple[datetime, datetime], cfg: FiredConfig
+    lake: Any, space: str, window: tuple[datetime, datetime], cfg: FiredConfig
 ) -> FiredWindow:
-    read, left = fired_sql(dialect_of(lake), catalog, cfg.max_rows)
+    read, left = fired_sql(dialect_of(lake), space, cfg.max_rows)
     params = {"since": window[0], "until": window[1], "bar": cfg.bar}
     rows = _query(lake, read, params, "findings")
     if len(rows) > cfg.max_rows:
@@ -171,22 +171,22 @@ def read_fired(
     return FiredWindow(out, left_out, max(times) if times else None)
 
 
-def senders_sql(catalog: str, limit: int) -> str:
+def senders_sql(space: str, limit: int) -> str:
     return (
         f'SELECT "agent_name" AS agent_name, count(*) AS n, max("time") AS newest '
-        f"FROM {_table(catalog, 'raw_archive')} "
+        f"FROM {_table(space, 'raw_archive')} "
         f'WHERE "time" >= :since AND "time" < :until '
         f'GROUP BY "agent_name" LIMIT {int(limit) + 1}'
     )
 
 
 def read_senders(
-    lake: Any, catalog: str, window: tuple[datetime, datetime], max_names: int
+    lake: Any, space: str, window: tuple[datetime, datetime], max_names: int
 ) -> tuple[dict[str, datetime], int]:
     """(sender name -> newest event, events with no sender name)."""
     dialect_of(lake)
     params = {"since": window[0], "until": window[1]}
-    rows = _query(lake, senders_sql(catalog, max_names), params, "raw archive")
+    rows = _query(lake, senders_sql(space, max_names), params, "raw archive")
     if len(rows) > max_names:
         raise SourceError(f"more than {max_names} sender names: refusing a partial read")
     seen: dict[str, datetime] = {}

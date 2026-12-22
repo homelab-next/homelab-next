@@ -42,7 +42,8 @@
       "new": 0,
       "left_out": 0,
       "bar": 3,
-      "history_days": 0
+      "history_days": 0,
+      "new_high": 0
     },
     "wild": {
       "status": "no_source"

@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import words
-from .settings import FiredConfig
+from .settings import BlindConfig, FiredConfig
 from .sources import DAYS, FiredRow, FiredWindow
 
 __all__ = [
@@ -84,6 +84,7 @@ def fired_section(
         "rows": [],
         "more": 0,
         "new": 0,
+        "new_high": 0,
         "left_out": today.left_out,
         "bar": cfg.bar,
         "history_days": len(held),
@@ -138,11 +139,15 @@ def fired_section(
         "rows": rows[: cfg.show],
         "more": max(len(rows) - cfg.show, 0),
         "new": sum(1 for r in rows if r["reading"] == "new"),
+        # counted over every row, before the list is cut to what is shown
+        "new_high": sum(1 for r in rows if r["reading"] == "new" and r["severity_id"] >= 4),
     }
 
 
 def blind_section(
-    per_window: Sequence[tuple[Mapping[str, datetime], int]], not_covered: Sequence[str]
+    per_window: Sequence[tuple[Mapping[str, datetime], int]],
+    end: datetime,
+    cfg: BlindConfig,
 ) -> dict[str, Any]:
     """``per_window``: (sender -> newest, unnamed events), newest window first."""
     today, unnamed = per_window[0]
@@ -153,8 +158,14 @@ def blind_section(
     silent = sorted((name for name in week if name not in today), key=lambda n: (week[n], n))
     everyone = set(week) | set(today)
     newest = max([*today.values(), *week.values()], default=None)
+    if not today and not unnamed:
+        status = "empty"
+    elif today and end - max(today.values()) > timedelta(hours=cfg.stale_hours):
+        status = "stale"  # everyone reported early in the window, then nothing arrived
+    else:
+        status = "ok"
     return {
-        "status": "ok" if today or unnamed else "empty",
+        "status": status,
         "error": "",
         "newest": iso(newest),
         "seen_24h": len(today),
@@ -163,7 +174,7 @@ def blind_section(
         "silent": [{"name": _cut(n, 253), "last_seen": iso(week[n])} for n in silent[:MAX_SILENT]],
         "silent_more": max(len(silent) - MAX_SILENT, 0),
         "not_covered": [
-            {"text": _cut(t, 300), "written_by": _written_by_operator()} for t in not_covered
+            {"text": _cut(t, 300), "written_by": _written_by_operator()} for t in cfg.not_covered
         ],
     }
 
@@ -182,8 +193,7 @@ def needs_you(sections: Mapping[str, Mapping[str, Any]]) -> list[dict[str, str]]
     blind = sections["blind_spots"]
     if blind["status"] != "failed" and blind["silent"]:
         add("silent-hosts", count=len(blind["silent"]) + blind["silent_more"])
-    fired = sections["fired"]
-    high = sum(1 for r in fired.get("rows", ()) if r["reading"] == "new" and r["severity_id"] >= 4)
+    high = sections["fired"].get("new_high", 0)
     if high:
         add("new-high", count=high)
     return out

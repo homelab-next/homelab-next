@@ -249,3 +249,43 @@ def test_no_title_of_a_private_host_reaches_the_brief(tmp_path):
     assert titles["siem:mine"] == "Title withheld (private host)"
     assert titles["siem:shared"] == "shared title"
     assert "my own machine" not in json.dumps(doc) and "private title" not in json.dumps(doc)
+
+
+def test_a_new_high_alert_cut_from_the_list_still_needs_a_person(tmp_path):
+    lake = quiet_week()
+    for i in range(8):
+        lake.finding("host-a", END - i * D - H, rule="always-critical", sev=5)
+    lake.finding("host-a", END - H, rule="new-high", sev=4)
+    doc = doc_of(lake, tmp_path, fired={"show": 1})
+    assert [r["rule"] for r in doc["sections"]["fired"]["rows"]] == ["siem:always-critical"]
+    assert [i["kind"] for i in doc["needs_you"]] == ["new-high"]
+
+
+def test_a_raw_archive_that_stopped_is_stale_never_all_reporting(tmp_path):
+    lake = Lake()
+    for i in range(8):
+        lake.sent("host-a", END - i * D - 23 * H)
+    doc = doc_of(lake, tmp_path)
+    assert doc["sections"]["blind_spots"]["status"] == "stale"
+    assert "Nothing has arrived from any sender since 2026-03-09 13:00" in doc["summary"]["text"]
+    assert not store.validate(doc)
+
+
+def test_a_brief_with_a_failed_source_is_written_again(tmp_path, capsys):
+    lake = quiet_week()
+    lake.fail = "raw_archive"
+    assert run(tmp_path, lake, "write") == 1
+    assert run(tmp_path, lake, "write") == 1  # still failing: never a quiet success
+    lake.fail = ""
+    assert run(tmp_path, lake, "write") == 0
+    doc = store.read(tmp_path / "state/briefs", "2026-03-10")
+    assert doc["sections"]["blind_spots"]["status"] == "ok"
+    capsys.readouterr()
+
+
+def test_the_namespace_setting_names_the_tables_read(tmp_path):
+    lake = quiet_week()
+    conf = settings(tmp_path)
+    object.__setattr__(conf, "lake", {**conf.lake, "namespace": "other"})
+    cli.make_document(lake, conf, END, NOW)
+    assert all(f'"{CAT}"."other".' in sql for sql, _ in lake.statements)

@@ -6,7 +6,7 @@
 ``show --config FILE [--date D]``  one stored brief as text
 
 The brief covers the 24 hours that end at ``window_end_hour`` UTC.  A date that is already
-written is left alone unless ``--replace``.  Nothing here notifies anyone and nothing deletes.
+written is left alone unless ``--replace``, or it says that a source could not be read.  Nothing here notifies anyone and nothing deletes.
 
 Exit: 0 written, or already written; 1 written but a source could not be read (the document says
 so, and the failed unit shows it); 2 settings or lake login unusable, or the document could not
@@ -60,17 +60,17 @@ def make_document(
     lake: Any, settings: BriefSettings, end: datetime, generated_at: datetime
 ) -> dict[str, Any]:
     """Each source is read on its own: a failed one fails its section only."""
-    catalog = str(settings.lake["catalog"])
+    space = f"{settings.lake['catalog']}.{settings.lake.get('namespace', 'soc')}"
     spans = windows(end)
     sections: dict[str, Any] = {}
     try:
-        found = [read_fired(lake, catalog, w, settings.fired) for w in spans]
+        found = [read_fired(lake, space, w, settings.fired) for w in spans]
         sections["fired"] = build.fired_section(found, end, settings.fired)
     except (SourceError, LakeError) as exc:
         sections["fired"] = build.failed(str(exc))
     try:
-        seen = [read_senders(lake, catalog, w, settings.blind.max_names) for w in spans]
-        sections["blind_spots"] = build.blind_section(seen, settings.blind.not_covered)
+        seen = [read_senders(lake, space, w, settings.blind.max_names) for w in spans]
+        sections["blind_spots"] = build.blind_section(seen, end, settings.blind)
     except (SourceError, LakeError) as exc:
         sections["blind_spots"] = build.failed(str(exc))
     return build.document(
@@ -116,11 +116,17 @@ def _write(ns: argparse.Namespace, settings: BriefSettings, open_lake: Callable,
     now = ns.now or clock()
     end = window_end(now, settings.window_end_hour, ns.date)
     day = end.date().isoformat()
-    if not ns.replace and day in store.dates(settings.briefs_dir):
-        print(f"hnx brief: {day} is already written")
-        return 0
+    replace = ns.replace
+    if not replace and day in store.dates(settings.briefs_dir):
+        # a brief that says a source could not be read is written again; a whole one, or a file
+        # that cannot be read (BriefError, exit 2), is left as it is
+        written = store.read(settings.briefs_dir, day)
+        if not any(s["status"] == "failed" for s in written["sections"].values()):
+            print(f"hnx brief: {day} is already written")
+            return 0
+        replace = True
     doc = make_document(open_lake(settings), settings, end, now)
-    path = store.write(settings.briefs_dir, doc, replace=ns.replace)
+    path = store.write(settings.briefs_dir, doc, replace=replace)
     if path is None:
         print(f"hnx brief: {day} is already written")
         return 0
