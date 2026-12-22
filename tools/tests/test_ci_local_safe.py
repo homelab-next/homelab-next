@@ -177,17 +177,19 @@ def test_the_hook_takes_a_partial_stamp_and_shows_what_was_not_placed(tmp_path):
 
 # -- no process outlives a run --------------------------------------------------------------------
 
-#: a test that leaves a child, and one in a session of its own, and then sleeps
+#: a test that leaves a child, one in a session of its own, and one that is also orphaned
 SLEEPER = """
     import os, subprocess, time
 
     def test_sleeps():
         kids = [subprocess.Popen(["sleep", "300"]),
                 subprocess.Popen(["sleep", "300"], start_new_session=True)]
+        sh = "setsid sleep 300 >/dev/null 2>&1 & echo $!"
+        orphan = int(subprocess.check_output(["sh", "-c", sh]))
         with open({pids!r} + ".part", "w") as fh:
-            fh.write(" ".join(map(str, [os.getpid(), os.getppid(), *(k.pid for k in kids)])))
+            fh.write(" ".join(map(str, [os.getpid(), os.getppid(), *(k.pid for k in kids), orphan])))
         os.replace({pids!r} + ".part", {pids!r})
-        time.sleep(300)
+        time.sleep({seconds})
 """
 
 #: ci_local's own stop handling around one of its two ways to start a test run
@@ -209,6 +211,7 @@ DRIVER = """
                 ci_local.run_job(host, "test", argv, top / "job.log", {{}},
                                  netns={how!r} == "netns", cwd=top)
         finally:
+            ci_local.end_leftovers()  # as main() does before it removes BASE's checkout
             Path(top, "removed-base").write_text(str(alive(Path(top, "pids"))))
         return 0
 
@@ -242,9 +245,11 @@ def _running(pid: int) -> bool:
         ("job", signal.SIGHUP),
         ("coverage", signal.SIGTERM),
         ("netns", signal.SIGTERM),
+        ("job", None),
+        ("netns", None),
     ],
 )
-def test_a_stopped_run_leaves_no_process(tmp_path, how, signum):
+def test_a_run_leaves_no_process(tmp_path, how, signum):
     if how == "netns":
         suite_policy.require_tool(
             "unshare",
@@ -252,7 +257,9 @@ def test_a_stopped_run_leaves_no_process(tmp_path, how, signum):
             unusable="sudo -n unshare --net makes no network namespace (not available)",
         )
     pids = tmp_path / "pids"
-    (tmp_path / "test_sleeps.py").write_text(textwrap.dedent(SLEEPER.format(pids=str(pids))))
+    (tmp_path / "test_sleeps.py").write_text(
+        textwrap.dedent(SLEEPER.format(pids=str(pids), seconds=300 if signum else 0))
+    )
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "coverage_floor.py").write_text(
         "import subprocess, sys\n"
@@ -270,8 +277,9 @@ def test_a_stopped_run_leaves_no_process(tmp_path, how, signum):
         while not pids.exists() and time.monotonic() < deadline and proc.poll() is None:
             time.sleep(0.1)
         started = [int(p) for p in pids.read_text().split()]
-        proc.send_signal(signum)
-        assert proc.wait(timeout=60) == 128 + signum
+        if signum:
+            proc.send_signal(signum)
+        assert proc.wait(timeout=60) == (128 + signum if signum else 0)
         assert [p for p in started if _running(p)] == []
         # and they were gone before the point where BASE's checkout is removed
         assert (tmp_path / "removed-base").read_text() == "[]"

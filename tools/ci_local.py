@@ -49,7 +49,8 @@ that may well exercise it: the verdict is then ``PASS-PARTIAL`` and its line say
 
 **No process is left behind.**  Every child starts in a session of its own; when it ends, and
 when the run is stopped (SIGTERM, SIGINT, SIGHUP, an error), everything in that session or below it
-is ended (TERM, a bounded wait, KILL) before the BASE checkout is removed.
+is ended (TERM, a bounded wait, KILL) before the BASE checkout is removed.  A process that left its
+session and lost its parent is adopted (Linux) and ended when the jobs are done.
 
 **A failure that is the host's.**  When ``test``, ``coverage`` or ``keyorder`` fails, the failed
 test files (the failed coverage parts, the over-budget suites) are run again at BASE, on this host,
@@ -76,6 +77,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import json
 import os
 import re
@@ -378,12 +380,20 @@ def hook_allows(results: list[Result]) -> bool:
 
 
 _stop = {"held": False, "asked": 0}
+_adopting = False
+PR_SET_CHILD_SUBREAPER = 36
 
 
-def members(leader: int, running: bool, known: set[int]) -> set[int]:
-    """The live processes of ``leader``'s session, those below them, and ``known`` ones still
-    alive (a test may start a session of its own: found while its parent is there).  Empty
-    without /proc.  ``leader`` itself counts only while it is not reaped (``running``)."""
+def adopt_orphans() -> None:
+    """Have a descendant whose parent ends become this process's child (Linux), so one that also
+    left its session can still be found and ended (:func:`end_leftovers`)."""
+    global _adopting
+    if sys.platform.startswith("linux"):
+        _adopting = ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+
+
+def processes() -> dict[int, tuple[int, int]]:
+    """``pid -> (parent, session)`` of the live processes; empty without /proc."""
     table: dict[int, tuple[int, int]] = {}
     for entry in Path("/proc").glob("[0-9]*/stat"):
         try:
@@ -392,11 +402,51 @@ def members(leader: int, running: bool, known: set[int]) -> set[int]:
             continue
         if state != "Z":
             table[int(entry.parent.name)] = (int(ppid), int(session))
-    found = {p for p, (_, s) in table.items() if s == leader or p in known}
-    found |= {leader} & set(table) if running else set()
+    return table
+
+
+def with_below(table: dict[int, tuple[int, int]], found: set[int]) -> set[int]:
     while more := {p for p, (pp, _) in table.items() if pp in found} - found:
         found |= more
     return found
+
+
+def command_of(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return "?"
+    return raw.replace(b"\0", b" ").decode("utf-8", "replace").strip()[:160]
+
+
+def end_leftovers(grace: float = STOP_GRACE) -> None:
+    """End what is still below this process once every child is done: what a test detached into
+    a session of its own and then left.  Only after :func:`adopt_orphans`."""
+    if not _adopting:
+        return
+    with deferred_stop():
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            table = processes()
+            left = with_below(table, {p for p, (pp, _) in table.items() if pp == os.getpid()})
+            if not left:
+                return
+            for pid in sorted(left):
+                print(f"ci-local: NOTE ending a process left running: {pid} {command_of(pid)}")
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signum)
+            deadline = time.monotonic() + grace
+            while time.monotonic() < deadline and left & set(processes()):
+                time.sleep(0.05)
+
+
+def members(leader: int, running: bool, known: set[int]) -> set[int]:
+    """The live processes of ``leader``'s session, those below them, and ``known`` ones still
+    alive (a test may start a session of its own: found while its parent is there).  Empty
+    without /proc.  ``leader`` itself counts only while it is not reaped (``running``)."""
+    table = processes()
+    found = {p for p, (_, s) in table.items() if s == leader or p in known}
+    found |= {leader} & set(table) if running else set()
+    return with_below(table, found)
 
 
 @contextlib.contextmanager
@@ -941,6 +991,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
     finally:
+        end_leftovers()
         checkout.remove()
     if dirty:
         results.append(
@@ -1489,6 +1540,7 @@ def guarded() -> int:
     """main(), but an unexpected error still ends in a verdict line (and blocks the push)."""
     for signum in STOP_SIGNALS:
         signal.signal(signum, stop_on_signal)
+    adopt_orphans()
     try:
         return main()
     except Exception as exc:

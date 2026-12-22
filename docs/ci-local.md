@@ -80,7 +80,8 @@ ci-local: INCOMPLETE precheck test SKIPPED-orchestration-conformance SKIPPED-go-
 
 * No process outlives a run: every child starts in a session of its own, and when it ends, or the run is
   stopped (SIGTERM, SIGINT, SIGHUP, an error), everything in that session or below it gets TERM, then KILL
-  after 10 seconds, before the BASE checkout is removed.
+  after 10 seconds, before the BASE checkout is removed. A test's process that left its session and lost its
+  parent is adopted (Linux) and ended when the jobs are done, with a `NOTE` naming it.
 * `FAIL` stops at the first failed job (`--keep-going` runs the rest) and prints the tail of its log; every log
   is under `build/ci-local/`.
 * A job this host cannot run prints `SKIPPED-<job>` and the reason, and the verdict is `INCOMPLETE`, never
