@@ -2968,7 +2968,7 @@ def test_the_unit_may_write_the_gauge_only_where_a_directory_is_set(textfiles):
 
     unit = Path(ROLE) / "templates" / "alerts.service.j2"
     text = (
-        jinja2.Environment(undefined=jinja2.StrictUndefined)
+        jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)  # as Ansible
         .from_string(unit.read_text())
         .render(
             prometheus_state_dir="/s",
@@ -2980,3 +2980,4 @@ def test_the_unit_may_write_the_gauge_only_where_a_directory_is_set(textfiles):
     )
     [line] = [ln for ln in text.splitlines() if ln.startswith("ReadWritePaths=")]
     assert line == "ReadWritePaths=/s /l" + (f" -{textfiles}" if textfiles else "")
+    assert "PrivateTmp=true" in text.splitlines()

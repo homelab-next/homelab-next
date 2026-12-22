@@ -13,5 +13,5 @@ ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ promet
 Nice=10
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths={{ prometheus_state_dir }} {{ prometheus_last_run_dir }}{% if prometheus_alert_hold_textfile_dir %} -{{ prometheus_alert_hold_textfile_dir }}{% endif %}
+ReadWritePaths={{ prometheus_state_dir }} {{ prometheus_last_run_dir }}{{ (' -' ~ prometheus_alert_hold_textfile_dir) if prometheus_alert_hold_textfile_dir else '' }}
 PrivateTmp=true

@@ -976,6 +976,28 @@ def test_the_held_time_survives_a_restart_and_a_restarted_metrics_service(tmp_pa
     assert "held back until now" in bodies(notify)[0]
 
 
+@pytest.mark.parametrize("early", [False, True])
+def test_a_posted_alert_back_after_a_short_gap_is_posted_at_once(tmp_path, env, servers, early):
+    """Posted because its hold ran out, or early in doubt: never held again after a short gap."""
+    metrics, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [watchdog(), started("JobFailed", age=0 if early else 3700)],
+        [hold(3600, "JobFailed")],
+    )
+    if early:
+        hold_state(tmp_path).parent.mkdir()
+        hold_state(tmp_path).write_text("not json")
+    assert run(script).returncode == 0
+    assert run(script).returncode == 0
+    metrics.alerts = [watchdog()]
+    assert run(script).returncode == 0
+    metrics.alerts = [watchdog(), started("JobFailed")]
+    assert run(script).returncode == 0
+    assert [b.split()[0] for b in bodies(notify)] == ["FIRING", "RESOLVED", "FIRING"]
+
+
 def test_an_answer_without_the_watchdog_keeps_the_clock(tmp_path, env, servers):
     """Right after a restart the rules are not evaluated yet: the empty answer must not forget
     how long a held alert has been firing."""

@@ -383,21 +383,21 @@ def held_alerts(firing, labelled, active, alerted, watchdog, now):
         trusted = False
     held, since, first_seen, missing, let_go = set(), {}, {}, {}, set()
     for key in firing:
-        if key in alerted:
-            continue
         limit = next((seconds for matches, seconds in matchers if matches(labelled.get(key, {}))), None)
         if limit is None:
             continue
         start = start_of(active.get(key, ""))
         first = min(seen.get(key, now), now if start is None else start)
         first_seen[key] = first
-        if not trusted or key in released or max(seen.get(key, now), start or now) > now + CLOCK_SLACK:
+        if key in alerted:
+            let_go.add(key)  # posted: not held again while it is remembered (a short gap)
+        elif not trusted or key in released or max(seen.get(key, now), start or now) > now + CLOCK_SLACK:
             let_go.add(key)  # posted now; stays let go until the post succeeds
         elif now - first >= limit:
             since[key] = first
         else:
             held.add(key)
-    for key in set(seen) - set(firing) - set(alerted):
+    for key in set(seen) - set(firing):
         if watchdog:  # without it the rules are not evaluated: nothing is known to be missing
             missing[key] = gone.get(key, now)
             if now - missing[key] >= FORGET_AFTER:
