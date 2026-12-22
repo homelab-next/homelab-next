@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/fb4972f0-d73f-4a07-9291-06fa91e35c3a
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `trino`: the lake-query provider
 
