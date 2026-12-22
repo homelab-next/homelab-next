@@ -290,7 +290,7 @@ def name_of(
         return _LABELLED[builtin].format(label=label, item=item)
     if builtin in _NAMES:
         return _NAMES[builtin].format(item=item)
-    if builtin == "prometheus-alerts":
+    if builtin and builtin.endswith("-alerts"):  # an alert list: the item is rule:target
         return alert_name(label or item)
     if titled := _titled(row):
         return titled
