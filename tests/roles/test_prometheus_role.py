@@ -2426,6 +2426,13 @@ tests:
       - {series: 'hnx_lake_writer_pending_objects{instance="h", table="t"}', values: '40x150'}
       - {series: 'hnx_lake_writer_oldest_pending_age_seconds{instance="h", table="t"}', values: '12000x150'}
       - {series: 'hnx_lake_writer_oldest_pending_limit_seconds{instance="h", table="t"}', values: '21600x150'}
+      # i: a table with no age limit (0): the age alone says nothing
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="i", table="t"}', values: '0+60x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="i", table="t"}', values: '0+10x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="i", table="t"}', values: '0x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="i", table="t"}', values: '40x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_age_seconds{instance="i", table="t"}', values: '12000x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_limit_seconds{instance="i", table="t"}', values: '0x150'}
     alert_rule_test:
       - eval_time: 20m
         alertname: LakeWriterCommitSlowerThanStaging
