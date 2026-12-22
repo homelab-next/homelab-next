@@ -17,6 +17,7 @@ Results go to ``invariants/<module>.<cadence>.json`` and the state diff to
 
 from __future__ import annotations
 
+import datetime as dt
 import pathlib
 import re
 from typing import Any
@@ -72,6 +73,26 @@ def cadence_name(expr: str) -> str:
 def module_of(criterion_id: str) -> str | None:
     """``source-census`` for ``source-census/sources-flowing``; None for a central id."""
     return criterion_id.split("/", 1)[0] if MODULE_CRIT_ID.match(criterion_id) else None
+
+
+def period_s(cadence: str) -> int:
+    """Seconds between two runs of a cadence name (``hourly``, ``every-5m``...)."""
+    fixed = {"hourly": 3600, "daily": 86400, "weekly": 7 * 86400, "monthly": 31 * 86400}
+    if cadence in fixed:
+        return fixed[cadence]
+    m = re.fullmatch(r"every-(\d+)([mh])", cadence)
+    if not m:
+        raise CadenceError(f"unknown cadence name {cadence!r}")
+    return int(m.group(1)) * (60 if m.group(2) == "m" else 3600)
+
+
+def validity(cadence: str, now: dt.datetime | None = None) -> dict[str, str]:
+    """The run time of a results document and the instant it stops counting: one period plus a
+    grace (a twelfth of it, at least 30 minutes: the randomised delay, the run and the pull)."""
+    now = (now or dt.datetime.now(dt.UTC)).replace(microsecond=0)
+    period = period_s(cadence)
+    until = now + dt.timedelta(seconds=period + max(period // 12, 1800))
+    return {"generated_at": now.isoformat(), "valid_until": until.isoformat()}
 
 
 def results_name(module: str, cadence: str) -> str:

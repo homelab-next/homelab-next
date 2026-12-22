@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from pathlib import Path
 
@@ -14,7 +15,8 @@ from homelabnext.generators import fleet_units
 from homelabnext.invariants import modules as mods
 from homelabnext.invariants.__main__ import main
 from homelabnext.registers.schema import RegisterError, validate_invariants
-from homelabnext.status.mapping import apply_mapping
+from homelabnext.status.mapping import MappingError, apply_mapping
+from homelabnext.status.model import parse_iso
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -206,6 +208,36 @@ def test_the_results_file_is_what_the_hubs_invariants_results_mapper_reads(regis
     by = {d.item: d for d in drafts}
     assert by["demo/up"].state == "ok" and by["demo/red"].state == "fail"
     assert by["demo/up"].link == "inv:demo/up"
+
+
+def test_an_expired_results_document_is_not_measured_never_green(register, tmp_path):
+    out = tmp_path / "r.json"
+    main(["run", str(register), "--module", "demo", "--cadence", "hourly", "--no-notify",
+          "--out", str(out)])  # fmt: skip
+    doc = json.loads(out.read_text())
+    ran = parse_iso(doc["generated_at"])
+    assert parse_iso(doc["valid_until"]) - ran == 5400
+    builtin = {"builtin": "invariants-results"}
+    live = {d.item: d for d in apply_mapping(doc, builtin, now=ran + 5399, fallback_item="x")}
+    assert live["demo/up"].state == "ok" and doc["generated_at"] in live["demo/up"].summary
+    old = apply_mapping(doc, builtin, now=ran + 5400, fallback_item="x")
+    assert [d.state for d in old] == ["unknown", "unknown"]
+    assert all(d.summary.startswith("not measured: the last run was ") for d in old)
+
+
+def test_a_results_document_with_an_unreadable_valid_until_is_refused():
+    doc = {"schema": "homelabnext.invariants.results/1", "results": {}, "valid_until": "soon"}
+    with pytest.raises(MappingError):
+        apply_mapping(doc, {"builtin": "invariants-results"}, now=0.0, fallback_item="x")
+
+
+@pytest.mark.parametrize(
+    ("name", "seconds"),
+    [("hourly", 5400), ("daily", 93600), ("every-5m", 2100), ("every-6h", 23400)],
+)
+def test_validity_is_one_period_and_a_grace(name, seconds):
+    got = mods.validity(name, dt.datetime(2026, 1, 1, tzinfo=dt.UTC))
+    assert parse_iso(got["valid_until"]) - parse_iso(got["generated_at"]) == seconds
 
 
 def test_a_selection_with_no_criterion_is_a_usage_failure_not_an_empty_pass(

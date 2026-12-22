@@ -262,7 +262,10 @@ status_hub_pulls:
 **Producing the verdict files.** `hnx invariants run REGISTER --module ID --cadence NAME` runs one module's
 criteria of one cadence (`hourly`, `daily`, `weekly`, `monthly`, `every-Nm`, `every-Nh`, read from the
 criterion's `cadence` calendar, which carries an explicit `UTC`) and writes the results document the
-`invariants-results` mapping reads, by rename, at `invariants/<module>.<cadence>.json`. `hnx invariants
+`invariants-results` mapping reads, by rename, at `invariants/<module>.<cadence>.json`. The document
+records `generated_at` and `valid_until` (one period plus a twelfth of it, at least 30 minutes); past
+`valid_until` the mapping shows every criterion of it as unknown ("not measured"), so a runner or a pull that
+stopped never stays green. `hnx invariants
 assemble --modules-dir DIR --module ID ... --out FILE` writes the assembled register; `hnx invariants units
 REGISTER --out DIR --default-runs-on ROLE [--notify-cmd CMD --notify-ceiling LABEL | --no-notify-module ID]`
 renders one `fleet_units` service and timer per (module, cadence, `runs_on`) under `DIR/<host role>/`:

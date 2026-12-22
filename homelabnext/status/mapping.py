@@ -231,6 +231,15 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
     results = payload.get("results")
     if not isinstance(results, Mapping):
         raise MappingError("invariants results: 'results' is not a mapping")
+    # a per-module document carries its run time and how long it counts (hnx invariants run
+    # --cadence): past that its criteria are not measured, whatever they said
+    ran = str(payload.get("generated_at") or "")
+    expired = False
+    if "valid_until" in payload:
+        try:
+            expired = now >= parse_iso(str(payload["valid_until"]))
+        except ValueError as exc:
+            raise MappingError("invariants results: bad valid_until") from exc
     out = []
     for cid in sorted(results):
         r = results[cid] if isinstance(results[cid], Mapping) else {}
@@ -239,8 +248,12 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
         out.append(
             Draft(
                 item=clean_item(cid, "criterion"),
-                state=_INV_STATES.get(status, "unknown"),
-                summary=clean_summary(f"{status}: {evidence[0] if evidence else ''}"),
+                state="unknown" if expired else _INV_STATES.get(status, "unknown"),
+                summary=clean_summary(
+                    f"not measured: the last run was {ran or 'at an unknown time'} ({status})"
+                    if expired
+                    else f"{status}{f' at {ran}' if ran else ''}: {evidence[0] if evidence else ''}"
+                ),
                 link=f"inv:{cid}",
             )
         )
