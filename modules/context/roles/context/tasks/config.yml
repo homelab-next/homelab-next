@@ -95,12 +95,13 @@
         ceiling: "{{ context_health_query.ceiling }}"
       judge: >-
         {{ None if context_gateway_id == '' else
-           {'url': context_gateway_url, 'key_env': 'CONTEXT_GATEWAY_KEY', 'role': context_judge_role,
+           ({'url': context_gateway_url, 'key_env': 'CONTEXT_GATEWAY_KEY', 'role': context_judge_role,
             'threshold': context_judge_threshold | float, 'workers': context_judge_workers | int,
-            'fitted_on': context_judge_fitted_on, 'served': context_judge_served,
             'top_k': context_judge_top_k | int, 'ceiling': context_judge_ceiling,
             'on_error': context_judge_on_error, 'tag': 'hnx/context',
-            'allow_plaintext': context_allow_plain_http | bool} }}
+            'allow_plaintext': context_allow_plain_http | bool}
+            | combine({'fitted_on': context_judge_fitted_on} if context_judge_fitted_on else {})
+            | combine({'served': context_judge_served} if context_judge_served else {})) }}
       dense_weight: "{{ context_dense_weight | float }}"
       min_similarity: "{{ context_min_similarity | float }}"
       min_score: "{{ context_min_score | float }}"

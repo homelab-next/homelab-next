@@ -18,7 +18,8 @@ the configured sources, read at each caller's TLP ceiling, optionally gated by a
 * **Every hit is checked again under the store's lock** before it is answered: its label is read
   in the same critical section and a hit that a concurrent reindex removed or raised above the
   reader's ceiling is dropped (never a 500, never content above the ceiling).
-* **The judge** (optional; on when the configuration names one) is the abstention gate of
+* **The judge** (optional; on when the configuration names one and its fitted threshold is not
+  refused, :func:`judge_refusal`) is the abstention gate of
   :class:`~homelabnext.context.judge.JudgedStore` around the locked store: the store's order is kept,
   and a query abstains when no top passage clears the threshold.  The gateway request carries the
   caller's question as well as the passage, and the question is unlabelled data at the caller's
