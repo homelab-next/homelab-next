@@ -40,6 +40,13 @@ intel_ingest_max_runtime_s: 7200
 # the unit's memory limit (systemd MemoryMax): an event's rows of one type are held at once, and the
 # largest seen live took 755 MB
 intel_ingest_memory_max: 2G
+# the cap while the first pass over all events is not complete (chosen when a run starts); raise it
+# for the first days, and it ends by itself
+intel_ingest_first_pass_max_runtime_s: "{{ intel_ingest_max_runtime_s }}"
+# how long a run waits for the platform or the graph store when one is away, before it pauses
+intel_ingest_outage_wait_s: 600
+# a run ends with an error when the state directory's file system has less than this free (0: off)
+intel_ingest_min_free_gb: 60
 # when nothing is left, up to this long is spent reading again the events read longest ago (0: never)
 intel_ingest_reread_s: 600
 # the host exporter's textfile directory for the backlog gauges (empty: none); the guest's

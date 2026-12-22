@@ -77,6 +77,18 @@ argument_specs:
         description: Per-run wall-clock cap in seconds; a run that cannot finish pauses between events and
           the next run carries on.
         default: 7200
+      intel_ingest_first_pass_max_runtime_s:
+        type: int
+        description: Per-run cap in seconds while the first pass over all events is not complete.
+        default: '{{ intel_ingest_max_runtime_s }}'
+      intel_ingest_outage_wait_s:
+        type: int
+        description: Seconds a run waits for a service that is away before it pauses.
+        default: 600
+      intel_ingest_min_free_gb:
+        type: int
+        description: Free space in GB under the state directory below which a run ends with an error (0 means off).
+        default: 60
       intel_ingest_memory_max:
         type: str
         description: The job unit's memory limit (systemd MemoryMax, a number with K, M or G).

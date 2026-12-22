@@ -11,8 +11,8 @@
 #   installs_to: /usr/local/libexec/homelabnext/hnx-intel-ingest
 #   exit:
 #     "0": nothing is left to read (single failed events are counted in the metrics and retried), or another run holds the lock
-#     "1": the run failed (event list, state not understood, or 5 events failing in a row for the first time)
-#     "2": paused at the wall-clock cap or on a signal (progress, not failure)
+#     "1": the run failed (event list, state not understood, low disk, or 5 events failing in a row for the first time)
+#     "2": paused at the wall-clock cap, on a signal, or because a service stayed away (progress, not failure)
 """Pulls actionable MISP indicators (attributes with to_ids=1) and writes them into Synapse Cortex
 (the graph store of the module's site) as Storm graph nodes tagged #rep.misp.
 
@@ -41,11 +41,12 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import http.client
 import json
 import os
+import shutil
 import signal
 import ssl
-import stat
 import sys
 import time
 import urllib.error
@@ -77,6 +78,10 @@ LIST_PAGE = 5000  # events per index page
 SAVE_EVERY_S = 5  # events.json is rewritten after an event, but not more often than this
 FAILED_IN_A_ROW = 5  # this many events failing one after another ends the run
 DEFAULT_REREAD_S = 600  # the safety net's share of an idle run
+DEFAULT_OUTAGE_WAIT_S = 600  # how long a run waits for a service that is away
+DEFAULT_MIN_FREE_GB = 60  # free space under the state directory below this ends the run
+PROBE_EVERY_S = 15  # while a service is away
+PROGRESS_EVERY_S = 600  # the journal line and the metrics during a run
 
 # Chained `[...]` edit statements per Storm ingest call. Confirmed live
 # (2026-07-18) Cortex's own "Maximum Storm pipeline depth exceeded" ceiling
@@ -500,13 +505,17 @@ def cortex_storm_ingest(cortex_url: str, user: str, password: str, query: str) -
                     req, context=_pinned_ctx_for(cortex_url), timeout=120
                 ) as resp,
             ):
+                last = None
                 for line in resp:
                     line = line.strip()
                     if not line:
                         continue
                     msg = json.loads(line)
-                    if msg[0] == "err":
+                    last = msg[0]
+                    if last == "err":
                         raise RuntimeError(f"Cortex storm ingest failed: {msg[1]}")
+                if last != "fini":  # a store that stops mid-answer has not taken the batch
+                    raise ConnectionError("the graph store's answer ended before its end")
         except urllib.error.HTTPError as e:
             if 500 <= e.code < 600:
                 raise
@@ -519,10 +528,48 @@ def cortex_storm_ingest(cortex_url: str, user: str, password: str, query: str) -
 
 
 # ---------------------------------------------------------------------------
+# A service that is away, as against one event it cannot answer.
+# ---------------------------------------------------------------------------
+class Outage(Exception):
+    """A service stayed away: the run pauses, and no event is blamed."""
+
+
+def _maybe_away(error: Exception) -> bool:
+    """Whether a failed read could be the service rather than the event."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    gone = (urllib.error.URLError, ConnectionError, TimeoutError, HardTimeout)
+    return isinstance(error, (*gone, http.client.HTTPException))
+
+
+def _answers(url: str, headers: dict, body: dict | None = None) -> bool:
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with (
+            hard_timeout(60, url),
+            urllib.request.urlopen(req, context=_pinned_ctx_for(url), timeout=30) as resp,
+        ):
+            resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code < 500
+    except (OSError, http.client.HTTPException, HardTimeout):
+        return False
+    return True
+
+
+def services_up(platform: tuple, graph: tuple) -> bool:
+    index = f"{platform[0]}/events/index"
+    return _answers(index, _headers(platform[1]), {"limit": 1, "page": 1}) and _answers(
+        f"{graph[0]}/api/v1/active", {}
+    )
+
+
+# ---------------------------------------------------------------------------
 # One event.
 # ---------------------------------------------------------------------------
 class Stopped(Exception):
-    """A signal arrived part way through an event: it is not recorded and is read again."""
+    """A signal, or the run's limit, part way through an event: it is not recorded and is read again."""
 
 
 def _check_signal() -> None:
@@ -534,7 +581,8 @@ def write_values(misp_type: str, values: list, graph: tuple, label: str) -> int:
     """Write the values as nodes in batches; returns how many were sent."""
     written = 0
     for batch in chunked(values, BATCH_SIZE):
-        _check_signal()
+        if shutdown_requested():  # the limit too: a big event's writes take half an hour
+            raise Stopped
         lines = [attribute_to_storm_line(misp_type, v) for v in batch]
         lines = [ln for ln in lines if ln is not None]
         if not lines:
@@ -592,8 +640,13 @@ def needs_read(doc: dict, event_id: str, sig: list, failed: set) -> bool:
 
 
 class Run:
-    def __init__(self, platform: tuple, graph: tuple, doc: dict, events: dict):
+    def __init__(self, platform: tuple, graph: tuple, doc: dict, events: dict, limits: dict):
         self.platform, self.graph, self.doc, self.events = platform, graph, doc, events
+        self.outage_wait_s = limits["outage_wait_s"]
+        self.min_free_gb = limits["min_free_gb"]
+        self.paused = False  # a service stayed away
+        self.low_disk = ""
+        self.told: float | None = None
         self.saver = Saver(doc)
         self.failed = set(doc["failed"]) & set(events)
         self.failed_now: set[str] = set()
@@ -612,26 +665,64 @@ class Run:
         self.failed_before = frozenset(self.failed)
         doc["failed"] = sorted(self.failed)
         now = int(time.time())
-        for event_id, sig in events.items():
-            if needs_read(doc, event_id, sig, self.failed):
-                doc["pending"].setdefault(event_id, {"since": now, "runs": 0})
+        doc["pending"] = {
+            e: doc["pending"].get(e) or {"since": now, "runs": 0}
+            for e, sig in events.items()
+            if needs_read(doc, e, sig, self.failed)
+        }
         self.saver.save(force=True)
         in_hand.unlink(missing_ok=True)
+
+    def away(self) -> bool:
+        """After a read that failed: False when both services answer now.  Otherwise wait for
+        them and say True, or raise Outage when they stay away."""
+        if services_up(self.platform, self.graph):
+            return False
+        print(f"[!] a service is away; waiting up to {self.outage_wait_s}s", file=sys.stderr)
+        until = time.monotonic() + self.outage_wait_s
+        while not services_up(self.platform, self.graph):
+            _check_signal()
+            if time.monotonic() >= until or shutdown_requested():
+                raise Outage
+            time.sleep(PROBE_EVERY_S)
+        return True
+
+    def read(self, event_id: str) -> tuple[dict, int]:
+        """read_event, repeated when a service was away, and once when it may just have been."""
+        tries = 0
+        while True:
+            try:
+                return read_event(
+                    self.platform,
+                    self.graph,
+                    event_id,
+                    self.events[event_id],
+                    self.doc["events"].get(event_id),
+                )
+            except Stopped:
+                raise
+            except Exception as e:
+                if not _maybe_away(e) or tries >= 3 or not (self.away() or tries == 0):
+                    raise
+                tries += 1
 
     def one(self, event_id: str) -> int:
         """Read one event; a failure is counted and leaves its record as it was."""
         in_hand = STATE_DIR / "in_hand"
         in_hand.write_text(event_id)  # it outlives a killed process, which is all it is for
         try:
-            record, n = read_event(
-                self.platform,
-                self.graph,
-                event_id,
-                self.events[event_id],
-                self.doc["events"].get(event_id),
-            )
+            record, n = self.read(event_id)
         except Stopped:
+            why = "a signal" if _exit_requested else "the run's limit"
+            short = "" if _exit_requested or self.done else "; no run this short can finish it"
+            print(
+                f"[!] event {event_id}: {why} stopped it part way; it is not recorded and is read "
+                f"again{short}",
+                file=sys.stderr,
+            )
             raise
+        except Outage:
+            raise  # not the event's doing: it is read again, and not as one that failed
         except Exception as e:
             self.failed.add(event_id)
             self.failed_now.add(event_id)
@@ -655,8 +746,30 @@ class Run:
             self.saver.save()
             in_hand.unlink(missing_ok=True)
 
+    def progress(self) -> None:
+        """Every ten minutes, the position: one journal line, and the metrics."""
+        if self.told is not None and time.monotonic() - self.told < PROGRESS_EVERY_S:
+            return
+        self.told = time.monotonic()
+        done = len(self.events) - len(self.doc["pending"])
+        last = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.doc["last_recorded"]))
+        print(
+            f"[+] {done} of {len(self.events)} events done, {self.written} row(s) written, "
+            f"last recorded {last}",
+            file=sys.stderr,
+        )
+        write_metrics(metrics_text(self, int(time.time())))
+
     def stop(self) -> bool:
-        return shutdown_requested() or self.in_a_row >= FAILED_IN_A_ROW
+        """Asked between two events."""
+        self.progress()
+        free = shutil.disk_usage(STATE_DIR).free
+        if free < self.min_free_gb * 10**9:
+            self.low_disk = (
+                f"only {free / 10**9:.1f} GB free under {STATE_DIR}, below the "
+                f"{self.min_free_gb} GB floor; ending the run"
+            )
+        return shutdown_requested() or self.in_a_row >= FAILED_IN_A_ROW or bool(self.low_disk)
 
     def backlog(self) -> None:
         """Never-read events newest first, changed ones longest pending first.  Whichever of the
@@ -721,7 +834,8 @@ class Run:
         read_nothing = (
             pending and not self.done and not set(pending) <= self.failed_before & self.failed_now
         )
-        finished = not (_exit_requested or self.in_a_row >= FAILED_IN_A_ROW or read_nothing)
+        cut = _exit_requested or self.paused or self.low_disk
+        finished = not (cut or self.in_a_row >= FAILED_IN_A_ROW or read_nothing)
         old, doc["pending"] = doc["pending"], {}
         for event_id in pending:
             entry = old.get(event_id) or {"since": now, "runs": 0}
@@ -734,7 +848,7 @@ class Run:
         if finished:
             doc["last_finished"] = now
         self.saver.save(force=True)
-        write_atomic(STATE_DIR / "metrics.prom", metrics_text(self, now))
+        write_metrics(metrics_text(self, now))
         return pending
 
 
@@ -742,6 +856,8 @@ def metrics_text(run: Run, now: int) -> str:
     doc = run.doc
     waiting = doc["pending"].values()
     gauges = [
+        ("events_total", len(run.events), "Events the platform listed."),
+        ("events_done", len(run.events) - len(waiting), "Events listed that nothing waits for."),
         ("events_pending", len(waiting), "Events new or changed that are not read yet."),
         (
             "oldest_pending_age_seconds",
@@ -778,25 +894,14 @@ def metrics_text(run: Run, now: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def publish_metrics(destination: Path) -> int:
-    """Copy the last run's metrics into the host exporter's textfile directory.  The unit runs
-    this step privileged (the job's account cannot write there), so the source, which that
-    account can replace, is opened without following a link or waiting for a FIFO's writer, and
-    must be a plain file."""
+def write_metrics(text: str) -> None:
+    """Into the textfile the role made for the job (INGEST_METRICS_FILE).  In place: the file is
+    the job's to write, its directory is not."""
+    path = Path(os.environ.get("INGEST_METRICS_FILE") or STATE_DIR / "metrics.prom")
     try:
-        fd = os.open(STATE_DIR / "metrics.prom", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return 0  # no run has finished yet
-    with os.fdopen(fd, "rb") as source:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise RuntimeError("the metrics file is not a plain file")
-        data = source.read(1024 * 1024)
-    tmp = destination.with_name(destination.name + ".tmp")
-    tmp.write_bytes(data)
-    tmp.chmod(0o644)
-    tmp.replace(destination)
-    return 0
+        path.write_text(text)
+    except OSError as e:
+        print(f"[!] the metrics could not be written: {e}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -810,18 +915,11 @@ def main(argv: list | None = None) -> int:
         help="Forget every event and write all of them again. Default is incremental.",
     )
     parser.add_argument(
-        "--publish-metrics",
-        metavar="FILE",
-        help="Only copy the last run's metrics to FILE (the exporter's textfile) and exit.",
-    )
-    parser.add_argument(
         "--check-events",
         metavar="FILE",
         help="Only say whether FILE is an events.json this script understands, and exit.",
     )
     args = parser.parse_args(argv)
-    if args.publish_metrics:
-        return publish_metrics(Path(args.publish_metrics))
     if args.check_events:
         read_events(Path(args.check_events))
         return 0
@@ -845,8 +943,12 @@ def ingest(full_resync: bool) -> int:
         os.environ["INGEST_GRAPH_PASSWORD"],
     )
     max_runtime = int(os.environ.get("INGEST_MAX_RUNTIME_SECONDS", DEFAULT_MAX_RUNTIME_S))
+    first_pass = int(os.environ.get("INGEST_FIRST_PASS_MAX_RUNTIME_SECONDS") or max_runtime)
+    limits = {
+        "outage_wait_s": int(os.environ.get("INGEST_OUTAGE_WAIT_SECONDS", DEFAULT_OUTAGE_WAIT_S)),
+        "min_free_gb": int(os.environ.get("INGEST_MIN_FREE_GB", DEFAULT_MIN_FREE_GB)),
+    }
     reread_s = int(os.environ.get("INGEST_REREAD_SECONDS", DEFAULT_REREAD_S))
-    _deadline_t = time.monotonic() + max_runtime
 
     signal.signal(signal.SIGTERM, _request_graceful_exit)
     signal.signal(signal.SIGINT, _request_graceful_exit)
@@ -854,25 +956,31 @@ def ingest(full_resync: bool) -> int:
     # before anything else: a state not understood stops here
     path = STATE_DIR / "events.json"
     doc = _fresh() if full_resync or not path.exists() else read_events(path)
+    _deadline_t = time.monotonic() + (max_runtime if doc["first_pass_done"] else first_pass)
     events = list_events(*platform)
     if not events and doc["events"]:
         raise RuntimeError("the platform listed no event, yet events were ingested before")
-    run = Run(platform, graph, doc, events)
+    run = Run(platform, graph, doc, events, limits)
     try:
         run.backlog()
         if not run.stop() and reread_s > 0:
             run.reread(reread_s)
     except Stopped:
-        print("[!] stopped part way through an event; it is read again next run", file=sys.stderr)
+        pass  # said where it happened
+    except Outage:
+        run.paused = True
+        print("[!] a service stayed away; the run pauses and the next one goes on", file=sys.stderr)
     finally:
         pending = run.finish()
 
     print(
         f"[+] wrote {run.written} row(s); {len(pending)} event(s) pending, {len(run.failed_now)} failed"
     )
+    if run.low_disk:
+        raise RuntimeError(run.low_disk)
     if run.in_a_row >= FAILED_IN_A_ROW:
         raise RuntimeError(f"{run.in_a_row} events failed in a row; ending the run")
-    if shutdown_requested() and set(pending) - run.failed:
+    if run.paused or (shutdown_requested() and set(pending) - run.failed):
         return 2
     return 0
 

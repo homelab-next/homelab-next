@@ -1720,8 +1720,8 @@
     {
       "exit": {
         "0": "nothing is left to read (single failed events are counted in the metrics and retried), or another run holds the lock",
-        "1": "the run failed (event list, state not understood, or 5 events failing in a row for the first time)",
-        "2": "paused at the wall-clock cap or on a signal (progress, not failure)"
+        "1": "the run failed (event list, state not understood, low disk, or 5 events failing in a row for the first time)",
+        "2": "paused at the wall-clock cap, on a signal, or because a service stayed away (progress, not failure)"
       },
       "id": "intel-ingest",
       "inputs": "the platform's event index and attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state files",

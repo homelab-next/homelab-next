@@ -57,29 +57,47 @@ After a rollback the new job's metrics file stays and `IntelIngestStale` fires a
 
 ## How long a run is
 
-- `intel_ingest_max_runtime_s` (default 7200 seconds) bounds a run. It is checked between events: the
-  event in hand is finished. A signal (SIGTERM) stops at the next batch of 100 and repeats that event.
+- `intel_ingest_max_runtime_s` (default 7200 seconds) bounds a run. It is checked between events and
+  between the write batches of 100 inside one; a signal (SIGTERM) is too. An event cut part way is not
+  recorded and is read again from its start by the next run. The largest takes about half an hour to
+  write, so a limit below that never finishes it: each run says so in the journal, and it stays
+  pending. The unit sets no `TimeoutStartSec` or `RuntimeMaxSec`, so the script ends first.
 - The next run (the timer, `intel_ingest_oncalendar`, daily) carries on.
 - The first pass is about 25 hours of work (measured 2026-12: 8,094 events, 16,098,430 usable rows
   of the ten types): about 7 h of requests, 14 h writing the 12.8 million values the store already
   holds (3.9 ms each) and 4 h writing new ones (4.2 ms each). At 2 h a day that is about two weeks;
-  set `intel_ingest_max_runtime_s: 72000` (20 h) for the first days and it is done in two runs. A
-  normal day after that is small (about 6 events change).
+  set `intel_ingest_first_pass_max_runtime_s: 64800` (18 h) and it is done in two runs, after which
+  the ordinary `intel_ingest_max_runtime_s` applies by itself. A normal day is small (about 6 events
+  change).
+- A run limit must end before the platform's nightly dump: from the 13:00 UTC start, 18 h ends at
+  07:00.
 - Memory: the largest event seen had 465,386 rows of one type; reading it took 21 s and 755 MB, so
   `intel_ingest_memory_max` is `2G`.
 - For shorter or longer runs a site sets `intel_ingest_max_runtime_s` (at least 60); for more runs a
   day, `intel_ingest_oncalendar`. `intel_ingest_reread_s` (600; 0: none) is the idle re-read's share.
 
+## A service away, low disk
+
+- A read that fails with a refused or broken connection, a timeout or a 5xx is checked against both
+  services. If one is away the run waits (`intel_ingest_outage_wait_s`, 600) and reads the event
+  again; if it stays away the run pauses (exit 2) and no event counts as failed. If both answer, the
+  event is read once more before it counts.
+- `intel_ingest_min_free_gb` (60; 0: off): less free space than this under the state directory ends
+  the run with an error. It guards the graph store only where the store is on the same host.
+- A second run started while one is running (by hand; the timer does not start a running unit again)
+  says that the lock is held and exits 0.
+
 ## Backlog metrics
 
-After each run the job writes `hnx_intel_ingest.prom` in `intel_ingest_textfile_dir` (empty: none),
-each gauge prefixed `hnx_intel_ingest_`: `events_pending`, `oldest_pending_age_seconds`,
-`events_stale` (pending after more than two finished runs past the first full pass), `events_failed`,
-`rows_written_last_run`, `reread_rows_last_run`, `first_pass_done`,
-`last_recorded_timestamp_seconds` and `last_finished_timestamp_seconds` (a run that read nothing while
-something waited does not move it). The guest's exporter serves them when the site sets
-`node_exporter_textfile_dir` to that directory. The alerts are in
-[`modules/prometheus`](../prometheus/README.md); a site running this module sets
+At the start, every ten minutes and at the end the job writes `hnx_intel_ingest.prom` in
+`intel_ingest_textfile_dir` (empty: none), a file the role makes for it, and one journal line with the
+position. Each gauge is prefixed `hnx_intel_ingest_`: `events_total`, `events_done`,
+`events_pending`, `oldest_pending_age_seconds`, `events_stale` (pending after more than two finished
+runs past the first full pass), `events_failed`, `rows_written_last_run` (of this run, while it runs),
+`reread_rows_last_run`, `first_pass_done`, `last_recorded_timestamp_seconds` and
+`last_finished_timestamp_seconds` (a run that read nothing while something waited does not move it).
+The guest's exporter serves them when the site sets `node_exporter_textfile_dir` to that directory.
+The alerts are in [`modules/prometheus`](../prometheus/README.md); a site running this module sets
 `prometheus_alert_intel_ingest_expected: true` there.
 
 ## TLS: ordinary verification, both services

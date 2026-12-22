@@ -22,6 +22,17 @@
     mode: "0755"
   when: intel_ingest_textfile_dir | length > 0
 
+- name: The metrics file in it is the job's (it writes it while it runs; the directory stays root's)
+  ansible.builtin.file:
+    path: "{{ intel_ingest_metrics_file }}"
+    state: touch
+    owner: "{{ intel_ingest_user }}"
+    group: "{{ intel_ingest_group }}"
+    mode: "0644"
+    access_time: preserve
+    modification_time: preserve
+  when: intel_ingest_textfile_dir | length > 0 and not ansible_check_mode
+
 - name: Install the script
   ansible.builtin.copy:
     src: hnx_intel_ingest.py

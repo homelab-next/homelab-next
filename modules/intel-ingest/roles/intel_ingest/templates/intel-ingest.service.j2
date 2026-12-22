@@ -22,12 +22,6 @@ TimeoutStopSec=5min
 SuccessExitStatus=2
 Nice=10
 ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ intel_ingest_last_run_dir }} --group {{ intel_ingest_last_run_group }} --job timer:intel_ingest/intel-ingest --unit %n --calendar "{{ intel_ingest_oncalendar }}" --delay 0
-{% if intel_ingest_textfile_dir | length > 0 %}
-# The backlog gauges, into the host exporter's textfile directory (privileged: the job's account cannot write
-# there). A failed copy is ignored (-): the job itself succeeded, and a copy that keeps failing leaves the
-# file old or absent, which IntelIngestStale pages on.
-ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-intel-ingest --publish-metrics {{ intel_ingest_textfile_dir }}/hnx_intel_ingest.prom
-{% endif %}
 {% if hnx_module_slice | default('') %}
 Slice={{ hnx_module_slice }}
 {% endif %}
@@ -54,5 +48,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 ReadWritePaths={{ intel_ingest_state_dir }}
+{% if intel_ingest_textfile_dir | length > 0 %}
+# this one file of the exporter's directory, made for the job by the role
+ReadWritePaths=-{{ intel_ingest_metrics_file }}
+{% endif %}
 # the largest event seen live (465,386 rows of one type) took 755 MB to fetch
 MemoryMax={{ intel_ingest_memory_max }}

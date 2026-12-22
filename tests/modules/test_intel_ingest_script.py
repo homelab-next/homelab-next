@@ -14,7 +14,6 @@ import fcntl
 import importlib.util
 import io
 import json
-import os
 import pathlib
 import socket
 import ssl
@@ -34,6 +33,7 @@ SCRIPT = (
 SPEC = importlib.util.spec_from_file_location("hnx_intel_ingest", SCRIPT)
 mod = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mod)  # type: ignore[union-attr]
+STORM = mod.cortex_storm_ingest  # the real one, for its own test
 
 
 # ---------------------------------------------------------------------------
@@ -49,6 +49,7 @@ class Platform:
         self.ignore_page = False
         self.wrong_event = False
         self.on_search = None  # called with (event id, type) before the answer is built
+        self.down = False
         self.next_id = 1
 
     def event(self, event_id: int, ts: int, **by_type) -> None:
@@ -67,6 +68,10 @@ class Platform:
         self.events[event_id]["ts"] = ts
 
     def urlopen(self, req, context=None, timeout=None):
+        if self.down:
+            raise urllib.error.URLError(ConnectionRefusedError("refused"))
+        if req.full_url.endswith("/api/v1/active"):
+            return io.BytesIO(b'{"status": "ok"}')
         body = json.loads(req.data)
         if req.full_url.endswith("/events/index"):
             return self._index(body)
@@ -158,6 +163,9 @@ class Job:
         for name in ("SOURCE_URL", "SOURCE_KEY", "GRAPH_URL", "GRAPH_USER", "GRAPH_PASSWORD"):
             monkeypatch.setenv(f"INGEST_{name}", "https://x.example")
         monkeypatch.delenv("INGEST_REREAD_SECONDS", raising=False)
+        monkeypatch.delenv("INGEST_METRICS_FILE", raising=False)
+        monkeypatch.delenv("INGEST_FIRST_PASS_MAX_RUNTIME_SECONDS", raising=False)
+        monkeypatch.setenv("INGEST_MIN_FREE_GB", "0")  # the test host's disk is its own business
         monkeypatch.delenv("INGEST_MAX_RUNTIME_SECONDS", raising=False)
 
     def run(self, *args) -> int:
@@ -536,7 +544,158 @@ def test_events_that_change_every_time_do_not_starve_those_never_read(job, monke
 
 
 # ---------------------------------------------------------------------------
-# Metrics.
+# A service away, low disk, the first pass's limit, the position.
+# ---------------------------------------------------------------------------
+class Clock:
+    """time.time, time.monotonic and time.sleep as one clock that only sleeping moves."""
+
+    def __init__(self, monkeypatch, at=1_000_000.0):
+        self.now, self.on_sleep = at, None
+        monkeypatch.setattr(mod.time, "time", lambda: self.now)
+        monkeypatch.setattr(mod.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(mod.time, "sleep", self.sleep)
+
+    def sleep(self, seconds):
+        self.now += seconds
+        if self.on_sleep:
+            self.on_sleep()
+
+
+def _away_in_the_middle_of_event_2(job, monkeypatch, who):
+    """Two events; the named service goes away while event 2 (read first) is being written."""
+    monkeypatch.setattr(mod, "BATCH_SIZE", 2)
+    job.platform.event(2, 2000, domain=[1, 2, 3, 4])
+    job.platform.event(1, 1000, domain=[5])
+    real, graph_down = job.cortex.ingest, []
+
+    def ingest(url, user, password, query):
+        if graph_down:
+            raise urllib.error.URLError(ConnectionRefusedError("refused"))
+        real(url, user, password, query)
+
+    monkeypatch.setattr(mod, "cortex_storm_ingest", ingest)
+
+    def go():
+        if len(job.cortex.queries) == 1 and not gone:
+            gone.append(1)
+            if who == "platform":
+                job.platform.down = True
+            else:
+                graph_down.append(1)
+                job.platform.down = True  # both run on one guest and restart together
+
+    gone: list = []
+    job.cortex.after = go
+
+    def back():
+        job.platform.down = False
+        graph_down.clear()
+
+    return back
+
+
+@pytest.mark.parametrize("who", ["platform", "both"])
+def test_a_service_that_comes_back_costs_no_event(job, monkeypatch, who):
+    clock = Clock(monkeypatch)
+    back = _away_in_the_middle_of_event_2(job, monkeypatch, who)
+    start = clock.now
+
+    def later():
+        if clock.now - start >= 120:
+            back()
+
+    clock.on_sleep = later
+    assert job.run() == 0
+    assert sorted(set(job.cortex.take())) == [1, 2, 3, 4, 5]
+    assert sorted(job.state()["events"]) == ["1", "2"] and job.state()["failed"] == []
+
+
+def test_a_service_that_stays_away_pauses_the_run_and_marks_nothing(job, monkeypatch, capsys):
+    clock = Clock(monkeypatch)
+    back = _away_in_the_middle_of_event_2(job, monkeypatch, "both")
+    start = clock.now
+    assert job.run() == 2
+    assert 600 <= clock.now - start < 900
+    assert job.state()["events"] == {} and job.state()["failed"] == []
+    assert not (job.dir / "in_hand").exists() and job.metrics()["events_failed"] == 0
+    assert "last_finished_timestamp_seconds" not in job.metrics()
+    assert "stayed away" in capsys.readouterr().err
+    back()
+    job.cortex.after = None
+    job.cortex.take()
+    assert job.run() == 0 and job.cortex.take() == [1, 2, 3, 4, 5]
+
+
+def test_one_event_that_answers_500_while_the_services_are_up_is_a_failure_of_it(job):
+    job.platform.event(1, 1000, domain=[1])
+    job.platform.broken[1] = "500"
+    assert job.run() == 0
+    assert job.state()["failed"] == ["1"]
+
+
+def test_a_graph_answer_that_stops_short_is_not_a_write(monkeypatch):
+    monkeypatch.setattr(mod, "_pinned_ctx_for", lambda url: None)
+    monkeypatch.setattr(mod, "RETRY_BACKOFF_BASE_S", 0)
+    answer = [b'["init", {}]\n']
+    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(answer[0]))
+    with pytest.raises(ConnectionError):
+        STORM("https://g.example", "u", "p", "[inet:fqdn=a.example]")
+    answer[0] += b'["fini", {}]\n'
+    STORM("https://g.example", "u", "p", "[inet:fqdn=a.example]")
+
+
+def test_the_limit_ends_the_run_inside_an_event(job, monkeypatch, capsys):
+    clock = Clock(monkeypatch)
+    monkeypatch.setattr(mod, "BATCH_SIZE", 2)
+    monkeypatch.setenv("INGEST_MAX_RUNTIME_SECONDS", "100")
+    job.platform.event(1, 1000, domain=[1, 2, 3, 4, 5, 6])
+    job.cortex.after = lambda: clock.sleep(60)
+    assert job.run() == 2
+    assert job.cortex.take() == [1, 2, 3, 4]  # the third batch is past the limit
+    assert job.state()["events"] == {} and job.state()["failed"] == []
+    assert job.metrics()["events_pending"] == 1
+    assert "no run this short can finish it" in capsys.readouterr().err
+    job.cortex.after = None
+    assert job.run() == 0 and job.cortex.take() == [1, 2, 3, 4, 5, 6]
+
+
+def test_little_free_space_ends_the_run_with_an_error(job, monkeypatch):
+    monkeypatch.setenv("INGEST_MIN_FREE_GB", "60")
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda p: type("U", (), {"free": 59 * 10**9}))
+    job.platform.event(1, 1000, domain=[1])
+    with pytest.raises(RuntimeError, match=r"59\.0 GB free"):
+        job.run()
+    assert job.platform.searches == [] and "last_finished_timestamp_seconds" not in job.metrics()
+
+
+def test_the_first_pass_has_its_own_limit_and_it_ends_by_itself(job, monkeypatch):
+    monkeypatch.setenv("INGEST_MAX_RUNTIME_SECONDS", "0")
+    monkeypatch.setenv("INGEST_FIRST_PASS_MAX_RUNTIME_SECONDS", "3600")
+    monkeypatch.setenv("INGEST_REREAD_SECONDS", "0")
+    job.platform.event(1, 1000, domain=[1])
+    assert job.run() == 0 and job.cortex.take() == [1]
+    job.platform.add(1, "domain", 2, 2000)
+    assert job.run() == 2 and job.cortex.take() == []  # the ordinary limit now
+
+
+def test_the_position_is_shown_while_the_run_goes(job, monkeypatch, capsys):
+    clock = Clock(monkeypatch)
+    for i in (1, 2, 3):
+        job.platform.event(i, 1000 + i, domain=[i])
+    seen = []
+
+    def slow(event_id, misp_type):
+        if misp_type == "domain":
+            clock.now += 400
+        if misp_type == "ip-src" and (job.dir / "metrics.prom").exists():
+            seen.append(job.metrics()["events_done"])
+
+    job.platform.on_search = slow
+    job.run()
+    assert seen == [0, 0, 2]  # written at the start, and again after ten minutes
+    assert "of 3 events done" in capsys.readouterr().err
+
+
 # ---------------------------------------------------------------------------
 def test_events_still_pending_after_two_finished_runs_past_the_first_pass_are_stale(job):
     job.platform.event(1, 1000, domain=[1])
@@ -553,25 +712,16 @@ def test_events_still_pending_after_two_finished_runs_past_the_first_pass_are_st
     assert job.metrics()["events_stale"] == 0 and job.state()["pending"] == {}
 
 
-def test_publishing_copies_the_metrics_and_refuses_a_link_or_a_fifo(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "STATE_DIR", tmp_path)
-    out = tmp_path / "textfile" / "hnx_intel_ingest.prom"
-    out.parent.mkdir()
-    source = tmp_path / "metrics.prom"
-    assert mod.main(["--publish-metrics", str(out)]) == 0 and not out.exists()  # no run yet
-    source.write_text("a 1\n")
-    assert mod.main(["--publish-metrics", str(out)]) == 0
-    assert out.read_text() == "a 1\n" and out.stat().st_mode & 0o777 == 0o644
-    (tmp_path / "secret").write_text("not for the exporter\n")
-    source.unlink()
-    source.symlink_to(tmp_path / "secret")
-    with pytest.raises(OSError):
-        mod.main(["--publish-metrics", str(out)])
-    source.unlink()
-    os.mkfifo(source)  # nobody writes to it: opening must not wait
-    with pytest.raises(RuntimeError, match="not a plain file"):
-        mod.main(["--publish-metrics", str(out)])
-    assert out.read_text() == "a 1\n"
+def test_the_metrics_are_written_in_place_and_a_failure_to_write_ends_nothing(job, capsys):
+    out = job.dir / "textfile.prom"
+    out.write_text("")
+    inode = out.stat().st_ino
+    job.patch.setenv("INGEST_METRICS_FILE", str(out))
+    job.platform.event(1, 1000, domain=[1])
+    assert job.run() == 0
+    assert "hnx_intel_ingest_events_done 1\n" in out.read_text() and out.stat().st_ino == inode
+    job.patch.setenv("INGEST_METRICS_FILE", str(job.dir / "no" / "such.prom"))
+    assert job.run() == 0 and "could not be written" in capsys.readouterr().err
 
 
 def test_the_search_is_lean(job):
