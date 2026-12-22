@@ -17,10 +17,13 @@ agent_facts_profiles_dir: ""
 agent_facts_schedule_file: ""
 agent_facts_guests_dir: ""
 agent_facts_guest_nodes: []
+# optional repository files: the kanban register (needed by board_summary) and {renamed: {old: new}, aliases: {short: full}}
+agent_facts_board_file: ""
+agent_facts_names_file: ""
 agent_facts_controller_url: ""
 # the server's own caller on the controller, scope read and no other
 agent_facts_read_cred: secret:agent-facts/read-token
-# [{user: <the agent's OS user>, agent: <name>, tools: [schedule_facts, proposal_scorecard, proposal_duplicates, stale_tasking]}]
+# [{user: <the agent's OS user>, agent: <name>, tools: [schedule_facts, proposal_scorecard, proposal_duplicates, stale_tasking, board_summary]}]
 agent_facts_callers: []
 agent_facts_config_dir: /etc/hnx-modules/agent-facts
 agent_facts_hnx_bin: /opt/hnx/bin/hnx

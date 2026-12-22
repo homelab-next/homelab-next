@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import ClassVar
 
 import pytest
@@ -44,6 +45,20 @@ GUESTS = {
     "lab/guests/one.yml": "placement: {node: node-a, vmid: 101}\nstatus: live\n",
     "lab/guests/two.yml": "placement: {node: node-z, vmid: 201}\n",
 }
+
+BOARD = """cards:
+- {ref: C-1, column: todo, date: '2027-01-10', title: new open, body: long}
+- {ref: C-2, column: blocked, date: '2027-01-01', title: old open}
+- {ref: C-3, column: done, closed: '2027-01-09', title: just closed, result: shipped}
+- {ref: C-4, column: done, closed: '2026-12-01', title: closed long ago}
+- id: PRJ-001
+  column: partial
+  title: a project
+  steps:
+  - {n: 1, status: done, date: '2027-01-10', text: built it}
+  - {n: 2, status: done, date: '2026-12-01', text: long ago}
+  - {n: 3, status: todo, text: later}
+"""
 
 QUEUE = """# Tasking queue
 
@@ -131,6 +146,7 @@ def controller():
 def doc(tmp_path, controller):
     repo = tmp_path / "repo"
     files = {**PROFILES, **GUESTS, "lab/schedules.json": json.dumps(SCHEDULE)}
+    files["lab/board.yml"] = BOARD
     for name, text in files.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text)
@@ -156,6 +172,7 @@ def doc(tmp_path, controller):
         "profiles_dir": "lab/profiles/",
         "schedule_file": "lab/schedules.json",
         "guests_dir": "lab/guests/",
+        "board_file": "lab/board.yml",
         "guest_nodes": ["node-a"],
         "controller_url": controller,
         "token_file": str(token),
@@ -416,3 +433,56 @@ def test_the_command(tmp_path, capsys):
     from homelabnext import cli
 
     assert cli.COMMANDS["facts"][1](["--help"]) == 0
+
+
+def built(tmp_path, doc) -> Facts:
+    return Facts(settings(tmp_path, doc), now=lambda: NOW)
+
+
+def committed(doc, files: dict) -> None:
+    repo = Path(doc["repo"])
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "two")
+
+
+def test_board_summary_is_open_cards_and_recent_changes(tmp_path, doc):
+    facts = built(tmp_path, doc)
+    got = facts.board_summary({})
+    assert got["since"] == "2027-01-09" and got["columns"] == {
+        "blocked": 1,
+        "done": 2,
+        "partial": 1,
+        "todo": 1,
+    }
+    assert [s["ref"] for s in got["steps_done_since"]["items"]] == ["PRJ-001.1"]
+    assert [c["ref"] for c in got["open"]["items"]] == ["C-1", "C-2", "PRJ-001"]
+    assert [c["ref"] for c in got["added_since"]["items"]] == ["C-1"]
+    assert [(c["ref"], c["result"]) for c in got["closed_since"]["items"]] == [("C-3", "shipped")]
+    assert "body" not in got["open"]["items"][0]
+
+
+def test_board_summary_without_a_board_is_not_measured(tmp_path, doc):
+    del doc["board_file"]
+    doc["callers"][0]["tools"] = ["stale_tasking"]
+    with pytest.raises(ToolError, match="not measured"):
+        built(tmp_path, doc).board_summary({})
+    with pytest.raises(SettingsError, match="board_file"):
+        bad = copy.deepcopy(doc)
+        bad["callers"][0]["tools"] = ["board_summary"]
+        built(tmp_path, bad)
+
+
+def test_a_renamed_agent_keeps_its_verdicts(tmp_path, doc, snap):
+    adj = snap / "agents/findings/adjudication"
+    (adj / "v.md").write_text(note({"verdict": "CONTRADICTED", "proposal": "p.md"}))
+    (snap / "human/completed/p.md").write_text(note({"agent": "leader-old"}))
+    committed(doc, {"lab/names.yml": "renamed: {leader-old: lead}\n"})
+
+    def lead(extra):
+        rows = built(tmp_path, {**doc, **extra}).proposal_scorecard({})["agents"]
+        return next(r for r in rows if r["agent"] == "lead")["adjudications"]
+
+    assert (lead({}), lead({"names_file": "lab/names.yml"})) == (0, 1)

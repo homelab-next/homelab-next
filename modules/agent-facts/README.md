@@ -7,6 +7,7 @@ agent would otherwise work out by reading hundreds of files. **Off by default.**
 | Tool | Answers | Reads |
 |---|---|---|
 | `schedule_facts(section?)` | profiles against the run schedule, agents with no real run or whose last one failed, queue, guests per node | repository mirror, controller |
+| `board_summary(since?)` | open cards, and cards added or closed since a date, without their text | repository mirror (`agent_facts_board_file`) |
 | `proposal_scorecard(since?, min_sample?)` | adjudication verdicts per agent; `flag` = contradicted at twice the fleet rate or more | snapshot `agents/findings/adjudication/`, repository |
 | `proposal_duplicates()` | rule ids in the titles of two open proposals, or of an open and a decided one | snapshot `proposed/`, `human/{approved,completed,denied}/` |
 | `stale_tasking()` | open tasking items a finding already cites as resolved; approved proposals an open `HOLD` names | snapshot `tasking/queue.md`, `agents/findings/`, `agents/state/`, `human/approved/` |

@@ -28,7 +28,9 @@ read at each call and never part of an answer.
 Settings (YAML, :func:`load_settings`): ``listen_host``, ``listen_port``, ``path`` (``/mcp``),
 ``timeout_s`` (20), ``notes_root``, ``repo``, ``ref``, ``profiles_dir``, ``schedule_file``,
 ``guests_dir``, ``guest_nodes`` (empty: every node), ``controller_url``, ``token_file``,
-``citation_skip_dirs`` and ``callers`` (``{user, agent, tools}``).
+``citation_skip_dirs`` and ``callers`` (``{user, agent, tools}``). Optional repository files:
+``board_file`` (the kanban register ``board_summary`` reads) and ``names_file``
+(``renamed: {old: new}`` and ``aliases: {short: full}``, agent names the scorecard counts as one).
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ import urllib.request
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -81,7 +83,13 @@ from homelabnext.tasking_mcp import _CLOSED, _ITEM, _parse_blocks
 __all__ = ["SERVER_NAME", "TOOL_NAMES", "Facts", "Settings", "SettingsError", "load_settings"]
 
 SERVER_NAME = "hnx-facts"
-TOOL_NAMES = ("schedule_facts", "proposal_scorecard", "proposal_duplicates", "stale_tasking")
+TOOL_NAMES = (
+    "schedule_facts",
+    "proposal_scorecard",
+    "proposal_duplicates",
+    "stale_tasking",
+    "board_summary",
+)
 SECTIONS = ("summary", "schedule", "inventory", "jobs")
 
 #: bounds of one call: notes looked at, bytes of one note, rows of one list in an answer
@@ -89,6 +97,7 @@ FILES_MAX = 20000
 NOTE_MAX = 1 << 20
 QUEUE_MAX = 4 << 20
 ROWS_MAX = 100
+CARD_TEXT = 200  # characters of one board field
 #: jobs asked of the controller per agent, and the largest answer read
 PROPOSAL_DIRS = ("proposed/", "human/approved/", "human/completed/", "human/denied/")
 JOB_LIMIT = 50
@@ -136,6 +145,8 @@ class Settings:
     timeout_s: int = 20
     guest_nodes: tuple[str, ...] = ()
     citation_skip_dirs: tuple[str, ...] = ("agents/findings/rfi/", "agents/findings/rfi-shadow/")
+    board_file: str = ""
+    names_file: str = ""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -145,7 +156,15 @@ _REQUIRED = (
     "listen_host", "listen_port", "notes_root", "repo", "profiles_dir", "schedule_file",
     "guests_dir", "controller_url", "token_file", "callers",
 )  # fmt: skip
-_OPTIONAL = ("ref", "path", "timeout_s", "guest_nodes", "citation_skip_dirs")
+_OPTIONAL = (
+    "ref",
+    "path",
+    "timeout_s",
+    "guest_nodes",
+    "citation_skip_dirs",
+    "board_file",
+    "names_file",
+)
 
 
 def _caller(path: Any, raw: Any, seen: set[str]) -> Caller:
@@ -208,7 +227,14 @@ def load_settings(path: str | Path) -> Settings:
         raise SettingsError(f"{path}: citation_skip_dirs is a list of dir/ prefixes")
     if not isinstance(doc["callers"], list):
         raise SettingsError(f"{path}: callers is a list")
+    files = {
+        key: _clean(path, key, doc[key], directory=False) if doc.get(key) else ""
+        for key in ("board_file", "names_file")
+    }
     seen: set[str] = set()
+    callers = tuple(_caller(path, c, seen) for c in doc["callers"])
+    if not files["board_file"] and any("board_summary" in c.tools for c in callers):
+        raise SettingsError(f"{path}: board_summary is granted and board_file is not set")
     return Settings(
         listen_host=str(ipaddress.ip_address(str(doc["listen_host"]))),
         listen_port=doc["listen_port"],
@@ -226,7 +252,9 @@ def load_settings(path: str | Path) -> Settings:
         citation_skip_dirs=tuple(
             _clean(path, "citation_skip_dirs", d, directory=True) for d in skip
         ),
-        callers=tuple(_caller(path, c, seen) for c in doc["callers"]),
+        callers=callers,
+        board_file=files["board_file"],
+        names_file=files["names_file"],
     )
 
 
@@ -340,7 +368,9 @@ class Facts:
         self._grant = repo_mcp.Caller(
             "facts",
             "facts",
-            (settings.schedule_file,),
+            tuple(
+                f for f in (settings.schedule_file, settings.board_file, settings.names_file) if f
+            ),
             (settings.profiles_dir, settings.guests_dir),
         )
 
@@ -372,6 +402,30 @@ class Facts:
                 yield name[len(directory) :], safe_load(self._file(commit, name))
             except yaml.YAMLError:
                 raise ToolError(f"{name} is not YAML") from None
+
+    def _yaml_file(self, commit: str, path: str) -> dict[str, Any]:
+        try:
+            doc = safe_load(self._file(commit, path))
+        except yaml.YAMLError:
+            raise ToolError(f"{path} is not YAML") from None
+        if not isinstance(doc, dict):
+            raise ToolError(f"{path} is not a mapping")
+        return doc
+
+    def _names_map(self, commit: str) -> dict[str, str]:
+        """``{a name in a note: the agent it counts as}``; empty without ``names_file``."""
+        if not self.s.names_file:
+            return {}
+        doc = self._yaml_file(commit, self.s.names_file)
+        out: dict[str, str] = {}
+        for key in ("aliases", "renamed"):
+            part = doc.get(key) or {}
+            if not isinstance(part, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in part.items()
+            ):
+                raise ToolError(f"{self.s.names_file}: {key} maps a name to a name")
+            out.update(part)
+        return out
 
     def _profiles(self, commit: str) -> list[str]:
         keys = []
@@ -550,10 +604,11 @@ class Facts:
         for entry in self._schedule(commit):
             modes[entry["agent_key"]].append(bool(entry.get("shadow")))
         roster = sorted(set(self._profiles(commit)) | set(modes))
+        same = {k: v for k, v in self._names_map(commit).items() if v in roster}
         # the name after the date, longest first: a slug may mention other agents
         names = [
             (a, re.compile(rf"\d{{4}}-\d\d-\d\d-(?:\d{{4}}-)?{re.escape(a)}(?![a-z0-9])"))
-            for a in sorted(roster, key=len, reverse=True)
+            for a in sorted(set(roster) | set(same), key=len, reverse=True)
         ]
         tally: dict[str, Counter[str]] = defaultdict(Counter)
         unmatched = no_verdict = excluded = unread = 0
@@ -585,9 +640,11 @@ class Facts:
                 if subject in proposals:
                     author = (self._front(snap, proposals[subject]) or {}).get("agent", "")
                 if author:
-                    agent = author if author in roster else None
+                    agent = same.get(author, author)
+                    agent = agent if agent in roster else None
                 else:
                     agent = next((a for a, rx in names if rx.match(subject)), None)
+                    agent = same.get(agent, agent) if agent else None
                 if agent is None:
                     unmatched += 1
                     continue
@@ -632,6 +689,48 @@ class Facts:
                 "no_known_verdict": no_verdict,
                 "before_since": excluded,
             },
+        }
+
+    def board_summary(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        """The board without its text: open cards, and cards added or closed from ``since``."""
+        since = (self._now() - timedelta(days=1)).date().isoformat()
+        if "since" in args:
+            when = _when({"date": str(args["since"])})
+            if when is None:
+                raise ToolError("since is a date or an ISO 8601 time (UTC)")
+            since = when.date().isoformat()
+        if not self.s.board_file:
+            raise ToolError("no board_file is configured (not measured)")
+        cards = self._yaml_file(self._repo.head(), self.s.board_file).get("cards")
+        if not isinstance(cards, list) or not cards:
+            raise ToolError("the board lists no cards (not measured)")
+
+        def row(card: Mapping[str, Any], *extra: str) -> dict[str, str]:
+            keys = ("column", "owner", "date", "title", *extra)
+            name = str(card.get("id") or card.get("ref") or "")[:CARD_TEXT]
+            return {"ref": name} | {k: str(card.get(k) or "")[:CARD_TEXT] for k in keys}
+
+        rows = [c for c in cards if isinstance(c, dict)]
+        opened = [c for c in rows if c.get("column") != "done"]
+        closed = [c for c in rows if str(c.get("closed") or "")[:10] >= since]
+        added = [c for c in opened if str(c.get("date") or "")[:10] >= since]
+        steps = [
+            {"ref": f"{c.get('id') or c.get('ref')}.{s.get('n')}"}
+            | {k: str(s.get(k) or "")[:CARD_TEXT] for k in ("date", "text", "result")}
+            for c in rows
+            for s in (c.get("steps") or [])
+            if isinstance(s, dict)
+            and s.get("status") == "done"
+            and str(s.get("date") or "")[:10] >= since
+        ]
+        return {
+            "since": since,
+            "steps_done_since": _capped(steps),
+            "columns": dict(sorted(Counter(str(c.get("column")) for c in rows).items())),
+            "open": _capped([row(c) for c in opened]),
+            "added_since": _capped([row(c) for c in added]),
+            "closed_since": _capped([row(c, "closed", "result") for c in closed]),
+            "not_measured": "",
         }
 
     def proposal_duplicates(self, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -789,6 +888,12 @@ _TOOLS: dict[str, dict[str, Any]] = {
         "Rule ids in the titles of more than one open proposal, or of an open one and a decided "
         "one. Candidates to judge, never a decision.",
         {},
+    ),
+    "board_summary": _tool(
+        "The kanban board without its text: every open card (ref, column, owner, date, title), "
+        "the cards added or closed since a UTC date (default yesterday), closed ones with the "
+        "start of their result, and the project steps finished since it.",
+        {"since": {"type": "string"}},
     ),
     "stale_tasking": _tool(
         "Open tasking items that a finding already cites as resolved, and approved proposals that "
