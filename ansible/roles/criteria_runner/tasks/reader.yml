@@ -23,7 +23,8 @@
     name: "{{ criteria_runner_reader_user }}"
     group: "{{ criteria_runner_group }}"
     groups: "{{ [criteria_runner_reader_ssh_group] if criteria_runner_reader_ssh_group != '' else omit }}"
-    append: true
+    # append without groups fails the task, so both follow the same condition
+    append: "{{ criteria_runner_reader_ssh_group != '' }}"
     system: true
     shell: /bin/sh
     home: "{{ criteria_runner_reader_home }}"

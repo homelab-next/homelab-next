@@ -98,7 +98,7 @@ def test_a_young_source_is_learning_passes_and_the_report_warns():
     r = by_name(rep, "new.log / app")
     assert r.status == "LEARNING" and not r.failing
     assert rep.status == "warn"
-    assert "still learning" in rep.evidence() and "new.log / app" in rep.evidence()
+    assert "still learning" in rep.evidence() and "new.log / app" not in rep.evidence()
 
 
 def test_a_learning_source_that_arrived_three_times_and_is_silent_past_the_floor_fails():
@@ -111,6 +111,48 @@ def test_a_learning_source_that_arrived_three_times_and_is_silent_past_the_floor
 def test_a_learning_source_with_fewer_arrivals_is_not_failed():
     rep = run_census(lake_with(("new.log", "app", [60, 61])))
     assert by_name(rep, "new.log / app").status == "LEARNING"
+
+
+def test_one_burst_of_many_lines_is_no_rhythm():
+    # a report written in one go, six days ago: a floor of 24 h would flag it every week
+    rep = run_census(lake_with(("report.dat", "none", [144] * 500)))
+    assert by_name(rep, "report.dat / none").status == "LEARNING"
+    assert not rep.flagged
+
+
+def test_a_learning_source_with_long_gaps_is_judged_by_its_longest_gap():
+    # hourly bursts 40 h apart, silent 50 h: inside its own rhythm; the busy one beside it stopped
+    rep = run_census(
+        lake_with(("rare.log", "app", [130, 90, 89, 50]), ("busy.log", "app", range(40, 100)))
+    )
+    assert by_name(rep, "rare.log / app").status == "LEARNING"
+    assert by_name(rep, "busy.log / app").status == "LEARNING-STALE"
+    assert [r.name for r in rep.flagged] == ["busy.log / app"]
+
+
+def test_an_on_event_source_is_never_flagged_and_others_still_are():
+    cfg = config_from(
+        {"event_driven": [{"match": {"decoder_name": "errorlog"}, "reason": "errors only"}]}
+    )
+    lake = lake_with(("web.err", "errorlog", range(40, 8 * 24)), ("web.log", "app", range(40, 190)))
+    rep = run_census(lake, cfg)
+    r = by_name(rep, "web.err / errorlog")
+    assert r.status == "ON-EVENT" and not r.failing
+    assert [x.name for x in rep.flagged] == ["web.log / app"]
+
+
+def test_an_on_event_entry_needs_a_reason():
+    with pytest.raises(CensusError):
+        config_from({"event_driven": [{"match": {"location": "a"}, "reason": " "}]})
+
+
+def test_every_flagged_source_is_in_the_evidence_and_learning_ones_are_a_number():
+    stale = [(f"s{i:02d}.log", "app", range(30, 8 * 24)) for i in range(20)]
+    young = [(f"y{i:02d}.log", "app", [1, 2]) for i in range(20)]
+    rep = run_census(lake_with(*stale, *young))
+    text = rep.evidence()
+    assert all(f"s{i:02d}.log / app" in text for i in range(20))
+    assert "20 still learning" in text and "y00.log" not in text
 
 
 def test_the_floor_is_overlay_settable():

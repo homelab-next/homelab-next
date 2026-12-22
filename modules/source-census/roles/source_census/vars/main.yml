@@ -34,6 +34,7 @@ source_census_settings:
     learning_min_arrivals: "{{ source_census_learning_min_arrivals | int }}"
     expected: "{{ source_census_expected }}"
     acknowledged: "{{ source_census_acknowledged }}"
+    event_driven: "{{ source_census_event_driven }}"
   dark:
     tables: "{{ source_census_dark_tables if source_census_dark_tables | length > 0 else [source_census_table] }}"
     hours: "{{ source_census_dark_hours | float }}"

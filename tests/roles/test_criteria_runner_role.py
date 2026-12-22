@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 
+import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,6 +82,15 @@ def test_the_role_wires_group_writable_results_the_reader_group_reads():
     assert "fleet-units.manifest" in main and "include_role" in main
     reader_tasks = (ROLE / "tasks/reader.yml").read_text()
     assert 'password: "!"' in reader_tasks and 'mode: "0600"' in reader_tasks
+
+
+def test_the_reader_account_appends_no_group_when_the_ssh_group_is_empty():
+    tasks = yaml.safe_load((ROLE / "tasks/reader.yml").read_text())
+    (user,) = [t["ansible.builtin.user"] for t in tasks if "ansible.builtin.user" in t]
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    for group, expected in (("", "False"), ("hnx-ssh", "True")):
+        got = env.from_string(user["append"]).render(criteria_runner_reader_ssh_group=group)
+        assert got == expected
 
 
 def test_every_role_interface_hook_exists():

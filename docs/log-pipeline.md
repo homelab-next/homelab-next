@@ -217,8 +217,9 @@ by the [`source-census`](../modules/source-census/README.md) module (ADR-0049 de
   a time column and the source columns `location` and `decoder_name`) by source and UTC hour over a window
   (8 days), learns each source's own cadence from when it arrived, and flags a source silent past a
   multiple of that cadence. A source with less history than the window is `learning`: it passes and
-  the criterion reads `warn`, but one that arrived three times and is then silent past 24 hours
-  fails, so the cutover period is not blind. `source-census/all-classes-dark` (no row in any
+  the criterion reads `warn`, but one seen in three separate hours that is then silent past 24 hours
+  and past a multiple of its longest gap fails, so the cutover period is not blind. A source declared
+  on-event (`event_driven`) is never judged for silence. `source-census/all-classes-dark` (no row in any
   configured table in its window) never learns. Both run through `hnx lake source-census` and page
   through the `notify` slot on a newly flagged set only.
 - **`hnx logbursts`** clusters error lines of a manager log in time into bursts, collapses each to

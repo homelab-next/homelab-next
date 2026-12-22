@@ -56,8 +56,8 @@ __all__ = [
 
 EXIT_PASS, EXIT_FAIL, EXIT_COULD_NOT_MEASURE = 0, 1, 100
 RESULTS_SCHEMA = "homelabnext.invariants.results/1"
-EVIDENCE_MAX = 700
-EVIDENCE_HEAD = 400
+EVIDENCE_MAX = 4000
+EVIDENCE_HEAD = 3200
 DEFAULT_TIMEOUT = 120
 RED = (FAIL, ERROR)
 #: a page's body in bytes: well under the 4 KiB at which a notify service refuses a plain message
