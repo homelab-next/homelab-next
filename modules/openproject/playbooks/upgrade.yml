@@ -5,6 +5,9 @@
 # openproject_cache_image to the target in the overlay). The seeder migrates the database for a new
 # app image before the app opens it.
 #   ansible-playbook -i <inventory> modules/openproject/playbooks/upgrade.yml -e openproject_target_image=<ref>
+# By hand: ANSIBLE_ROLES_PATH=modules/openproject/roles:ansible/roles, and -e hnx_module_slice=<the running
+# containers' slice> (the upgrade hook refuses without it).
+
 - name: Upgrade the projects provider
   hosts: mod_openproject_server
   become: true
@@ -17,10 +20,23 @@
       ansible.builtin.include_role:
         name: openproject
         tasks_from: export
-    - name: Converge on the new pin
+    # One conditional task per target (the upgrade hook admits exactly one), so there is one converge.
+    # An image variable must not name itself as its fallback: that is a recursive template.
+    - name: Converge on the new application pin
       ansible.builtin.include_role:
         name: openproject
       vars:
-        openproject_image: "{{ openproject_target_image | default(openproject_image, true) }}"
-        openproject_postgres_image: "{{ openproject_target_postgres_image | default(openproject_postgres_image, true) }}"
-        openproject_cache_image: "{{ openproject_target_cache_image | default(openproject_cache_image, true) }}"
+        openproject_image: "{{ openproject_target_image }}"
+      when: openproject_target_image | default('') | length > 0
+    - name: Converge on the new PostgreSQL pin
+      ansible.builtin.include_role:
+        name: openproject
+      vars:
+        openproject_postgres_image: "{{ openproject_target_postgres_image }}"
+      when: openproject_target_postgres_image | default('') | length > 0
+    - name: Converge on the new cache pin
+      ansible.builtin.include_role:
+        name: openproject
+      vars:
+        openproject_cache_image: "{{ openproject_target_cache_image }}"
+      when: openproject_target_cache_image | default('') | length > 0

@@ -6,6 +6,9 @@
 # target in the overlay). The application migrates its database on first start.
 #   ansible-playbook -i <inventory> modules/intelowl/playbooks/upgrade.yml \
 #     -e intelowl_target_image=<ref> -e intelowl_target_nginx_image=<ref>
+# By hand: ANSIBLE_ROLES_PATH=modules/intelowl/roles:ansible/roles, and -e hnx_module_slice=<the running
+# containers' slice> (the upgrade hook refuses without it).
+
 - name: Upgrade the enrichment provider
   hosts: mod_intelowl_server
   become: true
@@ -18,11 +21,25 @@
       ansible.builtin.include_role:
         name: intelowl
         tasks_from: export
-    - name: Converge on the new pin
+    # One conditional task per target (the upgrade hook admits exactly one, the application and its
+    # front counting as one), so there is one converge.
+    # An image variable must not name itself as its fallback: that is a recursive template.
+    - name: Converge on the new application and front pin
       ansible.builtin.include_role:
         name: intelowl
       vars:
-        intelowl_image: "{{ intelowl_target_image | default(intelowl_image, true) }}"
-        intelowl_nginx_image: "{{ intelowl_target_nginx_image | default(intelowl_nginx_image, true) }}"
-        intelowl_postgres_image: "{{ intelowl_target_postgres_image | default(intelowl_postgres_image, true) }}"
-        intelowl_redis_image: "{{ intelowl_target_redis_image | default(intelowl_redis_image, true) }}"
+        intelowl_image: "{{ intelowl_target_image }}"
+        intelowl_nginx_image: "{{ intelowl_target_nginx_image }}"
+      when: intelowl_target_image | default('') | length > 0
+    - name: Converge on the new PostgreSQL pin
+      ansible.builtin.include_role:
+        name: intelowl
+      vars:
+        intelowl_postgres_image: "{{ intelowl_target_postgres_image }}"
+      when: intelowl_target_postgres_image | default('') | length > 0
+    - name: Converge on the new broker pin
+      ansible.builtin.include_role:
+        name: intelowl
+      vars:
+        intelowl_redis_image: "{{ intelowl_target_redis_image }}"
+      when: intelowl_target_redis_image | default('') | length > 0
