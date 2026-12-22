@@ -170,10 +170,14 @@ and `meaning_changes` is recorded, never checked.
   reader, a record must be added or changed in the change, and every unreadable input is exit 2.
   `--root` and `--roles` are refused with `--overlay` (the layout is fixed), and so is a
   `DIR` that is not a directory or is not the root of its git checkout
-  (`git -C DIR rev-parse --show-toplevel` must be `DIR` resolved; a subdirectory is exit 2). The one difference is the golden suites: an overlay carries none,
-  so the reports are checked with the installed package's
+  (`git -C DIR rev-parse --show-toplevel` must be `DIR` resolved; a subdirectory is exit 2). The one difference is the golden suites: the reports are checked with the installed package's
   (`homelabnext.golden.pins.DEFAULT_SUITES`), the code CI installs from the pinned commit, never a
-  file of the change. The overlay template's `checks.yml` job `swap-gate` runs
+  file of the change. **A role of the overlay's own** (a name no installed suite evaluates) needs a
+  declared suite, `lab/golden-suites/<name>.yml`, on the base: every `*.yml` there runs beside the
+  installed ones, so a suite added in the same change as the rebind counts for nothing, and one
+  that reuses another suite's `suite:` name is refused. Make the live report with each of them
+  (`hnx golden pins report --add-suite lab/golden-suites/<name>.yml ...`), and give the directory a
+  code owner like `lab/model-evals/`. The overlay template's `checks.yml` job `swap-gate` runs
   `hnx modules swap-gate --overlay . --ci-base` on every pull request and push, with the pinned
   `HNX_REF` (the tracked file `locks/hnx-ref`, proved on homelab-next's `main` by the `hnx-pin`
   job), a refusal of an `hnx/` the change carries, a full-history
