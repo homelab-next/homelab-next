@@ -95,6 +95,13 @@ that carries `no_log: true`:
 variable) or `<hnx_secrets_dir>/<name>`, and fails on a missing or empty secret. A role's
 default may be a reference (`secret:<name>`), never a value.
 
+A task may hand a secret to its command in `environment:`. Ansible's own sudo plugin writes such
+values on the command line, which sudo logs on the target, `no_log` or not, so `ansible.cfg` uses
+`become_method = hnx_sudo` (`ansible/plugins/become/hnx_sudo.py`), which gives them to sudo as its
+environment. A private overlay's `ansible.cfg` does the same with the checkout's plugin. Never give
+a secret a variable name that sudo sets or removes itself (`PATH`, `LD_*`, `PYTHONPATH`; the
+plugin's `STAYS` has them all): those stay on the logged command line.
+
 A role that writes guests' addresses into a product's configuration holds them to the guest
 model's own rules with `ansible/plugins/filter/hnx_address.py`:
 
