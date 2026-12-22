@@ -57,6 +57,13 @@
       - wazuh_windows_event_channels | select('string') | list | length == wazuh_windows_event_channels | length
       - wazuh_windows_event_channels | reject('match', wazuh_event_channel_pattern) | list | length == 0
       - wazuh_windows_event_channels | map('lower') | unique | length == wazuh_windows_event_channels | length
+      # the watched folders of the Windows agents, written into the same file: absolute folder paths, a few,
+      # none twice (Windows ignores case)
+      - wazuh_windows_watched_folders is sequence and wazuh_windows_watched_folders is not string
+      - wazuh_windows_watched_folders | length <= 16
+      - wazuh_windows_watched_folders | select('string') | list | length == wazuh_windows_watched_folders | length
+      - wazuh_windows_watched_folders | reject('match', wazuh_watched_folder_pattern) | list | length == 0
+      - wazuh_windows_watched_folders | map('lower') | unique | length == wazuh_windows_watched_folders | length
       - wazuh_native_dir == '' or wazuh_native_dir is match(wazuh_path_pattern)
       - wazuh_sigma_roots is sequence and wazuh_sigma_roots is not string
       - wazuh_sigma_roots | reject('match', wazuh_path_pattern) | list | length == 0
@@ -77,7 +84,8 @@
       more, a heap like 8g and memory limits like 512m, five distinct secret: references, absolute
       canonical directories, valid certificate names, an IPv4 CIDR for the network (or empty),
       allowed syslog sources as IPv4 addresses or CIDRs, distinct Windows event channel names (letters,
-      digits, space and - / _ . ( ), 128 characters at most), an absolute native-rules directory (or
-      empty), distinct absolute Sigma roots (a list, maybe empty), the hnx command as a non-empty list, detection ids as {"<rule number>": "det:<slug>"}, an http(s) forwarder URL (or empty),
+      digits, space and - / _ . ( ), 128 characters at most), at most 16 distinct Windows watched folders
+      (like C:\Example\Folder: no bare drive, wildcard, %, comma, quote, .., / or trailing \, 200
+      characters at most), an absolute native-rules directory (or empty), distinct absolute Sigma roots (a list, maybe empty), the hnx command as a non-empty list, detection ids as {"<rule number>": "det:<slug>"}, an http(s) forwarder URL (or empty),
       a level of 1 to 15, an empty or absolute alert CA file path, an svc: source, a TLP label and a retention of 1 to 3650 days
   tags: [health, backup, restore, export, upgrade]

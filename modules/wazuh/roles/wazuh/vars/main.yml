@@ -46,6 +46,11 @@ wazuh_enrollment_pattern: '^[A-Za-z0-9._~-]{16,64}\Z'
 wazuh_auth_pattern: '^[A-Za-z][A-Za-z0-9-]{0,15} [\x21-\x7e]{16,512}\Z'
 # a Windows event channel's name: nothing XML reads as markup, no space at an end, 128 characters at most
 wazuh_event_channel_pattern: '^[A-Za-z0-9_./()-]([A-Za-z0-9 _./()-]{0,126}[A-Za-z0-9_./()-])?\Z'
+# a watched folder of a Windows agent: drive letter, colon, then \name one or more times (never a bare drive
+# root), 200 characters at most. A name is printable ASCII without what Windows forbids, what XML reads as
+# markup, a quote, a percent sign (the agent expands variables) or a comma (the product splits the element
+# there); it neither starts with a space nor ends in a space or a dot, and ".." appears nowhere
+wazuh_watched_folder_pattern: '^(?=.{1,200}\Z)(?!.*\.\.)[A-Za-z]:(\\(?! )[A-Za-z0-9 !#$()+.;=@\[\]^_`{}~-]*[A-Za-z0-9!#$()+;=@\[\]^_`{}~-])+\Z'
 # the shared agent.conf: what marks the module's own file, what counts as an empty one (the product's own
 # placeholder comment removed first; any other comment is somebody's writing), and the manager's service user inside the image (its group is wazuh_manager_gid)
 wazuh_agent_conf_marker: "<!-- Managed by homelabnext (role wazuh)"

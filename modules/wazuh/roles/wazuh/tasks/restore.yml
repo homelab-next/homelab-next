@@ -96,7 +96,7 @@
       no_log: true
       when: wazuh_restore_rows | map(attribute='key') | select('match', '^index/') | list | length > 0
     # main.yml's last step, held back until the index is in: a refusal here leaves nothing unrestored.
-    - name: Give the Windows agents of the group default their extra event channels
+    - name: Give the Windows agents of the group default their extra channels and watched folders
       ansible.builtin.include_tasks: agent_conf.yml
       when: wazuh_start | bool and not ansible_check_mode
   tags: [restore]

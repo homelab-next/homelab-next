@@ -16,3 +16,4 @@
 - The manager's pid directory is a tmpfs, so a hard reset can no longer leave stale pid files that make the product's start skip every daemon; the alert stream's freshness is part of health; a liveness timer writes `siem_*` textfile metrics (`wazuh_textfile_dir`, `wazuh_alerts_max_age_seconds`).
 - A changed configuration file recreates the container that mounts it. A restart left the manager on its old `ossec.conf`, enrolment certificate and password: the image copies them on a container's first start only. Health now compares the enrolment certificate and password in use with the ones the role wrote.
 - `wazuh_windows_event_channels` (default none): extra event channels for the Windows agents of the group `default`, through the manager's shared `agent.conf`.
+- `wazuh_windows_watched_folders` (default none): folders the Windows agents of the group `default` watch in real time in addition, through the same shared `agent.conf`.
