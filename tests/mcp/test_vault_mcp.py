@@ -650,6 +650,23 @@ def test_frontmatter_values_cannot_inject_fields(vault, served):
     assert meta["title"] == odd
 
 
+def test_a_title_reads_the_same_in_the_raw_note(vault, served):
+    """People read the note as text (an approval card shows it whole): a dash stays a dash. What could
+    pass for something else (a direction mark, a line separator, a delete character) is escaped."""
+    title = "Größe \u2014 “x” \U0001f600"
+    odd = "a\u202eb\u2028c\u00a0d"
+    for said, raw in ((title, f'title: "{title}"'), (odd, 'title: "a\\u202eb\\u2028c\\u00a0d"')):
+        err, out = tool(served(), "write_finding", {"title": said, "status": "s", "body": "b"})
+        assert not err
+        assert raw in (vault / "outbox" / out["path"]).read_text(encoding="utf-8").split("\n")
+        assert front(vault, out["path"])[0]["title"] == said
+    hidden = {"title": "a\U000e0041b\uffff", "status": "s", "body": "b"}
+    text = (vault / "outbox" / tool(served(), "write_finding", hidden)[1]["path"]).read_text(
+        "utf-8"
+    )
+    assert 'title: "a\\ufffdb\\ufffd"' in text
+
+
 def test_write_finding_bounds_and_types(served):
     srv = served()
     good = {"title": "t", "status": "s", "body": "b"}

@@ -206,7 +206,7 @@ border:1px solid var(--line);border-left:.35rem solid var(--unknown);border-radi
 .rsteps{padding-left:1.4rem}.rsteps li{margin:.25rem 0}
 .hudp{display:block}.hudp nav{width:auto;border-right:0;border-bottom:1px solid var(--line);display:flex;
 flex-wrap:wrap;gap:.25rem .5rem;align-items:center;padding:.5rem .9rem}.hudp nav h1{margin:0 .5rem 0 0}
-.hudp nav p{margin:0 .75rem 0 0}.hudp nav a{display:inline-block}.hudp main{padding:.75rem .9rem}
+.hudp nav p{margin:0 .75rem 0 0}.hudp nav a{display:inline-block}.hudp nav .grp{margin:0}.hudp main{padding:.75rem .9rem}
 .hrail{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.5rem;margin:0 0 .75rem}
 .hchip{display:block;background:var(--panel);border:1px solid var(--line);border-left:.3rem solid var(--unknown);
 border-radius:.5rem;padding:.5rem .55rem;min-width:0;text-decoration:none}
@@ -404,15 +404,17 @@ def nav_html(
     private: bool = False,
     home: str | None = None,
     panels: str | None = None,
+    note: str = "",
 ) -> str:
-    """The left menu.  ``live``: served by ``hnx status serve`` (page entries link to their live
-    pages; in the static file they are marked live-only, except the maps ``hnx status render
-    --private-out`` writes as ``<panel>.html``, linked from the private pages beside them, the
+    """The menu, the same on every page, the home page included.  ``live``: served by ``hnx status
+    serve`` (page entries link to their live pages; in the static file they are marked live-only, except the
+    maps ``hnx status render --private-out`` writes as ``<panel>.html``, linked from the private pages beside them, the
     private ``index.html`` included).  ``private``: the request passed the trusted front
     door -- only then is the private group rendered at all, and then only its pages that are
     served (the Approvals entry appears only when approvals are configured).  ``home``: the page
     the panel anchors live on, for a static page other than ``index.html``.  A live ``private``
-    menu links its panels to ``/index.html#view-<id>`` (or ``panels``) and starts with a Home link to ``/``."""
+    menu links its panels to ``/index.html#view-<id>`` (or ``panels``) and starts with a Home link to ``/``.
+    ``note``: words added behind the count in its heading."""
     prefix = "/" if live else (home or "")
     nav, group = [], None
     if live and private:
@@ -452,7 +454,7 @@ def nav_html(
     s = doc["summary"]
     return (
         f"<nav><h1>{_e(doc['title'])}</h1><p>read-only &middot; {_e(doc['generated_at'])}"
-        f"<br>{s['ok']}/{s['total']} ok</p>{''.join(nav)}</nav>"
+        f"<br>{s['ok']}/{s['total']} ok{_e(note)}</p>{''.join(nav)}</nav>"
     )
 
 

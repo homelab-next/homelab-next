@@ -300,8 +300,20 @@ def test_every_menu_view_with_a_select_is_a_card_and_the_whole_card_is_a_link(la
     assert [t for t in titles if t in grids] == grids
     assert ("/hud/list?view=governance", "Proposals and approvals") in cards
     assert all(h.startswith(("/hud/list?view=", "/approvals")) for h, _ in cards)
-    # a view with no select (All modules, Overview) is a plain link in the top bar, not a card
+    # a view with no select (All modules, Overview) is only in the menu, not a card
     assert "All modules" not in titles and "/hud/panels#view-modules" in hrefs(page)
+
+
+def test_the_home_page_has_the_whole_menu_also_the_entries_that_are_cards(lab):
+    from homelabnext.status.render import nav_html
+
+    def menu(page):
+        nav = re.search(r"<nav>.*?</nav>", page, re.S).group(0)
+        return re.findall(r"<(?:a|span)[^>]*>([^<]+)</(?:a|span)>", nav)
+
+    everywhere = menu(nav_html(lab.doc(), live=True, private=True))
+    assert "Proposals and approvals" in everywhere and "Approvals" in everywhere  # both are cards
+    assert menu(lab.root()) == menu(lab.list("section=alarms")) == everywhere
 
 
 def test_a_named_page_card_links_to_its_page_and_says_not_connected_without_a_select(lab):
@@ -718,7 +730,7 @@ def test_the_home_page_reloads_every_60_s_and_a_list_does_not(lab):
 
 
 # ---------------------------------------------------------------- safety of the markup
-TAGS = {"a", "b", "body", "code", "details", "div", "h1", "h2", "h3", "h4", "head", "html", "i", "li",
+TAGS = {"a", "b", "body", "br", "code", "details", "div", "h1", "h2", "h3", "h4", "head", "html", "i", "li",
         "meta", "nav", "p", "main", "small", "span", "style", "summary", "title", "ul",
         "svg", "polyline", "line", "circle"}  # fmt: skip
 

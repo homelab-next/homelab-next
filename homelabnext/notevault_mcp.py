@@ -601,8 +601,15 @@ def _line(value: Any, what: str, limit: int = 64) -> str:
 
 
 def _q(value: str) -> str:
-    """A YAML double-quoted scalar (JSON with every non-ASCII character escaped)."""
-    return json.dumps(value, ensure_ascii=True)
+    """A YAML double-quoted scalar, also valid JSON, that a person can read as it stands: letters,
+    dashes and other printable characters stay, the rest (direction marks, line separators, ...)
+    is escaped. An invisible character beyond the BMP becomes the replacement character: JSON and
+    YAML have no escape for it that both read."""
+    return re.sub(
+        r"[^\x00-\x7e]",
+        lambda m: m[0] if m[0].isprintable() else f"\\u{min(ord(m[0]), 0xFFFD):04x}",
+        json.dumps(value, ensure_ascii=False),
+    )
 
 
 def _qy(value: str) -> str:

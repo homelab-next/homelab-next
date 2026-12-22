@@ -50,7 +50,7 @@ from .hud_words import (
 )
 from .model import SEVERITY, SourceSpec, parse_iso
 from .names import Names
-from .render import render_html, shell_html
+from .render import nav_html, render_html, shell_html
 from .views import HUD_SECTIONS, PAGE_PANELS, _selected
 
 HOME = "/"
@@ -979,24 +979,9 @@ class HudSite:
         html = shell_html({}, "Status", main, nav="<nav><h1>Status</h1></nav>", body_class="hudp")
         return 200, HTML, html.encode("utf-8"), {}
 
-    def _nav(self, doc: Mapping[str, Any], menu, card_ids: set[str], *, home: bool) -> str:
-        links = ['<a href="/">Home</a>'] if home else []
-        for m in doc["menu"]:
-            if m["id"] in card_ids or not m.get("available"):
-                continue
-            if m["kind"] == "panel":
-                links.append(f'<a href="{PANELS}#view-{esc(m["id"])}">{esc(m["title"])}</a>')
-            elif m["kind"] == "page":
-                links.append(f'<a href="{esc(PAGE_PANELS[m["panel"]])}">{esc(m["title"])}</a>')
-            elif m.get("href"):
-                links.append(
-                    f'<a class="ext" href="{esc(m["href"])}" rel="noopener noreferrer">{esc(m["title"])}</a>'
-                )
-        reload = f"reloads every {REFRESH_S} s" if not home else "a worded list"
-        return (
-            f"<nav><h1>{esc(doc['title'])}</h1><p>snapshot of {esc(doc['generated_at'])}"
-            f" &middot; {reload}</p>{''.join(links)}</nav>"
-        )
+    @staticmethod
+    def _nav(doc: Mapping[str, Any], note: str) -> str:
+        return nav_html(doc, live=True, private=True, panels=PANELS, note=f", {note}")
 
     def _home(self, doc: Mapping[str, Any]) -> tuple[str, str]:
         ctx = self._context(doc)
@@ -1038,7 +1023,7 @@ class HudSite:
             f'<div class="hrail">{rail}</div>'
             f'<div class="hcols"><div>{left}</div><div>{centre}</div><div>{right}</div></div>'
         )
-        return main, self._nav(doc, menu, {g.id for g in cards}, home=False)
+        return main, self._nav(doc, f"reloads every {REFRESH_S} s")
 
     def _pins(self, ctx: Ctx) -> list[tuple[str, str, str]]:
         """``(reading key, source, item)`` of each pin of the lab's default set, in its order; the
@@ -1206,7 +1191,7 @@ class HudSite:
             return None
         try:
             main = self._list(query, doc)
-            nav = self._nav(doc, self._menu(doc), set(), home=True)
+            nav = self._nav(doc, "a worded list")
         except Exception as exc:
             return self._banner(doc, exc)
         html = shell_html(doc, "Status list", main, nav=nav, body_class="hudp")
