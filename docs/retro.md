@@ -16,6 +16,13 @@ of it.* It is a thing to look at, never a finding. It is labelled `found_how = r
 `caught_at_the_time = false` (the job can write no other value), TLP red, and it never raises an
 alert, opens a case or tells anyone. A person reads the rows and decides.
 
+A URL is compared without its scheme. An `http_activity` row whose `url` is only a path is compared
+as `host_name` and path together, so an `http` and an `https` indicator for the same address both
+match it. The indicator is compared in the form a request shows: scheme and host in lower case, `/` for
+an empty path, no fragment. A port in the indicator does not match a `host_name` that was stored
+without one, and a path-only row that carries no `host_name` (the IDS sensor's HTTP records, as the
+log pipeline maps them today) cannot match any URL.
+
 It does not say the value was bad at the time, that anything happened, or that nothing else did.
 Subdomains, addresses inside DNS answers, MD5 and SHA-1 are not matched.
 
@@ -74,7 +81,10 @@ The settings file takes a `baseline` section: `inside` (required: IPv4 /8, /16 o
 Every value is stored. These are stored with `status = never_searched` and a fixed reason, and are
 never part of a statement: loopback, link-local, multicast, unspecified, "private or documentation
 address", reserved, "on the ignore list", an unstored hash type, a value that is not a domain,
-address, SHA-256 or URL, and "type says X, value reads as Y". The platform's warning lists are **not
+address, SHA-256 or URL, "type says X, value reads as Y", and "a big public resolver" (a short list
+in the code of the addresses and names half the Internet asks; a URL on one of them is still
+searched). Content delivery networks are not listed: add their addresses or names to the ignore
+settings if they make noise; until then one value costs at most one noisy row per table and column. The platform's warning lists are **not
 read yet** (nothing in this repository records how it flags a value): the summary says
 `"warning_lists": "not read yet"` and no value is stored for that reason.
 
