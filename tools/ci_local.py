@@ -24,7 +24,7 @@ tool makes the same two calls, then runs the same commands:
 * ``test``: the suite CI's shards run together (same marker expression, ``HNX_TEST_IGNORE``,
   ``HNX_REQUIRE_*``, ``-n auto --dist loadfile``), inside a loopback-only network namespace as an
   unprivileged user when ``sudo -n`` and ``unshare`` allow it; the time budgets of
-  ``tests/suite_policy.py`` are enforced by that same pytest run (a suite over budget fails it).
+  ``tests/suite_policy.py`` are enforced by that same pytest run (a suite over twice its budget fails it).
   In the docs-only lane: the tests that read a documentation file instead;
 * ``coverage``: ``tools/coverage_floor.py --part I/N`` for each part the selection touches (the floor
   and the suite budgets, at the coverage run's scale);
