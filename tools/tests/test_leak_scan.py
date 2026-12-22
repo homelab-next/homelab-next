@@ -731,6 +731,62 @@ def test_only_a_recipient_whose_checksum_holds_is_let_through(token: str):
     }
 
 
+def _bech32(prefix: str, size: int) -> str:
+    """``size`` bytes under ``prefix`` with a checksum that holds."""
+    bits = "".join(f"{(i * 37 + 11) % 256:08b}" for i in range(size))
+    bits += "0" * (-len(bits) % 5)
+    data = [int(bits[i : i + 5], 2) for i in range(0, len(bits), 5)]
+    values = [ord(c) >> 5 for c in prefix] + [0] + [ord(c) & 31 for c in prefix] + data + [0] * 6
+    chk = 1
+    for v in values:
+        top, chk = chk >> 25, (chk & 0x1FFFFFF) << 5 ^ v
+        for i, gen in enumerate(leak_scan.BECH32_GENERATOR):
+            chk ^= gen if top >> i & 1 else 0
+    chk ^= 1
+    data += [chk >> 5 * (5 - i) & 31 for i in range(6)]
+    return prefix + "1" + "".join(leak_scan.BECH32_ALPHABET[d] for d in data)
+
+
+def test_a_made_recipient_passes():
+    """The helper's checksum is a real one, so the next test fails for the shape and nothing else."""
+    assert leak_scan.scan_text("key " + _bech32("age", 32), "t") == []
+
+
+@pytest.mark.parametrize(
+    ("prefix", "size"),
+    [("age", 16), ("age", 31), ("age", 33), ("age", 64), ("xage", 32), ("agf", 32), ("npub", 32)],
+)
+def test_a_good_checksum_alone_lets_nothing_through(prefix: str, size: int):
+    assert leak_scan.scan_text("key " + _bech32(prefix, size), "t") != []
+
+
+@pytest.mark.parametrize(
+    ("line", "pattern"),
+    [
+        ("key {r}{s}", "lowercase-entropy-string"),  # glued: neither part is let through
+        ("key {s}{r}", "lowercase-entropy-string"),
+        ("key {r} {s}", "lowercase-entropy-string"),
+        ("key {s},{r}", "lowercase-entropy-string"),
+        ("age: {r} # host 192.168." + "7.9", "private-ipv4"),
+        ("age: {r} # pass" + "word=" + "{s}", "keyed-secret"),
+    ],
+)
+def test_a_recipient_hides_nothing_else_on_its_line(line: str, pattern: str):
+    text = line.format(r=AGE_RECIPIENT, s="k7m2x9q4" + "w8z3v6t1n5r0" + "c4j9")
+    assert pattern in {h.pattern for h in leak_scan.scan_text(text, "t")}
+
+
+@pytest.mark.parametrize("mark", ["KEY-1", "KEY-PQ-1"])
+@pytest.mark.parametrize("case", [str.upper, str.lower])
+def test_every_kind_of_age_identity_is_a_hit(mark: str, case):
+    body = ("QPZRY9X8GF2TVDW0" + "S3JN54KHCE6MUA7L") * 2
+    identity = case("AGE-SECRET-" + mark + body[:58])
+    for line in ("{}", "key: {}", "SOPS_AGE_KEY={}"):
+        assert "age-secret-key" in {
+            h.pattern for h in leak_scan.scan_text(line.format(identity), "t")
+        }
+
+
 # --- history and commit identities ---------------------------------------------------------------
 
 

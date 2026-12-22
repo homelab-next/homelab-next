@@ -49,6 +49,9 @@ checker reads ``.leak-exemptions.json`` at an overlay's root): a JSON list of
 (only ``high-entropy-string``) and the sha256 of the exact matched text all agree; the file never carries
 the text; an entry that waives nothing fails the scan.
 
+An ``age`` recipient (``age1`` and 58 characters) is a public key and passes without a waiver when its
+checksum holds.  The longer recipients (post-quantum, plugins) are still hits.
+
 Suppress one reviewed line with an end-of-line marker ``scrub-allow: <reason>`` (any comment
 syntax; the reason is a few plain words).  Only hits *before* the marker are suppressed, a hit in
 the ``secret`` group is never suppressed, and the note printed for CI logs names the patterns and
